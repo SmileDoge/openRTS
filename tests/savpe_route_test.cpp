@@ -1,0 +1,112 @@
+// openRTS's САВПЭ and a path edited while it works (docs/savpe.md): its
+// stops are the path's as it is now, whatever address its route lies at
+// (testers 2026-12-25: a path extended point by point kept the stops of
+// its first version).
+#include <iostream>
+#include <memory>
+#include <string>
+#include <utility>
+
+#include <openrts/core/vfs.hpp>
+#include <openrts/formats/track_database.hpp>
+#include <openrts/formats/track_sections.hpp>
+#include <openrts/simulation/dispatcher.hpp>
+#include <openrts/simulation/track_network.hpp>
+#include <openrts/simulation/train_route.hpp>
+
+#include "savpe_voice.hpp"
+
+namespace {
+
+using namespace openrts;
+using viewer::SavpeVoice;
+
+int failures = 0;
+
+void check(const bool condition, const std::string& what) {
+    if (condition) return;
+    ++failures;
+    std::cerr << "FAIL: " << what << '\n';
+}
+
+std::string platform(const int id, const double offset, const int other, const std::string& station) {
+    return "PlatformItem ( TrItemId ( " + std::to_string(id) + " ) TrItemRData ( 0 0 " + std::to_string(offset) + " 0 0 ) TrItemSData ( "
+        + std::to_string(offset) + " 00000006 ) PlatformName ( \"" + station + "\" ) Station ( \"" + station + "\" ) PlatformTrItemData ( 00000000 "
+        + std::to_string(other) + " ) )\n";
+}
+
+// end 10 - [1: 3000 m] - end 11, platforms at 300-500, 1000-1200, 1700-1900 and 2500-2700 m.
+std::unique_ptr<simulation::TrackNetwork> line() {
+    std::string sections, refs, items;
+    for (int i = 0; i < 30; ++i) sections += "1 0 0 0 0 1 1 00 0 0 0 0 " + std::to_string(100.0 * i) + " 0 0 0 ";
+    const double starts[] = {300.0, 1000.0, 1700.0, 2500.0};
+    const char* names[] = {"Alpha", "Bravo", "Charlie", "Delta"};
+    for (int p = 0; p < 4; ++p) {
+        items += platform(2 * p, starts[p], 2 * p + 1, names[p]) + platform(2 * p + 1, starts[p] + 200.0, 2 * p, names[p]);
+        refs += "TrItemRef ( " + std::to_string(2 * p) + " ) TrItemRef ( " + std::to_string(2 * p + 1) + " ) ";
+    }
+    const std::string tdb = "SIMISA@@@@@@@@@@JINX0T0t______\nTrackDB ( Serial ( 1 ) TrackNodes ( 11\n"
+                            "TrackNode ( 1 TrVectorNode ( TrVectorSections ( 30 " + sections + ") TrItemRefs ( 8 " + refs + ") ) TrPins ( 1 1 "
+                            "TrPin ( 10 1 ) TrPin ( 11 1 ) ) )\n"
+                            "TrackNode ( 10 TrEndNode ( 0 ) UiD ( 0 0 0 0 0 0 0 0 0 0 0 0 ) TrPins ( 1 0 TrPin ( 1 1 ) ) )\n"
+                            "TrackNode ( 11 TrEndNode ( 0 ) UiD ( 0 0 0 0 0 0 0 0 0 0 0 0 ) TrPins ( 1 0 TrPin ( 1 0 ) ) )\n"
+                            ") TrItemTable ( 8\n" + items + ") )\n";
+    auto lengths = formats::parse_track_sections("SIMISA@@@@@@@@@@JINX0T0t______\nTrackSections ( 1 TrackSection ( 1 SectionSize ( 1.5 100 ) ) )\n");
+    auto database = formats::parse_track_database(tdb);
+    check(lengths.ok() && database.ok(), "the line parses: " + database.error);
+    return std::make_unique<simulation::TrackNetwork>(std::move(database), std::move(lengths));
+}
+
+simulation::PathPlan to(const double end) {
+    return {.name = "path", .start = {1, 50.0, true}, .points = {{.kind = simulation::PlanPointKind::end, .node = 1, .offset = end}}};
+}
+
+} // namespace
+
+int main() {
+    const auto network = line();
+    const core::Vfs vfs;
+    const auto stops = [&](SavpeVoice& voice, const SavpeVoice::Setup& setup) {
+        if (!voice.fits(setup)) {
+            std::string log;
+            voice.make(setup, *network, vfs, log);
+        }
+        return voice.all_stops().size();
+    };
+    const auto setup_of = [](const simulation::TrainRoute* route) {
+        return SavpeVoice::Setup{.train = 7, .route = route, .script = *core::VirtualPath::parse("TRAINS/TRAINSET/none/none.sms"), .route_folder = "none"};
+    };
+
+    // The new route where the old one lay.
+    {
+        SavpeVoice voice;
+        auto route = simulation::build_route(*network, to(800.0));
+        check(route.ok() && stops(voice, setup_of(&route)) == 1, "the first version: one stop");
+        const auto same = route;
+        check(same.made == route.made && voice.fits(setup_of(&route)), "the same route, looked at again: nothing made anew");
+        route = simulation::build_route(*network, to(2900.0));
+        check(stops(voice, setup_of(&route)) == 4, "extended: four stops, not the first version's");
+        route = simulation::build_route(*network, to(1500.0));
+        check(stops(voice, setup_of(&route)) == 2, "shortened: two");
+    }
+    // As Track control edits it: the dispatcher's, point after point.
+    {
+        simulation::Dispatcher dispatcher(*network);
+        SavpeVoice voice;
+        int at_the_same = 0;
+        const simulation::TrainRoute* before = nullptr;
+        for (int i = 0; i < 40; ++i) {
+            const double ends[] = {800.0, 1500.0, 2100.0, 2900.0};
+            const auto plan = to(ends[i % 4]);
+            dispatcher.assign(7, plan, simulation::build_route(*network, plan));
+            const auto* route = dispatcher.route(7);
+            at_the_same += route == before;
+            before = route;
+            const auto found = stops(voice, setup_of(route));
+            check(found == static_cast<std::size_t>(i % 4 + 1), "version " + std::to_string(i) + " of the path: " + std::to_string(found) + " stops");
+        }
+        std::cout << "a new route at the old one's address " << at_the_same << " times of 39\n";
+    }
+    if (failures == 0) std::cout << "savpe route: ok\n";
+    return failures == 0 ? 0 : 1;
+}

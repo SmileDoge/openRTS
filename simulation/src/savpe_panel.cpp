@@ -126,6 +126,19 @@ void SavpePanel::set_stops(std::vector<double> along, std::vector<double> length
     started_ = false;
 }
 
+void SavpePanel::change_stops(std::vector<double> along, std::vector<double> lengths, std::vector<double> arrival,
+                              std::vector<double> departure, const std::vector<int>& were) {
+    const bool counting = counting_, started = started_;
+    std::size_t target = 0;
+    for (std::size_t i = 0; i < were.size(); ++i)
+        if (were[i] >= 0 && static_cast<std::size_t>(were[i]) < target_) target = i + 1;
+    set_stops(std::move(along), std::move(lengths), std::move(arrival), std::move(departure));
+    started_ = started;
+    target_ = target;
+    counting_ = counting && target_ < along_.size();
+    last_place_.reset(); // metres of the path before
+}
+
 void SavpePanel::set_dates(const std::string_view today, const std::string_view base) {
     today_ = ascii16(today);
     base_ = ascii16(base);

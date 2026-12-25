@@ -102,6 +102,12 @@ struct TrainRoute {
     std::string name;
     std::vector<RouteLeg> legs;
     std::string error;
+    // Its number: build_route gives each route it makes a new one (0: not
+    // made by it), a copy keeps it. What was worked out for a route is told
+    // apart by this, not by the route's address: an edited path has its new
+    // route where the old one lay (testers 2026-12-25: the САВПЭ kept the
+    // stops of the path's first version).
+    std::uint64_t made = 0;
     [[nodiscard]] bool ok() const noexcept { return error.empty() && !legs.empty(); }
 };
 

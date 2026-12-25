@@ -1,6 +1,7 @@
 #include <openrts/simulation/train_route.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdlib>
 #include <functional>
@@ -297,7 +298,9 @@ std::vector<RouteCrossing> route_crossings(const TrackNetwork& network, const Tr
 }
 
 TrainRoute build_route(const TrackNetwork& network, const PathPlan& plan) {
+    static std::atomic<std::uint64_t> count{0};
     TrainRoute route;
+    route.made = ++count;
     route.name = plan.name;
     const auto* start = network.node(plan.start.node);
     if (!start || start->kind != formats::TrackNodeKind::vector) {

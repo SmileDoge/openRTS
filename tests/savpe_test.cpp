@@ -1527,6 +1527,85 @@ void recording_checks() {
           "leaving B for C, D passed: B's leaving recording; at C the one on the way, then C's");
 }
 
+// The path edited on the way (testers 2026-12-25): the new stops, the ride
+// going on: ПУСК not asked for again, the welcome not said twice.
+void carry_on_checks() {
+    using namespace openrts::simulation;
+    using Kind = SavpeAnnouncement::Kind;
+    const auto stop = [](const std::string& name, const std::uint32_t item) {
+        SavpeStop s;
+        s.name = name;
+        s.item = item;
+        s.length = 200.0;
+        s.voice = name + ".wav";
+        return s;
+    };
+    const auto a = stop("A", 1), b = stop("B", 3), c = stop("C", 5), side = stop("S", 7), d = stop("D", 9);
+    SavpePhrases phrases;
+    phrases.welcome = "welcome.wav";
+    phrases.next = "next.wav";
+    const auto run = [](SavpeDevice& device, const double place, const float speed, const float seconds) {
+        std::vector<SavpeAnnouncement> heard;
+        for (float t = 0.0f; t < seconds; t += 0.1f)
+            for (auto& said : device.update(place, speed, 0.1f)) heard.push_back(std::move(said));
+        return heard;
+    };
+    SavpeDevice first({a, b, c}, {200.0, 2000.0, 5000.0}, phrases);
+    first.set_keyed(true);
+    run(first, 190.0, 0.0f, 1.0f);
+    check(first.go().size() == 1, "ПУСК: the welcome");
+    check(run(first, 190.0, 0.0f, 16.0f).size() == 1, "at A: the next stop B said");
+    check(run(first, 1000.0, 20.0f, 1.0f).empty(), "on the way to B");
+
+    // S put in between B and C, C's metres others, D after it.
+    SavpeDevice edited({a, b, side, c, d}, {200.0, 2000.0, 3500.0, 5400.0, 8000.0}, phrases);
+    check(edited.carry_on(first) == std::vector<int>{0, 1, -1, 2, -1}, "which stop is which");
+    check(edited.started() && edited.welcomed() && edited.keyed() && edited.powered(), "ПУСК pressed, the welcome said");
+    check(run(edited, 1000.0, 20.0f, 1.0f).empty(), "nothing said twice as it goes on");
+    auto heard = run(edited, 1850.0, 20.0f, 0.5f);
+    check(heard.size() == 1 && heard[0].kind == Kind::arrival && heard[0].stop == 1, "arriving at B");
+    run(edited, 1990.0, 0.0f, 10.0f);
+
+    // Edited again standing at B: S gone. The time stood goes on.
+    SavpeDevice again({a, b, c, d}, {200.0, 2000.0, 5400.0, 8000.0}, phrases);
+    check(again.carry_on(edited) == std::vector<int>{0, 1, 3, 4}, "S no more");
+    heard = run(again, 1990.0, 0.0f, 6.0f);
+    check(heard.size() == 1 && heard[0].kind == Kind::departure && heard[0].stop == 2, "15 s at B in all: the next stop C, no welcome");
+    // ... and once more after "следующая": said once for C, for a new next stop again.
+    SavpeDevice same({a, b, c, d}, {200.0, 2000.0, 5400.0, 8000.0}, phrases);
+    same.carry_on(again);
+    check(run(same, 1990.0, 0.0f, 20.0f).empty(), "C said already");
+    SavpeDevice other({a, b, side, c, d}, {200.0, 2000.0, 3500.0, 5400.0, 8000.0}, phrases);
+    other.carry_on(again);
+    heard = run(other, 1990.0, 0.0f, 20.0f);
+    check(heard.size() == 1 && heard[0].stop == 2, "S is next now: said");
+    // Shortened to where it was, or nothing left of it: no trouble.
+    SavpeDevice none({}, {}, phrases);
+    check(none.carry_on(again).empty() && run(none, 1990.0, 0.0f, 20.0f).empty(), "no stops left");
+    SavpeDevice back({d}, {8000.0}, phrases);
+    check(back.carry_on(none) == std::vector<int>{-1} && back.started(), "stops again: ПУСК still pressed");
+
+    // The screen: the way counted goes on to the next stop there is now.
+    SavpePanel panel("эд4м");
+    panel.set_power(true);
+    SavpePanelInputs in;
+    for (int i = 0; i < 200; ++i) panel.update(0.1f, in);
+    panel.set_keyed(true);
+    panel.set_train(7161);
+    panel.set_stops({200.0, 2000.0, 5000.0}, {200.0, 200.0, 200.0});
+    in.place = 190.0;
+    panel.update(0.1f, in);
+    panel.press(SavpeKey::go);
+    panel.press(SavpeKey::go);
+    panel.update(0.1f, in);
+    check(panel.started() && panel.counting(), "ПУСК twice: the way to B counted");
+    panel.change_stops({200.0, 1500.0, 2000.0}, {200.0, 200.0, 200.0}, {}, {}, {0, -1, 1});
+    panel.update(0.1f, in);
+    check(panel.started() && panel.counting() && panel.texts()[4] == u"13", "a stop put in before B: counted to it, ПУСК not asked for again");
+    panel.set_stops({200.0, 1500.0, 2000.0}, {200.0, 200.0, 200.0});
+    check(!panel.started() && !panel.counting(), "another train's stops: from the start");
+}
+
 int main() {
     using namespace openrts;
     const auto parsed = formats::parse_sound_script(script);
@@ -1582,6 +1661,7 @@ int main() {
     voice_checks();
     own_voice_checks();
     recording_checks();
+    carry_on_checks();
     if (failures == 0) std::cout << "savpe: ok" << std::endl;
     return failures == 0 ? 0 : 1;
 }

@@ -1154,6 +1154,38 @@ void SavpeDevice::follow_silently(const double at) {
     }
 }
 
+std::vector<int> SavpeDevice::carry_on(const SavpeDevice& before) {
+    powered_ = before.powered_;
+    keyed_ = before.keyed_;
+    started_ = before.started_;
+    welcomed_ = before.welcomed_;
+    moved_ = before.moved_;
+    choice_ = before.choice_;
+    paused_ = before.paused_;
+    clock_ = before.clock_;
+    std::vector<int> were(stops_.size(), -1);
+    std::size_t next = 0;
+    for (std::size_t i = 0; i < stops_.size(); ++i) {
+        for (std::size_t k = next; k < before.stops_.size(); ++k) {
+            const auto& a = stops_[i];
+            const auto& b = before.stops_[k];
+            if (a.item != b.item || a.name != b.name) continue;
+            were[i] = static_cast<int>(k);
+            next = k + 1;
+            arrived_[i] = before.arrived_[k];
+            departed_[i] = before.departed_[k];
+            stood_[i] = before.stood_[k];
+            told_[i] = before.told_[k];
+            if (before.standing_at_ == k) {
+                standing_at_ = i;
+                standing_ = before.standing_;
+            }
+            break;
+        }
+    }
+    return were;
+}
+
 std::vector<SavpeAnnouncement> SavpeDevice::go() {
     std::vector<SavpeAnnouncement> out;
     if (!powered_ || stops_.empty()) return out;

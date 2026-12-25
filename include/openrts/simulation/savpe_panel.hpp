@@ -100,6 +100,11 @@ public:
     // the route as a timetable gives them.
     void set_stops(std::vector<double> along, std::vector<double> lengths, std::vector<double> arrival = {},
                    std::vector<double> departure = {});
+    // Another path for the same train (SavpeDevice::carry_on): its ПУСК
+    // stays pressed, the way it counts goes on to the stop next after those
+    // behind it. `were`: which of its stops till now each one is, -1 none.
+    void change_stops(std::vector<double> along, std::vector<double> lengths, std::vector<double> arrival,
+                      std::vector<double> departure, const std::vector<int>& were);
     void set_train(std::uint32_t number) noexcept { train_ = number; }
     void set_route(int route) noexcept { route_ = route; }
     // The dates of its date page («dd.mm.yy»): today's and its base's.

@@ -1647,6 +1647,7 @@ private:
     // leg its pieces were given its current.
     struct RouteSupplied {
         const simulation::TrainRoute* route = nullptr;
+        std::uint64_t made = 0; // its number (TrainRoute::made)
         std::size_t leg{};
         double to{};
     };

@@ -40,6 +40,7 @@ void SavpeVoice::make(const Setup& setup, const simulation::TrackNetwork& networ
     made_ = true;
     train_ = setup.train;
     route_ = setup.route;
+    route_made_ = setup.route ? setup.route->made : 0;
     script_path_ = setup.script;
     folder_ = setup.script.parent();
     announcer_.clear();
@@ -334,6 +335,12 @@ void SavpeVoice::make(const Setup& setup, const simulation::TrackNetwork& networ
     // The timetable's departures: "следующая" 15 s before each (none: 15 s
     // after the stop).
     device_.set_departures(departure_);
+}
+
+std::vector<int> SavpeVoice::carry_on(SavpeVoice&& before) {
+    announcer_ = std::move(before.announcer_);
+    said_ = std::move(before.said_);
+    return device_.carry_on(before.device_);
 }
 
 std::optional<double> SavpeVoice::locate(const simulation::Train& train) {

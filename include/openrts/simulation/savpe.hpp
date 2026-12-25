@@ -390,6 +390,12 @@ public:
     [[nodiscard]] bool welcomed() const noexcept { return welcomed_; }
     // ПУСК pressed since the power came (a device without the key: always).
     [[nodiscard]] bool started() const noexcept { return !keyed_ || started_; }
+    // Its train's path changed (edited on the way): it goes on where
+    // `before` was, its ПУСК pressed, its welcome said, ТЕСТ's pause, the
+    // time stood; a stop both have (one platform, in the same order) keeps
+    // what was said of it. Given for each stop here: which of `before`'s it
+    // is (-1: a new one).
+    std::vector<int> carry_on(const SavpeDevice& before);
     // The path's stops its timetable leaves out (savpe_left_out): the
     // welcome's "со всеми остановками, кроме" them.
     void set_left_out(std::vector<SavpeStop> stops) { left_out_ = std::move(stops); }

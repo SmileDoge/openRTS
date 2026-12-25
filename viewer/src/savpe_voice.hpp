@@ -51,9 +51,17 @@ public:
         std::uint32_t number = 0;
     };
     [[nodiscard]] bool fits(const Setup& setup) const noexcept {
-        return made_ && setup.train == train_ && setup.route == route_ && setup.script == script_path_ &&
-               setup.timetable_version == timetable_version_ && setup.number == number_;
+        return other_route(setup) && setup.route == route_ && (!setup.route || setup.route->made == route_made_);
     }
+    // All as it was made for but, may be, the route.
+    [[nodiscard]] bool other_route(const Setup& setup) const noexcept {
+        return made_ && setup.train == train_ && setup.script == script_path_ && setup.timetable_version == timetable_version_ &&
+               setup.number == number_;
+    }
+    // Made for the same train on another route (its path edited on the way):
+    // it goes on where `before` was, what is being said said to its end
+    // (SavpeDevice::carry_on, whose stops it gives).
+    std::vector<int> carry_on(SavpeVoice&& before);
     // The stops on the route and their voices; `log` gets a line of it.
     void make(const Setup& setup, const simulation::TrackNetwork& network, const core::Vfs& vfs, std::string& log);
 
@@ -131,6 +139,7 @@ private:
     bool made_ = false;
     std::uint64_t train_{};
     const simulation::TrainRoute* route_ = nullptr;
+    std::uint64_t route_made_ = 0; // its number (TrainRoute::made): an edited path's route may lie at the same address
     core::VirtualPath script_path_;
     core::VirtualPath folder_; // the script's folder: its files' paths start there
     simulation::SavpeDevice device_;

@@ -287,6 +287,8 @@ constexpr TextPair texts[] = {
     {"САВПЭ: switched on; it waits for ПУСК: the first ПУСК the welcome, ТЕСТ the pause off, the next stop 15 s before the departure",
      "САВПЭ: включена; ждёт ПУСК: первый ПУСК — приветствие, ТЕСТ снимает паузу, следующая — за 15 с до отправления"},
     {"САВПЭ: switched on", "САВПЭ: включена"},
+    {"САВПЭ: the train's path has changed: its stops taken anew, it goes on from where it was",
+     "САВПЭ: путь поезда изменился: остановки взяты заново, она продолжает с того же места"},
     {"САВПЭ: the first ПУСК: no welcome (the train is at its last stop)", "САВПЭ: первый ПУСК: без приветствия (поезд на конечной)"},
     {"САВПЭ: no welcome: no file добро пожаловать.wav (or welcome.wav, ласкаво просимо.wav) in %s",
      "САВПЭ: приветствия не будет: нет файла добро пожаловать.wav (или welcome.wav, ласкаво просимо.wav) в %s"},

@@ -3807,7 +3807,8 @@ void TrainView::route_supply_step() {
         const auto& leg = route->legs[progress->leg];
         const double back = (std::min)(progress->head, progress->tail);
         auto& done = route_supplied_[id];
-        if (done.route != route || done.leg != progress->leg) done = {.route = route, .leg = progress->leg, .to = back};
+        if (done.route != route || done.made != route->made || done.leg != progress->leg)
+            done = {.route = route, .made = route->made, .leg = progress->leg, .to = back};
         if (progress->authority <= done.to) continue;
         const auto changed = electrification_->supply_route(leg, done.to, progress->authority, *unit.train);
         done.to = progress->authority;
@@ -7257,6 +7258,10 @@ std::string TrainView::save_path(const std::uint64_t id, const std::string& name
     output.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
     output.close();
     load_user_paths();
+    // A path of this name the САВПЭ goes by (the timetable's, or the one the
+    // train was put on): read again.
+    savpe_timetable_route_path_.clear();
+    if (placed_path_ == clean) placed_route_.reset();
     return {};
 }
 
@@ -14785,6 +14790,9 @@ void TrainView::update_savpe(const float elapsed, audio::AudioEngine* sound) {
     // Driven by ПУСК when the cab has the key (USAVP_STB, USAVP_START).
     const bool keyed = savpe_panel_ && (savpe_controls_.go >= 0 || savpe_controls_.go_desk >= 0);
     if (!savpe_ || !savpe_->fits(setup)) {
+        // The same train, its path edited: it goes on from there.
+        std::unique_ptr<SavpeVoice> before;
+        if (savpe_ && savpe_->other_route(setup)) before = std::move(savpe_);
         off();
         savpe_ = std::make_unique<SavpeVoice>();
         ++savpe_made_;
@@ -14793,13 +14801,21 @@ void TrainView::update_savpe(const float elapsed, audio::AudioEngine* sound) {
         std::string log;
         savpe_->make(setup, *network_, *vfs_, log);
         if (!log.empty()) std::cout << log << '\n';
+        std::vector<int> were;
+        if (before) {
+            were = savpe_->carry_on(std::move(*before));
+            std::cout << tr("САВПЭ: the train's path has changed: its stops taken anew, it goes on from where it was") << '\n';
+        }
         // A timetable made before: its stops by the path's names now (the
         // version kept: only the names shown change).
         if (savpe_timetable_ && simulation::savpe_take_names(*savpe_timetable_, savpe_->all_stops()))
             std::cout << trf("САВПЭ: the timetable of train %u shows its stops by the path's names now", savpe_timetable_->number) << '\n';
         // The screen counts the way to the device's stops, by the timetable's times.
         if (savpe_panel_) {
-            savpe_panel_->set_stops(savpe_->device().along(), savpe_->lengths(), savpe_->arrival(), savpe_->departure());
+            if (before)
+                savpe_panel_->change_stops(savpe_->device().along(), savpe_->lengths(), savpe_->arrival(), savpe_->departure(), were);
+            else
+                savpe_panel_->set_stops(savpe_->device().along(), savpe_->lengths(), savpe_->arrival(), savpe_->departure());
             if (savpe_->line() >= 0) savpe_panel_->set_route(savpe_->line());
         }
         // The start menu's «make a САВПЭ timetable when the train appears»: once a train.

@@ -690,6 +690,18 @@ can choose it again.
 times for each path too (a 130 m train at most 120 km/h, every stop,
 strict and easy).
 
+### The path changed on the way
+
+The path edited in Track control, point by point or saved over the same
+name: the САВПЭ takes its stops anew and goes on from where the train is
+(2026-12-25, testers: it kept the path's first version). ПУСК stays
+pressed, the welcome is not said again, the time stood and what was said of
+a stop that stays are kept; a stop put in before the next one is the next
+now. Each route made has its number (`TrainRoute::made`): the new one often
+lies in memory where the old one lay, and was taken for it. In a network
+game the dispatcher's routes and switches change nothing here: the САВПЭ
+goes by the path of the timetable taken.
+
 ### The timetable while driving
 
 Ctrl+F11, or the Train window's "САВПЭ" section ("Show the САВПЭ
