@@ -1198,6 +1198,7 @@ struct ClockControls {
     int pace = 1;
     double reached = 1.0;
     int reached_for = 1; // the pace `reached` was counted at
+    float shown_for = 0.0f; // s the clock stays on the screen after it was wound
     int season = static_cast<int>(renderer::rts::Season::summer);
     // The RTS weather's order, then 3: a thunderstorm (rain with lightning).
     int weather = static_cast<int>(renderer::rts::Weather::clear);
@@ -1216,6 +1217,15 @@ struct ClockControls {
             .weather = weather == 3 ? renderer::rts::Weather::rain : static_cast<renderer::rts::Weather>(weather),
             .storm = weather == 3,
         };
+    }
+
+    // The clock alone wound on or back, `steps` of RTS's 150 s (its = and -
+    // without a scenario, 0x44DCB6).
+    void wind(const int steps) {
+        constexpr double day = renderer::rts::seconds_per_day;
+        time_of_day = std::fmod(time_of_day + 150.0 * steps, day);
+        if (time_of_day < 0.0) time_of_day += day;
+        shown_for = 2.0f;
     }
 
     // What the trains ran beyond a frame of `elapsed` s.
@@ -2865,7 +2875,7 @@ private:
     // shows it as well; below the FPS counter when that is on.
     static void draw_world_clock(const PanelState& panel, const ClockControls& clock) {
         const float faster = clock.speed * static_cast<float>(clock.pace);
-        if (!panel.show_clock && faster <= 1.0f) return;
+        if (!panel.show_clock && faster <= 1.0f && clock.shown_for <= 0.0f) return;
         const auto seconds = static_cast<long long>(clock.time_of_day) % 86400;
         char text[48];
         int length = std::snprintf(text, sizeof text, "%lld:%02lld:%02lld", seconds / 3600, seconds % 3600 / 60, seconds % 60);
@@ -2915,7 +2925,7 @@ private:
             const auto label = speed == 0.0f ? std::string(tr("pause")) : "x" + std::to_string(static_cast<int>(speed));
             if (ImGui::RadioButton(label.c_str(), clock.speed == speed)) clock.speed = speed;
         }
-        ImGui::SliderInt(tr("The whole game faster, times (Ctrl+ +/-)"), &clock.pace, 1, game_pace_limit, "x%d", ImGuiSliderFlags_AlwaysClamp);
+        ImGui::SliderInt(tr("The whole game faster, times (in a scenario Ctrl+ +/-)"), &clock.pace, 1, game_pace_limit, "x%d", ImGuiSliderFlags_AlwaysClamp);
 
         const char* seasons[] = {tr("Spring"), tr("Summer"), tr("Autumn"), tr("Winter")};
         ImGui::Combo(tr("Season"), &clock.season, seasons, 4);
@@ -3480,7 +3490,8 @@ struct FovKeys {
 
 // RTS's faster time (rts1.exe 0x4038A1, WM_KEYDOWN; not in a network game):
 // Ctrl and + a step faster, Ctrl and - a step slower, on the press and on the
-// key's repeats. The top row's as there, and the keypad's. In openRTS's keys
+// key's repeats. The whole game's in a scenario; without one the clock alone
+// goes on or back by them (ClockControls::wind). The top row's as there, and the keypad's. In openRTS's keys
 // Ctrl+= is a scenario's boarding: + is with Shift there, as it is written.
 [[nodiscard]] int pace_steps(GLFWwindow* window, FovKeys& state, const float seconds, const bool rts_keys) {
     const auto down = [window](const int key) { return key_down(window, key); };
@@ -6308,14 +6319,23 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
 #endif
         auto frame_input = scene_input(window.get(), input);
         if (frame_input.clock) panel.show_clock = !panel.show_clock;
-        if (const int faster = pace_steps(window.get(), pace_keys, elapsed, key_layout() == KeyLayout::rts); faster != 0 && fov_keyboard_free)
-            clock.pace = std::clamp(clock.pace + faster, 1, game_pace_limit);
-        // OPENRTS_TEST_PACE=<n>[@<s>] (automated runs): so many times as fast, from then on.
+        clock.shown_for = (std::max)(clock.shown_for - elapsed, 0.0f);
+        const auto faster_by = [&](const int steps) {
+            if (scene.in_scenario()) clock.pace = std::clamp(clock.pace + steps, 1, game_pace_limit);
+            else if (!scene.networked() && loading.done) clock.wind(steps);
+        };
+        if (const int steps = pace_steps(window.get(), pace_keys, elapsed, key_layout() == KeyLayout::rts); steps != 0 && fov_keyboard_free) faster_by(steps);
+        // OPENRTS_TEST_PACE=<n>[@<s>] (automated runs): so many times as fast, from then on;
+        // with a sign (+3@10) as many presses of the keys, once.
         if (static const char* test = std::getenv("OPENRTS_TEST_PACE"); test && loading.done) {
             static double since = 0.0;
+            static bool pressed = false;
             int asked = 1;
             double at = 0.0;
-            if (std::sscanf(test, "%d@%lf", &asked, &at) >= 1 && since >= at) clock.pace = std::clamp(asked, 1, game_pace_limit);
+            if (std::sscanf(test, "%d@%lf", &asked, &at) >= 1 && since >= at) {
+                if (*test != '+' && *test != '-') clock.pace = std::clamp(asked, 1, game_pace_limit);
+                else if (!std::exchange(pressed, true)) faster_by(asked);
+            }
             since += elapsed;
         }
         // A network game's time is the server's; the editor's session goes as it is.

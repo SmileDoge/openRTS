@@ -2528,6 +2528,7 @@ public:
     // "@@ <part>" lines: the junctions, the trains (TrainView::save_game),
     // the scenario (ActivityView::save).
     [[nodiscard]] bool networked() const override { return net_ != nullptr; }
+    [[nodiscard]] bool in_scenario() const override { return activity_ != nullptr; }
     [[nodiscard]] bool networked_without_train() const override { return net_ && net_->without_train(); }
     // The script mods' world (game_mods_world.hpp), made on its first use;
     // its parts asked anew each time (the signals come as they load).

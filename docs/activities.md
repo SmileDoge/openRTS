@@ -275,9 +275,15 @@ that way: Novokuznetsk's "Скорый поезд 77" after the shunting, Kuban'
 
 ## Faster time (2026-12-25)
 
-As in RTS: Ctrl and + makes the whole game a step faster, Ctrl and - a step
-slower, from x1 to x48 (held: on and on). Any single player game, not only a
-scenario; in a network game the server's clock is everyone's.
+As in RTS, by whether a scenario runs (single player; in a network game the
+server's clock is everyone's):
+
+- **In a scenario** Ctrl and + makes the whole game a step faster, Ctrl and -
+  a step slower, from x1 to x48 (held: on and on): with the clock alone ahead
+  the traffic and the timetable would fall apart.
+- **Without one** the same keys wind the clock alone, 2.5 minutes a step: the
+  sun, the light and the weather follow, the trains run as they did. The whole
+  game faster is there in the clock's panel ("The whole game faster").
 
 - **Keys:** Ctrl+Num+ and Ctrl+Num-; Ctrl+= and Ctrl+- on the top row, with
   openRTS's key layout Ctrl+Shift+= (Ctrl+= is the boarding there).
@@ -293,13 +299,17 @@ scenario; in a network game the server's clock is everyone's.
   all of them goes slower than asked, and the clock says how fast:
   "x48 (x20)". The clock and the trains stay together.
 - A saved game starts at x1.
-- Automated runs: `OPENRTS_TEST_PACE=<n>[@<s>]`.
+- Automated runs: `OPENRTS_TEST_PACE=<n>[@<s>]`; with a sign (`+3@10`) so
+  many presses of the keys.
 
 In RTS (`rts1.exe`, CONFIRMED): the factor is `0x61D608`, 1..48 by 1, the keys
 Ctrl+= and Ctrl+- (`0x4038A1`, `0x4038F8`), not in a network game. The main
 loop runs the trains' step (`0x424488`) that many times with the frame's `dt`
-and moves the clock by `dt` each time (`0x550DF4`), and turns the clock on the
-screen on (`0x61D55C`). The scenario's tick (`0x530D4C`) comes once a frame
+and moves the clock by `dt` each time (`0x550DF4`, `0x44DCFC`), and turns the
+clock on the screen on (`0x61D55C`). Without a scenario (`0x61D7CC` is 0) the
+loop at `0x44DC43` instead adds 150 s to the clock for every frame = is held and
+takes 150 s for -, 600 s with Shift, the trains not run; it does so only with
+`timeacceleration` set (`0x5E1682`, the flag 2 of `0x61D568`). The scenario's tick (`0x530D4C`) comes once a frame
 with the frame's `dt`; openRTS counts `Suspend` by the game's time instead.
 
 ## Not yet

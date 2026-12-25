@@ -420,6 +420,9 @@ public:
     // Seconds the trains ran in the last update beyond its frame's
     // (SceneClock::pace): the clock goes on by them too.
     [[nodiscard]] virtual double time_ahead() const { return 0.0; }
+    // A scenario runs: Ctrl and +/- make the whole game faster, else they
+    // wind the clock alone (as RTS).
+    [[nodiscard]] virtual bool in_scenario() const { return false; }
     // Saved games (docs/saves.md): `name` written into saves_folder() (an
     // error, or empty); a file put back over this game (the same route and
     // scenario); the names there. Empty folder: this scene has no saves.

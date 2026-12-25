@@ -1,6 +1,6 @@
 # The car editor (plan)
 
-Status: **a plan only** (2026-12-25). No code yet. It builds on the map
+Status: **a plan** (2026-12-25), the code begun with stage 0. It builds on the map
 editor's shell and prefabs (`editor.md`, `scene.md`), the consist editor
 (`consist-editor.md`, stages 3–5) and the car's components
 (`car-architecture.md`).
