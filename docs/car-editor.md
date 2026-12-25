@@ -1,9 +1,9 @@
 # The car editor
 
 Status: a plan (2026-12-25) with **stage 1 built**: a car's data in the
-Inspector and the mode a car opens in ("Built" below); the rest is not. It
-builds on the map
-editor's shell and prefabs (`editor.md`, `scene.md`), the consist editor
+Inspector and the mode a car opens in, and of stage 2 the coupling planes
+("Built" below); the rest is not. It builds on the map editor's shell and
+prefabs (`editor.md`, `scene.md`), the consist editor
 (`consist-editor.md`, stages 3–5) and the car's components
 (`car-architecture.md`).
 
@@ -134,20 +134,35 @@ never written:
 say of it and the data that are its own (a coupler's, the wheels'
 radius).
 
+**The coupling planes.** "Coupled" shows the same car at both ends of the
+open one and the two planes they meet in. A plane is half the car's length
+from the model's middle, so both planes are one number, the car's length:
+a plane dragged by its handle moves the other as far, the cars beside it
+come nearer or go away at once. By the centimetre, with Shift by the
+millimetre; Esc while dragging gives it up. Let go, the length goes into
+the project as one step of the undo, and the consist, its pictures and the
+trains in the game take it. The two ends apart need a field the files do
+not have.
+
+The Studio of a car is at least half as high as the screen: the consist's
+window under it gives way and has its height back when the car leaves the
+Studio.
+
 The car's pictures and models are its own renderer's; they are let go when
 the car is closed, or after 8 s of not being shown.
 
 **MCP:** `car_open`, `car_tree` (the parts, by depth, by a search, with
 their boxes), `car_view` (what is shown, the chosen part, a click at a
-point, the eye); `editor_state` has `work`: map, consist or car.
+point, the eye, `coupled`); `editor_state` has `work`: map, consist or car.
 
 **Files:** `editor/src/car_tree.cpp` (the tree, a ray's hit),
 `editor/src/car_view.cpp` (the windows), `include/openrts/editor/car_eye.hpp`
 (where the picture is seen from), `viewer/src/consist_studio.cpp` (the
 drawing); tests `car_tree_test`, `car_view_test`.
 
-**Not there yet:** moving parts, bindings, a car's own file, "New car from
-a model", "Play" that puts the open car on a track by itself.
+**Not there yet:** the attach points on the car, moving parts, bindings,
+a car's own file, "New car from a model", "Play" that puts the open car on
+a track by itself.
 
 ## The idea in one paragraph
 

@@ -103,6 +103,8 @@ void CarView::update(CarViewFrame frame) {
     std::erase_if(left_, [](auto& one) { return !one.valid() || one.wait_for(std::chrono::seconds(0)) == std::future_status::ready; });
     if (!item_) return;
     if (reading_.valid() && reading_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) took_tree(reading_.get());
+    // The cars stand by the data of now, whatever is still being read.
+    if (frame_.data && placed_revision_ != frame_.data->revision()) place_cars();
     if (!frame_.data || !frame_.held || reading_.valid()) return;
     // The project's data of it changed, or the game's files are others (a
     // route's own): read again, the old tree stays till then.
@@ -124,19 +126,31 @@ void CarView::read_aside() {
     cancel_ = std::make_shared<std::atomic<bool>>(false);
     if (!tree_) reading_since_ = ImGui::GetTime();
     reading_ = std::async(std::launch::async, [files = frame_.held, item = *item_, car, cancel = cancel_] { return read_car_tree(*files, item, car, cancel.get()); });
-    // Its picture: the one car on the track.
-    scene_ = {};
+    place_cars();
+}
+
+// Its picture: the one car on the track; while its coupling planes are
+// shown, the same car coupled at both its ends.
+void CarView::place_cars() {
+    const auto& car = frame_.data->car(*item_);
+    placed_revision_ = frame_.data->revision();
     ConsistSceneCar placed;
     placed.engine = item_->engine;
     placed.folder = item_->folder;
     placed.name = item_->name;
     placed.read = car.ok();
     placed.model = true;
-    placed.length = car.ok() && car.length > 0.5f ? (std::min)(car.length, consist_longest_car) : consist_unread_length;
-    placed.rear = placed.length;
-    scene_.length = placed.length;
-    scene_.cars.push_back(std::move(placed));
-    scene_.key = mixed(std::hash<std::string>{}(companion_name(*item_)), static_cast<std::uint64_t>(scene_.length * 1000.0f)) | 1u;
+    placed.length = plane_held_ != 0 ? plane_length_ : car.ok() && car.length > 0.5f ? (std::min)(car.length, consist_longest_car) : consist_unread_length;
+    const std::size_t count = planes_ && car.ok() ? 3 : 1;
+    scene_ = {};
+    scene_.length = placed.length * static_cast<float>(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        placed.index = i;
+        placed.front = placed.length * static_cast<float>(i);
+        placed.rear = placed.front + placed.length;
+        scene_.cars.push_back(placed);
+    }
+    scene_.key = mixed(mixed(std::hash<std::string>{}(companion_name(*item_)), static_cast<std::uint64_t>(std::lround(placed.length * 10000.0f))), count) | 1u;
 }
 
 void CarView::took_tree(CarTree tree) {
@@ -173,6 +187,8 @@ void CarView::close() {
     if (reading_.valid()) left_.push_back(std::move(reading_));
     reading_ = {};
     item_.reset();
+    planes_ = false;
+    plane_held_ = 0;
     tree_.reset();
     chosen_.clear();
     chosen_part_ = -1;
@@ -249,6 +265,117 @@ void CarView::take_seat() {
 void CarView::show(const Shown shown) {
     if (shown == Shown::cab && !has_cab()) return;
     shown_ = shown;
+}
+
+void CarView::show_planes(const bool shown) {
+    planes_ = shown;
+    plane_held_ = 0;
+    if (shown && shown_ == Shown::cab) shown_ = Shown::outside;
+    if (item_ && frame_.data) place_cars();
+}
+
+// The planes a car touches its neighbours in: half its length from its
+// middle, so both move together. Dragged along the car; the length goes
+// into the project once let go. True: a plane has the mouse.
+bool CarView::planes(const CarEye& seen, const ImVec2 corner, const bool hovered) {
+    if (!planes_ || shown_ == Shown::cab || !tree_ || !tree_->ok() || !item_) return false;
+    const auto& io = ImGui::GetIO();
+    const auto* field = frame_.data->field(*item_, "length");
+    const bool locked = !field || !frame_.data->locked(*item_).empty();
+    const float length = scene_.cars.front().length;
+    auto* draw = ImGui::GetWindowDrawList();
+    const auto at = [&](const glm::vec3& point) -> std::optional<ImVec2> {
+        const auto pixel = seen.pixel(point, width_, height_);
+        if (!pixel) return std::nullopt;
+        return ImVec2{corner.x + pixel->x, corner.y + pixel->y};
+    };
+    constexpr float grip = 1.06f; // the couplers' axis over the rails, m
+    const float reach = look::px(13.0f);
+    // Where along the car the pointer is, on the line of the couplers' axis.
+    const auto along = [&]() -> std::optional<float> {
+        const auto way = seen.ray(io.MousePos.x - corner.x, io.MousePos.y - corner.y, width_, height_);
+        const glm::vec3 axis{0.0f, 0.0f, 1.0f}, between = seen.from - glm::vec3{0.0f, grip, 0.0f};
+        const float b = glm::dot(way, axis), d = glm::dot(way, between), e = glm::dot(axis, between), under = 1.0f - b * b;
+        if (under < 1e-4f) return std::nullopt; // looked at along it
+        return (e - b * d) / under;
+    };
+    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) plane_dropped_ = false;
+    bool busy = plane_held_ != 0 || plane_dropped_;
+    for (const int end : {1, -1}) {
+        const float z = 0.5f * length * static_cast<float>(end);
+        const auto centre = at({0.0f, grip, z});
+        const auto a = at({-1.5f, 0.35f, z}), b = at({1.5f, 0.35f, z}), c = at({1.5f, 1.9f, z}), d = at({-1.5f, 1.9f, z});
+        const auto out = at({0.0f, grip, z + 0.9f}), in = at({0.0f, grip, z - 0.9f});
+        if (!centre || !a || !b || !c || !d || !out || !in) continue;
+        const bool over = !busy && hovered && !locked && std::hypot(io.MousePos.x - centre->x, io.MousePos.y - centre->y) < reach;
+        const bool held = plane_held_ == end, lit = over || held;
+        const ImVec4 colour = lit ? look::colour::accent_hovered : look::colour::axis_z;
+        draw->AddQuadFilled(*a, *b, *c, *d, look::u32(colour, lit ? 0.26f : 0.15f));
+        draw->AddQuad(*a, *b, *c, *d, look::u32(colour, 0.95f), look::px(1.5f));
+        if (!locked) {
+            // The handle: along the car both ways.
+            const float thick = look::px(lit ? 3.0f : 2.0f), tip = look::px(8.0f);
+            for (const auto& to : {*out, *in}) {
+                const ImVec2 way{to.x - centre->x, to.y - centre->y};
+                const float far_off = std::hypot(way.x, way.y);
+                if (far_off < tip * 1.5f) continue;
+                const ImVec2 unit{way.x / far_off, way.y / far_off};
+                const float shown = (std::min)(far_off, look::px(46.0f));
+                const ImVec2 end_at{centre->x + unit.x * shown, centre->y + unit.y * shown};
+                draw->AddLine(*centre, {end_at.x - unit.x * tip, end_at.y - unit.y * tip}, look::u32(colour), thick);
+                draw->AddTriangleFilled(end_at, {end_at.x - unit.x * tip - unit.y * tip * 0.6f, end_at.y - unit.y * tip + unit.x * tip * 0.6f},
+                                        {end_at.x - unit.x * tip + unit.y * tip * 0.6f, end_at.y - unit.y * tip - unit.x * tip * 0.6f}, look::u32(colour));
+            }
+            draw->AddCircleFilled(*centre, look::px(lit ? 7.0f : 5.5f), look::u32(colour));
+            draw->AddCircle(*centre, look::px(lit ? 7.0f : 5.5f), look::u32(look::colour::base, 0.8f), 0, look::px(1.5f));
+        }
+        if (over) {
+            ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+            busy = true;
+            if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+                if (const auto where = along()) {
+                    plane_held_ = end;
+                    plane_grab_ = *where - z;
+                    plane_length_ = length;
+                }
+        }
+    }
+    if (plane_held_ != 0) {
+        dragged_ = true; // the click chooses nothing
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+            plane_held_ = 0;
+            plane_dropped_ = true;
+            place_cars();
+        } else if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+            if (const auto where = along()) {
+                // By the centimetre; with Shift by the millimetre.
+                const float step = io.KeyShift ? 0.001f : 0.01f;
+                const float half = std::round((*where - plane_grab_) * static_cast<float>(plane_held_) / step) * step;
+                const float now = std::clamp(2.0f * half, 1.0f, consist_longest_car);
+                if (now != plane_length_) {
+                    plane_length_ = now;
+                    place_cars();
+                }
+            }
+        } else {
+            plane_held_ = 0;
+            json5::Value value;
+            value.kind = json5::Kind::number;
+            value.number = std::round(static_cast<double>(plane_length_) * 1000.0) / 1000.0;
+            const auto before = frame_.data->value(*item_, "length", false);
+            if (before && std::abs(before->now.number - value.number) > 1e-4)
+                if (const auto error = frame_.data->set(std::span(&*item_, 1), "length", value); !error.empty()) look::toast(look::Icon::error, error, look::Tone::bad);
+            place_cars();
+        }
+    }
+    // The length in words over the car's middle.
+    if (const auto top = at({0.0f, 0.2f, 0.0f})) {
+        const bool fine = std::abs(length * 100.0f - std::round(length * 100.0f)) > 0.03f; // set by the millimetre
+        const auto text = fine ? trf("Length %.3f m: from plane to plane", static_cast<double>(length)) : trf("Length %.2f m: from plane to plane", static_cast<double>(length));
+        const auto size = ImGui::CalcTextSize(text.c_str());
+        plate_text(draw, {std::floor(top->x - size.x * 0.5f), std::floor((std::min)(top->y + size.y, corner.y + height_ - size.y * 3.2f))}, text.c_str());
+    }
+    return busy;
 }
 
 void CarView::look_at_chosen() {
@@ -492,6 +619,11 @@ void CarView::picture_buttons() {
     mode(Shown::outside, look::Icon::eye, tr("Outside"), true);
     if (has_cab()) mode(Shown::cab, look::Icon::sliders, tree_ && tree_->item.engine ? tr("Cab") : tr("Salon"), false);
     mode(Shown::section, look::Icon::layers, tr("See-through"), false);
+    if (tree_ && tree_->ok() && shown_ != Shown::cab) {
+        const look::ButtonLook coupled{.selected = planes_};
+        ui::same_line_if_fits(look::button_width(look::Icon::magnet, tr("Coupled"), coupled));
+        if (look::button(look::Icon::magnet, tr("Coupled"), coupled)) show_planes(!planes_);
+    }
     const look::ButtonLook to_chosen{.quiet = true, .enabled = chosen_part_ > 0};
     ui::same_line_if_fits(look::button_width(look::Icon::centre, tr("Show the chosen"), to_chosen));
     if (look::button(look::Icon::centre, tr("Show the chosen"), to_chosen)) look_at_chosen();
@@ -516,6 +648,7 @@ void CarView::picture() {
     if (ImGui::IsItemActivated()) dragged_ = false;
     auto& eye = this->eye();
     const bool inside = shown_ == Shown::cab;
+    const bool holds = plane_held_ != 0 || plane_dropped_; // a coupling plane has the mouse, not the eye
     const auto kept = [&](glm::vec3 at) {
         // Within the cab, and not far from the car.
         glm::vec3 low{-6.0f, -1.0f, -0.5f * scene_.length - 6.0f}, high{6.0f, 8.0f, 0.5f * scene_.length + 6.0f};
@@ -524,7 +657,7 @@ void CarView::picture() {
                 if (part.key == "cab" && part.placed()) low = to_glm(part.low), high = to_glm(part.high);
         return glm::clamp(at, low, high);
     };
-    if (active && (io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f)) {
+    if (active && !holds && (io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f)) {
         const auto button = ImGui::IsMouseDown(ImGuiMouseButton_Left) ? ImGuiMouseButton_Left : ImGui::IsMouseDown(ImGuiMouseButton_Right) ? ImGuiMouseButton_Right : ImGuiMouseButton_Middle;
         const auto travelled = ImGui::GetMouseDragDelta(button, io.MouseDragThreshold);
         if (travelled.x != 0.0f || travelled.y != 0.0f) dragged_ = true;
@@ -561,6 +694,7 @@ void CarView::picture() {
         car.low = box_low_;
         car.high = box_high_;
         car.key = mark_key_;
+        car.index = scene_.cars.size() / 2;
         ConsistViewAsk ask;
         ask.kind = ConsistViewAsk::Kind::car;
         ask.car = &car;
@@ -599,11 +733,14 @@ void CarView::picture() {
                     draw->AddLine({a.x + one->x, a.y + one->y}, {a.x + other->x, a.y + other->y}, look::u32(look::colour::accent_hovered, 0.55f), look::px(1.0f));
         draw->PopClipRect();
     }
+    draw->PushClipRect(a, b, true);
+    const bool on_plane = planes(car_eye(eye.target, eye.yaw, eye.pitch, eye.distance), a, hovered);
+    draw->PopClipRect();
     // Chosen by a click; what is under the pointer named.
     const bool clicked = ImGui::IsItemDeactivated() && !dragged_ && ImGui::IsMouseReleased(ImGuiMouseButton_Left);
     const bool twice = hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
-    const auto under = tree_ && ((hovered && !active) || clicked || twice) ? part_at((io.MousePos.x - a.x) / width_, (io.MousePos.y - a.y) / height_) : -1;
-    if (clicked || (twice && under > 0)) (void)choose(under > 0 ? tree_->parts[static_cast<std::size_t>(under)].key : std::string());
+    const auto under = tree_ && !on_plane && ((hovered && !active) || clicked || twice) ? part_at((io.MousePos.x - a.x) / width_, (io.MousePos.y - a.y) / height_) : -1;
+    if ((clicked && !on_plane) || (twice && under > 0)) (void)choose(under > 0 ? tree_->parts[static_cast<std::size_t>(under)].key : std::string());
     if (twice && under > 0) look_at_chosen();
     if (!tree_ || shown.loading > 0 || reading_.valid()) {
         const std::string text = shown.loading > 0 ? trf("Models loading: %d", shown.loading) : std::string(tr("The car is being read..."));
@@ -612,7 +749,7 @@ void CarView::picture() {
     if (under > 0 && !active) plate_text(draw, {a.x + em * 0.6f, b.y - em * 1.6f}, tree_->parts[static_cast<std::size_t>(under)].name.c_str());
     else if (!active) {
         const char* text = inside ? tr("Drag: look round. Wheel: forward.") : tr("Drag: look round. Wheel: closer.");
-        if (inside && shown.texture) plate_text(draw, {a.x + em * 0.6f, b.y - em * 1.6f}, text);
+        if (shown.texture) plate_text(draw, {a.x + em * 0.6f, b.y - em * 1.6f}, text);
         else draw->AddText({a.x + em * 0.6f, b.y - em * 1.6f}, look::u32(look::colour::text_dim), text);
     }
 }
@@ -640,16 +777,22 @@ bool CarView::draw_part() {
     if (!tree_ || chosen_part_ <= 0 || !frame_.panel) return false;
     const auto& part = tree_->parts[static_cast<std::size_t>(chosen_part_)];
     if (look::begin_card("car_part", part.name.c_str(), icon_of(part.kind))) {
-        if (!part.note.empty()) look::hint(part.note.c_str());
+        // A model that can be chosen here is said once: the choice, its
+        // whole path under it.
+        const std::string path = part.kind == CarPartKind::model && part.model >= 0 && !part.fields.empty() && frame_.panel->can_change(*item_, part.fields.front())
+                                     ? tree_->models[static_cast<std::size_t>(part.model)].path.str()
+                                     : std::string();
+        if (!part.note.empty() && path.empty()) look::hint(part.note.c_str());
         if (!part.facts.empty()) {
             look::begin_form("##facts", 0.40f);
             for (const auto& [name, value] : part.facts) {
+                if (!path.empty() && value == path) continue;
                 look::form_row(name.c_str());
                 wrapped_path(value);
             }
             look::end_form();
         }
-        if (!part.fields.empty()) frame_.panel->draw_part(std::span(&*item_, 1), part.fields);
+        if (!part.fields.empty()) frame_.panel->draw_part(std::span(&*item_, 1), part.fields, path);
         if (look::button(look::Icon::centre, tr("Show the chosen"))) look_at_chosen();
         ImGui::SameLine();
         if (look::button(look::Icon::none, tr("To the whole car"), {.quiet = true})) (void)choose("");
@@ -694,6 +837,7 @@ std::string CarView::state_json() const {
     }
     mcp::set_member(state, "chosen", mcp::string_value(chosen_));
     mcp::set_member(state, "shown", mcp::string_value(shown_key(shown_)));
+    mcp::set_member(state, "coupled", mcp::boolean_value(planes_));
     const auto& eye = this->eye();
     mcp::set_member(state, "yaw", mcp::number_value(eye.yaw));
     mcp::set_member(state, "pitch", mcp::number_value(eye.pitch));
@@ -815,10 +959,12 @@ void CarView::add_tools(mcp::Endpoint& endpoint, std::function<void(const StockI
                        "eye, the models still loading). Sets what is given: shown (outside, cab, section: the body seen through), choose (a part's "
                        "key of car_tree, \"\" the whole car: outlined in the picture, shown in the Inspector), focus (true: the eye goes to the "
                        "chosen part), pick {x, y} (0..1 of the picture: chooses what is seen there, as a click does), yaw, pitch (radians), "
-                       "distance (m), target [x, y, z] (m in the car: x right, y up, z its front).",
+                       "distance (m), target [x, y, z] (m in the car: x right, y up, z its front), coupled (true: the same car coupled at both "
+                       "its ends, with the planes they meet in: half the car's length from its middle).",
         .input_schema = object_schema({{"shown", typed_schema("string", "outside, cab or section.")},
                                        {"choose", typed_schema("string", "A part's key; empty: the whole car.")},
                                        {"focus", typed_schema("boolean", "The eye to the chosen part.")},
+                                       {"coupled", typed_schema("boolean", "With the same car at both ends and the coupling planes.")},
                                        {"pick", typed_schema("object", "{x, y}, 0..1 of the picture from its top left.")},
                                        {"yaw", typed_schema("number", "Round the car, radians (0: before its front).")},
                                        {"pitch", typed_schema("number", "Above it, radians.")},
@@ -841,6 +987,7 @@ void CarView::add_tools(mcp::Endpoint& endpoint, std::function<void(const StockI
                     else if (mode->string == "outside") show(Shown::outside);
                     else return reply(mcp::text_result("shown: outside, cab or section", true));
                 }
+                if (const auto* coupled = args.find("coupled"); coupled && coupled->is_boolean()) show_planes(coupled->boolean);
                 if (const auto* part = args.find("choose"); part && part->is_string())
                     if (!choose(part->string)) return reply(mcp::text_result("no part " + part->string + ": car_tree lists them", true));
                 if (const auto* at = args.find("pick")) {

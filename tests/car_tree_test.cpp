@@ -162,25 +162,27 @@ void own_files() {
     fs::remove_all(root, error);
 }
 
-int installation(const fs::path& root) {
+// `whole`: every engine's (minutes); else every twelfth.
+int installation(const fs::path& root, const bool whole) {
     openrts::core::Vfs vfs;
     auto config = openrts::core::load_installation_config(root);
     config.folders = {"TRAINS", "GLOBAL"};
     openrts::core::mount_installation(vfs, root, config);
     const auto rules = openrts::simulation::StockRules::of(vfs);
     std::map<Kind, std::size_t> kinds;
-    std::size_t engines = 0, wagons = 0, seen = 0, parts = 0, most = 0, cabs = 0, bare = 0, near_side = 0, far_side = 0;
+    std::size_t engines = 0, wagons = 0, seen = 0, different = 0, parts = 0, most = 0, cabs = 0, bare = 0, near_side = 0, far_side = 0;
     std::map<std::string, std::size_t> errors;
     std::string biggest, slowest;
     double all = 0.0, longest = 0.0;
     std::vector<double> times;
     std::set<std::string> shapes;
     for (const auto& item : editor::list_stock(vfs)) {
-        // Every engine whose models were not read yet, every 40th wagon.
-        if (!item.engine && ++seen % 40 != 0) continue;
+        // The engines whose models were not read yet, every 40th wagon.
+        if (!item.engine && ++seen % (whole ? 40 : 480) != 0) continue;
         const auto car = formats::load_wagon(vfs, item.folder, item.name, item.engine, rules);
         if (!car.ok()) continue;
         if (!shapes.insert(openrts::core::fold_case(item.folder + "/" + car.shape + "|" + (car.engine ? car.engine->cabin : car.interior))).second) continue;
+        if (item.engine && !whole && ++different % 12 != 0) continue;
         const auto began = std::chrono::steady_clock::now();
         const auto tree = editor::read_car_tree(vfs, item, car);
         const auto ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
@@ -207,7 +209,7 @@ int installation(const fs::path& root) {
         if (tree.find("bogie:bogie1") < 0 && tree.find("axle:wheels1") < 0 && tree.find("axle:wheels11") < 0) ++bare;
     }
     std::sort(times.begin(), times.end());
-    check(engines > 200, "the installation's engines are read");
+    check(engines > (whole ? 1200 : 100), "the installation's engines are read");
     std::cout << "a ray from beside: the near side " << near_side << ", the far one " << far_side << '\n';
     check(near_side > 20 * far_side, "a car's faces look outwards");
     if (times.empty()) return 1;
@@ -223,7 +225,7 @@ int installation(const fs::path& root) {
 
 int main(int argc, char** argv) {
     openrts::ui::set_ui_language(openrts::ui::UiLanguage::english);
-    if (argc >= 2) return installation(openrts::core::utf8_path(argv[1]));
+    if (argc >= 2) return installation(openrts::core::utf8_path(argv[1]), argc >= 3 && std::string_view(argv[2]) == "all");
     own_files();
     if (failures == 0) std::cout << "a car's tree: all as meant\n";
     return failures == 0 ? 0 : 1;

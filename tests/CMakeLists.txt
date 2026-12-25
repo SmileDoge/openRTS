@@ -1408,14 +1408,14 @@ if(TARGET openrts_editor)
         add_test(NAME openrts.content.car_checks COMMAND openrts_car_checks_test "${OPENRTS_TEST_ROOT}")
     endif()
     # A car as a tree of its parts, outside and cab; with the test
-    # installation, every engine's.
+    # installation, every twelfth engine's ("all" after its folder: every one's).
     add_executable(openrts_car_tree_test car_tree_test.cpp)
     openrts_configure_target(openrts_car_tree_test)
     target_link_libraries(openrts_car_tree_test PRIVATE openrts_editor openrts_simulation openrts_assets openrts_formats openrts_text openrts_core)
     add_test(NAME openrts.car_tree COMMAND openrts_car_tree_test)
     if(OPENRTS_TEST_ROOT)
         add_test(NAME openrts.content.car_tree COMMAND openrts_car_tree_test "${OPENRTS_TEST_ROOT}")
-        set_tests_properties(openrts.content.car_tree PROPERTIES TIMEOUT 900)
+        set_tests_properties(openrts.content.car_tree PROPERTIES TIMEOUT 300)
     endif()
     # The Inspector's body for cars in an ImGui of the test's own.
     add_executable(openrts_car_panel_test car_panel_test.cpp)

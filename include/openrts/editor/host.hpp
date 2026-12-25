@@ -264,6 +264,7 @@ struct CarViewAsk {
     enum class Shown : std::uint8_t { outside, cab, section } shown = Shown::outside;
     glm::vec3 target{0.0f, 2.0f, 0.0f}; // yaw, pitch and distance: the ask's (distance 0: the eye at it)
     float body = 0.30f;                 // section: how much of the body is seen
+    std::size_t index = 0;              // which of the scene's cars it is; the others are coupled to it
     std::span<const std::int32_t> gear; // section: the body's nodes left whole
     // Outlined, through whatever stands before it: nodes of the body's
     // model, or of the cab's (`in_cab`), or of the load's (`in_load`); a

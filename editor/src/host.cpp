@@ -370,6 +370,12 @@ struct Host::Impl {
     // (follow_work) and the switch at the menu's right.
     enum class Work { map, consist, car } work = Work::map;
     bool car_studio = false; // the Studio window shows the car, not the consist
+    struct GaveWay {
+        ImGuiID node = 0;
+        float before = 0.0f, now = 0.0f;
+    };
+    std::vector<GaveWay> gave_way; // room_for_car()
+    bool studio_roomy = false;
     const void* work_window = nullptr; // the window with the keys, last frame
     ClaimedWindows claimed;            // Host::claim_windows
     bool build_after_save = false; // Ctrl+S during a build: built again after it
@@ -1353,6 +1359,38 @@ struct Host::Impl {
         // The ratio is the upper part's.
         ImGui::DockContextQueueDock(ImGui::GetCurrentContext(), root->HostWindow, root, window, ImGuiDir_Down, 1.0f - high / full, true);
         consist_place = ConsistPlace::made;
+    }
+
+    // A car's Studio is at least half as high as the screen: what stands
+    // under it gives way, and has its height back once the car leaves the
+    // Studio (unless it was given another by hand).
+    void room_for_car() {
+        const auto set_low = [](ImGuiDockNode& low, const float height) {
+            low.SizeRef.y = height;
+            low.ParentNode->ChildNodes[0]->SizeRef.y = low.ParentNode->Size.y - height - ImGui::GetStyle().DockingSeparatorSize;
+        };
+        if (!car_studio) {
+            for (auto one = gave_way.rbegin(); one != gave_way.rend(); ++one)
+                if (auto* low = ImGui::DockBuilderGetNode(one->node); low && low->ParentNode && std::abs(low->Size.y - one->now) < 1.5f) set_low(*low, one->before);
+            gave_way.clear();
+            studio_roomy = false;
+            return;
+        }
+        const auto* window = ImGui::FindWindowByName(studio_window);
+        if (studio_roomy || ImGui::IsAnyMouseDown() || !window || !window->DockNode || window->DockNode->Size.y <= 1.0f) return;
+        studio_roomy = true;
+        const float least = ImGui::GetFontSize() * 12.0f; // what gives way keeps
+        float wanted = std::ceil(ImGui::GetMainViewport()->Size.y * 0.5f) - window->DockNode->Size.y;
+        for (auto* node = window->DockNode; node->ParentNode && wanted > 0.0f; node = node->ParentNode) {
+            auto* parent = node->ParentNode;
+            if (parent->SplitAxis != ImGuiAxis_Y || parent->ChildNodes[0] != node) continue;
+            auto& low = *parent->ChildNodes[1];
+            const float given = (std::min)(wanted, low.Size.y - least);
+            if (given <= 0.0f) continue;
+            gave_way.push_back({.node = low.ID, .before = low.Size.y, .now = low.Size.y - given});
+            set_low(low, low.Size.y - given);
+            wanted -= given;
+        }
     }
 
     void menu_bar() {
@@ -2969,6 +3007,7 @@ void Host::end_frame(const core::Vfs* vfs) {
                          .open_car = [&impl](const StockItem& item) { impl.open_car(item); },
                          .studio_taken = impl.car_studio});
     impl.place_consist();
+    impl.room_for_car();
     impl.consist.draw_window();
     impl.cars.end_frame();
     // The Materials window beside the Inspector the first time it shows.

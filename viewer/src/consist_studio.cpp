@@ -1283,7 +1283,7 @@ struct ConsistStudio::Impl {
         } else if (car && !scene.cars.empty()) {
             const auto seen = editor::car_eye(car->target, ask.yaw, ask.pitch, ask.distance);
             // The car stands lifted on the rails, its middle at its place on the track.
-            const auto place = transform_of(0);
+            const auto place = transform_of((std::min)(car->index, scene.cars.size() - 1));
             const auto from = glm::vec3{place * glm::vec4{seen.from, 1.0f}};
             const auto view = mirror_x * glm::lookAtRH(from, from + seen.ahead, glm::vec3{0.0f, 1.0f, 0.0f});
             eye.view_projection = renderer::reversed_z_perspective(seen.lens, width / height, ask.distance > 0.0f ? 0.08f : 0.03f, 2000.0f) * view;
@@ -1337,6 +1337,7 @@ struct ConsistStudio::Impl {
         const auto shown = of_car ? view.car.shown : editor::CarViewAsk::Shown::outside;
         const bool section = shown == editor::CarViewAsk::Shown::section, inside = shown == editor::CarViewAsk::Shown::cab;
         const bool boxed = view.car.low.x <= view.car.high.x;
+        const auto its = (std::min)(view.car.index, scene.cars.empty() ? std::size_t{0} : scene.cars.size() - 1); // the car edited
         const bool outlines = of_car && (!view.outlined.empty() || boxed);
         if (of_car) {
             now = mixed(now, static_cast<std::uint64_t>(shown) + 1);
@@ -1387,7 +1388,7 @@ struct ConsistStudio::Impl {
             adjustments.clear();
             cab.view->adjustments(nullptr, adjustments);
             if (kept) only(*model, *kept);
-            renderer->submit(*model, transform_of(0) * cab.view->placement(), adjustments, {}, renderer::ObjectPass::last);
+            renderer->submit(*model, transform_of(its) * cab.view->placement(), adjustments, {}, renderer::ObjectPass::last);
         };
         const auto submit = [&](const What what) {
             const auto encoding = renderer::frame_encoding();
@@ -1400,6 +1401,7 @@ struct ConsistStudio::Impl {
                 const auto& placed = scene.cars[i];
                 if (placed.rear < first || placed.front > last) continue;
                 if (what == What::cab || (what == What::marked && view.car.in_cab)) break;
+                if (i != its && (what == What::marked || what == What::gear_and_cab)) continue; // its neighbours: whole, under it
                 const auto& car = cars[i];
                 auto* model = car.look && !car.look->shape.str().empty() ? library->find(car.look->shape) : nullptr;
                 if (!model) {
@@ -1581,7 +1583,7 @@ struct ConsistStudio::Impl {
             if (boxed) {
                 Mesh box;
                 add_box(box, view.car.low, view.car.high, glm::vec3{1.0f}, 1.0f, true);
-                const auto to_picture = eye.view_projection * transform_of(0);
+                const auto to_picture = eye.view_projection * transform_of(its);
                 wgpuQueueWriteBuffer(queue, view.mark_box, 0, box.data(), box.size() * sizeof(StageVertex));
                 wgpuQueueWriteBuffer(queue, view.mark_buffer, 0, &to_picture, sizeof(to_picture));
             }

@@ -12,6 +12,7 @@
 #include "car_panel.hpp"
 
 #include <openrts/editor/car_data.hpp>
+#include <openrts/editor/car_eye.hpp>
 #include <openrts/editor/car_tree.hpp>
 #include <openrts/editor/consist_scene.hpp>
 #include <openrts/editor/host.hpp>
@@ -66,6 +67,9 @@ public:
     bool choose(std::string_view key); // "": the whole car; false: no such part
     void look_at_chosen();
     void show(Shown shown);
+    // The coupling planes, with the same car coupled at both ends.
+    void show_planes(bool shown);
+    [[nodiscard]] bool planes_shown() const noexcept { return planes_; }
     [[nodiscard]] const CarTree* tree() const noexcept { return tree_ ? &*tree_ : nullptr; }
     [[nodiscard]] const std::string& chosen() const noexcept { return chosen_; }
     [[nodiscard]] Shown shown() const noexcept { return shown_; }
@@ -95,6 +99,8 @@ private:
     void mark_chosen();
     void fill_rows();
     void tree_row(std::size_t row);
+    void place_cars();
+    bool planes(const CarEye& seen, ImVec2 corner, bool hovered);
     void picture_buttons();
     void picture();
 
@@ -106,6 +112,7 @@ private:
     std::shared_ptr<std::atomic<bool>> cancel_;
     std::vector<std::future<CarTree>> left_; // of cars closed while they were read
     std::uint64_t read_revision_ = 0;
+    std::uint64_t placed_revision_ = ~std::uint64_t{0}; // of the data the cars stand by
     std::string read_data_; // what the project says of it, as it was read
     const core::Vfs* read_files_ = nullptr;
     double reading_since_ = 0.0;
@@ -135,6 +142,12 @@ private:
     glm::vec3 whole_low_{1.0f}, whole_high_{-1.0f}; // the choice with all that is under it
     std::uint64_t mark_key_ = 0;
     bool dragged_ = false;
+    // The coupling planes: shown with the same car coupled at both ends;
+    // the one held and how far from its plane it was taken hold of.
+    bool planes_ = false;
+    int plane_held_ = 0; // 1 the front's, -1 the rear's
+    bool plane_dropped_ = false; // given up by Esc, the button still down
+    float plane_grab_ = 0.0f, plane_length_ = 0.0f;
     float width_ = 1.0f, height_ = 1.0f;
     ConsistViewShown last_;
     bool drawn_ = false, held_ = false;

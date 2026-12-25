@@ -6,6 +6,7 @@
 // the project changes it, the choice kept. The game's files stay as they
 // were.
 
+#include "assets_window.hpp"
 #include "car_panel.hpp"
 #include "car_test_files.hpp"
 #include "car_view.hpp"
@@ -22,6 +23,7 @@
 
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -69,14 +71,16 @@ struct Ui {
     // The picture last asked for, where it stood in the window.
     editor::CarViewAsk ask;
     std::vector<std::int32_t> outlined, gear;
+    std::vector<editor::ConsistSceneCar> cars;
     ImVec2 at{}, size{};
     float yaw = 0.0f, pitch = 0.0f, distance = 0.0f;
     int asked = 0, closed = 0;
 
     Ui() {
         bridge.consist_view = [this](const editor::ConsistViewAsk& wanted) {
-            check(wanted.kind == editor::ConsistViewAsk::Kind::car && wanted.car && wanted.scene && wanted.scene->cars.size() == 1, "one car is asked for");
+            check(wanted.kind == editor::ConsistViewAsk::Kind::car && wanted.car && wanted.scene && (wanted.scene->cars.size() == 1 || wanted.scene->cars.size() == 3) && wanted.car->index == wanted.scene->cars.size() / 2, "one car is asked for, or it between two such");
             ask = *wanted.car;
+            cars = wanted.scene->cars;
             outlined.assign(ask.outlined.begin(), ask.outlined.end());
             gear.assign(ask.gear.begin(), ask.gear.end());
             at = ImGui::GetItemRectMin();
@@ -142,6 +146,14 @@ struct Ui {
         ImGui::GetIO().AddMouseButtonEvent(0, false);
         step(2);
     }
+    void hold(const bool down) {
+        ImGui::GetIO().AddMouseButtonEvent(0, down);
+        step();
+    }
+    void key(const ImGuiKey key, const bool down) {
+        ImGui::GetIO().AddKeyEvent(key, down);
+        step();
+    }
     // Where a point of the car is in the picture.
     [[nodiscard]] ImVec2 seen(const glm::vec3& point) const {
         const auto pixel = editor::car_eye(ask.target, yaw, pitch, distance).pixel(point, size.x, size.y);
@@ -165,6 +177,77 @@ void eye() {
     const auto front = editor::car_eye({0.0f, 2.0f, 0.0f}, 0.0f, 0.0f, 20.0f);
     check(front.from.z > 19.0f && front.pixel({1.0f, 2.0f, 0.0f}, 1000.0f, 600.0f)->x < 500.0f, "from before the car its right side is on the left");
     check(!front.pixel({0.0f, 2.0f, 30.0f}, 1000.0f, 600.0f), "what is behind the eye is not seen");
+}
+
+// A car's file double-clicked among the game's files in Assets: once, as a
+// row and as a tile; another file and one click open nothing.
+void assets(const std::shared_ptr<openrts::core::Vfs>& vfs) {
+    editor::AssetsBrowser browser;
+    std::vector<std::string> opened;
+    const auto folder = *openrts::core::VirtualPath::parse("TRAINS/TRAINSET/Loco");
+    browser.folder = folder;
+    browser.previews = false;
+    browser.open_car = [&](const std::string& path) {
+        const auto item = editor::stock_item_of(path);
+        if (item) opened.push_back(item->name + (item->engine ? ".eng" : ".wag"));
+        return item.has_value();
+    };
+    auto& io = ImGui::GetIO();
+    const auto step = [&](const int frames = 1) {
+        for (int i = 0; i < frames; ++i) {
+            io.DisplaySize = {1500.0f, 800.0f};
+            io.DeltaTime = 1.0f / 60.0f;
+            ImGui::NewFrame();
+            {
+                const look::Scope scope;
+                ImGui::SetNextWindowPos({0.0f, 0.0f});
+                editor::draw_assets_window("Assets", nullptr, browser, vfs.get());
+                ImGui::SetWindowSize("Assets", {900.0f, 700.0f}); // it has a size of its own at first
+            }
+            ImGui::Render();
+        }
+    };
+    const auto press = [&](const ImVec2 at) {
+        io.AddMousePosEvent(at.x, at.y);
+        step();
+        io.AddMouseButtonEvent(0, true);
+        step();
+        io.AddMouseButtonEvent(0, false);
+        step();
+    };
+    for (const bool tiles : {false, true}) {
+        browser.tiles.on = tiles;
+        browser.chosen = 0;
+        step(3);
+        // Where the car's row or tile is: clicked for, from the top.
+        const auto name = [&] { return browser.chosen < 0 ? std::string() : std::string(browser.rows[static_cast<std::size_t>(browser.chosen)].entry.path.filename()); };
+        const auto find = [&](const std::string& wanted) -> ImVec2 {
+            step(2);
+            ImRect list; // narrower with a file chosen: what it is stands beside
+            for (const auto* window : ImGui::GetCurrentContext()->Windows)
+                if (window->WasActive && std::strstr(window->Name, tiles ? "##assets_tiles" : "##assets_table")) list = window->InnerRect;
+            check(list.GetArea() > 0.0f, tiles ? "the tiles are shown" : "the table is shown");
+            for (float y = list.Min.y + 5.0f; y < list.Max.y; y += tiles ? 40.0f : 9.0f)
+                for (float x = list.Min.x + 30.0f; x < (tiles ? list.Max.x : list.Min.x + 31.0f); x += 40.0f) {
+                    step(30);
+                    press({x, y});
+                    if (name() == wanted) return {x, y};
+                }
+            return {-1.0f, -1.0f};
+        };
+        for (const std::string wanted : {"loco.eng", "loco.s"}) {
+            const auto at = find(wanted);
+            check(at.x > 0.0f, wanted + (tiles ? " as a tile" : " as a row"));
+            step(30);
+            opened.clear();
+            press(at);
+            check(opened.empty(), "one click opens nothing");
+            press(at);
+            step(2);
+            check(opened == (wanted == "loco.eng" ? std::vector<std::string>{"loco.eng"} : std::vector<std::string>{}),
+                  "a double click on " + wanted + (tiles ? ", a tile: " : ", a row: ") + std::to_string(opened.size()));
+        }
+    }
 }
 
 } // namespace
@@ -266,6 +349,52 @@ int main() {
         }
         check(ui.view.chosen() == "coupler:1" && ui.view.tree() && ui.view.tree()->find("coupler:1") >= 0, "read again with it, the choice kept");
 
+        // The coupling planes: the same car at both ends; one dragged moves
+        // them all, the length goes into the project as one step.
+        (void)ui.view.choose("");
+        const auto length = [&] { return ui.data.car(loco).length; };
+        const float was = length();
+        ui.view.show_planes(true);
+        ui.view.show(Shown::outside);
+        ui.view.look_at_chosen();
+        ui.step(3);
+        check(ui.cars.size() == 3 && std::abs(ui.cars[1].front - was) < 1e-3f && std::abs(ui.cars[2].rear - 3.0f * was) < 1e-3f, "the car between two such, coupled");
+        const auto drag = [&](const float metres, const float sign, const bool let_go = true) {
+            const auto from = ui.seen({0.0f, 1.06f, sign * 0.5f * length()}), to = ui.seen({0.0f, 1.06f, sign * (0.5f * length() + metres)});
+            ui.step(30);
+            ui.move(from);
+            ui.hold(true);
+            for (int i = 1; i <= 6; ++i) ui.move({from.x + (to.x - from.x) * static_cast<float>(i) / 6.0f, from.y + (to.y - from.y) * static_cast<float>(i) / 6.0f});
+            if (let_go) ui.hold(false);
+        };
+        const auto steps = ui.undo.size();
+        const float yaw_before = ui.yaw;
+        drag(0.10f, 1.0f, false);
+        check(std::abs(ui.cars[1].length - was - 0.20f) < 0.021f && length() == was && ui.undo.size() == steps, "while it is held the picture's cars move, nothing is taken yet");
+        ui.hold(false);
+        ui.step(2);
+        check(std::abs(length() - was - 0.20f) < 0.021f && std::abs(length() * 50.0f - std::round(length() * 50.0f)) < 1e-2f && ui.undo.size() == steps + 1 && ui.yaw == yaw_before,
+              "the front plane 10 cm out: the car 20 cm longer, by the centimetre, one step: " + std::to_string(length()) + " of " + std::to_string(was));
+        ui.undo.undo();
+        ui.step(2);
+        check(length() == was && std::abs(ui.cars[1].length - was) < 1e-3f, "undone: as it was: " + std::to_string(length()) + ", shown " + std::to_string(ui.cars[1].length));
+        drag(-0.10f, -1.0f);
+        ui.step(2);
+        check(std::abs(length() - was + 0.20f) < 0.021f, "the rear plane 10 cm in: 20 cm shorter: " + std::to_string(length()));
+        ui.undo.undo();
+        ui.step(2);
+        drag(0.30f, 1.0f, false);
+        ui.key(ImGuiKey_Escape, true);
+        ui.key(ImGuiKey_Escape, false);
+        const float yaw_dropped = ui.yaw;
+        ui.move({ui.at.x + 40.0f, ui.at.y + 40.0f});
+        ui.hold(false);
+        ui.step(2);
+        check(length() == was && ui.undo.size() == steps && ui.yaw == yaw_dropped && ui.view.chosen().empty() && std::abs(ui.cars[1].length - was) < 1e-3f, "Esc: given up, nothing taken, the eye still");
+        ui.view.show_planes(false);
+        ui.step(2);
+        check(ui.cars.size() == 1, "one car again");
+
         // Another car: one that is not read says so and shows nothing else.
         ui.view.open({.folder = "Loco", .name = "bad", .engine = false});
         check(ui.read() && !ui.view.tree()->ok() && !ui.view.has_cab(), "a broken car has its error");
@@ -274,6 +403,7 @@ int main() {
         const int closed = ui.closed;
         ui.step(3);
         check(!ui.view.item() && ui.closed == closed + 1, "closed: the picture's models are let go at once");
+        assets(ui.vfs);
     }
     ImGui::DestroyContext();
     check(tree_of(root / "game") == before, "the game's files are as they were");
