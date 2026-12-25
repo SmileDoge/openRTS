@@ -791,6 +791,44 @@ void test_released_route(const std::shared_ptr<const sim::Line>& line) {
         reply = rig.command(Reopen{rig.signal("М1")});
         check(reply.outcome == Outcome::done, "for М1 may be opened again: " + rig.why(reply));
     }
+    {
+        // A shunting move stands before its open signal and the route's first section is released artificially:
+        // not released behind the move, so the signal closes and stays closed, asked during the delay or after it.
+        sim::Scenario scenario;
+        scenario.trains = {{"М5", 3, -1, 0, "Берёзово:5П", 40, 40, {}, false}};
+        Rig rig(line, scenario);
+        rig.sim->act({sim::SimAction::Kind::hold_train, "", true, LampFault::none, {}, "М5"});
+        rig.run(5);
+        SetRoute out;
+        out.start = rig.signal("Ч5");
+        out.end.signal = rig.signal("М3");
+        out.kind = RouteKind::shunting;
+        const auto set = rig.command(out);
+        check(set.outcome == Outcome::done, "Ч5 → за М3 is set before М5: " + rig.why(set));
+        rig.run(60);
+        check(rig.shown("Ч5") == Aspect::white && occupied(rig, "5П"), "Ч5 is open with the lunar white, М5 stands before it");
+        const auto& first = rig.in().at(rig.in().at(rig.st().instance(set.instance)->route).sections.front()).name;
+        ArtificialRelease ir;
+        ir.sections = {rig.section(first)};
+        auto reply = rig.command(ir);
+        if (reply.outcome == Outcome::needs_confirmation) reply = rig.command(ir, "проверка", reply.confirm_token);
+        check(reply.outcome == Outcome::done, "the release of " + first + " is taken: " + rig.why(reply));
+        rig.run(5);
+        check(rig.shown("Ч5") != Aspect::white, "Ч5 closes as the release begins");
+        (void)rig.command(Reopen{rig.signal("Ч5")});
+        rig.run(1810);
+        check(lock_of(rig, first) == RouteInstanceId::none && rig.st().instance(set.instance) != nullptr, first + " is released, the rest is the route's");
+        check(rig.shown("Ч5") != Aspect::white, "asked during the delay, Ч5 does not open when it runs out");
+        (void)rig.command(Reopen{rig.signal("Ч5")});
+        rig.run(60);
+        check(rig.shown("Ч5") != Aspect::white, "nor asked after it: " + first + " is not locked");
+        reply = rig.command(CancelRoute{set.instance});
+        check(reply.outcome == Outcome::done, "no train has come onto the route: it is cancelled: " + rig.why(reply));
+        rig.run(700);
+        const auto again = rig.command(out);
+        rig.run(60);
+        check(again.outcome == Outcome::done && rig.shown("Ч5") == Aspect::white, "cancelled and set anew the route opens Ч5: " + rig.why(again));
+    }
 }
 
 // --- The invitation

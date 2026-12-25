@@ -94,6 +94,18 @@ void ConsistWindow::update(const ConsistFrame& frame) {
     consist_choice_ = -1;
 }
 
+namespace {
+
+// A consist's name as its file's: none of the characters a file's may not have.
+[[nodiscard]] std::filesystem::path file_name(std::string name) {
+    for (auto& c : name)
+        if (static_cast<unsigned char>(c) < 0x20 || std::string_view("/\\:*?\"<>|").find(c) != std::string_view::npos) c = '_';
+    if (name.empty()) name = "consist";
+    return core::utf8_path(name + ".con");
+}
+
+} // namespace
+
 std::filesystem::path ConsistWindow::default_folder() const {
     if (frame_.project) return frame_.project->root / "Trains" / "CONSISTS";
     return project::default_projects_folder().parent_path() / "Consists";
@@ -523,11 +535,7 @@ void ConsistWindow::dialogs() {
 
     if (save_open_) {
         // Its own file's place, else the default folder with its name.
-        auto name = model_.document().name();
-        for (auto& c : name)
-            if (c == '/' || c == '\\' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|') c = '_';
-        if (name.empty()) name = "consist";
-        const auto file = model_.own_file() ? model_.file() : default_folder() / core::utf8_path(name + ".con");
+        const auto file = model_.own_file() ? model_.file() : default_folder() / file_name(model_.document().name());
         put(save_path_, sizeof save_path_, core::path_text(file));
         message_.clear();
         ImGui::OpenPopup("###consist_save");
@@ -873,7 +881,7 @@ void ConsistWindow::add_tools(mcp::Endpoint& endpoint) {
                 if (!model_.open()) return reply(mcp::text_result("no consist is open (consist_open)", true));
                 auto path = text_of(args, "path");
                 std::filesystem::path file = core::utf8_path(path);
-                if (path.empty()) file = model_.own_file() ? model_.file() : default_folder() / core::utf8_path(model_.document().name() + ".con");
+                if (path.empty()) file = model_.own_file() ? model_.file() : default_folder() / file_name(model_.document().name());
                 const auto error = save_to(file);
                 reply(error.empty() ? mcp::text_result("saved " + core::path_text(model_.file())) : mcp::text_result(error, true));
             },

@@ -156,17 +156,19 @@ void LocalSession::tell_graph() {
     const auto& events = sim_.graph_log();
     const auto dropped = sim_.graph_dropped();
     const auto& log = sim_.mark_log();
+    const auto marks_dropped = sim_.marks_dropped();
     if (!graph_told_) {
         graph_told_ = true;
         graph_seen_ = dropped;
         for (const auto& m : sim_.marks())
             if (for_level(level_, m)) queue_.push_back(m);
-        marks_seen_ = log.size();
+        marks_seen_ = marks_dropped + log.size();
     }
     for (auto i = static_cast<std::size_t>(std::max(graph_seen_, dropped) - dropped); i < events.size(); ++i) queue_.push_back(events[i]);
     graph_seen_ = dropped + events.size();
-    for (; marks_seen_ < log.size(); ++marks_seen_)
-        if (for_level(level_, log[marks_seen_])) queue_.push_back(log[marks_seen_]);
+    for (auto i = static_cast<std::size_t>(std::max(marks_seen_, marks_dropped) - marks_dropped); i < log.size(); ++i)
+        if (for_level(level_, log[i])) queue_.push_back(log[i]);
+    marks_seen_ = marks_dropped + log.size();
 }
 
 void LocalSession::mark(GraphMark mark) {

@@ -46,10 +46,25 @@ constexpr std::int64_t pk_mm = 100'000;
     return best;
 }
 
-// A dispatcher's words: one line, no control characters, cut at a whole character.
+// The length of the UTF-8 character that starts at `at`; 0: none does.
+[[nodiscard]] std::size_t character_at(const std::string& text, const std::size_t at) {
+    const auto byte = [&](const std::size_t i) { return i < text.size() ? static_cast<unsigned char>(text[i]) : 0u; };
+    const auto first = byte(at);
+    const std::size_t length = first < 0x80 ? 1 : first >= 0xC2 && first < 0xE0 ? 2 : first >= 0xE0 && first < 0xF0 ? 3 : first >= 0xF0 && first < 0xF5 ? 4 : 0;
+    for (std::size_t i = 1; i < length; ++i)
+        if ((byte(at + i) & 0xC0) != 0x80) return 0;
+    return length;
+}
+
+// A dispatcher's words: one line, no control characters, no broken ones, cut at a whole character.
 [[nodiscard]] std::string one_line(const std::string& words) {
     std::string text;
-    for (const char c : words) text += static_cast<unsigned char>(c) < 0x20 || c == 0x7f ? ' ' : c;
+    for (std::size_t at = 0; at < words.size();) {
+        const auto length = character_at(words, at);
+        if (length == 1) text += static_cast<unsigned char>(words[at]) < 0x20 || words[at] == 0x7f ? ' ' : words[at];
+        else text.append(words, at, length);
+        at += (std::max)(length, std::size_t{1});
+    }
     while (!text.empty() && text.back() == ' ') text.pop_back();
     text.erase(0, text.find_first_not_of(' ') == std::string::npos ? text.size() : text.find_first_not_of(' '));
     std::size_t characters = 0, cut = 0;

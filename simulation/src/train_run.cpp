@@ -124,19 +124,37 @@ std::vector<RunEvent> step_physics(const std::span<TrainRun* const> runs, const 
     const auto step = [&](const std::size_t k) {
         const auto r = stepping[k];
         auto& train = *runs[r]->train;
-        train.set_defer_junction_writes(true);
-        train.step();
-        train.set_defer_junction_writes(false);
+        struct Deferred {
+            Train& train;
+            explicit Deferred(Train& t) : train(t) { train.set_defer_junction_writes(true); }
+            ~Deferred() { train.set_defer_junction_writes(false); }
+            Deferred(const Deferred&) = delete;
+            Deferred& operator=(const Deferred&) = delete;
+        };
+        {
+            const Deferred deferred(train);
+            train.step();
+        }
         queued[r].writes = train.take_junction_writes();
         queued[r].events = train.take_events();
     };
-    for (auto* network : networks) network->set_trains_stepping(true);
-    if (jobs && jobs->workers() > 1) {
-        jobs->run(stepping.size(), step);
-    } else {
-        for (std::size_t k = 0; k < stepping.size(); ++k) step(k);
+    {
+        // Off again whatever a step throws.
+        const auto stepping_now = [&](const bool on) {
+            for (auto* network : networks) network->set_trains_stepping(on);
+        };
+        struct Off {
+            const decltype(stepping_now)& set;
+            ~Off() { set(false); }
+        };
+        stepping_now(true);
+        const Off off{stepping_now};
+        if (jobs && jobs->workers() > 1) {
+            jobs->run(stepping.size(), step);
+        } else {
+            for (std::size_t k = 0; k < stepping.size(); ++k) step(k);
+        }
     }
-    for (auto* network : networks) network->set_trains_stepping(false);
     // The serial phase. The islands in their order: by the lowest WagonId
     // the owner gave (TrainRun::island), then by run; none given, by run.
     std::vector<std::size_t> islands(stepping);

@@ -588,6 +588,17 @@ void test_text_marks(const std::shared_ptr<const sim::Line>& line) {
               net.seats[11].marks.live.back().station == StationId::none && net.seats[11].marks.live.back().at_mm == 12'000'000,
           "a mark on a stretch, its words cut to the limit");
     const auto second = net.seats[11].marks.live.back().id;
+    // Bytes that are no characters are left out: they counted for none, and a mark could be as long as a message.
+    GraphMark broken;
+    broken.tick = 901;
+    broken.at_mm = 12'000'000;
+    broken.text = "а" + std::string(9000, '\x80') + "\xFF\xC0\xAFб\xE2\x82";
+    net.mark(12, broken);
+    check(net.seats[11].marks.live.size() == 3 && net.seats[11].marks.live.back().text == "аб", "a mark's broken characters are left out");
+    GraphMark gone = net.seats[11].marks.live.back();
+    gone.removed = true;
+    net.mark(12, gone);
+    check(net.seats[11].marks.live.size() == 2, "and it is taken off");
     GraphMark empty;
     empty.text = "   ";
     net.mark(12, empty);

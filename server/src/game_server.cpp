@@ -7390,7 +7390,10 @@ std::optional<std::uint32_t> GameServer::cut_train(const std::uint32_t train, co
             p->dlls.reset();
             p->run.role = simulation::TrainRole::standing;
             p->next_pos = impl.now;
-            (void)regroup_dlls(*p, cut_states, false);
+            // Not started: its controllers go. They read what the train's DLLs
+            // gave, and beside it, on another thread, wrote there too.
+            if (!regroup_dlls(*p, cut_states, false))
+                for (std::size_t i = 0; i < p->run.train->cars().size(); ++i) p->run.train->set_module(i, nullptr);
             // Its owners seated in the part own the part now.
             const auto in_part = [&](const std::uint32_t uid) {
                 return std::any_of(p->record.cars.begin(), p->record.cars.end(), [&](const net::TrainCar& c) { return c.uid == uid; });

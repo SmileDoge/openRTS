@@ -597,6 +597,9 @@ timed as a cancel. A signal is open only while every section of its route
 ahead of the train is locked by it: one open over them closes as the
 release begins, with a line in the protocol, and does not open again
 without them (rules 15; before, it stayed open over an unlocked section).
+So too before a shunting move that stands at its signal: a section let go
+by hand is not one the move has left behind. The rest of such a route is
+cancelled as any other no train has come onto.
 On the console (the dispatcher, 2026-12-14): a cancelled route's band stays until
 its time delay ends, its signal closed at once; the sections of an
 artificial release flash until they are released. A route that a train has

@@ -204,11 +204,13 @@ public:
     // the marks, which a console's session reads on from where it got to.
     // graph_log(): the events since the start; when it grows past its limit
     // the oldest go, and graph_dropped() says how many have gone.
-    // mark_log(): every mark as it was written, changed and taken off;
+    // mark_log(): every mark as it was written, changed and taken off (the
+    // oldest go as the events do, marks_dropped() says how many have gone);
     // marks(): those that stand now.
     [[nodiscard]] const std::vector<GraphEvent>& graph_log() const;
     [[nodiscard]] std::uint64_t graph_dropped() const;
     [[nodiscard]] const std::vector<GraphMark>& mark_log() const;
+    [[nodiscard]] std::uint64_t marks_dropped() const;
     [[nodiscard]] const std::vector<GraphMark>& marks() const;
     // A console's mark (id 0), one ended now (its id) or taken off (its id,
     // `removed`): done at once, whether the time runs or stands; who may is

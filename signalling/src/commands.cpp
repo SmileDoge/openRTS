@@ -49,7 +49,7 @@ std::string names(const std::vector<SectionId>& sections, const Infrastructure& 
 // comes back to: these stay hostile.
 bool let_track_go(const Route& r, const RouteInstance& inst) {
     if (inst.phase != Phase::closed_by_train || r.beyond_entry || !(r.track_end || r.locks_destination())) return false;
-    return inst.beyond_entered || std::any_of(inst.progress.begin(), inst.progress.end(), [](std::uint8_t p) { return p == 2; });
+    return inst.beyond_entered || std::any_of(inst.progress.begin(), inst.progress.end(), [](std::uint8_t p) { return p >= 2; });
 }
 
 } // namespace
@@ -643,7 +643,7 @@ void World::Impl::conditions(const Command& command, std::vector<Reason>& reason
                             reasons.push_back(reason(ReasonCode::beyond_not_back, ref(r.end_signal), ref(sec)));
                             break;
                         }
-                } else if (!inst->invitation && !inst->progress.empty() && inst->progress[0] != 0)
+                } else if (!inst->invitation && inst->entered())
                     reasons.push_back(reason(ReasonCode::route_in_use, ref(inst->route)));
             },
             [&](const ArtificialRelease& c) {
@@ -815,7 +815,7 @@ void World::Impl::conditions(const Command& command, std::vector<Reason>& reason
                 // A route its train never used may be opened again: nothing released, nothing occupied.
                 const auto& r = in.at(inst->route);
                 const bool idle = inst->phase == Phase::closed_by_train && !inst->beyond_entered &&
-                                  std::none_of(inst->progress.begin(), inst->progress.end(), [](std::uint8_t p) { return p == 2; }) &&
+                                  std::none_of(inst->progress.begin(), inst->progress.end(), [](std::uint8_t p) { return p >= 2; }) &&
                                   std::none_of(r.sections.begin(), r.sections.end(), [&](SectionId s) { return occupied(s); });
                 if (!inst->needs_reopen && !idle) reasons.push_back(reason(ReasonCode::route_not_closed, ref(c.signal)));
             },

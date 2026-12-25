@@ -10,6 +10,7 @@
 #include <openrts/signalling/infrastructure.hpp>
 #include <openrts/signalling/reasons.hpp>
 
+#include <algorithm>
 #include <cstdint>
 #include <map>
 #include <string>
@@ -161,7 +162,11 @@ struct RouteInstance {
     bool needs_reopen = false; // closed by a lost condition: opens again only by a command
     Tick beat_at = 0;          // an invitation's last hold
     bool lit = false;          // the invitation is lit now
-    std::vector<std::uint8_t> progress; // per section: 0, 1 the train entered it, 2 released
+    std::vector<std::uint8_t> progress; // per section: 0, 1 the train entered it, 2 released, 3 released artificially with no train come to it
+    // A train has come onto it: some section of it was entered, not only released by hand.
+    [[nodiscard]] bool entered() const {
+        return std::any_of(progress.begin(), progress.end(), [](const std::uint8_t p) { return p == 1 || p == 2; });
+    }
     bool beyond_entered = false;
     bool consent_wanted = false; // «Выезд за входной»: it waits for a consent
     std::uint8_t consent_missing = 0; // ... whose: 1 the ДНЦ's, 2 the neighbouring station's ДСП's

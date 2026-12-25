@@ -309,7 +309,7 @@ void World::Impl::release(RouteInstance& instance, std::size_t index) {
 
 void World::Impl::unlock_all(RouteInstance& instance) {
     for (std::size_t i = 0; i < instance.progress.size(); ++i)
-        if (instance.progress[i] != 2) release(instance, i);
+        if (instance.progress[i] < 2) release(instance, i);
 }
 
 // 0: it lives; 1: used and to be set again (auto working); 2: over.
@@ -356,7 +356,7 @@ bool World::Impl::step_instance(RouteInstance& inst) {
         inst.beyond_entered = true;
         changed = true;
     }
-    const bool entered = n > 0 && inst.progress[0] != 0;
+    const bool entered = inst.entered();
     const bool was_used = inst.phase == Phase::closed_by_train;
     if (inst.phase == Phase::cancelling) {
         if (entered && !inst.invitation) {
@@ -386,7 +386,7 @@ bool World::Impl::step_instance(RouteInstance& inst) {
     // Sectional release, two-stage: a section frees once the train has
     // occupied it and the next one, and then left it; in the route's order.
     for (std::size_t i = 0; i < n; ++i) {
-        if (inst.progress[i] == 2) continue;
+        if (inst.progress[i] >= 2) continue;
         if (inst.progress[i] == 0) break;
         const bool last = i + 1 == n;
         bool go = false;
@@ -400,7 +400,7 @@ bool World::Impl::step_instance(RouteInstance& inst) {
         release(inst, i);
         changed = true;
     }
-    if (n > 0 && r.beyond_entry && std::all_of(inst.progress.begin(), inst.progress.end(), [](std::uint8_t p) { return p == 2; })) {
+    if (n > 0 && r.beyond_entry && std::all_of(inst.progress.begin(), inst.progress.end(), [](std::uint8_t p) { return p >= 2; })) {
         // «Выезд за входной»: the move is out, its way is free behind it; the permission stands.
         inst.phase = Phase::beyond;
         inst.signal_open = false;
@@ -417,7 +417,7 @@ bool World::Impl::step_instance(RouteInstance& inst) {
                     in.at(r.start).name.c_str(), in.at(r.end_signal).name.c_str()));
         return false;
     }
-    if (n > 0 && std::all_of(inst.progress.begin(), inst.progress.end(), [](std::uint8_t p) { return p == 2; })) {
+    if (n > 0 && std::all_of(inst.progress.begin(), inst.progress.end(), [](std::uint8_t p) { return p >= 2; })) {
         if (was_used || inst.phase == Phase::closed_by_train) say(JournalKind::event, r.station, trf("Route %s is used and released", r.name.c_str()));
         else {
             say(JournalKind::event, r.station, trf("Route %s is released", r.name.c_str()));
@@ -450,7 +450,9 @@ void World::Impl::progress() {
             const auto& r = in.at(owner->route);
             for (std::size_t k = 0; k < r.sections.size(); ++k)
                 if (r.sections[k] == id) {
+                    const bool came = owner->progress[k] != 0;
                     release(*owner, k);
+                    if (!came) owner->progress[k] = 3;
                     owner->auto_working = false;
                     touch(*owner);
                     released = true;
@@ -524,8 +526,8 @@ bool World::Impl::may_open(const RouteInstance& inst, Reason& why) const {
     bool passed = r.kind == RouteKind::shunting;
     for (std::size_t k = 0; k < r.sections.size() && k < inst.progress.size(); ++k) {
         const auto sec = r.sections[k];
-        if (inst.progress[k] == 2) {
-            if (passed) continue;
+        if (inst.progress[k] >= 2) {
+            if (passed && inst.progress[k] == 2) continue;
             why = Reason{ReasonCode::not_locked, ref(sec), {}, -1, false};
             return false;
         }

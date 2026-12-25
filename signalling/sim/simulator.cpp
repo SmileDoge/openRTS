@@ -360,6 +360,7 @@ struct Simulator::Impl {
     std::vector<GraphEvent> graph_log;
     std::uint64_t graph_dropped = 0;
     std::vector<GraphMark> mark_log;
+    std::uint64_t marks_dropped = 0;
     std::vector<GraphMark> marks;
     std::uint64_t next_mark = 1;
     std::vector<JournalEntry> mark_notes; // the journal's lines about the marks, for the next step
@@ -1751,8 +1752,7 @@ struct Simulator::Impl {
             for (const auto& inst : st.routes) {
                 const auto& r = in.at(inst.route);
                 if (r.cls != RouteClass::departure || r.station != g.station || r.stretch != behind.stretch || r.stretch_track != behind.stretch_track) continue;
-                const bool used = !inst.progress.empty() && inst.progress[0] != 0;
-                if (!inst.auto_working || used || inst.timer_until != 0 || inst.by.role != actor.role || inst.by.user != actor.user) continue;
+                if (!inst.auto_working || inst.entered() || inst.timer_until != 0 || inst.by.role != actor.role || inst.by.user != actor.user) continue;
                 if (inst.phase == Phase::waiting || inst.phase == Phase::beyond) continue;
                 bot(actor, CancelRoute{inst.id});
             }
@@ -1915,6 +1915,12 @@ struct Simulator::Impl {
     // A mark as it is now: into the log, and among those that stand.
     void keep(const GraphMark& m) {
         mark_log.push_back(m);
+        constexpr std::size_t limit = 20000;
+        if (mark_log.size() > limit) {
+            const std::size_t gone = limit / 2;
+            mark_log.erase(mark_log.begin(), mark_log.begin() + static_cast<std::ptrdiff_t>(gone));
+            marks_dropped += gone;
+        }
         const auto it = std::find_if(marks.begin(), marks.end(), [&](const GraphMark& other) { return other.id == m.id; });
         if (m.removed) {
             if (it != marks.end()) marks.erase(it);
@@ -2414,6 +2420,7 @@ const StepOutput& Simulator::last() const {
 const std::vector<GraphEvent>& Simulator::graph_log() const { return impl_->graph_log; }
 std::uint64_t Simulator::graph_dropped() const { return impl_->graph_dropped; }
 const std::vector<GraphMark>& Simulator::mark_log() const { return impl_->mark_log; }
+std::uint64_t Simulator::marks_dropped() const { return impl_->marks_dropped; }
 const std::vector<GraphMark>& Simulator::marks() const { return impl_->marks; }
 std::string Simulator::mark(const GraphMark& mark, const Actor& from, const std::string& author, const StationId seat) {
     return impl_->mark(mark, from, author, seat);

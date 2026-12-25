@@ -120,7 +120,8 @@ namespace openrts::signalling {
 // whatever of its throat is still locked (rules 1 to 14: for as long as one
 // section of it was). And the artificial release of a section no train has
 // come to yet closes the route's signal at once (rules 1 to 14: it stayed
-// open over an unlocked section).
+// open over an unlocked section), and what is left of the route may be
+// cancelled (rules 1 to 14: refused as in use when the section was its first).
 inline constexpr int format_version = 3;
 inline constexpr int rules_version = 15;
 
