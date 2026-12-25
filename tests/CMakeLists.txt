@@ -357,6 +357,13 @@ if(OPENRTS_ENABLE_WGPU)
     openrts_copy_wgpu_runtime(openrts_light_cone_test)
     add_test(NAME openrts.light_cone COMMAND openrts_light_cone_test)
 
+    # The clusters' lamps (effects/light_clusters.wgsl) on the video card: none reaching a point is lost.
+    add_executable(openrts_light_cluster_test light_cluster_test.cpp)
+    openrts_configure_target(openrts_light_cluster_test)
+    target_link_libraries(openrts_light_cluster_test PRIVATE openrts_renderer)
+    openrts_copy_wgpu_runtime(openrts_light_cluster_test)
+    add_test(NAME openrts.light_clusters COMMAND openrts_light_cluster_test)
+
     # Every scene shader builds into its pipelines (models, terrain, tone pass).
     add_executable(openrts_shader_compile_test shader_compile_test.cpp)
     openrts_configure_target(openrts_shader_compile_test)

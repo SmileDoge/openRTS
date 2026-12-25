@@ -582,7 +582,14 @@ them into every cluster: each pixel tried 64 lamps (testers: the main pass
 101 ms on an RX 580). Now each light is weighed by its light at the
 cluster's nearest point (its fall-off as the shaders give it: RTS's linear
 one, the physical or the photometric inverse square) and the brightest
-stay; the rest light that cluster too little to see. The presets: low 8,
+stay; the rest light that cluster too little to see, unless more lamps reach
+it than it may hold. Then a lamp that misses the cluster but not the box round
+it must not take a place: since 2026-12-25 a cluster is tried in four parts by
+depth, each in its own box (`light_clusters.wgsl`; off the middle of the view
+one box round the whole cluster is several times as wide as its tile). Under
+the 125 floodlights of Kievskij_hod at night the points darker than with the
+whole list of 64 by more than 8 of 255 went from 0.10 % to 0.005 % at high and
+from 1.2 % to 0.44 % at low; the pass costs 0.01 ms more. The presets: low 8,
 medium 16, high 24 (the default), ultra 32, «жжём ватты» 64. There, from
 above at night (720p, RTX 4070 Ti SUPER at 30 fps; the GPU's frame, the
 median of 540 frames, two runs each): 10.6 ms with 64, 8.3 with 24, 6.7
