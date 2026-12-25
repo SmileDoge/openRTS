@@ -1612,6 +1612,36 @@ int main(int argc, char* argv[]) {
                               shown_at(z, 2950.0) + ", " + shown_at(z, 3100.0));
                 }
             }
+            // Прокопьевск (testers 2026-12-25): standing on 3, 6 entered
+            // showed Ч6, then 3 and 7 "без ЭК", 1 and 2 Ч6 again: planned
+            // from track 6, not from the train's. Every number after every
+            // other one: what it gives entered first.
+            std::size_t asked = 0;
+            for (const auto& track : ek.map.tracks()) {
+                if (track.station != "Прокопьевск" || track.spans.empty()) continue;
+                const auto& span = track.spans.front();
+                for (const bool forward : {true, false}) {
+                    const simulation::TrackLocation at{span.node, (span.from + span.to) * 0.5, forward};
+                    for (std::uint32_t before = 1; before <= 19; ++before)
+                        for (std::uint32_t number = 1; number <= 19; ++number) {
+                            if (number == before) continue;
+                            simulation::EkState state;
+                            (void)ek.map.update(state, *net, at.node, at.offset, at.forward, before, {});
+                            const auto target = ek.map.update(state, *net, at.node, at.offset, at.forward, number, {});
+                            const auto got = !target.matched ? std::string("без ЭК") : target.has_target ? ek.name(target.object) : std::string("-");
+                            const auto wanted = standing(ek, at, number);
+                            ++asked;
+                            if (got != wanted)
+                                check(false, "Прокопьевск, on " + track.name + (forward ? " +, " : " -, ") + std::to_string(number) + " after " +
+                                                 std::to_string(before) + ": " + got + ", entered first: " + wanted);
+                        }
+                    if (track.name == "3" && forward)
+                        check(standing(ek, at, 3) == "Ч3" && standing(ek, at, 6) == "Ч6" && standing(ek, at, 7) == "Ч7" && standing(ek, at, 1) == "Ч3" &&
+                                  standing(ek, at, 11) == "без ЭК",
+                              "Прокопьевск, on 3: 3 gives Ч3, 6 Ч6, 7 Ч7, 1 Ч3, 11 (no such track) без ЭК");
+                }
+            }
+            check(asked > 0, "Прокопьевск's tracks (Novokuznetsk)");
         } else {
             std::cout << "electronic_map_test: no Novokuznetsk, its check skipped" << std::endl;
         }

@@ -1085,7 +1085,14 @@ Brakes.dll's way above.
     once. In the throat that is the route out of the train's own track,
     also after the chain was planned from another track beside it (below):
     out of Малохитовка's 4, 2 entered past Ч4, then 1 gives line 1's «1»,
-    not ЧII.
+    not ЧII. On a station track a number entered after another gives what
+    it gives entered first (testers 2026-12-25): on Прокопьевск's 3, after
+    6 (Ч6), 3 and 7 gave "без ЭК" and 1 and 2 Ч6 again, planned from track
+    6. `openrts-path-check … --ek-order` enters every number after every
+    other one on each station track: over six routes 116,070 cases of 1.41
+    million had another answer, now 8,538, nearly all at big stations
+    (Сухиничи-Главные, Успенская) where the number before already told the
+    train's direction.
   - **Another track of the station entered** (testers 2026-12-05): the
     train on a track of another number, its park having a track of the
     entered number, is taken to stand on that track abreast of itself,
@@ -1238,7 +1245,8 @@ Brakes.dll's way above.
   the way, Озёрная's entry with 2, Промышленная — Базарово with 3, and
   Лесной Посёлок with the corrections, 1 and 2; Novokuznetsk's б/п 343 км: an even train along 1 with 1
   entered and along 2 with 2, on to Зеньково along 2 with 1 (ЧД), the
-  …УКСПС units on their heads; Uspensk's Пост 890 км: II, I and the single
+  …УКСПС units on their heads; Прокопьевск: every number after every other
+  one, standing on every track; Uspensk's Пост 890 км: II, I and the single
   line numbered 2, 1, 1; out of Малохитовка's 4 onto line 2 and onto the
   wrong track 1 with 1 entered on the way: «1» with its back, and with 2
   entered past Ч4: ЧII beside, then «2», in steps of 5 m and 0.25 m; every

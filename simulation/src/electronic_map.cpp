@@ -1855,6 +1855,13 @@ EkTarget ElectronicMap::follow(EkState& state, const TrackNetwork& network, cons
     // route the train is on (the table's way), the trains' direction kept;
     // so too a К1 taken.
     std::optional<std::size_t> before = fresh && state.started && state.table && !resume ? state.route : std::nullopt;
+    // On a station track the routes planned for the number before from
+    // anywhere else are none of the train's: the number is looked for as the
+    // first one entered there (testers 2026-12-25, Novokuznetsk's Прокопьевск:
+    // on 3, 6 entered showed Ч6 abreast; then 3 and 7 gave "без ЭК", 1 and 2
+    // Ч6 again, all planned from track 6).
+    if (before)
+        if (const auto own = track_at(node, offset); own && routes_[*before].from_track != own) before.reset();
     if (!before && !fresh && replan && state.table) before = state.route;
     if (fresh) {
         // К1's choice kept (EkState::branch_station).

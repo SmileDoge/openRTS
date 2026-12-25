@@ -4,6 +4,7 @@
 // openrts-path-check <installation root> <route> x --station-routes <station|*>  (the station routes as the КЛУБ's map lays them)
 // openrts-path-check <installation root> <route> x [path...] --ek-drive <track> [--ek-branch <junction> <branch>]... [--ek-move <node> <node>]... [--ek-file <corrections>] [--ek-k1 <m>]...
 //     (the ЭК's target along each path; OPENRTS_EK_VERBOSE=1: its state and the way's limits too)
+// openrts-path-check <installation root> <route> x --ek-order <station|*>  (track numbers entered one after another on each station track, against each entered first)
 // openrts-path-check <installation root> <route> x --ek-node <node>  (a node's line number, signals, neighbours; a switch's curves)
 //
 // Drives a consist with the test driver along route paths (docs/paths.md):
@@ -129,7 +130,7 @@ int main(int argc, char** argv) {
         } else if (arg == "--replan" || arg == "--savpe") {
         } else if (arg == "--ek" && i + 2 < argc) {
             i += 2;
-        } else if ((arg == "--ek-drive" || arg == "--ek-node" || arg == "--ek-file" || arg == "--ek-k1") && i + 1 < argc) {
+        } else if ((arg == "--ek-drive" || arg == "--ek-node" || arg == "--ek-file" || arg == "--ek-k1" || arg == "--ek-order") && i + 1 < argc) {
             ++i;
         } else if ((arg == "--ek-branch" || arg == "--ek-move") && i + 2 < argc) {
             i += 2;
@@ -475,6 +476,66 @@ int main(int argc, char** argv) {
                 }
             }
         }
+        return 0;
+    }
+    // --ek-order <station|*>: a train standing on each of the station's
+    // tracks (a quarter, half and three quarters along it, facing either
+    // way), each of the station's numbers entered after each other one: the
+    // ЭК's target must be the one the number entered first gives. "@<file>"
+    // as for --station-routes.
+    for (int a = 4; a + 1 < argc; ++a) {
+        if (std::string(argv[a]) != "--ek-order") continue;
+        std::string station = argv[a + 1];
+        if (!station.empty() && station[0] == '@') {
+            std::ifstream in(std::filesystem::path(station.substr(1)), std::ios::binary);
+            std::getline(in, station);
+            while (!station.empty() && station.back() == '\r') station.pop_back();
+        }
+        const auto database = formats::load_route_database(vfs, route);
+        const auto item_unit = simulation::signal_units_by_item(*network, database);
+        simulation::ElectronicMap map(*network, database, simulation::map_signals(signals, item_unit, database));
+        (void)simulation::load_ek_corrections(map, vfs, route.str());
+        std::map<std::uint32_t, std::uint32_t> item_of; // signal object -> TDB item
+        for (const auto& head : signals.heads()) item_of.emplace(head.object, head.track_item);
+        const auto shown = [&](const simulation::EkTarget& target) -> std::string {
+            if (!target.matched) return "без ЭК";
+            if (!target.has_target) return "no target";
+            const auto it = item_of.find(target.object);
+            const auto unit = it == item_of.end() || it->second >= item_unit.size() ? -1 : item_unit[it->second];
+            const auto name = unit < 0 ? std::string("?") : database.signal_units[static_cast<std::size_t>(unit)].name;
+            return name + " " + std::to_string(static_cast<int>(target.distance)) + " m";
+        };
+        std::map<std::string, std::set<std::uint32_t>> numbers;
+        for (const auto& t : map.tracks()) numbers[t.station].insert(t.number);
+        std::size_t asked = 0, other = 0;
+        for (const auto& t : map.tracks()) {
+            if ((station != "*" && t.station != station) || t.spans.empty()) continue;
+            const auto& span = t.spans[t.spans.size() / 2];
+            auto entered = numbers[t.station];
+            entered.insert({1, 2});
+            for (const double part : {0.25, 0.5, 0.75})
+                for (const bool forward : {true, false}) {
+                    const double at = span.from + (span.to - span.from) * part;
+                    std::map<std::uint32_t, simulation::EkTarget> first;
+                    std::map<std::uint32_t, simulation::EkState> states;
+                    for (const auto n : entered) first[n] = map.update(states[n], *network, span.node, at, forward, n, {});
+                    for (const auto before : entered)
+                        for (const auto n : entered) {
+                            if (n == before) continue;
+                            auto state = states[before];
+                            const auto then = map.update(state, *network, span.node, at, forward, n, {});
+                            const auto& was = first[n];
+                            ++asked;
+                            if (then.matched == was.matched && then.has_target == was.has_target && then.object == was.object
+                                && std::abs(then.distance - was.distance) < 1.0)
+                                continue;
+                            ++other;
+                            std::printf("'%s' track %s, %.0f of %u %s: %u after %u: %s, entered first: %s\n", t.station.c_str(), t.name.c_str(), at, span.node,
+                                        forward ? "+" : "-", n, before, shown(then).c_str(), shown(was).c_str());
+                        }
+                }
+        }
+        std::printf("%zu entered after another, %zu with another answer\n", asked, other);
         return 0;
     }
     // --ek-node <node>: the ЭК's line data of a vector node: its line
