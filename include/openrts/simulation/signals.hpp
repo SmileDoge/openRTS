@@ -268,14 +268,18 @@ public:
     [[nodiscard]] bool unit_pinned(std::uint32_t unit) const;
     // A mode (the console's "open" / "automatic block", a route, a type's
     // switch): its heads run at once with it (0x40CD40); manual then holds
-    // what they give with `enabled` 0. Unpins it.
+    // what they give with `enabled` 0. Unpins it. A manual unit that only
+    // repeats (no NORMAL or SHUNTING head) does not hold that: update()
+    // runs it on with `enabled` 0 when the signal ahead changes, till an
+    // aspect is held on it (hold_aspect).
     void set_unit_mode(std::uint32_t unit, UnitMode mode);
     // Manual at `aspect` (0x40C714): its heads run once with `enabled` 0,
     // then the first head of its lowest function whose type has the aspect
     // shows it (its draw state and speed) and its other heads go dark; when
     // none has it, every head takes the aspect with the type's draw state
     // for it, else for STOP, else for STOP_AND_PROCEED. `pinned`: the
-    // dispatcher picked it.
+    // dispatcher picked it. Held till its next mode (set_unit_mode,
+    // restore_defaults): no script of it runs meanwhile.
     void hold_aspect(std::uint32_t unit, formats::SignalAspect aspect, bool pinned);
     void set_defaults(std::uint32_t unit, const UnitDefaults& defaults);
     [[nodiscard]] std::optional<UnitDefaults> defaults(std::uint32_t unit) const;

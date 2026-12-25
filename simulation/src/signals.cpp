@@ -112,6 +112,7 @@ struct SignalSystem::Impl {
         std::vector<UnitMode> mode;
         std::vector<int> aspect;   // RTS object +0
         std::vector<char> pinned;  // +17: the dispatcher picked the aspect
+        std::vector<char> held;    // an aspect is held on it (hold_aspect), till its next mode
         std::vector<std::optional<UnitDefaults>> defaults;
         std::vector<int> lowest;   // +2: the lowest function of its heads
         // [0] the unit itself, then the units ahead of its first head as
@@ -1513,16 +1514,24 @@ void SignalSystem::dispatch_step(const std::span<const Train* const> trains, con
     }
     // Every open or automatic unit (0x40CBB4), when something it reads
     // changed: its track (block_state, route_set), the junctions, the aspect
-    // of a unit ahead.
+    // of a unit ahead. A manual unit that only repeats (no train or shunting
+    // head: a repeater, a distance signal) runs so too, with `enabled` 0,
+    // unless an aspect is held on it. Its script, not reading `enabled`,
+    // gives what the signal ahead shows, and run once at its closing it
+    // kept that whatever that signal did later (testers 2026-12-12:
+    // Uspensk's Богурово, a train received on track 1, the exit signal red
+    // and its repeater green: the train's head had closed the repeater
+    // while the exit was still open). rts_server.exe runs no manual unit.
     for (std::uint32_t u = 0; u < d.heads.size(); ++u) {
-        if (d.mode[u] == UnitMode::manual) continue;
+        const bool manual = d.mode[u] == UnitMode::manual;
+        if (manual && (d.held[u] || d.lowest[u] < static_cast<int>(formats::SignalFunction::distance))) continue;
         bool due = full_evaluation_ || d.rerun[u];
         for (const auto h : d.heads[u]) due = due || impl.dirty[h] || impl.always[h] || impl.stale[h];
         const auto& chain = d.chains[u];
         for (std::size_t k = 1; k < chain.size() && !due; ++k) {
             due = d.changed[chain[k].object] || d.changed_before[chain[k].object];
         }
-        if (due) run_unit(u, true);
+        if (due) run_unit(u, !manual);
     }
 }
 
@@ -1540,6 +1549,7 @@ void SignalSystem::set_dispatched(const bool on) {
     d.mode.assign(n, UnitMode::manual);
     d.aspect.assign(n, 0);
     d.pinned.assign(n, char{0});
+    d.held.assign(n, char{0});
     d.defaults.assign(n, std::nullopt);
     d.lowest.assign(n, 5);
     d.rerun.assign(n, char{1});
@@ -1794,6 +1804,7 @@ void SignalSystem::set_unit_mode(const std::uint32_t unit, const UnitMode mode) 
     if (!dispatched_ || unit >= d.mode.size()) return;
     d.mode[unit] = mode;
     d.pinned[unit] = 0;
+    d.held[unit] = 0;
     run_unit(unit);
 }
 
@@ -1804,6 +1815,7 @@ void SignalSystem::hold_aspect(const std::uint32_t unit, const formats::SignalAs
     run_unit(unit);
     int wanted = static_cast<int>(aspect);
     d.pinned[unit] = pinned ? 1 : 0;
+    d.held[unit] = 1;
     d.changed[unit] = 1;
     // The head of the unit's lowest function whose type has it, on the way
     // the junctions are set: a signal of several heads (one per way out, by

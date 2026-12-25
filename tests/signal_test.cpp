@@ -582,6 +582,196 @@ ScriptFiles ( ScriptFile ( sigscr.dat ) )
           "the main way set: its head green, the side head dark");
 }
 
+// A straight 5 km track, every signal facing forward: a train signal whose
+// script does not read `enabled` at 1000 m, a repeater (DISTANCE) at
+// 1800 m, the train signal it repeats at 2000 m.
+std::unique_ptr<simulation::TrackNetwork> repeater_track() {
+    std::string placements;
+    for (int i = 0; i < 10; ++i) placements += "1 0 0 0 0 1 1 00 0 0 0 0 " + std::to_string(i * 500.0) + " 0 0 0 ";
+    const std::string database = "SIMISA@@@@@@@@@@JINX0T0t______\nTrackDB ( Serial ( 1 ) TrackNodes ( 3\n"
+                                 "TrackNode ( 1 TrVectorNode ( TrVectorSections ( 10 " + placements
+        + ") TrItemRefs ( 3 TrItemRef ( 0 ) TrItemRef ( 1 ) TrItemRef ( 2 ) ) ) TrPins ( 1 1 TrPin ( 2 1 ) TrPin ( 3 1 ) ) )\n"
+          "TrackNode ( 2 TrEndNode ( 0 ) UiD ( 0 0 0 0 0 0 0 0 0 0 0 0 ) TrPins ( 1 0 TrPin ( 1 1 ) ) )\n"
+          "TrackNode ( 3 TrEndNode ( 0 ) UiD ( 0 0 0 0 0 0 0 0 0 0 0 0 ) TrPins ( 1 0 TrPin ( 1 0 ) ) )\n"
+          ") TrItemTable ( 3\n"
+          "SignalItem ( TrItemId ( 0 ) TrItemSData ( 1000 00000002 ) TrSignalType ( 00000000 0 0 TestPlain ) )\n"
+          "SignalItem ( TrItemId ( 1 ) TrItemSData ( 1800 00000002 ) TrSignalType ( 00000000 0 0 TestRepeater ) )\n"
+          "SignalItem ( TrItemId ( 2 ) TrItemSData ( 2000 00000002 ) TrSignalType ( 00000000 0 0 TestHead ) )\n"
+          ") )\n";
+    const std::string sections = "SIMISA@@@@@@@@@@JINX0T0t______\nTrackSections ( 1\n"
+                                 "    TrackSection ( 1 SectionSize ( 1.5 500 ) )\n)\nTrackShapes ( 0 )\n";
+    auto library = formats::parse_track_sections(sections);
+    auto db = formats::parse_track_database(database);
+    if (!library.ok() || !db.ok()) return nullptr;
+    return std::make_unique<simulation::TrackNetwork>(std::move(db), std::move(library));
+}
+
+// A repeater the dispatcher's way (testers 2026-12-12: Uspensk's Богурово,
+// a train received on track 1, the exit signal red and its repeater green).
+// Its script does not read `enabled`: it shows green when the next train
+// signal shows more than RESTRICTING, else nothing. Manual, it was run once
+// and kept that: closed by the train's head while the exit was still open,
+// it stayed green after the exit closed. Now a manual unit that only
+// repeats follows the signal ahead; a manual train signal still holds what
+// its one run gave, and an aspect held on the repeater stays.
+void test_manual_repeater() {
+    using simulation::UnitMode;
+    auto network = repeater_track();
+    check(network != nullptr, "the repeater's track builds");
+    if (!network) return;
+    const std::string config_text = R"(SIMISA@@@@@@@@@@JINX0G0t______
+LightsTab ( 1 LightsTabEntry ( "Red Light" colour ( 255 255 0 0 ) ) )
+SignalTypes ( 3
+	SignalType ( "TestHead"
+		SignalFnType ( NORMAL )
+		SignalLights ( 1 SignalLight ( 0 "Red Light" Position ( 0 3 0 ) Radius ( 0.1 ) ) )
+		SignalDrawStates ( 3
+			SignalDrawState ( 0 "Red" DrawLights ( 1 DrawLight ( 0 ) ) )
+			SignalDrawState ( 1 "Yellow" )
+			SignalDrawState ( 2 "Green" )
+		)
+		SignalAspects ( 3
+			SignalAspect ( STOP "Red" )
+			SignalAspect ( APPROACH_1 "Yellow" )
+			SignalAspect ( CLEAR_2 "Green" )
+		)
+	)
+	SignalType ( "TestPlain"
+		SignalFnType ( NORMAL )
+		SignalLights ( 1 SignalLight ( 0 "Red Light" Position ( 0 3 0 ) Radius ( 0.1 ) ) )
+		SignalDrawStates ( 2
+			SignalDrawState ( 0 "Yellow" DrawLights ( 1 DrawLight ( 0 ) ) )
+			SignalDrawState ( 1 "Green" DrawLights ( 1 DrawLight ( 0 ) ) )
+		)
+		SignalAspects ( 2
+			SignalAspect ( APPROACH_1 "Yellow" )
+			SignalAspect ( CLEAR_2 "Green" )
+		)
+	)
+	SignalType ( "TestRepeater"
+		SignalFnType ( DISTANCE )
+		SignalLights ( 1 SignalLight ( 0 "Red Light" Position ( 0 3 0 ) Radius ( 0.1 ) ) )
+		SignalDrawStates ( 2
+			SignalDrawState ( 0 "No" )
+			SignalDrawState ( 1 "Green" DrawLights ( 1 DrawLight ( 0 ) ) )
+		)
+		SignalAspects ( 2
+			SignalAspect ( STOP_AND_PROCEED "No" )
+			SignalAspect ( CLEAR_2 "Green" )
+		)
+	)
+)
+SignalShapes ( 3
+	SignalShape ( "plain.s" "Plain" SignalSubObjs ( 1 SignalSubObj ( 0 "HEAD" "Head" SigSubType ( SIGNAL_HEAD ) SigSubSType ( "TestPlain" ) ) ) )
+	SignalShape ( "repeater.s" "Repeater" SignalSubObjs ( 1 SignalSubObj ( 0 "HEAD" "Head" SigSubType ( SIGNAL_HEAD ) SigSubSType ( "TestRepeater" ) ) ) )
+	SignalShape ( "test.s" "Test" SignalSubObjs ( 1 SignalSubObj ( 0 "HEAD" "Head" SigSubType ( SIGNAL_HEAD ) SigSubSType ( "TestHead" ) ) ) )
+)
+ScriptFiles ( ScriptFile ( sigscr.dat ) )
+)";
+    const std::string scripts_text = enabled_scripts + R"(
+SCRIPT TestPlain
+	extern float next_sig_lr ();
+	extern float def_draw_state ();
+	extern float state;
+	extern float draw_state;
+	state = SIGASP_APPROACH_1;
+	if (next_sig_lr (SIGFN_NORMAL) ># SIGASP_RESTRICTING)
+	{
+		state = SIGASP_CLEAR_2;
+	}
+	draw_state = def_draw_state (state);
+
+SCRIPT TestRepeater
+	extern float next_sig_lr ();
+	extern float def_draw_state ();
+	extern float state;
+	extern float draw_state;
+	state = SIGASP_STOP_AND_PROCEED;
+	if (next_sig_lr (SIGFN_NORMAL) ># SIGASP_RESTRICTING)
+	{
+		state = SIGASP_CLEAR_2;
+	}
+	draw_state = def_draw_state (state);
+)";
+    auto config = std::make_shared<formats::SignalConfig>(formats::parse_signal_config(config_text));
+    check(config->ok(), "the repeater's sigcfg: " + config->error);
+    auto scripts = std::make_shared<formats::SignalScriptFile>(formats::compile_signal_scripts(scripts_text, config.get()));
+    bool compiled = scripts->scripts.size() == 3;
+    for (const auto& script : scripts->scripts) compiled = compiled && script.ok();
+    check(compiled, "the repeater's scripts compile");
+    std::vector<formats::WorldObjectPlacement> signals;
+    const char* const shapes[] = {"plain.s", "repeater.s", "test.s"};
+    for (std::uint32_t i = 0; i < 3; ++i) {
+        formats::WorldObjectPlacement placement{.kind = formats::WorldObjectKind::signal, .uid = i, .shape_file = shapes[i]};
+        placement.signal_units.push_back({.sub_object = 0, .track_item = i});
+        signals.push_back(placement);
+    }
+    simulation::SignalSystem system(*network, config, scripts, signals);
+    system.set_dispatched(true);
+    check(system.unit_count() == 3 && system.heads().size() == 3 && system.stats().unplaced == 0, "three units: a train signal, the repeater, its signal");
+    if (system.unit_count() != 3 || system.heads().size() != 3) return;
+    const auto& plain = system.heads()[0];
+    const auto& repeater = system.heads()[1];
+    const auto& repeated = system.heads()[2];
+    const auto dark = [&] { return repeater.aspect() == SignalAspect::stop_and_proceed && simulation::head_dark(repeater); };
+    const auto green = [&] { return repeater.aspect() == SignalAspect::clear_2 && !simulation::head_dark(repeater); };
+    system.update({}, simulation::train_step);
+    check(repeated.aspect() == SignalAspect::stop && dark() && system.unit_mode(1) == UnitMode::manual,
+          "every unit manual: the exit at STOP, its repeater dark");
+    check(plain.aspect() == SignalAspect::approach_1, "the train signal before them: APPROACH_1, as its one run gave");
+
+    // The exit opened alone (the console's "open"): the manual repeater
+    // lights, the manual train signal before it is not run.
+    system.set_unit_mode(2, UnitMode::open);
+    system.update({}, simulation::train_step);
+    check(repeated.aspect() == SignalAspect::approach_1, "the exit opened: APPROACH_1");
+    check(green() && system.unit_mode(1) == UnitMode::manual && repeater.enabled == 0.0f && system.unit_aspect(1) == SignalAspect::clear_2,
+          "its repeater, manual, follows it: green");
+    check(plain.aspect() == SignalAspect::approach_1 && system.unit_mode(0) == UnitMode::manual,
+          "a manual train signal still holds what its one run gave");
+    system.set_unit_mode(2, UnitMode::manual);
+    system.update({}, simulation::train_step);
+    check(repeated.aspect() == SignalAspect::stop && dark(), "the exit closed: its repeater dark");
+
+    // A route opens both; the train's head closes the repeater while the
+    // exit is still open, then the route ends and the exit closes.
+    system.set_unit_mode(1, UnitMode::open);
+    system.set_unit_mode(2, UnitMode::open);
+    const auto engine = formats::parse_wagon(engine_text);
+    simulation::Train train({{.definition = &engine}});
+    std::string error;
+    check(train.place(*network, 1, 1700.0, true, &error), "the repeater's train placed: " + error);
+    const simulation::Train* trains[] = {&train};
+    system.update(trains, simulation::train_step);
+    check(green() && repeater.enabled == 1.0f, "both open ahead of the train: the repeater green");
+    auto driver = simulation::attach_keyboard_driver(train);
+    driver->reverser = 1;
+    driver->throttle = driver->notches;
+    std::vector<std::uint32_t> closed;
+    for (int i = 0; i < 20 * 60 && closed.empty() && train.front_end()->offset() < 1950.0; ++i) {
+        train.step();
+        system.update(trains, simulation::train_step);
+        for (const auto u : system.take_closed()) closed.push_back(u);
+    }
+    check(closed == std::vector<std::uint32_t>{1} && system.unit_mode(1) == UnitMode::manual && system.unit_mode(2) == UnitMode::open,
+          "the train's head closed the repeater, the exit still open");
+    check(green(), "closed behind the head, it still shows what the open exit does");
+    system.set_unit_mode(2, UnitMode::manual);
+    system.update(trains, simulation::train_step);
+    check(repeated.aspect() == SignalAspect::stop && dark(), "the route ended, the exit red: its repeater dark, not green");
+
+    // An aspect held on it (the console's "close") stays whatever the exit
+    // shows, till its next mode.
+    system.hold_aspect(1, SignalAspect::stop_and_proceed, false);
+    system.set_unit_mode(2, UnitMode::open);
+    system.update(trains, simulation::train_step);
+    check(repeated.aspect() == SignalAspect::approach_1 && dark(), "held closed by the dispatcher: dark before an open exit");
+    system.set_defaults(1, {.mode = UnitMode::manual});
+    system.restore_defaults(1);
+    system.update(trains, simulation::train_step);
+    check(green() && system.unit_mode(1) == UnitMode::manual, "back to its default, manual: it repeats again");
+}
+
 // Two masts on a straight track along +z, 37 m apart, each with heads of
 // both ways at one place, as Uspensk's depot signals stand: the white
 // marker of the other way (way 0, items 0-1 and 4-5) first in TrItemRefs,
@@ -881,6 +1071,7 @@ int main(int argc, char* argv[]) {
     test_modes();
     test_dispatched();
     test_hold_on_the_set_way();
+    test_manual_repeater();
     test_signal_names();
     test_head_lights();
     // With an installation (openrts.content.signal_names): Uspensk's names,

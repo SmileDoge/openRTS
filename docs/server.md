@@ -1079,6 +1079,18 @@ draw it.
 - A route (`route`, the console's `0x4619`) opens its manual signals facing
   the train, but not those whose aspect the dispatcher picked; its end or
   cancellation closes the ones still open.
+- **A repeater follows its signal (2026-12-25).** A manual unit with no
+  train or shunting head (a repeater, a distance signal) is run on with
+  `enabled` 0 whenever the signal ahead of it changes or a junction is
+  thrown, unless an aspect is held on it (the console's "close", an aspect
+  set by hand). Its script does not read `enabled` and gives what the next
+  train signal shows; run once at its closing, it kept that. A train's
+  head closed the repeater while the exit signal was still open, the route
+  ended, the exit went red and its repeater stayed green (testers
+  2026-12-12, Uspensk's Богурово, a train received on track 1). So a
+  repeater also lights when the dispatcher opens its signal alone. Here
+  openRTS leaves `rts_server.exe`'s way, which runs no manual unit; a
+  manual train or shunting signal still holds what its one run gave.
 - `0x460C`'s field `+96` is the head's `enabled`, so it carries the unit's
   mode (0 manual, 1 open, 2 automatic block), as the RTS server sends it.
 - **Consoles** (Legacy, `0x4500`; taken when `ServerOptions::consoles` is
@@ -1780,7 +1792,10 @@ line from the route and its files for the consoles).
     console with the ED9M placed and its segment set.
   - `tests/signal_test.cpp` (`test_dispatched`): units on a synthetic
     track, `enabled` = the mode, automatic block reading the unit ahead,
-    an aspect the type lacks, a train closing the open signal it reaches.
+    an aspect the type lacks, a train closing the open signal it reaches;
+    (`test_manual_repeater`) a manual repeater following the signal
+    ahead, closed by a train's head too, a manual train signal and a
+    held aspect not.
 - By hand, 2026-11-09: two openRTS clients on `openrts-server` with Kuban.
   Each got an ED9M at a path's start, the world (555 junctions, 1951 heads), the
   other's train in its place, its lights, sounds and look.
