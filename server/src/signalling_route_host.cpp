@@ -13,6 +13,7 @@
 #include <openrts/signalling/occupancy.hpp>
 #include <openrts/signalling/route_line.hpp>
 #include <openrts/signalling/sim/room.hpp>
+#include <openrts/signalling/variants.hpp>
 #include <openrts/signalling/way.hpp>
 #include <openrts/signalling/world.hpp>
 #include <openrts/simulation/train_route.hpp>
@@ -960,7 +961,7 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
         const auto& st = state();
         const auto word = words.size() > 1 ? core::fold_case(words[1]) : std::string();
         const auto help = [] {
-            return std::string(tr("signalling [stations | trains | routes <station> [<signal>] | route <station> <signal> <end> [shunt] | cancel <station> "
+            return std::string(tr("signalling [stations | trains | routes <station> [<signal>] | route <station> <signal> <end> [shunt] [В1 …] | cancel <station> "
                                   "<signal> | switch <station> <number> plus|minus | seats | free <name> | auto <station>|all on|off | far <station>|all on|off | snapshot]: "
                                   "the interlocking on the route; a station by its name, its beginning or its number in `signalling stations`"));
         };
@@ -1080,13 +1081,26 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
             if (start == sg::SignalId::none) return trf("station %s has no signal «%s»", name.c_str(), words[3].c_str());
             sg::SetRoute ask;
             ask.start = start;
-            ask.kind = words.size() > 5 ? sg::RouteKind::shunting : sg::RouteKind::train;
+            // After the end: the station's variant buttons (another way than the main one), or any word, a shunting route.
+            std::vector<sg::VariantId> through;
+            for (std::size_t w = 5; w < words.size(); ++w) {
+                auto button = sg::VariantId::none;
+                for (std::size_t v = 0; v < in.variants.size(); ++v)
+                    if (in.variants[v].station == station && core::fold_case(in.variants[v].name) == core::fold_case(words[w])) button = static_cast<sg::VariantId>(v);
+                if (button != sg::VariantId::none) through.push_back(button);
+                else ask.kind = sg::RouteKind::shunting;
+            }
             const auto end_signal = signal_of(words[4]);
             const auto end_section = in.section(name + ":" + words[4]);
             if (end_signal != sg::SignalId::none && in.find_route(start, end_signal, sg::SectionId::none, ask.kind)) ask.end.signal = end_signal;
             else if (end_section != sg::SectionId::none) ask.end.section = end_section;
             else if (end_signal != sg::SignalId::none) ask.end.signal = end_signal;
             else return trf("station %s has neither a signal nor a section «%s»", name.c_str(), words[4].c_str());
+            if (!through.empty()) {
+                const auto* r = sg::find_route(in, start, through, ask.end.signal, ask.end.section, ask.kind);
+                if (!r) return trf("%s: no route from %s to %s via %s", name.c_str(), words[3].c_str(), words[4].c_str(), sg::variant_names(in, through).c_str());
+                ask.route = static_cast<sg::RouteId>(r - in.routes.data());
+            }
             auto preview = world().preview(ask);
             if (preview.route == sg::RouteId::none && ask.kind == sg::RouteKind::train && st.stations[ix(station)].compound) {
                 // Past the first train signal: the routes to it and on from it, together.

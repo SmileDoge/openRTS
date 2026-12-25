@@ -16,6 +16,7 @@
 #include <openrts/signalling/sim/recording.hpp>
 #include <openrts/signalling/sim/remote.hpp>
 #include <openrts/signalling/sim/room.hpp>
+#include <openrts/signalling/variants.hpp>
 #include <openrts/signalling/wire.hpp>
 
 #include <algorithm>
@@ -1481,6 +1482,95 @@ void test_invitation_light(const std::shared_ptr<const sim::Line>& line) {
           "a console of the programs before gets the refusal in words it knows");
 }
 
+// A way that is not the main one, asked for at a console of another machine by its variant button
+// (signalling/variants.hpp): nothing of the buttons is sent, both ends have the same; the command names the
+// route by its key, as before. A train then goes by it, and with auto working the next one too.
+void test_variant_way() {
+    auto read = sim::load_line(std::filesystem::path(OPENRTS_SOURCE_DIR) / "tests" / "data" / "variants" / "line.json5");
+    check(read.ok(), "the variants' line reads: " + read.error);
+    if (!read.ok()) return;
+    sim::LineFiles files = *read.line->files;
+    bool written = false;
+    for (auto& [name, text] : files.texts) {
+        const std::string none = "trains: []";
+        if (const auto at = text.find(none); at != std::string::npos) {
+            text.replace(at, none.size(), "trains: [{number: \"2001\", kind: \"freight\", dir: +1, at: 60, stops: {\"Обходная\": 3600}, length: 400, speed: 60}]");
+            written = true;
+        }
+    }
+    const auto loaded = sim::load_line(std::move(files));
+    check(written && loaded.ok(), "the line with a train on it is built: " + loaded.error);
+    if (!loaded.ok()) return;
+    Rig rig(loaded.line);
+    const auto& in = rig.in();
+    const auto station = in.station("Обходная");
+    Console c(41, "Сосед");
+    rig.add(c);
+    rig.talk();
+    c.link->ask_seat(dsp_at(station));
+    rig.talk();
+    rig.run(3);
+    check(c.link->session() != nullptr, "the console sits as the ДСП of Обходная");
+    if (!c.link->session()) return;
+    if (rig.st().stations[ix(station)].control != Control::dsp || rig.st().stations[ix(station)].user != c.user) {
+        ask(c, RequestControl{station, true});
+        for (int i = 0; i < 600 && !rig.st().stations[ix(station)].directive; ++i) rig.run(1);
+        ask(c, AcceptControl{station, true});
+        rig.run(3);
+    }
+    check(rig.st().stations[ix(station)].user == c.user, "Обходная is the console's");
+    for (const auto& inst : std::vector<RouteInstance>(rig.st().routes)) ask(c, CancelRoute{inst.id});
+    rig.run(80);
+    // The console's own table, built from the line's text: the same buttons.
+    const auto theirs = c.link->session()->hello().infra;
+    check(theirs && theirs.get() != &in && theirs->hash == in.hash, "the console has the line of its own, with the server's hash");
+    if (!theirs) return;
+    bool same = theirs->variants.size() == in.variants.size() && !in.variants.empty();
+    for (std::size_t i = 0; same && i < in.variants.size(); ++i)
+        same = theirs->variants[i].name == in.variants[i].name && theirs->variants[i].edge == in.variants[i].edge && theirs->variants[i].station == in.variants[i].station;
+    check(same, "the console has the server's buttons");
+    const auto wanted = in.route("Обходная:Н-IIП в2");
+    check(wanted != RouteId::none && in.at(wanted).via.size() == 1, "the second way has its button");
+    if (wanted == RouteId::none || !same) return;
+    // At the console: Н, the button, track II.
+    const auto* picked = find_route(*theirs, theirs->signal("Обходная:Н"), in.at(wanted).via, SignalId::none, theirs->section("Обходная:IIП"), RouteKind::train);
+    check(picked && picked->key == "Обходная:Н-IIП в2", "the start, the button and the end give the second way at the console");
+    if (!picked) return;
+    SetRoute route;
+    route.start = picked->start;
+    route.end.section = picked->destination;
+    route.kind = RouteKind::train;
+    route.route = static_cast<RouteId>(picked - theirs->routes.data());
+    const auto id = ask(c, route);
+    rig.run(30);
+    const auto standing = [&]() -> const RouteInstance* {
+        for (const auto& inst : rig.st().routes)
+            if (inst.route == wanted) return &inst;
+        return nullptr;
+    };
+    check(c.reply_to(id) && c.reply_to(id)->outcome == Outcome::done, "the command is done");
+    check(standing() && rig.st().routes.size() == 1, "the server has set that way, not the main one");
+    if (!standing()) return;
+    const auto first = standing()->id;
+    ask(c, SetAutoWorking{first, true});
+    rig.run(3);
+    check(standing() && standing()->auto_working, "auto working is on for it");
+    // The train: over a section only this way has, onto track II; the next instance is the same way.
+    const auto& main = in.at(in.route("Обходная:Н-IIП")).sections;
+    auto own = SectionId::none;
+    for (const auto s : in.at(wanted).sections)
+        if (own == SectionId::none && std::find(main.begin(), main.end(), s) == main.end()) own = s;
+    bool over = false, again = false;
+    for (int i = 0; i < 12000 && !again; ++i) {
+        rig.run(1);
+        over = over || (own != SectionId::none && rig.st().sections[ix(own)].occupancy == Occupancy::occupied);
+        again = standing() && standing()->id != first;
+    }
+    check(own != SectionId::none && over, "the train goes by the second way");
+    check(again, "the next route of auto working is by the same way");
+    check(rig.same(c), "the console sees the server's state");
+}
+
 int main() {
     const std::filesystem::path file = std::filesystem::path(OPENRTS_SOURCE_DIR) / "arm" / "demo" / "sim-line.json5";
     auto loaded = sim::load_line(file);
@@ -1488,6 +1578,7 @@ int main() {
         std::fprintf(stderr, "FAIL: the line does not read: %s\n", loaded.error.c_str());
         return 1;
     }
+    check(loaded.line->infra->variants.empty(), "the trainer's own line has no two ways between the same ends: no variant buttons on it");
     test_wire_texts(loaded.line);
     test_room(loaded.line);
     test_sections(loaded.line);
@@ -1497,6 +1588,7 @@ int main() {
     test_flood(loaded.line);
     test_old_console(loaded.line);
     test_invitation_light(loaded.line);
+    test_variant_way();
     if (failures != 0) {
         std::fprintf(stderr, "%d failed\n", failures);
         return 1;

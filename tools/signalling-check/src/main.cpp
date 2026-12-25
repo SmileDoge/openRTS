@@ -37,6 +37,12 @@
 //       missing, on the wrong side, off their track's line or short; and every
 //       platform in the route's TDB by where it lies: on a console, a stop's, a
 //       place's name, at a place with no console, outside its station's area
+//   openrts-signalling --root <game> --route Kuban_RTS --variants [--list]
+//   openrts-signalling --root <game> --route "*" --variants
+//       the stations' variant buttons (signalling/variants.hpp): the ways that are
+//       not the main one between their ends, the buttons that tell them, those on
+//       a track that is a route's end, those with no place on the station's
+//       diagram; --list: each button and each such way
 //   openrts-signalling --root <game> --route Kuban_RTS --spacing
 //   openrts-signalling --root <game> --route "*" --spacing
 //       every pair of tracks side by side on the ground (2.5-8 m) that a station's
@@ -69,6 +75,7 @@
 #include <openrts/signalling/canonical.hpp>
 #include <openrts/signalling/derive_stations.hpp>
 #include <openrts/signalling/route_line.hpp>
+#include <openrts/signalling/variants.hpp>
 #include <openrts/signalling/world.hpp>
 #include <openrts/simulation/diamonds.hpp>
 #include <openrts/simulation/signals.hpp>
@@ -115,7 +122,8 @@ struct Options {
     bool platforms = false;    // every station's platforms checked as their consoles draw them
     bool spacing = false;      // every station's empty rows between near neighbours, as its console draws them
     bool invitation = false;   // the train signals by the invitation's light
-    bool list = false;         // with --invitation: each signal without the light
+    bool variants = false;     // the stations' variant buttons
+    bool list = false;         // with --invitation: each signal without the light; with --variants: each button
     int width = 1920, height = 1080;
 };
 
@@ -129,7 +137,9 @@ void usage() {
                "openrts-signalling --root <game> --route <name or \"*\"> --spacing\n"
                "  the tracks side by side on the ground their consoles draw with an empty row between them, each with why\n"
                "openrts-signalling --root <game> --route <name or \"*\"> --invitation [--list]\n"
-               "  the train signals with a lunar-white lens for the invitation and without; --list: each one without\n",
+               "  the train signals with a lunar-white lens for the invitation and without; --list: each one without\n"
+               "openrts-signalling --root <game> --route <name or \"*\"> --variants [--list]\n"
+               "  the stations' variant buttons («В1»): how many ways they tell apart; --list: each button and each way\n",
                stderr);
 }
 
@@ -672,6 +682,101 @@ void print_invitation_totals(const char* what, const InvitationTotals& t) {
     std::printf("  with the lens, RESTRICTING lights the white: flashing %zu, steady %zu, not at all %zu\n", t.flashing, t.steady, t.no_white);
 }
 
+// --variants: every station's variant buttons (signalling/variants.hpp): how many ways that are not the
+// main one there are between its routes' ends, how many buttons tell them, how many of those stand on a
+// track that is a route's end, how many have no place on the station's diagram; --list, each of them.
+struct VariantTotals {
+    std::size_t routes = 0;
+    std::size_t stations = 0; // with a variant
+    std::size_t ways = 0;
+    std::size_t buttons = 0;
+    std::size_t most = 0;
+    std::string most_at;
+};
+
+int variants_report(core::Vfs& vfs, const std::string& name, VariantTotals& all, const bool list) {
+    namespace sg = signalling;
+    const auto route = core::VirtualPath::parse("ROUTES/" + name);
+    std::string error;
+    const auto network = route ? simulation::TrackNetwork::load(vfs, *route, &error) : nullptr;
+    if (!network) {
+        std::printf("%s: the route's track does not load: %s\n", name.c_str(), error.c_str());
+        return 1;
+    }
+    const auto built = sg::build_route_line(*network, formats::load_route_database(vfs, *route));
+    if (!built.ok()) {
+        std::printf("%s: the line does not build: %s\n", name.c_str(), built.error.c_str());
+        return 1;
+    }
+    const auto& in = *built.line->infra;
+    {
+        auto again = in;
+        const auto t0 = std::chrono::steady_clock::now();
+        sg::place_variants(again);
+        std::printf("%s: the buttons placed in %.1f ms\n", name.c_str(), std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+    }
+    ++all.routes;
+    std::size_t stations = 0;
+    for (std::size_t si = 0; si < in.stations.size(); ++si) {
+        const auto& st = in.stations[si];
+        std::size_t table = 0, ways = 0, two = 0;
+        for (const auto id : st.routes) {
+            const auto& r = in.at(id);
+            ++table;
+            if (!r.via.empty()) ++ways;
+            if (r.via.size() > 1) ++two;
+        }
+        if (ways == 0) continue;
+        std::map<std::uint32_t, std::vector<diagram::Point>> shapes; // by the derivation's number of the station
+        for (std::size_t d = 0; d < built.line->binding.stations.size(); ++d)
+            if (static_cast<std::size_t>(built.line->binding.stations[d]) == si) shapes = sg::console_shapes(*built.line, d);
+        std::size_t buttons = 0, on_end = 0, undrawn = 0;
+        double shortest = 1e9; // the shortest drawn piece with a button, grid units
+        std::string names;
+        for (std::size_t v = 0; v < in.variants.size(); ++v) {
+            const auto& b = in.variants[v];
+            if (static_cast<std::size_t>(b.station) != si) continue;
+            ++buttons;
+            const auto section = in.edges[b.edge].section;
+            const bool end = std::any_of(in.routes.begin(), in.routes.end(), [&](const sg::Route& r) { return r.destination == section; });
+            const auto shape = shapes.find(b.edge);
+            const bool drawn = shape != shapes.end() && shape->second.size() > 1;
+            if (end) ++on_end;
+            if (!drawn) ++undrawn;
+            double drawn_length = 0.0;
+            if (drawn)
+                for (std::size_t p = 0; p + 1 < shape->second.size(); ++p)
+                    drawn_length += std::hypot(shape->second[p + 1].x - shape->second[p].x, shape->second[p + 1].y - shape->second[p].y);
+            if (drawn) shortest = std::min(shortest, drawn_length);
+            if (list) {
+                std::size_t over = 0;
+                for (const auto id : st.routes) over += std::count(in.at(id).via.begin(), in.at(id).via.end(), static_cast<sg::VariantId>(v)) > 0 ? 1 : 0;
+                char place[80];
+                std::snprintf(place, sizeof place, drawn ? ", drawn %.1f long" : ", not drawn", drawn_length);
+                names += "    " + b.name + ": " + in.at(section).name + (end ? " (a route's end)" : "") + ", " + std::to_string(in.edges[b.edge].length_mm / 1000) +
+                         " m, in " + std::to_string(over) + " names" + place + "\n";
+            }
+        }
+        ++stations;
+        all.ways += ways;
+        all.buttons += buttons;
+        if (buttons > all.most) {
+            all.most = buttons;
+            all.most_at = st.name + " (" + name + ")";
+        }
+        std::printf("  %s: routes %zu, not the main way %zu (%zu told by two buttons or more), buttons %zu; on a route's end track %zu, not drawn %zu, the shortest piece drawn %.1f\n",
+                    st.name.c_str(), table, ways, two, buttons, on_end, undrawn, shortest);
+        if (list) {
+            std::printf("%s", names.c_str());
+            for (const auto id : st.routes)
+                if (!in.at(id).via.empty()) std::printf("      %s\n", in.at(id).name.c_str());
+        }
+    }
+    all.stations += stations;
+    std::printf("%s: stations %zu, with variants %zu\n", name.c_str(), in.stations.size(), stations);
+    return 0;
+}
+
 int invitation_report(core::Vfs& vfs, const std::string& name, InvitationTotals& all, const bool list) {
     namespace sg = signalling;
     using formats::SignalAspect;
@@ -1059,6 +1164,7 @@ int main(int argc, char** argv) {
         else if (a == "--platforms") o.platforms = true;
         else if (a == "--spacing") o.spacing = true;
         else if (a == "--invitation") o.invitation = true;
+        else if (a == "--variants") o.variants = true;
         else if (a == "--list") o.list = true;
         else if (a == "--no-crossings") o.no_crossings = true;
         else if (a == "--flyovers" && more) o.flyovers = static_cast<std::size_t>(std::atoi(argv[++i]));
@@ -1079,7 +1185,7 @@ int main(int argc, char** argv) {
             return 2;
         }
     }
-    if (o.route.empty() || (!o.stations && !o.all && !o.diamonds && !o.stretches && !o.platforms && !o.spacing && !o.invitation && o.near.empty() && o.station.empty())) {
+    if (o.route.empty() || (!o.stations && !o.all && !o.diamonds && !o.stretches && !o.platforms && !o.spacing && !o.invitation && !o.variants && o.near.empty() && o.station.empty())) {
         usage();
         return 2;
     }
@@ -1103,6 +1209,20 @@ int main(int argc, char** argv) {
             return failed ? 1 : 0;
         }
         print_platform_totals(("every route: " + std::to_string(all.routes) + " routes, ").c_str(), all);
+        return failed ? 1 : 0;
+    }
+    if (o.variants) {
+        VariantTotals all;
+        if (o.route != "*") return variants_report(vfs, o.route, all, o.list);
+        int failed = 0;
+        std::vector<std::string> routes;
+        std::error_code ec;
+        for (const auto& entry : std::filesystem::directory_iterator(o.root / "ROUTES", ec))
+            if (entry.is_directory(ec)) routes.push_back(core::path_text(entry.path().filename()));
+        std::sort(routes.begin(), routes.end());
+        for (const auto& name : routes) failed += variants_report(vfs, name, all, o.list);
+        std::printf("every route: %zu routes, stations with variants %zu, ways that are not the main one %zu, buttons %zu, the most %zu at %s\n", all.routes,
+                    all.stations, all.ways, all.buttons, all.most, all.most_at.c_str());
         return failed ? 1 : 0;
     }
     if (o.invitation) {

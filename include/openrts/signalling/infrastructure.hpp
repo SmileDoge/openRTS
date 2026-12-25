@@ -31,6 +31,7 @@ enum class SectionId : std::uint32_t { none = 0xFFFFFFFFu };
 enum class SwitchId : std::uint32_t { none = 0xFFFFFFFFu };
 enum class SignalId : std::uint32_t { none = 0xFFFFFFFFu };
 enum class RouteId : std::uint32_t { none = 0xFFFFFFFFu };
+enum class VariantId : std::uint32_t { none = 0xFFFFFFFFu };
 enum class StationId : std::uint16_t { none = 0xFFFFu };
 enum class StretchId : std::uint16_t { none = 0xFFFFu };
 enum class TrainId : std::uint64_t { none = 0 };
@@ -122,7 +123,7 @@ struct SwitchSetting {
 
 struct Route {
     std::string key;  // "Берёзово:Н-3П"
-    std::string name; // "Н → 3П"
+    std::string name; // "Н → 3П"; a way that is not the main one between its ends, with its buttons: "Н → 3П через В2"
     RouteKind kind = RouteKind::train;
     RouteClass cls = RouteClass::reception;
     StationId station = StationId::none;
@@ -170,6 +171,20 @@ struct Route {
     // station's and no signal's routes (routes_from), and are not in the infrastructure's hash:
     // what was there before them keeps its numbers and its hash.
     bool beyond_entry = false;
+    // The variant buttons (VariantPoint) the route runs over, in the train's order; those of them that
+    // tell it from every better way between its ends: none on the main one. Found by finish(), as `tail`.
+    std::vector<VariantId> buttons;
+    std::vector<VariantId> via;
+};
+
+// A variant button (вариантная кнопка, «В4») on a station's diagram: a dispatcher picks it between a
+// route's start and its end for a way that is not the main one (variants.hpp). It stands on a piece of
+// track that way runs over and a better one does not. Found by finish() from the routes: not written, not
+// sent and not in the hash.
+struct VariantPoint {
+    std::string name;
+    StationId station = StationId::none;
+    std::uint32_t edge = no_edge;
 };
 
 struct Track {
@@ -241,6 +256,7 @@ struct Infrastructure {
     std::vector<Stretch> stretches;
     std::vector<Crossing> crossings;
     std::string hash; // of everything above; a recording and a login check it
+    std::vector<VariantPoint> variants; // by station, each station's from В1; from the routes, not in the hash
 
     [[nodiscard]] const Section& at(SectionId id) const { return sections[ix(id)]; }
     [[nodiscard]] const Switch& at(SwitchId id) const { return switches[ix(id)]; }

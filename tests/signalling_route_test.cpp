@@ -32,6 +32,7 @@
 #include <openrts/signalling/sim/line.hpp>
 #include <openrts/signalling/sim/simulator.hpp>
 #include <openrts/signalling/sim/timetable_line.hpp>
+#include <openrts/signalling/variants.hpp>
 #include <openrts/signalling/way.hpp>
 #include <openrts/signalling/world.hpp>
 #include <openrts/simulation/track_network.hpp>
@@ -622,6 +623,72 @@ void test_rules5() {
     }
 }
 
+// The variant buttons of a line (signalling/variants.hpp), whatever its stations: every way that is not
+// the main one is told from each better one by a button; its own buttons and its ends give it back; no
+// button is there for nothing; the numbers go from В1 with no gap; a second count gives the same.
+void variant_buttons(const sg::Infrastructure& in, const std::string& what) {
+    std::size_t ways = 0, untold = 0, not_found = 0, unnamed = 0, dark = 0, spare = 0, lost = 0;
+    std::set<sg::VariantId> needed;
+    std::set<std::pair<std::uint16_t, std::string>> names;
+    std::string example;
+    const auto note = [&](std::size_t& count, const std::string& key) {
+        if (count++ == 0 && example.empty()) example = key;
+    };
+    const auto has = [](const std::vector<sg::VariantId>& list, const sg::VariantId v) { return std::find(list.begin(), list.end(), v) != list.end(); };
+    for (std::size_t i = 0; i < in.table_routes(); ++i) {
+        const auto id = static_cast<sg::RouteId>(i);
+        const auto& r = in.at(id);
+        const auto others = sg::other_ways(in, id);
+        const auto better = std::count_if(others.begin(), others.end(), [&](const sg::RouteId o) { return o < id; });
+        if (better == 0) {
+            if (!r.via.empty()) note(unnamed, r.key);
+            continue;
+        }
+        ++ways;
+        for (const auto o : others) {
+            if (o > id) continue;
+            const auto& theirs = in.at(o).buttons;
+            std::vector<sg::VariantId> tell;
+            for (const auto b : r.buttons)
+                if (!has(theirs, b)) tell.push_back(b);
+            if (tell.empty()) note(untold, r.key);
+            if (tell.size() == 1) needed.insert(tell.front());
+        }
+        if (r.via.empty() || !r.name.ends_with(" через " + sg::variant_names(in, r.via))) note(unnamed, r.key);
+        const auto end = sg::end_of(r);
+        check(r.ends_at(end.signal, end.section), what + ": a command can name the end of " + r.key);
+        const auto* found = sg::find_route(in, r.start, r.via, end.signal, end.section, r.kind);
+        // Another pair of ends under one click (two junction signals of one track) may have a way there of its own.
+        if (!found || (found != &r && sg::same_ends(in, *found, r))) note(not_found, r.key + " by " + sg::variant_names(in, r.via) + " gives " + (found ? found->key : "nothing"));
+        const auto lit = sg::variants_ahead(in, r.start, r.kind, {});
+        for (const auto b : r.via)
+            if (!has(lit, b)) note(dark, r.key);
+        // Its own piece of track is on the way, and not on a better one's.
+        for (const auto b : r.via)
+            if (const auto e = in.variants[ix(b)].edge; std::find(r.path.begin(), r.path.end(), e) == r.path.end()) note(lost, r.key);
+    }
+    for (std::size_t v = 0; v < in.variants.size(); ++v) {
+        if (!needed.contains(static_cast<sg::VariantId>(v))) note(spare, in.variants[v].name);
+        names.insert({static_cast<std::uint16_t>(in.variants[v].station), in.variants[v].name});
+    }
+    check(untold == 0, what + ": every way is told from the better ones by a button (" + std::to_string(untold) + " of " + std::to_string(ways) + " not: " + example + ")");
+    check(unnamed == 0, what + ": the buttons are in the names of the ways that need them, and only there (" + std::to_string(unnamed) + ": " + example + ")");
+    check(not_found == 0, what + ": the start, its buttons and the end give each way back (" + std::to_string(not_found) + " not: " + example + ")");
+    check(dark == 0, what + ": each way's buttons are lit from its start (" + std::to_string(dark) + " not: " + example + ")");
+    check(lost == 0, what + ": a way runs over its buttons (" + std::to_string(lost) + " not: " + example + ")");
+    check(spare == 0, what + ": no button is there for nothing (" + std::to_string(spare) + " of " + std::to_string(in.variants.size()) + ": " + example + ")");
+    std::map<sg::StationId, std::size_t> per;
+    for (const auto& v : in.variants) check(v.name == "В" + std::to_string(++per[v.station]), what + ": the buttons are numbered from В1 with no gap");
+    check(names.size() == in.variants.size(), what + ": no two buttons of a station have one name");
+    // Counted again from the same table, the same.
+    auto again = in;
+    sg::place_variants(again);
+    bool same = again.variants.size() == in.variants.size();
+    for (std::size_t v = 0; same && v < in.variants.size(); ++v) same = again.variants[v].edge == in.variants[v].edge && again.variants[v].name == in.variants[v].name;
+    for (std::size_t i = 0; same && i < in.routes.size(); ++i) same = again.routes[i].name == in.routes[i].name && again.routes[i].via == in.routes[i].via;
+    check(same, what + ": the buttons come out the same each time");
+}
+
 // Crossovers up and down between two parallel tracks, six times over: many ways between two ends.
 void test_variants() {
     Maker m;
@@ -695,9 +762,25 @@ void test_variants() {
             for (const auto e : main.path) main_mm += in.edges[e].length_mm;
             for (const auto e : in.at(v).path) variant_mm += in.edges[e].length_mm;
             check(main_mm <= variant_mm, "of ways with as many switches on the minus the shortest is the main one");
-            check(in.at(v).name == "Н → IIП (вариант 2)", "the variant says so in its name: " + in.at(v).name);
+        }
+        // The three ways up told apart: the second one's name is one button, the third's another.
+        const auto second = in.route("В:Н-IIП в2"), third = in.route("В:Н-IIП в3");
+        if (second != sg::RouteId::none && third != sg::RouteId::none) {
+            const auto &a = in.at(second), &b = in.at(third);
+            check(main.via.empty() && main.name == "Н → IIП", "the main way has no button in its name: " + main.name);
+            check(a.via.size() == 1 && a.name == "Н → IIП через " + sg::variant_names(in, a.via), "a variant's name says its button: " + a.name);
+            check(!b.via.empty() && b.name == "Н → IIП через " + sg::variant_names(in, b.via) && b.name != a.name, "and another's its own: " + b.name);
+            check(sg::plain_name(in, a) == "Н → IIП", "the name without it is the main way's");
+            check(sg::other_ways(in, second) == std::vector<sg::RouteId>{in.route("В:Н-IIП"), third}, "the other ways, the main one first");
+            const auto start = in.signal("В:Н");
+            const auto track = in.section("В:IIП");
+            check(sg::find_route(in, start, a.via, sg::SignalId::none, track, sg::RouteKind::train) == &a, "the start, the button and the end give the way");
+            const auto lit = sg::variants_ahead(in, start, sg::RouteKind::train, {}, sg::SignalId::none, track);
+            check(std::find(lit.begin(), lit.end(), a.via.front()) != lit.end(), "its button is lit after the start");
+            for (const auto v : lit) check(sg::find_route(in, start, std::vector{v}, sg::SignalId::none, track, sg::RouteKind::train) != &main, "a lit button gives another way than the main one");
         }
     }
+    variant_buttons(in, "the ladder");
     // A way off the straight track and back costs four switches on the minus: not kept by default.
     check(!has_route(in, "В:Н-IП в2"), "no detour from the straight way by default:" + text);
     if (const auto id = in.route("В:Н-IП"); id != sg::RouteId::none) check(!in.at(id).diverging, "the main way Н → IП is the straight one");
@@ -977,8 +1060,16 @@ void same_graph(const sg::Infrastructure& in, const sg::RouteSearch& search, con
     for (std::size_t i = 0; same && i < in.routes.size(); ++i) {
         const auto &a = in.routes[i], &b = back->routes[i];
         same = a.key == b.key && a.name == b.name && a.start == b.start && a.end_signal == b.end_signal && a.sections == b.sections && a.path == b.path &&
-               a.destination == b.destination && a.beyond == b.beyond && a.stretch == b.stretch && a.behind_signal == b.behind_signal;
+               a.destination == b.destination && a.beyond == b.beyond && a.stretch == b.stretch && a.behind_signal == b.behind_signal && a.buttons == b.buttons &&
+               a.via == b.via;
     }
+    // The variant buttons are not in the text: each end places them itself, the same.
+    bool buttons = back->variants.size() == in.variants.size();
+    for (std::size_t i = 0; buttons && i < in.variants.size(); ++i) {
+        const auto &a = in.variants[i], &b = back->variants[i];
+        buttons = a.name == b.name && a.station == b.station && a.edge == b.edge;
+    }
+    check(buttons, what + ": the same variant buttons after the text (" + std::to_string(back->variants.size()) + " of " + std::to_string(in.variants.size()) + ")");
     for (std::size_t i = 0; same && i < in.signals.size(); ++i) {
         const auto &a = in.signals[i], &b = back->signals[i];
         same = a.key == b.key && a.ahead == b.ahead && a.behind == b.behind && a.approach == b.approach && a.next == b.next && a.lenses == b.lenses;
@@ -1819,7 +1910,8 @@ void compound_on_route(const sg::RouteLine& line, const std::string& name) {
     };
     Pairs tracks, departures;
     std::size_t starts = 0, most_ways = 0, longest = 0;
-    double worst_find = 0.0, worst_far = 0.0, worst_preview = 0.0;
+    double worst_find = 0.0, worst_far = 0.0, worst_preview = 0.0, worst_buttons = 0.0;
+    std::size_t far_buttons = 0;
     std::map<std::string, std::size_t> refusals;
     for (const auto start : in.at(station).signals) {
         auto t0 = std::chrono::steady_clock::now();
@@ -1830,6 +1922,20 @@ void compound_on_route(const sg::RouteLine& line, const std::string& name) {
               name + ": the far ends from " + in.at(start).name + ": " + std::to_string(far.size()) + ", walked " + std::to_string(plain.size()));
         if (far.empty()) continue;
         ++starts;
+        // The buttons a console lights past the first signal: each on a way there is.
+        t0 = std::chrono::steady_clock::now();
+        const auto buttons = sg::far_variants(in, start, {});
+        worst_buttons = std::max(worst_buttons, since(t0));
+        far_buttons += buttons.size();
+        for (const auto b : buttons) {
+            const std::vector<sg::VariantId> one{b};
+            for (const auto id : sg::far_routes(in, start, one)) {
+                const auto& r = in.at(id);
+                const auto way = sg::find_chains(in, start, sg::SignalId::none, r.destination != sg::SectionId::none ? r.destination : r.beyond, 1, {}, one);
+                check(!way.empty() && std::any_of(way.front().begin(), way.front().end(), [&](const sg::RouteId p) { return sg::runs_over(in.at(p), one); }),
+                      name + ": the way from " + in.at(start).name + " over " + in.variants[ix(b)].name + " to " + r.name + " runs over the button");
+            }
+        }
         std::set<std::pair<sg::SignalId, sg::SectionId>> ends;
         for (const auto id : far) {
             const auto& r = in.at(id);
@@ -1924,6 +2030,7 @@ void compound_on_route(const sg::RouteLine& line, const std::string& name) {
     std::printf("  %s, compound routes: %zu start signals; far tracks %zu (set and cancelled %zu), far stretches %zu (set %zu, the stretch runs the other way %zu); "
                 "up to %zu ways to an end, up to %zu routes in one; the far ends in %.2f ms, the ways in %.2f ms, a preview in %.2f ms at most\n",
                 name.c_str(), starts, tracks.all, tracks.set, departures.all, departures.set, departures.direction, most_ways, longest, worst_far, worst_find, worst_preview);
+    std::printf("  %s, the variant buttons past the first signal: %zu over the start signals, a signal's in %.2f ms at most\n", name.c_str(), far_buttons, worst_buttons);
     for (const auto& [why, count] : refusals) std::printf("    %zu: %s\n", count, why.c_str());
     check(tracks.all > 0 && tracks.set == tracks.all, name + ": every far track is set on an empty station");
 }
@@ -1949,6 +2056,7 @@ void content(const std::filesystem::path& root) {
     for (std::size_t e = 0; e < in.edges.size(); ++e) check(in.edges[e].section != sg::SectionId::none, "an edge with no section");
     for (const auto& st : in.stations)
         for (const auto& tr : st.tracks) check(in.at(tr.section).kind != sg::SectionKind::block, st.name + ": track " + tr.number + " is a station's section");
+    variant_buttons(in, "Kuban");
     // Rules 5 on the real stations: a shunting route toward a stretch ends behind a shunting signal.
     for (const auto& route : in.routes)
         if (route.behind_signal)
@@ -1957,6 +2065,8 @@ void content(const std::filesystem::path& root) {
     check(k1 != sg::StationId::none, "Краснодар-1 is a station of the line");
     if (k1 != sg::StationId::none) {
         check(in.at(k1).switches.size() >= 140, "Краснодар-1 has its switches (" + std::to_string(in.at(k1).switches.size()) + ")");
+        const auto buttons = std::count_if(in.variants.begin(), in.variants.end(), [&](const sg::VariantPoint& v) { return v.station == k1; });
+        check(buttons >= 5 && buttons <= 30, "Краснодар-1 has a few variant buttons (" + std::to_string(buttons) + ")");
         check(in.at(k1).routes.size() < 6000, "Краснодар-1's table stays within 6000 routes (" + std::to_string(in.at(k1).routes.size()) + ")");
     }
     compound_on_route(line, "Краснодар-1");
@@ -2038,6 +2148,11 @@ void content(const std::filesystem::path& root) {
                 }
                 if (all) ++whole;
                 if (all && one) ++joined;
+            }
+            for (const auto& v : in.variants) {
+                const auto& places = cl.stations[ix(v.station)].shapes;
+                const auto it = places.find(v.edge);
+                check(it != places.end() && it->second.size() >= 2, "button " + v.name + " of " + in.at(v.station).name + " has its place on the diagram");
             }
             std::printf("  the routes' bands: %zu edges placed on the diagrams; of the routes' %zu station edges %zu have a place; %zu of %zu routes "
                         "are drawn whole, %zu of them in one line\n",
@@ -2234,6 +2349,7 @@ void no_stretch_to_itself(const std::filesystem::path& root) {
         }
         check(twice == 0, name + ": each station's section names and every key once (" + std::to_string(twice) + " twice)");
         parks_by_name(name, *loaded.line);
+        variant_buttons(*loaded.line->infra, name);
     }
     std::printf("  stretches checked on %zu of %zu installed routes\n", built, routes.size());
 }

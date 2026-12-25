@@ -47,8 +47,8 @@ void settings_write(ImGuiContext*, ImGuiSettingsHandler* handler, ImGuiTextBuffe
 }
 
 // The legend line: what each colour and mark means.
-std::vector<LegendItem> usual_legend() {
-    return {
+std::vector<LegendItem> usual_legend(const bool variants) {
+    std::vector<LegendItem> items{
         {"line", {"track"}, tr("free")},
         {"line", {"route"}, tr("train route")},
         {"line", {"shunt_route"}, tr("shunting route, invitation's route")},
@@ -57,6 +57,8 @@ std::vector<LegendItem> usual_legend() {
         {"swmoving", {"track"}, tr("switch being thrown")},
         {"lamp", {"lamp_yellow"}, tr("lights as on site")},
     };
+    if (variants) items.push_back({"variant", {"variant"}, tr("variant of the way")});
+    return items;
 }
 
 } // namespace
@@ -164,7 +166,7 @@ void station_window(Console& console, const Fonts& fonts, const double time, con
     // The diagram.
     // The legend goes on to further rows in a narrow window: the diagram leaves it that room.
     const ImVec2 avail = ImGui::GetContentRegionAvail();
-    const auto usual = console.legend.empty() ? usual_legend() : std::vector<LegendItem>{};
+    const auto usual = console.legend.empty() ? usual_legend(!console.state.variants.empty()) : std::vector<LegendItem>{};
     const auto& legend = console.legend.empty() ? usual : console.legend;
     const float legend_h = panels().legend ? legend_height(legend, legend_width(avail.x)) + ImGui::GetStyle().ItemSpacing.y : 0.0f;
     // The stretches' cells under it take what they need up to what leaves the diagram over half the

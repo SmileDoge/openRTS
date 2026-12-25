@@ -6,6 +6,7 @@
 add_library(openrts_signalling STATIC
     src/plan.cpp
     src/routes.cpp
+    src/variants.cpp
     src/route_infrastructure.cpp
     src/occupancy.cpp
     src/way.cpp

@@ -68,8 +68,8 @@ The words the code, the interface and `tr()` use, one meaning each:
   testers, 2026-12-13), no timer.
 - **Variant route** (вариантный): chosen by a variant button, «В<n>», a
   point on the scheme with no signal and no joint, on a piece of track only
-  the other path uses; set as start, then the variant button (several in
-  order if needed), then the end (the dispatcher among the testers,
+  the other path uses; set as start, then the variant button (several if
+  needed), then the end (the dispatcher among the testers,
   2026-12-14, an МПЦ console's photo: «В4 — это кнопка вариантного
   маршрута», «начало — вариант — вариант (если надо несколько) — конец»).
   **Compound route** (составной): a chain of routes set as one
@@ -325,8 +325,8 @@ struct Switch {
 };
 
 struct VariantPoint {                           // a variant button, «В4»: a white dot and its name
-    VariantPointId id; std::string name;        // numbered per station
-    SectionId section; float at;                // where on the piece; no signal, no joint
+    std::string name;                           // from В1 within the station
+    StationId station; EdgeId edge;             // the piece of track it stands on; no signal, no joint
 };
 
 enum class Function : std::uint16_t {          // a set: a mast may be several
@@ -355,7 +355,7 @@ struct Route {
     SignalId start; RouteEnd end;
     std::vector<SectionId> sections;            // in order
     std::vector<SwitchSetting> switches;
-    std::vector<VariantPointId> variants;       // the variant buttons it passes, in order
+    std::vector<VariantId> buttons, via;        // the variant buttons it passes, in order; those that name it
     std::vector<SwitchSetting> flank;           // derived (the Zusi rule), editable
     std::vector<SectionId> approach;
     std::vector<SectionId> out_of_gauge;        // must be free, not locked
@@ -561,11 +561,12 @@ public:
 ```
 
 A route's life, each step a function with its test:
-1. **Request** (`SetRoute`): candidates from the table by start, end and
-   the variant buttons pressed, in order (a route passes each of them);
-   none: refused «нет пути» (what an МПЦ does when a variant cannot be
-   built is asked; refusing with the reason is the assumption). Several:
-   the main one unless a variant button picks.
+1. **Request** (`SetRoute`): the route of the table by start and end, the
+   main one of several; a way picked by variant buttons comes as the
+   route itself (`SetRoute::route`, "Variant routes" below). No way over
+   the buttons pressed: the console refuses in words and sends nothing
+   (what an МПЦ does then is asked; refusing with the reason is the
+   assumption).
 2. **Check** (`check_route`): sections free of other routes and in the
    direction; switches free or right and not blocked; flank switches
    settable; out-of-gauge sections free; no conflicting route set; the
@@ -670,14 +671,61 @@ refused, not queued, as any other (rules 11).
 
 **What it does not do.** Shunting routes, auto working, the invitation
 and the reception from the wrong track are as they were; auto working or
-shunting asked together with `compound` is refused. There is no choice of
-another way at the console: a way other than the interlocking's is set
-piece by piece. The setting lives while the server or the trainer runs,
+shunting asked together with `compound` is refused. Another way than the
+interlocking's is picked by its variant buttons ("Variant routes" below);
+the console then sends it as `chain`. The setting lives while the server or the trainer runs,
 as `signalling auto` does, and is off again after a restart; a trainer's
 scenario may have it on (`compound: ["Берёзово"]`).
 
 The rules' version is 16 as before: a command without `compound` does
 what it did.
+
+### Variant routes
+
+The table keeps up to three ways between the same two ends
+(`RouteSearch::max_variants`), the main one first. The others are taken by
+**variant buttons**: white dots «В1», «В2»… on the station's diagram
+(`include/openrts/signalling/variants.hpp`).
+
+**Where they stand.** `place_variants` works them out of the route table
+alone, in `Infrastructure::finish()` after the hash. A server and its
+consoles build the same table, so they have the same buttons under the
+same names: nothing is sent, and neither the hash, the routes' keys nor the
+recordings change. A button stands on a piece of track that a way runs over
+and a better way between the same ends does not, never on the track where a
+route ends. One button serves every way over it: the station gets as few as
+tell every way from the better ones between its ends. They are numbered
+along the station. An author does not move or rename them.
+
+**The pick.** Left click the start, then a button (or several, in any
+order), then the end; the right button confirms, as always. After the start
+the buttons that give another way are framed, after a button only the ends
+it leads to are lit; the way is shown before it is set. A button pressed
+after the end changes the way to the same end; a second click on a button
+releases it; Esc drops the pick. Whoever presses no button works as before.
+A click where a lit end's track passes under a button's name is the end's.
+
+**Where they work.** Train and shunting routes, the queue, auto working
+(the next route goes by the same way), the reasons shown beforehand and
+compound routes, for which the console sends the whole way as `chain`. An
+**invitation** goes by the main way only: its command names no route, and
+the console says so. The map of the server's window offers main ways only.
+
+**A way round.** The console does not choose for the dispatcher. When the
+way picked cannot be set and another one between the same ends can, the
+refusal, the reason shown beforehand and a waiting row of the queue add one
+line: «есть путь через В2». Whether it can is the interlocking's own check
+(`World::preview`).
+
+**Names.** «Н → 3П через В2» in the queue, the protocol and the hints; the
+main way keeps the plain name. The keys stay «… в2», «… в3», the way's
+number in the table, not the button's.
+
+**Measured** (`openrts-signalling --route "*" --variants`, the nine routes
+of the test installation): 74 stations have other ways, 2 248 of them; 257
+buttons serve them all. Krasnodar-1 has 14, the most is 21 (Междуреченск of
+Novokuznetsk). So there is no setting that hides them. Берёзово has no two
+ways between the same ends and so no button.
 
 ### Occupancy
 
@@ -1682,14 +1730,11 @@ because retrofitting it means finding every place that assumed one screen:
 ![03](images/signalling/03-dsp-route-variant.png)
 3. **A variant route** (03): as on an МПЦ (the dispatcher among the
    testers, 2026-12-14): left click the start, then the variant button
-   («В<n>», a white dot with its name on the track), several in order if
-   needed, then the end, the right button to confirm; the buttons pressed
-   ringed, the path through them previewed. The station's builder (stage
-   1a) places a variant button where two paths join the same start and
-   end: on a piece only the other path uses, numbered В1… per station; the
-   author moves or renames it. The image still shows the older "through"
-   point with the variants listed; Берёзово has no such pair of paths yet,
-   the redrawn screen adds a bypass crossover to show one.
+   («В<n>», a white dot with its name on the track), several if needed,
+   then the end, the right button to confirm; the buttons pressed are
+   framed, the path through them is shown beforehand ("Variant routes"
+   above). The image still shows the older "through" point with the
+   variants listed.
 
 ![04](images/signalling/04-dsp-route-refused.png)
 4. **Refused** (04): a line in the messages window with the reasons from
@@ -2703,8 +2748,9 @@ game and the consoles behave as before.
   a stretch ends behind a shunting signal of the throat's border and there
   is no route where none stands). New: between the same two ends the ways
   are sorted by switches on the minus, then by length; the first is the
-  main one and keeps the plain name, the next are «(вариант 2)», «(вариант
-  3)» (`RouteSearch::max_variants`, 3). A walk is dropped as soon as it has
+  main one and keeps the plain name, the next are named by their variant
+  buttons, «через В2» ("Variant routes" above; `RouteSearch::max_variants`,
+  3). A walk is dropped as soon as it has
   taken more switches on the minus than the best way to the same place
   plus `variant_slack` (2: one more crossover).
 - *Kuban, measured.* 610 km of track; 14 stations, 16 stretches with 30
@@ -2815,7 +2861,8 @@ option nothing of the server changes (its messages, its saves, its tick).
   1001–3998 freight), else by the train's subtype.
 - *The server's console*: `signalling` (the state and the step's time),
   `stations`, `trains`, `routes <station> [<signal>]`, `route <station>
-  <signal> <end> [shunt]`, `cancel <station> <signal>`, `switch <station>
+  <signal> <end> [shunt] [В1 …]` (the variant buttons of another way),
+  `cancel <station> <signal>`, `switch <station>
   <number> plus|minus`, `snapshot` (the world's state as canonical JSON5
   into `<data>/signalling/`). The commands go in as `Command`s of the
   server's role, their replies to the journal.
@@ -5477,8 +5524,8 @@ The console keeps what is closed with the windows' layout
 (`dispatch::Panels`, `begin_panel`, `closable_legend`). A script:
 `panel:<trains, journal, protocol or legend>:<0 or 1>`.
 
-**Not built yet** (the simulator says so where it matters): variant routes
-(«В…»: the demo line has none), the queue's «Выше / Ниже / Держать», a
+**Not built yet** (the simulator says so where it matters): the queue's
+«Выше / Ниже / Держать», a
 station handed back by its ДСП, orders and forms to drivers (the types
 and a stub are in `session.hpp`), the plan and the forecast on the ГИД,
 voice itself (the selector's other side is a bot) and today's console

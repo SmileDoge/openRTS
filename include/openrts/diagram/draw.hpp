@@ -87,7 +87,7 @@ struct Release {
     std::optional<Point> at; // the timer's place in grid units; none: the section's middle
 };
 
-enum class PickKind : std::uint8_t { signal, switch_, section, train };
+enum class PickKind : std::uint8_t { signal, switch_, section, train, variant };
 
 struct Pick {
     PickKind kind = PickKind::signal;
@@ -103,6 +103,16 @@ struct StretchControl {
     bool receiving = true;
     bool busy = false;
     bool changing = false;
+};
+
+// A variant button («В4», signalling/variants.hpp): a white dot with its name on the piece of track its
+// ways run over. One that is not open is not under the mouse: a click there is the track's, as if it were
+// not drawn.
+struct VariantDot {
+    std::string name;
+    std::vector<Point> at; // that piece as the diagram draws it, end to end
+    bool open = false;     // it can be pressed now
+    bool lit = false;      // with the light-blue frame of a route's possible ends
 };
 
 struct LiveState {
@@ -123,6 +133,7 @@ struct LiveState {
     std::set<std::string, std::less<>> candidate_signals;
     std::set<std::string, std::less<>> candidate_tracks; // sections of possible route ends
     std::vector<Point> foul_joints;                      // out-of-gauge joints: red
+    std::vector<VariantDot> variants;
 
     // Sets the switches of a route (as the interlocking reports them).
     void set_route(const RouteDef& route);
@@ -185,6 +196,8 @@ struct Geometry {
     std::map<std::string, ImRect, std::less<>> signal_boxes;
     std::map<std::string, ImRect, std::less<>> switch_boxes;
     std::map<std::string, ImRect, std::less<>> train_boxes;
+    std::map<std::string, ImRect, std::less<>> variant_boxes; // the dot with its name
+    std::map<std::string, ImRect, std::less<>> variant_names; // the names alone, without the dots
     [[nodiscard]] ImVec2 to_screen(Point p) const noexcept {
         return {origin.x + static_cast<float>(p.x) * unit, origin.y - static_cast<float>(p.y) * unit_y};
     }

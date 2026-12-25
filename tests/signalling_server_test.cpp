@@ -30,6 +30,7 @@
 #include <openrts/signalling/route_line.hpp>
 #include <openrts/signalling/sim/remote.hpp>
 #include <openrts/signalling/sim/room.hpp>
+#include <openrts/signalling/variants.hpp>
 #include <openrts/signalling/way.hpp>
 #include <openrts/signalling/wire.hpp>
 #include <openrts/signalling/world.hpp>
@@ -419,6 +420,43 @@ void run(const std::filesystem::path& root) {
         }
     }
     check(ran, "a train ran in by a route set at the server's console (" + std::to_string(tried) + " tried)");
+
+    // Another way than the main one by its variant button (signalling/variants.hpp), at the same console:
+    // the route set is that way, and the game's switches lie by it.
+    {
+        const sg::Route* way = nullptr;
+        sg::RouteId way_id = sg::RouteId::none;
+        for (std::size_t i = 0; i < in.table_routes() && !way; ++i) {
+            const auto& r = in.routes[i];
+            if (r.kind != sg::RouteKind::train || r.via.empty() || r.end_signal == sg::SignalId::none) continue;
+            sg::SetRoute ask{r.start, sg::end_of(r), r.kind, true, false};
+            ask.route = static_cast<sg::RouteId>(i);
+            const bool bound = std::all_of(r.switches.begin(), r.switches.end(), [&](const sg::SwitchSetting& w) { return host->junction_of(static_cast<std::uint32_t>(ix(w.sw))).has_value(); });
+            if (!bound || !host->world().preview(ask).reasons.empty()) continue;
+            way = &r;
+            way_id = ask.route;
+        }
+        check(way != nullptr, "Kuban has a train route with a variant button that can be set");
+        if (way) {
+            const auto& name = in.at(way->station).name;
+            std::vector<std::string> words{"signalling", "route", name, in.at(way->start).name, in.at(way->end_signal).name};
+            for (const auto b : way->via) words.push_back(in.variants[ix(b)].name);
+            const auto answer = host->command(words);
+            std::cout << "signalling server: " << name << ": " << answer << '\n';
+            rig.run(4.0);
+            const auto* inst = host->world().state().from_signal(in, way->start);
+            check(inst && inst->route == way_id, name + ": " + way->name + " is the way set (" + (inst ? in.at(inst->route).name : std::string("none")) + ")");
+            bool lie = true;
+            for (const auto& w : way->switches) {
+                const auto j = host->junction_of(static_cast<std::uint32_t>(ix(w.sw)));
+                lie = lie && network.junction(j->node)->selected == (w.minus ? j->minus : j->plus);
+            }
+            check(lie, "the game's switches lie by the way through " + sg::variant_names(in, way->via));
+            (void)host->command({"signalling", "cancel", name, in.at(way->start).name});
+            rig.run(8.0);
+            check(host->world().state().from_signal(in, way->start) == nullptr, "and it is cancelled");
+        }
+    }
 
     // The same from a dispatcher's console: the line's texts, the trains, a seat, the station taken the
     // game's way, the route, the train, the release; the seat kept for its person and freed.

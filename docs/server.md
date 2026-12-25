@@ -1676,7 +1676,8 @@ the server changes. It cannot be given together with `--signalling-line`
 - **The time** is the server's game time (its speed, its pause).
 - **The console**: `signalling` (the state, the step's time), `signalling
   stations`, `trains`, `routes <station> [<signal>]`, `route <station>
-  <signal> <end> [shunt]`, `cancel <station> <signal>`, `switch <station>
+  <signal> <end> [shunt] [В1 …]` (the variant buttons, for another way than
+  the main one), `cancel <station> <signal>`, `switch <station>
   <number> plus|minus`, `seats`, `free <name>`, `auto <station>|all
   on|off`, `far <station>|all on|off`, `snapshot` (into
   `<data>/signalling/`). A station by its name, its beginning or its

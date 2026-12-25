@@ -9,7 +9,9 @@
 //   object(s) by the left button, the right button on the diagram to
 //   confirm, Esc to drop; the middle button opens an object's menu, whose
 //   items (and the object panel's buttons) pick the directive and the object
-//   at once. A responsible command then opens its own window: what will
+//   at once. A variant button («В2», signalling/variants.hpp) clicked between
+//   a route's start and its end takes another way than the main one.
+//   A responsible command then opens its own window: what will
 //   happen, the reason, the counter, «Подтвердить». An invitation is lit
 //   while the right button is held on the diagram.
 // Refusals are lines of the messages window (the server writes them); the
@@ -26,6 +28,8 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 namespace openrts::dispatch {
@@ -102,6 +106,8 @@ private:
     // What is picked for the directive so far.
     struct Pending {
         signalling::SignalId start = signalling::SignalId::none; // a route's start, its end not yet
+        std::vector<signalling::VariantId> through; // the variant buttons pressed after it
+        signalling::RouteEnd end;                   // its end, once picked: a button pressed then takes another way there
         std::vector<signalling::SectionId> sections;             // an artificial release's
         std::optional<signalling::CommandBody> command;          // complete: the right button sends it
         signalling::RouteId route = signalling::RouteId::none;   // the route it would set
@@ -146,6 +152,7 @@ private:
         Tone tone = Tone::info;
         std::vector<signalling::ObjectRef> objects; // what blocks
         double until = 0.0;                         // 0: until the next action
+        signalling::RouteId route = signalling::RouteId::none; // the route refused: another way there may be free
     };
 
     void build(double time);
@@ -182,6 +189,20 @@ private:
     // The routes of a compound one from the signal picked to an end: the best way free now, or the best one; empty: none.
     [[nodiscard]] signalling::RouteChain far_way(const signalling::RouteEnd& end);
 
+    // The variant buttons (signalling/variants.hpp): start, buttons, end.
+    [[nodiscard]] signalling::VariantId variant(std::string_view name) const; // this station's; none: it has no such one
+    // Those that can be pressed now: over each there is another way from the start and through those pressed
+    // already, to the end where it is picked. Found once for them, not each frame.
+    [[nodiscard]] const std::vector<signalling::VariantId>& variants_open();
+    void press(signalling::VariantId button); // a second press lets it go
+    // The command for the route from the start over the buttons pressed to this end; false: there is none.
+    bool lead(const signalling::RouteEnd& end);
+    // ... and what a start is called with them: "Н через В2".
+    [[nodiscard]] std::string start_name() const;
+    // A route that cannot be set now while another way between its ends is free: in words, which. The
+    // interlocking says it (previews, asked anew while the line is shown). Empty: no other way, none free.
+    [[nodiscard]] std::string way_round(signalling::RouteId route);
+
     Client& client_;
     signalling::StationId station_;
     diagram::Layout layout_; // its own copy: the stretches' arrows follow their direction
@@ -214,12 +235,31 @@ private:
     // What a compound route can lead to from the signal picked: found once for it, not each frame.
     struct Far {
         signalling::SignalId start = signalling::SignalId::none;
+        std::vector<signalling::VariantId> through;
         std::vector<signalling::RouteId> ends; // the last routes of its ways
         signalling::SignalId to_start = signalling::SignalId::none;
         signalling::RouteEnd to; // the end the mouse is on, and the ways there
+        std::vector<signalling::VariantId> to_through;
         std::vector<signalling::RouteChain> ways;
     };
     Far far_;
+    struct Open { // variants_open: what it was found for
+        signalling::SignalId start = signalling::SignalId::none;
+        signalling::RouteKind kind = signalling::RouteKind::train;
+        bool compound = false;
+        std::vector<signalling::VariantId> through;
+        signalling::RouteEnd end;
+        std::vector<signalling::VariantId> list;
+    };
+    Open open_;
+    struct Round { // way_round: a route's other ways as the interlocking last said
+        double asked = -1.0;                                                     // when; under 0: not yet
+        double shown = 0.0;                                                      // when it was last wanted
+        std::vector<std::pair<std::uint64_t, signalling::RouteId>> previews;     // on the way
+        std::vector<signalling::RouteId> coming;                                 // free ones of those answered
+        std::vector<signalling::RouteId> free;
+    };
+    std::map<signalling::RouteId, Round> rounds_;
     signalling::RouteInstanceId queue_selected_ = signalling::RouteInstanceId::none;
     std::vector<signalling::RouteInstanceId> queue_ids_;
     double time_ = 0.0;

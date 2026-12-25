@@ -17,6 +17,15 @@
 // clicked by the mouse; and the desk's «Смена направления» there, pressed
 // twice (chosen, then confirmed) by one who is alone on the line.
 
+#ifdef OPENRTS_WITH_ROUTES
+#include <openrts/core/core.hpp>
+#include <openrts/core/installation.hpp>
+#include <openrts/core/vfs.hpp>
+#include <openrts/core/virtual_path.hpp>
+#include <openrts/formats/route_database.hpp>
+#include <openrts/signalling/route_line.hpp>
+#include <openrts/simulation/track_network.hpp>
+#endif
 #include <openrts/dispatch/desk.hpp>
 #include <openrts/dispatch/graph.hpp>
 #include <openrts/dispatch/line_desk.hpp>
@@ -28,6 +37,7 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -783,9 +793,312 @@ void test_ground_click() {
     draw();
 }
 
+// The variant buttons («В1»; signalling/variants.hpp) on a console: between Н and track II of this
+// station there are three ways (tests/data/variants). The start, a button and the end take another one
+// than the main; a console on which no button is pressed does by the same clicks what it always did.
+void test_variant_buttons() {
+    auto loaded = sim::load_line(std::filesystem::path(OPENRTS_SOURCE_DIR) / "tests" / "data" / "variants" / "line.json5");
+    check(loaded.ok(), "the variants' line reads: " + loaded.error);
+    if (!loaded.ok()) return;
+    sim::Simulator simulator(loaded.line, loaded.line->scenario);
+    const auto& in = simulator.infra();
+    const auto station = in.station("Обходная");
+    const auto route = [&](const std::string& name) { return in.route("Обходная:" + name); };
+    const auto main = route("Н-IIП"), second = route("Н-IIП в2"), third = route("Н-IIП в3");
+    // Three crossovers, three ways either way: a button each, the odd ways and the even ones by the same.
+    check(in.variants.size() == 3 && in.variants[0].name == "В1" && in.variants[2].name == "В3",
+          "three buttons tell the ways apart (" + std::to_string(in.variants.size()) + ")");
+    check(main != sg::RouteId::none && second != sg::RouteId::none && third != sg::RouteId::none, "Н → II has three ways");
+    if (second == sg::RouteId::none || third == sg::RouteId::none || in.at(second).via.size() != 1 || in.at(third).via.size() != 1) return;
+    const std::string b1 = in.variants[sg::ix(in.at(second).via.front())].name, b2 = in.variants[sg::ix(in.at(third).via.front())].name;
+    check(b1 != b2 && in.at(main).name == "Н → IIП" && in.at(second).name == "Н → IIП через " + b1 && in.at(third).name == "Н → IIП через " + b2,
+          "they are named by the buttons: " + in.at(second).name + ", " + in.at(third).name);
+
+    sim::LocalSession session(simulator, sg::Role::dsp, station);
+    Client client(session);
+    Desk desk(client, station, loaded.line->stations[static_cast<std::size_t>(station)].layout);
+    Fonts fonts;
+    fonts.ui = ImGui::GetIO().Fonts->Fonts[0];
+    auto& io = ImGui::GetIO();
+    double time = 0.0;
+    const auto draw = [&](const int frames = 1) {
+        for (int i = 0; i < frames; ++i) {
+            client.pump();
+            desk.update();
+            ImGui::NewFrame();
+            desk.draw(fonts, time += 0.05);
+            ImGui::Render();
+        }
+    };
+    const auto run = [&](const int ticks) {
+        for (int i = 0; i < ticks; ++i) session.on_step(simulator.step());
+        draw(2);
+    };
+    draw();
+    for (auto* window : ImGui::GetCurrentContext()->Windows) {
+        if (!std::string_view(window->Name).ends_with("###station")) continue;
+        ImGui::SetWindowPos(window, {0.0f, 0.0f});
+        ImGui::SetWindowSize(window, {1600.0f, 900.0f});
+        ImGui::FocusWindow(window);
+        break;
+    }
+    draw(3);
+    const auto press = [&](const ImVec2 at, const int button = 0) {
+        io.AddMousePosEvent(std::floor(at.x), std::floor(at.y));
+        draw(2);
+        io.AddMouseButtonEvent(button, true);
+        draw(2);
+        io.AddMouseButtonEvent(button, false);
+        draw(2);
+    };
+    const auto& g = desk.console.geometry;
+    // The strip over the diagram comes and goes: its place is taken as it lies now.
+    const auto signal = [&](const char* name) {
+        draw(2);
+        press(g.signal_boxes.find(name)->second.GetCenter());
+    };
+    const auto dot = [&](const std::string& name) {
+        draw(2);
+        press(g.variant_boxes.find(name)->second.GetCenter());
+    };
+    // A track is clicked at a place of its own, away from the middle where a platform's text or a train may be.
+    const auto track = [&](const char* name) {
+        draw(2);
+        for (const auto& t : loaded.line->stations[static_cast<std::size_t>(station)].layout.tracks)
+            if (t.section == name) return press(g.to_screen({t.a.x * 0.35 + t.b.x * 0.65, t.a.y * 0.35 + t.b.y * 0.65}));
+        check(false, std::string("no track ") + name);
+    };
+    const auto button = [&](const std::string& name) -> const diagram::VariantDot* {
+        for (const auto& v : desk.console.state.variants)
+            if (v.name == name) return &v;
+        return nullptr;
+    };
+    const auto pressed = [&](const std::string& name) {
+        const auto& s = desk.console.state.selected;
+        return std::find(s.begin(), s.end(), diagram::Pick{diagram::PickKind::variant, name}) != s.end();
+    };
+    const auto says = [&](const std::string& words) { return (desk.console.hint_lead + " " + desk.console.hint).find(words) != std::string::npos; };
+    const auto strip = [&] { return desk.console.hint_lead + " " + desk.console.hint; };
+    const auto stands = [&](const sg::RouteId id) {
+        return std::any_of(client.state().routes.begin(), client.state().routes.end(), [&](const sg::RouteInstance& i) { return i.route == id; });
+    };
+    const auto clear = [&] {
+        desk.perform("desk.drop");
+        for (const auto& i : client.state().routes) (void)session.send(sg::CancelRoute{i.id}, {});
+        run(100);
+        check(client.state().routes.empty(), "the route is cancelled");
+    };
+
+    // Before a start is picked: both are drawn, none is lit, a click on one is a click on its track.
+    check(g.variant_boxes.size() == 3 && button(b1) && !button(b1)->open && !button(b1)->lit, "both buttons are drawn, none is lit");
+    const auto& piece = button(b1)->at;
+    press(g.to_screen({(piece.front().x + piece.back().x) / 2, (piece.front().y + piece.back().y) / 2}));
+    check(desk.selected() && desk.selected()->kind == diagram::PickKind::section, "a button not lit: the click is the track's under it");
+    desk.perform("desk.drop");
+
+    // No button: the main way, by the same clicks as before.
+    signal("Н");
+    check(button(b1)->open && button(b1)->lit && button(b2)->lit, "after the start both are lit");
+    check(says("кнопка «В…»"), "the strip names them: " + strip());
+    track("IIП");
+    check(says("Маршрут Н → IIП:"), "with no button the command is the main way: " + strip());
+    press(g.to_screen({30.0, 6.5}), 1); // the right button confirms
+    run(20);
+    check(stands(main) && !stands(second), "and it is set");
+    clear();
+
+    // The start, the button, the end.
+    signal("Н");
+    dot(b1);
+    check(pressed(b1) && says("Н через " + b1), "the button is pressed: " + strip());
+    check(!button(b1)->lit && button(b1)->open, "a pressed one is outlined, not lit, and can be let go");
+    check(desk.console.state.candidate_tracks.contains("IIП") && desk.console.state.candidate_tracks.contains("4П"), "the ends over it stay lit");
+    track("IIП");
+    check(says("Маршрут Н → IIП через " + b1 + ":"), "the command names the way: " + strip());
+    check(!desk.console.state.preview.empty(), "the way is shown before it is confirmed");
+    press(g.to_screen({30.0, 6.5}), 1);
+    run(20);
+    check(stands(second) && !stands(main), "the second way is set");
+    check(!desk.console.queue.empty() && desk.console.queue.front().route == "Н → IIП через " + b1, "the queue's row names it");
+    clear();
+
+    // A second press lets the button go; with the end picked it takes the other way there.
+    signal("Н");
+    dot(b1);
+    dot(b1);
+    check(!pressed(b1), "a second press lets the button go");
+    track("IIП");
+    check(says("Маршрут Н → IIП:"), "and the main way is asked: " + strip());
+    dot(b2);
+    check(says("Маршрут Н → IIП через " + b2 + ":"), "a button after the end: the same end by the other way: " + strip());
+    dot(b2);
+    check(says("Маршрут Н → IIП:"), "let go, the main way again: " + strip());
+    desk.perform("desk.drop");
+    draw(2);
+    check(!pressed(b2) && !button(b2)->open, "Esc drops the pick with its buttons");
+
+    // Refusals in words.
+    signal("Н");
+    dot(b2);
+    track("ЧП");
+    check(says("нет маршрута от Н через " + b2 + " до ЧП"), "no way over the button to that end: " + strip());
+    check(pressed(b2), "and the pick stays");
+    desk.perform("desk.drop");
+    desk.perform("desk.click:signal:НД");
+    desk.perform("desk.click:variant:" + b1);
+    draw(2);
+    check(says("от НД нет другого пути через " + b1), "a script's press of a button that gives nothing: " + strip());
+    desk.perform("desk.drop");
+
+    // The main way stands blocked, another is free: the console says which, and chooses nothing itself.
+    const auto block = [&](const sg::SectionId section, const bool on = true) {
+        (void)session.send(sg::Block{sg::ref(section), on}, {});
+        run(3);
+    };
+    const auto& by_button = in.at(second).sections;
+    auto own = sg::SectionId::none; // a section of the main way the second one goes round
+    for (const auto s : in.at(main).sections)
+        if (std::find(by_button.begin(), by_button.end(), s) == by_button.end()) own = s;
+    check(own != sg::SectionId::none, "the second way goes round a section of the main one");
+    if (own == sg::SectionId::none) return;
+    block(own);
+    signal("Н");
+    track("IIП");
+    draw(3);
+    check(says("Сейчас был бы отказ:") && says("; есть путь через " + b1), "a refusal to come names the way round: " + strip());
+    press(g.to_screen({30.0, 6.5}), 1);
+    run(3);
+    draw(3);
+    check(says("Отказ:") && says("; есть путь через " + b1), "and the refusal does: " + strip());
+    check(client.state().routes.empty(), "nothing was set by itself");
+    signal("Н");
+    dot(b1);
+    track("IIП");
+    draw(3);
+    check(!says("отказ"), "over the button nothing stands against it: " + strip());
+    dot(b1);
+    block(in.section("Обходная:1СП")); // every way there runs over it
+    desk.perform("desk.drop");
+    signal("Н");
+    track("IIП");
+    draw(60);
+    check(says("Сейчас был бы отказ:") && !says("есть путь"), "no way round: nothing is said of one: " + strip());
+    desk.perform("desk.drop");
+    block(own, false);
+    block(in.section("Обходная:1СП"), false);
+
+    // An invitation goes by the main way: its command names no other.
+    desk.perform("desk.invite:Обходная:Н");
+    draw(2);
+    check(!button(b1)->open && says("только основным путём"), "an invitation lights no button and says why: " + strip());
+    desk.perform("desk.directive:0"); // back to a train route
+
+    // «Подсказывать концы маршрута» off: not framed, still pressed.
+    desk.hint_ends = false;
+    signal("Н");
+    check(button(b1)->open && !button(b1)->lit, "with the hints off a button is not framed");
+    dot(b1);
+    check(pressed(b1), "but it can be pressed");
+    desk.hint_ends = true;
+    desk.perform("desk.drop");
+
+    // A compound route over a button: a far end, the routes set together.
+    sim::SimAction far;
+    far.kind = sim::SimAction::Kind::compound;
+    far.object = "Обходная";
+    far.on = true;
+    simulator.act(far);
+    run(2);
+    signal("Н");
+    dot(b2);
+    track("Пр-I-1");
+    draw(2);
+    check(says("через " + b2 + ", НII"), "a compound route over the button: " + strip());
+    press(g.to_screen({30.0, 6.5}), 1);
+    run(20);
+    check(stands(third) && client.state().routes.size() == 2, "its first route goes by the button");
+    clear();
+    io.AddMousePosEvent(-1.0f, -1.0f);
+    draw();
+}
+
+#ifdef OPENRTS_WITH_ROUTES
+// The variant buttons of a route's stations as their consoles draw them (at the unit a station's labels
+// have their room at): each has its place, and its name keeps off the signals, the switches' numbers and
+// the other buttons.
+void variant_names_on(const std::filesystem::path& root, const std::string& route) {
+    namespace core = openrts::core;
+    core::Vfs vfs;
+    core::mount_installation(vfs, root, core::load_installation_config(root));
+    vfs.build_index();
+    const auto path = core::VirtualPath::parse("ROUTES/" + route);
+    std::string error;
+    const auto network = path ? openrts::simulation::TrackNetwork::load(vfs, *path, &error) : nullptr;
+    if (!network) {
+        std::cout << "variant buttons: no " << route << '\n';
+        return;
+    }
+    const auto built = sg::build_route_line(*network, openrts::formats::load_route_database(vfs, *path));
+    check(built.ok(), route + " builds: " + built.error);
+    if (!built.ok()) return;
+    auto files = sg::console_files(*built.line, route, route, {});
+    sim::LineFiles texts;
+    texts.main = std::move(files.main);
+    texts.texts = std::move(files.texts);
+    const auto line = sim::load_line(std::move(texts));
+    check(line.ok(), route + ": the consoles' line reads: " + line.error);
+    if (!line.ok()) return;
+    const auto& in = *line.line->infra;
+    std::size_t buttons = 0, over = 0, undrawn = 0;
+    std::string where;
+    for (std::size_t s = 0; s < in.stations.size(); ++s) {
+        const auto& view = line.line->stations[s];
+        diagram::LiveState state;
+        for (const auto& v : in.variants) {
+            if (sg::ix(v.station) != s) continue;
+            const auto it = view.shapes.find(v.edge);
+            state.variants.push_back({v.name, it == view.shapes.end() ? std::vector<diagram::Point>{} : it->second, true, true});
+        }
+        if (state.variants.empty()) continue;
+        const auto& box = view.layout.view;
+        diagram::DrawOptions options;
+        options.xscale = view.layout.xscale > 0.0 ? static_cast<float>(view.layout.xscale) : 1.0f;
+        options.yscale = view.layout.yscale > 0.0 ? static_cast<float>(view.layout.yscale) : 1.0f;
+        const float unit = view.layout.unit > 0.0 ? static_cast<float>(view.layout.unit) : 24.0f;
+        const ImVec2 size{static_cast<float>(box[2] - box[0]) * options.xscale * unit, static_cast<float>(box[3] - box[1]) * options.yscale * unit};
+        ImGui::NewFrame();
+        ImGui::Begin("variants");
+        const auto g = diagram::draw(ImGui::GetWindowDrawList(), ImRect{{0.0f, 0.0f}, size}, view.layout, state, options);
+        ImGui::End();
+        ImGui::Render();
+        for (const auto& v : state.variants) {
+            ++buttons;
+            const auto it = g.variant_names.find(v.name);
+            if (it == g.variant_names.end()) {
+                ++undrawn;
+                continue;
+            }
+            const ImRect mine = it->second;
+            bool clash = false;
+            for (const auto* boxes : {&g.signal_boxes, &g.switch_boxes, &g.variant_names})
+                for (const auto& [name, other] : *boxes) {
+                    if (boxes == &g.variant_names && name == v.name) continue;
+                    if (!mine.Overlaps(other)) continue;
+                    clash = true;
+                    where += " " + in.stations[s].name + ":" + v.name + "/" + name;
+                }
+            if (clash) ++over;
+        }
+    }
+    std::cout << "variant buttons: " << route << ": " << buttons << " on the diagrams, " << over << " touch another name" << where << '\n';
+    check(undrawn == 0, route + ": every button has its place on the diagram (" + std::to_string(undrawn) + " have none)");
+    check(over * 20 <= buttons, route + ": the buttons' names keep off the others (" + std::to_string(over) + " of " + std::to_string(buttons) + " do not:" + where + ")");
+}
+#endif
+
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
     openrts::ui::set_ui_language(openrts::ui::UiLanguage::russian);
     ImGui::CreateContext();
     auto& io = ImGui::GetIO();
@@ -796,6 +1109,17 @@ int main() {
     int w = 0;
     int h = 0;
     io.Fonts->GetTexDataAsRGBA32(&pixels, &w, &h);
+
+#ifdef OPENRTS_WITH_ROUTES
+    if (argc > 1) { // a game folder: its routes' stations
+        for (const char* route : {"Kuban_RTS", "Novokuznetsk", "Kievskij_hod_RTS"}) variant_names_on(openrts::core::utf8_path(argv[1]), route);
+        ImGui::DestroyContext();
+        return failures == 0 ? 0 : 1;
+    }
+#else
+    (void)argc;
+    (void)argv;
+#endif
 
     // 27 stations, «все станции по окну», in a window of a laptop's height: they do not all fit at
     // the least gap, so the graph scrolls (and says so) rather than squeezing them.
@@ -900,6 +1224,7 @@ int main() {
     test_cells();
     test_station_zoom();
     test_ground_click();
+    test_variant_buttons();
     test_direction(false);
     test_direction(true);
 

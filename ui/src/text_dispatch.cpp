@@ -55,6 +55,7 @@ std::span<const TextPair> dispatch_texts() {
         {"Switch %s", "Стрелка %s"},
         {"Section %s", "Секция %s"},
         {"Train %s", "Поезд %s"},
+        {"Variant button %s", "Вариантная кнопка %s"},
         {"The mock-up has no data of this object.", "В макете нет данных этого объекта."},
         {"receiving", "приём"},
         {"sending", "отправление"},
@@ -68,6 +69,7 @@ std::span<const TextPair> dispatch_texts() {
         {"route in the queue", "маршрут в очереди"},
         {"switch being thrown", "стрелка переводится"},
         {"lights as on site", "огни как на месте"},
+        {"variant of the way", "вариант пути"},
         // The object's panel.
         {"Lights on site", "Огни на месте"},
         {"Commands for %s", "Команды для %s"},

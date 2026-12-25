@@ -2,12 +2,15 @@
 
 #include <openrts/signalling/chain.hpp>
 
+#include <openrts/signalling/variants.hpp>
+
 #include <openrts/ui/text.hpp>
 
 #include <algorithm>
 #include <cstdint>
 #include <map>
 #include <queue>
+#include <set>
 #include <tuple>
 #include <utility>
 
@@ -24,7 +27,8 @@ struct Way {
     std::uint32_t minus = 0;
     std::int64_t mm = 0;
     RouteChain routes;
-    bool whole = false; // it has come to the end asked
+    bool whole = false;      // it has come to the end asked
+    std::uint32_t over = 0;  // the variant buttons asked for it has run over, a bit each
     // The best first; the routes' own order between equal ones, so every machine finds the same.
     friend bool operator<(const Way& a, const Way& b) { return std::tie(a.minus, a.mm, a.routes) > std::tie(b.minus, b.mm, b.routes); }
 };
@@ -39,8 +43,16 @@ std::int64_t length_of(const Infrastructure& in, const Route& r) {
     return mm;
 }
 
-Way onward(const Infrastructure& in, const Way& way, const RouteId id) {
+// The buttons asked for, all of them. No more than the bits hold: a console presses a few.
+std::uint32_t all_of(const std::span<const VariantId> through) {
+    return through.empty() ? 0u : through.size() >= 32 ? 0xFFFFFFFFu : (1u << through.size()) - 1u;
+}
+
+Way onward(const Infrastructure& in, const Way& way, const RouteId id, const std::span<const VariantId> through) {
     Way next = way;
+    const auto& buttons = in.at(id).buttons;
+    for (std::size_t i = 0; i < through.size() && i < 32; ++i)
+        if (std::find(buttons.begin(), buttons.end(), through[i]) != buttons.end()) next.over |= 1u << i;
     next.minus += minus_of(in.at(id));
     next.mm += length_of(in, in.at(id));
     next.routes.push_back(id);
@@ -75,8 +87,9 @@ bool fits(const Infrastructure& in, const std::span<const RouteId> before, const
 } // namespace
 
 std::vector<RouteChain> find_chains(const Infrastructure& in, const SignalId start, const SignalId end_signal, const SectionId end_section,
-                                    const std::size_t most, const std::function<bool(RouteId)>& usable) {
+                                    const std::size_t most, const std::function<bool(RouteId)>& usable, const std::span<const VariantId> through) {
     std::vector<RouteChain> found;
+    const auto asked = all_of(through);
     if (start == SignalId::none || ix(start) >= in.signals.size() || in.at(start).station == StationId::none) return found;
     // By signal: the fewest routes from it to the end. The search goes nowhere else.
     std::map<SignalId, std::size_t> left;
@@ -112,7 +125,8 @@ std::vector<RouteChain> find_chains(const Infrastructure& in, const SignalId sta
                 if (at == left.end() || way.routes.size() + 1 + at->second > chain_limit) continue;
             }
             if (!fits(in, way.routes, id) || (usable && !usable(id))) continue;
-            auto next = onward(in, way, id);
+            auto next = onward(in, way, id, through);
+            if (there && next.over != asked) continue;
             next.whole = there;
             queue.push(std::move(next));
         }
@@ -133,11 +147,12 @@ bool is_chain(const Infrastructure& in, const std::span<const RouteId> chain, co
     return in.at(chain.back()).ends_at(end_signal, end_section);
 }
 
-std::vector<RouteId> far_routes(const Infrastructure& in, const SignalId start) {
+std::vector<RouteId> far_routes(const Infrastructure& in, const SignalId start, const std::span<const VariantId> through) {
     std::vector<RouteId> far;
     if (start == SignalId::none || ix(start) >= in.signals.size()) return far;
-    // The best way to every signal on, and the routes from there.
-    std::map<SignalId, RouteChain> best;
+    // The best way to every signal on (over each set of the buttons asked for), and the routes from there.
+    const auto asked = all_of(through);
+    std::set<std::pair<SignalId, std::uint32_t>> best;
     std::vector<RouteId> doubtful; // not after the best way: after another one, maybe
     std::priority_queue<Way> queue;
     queue.push({});
@@ -145,25 +160,44 @@ std::vector<RouteId> far_routes(const Infrastructure& in, const SignalId start) 
         const Way way = queue.top();
         queue.pop();
         const auto from = way.routes.empty() ? start : in.at(way.routes.back()).next_signal;
-        if (!best.emplace(from, way.routes).second) continue;
+        if (!best.emplace(from, way.over).second) continue;
         for (const auto id : in.routes_from(from)) {
             const auto& r = in.at(id);
             if (r.kind != RouteKind::train || way.routes.size() >= chain_limit) continue;
             const bool together = fits(in, way.routes, id);
-            if (!way.routes.empty()) (together ? far : doubtful).push_back(id);
-            if (together && goes_on(in, r) != SignalId::none) queue.push(onward(in, way, id));
+            const auto next = onward(in, way, id, through);
+            if (!way.routes.empty() && next.over == asked) (together ? far : doubtful).push_back(id);
+            if (together && goes_on(in, r) != SignalId::none) queue.push(next);
         }
     }
     for (const auto id : doubtful) {
         const auto& r = in.at(id);
-        for (const auto& chain : find_chains(in, start, r.next_signal, r.next_signal == SignalId::none ? r.beyond : SectionId::none))
+        for (const auto& chain : find_chains(in, start, r.next_signal, r.next_signal == SignalId::none ? r.beyond : SectionId::none, 64, {}, through))
             if (chain.back() == id) {
                 far.push_back(id);
                 break;
             }
     }
     std::sort(far.begin(), far.end());
+    far.erase(std::unique(far.begin(), far.end()), far.end());
     return far;
+}
+
+std::vector<VariantId> far_variants(const Infrastructure& in, const SignalId start, const std::span<const VariantId> pressed) {
+    std::vector<VariantId> ahead;
+    std::set<SignalId> signals{start};
+    for (const auto id : far_routes(in, start)) signals.insert(in.at(id).start);
+    std::set<VariantId> asked(pressed.begin(), pressed.end());
+    std::vector<VariantId> with(pressed.begin(), pressed.end());
+    with.push_back(VariantId::none);
+    for (const auto from : signals)
+        for (const auto button : variants_ahead(in, from, RouteKind::train, {})) {
+            if (!asked.insert(button).second) continue;
+            with.back() = button;
+            if (!far_routes(in, start, with).empty()) ahead.push_back(button);
+        }
+    std::sort(ahead.begin(), ahead.end());
+    return ahead;
 }
 
 std::string chain_name(const Infrastructure& in, const std::span<const RouteId> chain) {
@@ -172,10 +206,18 @@ std::string chain_name(const Infrastructure& in, const std::span<const RouteId> 
     if (chain.size() == 1) return last.name;
     // The last route's name without its signal: where it leads, as the table says it.
     const std::string arrow = " → ";
-    const auto at = last.name.find(arrow);
-    const auto to = at == std::string::npos ? last.name : last.name.substr(at + arrow.size());
+    const auto name = plain_name(in, last);
+    const auto at = name.find(arrow);
+    const auto to = at == std::string::npos ? name : name.substr(at + arrow.size());
+    // The signals between and the variant buttons of its routes, in the train's order.
     std::string by;
-    for (const auto id : chain.subspan(1)) by += (by.empty() ? "" : ", ") + in.at(in.at(id).start).name;
+    const auto add = [&](const std::string& what) {
+        if (!what.empty()) by += (by.empty() ? "" : ", ") + what;
+    };
+    for (const auto id : chain) {
+        if (id != chain.front()) add(in.at(in.at(id).start).name);
+        add(variant_names(in, in.at(id).via));
+    }
     return trf("%s via %s", (in.at(in.at(chain.front()).start).name + arrow + to).c_str(), by.c_str());
 }
 

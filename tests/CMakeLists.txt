@@ -769,6 +769,14 @@ if(TARGET openrts_dispatch)
     target_link_libraries(openrts_dispatch_graph_layout_test PRIVATE openrts_dispatch openrts_text)
     target_compile_definitions(openrts_dispatch_graph_layout_test PRIVATE OPENRTS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
     add_test(NAME openrts.dispatch_graph_layout COMMAND openrts_dispatch_graph_layout_test)
+    # With a game folder: the variant buttons of its routes' stations, their names clear of the others.
+    if(TARGET openrts_signalling_route)
+        target_link_libraries(openrts_dispatch_graph_layout_test PRIVATE openrts_signalling_route openrts_simulation openrts_formats openrts_core)
+        target_compile_definitions(openrts_dispatch_graph_layout_test PRIVATE OPENRTS_WITH_ROUTES=1)
+        if(OPENRTS_TEST_ROOT)
+            add_test(NAME openrts.content.variant_buttons COMMAND openrts_dispatch_graph_layout_test "${OPENRTS_TEST_ROOT}")
+        endif()
+    endif()
 endif()
 
 # The interlocking's infrastructure of a real route (stage 1): a station and a

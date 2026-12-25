@@ -4,6 +4,7 @@
 
 #include <openrts/core/hash.hpp>
 #include <openrts/signalling/routes.hpp>
+#include <openrts/signalling/variants.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -573,6 +574,7 @@ void Infrastructure::finish() {
     char text[40];
     std::snprintf(text, sizeof text, "%016llx%016llx", static_cast<unsigned long long>(digest[1]), static_cast<unsigned long long>(digest[0]));
     hash = text;
+    place_variants(*this); // after the hash: from the routes alone
 }
 
 } // namespace openrts::signalling

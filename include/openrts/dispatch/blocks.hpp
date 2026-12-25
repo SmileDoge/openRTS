@@ -167,7 +167,7 @@ struct Node {
 
 // A legend's row: a symbol (line, dots, dash, dashed, thin, thick, gap,
 // release, frame, dashframe, lamp, ring, swmoving, swframe, cross, box, dim,
-// badge, chip, an icon's name, ...), its colour(s) by meaning, its words.
+// badge, chip, variant, an icon's name, ...), its colour(s) by meaning, its words.
 struct LegendItem {
     std::string symbol;
     std::vector<std::string> colours;
