@@ -67,6 +67,15 @@ inline bool& cab_depth_first() {
     static bool on = true;
     return on;
 }
+// The models' short shader (`plain` in shaders/model/interface.wgsl) for the
+// primitives without openRTS's material maps in an ordinary frame
+// (ModelRenderer): the new renderer's way since 2026-12-25 (testers: the cab
+// 2.4 times slower than in v0.75.1 on Radeon RX 580, docs/benchmark.md), on;
+// OPENRTS_PLAIN_SHADERS=off for a whole run. Read when the renderer is made.
+inline bool& plain_shaders() {
+    static bool on = true;
+    return on;
+}
 // The fragments the main pass shades counted by its groups (pipeline
 // statistics queries; set before the device is made: the feature is asked
 // for then).

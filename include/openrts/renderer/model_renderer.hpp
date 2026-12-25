@@ -390,6 +390,7 @@ struct ModelRendererStats {
     // Last rendered frame.
     std::size_t instances{};  // submitted model instances
     std::size_t primitives{}; // instance primitives drawn
+    std::size_t plain_primitives{}; // of them, by the short shader (plain_shaders)
     std::size_t draw_calls{};    // primitives drawn, each with its instances
     std::size_t draw_commands{}; // calls issued in the main pass (a multi-draw counts once)
 };
@@ -676,8 +677,9 @@ public:
     // An instance out of view that casts a shadow into it: shadow passes only.
     void submit_shadow_caster(RenderModel& model, const ModelTransform& transform);
     // Group 2 of the experimental path (SceneEffects::bind_group); nullptr: a
-    // built-in one with every effect off.
-    void set_effects(WGPUBindGroup effects);
+    // built-in one with every effect off. `ordinary`: SceneEffects::ordinary,
+    // without which nothing is drawn by the short shader (plain_shaders).
+    void set_effects(WGPUBindGroup effects, bool ordinary = false);
     // Whether this frame has depth passes (render_depth): without them
     // prepare() does not build their draws.
     void set_depth_passes(bool wanted);

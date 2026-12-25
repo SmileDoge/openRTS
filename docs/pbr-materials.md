@@ -393,6 +393,9 @@ your own elsewhere is never changed (the mod's copy wins over it).
   of the model's group), 1 x 1 stand-ins without (ORM white, the normal
   flat, the emission black, the height white), read only where the part has
   them.
+- A part with one of its maps is drawn by the whole shader, a part without
+  any by a short one that has none of their code (2026-12-25,
+  [what a pixel pays for](shaders.md#what-a-pixel-pays-for-2026-12-25)).
 - Occlusion from the map darkens indirect light only (the sky, the bounce,
   the light in the cab), together with GTAO by the darker of the two (not
   both: the same corners twice); the sky's reflection takes it as specular

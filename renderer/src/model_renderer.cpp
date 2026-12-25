@@ -591,10 +591,14 @@ struct PipelineKey {
     // their real width's share of it: the experimental path's own
     // pipelines (wire_pipelines), not in the arrays of the others.
     bool thin_wire = false;
+    // An ordinary primitive in an ordinary frame (Impl::plain_for): the
+    // experimental path's short shader (`plain` in model/interface.wgsl),
+    // its pipelines apart too (plain_pipelines).
+    bool plain = false;
 
-    [[nodiscard]] std::size_t index() const noexcept {
-        return (thin_wire ? 8u : 0u) + (alpha_test ? 4u : 0u) + (blend ? 2u : 0u) + (depth_write ? 1u : 0u);
-    }
+    [[nodiscard]] std::size_t index() const noexcept { return (plain ? 16u : 0u) + (thin_wire ? 8u : 0u) + state(); }
+    // The fixed-function state alone: its place in the arrays.
+    [[nodiscard]] std::size_t state() const noexcept { return (alpha_test ? 4u : 0u) + (blend ? 2u : 0u) + (depth_write ? 1u : 0u); }
 };
 constexpr std::size_t pipeline_variant_count = 8;
 
@@ -684,35 +688,38 @@ constexpr std::size_t shading_path_count = 2;
         .blend = key.blend ? &alpha_blend : nullptr,
         .writeMask = study == StudyPipeline::prepass ? WGPUColorWriteMask_None : WGPUColorWriteMask_All,
     };
-    const std::array<WGPUConstantEntry, 5> constants{{
+    const std::array<WGPUConstantEntry, 6> constants{{
         {.key = wgsl_name("alpha_test"), .value = key.alpha_test ? 1.0 : 0.0},
         {.key = wgsl_name("alpha_to_coverage"), .value = key.alpha_test && render_sample_count() > 1 ? 1.0 : 0.0},
         {.key = wgsl_name("hdr_output"), .value = scene_hdr() ? 1.0 : 0.0},
         {.key = wgsl_name("blended"), .value = key.blend ? 1.0 : 0.0},
+        {.key = wgsl_name("plain"), .value = key.plain ? 1.0 : 0.0},
         {.key = wgsl_name("early_alpha_test"), .value = 1.0}, // the study's `early` alone
     }};
     // The thin wires' (key.thin_wire): widened in the vertex stage, their
     // share of the pixel the fragment's alpha, blended without alpha to
     // coverage (it would round the share to the samples again) and shaded
     // as opaque (they are in the depth pre-pass, widened).
-    const std::array<WGPUConstantEntry, 5> wire_constants{{
+    const std::array<WGPUConstantEntry, 6> wire_constants{{
         {.key = wgsl_name("alpha_test"), .value = 0.0},
         {.key = wgsl_name("alpha_to_coverage"), .value = 0.0},
         {.key = wgsl_name("hdr_output"), .value = scene_hdr() ? 1.0 : 0.0},
         {.key = wgsl_name("blended"), .value = 0.0},
         {.key = wgsl_name("thin_wire_pipeline"), .value = 1.0},
+        {.key = wgsl_name("plain"), .value = key.plain ? 1.0 : 0.0},
     }};
     const WGPUConstantEntry wire_vertex_constant{.key = wgsl_name("thin_wire_pipeline"), .value = 1.0};
     // The cut-outs' shading after their depth (`equal`): a cut-out's in the
     // shader (alpha_test, its coverage as the alpha) that cuts nothing
     // (cut_before); the pipeline's key has no alpha test (no alpha to
     // coverage: the depth drawn first holds the samples).
-    const std::array<WGPUConstantEntry, 5> equal_constants{{
+    const std::array<WGPUConstantEntry, 6> equal_constants{{
         {.key = wgsl_name("alpha_test"), .value = 1.0},
         {.key = wgsl_name("alpha_to_coverage"), .value = render_sample_count() > 1 ? 1.0 : 0.0},
         {.key = wgsl_name("hdr_output"), .value = scene_hdr() ? 1.0 : 0.0},
         {.key = wgsl_name("blended"), .value = 0.0},
         {.key = wgsl_name("cut_before"), .value = 1.0},
+        {.key = wgsl_name("plain"), .value = key.plain ? 1.0 : 0.0},
     }};
     const bool equal = study == StudyPipeline::equal;
     const WGPUFragmentState fragment{
@@ -1595,6 +1602,29 @@ struct ModelRenderer::Impl {
     // (0) or not (1) and depth written; all made or none used.
     std::array<std::array<std::array<WGPURenderPipeline, 2>, 2>, 2> wire_pipelines{};
     bool wire_pipelines_ready = false;
+    // The short pipelines of ordinary primitives (PipelineKey::plain), faces
+    // culled: by the state (none blended and alpha-tested both: no such
+    // primitive), the cut-outs' shading after their depth, the thin wires'
+    // that write depth; all made or none used. One set for the models with
+    // tangents too: a primitive without a normal map reads none.
+    std::array<WGPURenderPipeline, pipeline_variant_count> plain_pipelines{};
+    WGPURenderPipeline plain_equal = nullptr;
+    WGPURenderPipeline plain_wire = nullptr;
+    bool plain_ready = false;
+    // Whether this frame may use them (prepare); the glass alone takes the
+    // ordinary ones in rain or snow.
+    bool plain_frame = false;
+    bool plain_glass = false;
+    std::size_t last_plain = 0;
+    // The short pipelines' shader leaves out openRTS's material maps and
+    // mask layers, the portals and a script mod's colours: a primitive with
+    // none of them.
+    [[nodiscard]] bool plain_for(const QueuedModel& queued, const RenderModel::Impl::Draw& draw, const PipelineKey& key) const {
+        if (!plain_frame || queued.portal != 0 || queued.material != 0) return false;
+        if (draw.orm_view || draw.normal_view || draw.emissive_view || draw.height_view || draw.snow_view || draw.mask_view) return false;
+        if (key.thin_wire) return key.depth_write;
+        return !key.blend || (plain_glass && !key.alpha_test);
+    }
     // The benchmark's study of the cut-outs (benchmark_cutout_study, made
     // then alone), by faces culled or not and tangents: the alpha test
     // early; the last main pass's cut-outs counted.
@@ -1718,6 +1748,7 @@ struct ModelRenderer::Impl {
     // built-in one with every effect off.
     WGPUBindGroupLayout effects_layout = nullptr;
     WGPUBindGroup effects_binding = nullptr;
+    bool effects_ordinary = false; // set_effects
     std::unique_ptr<SceneEffects> fallback_effects;
     [[nodiscard]] WGPUBindGroup effects_group() {
         if (effects_binding) return effects_binding;
@@ -1967,7 +1998,9 @@ struct ModelRenderer::Impl {
         if (black_view) wgpuTextureViewRelease(black_view);
         if (white_view) wgpuTextureViewRelease(white_view);
         if (flat_normal_view) wgpuTextureViewRelease(flat_normal_view);
-        for (const auto* set : {&tangent_pipelines, &tangent_pipelines_two_sided}) {
+        for (const auto pipeline : {plain_equal, plain_wire})
+            if (pipeline) wgpuRenderPipelineRelease(pipeline);
+        for (const auto* set : {&tangent_pipelines, &tangent_pipelines_two_sided, &plain_pipelines}) {
             for (const auto pipeline : *set) {
                 if (pipeline) wgpuRenderPipelineRelease(pipeline);
             }
@@ -2962,6 +2995,26 @@ ModelRenderer::ModelRenderer(const WGPUDevice device, const WGPUTextureFormat ta
                     impl_->wire_pipelines[0][cull ? 0 : 1][depth_write ? 1 : 0] =
                         create_pipeline(device, pipeline_layout, shader, target_format, key, cull);
             }
+            // The short ones of ordinary primitives (Impl::plain_for).
+            if (plain_shaders()) {
+                impl_->plain_ready = true;
+                for (const bool blend : {false, true}) {
+                    for (const bool depth_write : {false, true}) {
+                        for (const bool alpha_test : {false, true}) {
+                            if (blend && alpha_test) continue;
+                            const PipelineKey key{.blend = blend, .depth_write = depth_write, .alpha_test = alpha_test, .plain = true};
+                            const auto pipeline = create_pipeline(device, pipeline_layout, shader, target_format, key, true);
+                            impl_->plain_pipelines[key.state()] = pipeline;
+                            if (!pipeline) impl_->plain_ready = false;
+                        }
+                    }
+                }
+                impl_->plain_equal = create_pipeline(device, pipeline_layout, shader, target_format,
+                                                     {.blend = false, .depth_write = false, .alpha_test = false, .plain = true}, true, false, StudyPipeline::equal);
+                impl_->plain_wire = create_pipeline(device, pipeline_layout, shader, target_format,
+                                                    {.blend = true, .depth_write = true, .alpha_test = false, .thin_wire = true, .plain = true}, true);
+                if (!impl_->plain_equal || !impl_->plain_wire) impl_->plain_ready = false;
+            }
             for (const bool cull : {true, false}) {
                 impl_->depth_first_prepass[cull ? 0 : 1][0] = create_pipeline(device, pipeline_layout, shader, target_format,
                                                                               {.blend = false, .depth_write = true, .alpha_test = true}, cull, false, StudyPipeline::prepass);
@@ -3518,6 +3571,7 @@ ModelRendererStats ModelRenderer::stats() const {
         .completed_frame = impl_->retired.completed_frame(),
         .instances = impl_->last_instances,
         .primitives = impl_->last_primitives,
+        .plain_primitives = impl_->last_plain,
         .draw_calls = impl_->last_draw_calls,
         .draw_commands = impl_->last_commands,
     };
@@ -3874,6 +3928,14 @@ void ModelRenderer::prepare() {
     items.clear();
     const auto eye = impl_->frame.camera_position;
     const auto eye_projection = from_reference(impl_->frame.view_projection, eye);
+    // The short pipelines (Impl::plain_for): the new renderer's, without a
+    // debug view (set_effects), the faces culled, not under the cut-outs'
+    // study (its pipelines in place of the key's); the glass's not with
+    // drops or snow on it (rain_on_glass).
+    impl_->plain_frame = impl_->plain_ready && impl_->shading == ShadingPath::experimental && impl_->effects_binding
+                         && impl_->effects_ordinary && impl_->face_culling && !impl_->study_ready;
+    impl_->plain_glass = !impl_->frame.lighting.rain || impl_->frame.lighting.rain->amount <= 0.0f;
+    impl_->last_plain = 0;
     const auto emit = [&](const std::size_t instance, const RenderModel::Impl::Draw& draw, const PipelineKey pipeline,
                           const int phase) {
         const auto& queued = impl_->queue[instance];
@@ -3899,7 +3961,10 @@ void ModelRenderer::prepare() {
             if (std::abs(center.x) > far_w + radius.x || std::abs(center.y) > far_w + radius.y) return;
         }
         const auto binding = impl_->binding_for(queued, draw); // before slot_for: it makes an unlit range
-        items.push_back({&draw, queued.model, pipeline, static_cast<std::uint32_t>(instance), phase, binding,
+        auto key = pipeline;
+        key.plain = impl_->plain_for(queued, draw, pipeline);
+        if (key.plain) ++impl_->last_plain;
+        items.push_back({&draw, queued.model, key, static_cast<std::uint32_t>(instance), phase, binding,
                          impl_->slot_for(queued, draw)});
     };
 
@@ -4657,7 +4722,7 @@ void ModelRenderer::render_cab_depth(const WGPURenderPassEncoder pass) {
             run();
             continue;
         }
-        const bool with_tangents = b.model->geometry->tangents;
+        const bool with_tangents = b.model->geometry->tangents && !b.pipeline.plain;
         const std::size_t t = with_tangents ? 1 : 0;
         // The cut-outs' with their alpha test (as their shading's), the
         // opaque ones' whole.
@@ -4672,7 +4737,7 @@ void ModelRenderer::render_cab_depth(const WGPURenderPassEncoder pass) {
             const auto& geometry = *b.model->geometry;
             buffers = geometry.buffers();
             wgpuRenderPassEncoderSetVertexBuffer(pass, 0, geometry.vertices, 0, WGPU_WHOLE_SIZE);
-            if (with_tangents) wgpuRenderPassEncoderSetVertexBuffer(pass, 1, geometry.tangents, 0, WGPU_WHOLE_SIZE);
+            if (geometry.tangents) wgpuRenderPassEncoderSetVertexBuffer(pass, 1, geometry.tangents, 0, WGPU_WHOLE_SIZE);
             wgpuRenderPassEncoderSetIndexBuffer(pass, geometry.indices, WGPUIndexFormat_Uint32, 0, WGPU_WHOLE_SIZE);
         }
         if (group != b.binding) {
@@ -4797,7 +4862,7 @@ void ModelRenderer::render(const WGPURenderPassEncoder pass, const std::function
                 run();
                 continue;
             }
-            const bool with_tangents = b.model->geometry->tangents;
+            const bool with_tangents = b.model->geometry->tangents && !b.pipeline.plain;
             const auto pipeline = impl_->depth_first_prepass[culled][with_tangents ? 1 : 0];
             if (pipeline != set) {
                 run();
@@ -4809,7 +4874,7 @@ void ModelRenderer::render(const WGPURenderPassEncoder pass, const std::function
                 const auto& geometry = *b.model->geometry;
                 buffers = geometry.buffers();
                 wgpuRenderPassEncoderSetVertexBuffer(pass, 0, geometry.vertices, 0, WGPU_WHOLE_SIZE);
-                if (with_tangents) wgpuRenderPassEncoderSetVertexBuffer(pass, 1, geometry.tangents, 0, WGPU_WHOLE_SIZE);
+                if (geometry.tangents) wgpuRenderPassEncoderSetVertexBuffer(pass, 1, geometry.tangents, 0, WGPU_WHOLE_SIZE);
                 wgpuRenderPassEncoderSetIndexBuffer(pass, geometry.indices, WGPUIndexFormat_Uint32, 0, WGPU_WHOLE_SIZE);
             }
             if (group != b.binding) {
@@ -4849,8 +4914,9 @@ void ModelRenderer::render(const WGPURenderPassEncoder pass, const std::function
         }
         // A normal-mapped model's tangents (PBR stage 4): the experimental
         // path's pipelines with them, their buffer.
-        const bool tangents = experimental && batch.model->geometry->tangents;
-        const auto pipeline_index = batch.pipeline.index() + (tangents ? 2 * pipeline_variant_count : 0);
+        const bool plain = batch.pipeline.plain;
+        const bool tangents = experimental && !plain && batch.model->geometry->tangents;
+        const auto pipeline_index = batch.pipeline.index() + (tangents ? 4 * pipeline_variant_count : 0);
         // The depth-first or the study's pipeline for this cut-out, if any.
         WGPURenderPipeline studied = nullptr;
         if (batch.pipeline.alpha_test && (study || depth_first)) {
@@ -4878,7 +4944,7 @@ void ModelRenderer::render(const WGPURenderPassEncoder pass, const std::function
                     bound_draw = nullptr;
                     study_bound = nullptr;
                 }
-                studied = impl_->depth_first_equal[culled][t];
+                studied = plain ? impl_->plain_equal : impl_->depth_first_equal[culled][t];
             } else if (as_opaque && batch.draw->never_cut) {
                 auto key = batch.pipeline;
                 key.alpha_test = false;
@@ -4893,7 +4959,7 @@ void ModelRenderer::render(const WGPURenderPassEncoder pass, const std::function
         // (the depth holds their samples); its opaque primitives keep their
         // own pipelines, the depth test leaving the hidden ones out.
         if (!studied && cab_depth_drawn && batch.pipeline.alpha_test && cab_depth_takes(batch)) {
-            studied = impl_->depth_first_equal[culled][tangents ? 1 : 0];
+            studied = plain ? impl_->plain_equal : impl_->depth_first_equal[culled][tangents ? 1 : 0];
         }
         if (studied) {
             if (study_bound != studied) {
@@ -4906,7 +4972,9 @@ void ModelRenderer::render(const WGPURenderPassEncoder pass, const std::function
             study_bound = nullptr;
             flush();
             bound_pipeline = pipeline_index;
-            if (batch.pipeline.thin_wire) {
+            if (plain) {
+                wgpuRenderPassEncoderSetPipeline(pass, batch.pipeline.thin_wire ? impl_->plain_wire : impl_->plain_pipelines[batch.pipeline.state()]);
+            } else if (batch.pipeline.thin_wire) {
                 wgpuRenderPassEncoderSetPipeline(
                     pass, impl_->wire_pipelines[tangents ? 1 : 0][impl_->face_culling ? 0 : 1][batch.pipeline.depth_write ? 1 : 0]);
             } else if (tangents) {
@@ -4922,7 +4990,9 @@ void ModelRenderer::render(const WGPURenderPassEncoder pass, const std::function
             const auto& geometry = *batch.model->geometry;
             bound_buffers = geometry.buffers();
             wgpuRenderPassEncoderSetVertexBuffer(pass, 0, geometry.vertices, 0, WGPU_WHOLE_SIZE);
-            if (tangents) wgpuRenderPassEncoderSetVertexBuffer(pass, 1, geometry.tangents, 0, WGPU_WHOLE_SIZE);
+            // The tangents' too, whether this pipeline reads them or not: a
+            // later one on the same buffers may (a plain primitive first).
+            if (experimental && geometry.tangents) wgpuRenderPassEncoderSetVertexBuffer(pass, 1, geometry.tangents, 0, WGPU_WHOLE_SIZE);
             wgpuRenderPassEncoderSetIndexBuffer(pass, geometry.indices, WGPUIndexFormat_Uint32, 0, WGPU_WHOLE_SIZE);
         }
         if (bound_draw != batch.binding) {
@@ -5136,8 +5206,10 @@ void ModelRenderer::submit_shadow_caster(RenderModel& model, const ModelTransfor
     if (!impl_->queue.empty()) impl_->queue.back().shadow_only = true;
 }
 
-void ModelRenderer::set_effects(const WGPUBindGroup effects) {
-    if (impl_) impl_->effects_binding = effects;
+void ModelRenderer::set_effects(const WGPUBindGroup effects, const bool ordinary) {
+    if (!impl_) return;
+    impl_->effects_binding = effects;
+    impl_->effects_ordinary = ordinary;
 }
 
 void ModelRenderer::set_cover(const bool wanted) {

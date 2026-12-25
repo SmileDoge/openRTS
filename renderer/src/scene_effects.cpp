@@ -3333,6 +3333,11 @@ WGPUBindGroup SceneEffects::bind_group() const noexcept {
     return impl_->main_group;
 }
 
+bool SceneEffects::ordinary() const noexcept {
+    const auto& frame = impl_->frame;
+    return frame.flags[1] != 2u && frame.views.x < 0.5f;
+}
+
 float SceneEffects::shadow_range() const noexcept {
     if (!impl_->active) return 0.0f;
     float sun = impl_->cascade_count > 0 ? impl_->settings.shadow_distance : 0.0f;

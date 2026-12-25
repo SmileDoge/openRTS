@@ -7068,7 +7068,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         frame.effects = effects.bind_group();
         frame.shadow_range = effects.shadow_range();
         frame.pool = &recording_pool;
-        renderer.set_effects(frame.effects);
+        renderer.set_effects(frame.effects, effects.ordinary());
         renderer.set_depth_passes(effects.wants_depth());
 #ifdef OPENRTS_HAS_IMGUI
         renderer.set_pick(editor_pick && editor_pick->wanted() && cameras_swapped);
@@ -7771,7 +7771,8 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
             }
             if (sound) std::cout << "sound: " << sound->active_voices() << " voices, " << sound->audible_voices() << " heard" << std::endl;
             const auto model_stats = renderer.stats();
-            std::cout << "models: " << model_stats.instances << " instances, " << model_stats.draw_calls << " draw calls" << std::endl;
+            std::cout << "models: " << model_stats.instances << " instances, " << model_stats.draw_calls << " draw calls, " << model_stats.primitives
+                      << " primitives (" << model_stats.plain_primitives << " plain)" << std::endl;
             if (const auto world = scene.world_report(); !world.empty()) std::cout << "world: " << world << std::endl;
             if (options.capture_menu) std::cout << "car menu: " << scene.car_menu_report() << std::endl;
             if (options.capture_inspect) std::cout << "inspector: " << scene.inspector_report() << std::endl;
@@ -8020,7 +8021,8 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
             for (std::size_t i = 0; i < frame_stage_count; ++i) std::cout << ' ' << frame_stage_names[i] << ' ' << times[i];
             std::cout << "; gpu main pass " << (panel.gpu_timing ? panel.stats.gpu_ms() : -1.0) << " ms; " << gpu.instances
                       << " instances, " << gpu.draw_calls << " draw calls in " << gpu.draw_commands << " commands (multi-draw "
-                      << (renderer.multi_draw() ? "on" : "off") << "), " << gpu.primitives << " primitives; "
+                      << (renderer.multi_draw() ? "on" : "off") << "), " << gpu.primitives << " primitives (" << gpu.plain_primitives
+                      << " plain); "
                       << effect_stats.cascades << " cascades (" << effect_stats.cascades_drawn << " drawn), "
                       << effect_stats.lamp_shadows << " lamp shadows (" << effect_stats.lamp_shadows_drawn << " drawn), " << effect_stats.lights
                       << " lights; workers' passes (ms):";

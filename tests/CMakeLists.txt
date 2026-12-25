@@ -29,6 +29,12 @@ openrts_configure_target(openrts_pbr_material_test)
 target_link_libraries(openrts_pbr_material_test PRIVATE openrts_renderer)
 add_test(NAME openrts.pbr_material COMMAND openrts_pbr_material_test)
 
+# What a pixel of the models' shader pays for, counted in its WGSL.
+add_executable(openrts_pixel_cost_test pixel_cost_test.cpp)
+openrts_configure_target(openrts_pixel_cost_test)
+target_compile_definitions(openrts_pixel_cost_test PRIVATE OPENRTS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+add_test(NAME openrts.pixel_cost COMMAND openrts_pixel_cost_test)
+
 add_executable(openrts_sky_light_test sky_light_test.cpp)
 openrts_configure_target(openrts_sky_light_test)
 target_link_libraries(openrts_sky_light_test PRIVATE openrts_renderer)
@@ -335,6 +341,13 @@ if(OPENRTS_ENABLE_WGPU)
     target_link_libraries(openrts_shader_compile_test PRIVATE openrts_renderer)
     openrts_copy_wgpu_runtime(openrts_shader_compile_test)
     add_test(NAME openrts.shader_compile COMMAND openrts_shader_compile_test)
+
+    # The models' short shader draws what the whole one draws.
+    add_executable(openrts_plain_shader_test plain_shader_test.cpp)
+    openrts_configure_target(openrts_plain_shader_test)
+    target_link_libraries(openrts_plain_shader_test PRIVATE openrts_renderer)
+    openrts_copy_wgpu_runtime(openrts_plain_shader_test)
+    add_test(NAME openrts.plain_shader COMMAND openrts_plain_shader_test)
 endif()
 
 add_executable(openrts_electrification_test electrification_test.cpp)

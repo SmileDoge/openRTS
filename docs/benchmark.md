@@ -529,6 +529,69 @@ file (wave64, 256 registers a lane, the heaviest shader over most of the
 screen in a cab), its alpha-to-coverage with MSAA (the cab's 56
 alpha-tested materials, now shaded with the depth EQUAL), the resolution.
 
+### The RX 580 again: v0.75.1 and v0.78.0 (2026-12-25)
+
+A tester ran the same cab on his RX 580 (1920x1080, Vulkan, MSAA 4x, the
+settings low) by two versions: the main pass 11.0-12.1 ms and 72 FPS in
+v0.75.1, 26.3-29.0 ms and 32 FPS in v0.78.0, with the cab's depth already
+drawn first. The developer's cards do not show it (below). So each version's
+models' shader was compiled by that card's own driver for that card, and a
+group of 64 pixels of the cab followed through its machine code with a real
+frame's data (how: [what a pixel pays
+for](shaders.md#what-a-pixel-pays-for-2026-12-25)):
+
+| the cab's opaque primitives | registers, a pixel and a vertex | of 256 | code | instructions run |
+|---|---|---|---|---|
+| v0.75.1 | 140 + 88 | 228 | 27.3 KB | 2044 |
+| v0.76.1 | 168 + 88 | 256 | 30.1 KB | 2128 |
+| v0.77.0, v0.78.0 | 168 + 92 | 260 | 30.1 KB | 2128 |
+| the short shader (below) | 128 + 92 | 220 | 22.0 KB | 1825 |
+
+- The work grew by 4 %: not the trouble. What grew is what a pixel holds
+  while it runs, by 25 registers, all of them v0.76.0's: the materials' mask
+  layers and the second UV set. No primitive of the cab has either; without
+  both the shader takes 140 again. v0.77.0 added 4 to the vertices
+  (`@invariant` on their position).
+- With that the pixels no longer fit beside the vertices. A unit of the card
+  has 256 registers a lane for both, and the vertices run ahead and wait for
+  the pixels before them, their registers held: AMD's driver lets at least
+  28 groups wait on the 36 units of each quarter of the card. The pixels of
+  v0.75.1 had room beside them; those of v0.77.0 have only the units where
+  none waits, at most 8 of the 36, 4.5 times fewer. The tester's figures say
+  about the same: 2.4 times slower, though the cab's depth drawn first had
+  already made his cab 1.8 times faster (14 FPS in v0.77.0, 24-26 in
+  v0.78.0).
+- The code's size is not it: the ground's shader has 35 KB of code, takes
+  120 registers beside 24 of its vertices, and is quick on the same card.
+- All this is worked out, not seen on the card: it is not at hand.
+
+Done:
+
+- **The short shader** (`renderer::plain_shaders`, on): a primitive without
+  openRTS's material maps, a portal or a script mod's colours is drawn by
+  pipelines whose shader has none of their code. The same picture (the test
+  `openrts.plain_shader`).
+- **The whole shader** takes less too (128 registers, the glass 143): the
+  emission map read before the light, the mask's layers read from the
+  buffer.
+
+Either way the pixels fit beside the waiting vertices again, and where none
+waits a unit runs two groups of them instead of one. On the RX 580 itself it
+is not measured yet.
+
+The developer's cards show no such loss. The same cab with the same
+settings, the whole frame on the card, ms (the versions in turn, two or
+three runs of each; a run's median over its last 5 s, the lowest and the
+highest):
+
+| | v0.75.1 | v0.78.0 | the short shader |
+|---|---|---|---|
+| integrated Radeon (RDNA 2), 1280x720 | 30.2-36.5 | 21.1-22.5 | 17.3-17.7 |
+
+There v0.78.0 is the quicker one, with the cab's depth drawn first. The
+short shader takes another fifth off. An RTX 4070 Ti SUPER at 3840x2160: 4.0
+ms by v0.75.1, 2.3 ms by v0.78.0.
+
 ## The scene
 
 | key | route | what |
@@ -940,6 +1003,9 @@ An id is the day and five letters or digits: `2026-12-20-k7x2q`.
   saves, or of a picture it might spoil).
 - `OPENRTS_CAB_DEPTH_FIRST=off`: the cab drawn as before 2026-12-24 for a
   whole viewer run, its depth not drawn first ([the cab](#the-cab-2026-12-24)).
+- `OPENRTS_PLAIN_SHADERS=off`: every model drawn by the whole shader, none
+  by the short one, for a whole viewer run
+  ([the RX 580 again](#the-rx-580-again-v0751-and-v0780-2026-12-25)).
 - `OPENRTS_GPU_SPLIT=off` keeps the main pass whole in a benchmark (no
   timestamps inside it, the models in their usual order): a check of what
   the split costs.
