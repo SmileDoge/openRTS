@@ -5,6 +5,7 @@
 #include "terrain_tools.hpp"
 #include "track_tools.hpp"
 
+#include <openrts/assets/model_import.hpp>
 #include <openrts/assets/model_loader.hpp>
 #include <openrts/core/json5.hpp>
 #include <openrts/core/load_budget.hpp>
@@ -311,7 +312,7 @@ void AssetMoves::after(const Step& step) {
         awaited_.clear();
         for (const auto& m : plan.files) {
             const auto low = core::fold_case(m.to); // MSTS content has ".S" too
-            if (!low.ends_with(".s") && !low.ends_with(".gltf") && !low.ends_with(".glb") && !low.ends_with(".ace") && !low.ends_with(".png")) continue;
+            if (assets::model_file(low) == assets::ModelFile::none && !low.ends_with(".ace") && !low.ends_with(".png")) continue;
             if (!std::filesystem::is_regular_file(project::source_file(*work.project(), {project::Root::content, m.to}))) continue; // references taken back alone
             if (auto path = core::VirtualPath::parse("ROUTES/" + work.project()->id + "/" + m.to)) awaited_.push_back(std::move(*path));
         }
@@ -472,7 +473,7 @@ void AssetMoves::preview_ui(const Preview& preview) {
     }
     if (!plan.left.empty()) {
         ImGui::PushStyleColor(ImGuiCol_Text, yellow);
-        const bool shown = ImGui::CollapsingHeader((trf("MSTS files are not changed, references that will lose it: %zu", plan.left.size()) + "###move_left").c_str(),
+        const bool shown = ImGui::CollapsingHeader((trf("MSTS and FBX files are not changed, references that will lose it: %zu", plan.left.size()) + "###move_left").c_str(),
                                                    ImGuiTreeNodeFlags_DefaultOpen);
         ImGui::PopStyleColor();
         if (shown) {
@@ -690,11 +691,11 @@ void AssetMoves::add_tools(mcp::Endpoint& endpoint) {
         .title = "Move or rename a file",
         .description = "Moves or renames a file or a whole folder of the open project's Content and rewrites every reference to it in "
                        "openRTS's files (docs/editor.md, \"Moving assets\"): one step of the undo (objects_history undo takes it back byte for "
-                       "byte). What belongs to it by its name goes along (a shape's .sd, .openrts and material, an image's material and "
-                       "seasons' variants). from, to: paths in Content (\"SHAPES/box.s\"). Without apply nothing is changed: the answer "
-                       "lists the files that go, the references rewritten, and left: references of the MSTS files (.w, .s, .trk ...), never "
-                       "changed, which will lose the file. apply true does it. dialog true opens the editor's window with it for the "
-                       "person to look at and decide.",
+                       "byte). What belongs to it by its name goes along (a shape's .sd, an OBJ's .mtl, a model's .openrts and material, an "
+                       "image's material and seasons' variants). from, to: paths in Content (\"SHAPES/box.s\"). Without apply nothing is "
+                       "changed: the answer lists the files that go, the references rewritten, and left: references of the MSTS files (.w, "
+                       ".s, .trk ...) and of FBX, never changed, which will lose the file. apply true does it. dialog true opens the "
+                       "editor's window with it for the person to look at and decide.",
         .input_schema = object_schema({{"from", typed_schema("string", "The file or folder in Content.")},
                                        {"to", typed_schema("string", "Its new path in Content, with its name.")},
                                        {"apply", typed_schema("boolean", "Do it (default false: only what would change).")},

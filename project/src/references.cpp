@@ -8,6 +8,7 @@
 #include <thread>
 #include <tuple>
 
+#include <openrts/assets/model_import.hpp>
 #include <openrts/assets/scatter.hpp>
 #include <openrts/assets/terrain_tile.hpp>
 #include <openrts/formats/shape_binary.hpp>
@@ -59,7 +60,7 @@ std::string joined(const std::string_view folder, const std::string_view name) {
 enum class Kind : std::uint8_t {
     none,
     scene, prefab, material, terrain, scatter, piece, project, // JSON5 of openRTS's
-    gltf, glb,
+    gltf, glb, obj, mtl, fbx,
     shape_override, // .openrts
     markup,         // .rml, .rcss
     msts_text, shape, world, terrain_tile, // MSTS's
@@ -85,6 +86,9 @@ Kind kind_of(const Source& file) {
     const auto extension = extension_of(name);
     if (extension == ".gltf") return Kind::gltf;
     if (extension == ".glb") return Kind::glb;
+    if (extension == ".obj") return Kind::obj;
+    if (extension == ".mtl") return Kind::mtl;
+    if (extension == ".fbx") return Kind::fbx;
     if (extension == ".openrts") return Kind::shape_override;
     if (extension == ".rml" || extension == ".rcss") return Kind::markup;
     if (extension == ".s") return Kind::shape;
@@ -108,6 +112,8 @@ bool own_kind(const Kind kind) {
     case Kind::project:
     case Kind::gltf:
     case Kind::glb:
+    case Kind::obj:
+    case Kind::mtl:
     case Kind::shape_override:
     case Kind::markup: return true;
     default: return false;
@@ -119,9 +125,7 @@ bool is_image(const std::string_view folded_extension) {
     return std::find(kinds.begin(), kinds.end(), folded_extension) != kinds.end();
 }
 
-bool is_model(const std::string_view folded_extension) {
-    return folded_extension == ".s" || folded_extension == ".gltf" || folded_extension == ".glb";
-}
+bool is_model(const std::string_view folded_extension) { return assets::model_file(folded_extension) != assets::ModelFile::none; }
 
 // The seasons' and the night's folders beside an image's (the game looks for
 // the image there first).
@@ -555,6 +559,8 @@ void read_material(FileReferences& out, const json5::Value& root) {
     Collector c{out};
     const auto patch = [&](const json5::Value& v, const std::string& before) {
         for (const auto& [key, value] : v.members) {
+            // A shared material laid on this part of the model.
+            if (key == "material" && !before.empty()) c.string(&value, LookIn::beside, before + key);
             if (std::find(maps.begin(), maps.end(), key) == maps.end()) continue;
             c.string(value.is_object() ? value.find("texture") : &value, LookIn::beside, before + key);
         }
@@ -610,10 +616,18 @@ void read_gltf(FileReferences& out, const json5::Value& root) {
             if (!uri || !uri->is_string() || uri->string.empty() || uri->string.rfind("data:", 0) == 0
                 || uri->string.find("://") != std::string::npos)
                 continue;
-            c.add(percent_decoded(uri->string), LookIn::beside, Written::uri, std::string(list) + "[" + std::to_string(i) + "]", uri->line,
-                  static_cast<std::uint32_t>(uri->column), 0);
+            c.add(percent_decoded(uri->string), std::string_view(list) == "images" ? LookIn::imported_images : LookIn::beside, Written::uri,
+                  std::string(list) + "[" + std::to_string(i) + "]", uri->line, static_cast<std::uint32_t>(uri->column), 0);
         }
     }
+}
+
+// What an .obj, an .mtl or an .fbx names, as its importer reads it.
+void read_named(FileReferences& out, std::vector<assets::NamedFile> files, const LookIn look) {
+    Collector c{out};
+    for (auto& f : files)
+        c.add(std::move(f.name), look, f.end > f.begin ? Written::line : Written::binary, std::move(f.what), f.line, static_cast<std::uint32_t>(f.begin),
+              static_cast<std::uint32_t>(f.end));
 }
 
 // The JSON chunk of a .glb: its place in the bytes.
@@ -673,7 +687,7 @@ std::string entities_read(std::string text) {
 }
 
 bool named_file(const std::string_view word) {
-    static constexpr std::array<std::string_view, 11> more{".rml", ".rcss", ".luau", ".ttf", ".otf", ".s", ".gltf", ".glb", ".wav", ".sms", ".svg"};
+    static constexpr std::array<std::string_view, 13> more{".rml", ".rcss", ".luau", ".ttf", ".otf", ".s", ".gltf", ".glb", ".obj", ".fbx", ".wav", ".sms", ".svg"};
     if (word.size() < 3 || word.find_first_of("*?<>|\n{}") != std::string_view::npos || word.find("://") != std::string_view::npos) return false;
     auto extension = core::fold_case(extension_of(word));
     if (const auto cut = extension.find_last_of('\\'); cut != std::string::npos) return false;
@@ -707,7 +721,7 @@ std::vector<const Reference*> images_matched(const FileReferences& model, const 
     };
     std::vector<const Reference*> out;
     for (const auto& r : model.references)
-        if ((r.what == "image" || r.what.starts_with("images[")) && name(r.text) == name(text)) out.push_back(&r);
+        if ((r.what == "image" || r.look == LookIn::imported_images) && name(r.text) == name(text)) out.push_back(&r);
     return out;
 }
 
@@ -868,6 +882,25 @@ FileReferences read_references(Source file, const std::string_view bytes, const 
         if (const auto chunk = glb_json(bytes)) json(bytes.substr(chunk->first, chunk->second), read_gltf);
         else out.error = "not a glTF 2 binary";
         break;
+    case Kind::obj:
+    case Kind::mtl: {
+        // Its bytes as they are (UTF-8, cp1251), an OBJ may be big; UTF-16 read.
+        const auto wide = bytes.starts_with("\xFF\xFE") ? decode(bytes) : std::optional(Text{});
+        if (!wide) {
+            out.error = "a UTF-16 file of an odd length";
+            break;
+        }
+        const auto text = wide->utf16 ? std::string_view(wide->utf8) : bytes;
+        if (kind == Kind::obj) read_named(out, assets::files_named_in_obj(text), LookIn::imported_materials);
+        else read_named(out, assets::files_named_in_mtl(text), LookIn::imported_images);
+        break;
+    }
+    case Kind::fbx: {
+        assets::ImportMessage why;
+        if (auto files = assets::files_named_in_fbx(bytes, why)) read_named(out, std::move(*files), LookIn::imported_images);
+        else out.error = why.english();
+        break;
+    }
     case Kind::shape_override:
     case Kind::markup:
     case Kind::msts_text:
@@ -968,7 +1001,7 @@ std::optional<std::string> rewrite_references(const Source& file, const std::str
     if (kind == Kind::glb) {
         chunk = glb_json(bytes);
         body = bytes.substr(chunk->first, chunk->second);
-    } else if (kind == Kind::shape_override || kind == Kind::markup) {
+    } else if (kind == Kind::shape_override || kind == Kind::markup || kind == Kind::obj || kind == Kind::mtl) {
         decoded = decode(bytes);
         // Only a text that is written back the same.
         if (!decoded || encode(decoded->utf8, decoded->utf16) != bytes) {
@@ -1003,6 +1036,8 @@ std::optional<std::string> rewrite_references(const Source& file, const std::str
                 written.front() = '\'';
                 written.back() = '\'';
             }
+        } else if (r.written == Written::line) {
+            written = name;
         } else {
             std::string value = name;
             if (r.written == Written::markup)
@@ -1059,9 +1094,9 @@ std::vector<std::pair<std::string, bool>> ContentFiles::places(const Source& fil
     const auto route_key = core::fold_case(route) + "/";
     // A path from the installation's root: Content's name, or the game's
     // (a route mounted has it under its own folders).
-    const auto add = [&](const std::string_view folder, const bool from_root = false) {
+    const auto add_name = [&](const std::string_view folder, const std::string_view name, const bool from_root) {
         const auto base = core::VirtualPath::parse(from_root ? std::string(folder) : joined(route, folder));
-        const auto at = base ? base->resolve(text) : std::nullopt;
+        const auto at = base ? base->resolve(name) : std::nullopt;
         if (!at || at->empty()) return;
         if (at->key().rfind(route_key, 0) != 0) {
             out.emplace_back(at->str(), true);
@@ -1071,6 +1106,7 @@ std::vector<std::pair<std::string, bool>> ContentFiles::places(const Source& fil
         out.emplace_back(inside, false);
         for (const auto& mount : mounts_) out.emplace_back("ROUTES/" + mount + "/" + inside, true);
     };
+    const auto add = [&](const std::string_view folder, const bool from_root = false) { add_name(folder, text, from_root); };
     // The folder beside a file is Content's: a scene has none there.
     const bool beside = file.root == Root::content;
     const auto folder = beside ? folder_of(file.path) : std::string_view();
@@ -1109,8 +1145,50 @@ std::vector<std::pair<std::string, bool>> ContentFiles::places(const Source& fil
         add(joined(folder_of(folder), "TEXTURES"));
         break;
     case LookIn::model_image: break; // where its model says (References)
+    case LookIn::imported_images: {
+        if (!beside) break;
+        const auto about = [&](const std::string_view from) {
+            (void)assets::find_model_image(file_name(file.path), text, [&](const std::string_view name) {
+                add_name(from, name, false);
+                return false; // every place, in its order
+            });
+        };
+        about(folder);
+        // An .mtl in a folder of its own: its importer looks about the model.
+        if (!folder.empty() && core::fold_case(extension_of(file.path)) == ".mtl" && !beside_a(folder, ".obj")) about(folder_of(folder));
+        // One of a kind the importer does not read (.tif) is there all the same.
+        if (const auto name = assets::model_file_name(text)) add_name(folder, *name, false);
+        break;
+    }
+    case LookIn::imported_materials:
+        if (!beside) break;
+        if (const auto name = assets::model_file_name(text)) {
+            add_name(folder, *name, false);
+            if (const auto alone = file_name(*name); alone != *name) add_name(folder, alone, false);
+        } else {
+            // Another machine's path: its last name.
+            const auto cut = text.find_last_of("/\\");
+            if (cut != std::string_view::npos)
+                if (const auto alone = assets::model_file_name(text.substr(cut + 1))) add_name(folder, *alone, false);
+        }
+        break;
     }
     return out;
+}
+
+bool ContentFiles::beside_a(const std::string_view folder, const std::string_view extension) const {
+    const auto prefix = core::fold_case(folder) + "/";
+    for (auto it = files_.lower_bound(prefix); it != files_.end() && it->first.starts_with(prefix); ++it)
+        if (ends_with(it->first, extension) && it->first.find('/', prefix.size()) == std::string::npos) return true;
+    return false;
+}
+
+bool ContentFiles::as_written(const Source& file, const LookIn look, const std::string_view text, const Found& found) const {
+    if (!as_imported(look)) return true;
+    const auto name = assets::model_file_name(text);
+    const auto base = core::VirtualPath::parse(joined("x", folder_of(file.path)));
+    const auto at = name && base ? base->resolve(*name) : std::nullopt;
+    return at && found.where == Found::Where::content && at->key() == core::fold_case("x/" + found.path);
 }
 
 Found ContentFiles::find(const Source& file, const LookIn look, const std::string_view text) const {
@@ -1134,6 +1212,7 @@ std::vector<std::string> ContentFiles::belongings(const std::string_view path) c
     const auto stem = file.substr(0, file.size() - extension_of(path).size());
     if (is_model(extension)) {
         if (extension == ".s") add(stem + ".sd");
+        if (extension == ".obj") add(stem + ".mtl");
         add(file + std::string(override_suffix));
         add(file + std::string(material_suffix));
     }
@@ -1155,6 +1234,7 @@ std::vector<std::string> ContentFiles::owners(const std::string_view path) const
     if (ends_with(key, settings_suffix)) add(without(settings_suffix));
     if (ends_with(key, override_suffix)) add(without(override_suffix));
     if (ends_with(key, ".sd")) add(without(".sd") + ".s");
+    if (ends_with(key, ".mtl")) add(without(".mtl") + ".obj");
     if (ends_with(key, material_suffix)) {
         const auto of = without(material_suffix);
         if (is_model(core::fold_case(extension_of(of)))) add(of);
@@ -1288,14 +1368,14 @@ std::shared_ptr<const References> References::scan(const Project& project, const
             const bool by_folder = reference.look == LookIn::beside || reference.look == LookIn::sounds || reference.look == LookIn::shape_images;
             const bool matched = reference.look == LookIn::model_image;
             const auto key = std::to_string(static_cast<int>(reference.look)) + "|"
-                + (matched ? core::fold_case(read.file.path) : by_folder ? std::to_string(static_cast<int>(read.file.root)) + core::fold_case(folder_of(read.file.path)) : std::string())
+                + (matched || as_imported(reference.look) ? core::fold_case(read.file.path) : by_folder ? std::to_string(static_cast<int>(read.file.root)) + core::fold_case(folder_of(read.file.path)) : std::string())
                 + "|" + core::fold_case(reference.text);
             auto [it, fresh] = known.try_emplace(key, static_cast<std::uint32_t>(result->found_.size()));
             if (fresh && matched) {
                 // The first of the model's images of this name that is there.
                 Found found{Found::Where::missing, reference.text};
                 const auto of = model_of_material(read.file);
-                if (const auto* model = of ? result->file(*of) : nullptr)
+                for (const auto* model : of ? result->image_lists(*of) : std::vector<const FileReferences*>())
                     for (const auto* image : images_matched(*model, reference.text))
                         if (found.where == Found::Where::missing) found = result->content_.find(model->file, image->look, image->text);
                 result->found_.push_back(std::move(found));
@@ -1351,6 +1431,19 @@ std::vector<Found> References::named(const std::string_view name) const {
 const FileReferences* References::file(const Source& file) const {
     const auto it = by_name_.find(name_key(file));
     return it == by_name_.end() ? nullptr : entries_[it->second].read.get();
+}
+
+std::vector<const FileReferences*> References::image_lists(const Source& model) const {
+    const auto* read = file(model);
+    if (!read) return {};
+    std::vector<const FileReferences*> out{read};
+    for (const auto& r : read->references) {
+        if (r.look != LookIn::imported_materials) continue;
+        const auto found = content_.find(model, r.look, r.text);
+        const auto* library = found.where == Found::Where::content ? file({Root::content, found.path}) : nullptr;
+        if (library && std::find(out.begin(), out.end(), library) == out.end()) out.push_back(library);
+    }
+    return out;
 }
 
 std::vector<const FileReferences*> References::files() const {

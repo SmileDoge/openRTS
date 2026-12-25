@@ -2,7 +2,8 @@
 // the references follow, what is MSTS's is listed and not touched, the move
 // taken back returns every file byte for byte, a failure in the middle and
 // a program killed midway leave nothing half done, a file moved by hand
-// has its references led to the new place.
+// has its references led to the new place. Models of other programs: an OBJ
+// with its .mtl, an FBX with its images, built as before after a move.
 
 #include <algorithm>
 #include <chrono>
@@ -40,6 +41,7 @@
 #include <openrts/track/items.hpp>
 #include <openrts/ui/text.hpp>
 
+#include "model_files.hpp"
 #include "test_temp.hpp"
 
 using namespace openrts;
@@ -338,6 +340,142 @@ void more_checks(const fs::path& work) {
         const auto plan = project::plan_move(p, {{"SHAPES/Дом 1.s", "SHAPES/pole.s"}}, options());
         check(plan.ok() && plan.warnings.size() == 1, "a name of the game's: said " + std::to_string(plan.warnings.size()));
     }
+}
+
+// Built with nothing missing: the models' warnings of their images.
+std::string built_without(const project::Project& p, const fs::path& output) {
+    const auto report = project::build_project(p, {.output = output, .jobs = 2, .version = "test"});
+    std::string out = report.error;
+    for (const auto& s : report.sources)
+        if (s.state == project::SourceState::State::failed || s.message.find("texture") != std::string::npos || s.message.find("not beside") != std::string::npos)
+            out += project::shown_name(s.source) + ": " + s.message + "\n";
+    return out;
+}
+
+// Models of other programs, the names in their own texts rewritten too.
+void model_checks(const fs::path& work) {
+    const auto png = model_files::plain_png();
+    const std::string scene = "Scenes/" + scene_name;
+    const auto make = [&](const std::string& name) {
+        std::error_code ec;
+        fs::remove_all(work / name, ec);
+        std::string error;
+        const auto p = *project::create_project(work / name, "Модели", "Models", error);
+        const auto m = p.content() / "Models";
+        write(m / path("Вагон 1.obj"), "# units: metres\r\nmtllib Вагон 1.mtl\r\nv 0 0 0\r\nv 1 0 0\r\nv 0 1 0\r\nvt 0 0\r\nusemtl Кузов\r\nf 1/1 2/1 3/1\r\n");
+        write(m / path("Вагон 1.mtl"), "# карты\r\nnewmtl Кузов\r\nmap_Kd -s 2 2 1 Краска кузова.png\r\nnorm ..\\Общее\\грязь n.png\r\nmap_Pr C:\\work\\rough.png\r\n");
+        write(m / path("Вагон 1.obj.import.json5"), "{ unit: \"m\" }");
+        write(m / path("Краска кузова.png"), png);
+        write(m / "textures" / "rough.png", png);
+        write(p.content() / path("Общее") / path("грязь n.png"), png);
+        write(m / "bogie.fbx", model_files::binary_fbx(model_files::make_fbx({.carried = false, .image = "oak.png"})));
+        write(m / "maps" / "oak.png", png);
+        scene::Scene s;
+        s.create("wagon").add<scene::Model>().file.path = "Models/Вагон 1.obj";
+        s.create("bogie").add<scene::Model>().file.path = "Models/bogie.fbx";
+        write(p.scenes() / path(scene_name), scene::save_scene(s));
+        return p;
+    };
+    std::string error;
+    const auto there_and_back = [&](const project::Project& p, const project::MovePlan& plan, const std::string& what, const std::map<std::string, std::string>& leads) {
+        auto was = picture_of(p.root);
+        std::erase_if(was, [](const auto& f) { return f.first.starts_with("Library"); }); // the builds' own
+        check(plan.ok() && project::apply_move(p, plan, error), what + ": " + plan.error + error);
+        expect_leads(p, leads);
+        const auto missing = built_without(p, work / "models-built");
+        check(missing.empty(), what + ": built after it: " + missing);
+        const auto back = project::plan_back(p, plan);
+        check(back.ok() && project::apply_move(p, back, error), what + ", back: " + back.error + error);
+        expect_same(was, p.root, what + " taken back");
+    };
+    const auto p = make("models");
+    check(built_without(p, work / "models-built").empty(), "it builds as it is: " + built_without(p, work / "models-built"));
+
+    // An OBJ under another name in another folder: its .mtl and settings go
+    // along, the images stay and the .mtl leads to them; a path that leads
+    // there still is as it was, another machine's is a good one now.
+    auto plan = project::plan_move(p, {{"Models/Вагон 1.obj", "Подвижной состав/Вагон 2.obj"}}, options());
+    expect(files_of(plan),
+           "Models/Вагон 1.mtl > Подвижной состав/Вагон 2.mtl\nModels/Вагон 1.obj > Подвижной состав/Вагон 2.obj\n"
+           "Models/Вагон 1.obj.import.json5 > Подвижной состав/Вагон 2.obj.import.json5\n",
+           "what goes with an OBJ");
+    expect(changed_of(plan), scene + " 1\nПодвижной состав/Вагон 2.mtl 2\nПодвижной состав/Вагон 2.obj 1\n", "what is rewritten for an OBJ");
+    check(plan.left.empty() && plan.warnings.empty(), "nothing left of an OBJ");
+    there_and_back(p, plan, "an OBJ moved",
+                   {{"Подвижной состав/Вагон 2.obj|Вагон 2.mtl", "Подвижной состав/Вагон 2.mtl"},
+                    {"Подвижной состав/Вагон 2.mtl|../Models/Краска кузова.png", "Models/Краска кузова.png"},
+                    {"Подвижной состав/Вагон 2.mtl|..\\Общее\\грязь n.png", "Общее/грязь n.png"},
+                    {"Подвижной состав/Вагон 2.mtl|..\\Models\\textures\\rough.png", "Models/textures/rough.png"},
+                    {scene + "|Подвижной состав/Вагон 2.obj", "Подвижной состав/Вагон 2.obj"}});
+
+    // Its image and its .mtl renamed by themselves.
+    plan = project::plan_move(p, {{"Models/Краска кузова.png", "Models/textures/новая краска.png"}}, options());
+    expect(changed_of(plan), "Models/Вагон 1.mtl 1\n", "an image's name is in the .mtl");
+    there_and_back(p, plan, "an OBJ's image renamed", {{"Models/Вагон 1.mtl|textures/новая краска.png", "Models/textures/новая краска.png"}});
+    plan = project::plan_move(p, {{"Models/Вагон 1.mtl", "Models/материалы/кузов.mtl"}}, options());
+    expect(changed_of(plan), "Models/Вагон 1.obj 1\nModels/материалы/кузов.mtl 2\n", "an .mtl's name is in the OBJ");
+    check(plan.warnings.empty(), "it names its .mtl: joined still");
+    there_and_back(p, plan, "an .mtl moved",
+                   {{"Models/Вагон 1.obj|материалы/кузов.mtl", "Models/материалы/кузов.mtl"}, {"Models/материалы/кузов.mtl|../Краска кузова.png", "Models/Краска кузова.png"}});
+
+    // A material that finds the part by its image follows the name in the .mtl.
+    const auto by_image = p.content() / "Models" / path("Вагон 1.obj.material.json5");
+    write(by_image, "{ format: \"openrts-shape-material/1\", primitives: [ { match: { image: \"Краска кузова.png\" }, roughness: 0.4 } ] }\n");
+    plan = project::plan_move(p, {{"Models/Краска кузова.png", "Models/textures/новая краска.png"}}, options());
+    expect(changed_of(plan), "Models/Вагон 1.mtl 1\nModels/Вагон 1.obj.material.json5 1\n", "an image's name is in the model's material too");
+    there_and_back(p, plan, "an image a material names", {{"Models/Вагон 1.mtl|textures/новая краска.png", "Models/textures/новая краска.png"}});
+    check(plan.ok() && read(by_image).find("Краска кузова.png") != std::string::npos, "the match is taken back too");
+    fs::remove(by_image);
+
+    // An FBX's names cannot be rewritten: its own images go along and lie as they did.
+    plan = project::plan_move(p, {{"Models/bogie.fbx", "Подвижной состав/тележка.fbx"}}, options());
+    expect(files_of(plan), "Models/bogie.fbx > Подвижной состав/тележка.fbx\nModels/maps/oak.png > Подвижной состав/maps/oak.png\n", "what goes with an FBX");
+    check(plan.left.empty(), "nothing left of an FBX");
+    there_and_back(p, plan, "an FBX moved",
+                   {{"Подвижной состав/тележка.fbx|maps/oak.png", "Подвижной состав/maps/oak.png"}, {scene + "|Подвижной состав/тележка.fbx", "Подвижной состав/тележка.fbx"}});
+    plan = project::plan_move(p, {{"Models/bogie.fbx", "Models/тележка.fbx"}}, options());
+    expect(files_of(plan), "Models/bogie.fbx > Models/тележка.fbx\n", "renamed where it is: its images stay");
+    there_and_back(p, plan, "an FBX renamed", {{"Models/тележка.fbx|maps/oak.png", "Models/maps/oak.png"}});
+    plan = project::plan_move(p, {{"Models/maps/oak.png", "Models/maps/дуб.png"}}, options());
+    check(plan.ok() && plan.left.size() == 1 && plan.left[0].file == project::Source{project::Root::content, "Models/bogie.fbx"} && plan.left[0].leads_after.empty(), "an FBX that will lose its image is listed");
+    write(p.content() / "Models" / "other.fbx", read(p.content() / "Models" / "bogie.fbx"));
+    plan = project::plan_move(p, {{"Models/bogie.fbx", "Подвижной состав/bogie.fbx"}}, options());
+    check(plan.ok() && plan.files.size() == 1 && plan.left.size() == 1, "an image two of them have stays, and that is listed: " + files_of(plan));
+
+    // A folder called after the FBX goes with it by its new name.
+    const auto q = make("unpacked");
+    fs::rename(q.content() / "Models" / "maps", q.content() / "Models" / "bogie.fbm");
+    plan = project::plan_move(q, {{"Models/bogie.fbx", "New/truck.fbx"}}, options());
+    expect(files_of(plan), "Models/bogie.fbm/oak.png > New/truck.fbm/oak.png\nModels/bogie.fbx > New/truck.fbx\n", "its .fbm");
+    there_and_back(q, plan, "an FBX with its .fbm", {{"New/truck.fbx|maps/oak.png", "New/truck.fbm/oak.png"}});
+
+    // A shared material into another folder: the models' files lead to it, it to its map.
+    const auto shared = "{ format: \"openrts-shape-material/1\", primitives: [ { match: { name: \"Кузов\" }, material: '../Материалы/Сталь.material.json5' } ] }\n";
+    const auto r = make("shared");
+    write(r.content() / "Models" / path("Вагон 1.obj.material.json5"), shared);
+    write(r.content() / "Models" / "bogie.fbx.material.json5", shared);
+    write(r.content() / path("Материалы") / path("Сталь.material.json5"), "{ format: \"openrts-material/1\", normal: \"../Общее/грязь n.png\" }");
+    const auto was = picture_of(r.root);
+    plan = project::plan_move(r, {{"Материалы/Сталь.material.json5", "Материалы/металл/steel.material.json5"}}, options());
+    expect(changed_of(plan), "Models/bogie.fbx.material.json5 1\nModels/Вагон 1.obj.material.json5 1\nМатериалы/металл/steel.material.json5 1\n", "what a shared material's move rewrites");
+    check(plan.ok() && project::apply_move(r, plan, error), "a shared material moved: " + plan.error + error);
+    expect_leads(r, {{"Models/bogie.fbx.material.json5|../Материалы/металл/steel.material.json5", "Материалы/металл/steel.material.json5"},
+                     {"Материалы/металл/steel.material.json5|../../Общее/грязь n.png", "Общее/грязь n.png"}});
+    const auto back = project::plan_back(r, plan);
+    check(back.ok() && project::apply_move(r, back, error), "and back: " + back.error + error);
+    expect_same(was, r.root, "a shared material moved and taken back");
+
+    // The OBJ and its .mtl moved by hand: the scene alone is led there.
+    fs::create_directories(q.content() / "New");
+    for (const char* tail : {".obj", ".mtl", ".obj.import.json5"})
+        fs::rename(q.content() / "Models" / path(std::string("Вагон 1") + tail), q.content() / "New" / path(std::string("Вагон 1") + tail));
+    auto how = options();
+    how.files_there = true;
+    plan = project::plan_move(q, {{"Models/Вагон 1.obj", "New/Вагон 1.obj"}, {"Models/Вагон 1.mtl", "New/Вагон 1.mtl"}}, how);
+    expect(changed_of(plan), "New/Вагон 1.mtl 2\n" + scene + " 1\n", "moved by hand: the .mtl leads to its images again");
+    check(plan.ok() && project::apply_move(q, plan, error), "led there: " + plan.error + error);
+    const auto missing = built_without(q, work / "models-built");
+    check(missing.empty(), "built after a move by hand: " + missing);
 }
 
 // A failure in the middle; a program killed there.
@@ -1497,6 +1635,7 @@ int main(int argc, char** argv) {
     fs::remove_all(work, ec);
     move_checks(work);
     more_checks(work);
+    model_checks(work);
     failure_checks(work);
     killed_checks(work);
     by_hand_checks(work);

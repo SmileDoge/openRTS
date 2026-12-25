@@ -3524,21 +3524,27 @@ for it, in any case and with either slash.
 | File | Its references | Looked for in |
 |---|---|---|
 | `.scene.json5`, `.prefab.json5` | the model; the track piece and a copy's prefab; a forest's texture; the posts' models and digits (the track scene's too); the route's environments; the same in what a prefab's copy has otherwise | `SHAPES`, `GLOBAL/SHAPES`, then from `Content`; from `Content`; `TEXTURES`, `GLOBAL/TEXTURES`; `ENVFILES` |
-| `.material.json5` | the maps (`base_color`, `orm`, `normal`, ...) | beside the file |
+| `.material.json5` | the maps (`base_color`, `orm`, `normal`, ...); a shared material on a model's part (`material`) | beside the file |
 | a model's `.material.json5` | `match: { image }` too | among the model's own images, by the file name |
 | `.terrain.json5` | the layers' materials; the patches' textures | from `Content`; `TERRTEX` |
 | `.scatter.json5` | the planted models | as a scene's |
 | `.trackpiece.json5` | the model | as a scene's |
-| `.gltf`, `.glb` | the buffers' and images' `uri` | beside the file |
+| `.gltf`, `.glb` | the buffers' `uri`; the images' `uri` | beside the file; as the import finds images |
+| `.obj` | its `.mtl` files (`mtllib`) | from its folder, else by the name beside it |
+| `.mtl`, `.fbx` | the images | as the import finds images |
 | `.openrts`, `.rml`, `.rcss` | a screen's document, script, font; pictures and styles | beside the file |
 | `project.json5` | the new tiles' ground | from `Content`; `TERRTEX` |
 | MSTS: `.s`, `.w`, `.t`, `.trk`, `.env`, `.sms`, `.ws`, `.dat`, `.haz`, `.sd`, `.ref` | the files they name | as the game looks for them |
 
-- MSTS files and Luau scripts are only read: their references show, and
-  are never rewritten. So are the `.w` and `.trk` blocks a scene keeps as
-  they were (`other`).
+- MSTS files, FBX and Luau scripts are only read: their references show,
+  and are never rewritten. So are the `.w` and `.trk` blocks a scene keeps
+  as they were (`other`).
+- An image an FBX carries is no reference. A model's image counts as found
+  where its importer finds it (3.1), so what a model needs is what its
+  import opens.
 - **Tied by the name:** not written as a reference, counted all the same:
-  `x.s` has `x.sd`, `x.s.openrts`, `x.s.material.json5`; an image its
+  `x.s` has `x.sd`; `x.obj` has `x.mtl`; any model its `.openrts` and
+  `.material.json5` (`x.s.openrts`, `x.fbx.material.json5`); an image its
   `.material.json5` and its variants in `SNOW`, `NIGHT`, `AUTUMN` and the
   other folders; any file its `.import.json5`.
 - The scenes' fields that name files are one list (`naming_fields`): a
@@ -3571,7 +3577,8 @@ names with blanks, Cyrillic letters, another case and the other slash; names
 written into a file with every other byte in its place; each field of the
 list rewritten alike in the file and in an open scene; the planting alike in
 its file and in memory, how many of each model; a new text field of a
-scene's component fails the test till it is said whether it names a file.
+scene's component fails the test till it is said whether it names a file; the
+OBJ, MTL, FBX and glTF files need exactly what their importers open.
 
 **Gaps:** a `.s`'s image names not in Latin letters do not read (nor does
 the game read them), "Assets" says so; overlays (`Overlays/`) are
@@ -3584,18 +3591,20 @@ project tab of "Assets" (or F2). The window takes the new path and lists
 the whole change under it at once:
 - the files that go;
 - the references rewritten, by file, each "was -> will be";
-- the references of MSTS files that will lose it: those files are not
-  changed;
+- the references of MSTS and FBX files that will lose it: those files are
+  not changed;
 - warnings, and the files that did not read.
 
 Nothing is written before the "Move" button. When the project's files
 changed meanwhile, the new list is shown and it is decided again.
 
 **What goes with a file** is what belongs to it by its name: `x.s` takes
-its `.sd`, `.openrts` and material; an image its material and its seasons'
-variants with theirs; a `.gltf` going to another folder its `.bin` when that
-is beside it and nobody else's. A material shared by two images stays, and
-that is said. Said too: a file waiting at the new place that will belong to
+its `.sd`, `.openrts` and material, an OBJ its `.mtl`; an image its material
+and its seasons' variants with theirs. Going to another folder, a `.gltf`
+takes its `.bin` and an OBJ an `.mtl` of another name when that is beside it
+and nobody else's; an FBX, whose names cannot be rewritten, its images nobody
+else has, laid about it as they were. A material shared by two images stays,
+and that is said. Said too: a file waiting at the new place that will belong to
 the one moved by its name, and the other way round.
 
 A name of another kind is refused: the extension stays, both of them in
@@ -3612,8 +3621,10 @@ comments and what was changed by hand.
 **How the new reference is written:** from the folder it was counted from,
 with the slash it had; `../` only when nothing else leads there. The name
 alone changes, every other byte of the file stays (comments, order,
-blanks). A match in a material follows its image's name in the glTF; a
-`.s` keeps the old name, and so does its material's match.
+blanks). A path in a `.gltf`, an `.obj` or an `.mtl` that led to its file as
+written leads there as written again: other programs read these files too. A
+match in a material follows its image's name in the glTF or the `.mtl`; a
+`.s` and an FBX keep the old name, and so does their material's match.
 
 **Another case alone** (`Models` to `models`) is a move too: the file or
 the folder is called so on the disk. A folder with other files in it keeps
@@ -3679,7 +3690,8 @@ the "Fix the references..." button show over the list in "Assets".
 file or a folder in "Assets"); undone with `objects_history`.
 
 **Tests** `openrts.project_move`, `openrts.editor_asset_move`: a file, a
-folder, an image, a `.gltf` moved; the undo byte for byte; a failure in the
+folder, an image, a `.gltf`, an OBJ with its `.mtl`, an FBX with its images
+moved, and the route built after it; the undo byte for byte; a failure in the
 middle; the program closed after every step of a move, and of putting it
 back; a file another program holds or changes meanwhile; a second program
 opening the project; links; a folder and a name that do not read; another
@@ -3690,6 +3702,8 @@ references before the move, undone and done again; a scene, ground and
 planting not saved, the brushes; a file moved by hand, and two the same.
 
 **Gaps:**
+- an FBX's image renamed: the FBX goes on asking for the old name, the list
+  says so before the move;
 - files in the ground's trash (`Trash/`) are not rewritten;
 - files the game finds by their name and place (`.trk`, `.tdb`, `.w`, `.t`,
   `.dat`) move with a warning;

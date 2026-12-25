@@ -23,6 +23,7 @@
 #include <unistd.h>
 #endif
 
+#include <openrts/assets/model_import.hpp>
 #include <openrts/core/json5.hpp>
 #include <openrts/project/build.hpp>
 #include <openrts/ui/text.hpp>
@@ -106,7 +107,9 @@ std::vector<std::string> bases_of(const LookIn look, const Source& file) {
     case LookIn::environments: return {"ENVFILES"};
     case LookIn::environment_textures: return {"ENVFILES/TEXTURES"};
     case LookIn::sounds: return {folder, "SOUND"};
-    case LookIn::beside: return {folder};
+    case LookIn::beside:
+    case LookIn::imported_images:
+    case LookIn::imported_materials: return {folder};
     case LookIn::shape_images: return {"TEXTURES", folder};
     case LookIn::model_image: return {}; // by its model's (plan_move)
     }
@@ -561,16 +564,36 @@ MovePlan plan_move(const Project& project, std::vector<FileMove> moves, const Mo
         for (std::size_t i = 0; i < plan.asked; ++i) {
             const auto [from, to] = plan.files[i];
             take_belongings(take_belongings, from, to);
-            // A glTF's own buffers beside it, no other file's, go with it into another folder.
-            if (folder_of(from) == folder_of(to)) continue;
+            const auto folder = folder_of(to).empty() ? std::string() : folder_of(to) + "/";
+            // What it names and no file that stays does.
+            const auto its_own = [&](const std::string& file) {
+                const auto users = all->used_by(file);
+                return std::none_of(users.begin(), users.end(), [&](const References::Use& u) { return u.file->file.root != Root::content || !going.contains(core::fold_case(u.file->file.path)); });
+            };
+            // A glTF's own buffers and an OBJ's own .mtl beside it go with it into another folder.
             for (const auto& need : all->needs({Root::content, from})) {
-                if (need.reference->what.rfind("buffers", 0) != 0 || need.found->where != Found::Where::content) continue;
-                const auto& buffer = need.found->path;
-                if (folder_of(buffer) != folder_of(from)) continue;
-                const auto users = all->used_by(buffer);
-                if (std::any_of(users.begin(), users.end(), [&](const References::Use& u) { return u.file->file.root != Root::content || !going.contains(core::fold_case(u.file->file.path)); }))
-                    continue;
-                add(buffer, (folder_of(to).empty() ? "" : folder_of(to) + "/") + name_of(buffer));
+                if (folder_of(from) == folder_of(to) || need.found->where != Found::Where::content) continue;
+                if (need.reference->what.rfind("buffers", 0) != 0 && need.reference->look != LookIn::imported_materials) continue;
+                const auto& part = need.found->path;
+                if (folder_of(part) == folder_of(from) && its_own(part)) add(part, folder + name_of(part));
+            }
+            // An FBX keeps the names it has: its own images that it would not
+            // find from the new place go with it, as they lie about it.
+            if (assets::model_file(from) != assets::ModelFile::fbx) continue;
+            for (const auto& need : all->needs({Root::content, from})) {
+                if (need.found->where != Found::Where::content || before.find({Root::content, to}, need.reference->look, need.reference->text) == *need.found) continue;
+                const auto& image = need.found->path;
+                if (!its_own(image)) continue;
+                const auto old_folder = folder_of(from).empty() ? std::string() : core::fold_case(folder_of(from)) + "/";
+                auto place = core::fold_case(image).starts_with(old_folder) ? image.substr(old_folder.size()) : "textures/" + name_of(image);
+                // A folder called after it ("wagon.fbm") is called after it again.
+                const auto stem_of = [](const std::string& file) { return name_of(file.substr(0, file.size() - extension_of(file).size())); };
+                for (const char* tail : {".fbm/", "/"})
+                    if (const auto of = stem_of(from) + tail; core::fold_case(place).starts_with(core::fold_case(of))) {
+                        place = stem_of(to) + tail + place.substr(of.size());
+                        break;
+                    }
+                add(image, folder + place);
             }
         }
         // A folder of the new name in another case: it keeps its spelling
@@ -661,6 +684,7 @@ MovePlan plan_move(const Project& project, std::vector<FileMove> moves, const Mo
         Source before, after; // the file's names
         bool by_hand = false;
         std::string key;      // of what its names are counted from
+        std::string names;    // a model's file: of its own names, both of them (as_imported)
     };
     const auto place_of = [&](const Source& file) {
         const auto was = file.root == Root::content ? back.find(core::fold_case(file.path)) : back.end();
@@ -668,10 +692,12 @@ MovePlan plan_move(const Project& project, std::vector<FileMove> moves, const Mo
         p.before = p.by_hand ? Source{Root::content, was->second} : file;
         p.after = names.moved(p.before);
         p.key = std::to_string(static_cast<int>(p.before.root)) + (p.by_hand ? "h|" : "|") + core::fold_case(beside(p.before)) + "|" + core::fold_case(beside(p.after)) + "|";
+        if (assets::model_file(p.before.path) != assets::ModelFile::none || core::fold_case(extension_of(p.before.path)) == ".mtl")
+            p.names = core::fold_case(p.before.path) + "|" + core::fold_case(p.after.path) + "|";
         return p;
     };
     const auto decide = [&](const Place& at, const Reference& r) -> const Decision& {
-        auto [it, fresh] = known.try_emplace(at.key + std::to_string(static_cast<int>(r.look)) + "|" + r.text);
+        auto [it, fresh] = known.try_emplace(at.key + (as_imported(r.look) ? at.names : std::string()) + std::to_string(static_cast<int>(r.look)) + "|" + r.text);
         auto& d = it->second;
         if (!fresh) return d;
         const auto led = names.before().find(at.before, r.look, r.text);
@@ -679,9 +705,13 @@ MovePlan plan_move(const Project& project, std::vector<FileMove> moves, const Mo
         Found wanted = led;
         if (led.where == Found::Where::content) wanted.path = names.moved(led.path);
         const auto leads = names.after().find(at.after, r.look, r.text);
+        // A path another program can follow stays one, though openRTS would
+        // find the image by its name (an FBX's names are never written).
+        const bool followed = core::fold_case(extension_of(at.before.path)) == ".fbx" || !names.before().as_written(at.before, r.look, r.text, led)
+            || names.after().as_written(at.after, r.look, r.text, leads);
         // A file moved by hand: its own names that lead somewhere from its
         // new place were seen to (or suit it).
-        if (leads == wanted || (at.by_hand && leads.where != Found::Where::missing)) return d;
+        if ((leads == wanted && followed) || (at.by_hand && leads.where != Found::Where::missing)) return d;
         d.now = led.path;
         d.after = leads.where == Found::Where::missing ? std::string() : leads.path;
         if (led.where == Found::Where::game) {
@@ -699,15 +729,16 @@ MovePlan plan_move(const Project& project, std::vector<FileMove> moves, const Mo
     const auto decide_match = [&](const FileReferences& material, const Reference& r) {
         Decision d;
         const auto of = model_of_material(material.file);
-        const auto* model = of ? all->file(*of) : nullptr;
-        if (!model || !model->own) return d;
-        const auto at = place_of(model->file);
         std::set<std::string> after;
-        for (const auto* image : images_matched(*model, r.text)) {
-            const auto& now = decide(at, *image);
-            const auto& name = now.what == Decision::Do::rewrite ? now.text : image->text;
-            after.insert(name.substr(name.find_last_of("/\\") + 1));
-            if (now.what == Decision::Do::rewrite) d.now = now.now, d.after = names.moved(now.now);
+        for (const auto* model : of ? all->image_lists(*of) : std::vector<const FileReferences*>()) {
+            if (!model->own) continue;
+            const auto at = place_of(model->file);
+            for (const auto* image : images_matched(*model, r.text)) {
+                const auto& now = decide(at, *image);
+                const auto& name = now.what == Decision::Do::rewrite ? now.text : image->text;
+                after.insert(name.substr(name.find_last_of("/\\") + 1));
+                if (now.what == Decision::Do::rewrite) d.now = now.now, d.after = names.moved(now.now);
+            }
         }
         const auto folder = r.text.substr(0, r.text.find_last_of("/\\") + 1);
         if (d.now.empty() || (after.size() == 1 && core::fold_case(folder + *after.begin()) == core::fold_case(r.text))) return d;
@@ -797,8 +828,16 @@ MovePlan plan_move(const Project& project, std::vector<FileMove> moves, const Mo
         if (const auto extension = core::fold_case(extension_of(plan.files[i].from)); std::find(by_place.begin(), by_place.end(), extension) != by_place.end())
             plan.warnings.push_back(trf("the game finds %s by its name and place: in another it may not", plan.files[i].from.c_str()));
     for (std::size_t i = 0; i < plan.asked; ++i)
-        for (const auto& owner : names.before().owners(plan.files[i].from))
-            if (names.moved(owner) == owner) plan.warnings.push_back(trf("%s belongs to %s by its name: apart they are not joined", plan.files[i].from.c_str(), owner.c_str()));
+        for (const auto& owner : names.before().owners(plan.files[i].from)) {
+            if (names.moved(owner) != owner) continue;
+            // One that names it as well (an OBJ its .mtl) is led to it.
+            const auto needs = all->needs({Root::content, owner});
+            if (std::any_of(needs.begin(), needs.end(), [&](const References::Use& u) {
+                    return names.before().find({Root::content, owner}, u.reference->look, u.reference->text) == Found{Found::Where::content, plan.files[i].from};
+                }))
+                continue;
+            plan.warnings.push_back(trf("%s belongs to %s by its name: apart they are not joined", plan.files[i].from.c_str(), owner.c_str()));
+        }
     return plan;
 }
 
@@ -1232,7 +1271,7 @@ std::vector<Lost> lost_files(const References& references, const std::vector<std
     for (const auto* read : references.files()) {
         const auto from_where = std::to_string(static_cast<int>(read->file.root)) + "|" + core::fold_case(beside(read->file)) + "|";
         for (const auto& r : read->references) {
-            auto [it, fresh] = known.try_emplace(from_where + std::to_string(static_cast<int>(r.look)) + "|" + r.text);
+            auto [it, fresh] = known.try_emplace(from_where + (as_imported(r.look) ? core::fold_case(read->file.path) : std::string()) + std::to_string(static_cast<int>(r.look)) + "|" + r.text);
             if (fresh)
                 if (const auto led = before.find(read->file, r.look, r.text); led.where == Found::Where::content)
                     if (const auto at = lost.find(core::fold_case(led.path)); at != lost.end()) it->second = &at->second;

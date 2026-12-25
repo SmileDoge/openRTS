@@ -255,7 +255,7 @@ void make_link_rows(AssetsBrowser& browser) {
             AssetsBrowser::LinkRow row{.text = project::shown_name(file)};
             if (scene) row.scene = file;
             if (file.root == project::Root::content && links.content().has(file.path)) row.source = file.path;
-            if (!use.file->own) row.note = tr("MSTS file");
+            if (!use.file->own) row.note = assets::model_file(file.path) == assets::ModelFile::fbx ? tr("FBX file") : tr("MSTS file");
             else if (use.reference->line > 0 && !scene) row.note = trf("line %d", use.reference->line);
             browser.used_rows.push_back(std::move(row));
         }

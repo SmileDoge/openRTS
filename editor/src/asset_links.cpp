@@ -243,13 +243,12 @@ void AssetLinks::add_tools(mcp::Endpoint& endpoint) {
         .name = "asset_used_by",
         .title = "Where a file is used",
         .description = "Where a file is used in the open project (docs/editor.md, \"Asset references\"): every reference to it in "
-                       "openRTS's files (scenes, prefabs, materials, terrain, scattered instances, track pieces, glTF, .openrts, .rml, project.json5) and in the MSTS "
-                       "files carried in Content (.s, .w, .t, .trk, .env, .sms, .dat: read_only, a move does not rewrite them). file: its "
-                       "path in Content (\"SHAPES/box.s\"), a ROUTES/... or GLOBAL/... path, or its name alone. Answers files: each with "
-                       "its uses (the field, the line, a scene's object with the key for object_read, planted: how many instances the "
-                       "scatter brush planted on that tile), belongs_to: the "
-                       "files it goes with by its name (a shape's .sd, an image's material), unread: files whose references are not "
-                       "known. Changes not saved yet are counted.",
+                       "openRTS's files (scenes, prefabs, materials, terrain, scattered instances, track pieces, .openrts, .rml, project.json5), in "
+                       "glTF, OBJ and MTL, and in FBX and the MSTS files carried in Content (.s, .w, .t, .trk, .env, .sms, .dat: read_only, a move "
+                       "does not rewrite them). file: its path in Content (\"SHAPES/box.s\"), a ROUTES/... or GLOBAL/... path, or its name alone. "
+                       "Answers files: each with its uses (the field, the line, a scene's object with the key for object_read, planted: how many "
+                       "instances the scatter brush planted on that tile), belongs_to: the files it goes with by its name (a shape's .sd, an "
+                       "OBJ's .mtl, an image's material), unread: files whose references are not known. Changes not saved yet are counted.",
         .input_schema = object_schema({{"file", typed_schema("string", "The file's path or name.")},
                                        {"limit", typed_schema("integer", "How many uses at most (1..5000, default 200).")}},
                                       {"file"}),
@@ -316,7 +315,7 @@ void AssetLinks::add_tools(mcp::Endpoint& endpoint) {
         .name = "asset_needs",
         .title = "What a file needs",
         .description = "The files a project's file names (docs/editor.md, \"Asset references\"): a model's images, a material's maps, a glTF's "
-                       "buffers and images, a scene's models. file: as asset_used_by's (\"Scenes/tiles/<x>_<z>.scene.json5\", "
+                       "buffers, an OBJ's .mtl and its maps, a scene's models. file: as asset_used_by's (\"Scenes/tiles/<x>_<z>.scene.json5\", "
                        "\"Terrain/<x>_<z>.terrain.json5\", \"Scatter/<x>_<z>.scatter.json5\" too). Each with where it leads: content (its path in the project), game (the "
                        "installation's), missing. goes_with: what goes by the file's name (its .sd, .openrts, material, seasons' variants).",
         .input_schema = object_schema({{"file", typed_schema("string", "The file's path or name.")},

@@ -2,6 +2,7 @@
 // references"): the references in every kind of file, where each leads,
 // both ways round, names with blanks, Cyrillic letters, another case and
 // the other slash; the names rewritten in a file with every other byte kept.
+// Models of other programs: they need the files their importers open.
 
 #include <algorithm>
 #include <filesystem>
@@ -11,8 +12,10 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <sstream>
 #include <string>
 
+#include <openrts/assets/model_import.hpp>
 #include <openrts/assets/scatter.hpp>
 #include <openrts/assets/terrain_tile.hpp>
 #include <openrts/assets/world_scene.hpp>
@@ -24,6 +27,7 @@
 #include <openrts/track/components.hpp>
 #include <openrts/track/piece.hpp>
 
+#include "model_files.hpp"
 #include "test_temp.hpp"
 
 using namespace openrts;
@@ -247,6 +251,111 @@ void kinds_checks(const project::Project& p) {
     if (after) expect_users(*after, "SHAPES/Дом 1.s", {scene, "WORLD/w-006085+014945.w"});
 }
 
+// Models of other programs: an OBJ with its .mtl beside it, one with two, one
+// with its .mtl in a folder; an FBX; a glTF whose image is not where it says.
+void model_checks(const fs::path& root) {
+    std::string error;
+    auto made = project::create_project(root, "Модели", "Models", error);
+    check(made.has_value(), "the models' project: " + error);
+    if (!made) return;
+    const auto p = *made;
+    const auto c = p.content(), m = c / "Models";
+    const std::string triangle = "v 0 0 0\r\nv 1 0 0\r\nv 0 1 0\r\n", face = "\r\nf 1 2 3\r\n", png = model_files::plain_png();
+    write(m / path("Вагон 1.obj"), "# units: metres\r\nmtllib Вагон 1.mtl\r\n" + triangle + "usemtl Кузов" + face);
+    write(m / path("Вагон 1.mtl"), "# карты\r\nnewmtl Кузов\r\nKd 1 1 1\r\n\tmap_Kd -s 2 2 1 -o 0.5 0 Краска кузова.png\r\nnorm -bm 0.5 ..\\Общее\\грязь n.png\r\n"
+                                   "map_Pr C:\\work\\wagon\\rough.png\r\nmap_aat on\r\n");
+    write(m / path("Вагон 1.obj.material.json5"),
+          "{ format: \"openrts-shape-material/1\", primitives: [\n  { match: { name: \"Кузов\" }, material: \"../Материалы/Сталь.material.json5\", roughness: 0.4 },\n] }");
+    write(c / path("Материалы") / path("Сталь.material.json5"), "{ format: \"openrts-material/1\", normal: \"../Общее/грязь n.png\" }");
+    write(m / path("Вагон 1.obj.import.json5"), "{ unit: \"m\" }");
+    write(m / path("Краска кузова.png"), png);
+    write(m / "textures" / "rough.png", png);
+    write(c / path("Общее") / path("грязь n.png"), png);
+    write(m / "two.obj", "mtllib steel.mtl my wood.mtl\r\n" + triangle + "usemtl Steel" + face + "usemtl Wood" + face);
+    write(m / "steel.mtl", "newmtl Steel\nmap_Kd steel.png\n");
+    write(m / "my wood.mtl", "newmtl Wood\nmap_Kd textures/rough.png\n");
+    write(m / "steel.png", png);
+    write(m / "parts.obj", "mtllib mats/parts.mtl\n" + triangle + "usemtl Plate" + face);
+    write(m / "mats" / "parts.mtl", "newmtl Plate\nmap_Kd plate.png\n");
+    write(m / "plate.png", png);
+    write(m / "bogie.fbx", model_files::binary_fbx(model_files::make_fbx({.carried = false, .image = "oak.png"})));
+    write(m / "maps" / "oak.png", png);
+    write(m / "carried.fbx", model_files::text_fbx(model_files::make_fbx({.image = "in it.png"})));
+    write(m / "lamp.gltf", model_files::replaced(model_files::make_gltf("lamp.bin"), "{\"bufferView\":5,\"mimeType\":\"image/png\"}", "{\"uri\":\"gone/lamp%201.png\"}"));
+    write(m / "lamp.bin", model_files::gltf_parts().bin);
+    write(m / "lamp 1.png", png);
+    write(m / "drafts.mtl", "newmtl Draft\nmap_Kd draft.tif\n");
+    write(m / "draft.tif", "a kind openRTS does not draw");
+    write(m / "broken.fbx", "not one");
+    scene::Scene s;
+    s.create("wagon").add<scene::Model>().file.path = "Models/Вагон 1.obj";
+    s.create("bogie").add<scene::Model>().file.path = "Models\\Bogie.FBX";
+    write(p.scenes() / "tiles" / "one.scene.json5", scene::save_scene(s));
+
+    const auto all = project::References::scan(p, {});
+    check(all != nullptr, "the models scanned");
+    if (!all) return;
+    const std::string scene = "Scenes/tiles/one.scene.json5";
+    expect_users(*all, "Models/Вагон 1.obj", {scene});
+    expect_users(*all, "Models/bogie.fbx", {scene});
+    expect_users(*all, "Models/Вагон 1.mtl", {"Models/Вагон 1.obj"});
+    expect_users(*all, "Models/Краска кузова.png", {"Models/Вагон 1.mtl"});
+    expect_users(*all, "Общее/грязь n.png", {"Models/Вагон 1.mtl", "Материалы/Сталь.material.json5"});
+    expect_users(*all, "Материалы/Сталь.material.json5", {"Models/Вагон 1.obj.material.json5"});
+    expect_users(*all, "Models/textures/rough.png", {"Models/Вагон 1.mtl", "Models/my wood.mtl"});
+    expect_users(*all, "Models/steel.mtl", {"Models/two.obj"});
+    expect_users(*all, "Models/my wood.mtl", {"Models/two.obj"});
+    expect_users(*all, "Models/mats/parts.mtl", {"Models/parts.obj"});
+    expect_users(*all, "Models/plate.png", {"Models/mats/parts.mtl"});
+    expect_users(*all, "Models/maps/oak.png", {"Models/bogie.fbx"});
+    expect_users(*all, "Models/lamp 1.png", {"Models/lamp.gltf"});
+    expect_users(*all, "Models/lamp.bin", {"Models/lamp.gltf"});
+    expect_users(*all, "Models/draft.tif", {"Models/drafts.mtl"});
+    check(all->needs({project::Root::content, "Models/carried.fbx"}).empty(), "an image it carries is no other file");
+    check(all->missing() == 0, "nothing is missing: " + std::to_string(all->missing()));
+    for (const auto* f : all->files())
+        check(f->error.empty() == (f->file.path != "Models/broken.fbx"), project::shown_name(f->file) + ": " + (f->error.empty() ? "it reads" : f->error));
+    {
+        const auto lists = all->image_lists({project::Root::content, "Models/two.obj"});
+        check(lists.size() == 3 && project::shown_name(lists[1]->file) == "Models/steel.mtl" && project::shown_name(lists[2]->file) == "Models/my wood.mtl", "whose images an OBJ has");
+    }
+    const auto maps = all->needs({project::Root::content, "Models/Вагон 1.mtl"});
+    check(maps.size() == 3 && maps[0].reference->what == "map_Kd" && maps[0].reference->line == 4 && maps[1].reference->what == "norm" && maps[2].reference->line == 6,
+          "an .mtl's maps: which and where");
+    check(all->file({project::Root::content, "Models/Вагон 1.mtl"})->own && !all->file({project::Root::content, "Models/bogie.fbx"})->own, "an .mtl is rewritten, an FBX never");
+    const auto& content = all->content();
+    check(content.belongings("Models/Вагон 1.obj") == std::vector<std::string>{"Models/Вагон 1.mtl", "Models/Вагон 1.obj.material.json5", "Models/Вагон 1.obj.import.json5"},
+          "an OBJ's belongings: " + list(content.belongings("Models/Вагон 1.obj")));
+    check(content.owners("Models/Вагон 1.mtl") == std::vector<std::string>{"Models/Вагон 1.obj"}, "and whose it is");
+
+    // They need the very files their importers open.
+    const auto read = [&](const fs::path& file) -> std::optional<std::string> {
+        std::error_code ec;
+        if (!fs::is_regular_file(file, ec)) return std::nullopt;
+        std::ostringstream text;
+        text << std::ifstream(file, std::ios::binary).rdbuf();
+        return text.str();
+    };
+    for (const char* name : {"Вагон 1.obj", "two.obj", "parts.obj", "bogie.fbx", "carried.fbx", "lamp.gltf"}) {
+        assets::ModelImportOptions options;
+        options.exists = [&](const std::string_view file) { return read(m / path(std::string(file))).has_value(); };
+        const auto model = assets::import_model(assets::model_file(name), read(m / path(name)).value_or(""), name,
+                                                [&](const std::string_view file) { return read(m / path(std::string(file))); }, options);
+        check(model.ok(), std::string(name) + ": " + model.model.error);
+        std::set<std::string> opened, needed;
+        for (const auto& file : model.files) {
+            const auto u8 = (m / path(file.name)).lexically_normal().lexically_relative(c).generic_u8string();
+            if (file.found) opened.insert(core::fold_case(std::string(u8.begin(), u8.end())));
+        }
+        const std::function<void(const std::string&)> follow = [&](const std::string& file) {
+            for (const auto& need : all->needs({project::Root::content, file}))
+                if (needed.insert(core::fold_case(need.found->path)).second) follow(need.found->path);
+        };
+        follow("Models/" + std::string(name));
+        check(opened == needed, std::string(name) + ": its importer opens " + list({opened.begin(), opened.end()}) + ", it needs " + list({needed.begin(), needed.end()}));
+    }
+}
+
 // Every text a component has, at any depth: "environments[].file".
 void each_text_field(const reflect::TypeInfo& type, const std::string& before, const std::function<void(const std::string& field, bool asset)>& take) {
     for (const auto& member : type.members) {
@@ -452,6 +561,8 @@ void rewrite_checks() {
                   "\xEF\xBB\xBF// Комментарий \"не трогать.png\"\r\n{ format: \"openrts-material/1\",  normal : 'Старая.png', /* п */ orm: {texture:\"b.png\",uv:1}, }\r\n",
                   {"Новая папка/Старая.png", "c \"d\".png"},
                   "\xEF\xBB\xBF// Комментарий \"не трогать.png\"\r\n{ format: \"openrts-material/1\",  normal : 'Новая папка/Старая.png', /* п */ orm: {texture:\"c \\\"d\\\".png\",uv:1}, }\r\n");
+    rewrite_check("a.s.material.json5", "{ primitives: [{ match: \"all\", material: \"../M/steel.material.json5\", normal: \"n.png\" }] }", {"../Новое/сталь.material.json5", std::nullopt},
+                  "{ primitives: [{ match: \"all\", material: \"../Новое/сталь.material.json5\", normal: \"n.png\" }] }");
     rewrite_check("a.material.json5", "{ format: \"openrts-material/1\", normal: \"a.png\", orm: \"a.png\" }", {std::nullopt, "b.png"},
                   "{ format: \"openrts-material/1\", normal: \"a.png\", orm: \"b.png\" }");
     rewrite_check("m.gltf", "{\"images\":[{\"uri\":\"a%20b.png\"},{\"uri\":\"c.png\"}]}", {"Дуб/100%.png", std::nullopt},
@@ -463,7 +574,28 @@ void rewrite_checks() {
     rewrite_check("x.s.openrts", formats::utf16_file_bytes("Display ( Document ( \"стр.rml\" ) )"), {"Другая.rml"},
                   formats::utf16_file_bytes("Display ( Document ( \"Другая.rml\" ) )"));
     rewrite_check("p.rml", "<img src=\"a.png\"/> it's <img src='b.png'/>", {"c&d.png", std::nullopt}, "<img src=\"c&amp;d.png\"/> it's <img src='b.png'/>");
+    // OBJ and MTL: a name to its line's end, blanks and all, the options before it.
+    rewrite_check("a.obj", "\xEF\xBB\xBF# mtllib no.mtl\r\n  mtllib  a b.mtl \t\r\nv 1 2 3\r\n", {"../Новое/в г.mtl"},
+                  "\xEF\xBB\xBF# mtllib no.mtl\r\n  mtllib  ../Новое/в г.mtl \t\r\nv 1 2 3\r\n");
+    rewrite_check("a.obj", "mtllib a.mtl b.mtl\nmtllib c.mtl", {std::nullopt, "x y.mtl", "d.mtl"}, "mtllib a.mtl x y.mtl\nmtllib d.mtl");
+    rewrite_check("a.mtl", "newmtl x\nmap_Kd -s 2 2 1 -clamp on old name.png\nbump -bm 0.5 n.png\nrefl -type sphere r.png\n", {"a 'b' (1).png", std::nullopt, "../s.png"},
+                  "newmtl x\nmap_Kd -s 2 2 1 -clamp on a 'b' (1).png\nbump -bm 0.5 n.png\nrefl -type sphere ../s.png\n");
+    rewrite_check("a.mtl", "newmtl \xCA\xF3\xE7\xEE\xE2\nmap_Kd \xCA\xF0\xE0\xF1\xEA\xE0.png\nmap_Ke b.png\n", {std::nullopt, "c.png"},
+                  "newmtl \xCA\xF3\xE7\xEE\xE2\nmap_Kd \xCA\xF0\xE0\xF1\xEA\xE0.png\nmap_Ke c.png\n");
+    rewrite_check("a.mtl", "map_Kd \xCA\xF0\xE0\xF1\xEA\xE0.png\n", {"Лак.png"}, "map_Kd Лак.png\n", "map_Kd Краска.png\n");
+    rewrite_check("a.mtl", "map_Kd \"a b.png\"\n", {"c d.png"}, "map_Kd c d.png\n", "map_Kd a b.png\n");
+    rewrite_check("a.mtl", formats::utf16_file_bytes("newmtl x\r\nmap_Kd Старая.png\r\n"), {"Новая.png"}, formats::utf16_file_bytes("newmtl x\r\nmap_Kd Новая.png\r\n"));
     std::string error;
+    {
+        // A line joined of two: its name is known, its place is not.
+        const auto joined = project::read_references({project::Root::content, "a.mtl"}, "map_Kd \\\n a.png\nmap_Ke b.png\n");
+        check(joined.references.size() == 2 && joined.references[0].text == "a.png" && joined.references[0].written == project::Written::binary
+                  && joined.references[1].written == project::Written::line && joined.references[1].line == 3,
+              "a line joined of two is listed, not rewritten");
+        check(!project::rewrite_references({project::Root::content, "a.mtl"}, "map_Kd \\\n a.png\n", {std::string("b.png")}, error), "nor when asked to");
+    }
+    const auto fbx = model_files::text_fbx(model_files::make_fbx({.carried = false}));
+    check(project::read_references({project::Root::content, "a.fbx"}, fbx).references.size() == 1 && !project::rewrite_references({project::Root::content, "a.fbx"}, fbx, {std::string("b.png")}, error), "an FBX is never rewritten");
     check(!project::rewrite_references({project::Root::content, "x.s"}, shape({"a.ace"}), {std::string("b.ace")}, error), "an MSTS shape is never rewritten");
     check(!project::rewrite_references({project::Root::content, "a.material.json5"}, "{ format: \"openrts-material/1\", normal: \"a.png\" }", {}, error), "another number of names: refused");
 }
@@ -475,6 +607,7 @@ int main() {
     std::error_code ec;
     fs::remove_all(work, ec);
     kinds_checks(make_project(work / path("Проект со ссылками")));
+    model_checks(work / path("Проект с моделями"));
     registry_checks();
     naming_checks();
     scatter_checks();

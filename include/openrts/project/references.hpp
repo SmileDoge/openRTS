@@ -2,10 +2,11 @@
 
 // Which of a project's files use which (docs/editor.md, "Asset references"):
 // the references are paths, so they are read out of the files: openRTS's own
-// (scenes, materials, terrain, scattered instances, track pieces, glTF and
-// GLB, .openrts, .rml and .rcss, project.json5), which a move rewrites
-// (move.hpp), and MSTS's carried in Content (.s, .w, .t, .trk, .env, .sms,
-// .dat ...), which are read only.
+// (scenes, materials, terrain, scattered instances, track pieces, .openrts,
+// .rml and .rcss, project.json5) and the models' of other programs that are
+// texts (glTF and GLB, OBJ and its MTL), which a move rewrites (move.hpp), and
+// MSTS's carried in Content (.s, .w, .t, .trk, .env, .sms, .dat ...) and FBX,
+// which are read only.
 //
 // A file that names others is a Source (project.hpp): the folder of the
 // project it is in and its path there. What a reference leads to is always
@@ -51,7 +52,13 @@ enum class LookIn : std::uint8_t {
     beside,               // the file's folder
     shape_images,         // a shape's image: TEXTURES, GLOBAL/TEXTURES, the shape's folder, its TEXTURES, the one beside it
     model_image,          // an image of the model a material is of, by its file name alone (a primitive's match)
+    imported_images,      // a glTF's, an MTL's, an FBX's: as its importer looks (assets::find_model_image)
+    imported_materials,   // an OBJ's .mtl: from its folder, else its name beside the .obj
 };
+
+// As a model's importer looks: about the model, in folders called after it
+// too, so the file's whole name counts, not its folder alone.
+[[nodiscard]] constexpr bool as_imported(const LookIn look) { return look == LookIn::imported_images || look == LookIn::imported_materials; }
 
 // How the name stands in the file.
 enum class Written : std::uint8_t {
@@ -60,6 +67,7 @@ enum class Written : std::uint8_t {
     uri,    // the same, percent-encoded (glTF)
     msts,   // a word or a "quoted" one of an MSTS text
     markup, // the same in .rml and .rcss
+    line,   // the rest of a line, blanks and all (OBJ, MTL)
 };
 
 struct Reference {
@@ -77,7 +85,7 @@ struct Reference {
 
 struct FileReferences {
     Source file;
-    bool own = false; // openRTS's: a move rewrites it; MSTS's (and scripts): listed only
+    bool own = false; // a move rewrites it; MSTS's, FBX (and scripts): listed only
     std::vector<Reference> references;
     std::string error; // it did not read: no references known
     bool closed = false; // it is there and does not open: another program holds it, or it may not be read
@@ -177,16 +185,22 @@ public:
     // The places it is looked for, in order: {the path in Content or the
     // game's, whether it is the game's}.
     [[nodiscard]] std::vector<std::pair<std::string, bool>> places(const Source& file, LookIn look, std::string_view text) const;
+    // Whether the path as it is written leads to `found`: any program goes
+    // that way, the search for a model's image by its name only openRTS.
+    [[nodiscard]] bool as_written(const Source& file, LookIn look, std::string_view text, const Found& found) const;
 
     // The files that belong to `path` by its name alone (no reference says
-    // so) and go where it goes: a shape's .sd, .openrts and material, an
-    // image's material and its season's and night's variants, the import
-    // settings.
+    // so) and go where it goes: a shape's .sd, an OBJ's .mtl, a model's
+    // .openrts and material, an image's material and its season's and night's
+    // variants, the import settings.
     [[nodiscard]] std::vector<std::string> belongings(std::string_view path) const;
     // The other way round: whose belonging `path` is.
     [[nodiscard]] std::vector<std::string> owners(std::string_view path) const;
 
 private:
+    // Whether a file of this extension is in the folder itself.
+    [[nodiscard]] bool beside_a(std::string_view folder, std::string_view extension) const;
+
     std::string route_;
     std::vector<std::string> mounts_;
     InGame in_game_;
@@ -231,6 +245,8 @@ public:
     [[nodiscard]] const ContentFiles& content() const noexcept { return content_; }
     // Every file with references, by its name.
     [[nodiscard]] std::vector<const FileReferences*> files() const;
+    // The files that name a model's images: its own, and an OBJ's .mtl ones.
+    [[nodiscard]] std::vector<const FileReferences*> image_lists(const Source& model) const;
     // References that lead nowhere.
     [[nodiscard]] std::size_t missing() const noexcept { return missing_; }
     // The project's folders that could not be read whole, by their names for
