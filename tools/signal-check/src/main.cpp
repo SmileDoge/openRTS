@@ -717,7 +717,7 @@ int main(int argc, char** argv) {
                 if (object.kind != formats::WorldObjectKind::signal) continue;
                 ++objects;
                 placements.push_back(object);
-                const auto* shape = config.find_shape(object.shape_file.filename().string());
+                const auto* shape = config.find_shape(core::path_text(object.shape_file.filename()));
                 if (!shape) ++unknown_shape;
                 std::vector<const formats::SignalType*> types;
                 for (const auto& unit : object.signal_units) {
@@ -737,7 +737,7 @@ int main(int argc, char** argv) {
                 }
                 if (simulation::shunting_signal(types, config)) {
                     ++shunting_count;
-                    auto key = object.shape_file.filename().string() + ":";
+                    auto key = core::path_text(object.shape_file.filename()) + ":";
                     for (const auto* type : types) key += " " + (type ? type->name : std::string("?"));
                     ++shunting[key];
                 }

@@ -7,6 +7,7 @@
 #include <fstream>
 #include <iterator>
 
+#include "cp1251.hpp"
 #include "text_tokenizer.hpp"
 #include "world_binary.hpp"
 
@@ -70,7 +71,8 @@ void read_static_field(Tokenizer& tokens,
         }
     } else if (equals_ignore_case(field, "FileName")) {
         if (const auto value = tokens.next()) {
-            object.shape_file = *value;
+            // (A world file of bytes, not UTF-16: the code page of RTS content.)
+            object.shape_file = core::utf8_path(detail::valid_utf8(*value) ? *value : detail::cp1251_to_utf8(*value));
             has_shape = true;
         }
     } else if (equals_ignore_case(field, "Position")) {

@@ -163,7 +163,7 @@ struct RouteStreamer::Impl {
                 // A lamp alone (a scene's Light): no model, its light only.
                 source = core::VirtualPath{};
             } else {
-                const auto resolved = resolver.resolve(assets::AssetKind::shape, object.shape_file.generic_string(), context);
+                const auto resolved = resolver.resolve_shape(object.shape_file, context);
                 if (resolved.found()) source = *resolved.resolved_path;
                 // A track or road section: RTS's track look (SNOW in winter).
                 if (source && object.kind == formats::WorldObjectKind::track) mark_track_shape(*source);

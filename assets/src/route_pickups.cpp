@@ -69,7 +69,7 @@ void PickupWalk::add(const formats::WorldTile& tile) {
     for (const auto& object : tile.objects) {
         if (!may_be_pickup(object.kind)) continue;
         const bool of_world = object.kind == formats::WorldObjectKind::pickup && object.pickup_type != 0;
-        const Shape* model = object.shape_file.empty() ? nullptr : &shape(object.shape_file.generic_string());
+        const Shape* model = object.shape_file.empty() ? nullptr : &shape(core::path_text(object.shape_file));
         if (!of_world && (!model || !model->pickup)) continue;
         RoutePickup pickup{.tile_x = tile.tile_x, .tile_z = tile.tile_z, .uid = object.uid, .position = object.position, .rotation = object.rotation, .scale = object.scale};
         if (model) pickup.shape = model->path;

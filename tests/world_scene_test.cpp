@@ -5,11 +5,14 @@
 #include <chrono>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <string>
 
+#include <openrts/assets/content_resolver.hpp>
 #include <openrts/assets/route_content.hpp>
 #include <openrts/assets/world_scene.hpp>
+#include <openrts/core/core.hpp>
 #include <openrts/core/installation.hpp>
 #include <openrts/core/vfs.hpp>
 #include <openrts/scene/scene_file.hpp>
@@ -193,6 +196,23 @@ void route_file_check(const core::Vfs& vfs, const core::VirtualPath& route) {
     ++routes_checked;
 }
 
+// A model of the route's own with a Cyrillic name is found by a scene's name,
+// and by one garbled as the scenes converted before 2026-12-25 have it.
+void names_check() {
+    std::error_code ec;
+    const auto root = fs::temp_directory_path() / "openrts-world-scene-names";
+    const auto shapes = root / "ROUTES" / "r" / "SHAPES";
+    fs::remove_all(root, ec);
+    fs::create_directories(shapes, ec);
+    { std::ofstream(shapes / core::utf8_path("Дом.s")) << "s"; }
+    const assets::ContentResolver resolver(assets::ContentRoots{.installation_root = root});
+    const assets::AssetContext context{.route_name = "r"};
+    check(resolver.resolve_shape(core::utf8_path("Дом.s"), context).found(), "a Cyrillic name is found");
+    check(resolver.resolve_shape(fs::path(std::string("Дом.s")), context).found(), "and one an older conversion garbled");
+    check(!resolver.resolve_shape(core::utf8_path("Нет.s"), context).found(), "one that is not there is not");
+    fs::remove_all(root, ec);
+}
+
 void route_checks(const fs::path& root) {
     core::Vfs vfs;
     core::mount_installation(vfs, root, core::load_installation_config(root));
@@ -262,6 +282,7 @@ void built_checks(const fs::path& root, const std::string& route, const fs::path
 
 int main(const int argc, char* argv[]) {
     unit_checks();
+    names_check();
     if (argc > 3) built_checks(argv[1], argv[2], argv[3]);
     else if (argc > 1) route_checks(argv[1]);
     if (failures) {

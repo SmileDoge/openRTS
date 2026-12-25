@@ -668,7 +668,7 @@ struct TileJob {
     const assets::ContentResolver resolver(vfs);
     const assets::AssetContext context{.route_name = std::string(route.filename())};
     const auto found = [&](const formats::WorldObjectPlacement& o) {
-        return resolver.resolve(assets::AssetKind::shape, o.shape_file.generic_string(), context).found();
+        return resolver.resolve_shape(o.shape_file, context).found();
     };
     for (const auto& hole : holes) {
         const auto cover = assets::hole_cover(hole, around, found);

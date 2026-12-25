@@ -6,6 +6,7 @@
 #include <iostream>
 #include <string>
 
+#include <openrts/core/core.hpp>
 #include <openrts/formats/route_world.hpp>
 
 namespace {
@@ -64,7 +65,7 @@ Tr_Worldfile (
 	)
 	Static (
 		UiD ( 14 )
-		FileName ( house.s )
+		FileName ( "Дом №1 YGх.s" )
 		Position ( 0 0 0 )
 		QDirection ( 0 1 0 0 )
 		VDbId ( 1 )
@@ -111,6 +112,9 @@ Tr_Worldfile (
     check(spawner && near(spawner->rotation[1], -0.7071f), "the car spawner keeps its QDirection");
     const auto* house = find(14);
     check(house && near(house->rotation[1], 1.0f), "a static object keeps its QDirection");
+    // Its name's letters, whatever the system's code page for programs is
+    // (many RTS routes have T_Signal_Small_YGх_RW_new.s, the х Cyrillic).
+    check(house && openrts::core::path_text(house->shape_file) == "Дом №1 YGх.s", "a Cyrillic name is read as it is written");
     // rts1.exe 0x41B6D0: a forest and a transfer keep only their turn round
     // the vertical (QDirection's x and z set to 0). Lviv's forest 253, as
     // TSRE wrote it, stands level; the rest made a unit quaternion.
