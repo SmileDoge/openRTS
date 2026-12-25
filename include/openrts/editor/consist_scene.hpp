@@ -21,6 +21,9 @@ namespace openrts::editor {
 
 // A car whose file is not read is drawn this long, m.
 inline constexpr float consist_unread_length = 14.0f;
+// No car is placed longer than this, m (a wrong number in its file: real
+// ones are several times shorter).
+inline constexpr float consist_longest_car = 200.0f;
 
 // An object the consist fastens to a car (its FreightAnim with a shape).
 struct ConsistSceneFreight {
@@ -52,6 +55,9 @@ struct ConsistScene {
     std::vector<ConsistSceneCar> cars; // front to back
     float length{};                    // m, the whole train's
     std::uint64_t revision{};          // ConsistModel::revision() it was made at
+    // What it was made of (consist_scene_key): another key, another train
+    // to draw.
+    std::uint64_t key{};
     // The car standing at `metres` behind the head's front end; none past
     // either end of the train.
     [[nodiscard]] std::optional<std::size_t> car_at(float metres) const;
@@ -64,6 +70,12 @@ struct ConsistScene {
 // `infos`: what the cars' files say, by index (ConsistModel::infos()).
 [[nodiscard]] ConsistScene consist_scene(const formats::ConsistDocument& document, const std::vector<ConsistCarInfo>& infos,
                                          std::uint64_t revision = 0);
+// The key of the scene these make, with none made: the model's revision
+// and, of every car, what its file says that a scene holds (whether it is
+// read, whether its model is there, its length). A car's file changed, or
+// put where there was none, gives another key at the same revision; files
+// published anew with nothing of that changed give the same.
+[[nodiscard]] std::uint64_t consist_scene_key(const std::vector<ConsistCarInfo>& infos, std::uint64_t revision);
 
 // The side picture's window on the train: `scale` pixels a metre, `start`
 // the metres behind the head's front end at its left edge (the head is on

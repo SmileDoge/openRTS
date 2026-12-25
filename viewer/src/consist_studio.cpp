@@ -360,6 +360,10 @@ void add_box(Mesh& mesh, const glm::vec3& low, const glm::vec3& high, const glm:
     if (with_bottom) add_quad(mesh, p[0], p[1], p[2], p[3], colour, kind);
 }
 
+// The track is laid no longer than this, m: longer than any train (cars
+// past it have none under them).
+constexpr float track_longest = 6000.0f;
+
 // The floor and the track for a train `length` long: its head's front end
 // at z 0, the train towards -z. The rail head's top at the game's height.
 [[nodiscard]] Mesh track_mesh(const float length) {
@@ -376,7 +380,12 @@ void add_box(Mesh& mesh, const glm::vec3& low, const glm::vec3& high, const glm:
     // The sleepers.
     const glm::vec3 sleeper{0.50f, 0.49f, 0.47f};
     constexpr float pitch = 0.545f, sleeper_top = 0.185f;
-    for (float z = z1 - 0.2f; z > z0; z -= pitch) add_box(mesh, {-1.375f, bed, z - 0.125f}, {1.375f, sleeper_top, z + 0.125f}, sleeper, 1.0f);
+    // By their count: a float stepped by its own pitch stands still far enough out.
+    const int sleepers = static_cast<int>(std::ceil((z1 - 0.2f - z0) / pitch));
+    for (int i = 0; i < sleepers; ++i) {
+        const float z = z1 - 0.2f - pitch * static_cast<float>(i);
+        add_box(mesh, {-1.375f, bed, z - 0.125f}, {1.375f, sleeper_top, z + 0.125f}, sleeper, 1.0f);
+    }
     // The rails (1520 mm between their heads): foot, web, head.
     const glm::vec3 steel{0.66f, 0.67f, 0.70f}, rust{0.36f, 0.27f, 0.22f};
     for (const float side : {-1.0f, 1.0f}) {
@@ -496,13 +505,19 @@ struct ConsistStudio::Impl {
     WGPUBuffer track_buffer = nullptr;
     std::uint32_t track_vertices = 0;
     float track_length = -1.0f;
+    // The library's models made (ModelLibrary::changes) when the cars were
+    // last fitted to theirs.
+    std::uint64_t fitted_made = 0;
 
     // What the cars are drawn from, as it was when read (consist_file_stamp):
-    // by a path's key; `look`: the car file's key among `looks`.
+    // by a path's key; `look`: the car file's key among `looks`; `part`:
+    // what a model is made of beside its shape (a texture, a place one is
+    // looked for in).
     struct Stamp {
         core::VirtualPath path;
         std::string stamp;
         std::string look;
+        bool part = false;
     };
     std::map<std::string, Stamp> stamps;
 
@@ -602,6 +617,7 @@ struct ConsistStudio::Impl {
         track_length = -1.0f;
         cars.clear();
         looks.clear();
+        fitted_made = 0;
         scene = {};
         scene_set = false;
         if (library) library->clear();
@@ -816,6 +832,16 @@ struct ConsistStudio::Impl {
         stamps.emplace(path.key(), Stamp{.path = path, .stamp = consist_file_stamp(*vfs, path), .look = look});
     }
 
+    // What a model is made of (ModelLibrary's dependencies: its textures
+    // and the places they are looked for in): it is made again when one of
+    // them changes, a texture repainted or put there.
+    void note_made_of(const std::vector<std::string>& keys) {
+        for (const auto& key : keys) {
+            if (stamps.contains(key)) continue;
+            if (const auto path = core::VirtualPath::parse(key)) stamps.emplace(key, Stamp{.path = *path, .stamp = consist_file_stamp(*vfs, *path), .part = true});
+        }
+    }
+
     // The files changed since they were read: a car's file has its look
     // read again, a model's shape (or its .sd) has the model made again.
     void look_again() {
@@ -841,6 +867,9 @@ struct ConsistStudio::Impl {
             for (const auto& [key, look] : looks)
                 if (look.shape.key() == shape || look.own_freight.key() == shape) again.insert(key);
         }
+        // A model put there after its car was read: that car's look too.
+        for (const auto& [key, look] : looks)
+            if (look.read && look.shape.str().empty() && !look.named.str().empty() && vfs->exists(look.named)) again.insert(key);
         if (!again.empty()) {
             // The looks are held by pointers: the cars set again from the scene.
             for (const auto& key : again) looks.erase(key);
@@ -880,7 +909,7 @@ struct ConsistStudio::Impl {
         }
         for (auto& view : views) view.drawn = 0;
         // The track for this length (in steps of 25 m: a car added does not make it again).
-        const float wanted = std::ceil((std::max)(scene.length, 25.0f) / 25.0f) * 25.0f;
+        const float wanted = (std::min)(std::ceil((std::max)(scene.length, 25.0f) / 25.0f) * 25.0f, track_longest);
         if (wanted != track_length || !track_buffer) {
             const auto mesh = track_mesh(wanted);
             viewer::release(track_buffer);
@@ -914,11 +943,25 @@ struct ConsistStudio::Impl {
                 continue;
             }
             auto asset = it->second.get();
-            if (!asset.ok()) failed.insert(it->first);
-            else library->add(std::move(asset));
+            if (!asset.ok()) {
+                failed.insert(it->first);
+            } else {
+                note_made_of(asset.dependency_keys());
+                library->add(std::move(asset));
+            }
             it = loads.erase(it);
         }
         library->update(2);
+        // A model made again (its file changed while it was shown): the
+        // cars are fitted to their models once more, not left as the old
+        // one stood (its lift, its parts' nodes); what it is made of now
+        // is watched.
+        if (const auto made = library->changes().made; made != fitted_made) {
+            fitted_made = made;
+            for (auto& [key, look] : looks) look.fitted = false;
+            for (const auto& [key, model] : held)
+                if (const auto* now_made = library->find(model.path)) note_made_of(now_made->dependency_keys());
+        }
         // The cars' models still on the way, each shape once.
         std::set<std::string> on_the_way;
         const auto now = std::chrono::steady_clock::now();
@@ -953,6 +996,7 @@ struct ConsistStudio::Impl {
             for (const auto& path : car.freight) want(path);
         }
         // The models no car has had for a while: let go (asked for again when a car has them).
+        bool let_go_some = false;
         for (auto it = held.begin(); it != held.end();) {
             if (now - it->second.used < unused_kept || loads.contains(it->first)) {
                 ++it;
@@ -963,6 +1007,13 @@ struct ConsistStudio::Impl {
             failed.erase(it->first);
             stamps.erase(it->first);
             it = held.erase(it);
+            let_go_some = true;
+        }
+        if (let_go_some) {
+            // Only what the models still held are made of stays watched.
+            std::erase_if(stamps, [](const auto& entry) { return entry.second.part; });
+            for (const auto& [key, model] : held)
+                if (const auto* still = library->find(model.path)) note_made_of(still->dependency_keys());
         }
         return static_cast<int>(on_the_way.size());
     }
@@ -1100,7 +1151,7 @@ struct ConsistStudio::Impl {
 
         // What is shown: has anything changed?
         std::uint64_t now = 0x51ED270B1ull;
-        now = mixed(now, scene.revision);
+        now = mixed(now, scene.key);
         now = mixed(now, scene.cars.size());
         for (const float value : {ask.start, ask.scale, ask.ground, ask.yaw, ask.pitch, ask.distance, ask.target, ask.target_height, ask.background[0],
                                   ask.background[1], ask.background[2], ask.accent[0], ask.accent[1], ask.accent[2]})
@@ -1365,7 +1416,8 @@ editor::ConsistViewShown ConsistStudio::view(const editor::ConsistViewAsk& ask, 
         impl.make();
     }
     if (!impl.ready()) return shown;
-    if (!impl.scene_set || impl.scene.revision != ask.scene->revision || impl.scene.cars.size() != ask.scene->cars.size()) impl.set_scene(*ask.scene);
+    // Another train: the consist changed, or what a car's file says did.
+    if (!impl.scene_set || impl.scene.key != ask.scene->key || impl.scene.cars.size() != ask.scene->cars.size()) impl.set_scene(*ask.scene);
     auto& view = impl.views[ask.kind == editor::ConsistViewAsk::Kind::side ? 0 : 1];
     const auto width = static_cast<std::uint32_t>((std::min)(ask.width, 8192)), height = static_cast<std::uint32_t>((std::min)(ask.height, 4096));
     if (!impl.ensure(view, width, height)) return shown;

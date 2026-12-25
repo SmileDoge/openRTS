@@ -8,11 +8,13 @@
 #include <openrts/ui/text.hpp>
 
 #include <imgui.h>
+#include <imgui_internal.h>
 
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
 #include <cstdio>
+#include <iterator>
 #include <string_view>
 #include <utility>
 
@@ -30,6 +32,8 @@ constexpr int recent_section = static_cast<int>(stock_section_count);
 constexpr float picture_sides = 108.0f / 320.0f;
 // A card's least width and the room between cards, font heights.
 constexpr float card_least_em = 10.5f, card_gap_em = 0.5f;
+// In a short pane a card's picture gets smaller: no smaller than this of itself.
+constexpr float picture_least = 0.6f;
 
 [[nodiscard]] ImVec4 mix(const ImVec4& a, const ImVec4& b, const float t) {
     return {a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t, a.w + (b.w - a.w) * t};
@@ -62,6 +66,47 @@ std::string fitted(const std::string& text, const float width) {
     }
     while (low > 0 && low < text.size() && (static_cast<unsigned char>(text[low]) & 0xC0) == 0x80) --low;
     return text.substr(0, low) + dots;
+}
+
+// The cards' places in a well `room` wide inside: how many in a row, a
+// card's sizes (its picture on a stage across its top, under it the car's
+// name and a dim line). `lower`: the picture this much lower than by
+// itself (a short pane), its sides kept, in the stage's middle.
+struct CardLay {
+    int columns = 1;
+    float gap = 0.0f, pad = 0.0f, stage_pad = 0.0f;
+    float card_w = 0.0f, card_h = 0.0f, stage_h = 0.0f, picture_w = 0.0f, picture_h = 0.0f;
+};
+[[nodiscard]] CardLay card_lay(const float room, const float lower = 0.0f) {
+    const float em = ImGui::GetFontSize();
+    CardLay lay;
+    lay.gap = std::floor(em * card_gap_em);
+    lay.columns = (std::max)(1, static_cast<int>((room + lay.gap) / (em * card_least_em + lay.gap)));
+    lay.card_w = std::floor((room - lay.gap * static_cast<float>(lay.columns - 1)) / static_cast<float>(lay.columns));
+    lay.pad = look::px(8.0f);
+    lay.stage_pad = look::px(5.0f);
+    lay.picture_w = lay.card_w - 2.0f * lay.stage_pad;
+    lay.picture_h = std::floor(lay.picture_w * picture_sides);
+    if (lower > 0.0f) {
+        lay.picture_h = std::floor((std::max)(lay.picture_h - lower, lay.picture_h * picture_least));
+        lay.picture_w = (std::min)(lay.picture_w, std::floor(lay.picture_h / picture_sides));
+    }
+    lay.stage_h = lay.picture_h + 2.0f * lay.stage_pad;
+    lay.card_h = lay.stage_h + look::px(6.0f) + look::font(look::Font::bold)->FontSize + look::px(2.0f) + look::font(look::Font::caption)->FontSize + look::px(7.0f);
+    return lay;
+}
+
+// An arrow at an end of the sections' row: more of them that way.
+void more_arrow(ImDrawList* draw, const ImVec2 a, const ImVec2 b, const bool right, const bool hovered) {
+    const ImU32 ground = ImGui::GetColorU32(ImGuiCol_WindowBg), clear = ground & 0x00FFFFFFu;
+    // The sections fade under it.
+    if (right) draw->AddRectFilledMultiColor(a, b, clear, ground, ground, clear);
+    else draw->AddRectFilledMultiColor(a, b, ground, clear, clear, ground);
+    const float half = (b.y - a.y) * 0.19f;
+    const float x = right ? b.x - half * 1.9f : a.x + half * 1.9f, y = 0.5f * (a.y + b.y);
+    const float tip = right ? half : -half;
+    const ImVec2 points[3] = {{x - tip * 0.5f, y - half}, {x + tip * 0.5f, y}, {x - tip * 0.5f, y + half}};
+    draw->AddPolyline(points, 3, look::u32(hovered ? look::colour::text : look::colour::text_dim), ImDrawFlags_None, look::px(1.6f));
 }
 
 // A car with no picture (yet): its even shape on two bogies.
@@ -102,7 +147,20 @@ void ConsistCatalogView::refresh(const Frame& frame) {
 }
 
 void ConsistCatalogView::find() {
-    const auto key = std::string(search_) + "|" + std::to_string(section_) + "|" + std::to_string(catalog_.revision()) + "|" + std::to_string(recent_.revision());
+    // The cars taken lately as their section shows them: the latest first
+    // as they were when it was opened. While it stays open its cards keep
+    // their places (a card double clicked twice is the same car twice); a
+    // car taken meanwhile that is not among them comes before them.
+    constexpr std::uint64_t not_open = ~std::uint64_t{0};
+    if (section_ != recent_section) {
+        recent_shown_.clear();
+        recent_seen_ = not_open;
+    } else if (recent_seen_ != recent_.revision()) {
+        recent_shown_ = recent_seen_ == not_open ? recent_.items() : stock_recent_shown(recent_shown_, recent_.items());
+        recent_seen_ = recent_.revision();
+        ++recent_order_;
+    }
+    const auto key = std::string(search_) + "|" + std::to_string(section_) + "|" + std::to_string(catalog_.revision()) + "|" + std::to_string(recent_order_);
     if (key == found_key_) return;
     found_key_ = key;
     constexpr std::size_t all = ~std::size_t{0};
@@ -110,10 +168,10 @@ void ConsistCatalogView::find() {
         found_ = catalog_.find({.search = search_, .section = section_ >= 0 ? std::optional{static_cast<StockSection>(section_)} : std::nullopt}, all);
         return;
     }
-    // The cars taken lately, the latest first; of them, those the words leave.
+    // Of them, those the words leave.
     const auto left = catalog_.find({.search = search_}, all);
     found_.clear();
-    for (const auto& item : recent_.items()) {
+    for (const auto& item : recent_shown_) {
         const auto index = catalog_.index_of(item);
         if (index && std::binary_search(left.begin(), left.end(), *index)) found_.push_back(*index);
     }
@@ -121,6 +179,13 @@ void ConsistCatalogView::find() {
 
 void ConsistCatalogView::took(const StockItem& item) {
     recent_.add(item);
+}
+
+void ConsistCatalogView::end_frame() {
+    was_shown_ = std::exchange(shown_, false);
+    // Not drawn (the window shut, behind another's tab, no consist open):
+    // the car would go into whatever consist is open when it is drawn again.
+    if (!was_shown_) take_next_.reset();
 }
 
 std::optional<StockItem> ConsistCatalogView::card(const std::size_t index) const {
@@ -136,9 +201,10 @@ float ConsistCatalogView::width_for(const int columns) {
     return std::ceil(cards + 2.0f * style.WindowPadding.x + style.ScrollbarSize + 2.0f * style.CellPadding.x + look::px(2.0f));
 }
 
-ConsistCatalogView::Done ConsistCatalogView::pane(const Frame& frame, const float below) {
+ConsistCatalogView::Done ConsistCatalogView::pane(const Frame& frame, const Below& below) {
     Done done;
     refresh(frame);
+    shown_ = true;
     const float em = ImGui::GetFontSize();
     const auto& cards = catalog_.cards();
     // The row of the section's title before the pane: how many cars are
@@ -150,41 +216,160 @@ ConsistCatalogView::Done ConsistCatalogView::pane(const Frame& frame, const floa
     ImGui::SetNextItemWidth(-FLT_MIN);
     look::search_field("##stock_search", tr("Search (a name, a folder, a title)"), search_, sizeof search_);
 
+    // How many are shown: at the right end of the title's row where it has
+    // the room, else a line of its own over the cards.
+    const auto count_text = [&] {
+        if (!frame.vfs) return std::string(tr("The game's files are not read yet."));
+        if (catalog_.reading()) return trf("Reading the cars' files: %zu of %zu", catalog_.known(), cards.size());
+        return trf("%zu of %zu", found_.size(), cards.size());
+    };
+    // The room the sections, the cards and what stands under them share.
+    const ImVec2 room = ImGui::GetContentRegionAvail();
+    const float over_room = ImGui::GetCursorPosY(); // what stands over it in the window
+    const float after = ImGui::GetStyle().ItemSpacing.y; // under each of them
+    bool count_in_title = false;
+    float count_row = 0.0f;
+    {
+        const look::FontScope small(look::Font::caption);
+        const auto line = count_text(); // as last found: its place, not its numbers
+        count_in_title = title_max.x > title_min.x && title_right - title_max.x >= ImGui::CalcTextSize(line.c_str()).x + em * 1.25f;
+        if (!count_in_title) count_row = ImGui::CalcTextSize(line.c_str(), nullptr, false, room.x).y + after;
+    }
+    // A whole row of cards in their well (its padding, its scroll bar): as
+    // the cards are by themselves, and with their pictures as small as
+    // they get.
+    const float well_pad = ImGui::GetStyle().WindowPadding.y;
+    const float well_room = room.x - 2.0f * ImGui::GetStyle().WindowPadding.x - ImGui::GetStyle().ScrollbarSize;
+    const float one_row = card_lay(well_room).card_h + 2.0f * well_pad;
+    const float least_row = card_lay(well_room, FLT_MAX).card_h + 2.0f * well_pad;
+
     // The sections: one is on. Lower than a button and round at its ends:
     // what filters, not what does.
     const auto counts = catalog_.counts();
+    const auto choose = [&](const int section) {
+        // The one that is on, clicked: the cars taken lately in their order as it is now.
+        if (section == recent_section && section_ == recent_section) recent_seen_ = ~std::uint64_t{0};
+        section_ = section;
+    };
     {
         const float lift = look::px(2.0f);
+        const float spacing = look::px(5.0f);
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {look::px(9.0f), lift});
         ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, (em + lift * 2.0f) * 0.5f);
         ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
-        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {look::px(5.0f), look::px(5.0f)});
-        bool first = true;
-        for (const auto& chip : chips) {
-            const char* label = tr(chip.label);
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {spacing, spacing});
+        constexpr std::size_t count = std::size(chips);
+        const char* labels[count]{};
+        look::ButtonLook looks[count]{};
+        float widths[count]{};
+        // Their rows when they wrap.
+        int rows = 1;
+        float x = 0.0f;
+        for (std::size_t i = 0; i < count; ++i) {
+            const auto& chip = chips[i];
+            labels[i] = tr(chip.label);
             const bool on = section_ == chip.section;
             // A section with no cars (once all are read) cannot be chosen.
             const bool none = !catalog_.reading() && ((chip.section >= 0 && chip.section < recent_section && counts[static_cast<std::size_t>(chip.section)] == 0) ||
                                                      (chip.section == recent_section && recent_.items().empty()));
-            const look::ButtonLook how{.selected = on, .enabled = on || !none};
-            if (!first) ui::same_line_if_fits(look::button_width(look::Icon::none, label, how));
-            first = false;
-            if (look::button(look::Icon::none, label, how)) section_ = chip.section;
+            looks[i] = {.selected = on, .enabled = on || !none};
+            widths[i] = look::button_width(look::Icon::none, labels[i], looks[i]);
+            if (i > 0 && x + spacing + widths[i] > room.x) {
+                ++rows;
+                x = widths[i];
+            } else {
+                x += (i > 0 ? spacing : 0.0f) + widths[i];
+            }
+        }
+        const float chip_h = ImGui::GetFrameHeight();
+        const float wrapped = static_cast<float>(rows) * chip_h + static_cast<float>(rows - 1) * spacing;
+        // The cards' well with the sections `sections` tall (their own room
+        // under them) and `under` it.
+        const auto well_with = [&](const float sections, const float under) { return room.y - sections - spacing - count_row - under; };
+        // A short pane: first no room for the words under the cards, then
+        // the sections in one row (and the words again when that leaves
+        // it), then the cards' pictures smaller.
+        bool in_rows = true;
+        if (well_with(wrapped, below.buttons + below.words) < one_row) {
+            done.words = false;
+            if (rows > 1 && well_with(wrapped, below.buttons) < one_row) {
+                in_rows = false;
+                done.words = well_with(chip_h, below.buttons + below.words) >= one_row;
+            }
+        }
+        sections_in_row_ = !in_rows;
+        words_ = done.words;
+        well_height_ = std::floor((std::max)(well_with(in_rows ? wrapped : chip_h, below.buttons + (done.words ? below.words : 0.0f)), least_row));
+        lower_ = std::clamp(one_row - well_height_, 0.0f, one_row - least_row);
+        row_height_ = card_lay(well_room, lower_).card_h + 2.0f * well_pad;
+        // All of it at its least: the sections in one row, the lowest cards, the buttons.
+        least_height_ = std::ceil(over_room + (room.y - well_with(chip_h, below.buttons)) + least_row);
+        if (in_rows) {
+            x = 0.0f;
+            for (std::size_t i = 0; i < count; ++i) {
+                if (i > 0 && x + spacing + widths[i] <= room.x) {
+                    ImGui::SameLine(0.0f, spacing);
+                    x += spacing + widths[i];
+                } else {
+                    x = widths[i];
+                }
+                if (look::button(look::Icon::none, labels[i], looks[i])) choose(chips[i].section);
+            }
+            row_section_ = -2;
+        } else {
+            // One row that runs sideways: the wheel over it, the arrows at
+            // its ends where there is more that way.
+            const ImVec2 at = ImGui::GetCursorScreenPos();
+            if (ImGui::BeginChild("##stock_sections", {0.0f, chip_h}, ImGuiChildFlags_None,
+                                  ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoBackground)) {
+                const float wide = ImGui::GetWindowWidth();
+                const float most = ImGui::GetScrollMaxX(), scroll = ImGui::GetScrollX();
+                const float edge = std::floor(em * 1.7f);
+                const bool back = scroll > 0.5f, on = scroll < most - 0.5f;
+                const ImVec2 back_a = at, back_b{at.x + edge, at.y + chip_h}, on_a{at.x + wide - edge, at.y}, on_b{at.x + wide, at.y + chip_h};
+                std::optional<float> to;
+                // The arrows before the sections under them: the mouse is theirs.
+                bool back_hovered = false, on_hovered = false;
+                if (back) {
+                    ImGui::SetCursorScreenPos(back_a);
+                    if (ImGui::InvisibleButton("##sections_back", {edge, chip_h})) to = scroll - wide * 0.6f;
+                    back_hovered = ImGui::IsItemHovered();
+                }
+                if (on) {
+                    ImGui::SetCursorScreenPos(on_a);
+                    if (ImGui::InvisibleButton("##sections_on", {edge, chip_h})) to = scroll + wide * 0.6f;
+                    on_hovered = ImGui::IsItemHovered();
+                }
+                ImGui::SetCursorPos({0.0f, 0.0f});
+                for (std::size_t i = 0; i < count; ++i) {
+                    if (i > 0) ImGui::SameLine(0.0f, spacing);
+                    if (look::button(look::Icon::none, labels[i], looks[i])) choose(chips[i].section);
+                    // The one that is on is brought into view when another comes on.
+                    if (looks[i].selected && row_section_ != section_) ImGui::SetScrollHereX(0.5f);
+                }
+                row_section_ = section_;
+                if (most > 0.0f && ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem)) {
+                    // The wheel is the row's: the pane under it stays.
+                    ImGui::SetKeyOwner(ImGuiKey_MouseWheelY, ImGui::GetCurrentWindow()->ID);
+                    const auto& io = ImGui::GetIO();
+                    if (const float wheel = io.MouseWheel + io.MouseWheelH; wheel != 0.0f) to = scroll - wheel * em * 5.0f;
+                }
+                if (to) ImGui::SetScrollX(std::clamp(*to, 0.0f, most));
+                auto* draw = ImGui::GetWindowDrawList();
+                if (back) more_arrow(draw, back_a, back_b, false, back_hovered);
+                if (on) more_arrow(draw, on_a, on_b, true, on_hovered);
+            }
+            ImGui::EndChild();
         }
         ImGui::PopStyleVar(4);
     }
 
     find();
-    // How many are shown: at the right end of the title's row where it has
-    // the room, else a line of its own.
     {
         const look::FontScope small(look::Font::caption);
-        std::string line;
-        if (!frame.vfs) line = tr("The game's files are not read yet.");
-        else if (catalog_.reading()) line = trf("Reading the cars' files: %zu of %zu", catalog_.known(), cards.size());
-        else line = trf("%zu of %zu", found_.size(), cards.size());
-        const float width = ImGui::CalcTextSize(line.c_str()).x;
-        if (title_max.x > title_min.x && title_right - title_max.x >= width + em * 1.25f) {
+        const auto line = count_text();
+        if (count_in_title) {
+            const float width = ImGui::CalcTextSize(line.c_str()).x;
             auto* draw = ImGui::GetWindowDrawList();
             // The title's rule ends before it.
             draw->AddRectFilled({title_right - width - look::px(8.0f), title_min.y}, {title_right, title_max.y}, ImGui::GetColorU32(ImGuiCol_WindowBg));
@@ -194,7 +379,7 @@ ConsistCatalogView::Done ConsistCatalogView::pane(const Frame& frame, const floa
         }
     }
 
-    const float grid_height = (std::max)(ImGui::GetContentRegionAvail().y - below, em * 7.0f);
+    const float grid_height = well_height_;
     pictures_ready_ = pictures_waiting_ = pictures_failed_ = 0;
     // The cards lie in a well deeper than the window. Its scroll bar always:
     // the cards do not go from two in a row to one when it comes.
@@ -203,20 +388,13 @@ ConsistCatalogView::Done ConsistCatalogView::pane(const Frame& frame, const floa
     const bool well = ImGui::BeginChild("##stock_cards", {0.0f, grid_height}, ImGuiChildFlags_Borders, ImGuiWindowFlags_AlwaysVerticalScrollbar);
     ImGui::PopStyleColor(2);
     if (well) {
-        const float room = ImGui::GetContentRegionAvail().x;
-        const float gap = std::floor(em * card_gap_em);
-        const float least = em * card_least_em;
-        const int columns = (std::max)(1, static_cast<int>((room + gap) / (least + gap)));
+        const CardLay lay = card_lay(ImGui::GetContentRegionAvail().x, lower_);
+        const int columns = lay.columns;
         columns_ = columns;
-        const float card_w = std::floor((room - gap * static_cast<float>(columns - 1)) / static_cast<float>(columns));
-        // A card: its picture on a stage across its top, under it the car's
-        // name and a dim line (picture_card's make, a car's sides).
+        const float gap = lay.gap, card_w = lay.card_w, card_h = lay.card_h, stage_h = lay.stage_h, picture_w = lay.picture_w, picture_h = lay.picture_h;
+        const float pad = lay.pad, stage_pad = lay.stage_pad;
         ImFont* bold = look::font(look::Font::bold);
         ImFont* caption = look::font(look::Font::caption);
-        const float pad = look::px(8.0f), stage_pad = look::px(5.0f);
-        const float picture_w = card_w - 2.0f * stage_pad, picture_h = std::floor(picture_w * picture_sides);
-        const float stage_h = picture_h + 2.0f * stage_pad;
-        const float card_h = stage_h + look::px(6.0f) + bold->FontSize + look::px(2.0f) + caption->FontSize + look::px(7.0f);
         const float pitch = card_h + gap;
         const int rows = static_cast<int>((found_.size() + static_cast<std::size_t>(columns) - 1) / static_cast<std::size_t>(columns));
         if (found_.empty() && frame.vfs && !catalog_.reading()) {
@@ -226,7 +404,8 @@ ConsistCatalogView::Done ConsistCatalogView::pane(const Frame& frame, const floa
         if (std::exchange(show_chosen_, false) && chosen_) {
             if (const auto it = std::find(found_.begin(), found_.end(), *chosen_); it != found_.end()) {
                 const auto row = static_cast<float>((it - found_.begin()) / columns);
-                ImGui::SetScrollY((std::max)(0.0f, row * pitch - grid_height * 0.3f));
+                // In a well a row tall: that row whole; in a taller one a little under its top.
+                ImGui::SetScrollY((std::max)(0.0f, row * pitch - (std::max)(grid_height - card_h - 2.0f * well_pad, 0.0f) * 0.3f));
             }
         }
         const ImVec2 origin = ImGui::GetCursorScreenPos();
@@ -264,7 +443,7 @@ ConsistCatalogView::Done ConsistCatalogView::pane(const Frame& frame, const floa
                     draw->AddRectFilled(a, {b.x, a.y + stage_h}, stage, rounding, ImDrawFlags_RoundCornersTop);
                     draw->AddRect(a, b, selected ? rim_chosen : hovered ? rim_hovered : rim, rounding, 0, selected ? look::px(1.5f) : 1.0f);
                     // Its picture; till there is one, a plain car.
-                    const ImVec2 p0{a.x + stage_pad, a.y + stage_pad}, p1{p0.x + picture_w, p0.y + picture_h};
+                    const ImVec2 p0{a.x + std::floor((card_w - picture_w) * 0.5f), a.y + stage_pad}, p1{p0.x + picture_w, p0.y + picture_h};
                     CarPicture picture;
                     if (frame.bridge && frame.bridge->consist_car_picture) picture = frame.bridge->consist_car_picture(card.item.folder, card.item.name, card.item.engine);
                     else picture.state = CarPicture::State::failed;
@@ -349,6 +528,13 @@ std::string ConsistCatalogView::state_json() const {
     for (const auto& item : recent_.items()) recent.items.push_back(mcp::string_value(item.folder + "/" + item.name));
     mcp::set_member(state, "recent", std::move(recent));
     mcp::set_member(state, "columns", mcp::number_value(columns_));
+    mcp::set_member(state, "layout", mcp::object_value({{"shown", mcp::boolean_value(was_shown_ || shown_)},
+                                                        {"sections_in_row", mcp::boolean_value(sections_in_row_)},
+                                                        {"words", mcp::boolean_value(words_)},
+                                                        {"well", mcp::number_value(well_height_)},
+                                                        {"row", mcp::number_value(row_height_)},
+                                                        {"pictures_lower", mcp::number_value(lower_)},
+                                                        {"least", mcp::number_value(least_height_)}}));
     mcp::set_member(state, "pictures", mcp::object_value({{"ready", mcp::number_value(pictures_ready_)},
                                                           {"waiting", mcp::number_value(pictures_waiting_)},
                                                           {"failed", mcp::number_value(pictures_failed_)}}));
@@ -365,7 +551,10 @@ void ConsistCatalogView::add_tools(mcp::Endpoint& endpoint) {
                        "many of their files are read (reading: still at it; from_cache: taken from the file kept since the last start), the sections' "
                        "counts (electric, diesel, steam: engines by their type; passenger, freight: wagons by theirs; other), the section shown, the "
                        "search's words, how many cards they leave and the first of them, the card chosen, the cars taken lately, and the pictures of "
-                       "the cards in view (ready, waiting, failed). Sets what is given: section (all, electric, diesel, steam, passenger, freight, "
+                       "the cards in view (ready, waiting, failed), and how the pane was last laid (layout: shown, the pane drawn in the last frame; "
+                       "sections_in_row, the sections in one row that runs sideways, as a short pane lays them; words, the line about the chosen "
+                       "car shown under the cards; well and row, the height of the cards' well and of a whole row of cards in it, px; pictures_lower, by how "
+                       "much a short pane made the cards' pictures lower, px; least, the pane's least height that shows all of it, px). Sets what is given: section (all, electric, diesel, steam, passenger, freight, "
                        "other, recent), search (words: each in a car's file name, folder or title), choose (a card among those found, from 0: "
                        "chosen and scrolled to). consist_cars lists the cars as before; consist_edit adds one.",
         .input_schema = object_schema({{"section", typed_schema("string", "all, electric, diesel, steam, passenger, freight, other or recent.")},
@@ -399,11 +588,13 @@ void ConsistCatalogView::add_tools(mcp::Endpoint& endpoint) {
         .title = "Take a car of the catalogue into the consist",
         .description = "Takes a card of the consist editor's catalogue into the end of the open consist, as a double click on the card does: the "
                        "window's next frame adds the car (one step of the undo) and it joins the cars taken lately. card: a card among those "
-                       "found (consist_catalog), from 0. The Consist window must be shown.",
+                       "found (consist_catalog), from 0. The Consist window must be shown with a consist open: else nothing is taken (an error).",
         .input_schema = object_schema({{"card", typed_schema("integer", "A card among those found, from 0.")}}),
         .changes = true,
         .call =
             [this](const json5::Value& args, const mcp::Reply& reply) {
+                // Kept for no later frame: the car would go into whatever consist is open then.
+                if (!was_shown_ && !shown_) return reply(mcp::text_result("the Consist window is not shown with a consist open: nothing is taken", true));
                 catalog_.poll();
                 find();
                 const auto* card = args.find("card");

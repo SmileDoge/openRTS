@@ -5,9 +5,12 @@
 #include <algorithm>
 #include <atomic>
 #include <charconv>
+#include <chrono>
+#include <cstdio>
 #include <fstream>
 #include <map>
 #include <mutex>
+#include <random>
 #include <sstream>
 #include <string_view>
 #include <system_error>
@@ -171,23 +174,50 @@ std::string cache_line(const StockCard& card, const std::string& stamp) {
     return out.str();
 }
 
-// Written beside, then put in its place: a reader never sees half a file.
-void write_whole(const std::filesystem::path& file, const std::string& text) {
-    std::error_code error;
-    std::filesystem::create_directories(file.parent_path(), error);
-    auto beside = file;
-    beside += ".new";
-    {
-        std::ofstream out(beside, std::ios::binary | std::ios::trunc);
-        if (!out) return;
-        out.write(text.data(), static_cast<std::streamsize>(text.size()));
-        if (!out) return;
-    }
-    std::filesystem::rename(beside, file, error);
-    if (error) std::filesystem::remove(beside, error);
+// This process's own mark in the names of the files it writes beside.
+const std::string& own_mark() {
+    static const std::string mark = [] {
+        std::random_device device;
+        char text[16];
+        std::snprintf(text, sizeof text, "%08x", static_cast<unsigned>(device()));
+        return std::string(text);
+    }();
+    return mark;
 }
 
 } // namespace
+
+bool write_whole_file(const std::filesystem::path& file, const std::string_view bytes) {
+    std::error_code error;
+    std::filesystem::create_directories(file.parent_path(), error);
+    auto beside = file;
+    beside += "." + own_mark() + ".new";
+    bool written = false;
+    if (std::ofstream out(beside, std::ios::binary | std::ios::trunc); out) {
+        out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        // What it still holds goes to the disk here: a full one shows now.
+        out.close();
+        written = out.good();
+    }
+    if (written) {
+        std::filesystem::rename(beside, file, error);
+        written = !error;
+    }
+    if (!written) std::filesystem::remove(beside, error);
+    return written;
+}
+
+void drop_left_beside(const std::filesystem::path& file) {
+    const auto name = file.filename().native() + std::filesystem::path(".").native();
+    const auto now = std::filesystem::file_time_type::clock::now();
+    std::error_code error;
+    for (std::filesystem::directory_iterator it(file.parent_path(), error), end; !error && it != end; it.increment(error)) {
+        std::error_code problem;
+        const auto& path = it->path();
+        if (path.extension() != ".new" || !path.filename().native().starts_with(name) || !it->is_regular_file(problem) || problem) continue;
+        if (const auto written = it->last_write_time(problem); !problem && now - written > std::chrono::hours(1)) std::filesystem::remove(path, problem);
+    }
+}
 
 const char* stock_section_name(const StockSection section) noexcept {
     const auto index = static_cast<std::size_t>(section);
@@ -247,6 +277,7 @@ struct StockCatalog::Work {
     std::thread thread;
 
     void run() {
+        if (!cache.empty()) drop_left_beside(cache);
         const auto before = read_cache(cache);
         std::string text(cache_header);
         text += '\n';
@@ -286,7 +317,7 @@ struct StockCatalog::Work {
             cached = taken;
         }
         // Kept for the next start, when anything was read anew or went away.
-        if (!cache.empty() && (taken != stock.size() || before.size() != stock.size())) write_whole(cache, text);
+        if (!cache.empty() && (taken != stock.size() || before.size() != stock.size())) (void)write_whole_file(cache, text);
     }
 };
 
@@ -312,19 +343,23 @@ void StockCatalog::set(std::shared_ptr<const core::Vfs> vfs, std::vector<StockIt
         if (cards_[i].known && !stamps_[i].empty()) before.emplace(key_of(cards_[i].item), i);
     std::vector<StockCard> cards;
     std::vector<std::string> folded, stamps;
+    std::unordered_map<std::string, std::size_t> places;
     cards.reserve(stock.size());
     folded.reserve(stock.size());
     stamps.reserve(stock.size());
+    places.reserve(stock.size());
     known_ = 0;
     for (const auto& item : stock) {
         StockCard card;
         std::string stamp;
-        if (const auto it = before.find(key_of(item)); it != before.end()) {
+        auto key = key_of(item);
+        if (const auto it = before.find(key); it != before.end()) {
             card = cards_[it->second];
             stamp = stamps_[it->second];
             ++known_;
         }
         card.item = item;
+        places.emplace(std::move(key), cards.size()); // listed twice: its first card
         folded.push_back(searched(card));
         cards.push_back(std::move(card));
         stamps.push_back(std::move(stamp));
@@ -332,6 +367,7 @@ void StockCatalog::set(std::shared_ptr<const core::Vfs> vfs, std::vector<StockIt
     cards_ = std::move(cards);
     folded_ = std::move(folded);
     stamps_ = std::move(stamps);
+    places_ = std::move(places);
     from_cache_ = 0;
     ++revision_;
     if (!vfs || cards_.empty()) {
@@ -397,16 +433,15 @@ std::vector<std::size_t> StockCatalog::find(const StockFilter& filter, const std
 }
 
 std::optional<std::size_t> StockCatalog::index_of(const StockItem& item) const {
-    const auto key = key_of(item);
-    for (std::size_t i = 0; i < cards_.size(); ++i)
-        if (cards_[i].item.engine == item.engine && key_of(cards_[i].item) == key) return i;
-    return std::nullopt;
+    const auto it = places_.find(key_of(item));
+    return it == places_.end() ? std::nullopt : std::optional{it->second};
 }
 
 void StockRecent::load(std::filesystem::path file) {
     file_ = std::move(file);
     items_.clear();
     ++revision_;
+    if (!file_.empty()) drop_left_beside(file_);
     std::ifstream in(file_, std::ios::binary);
     std::string line;
     while (in && std::getline(in, line) && items_.size() < most) {
@@ -426,7 +461,20 @@ void StockRecent::add(const StockItem& item) {
     if (file_.empty()) return;
     std::string text;
     for (const auto& kept : items_) text += std::string(kept.engine ? "e" : "w") + '\t' + one_field(kept.folder) + '\t' + one_field(kept.name) + '\n';
-    write_whole(file_, text);
+    (void)write_whole_file(file_, text);
+}
+
+std::vector<StockItem> stock_recent_shown(const std::vector<StockItem>& shown, const std::vector<StockItem>& recent) {
+    std::vector<std::string> shown_keys, recent_keys;
+    for (const auto& item : shown) shown_keys.push_back(key_of(item));
+    for (const auto& item : recent) recent_keys.push_back(key_of(item));
+    const auto has = [](const std::vector<std::string>& keys, const std::string& key) { return std::find(keys.begin(), keys.end(), key) != keys.end(); };
+    std::vector<StockItem> out;
+    for (std::size_t i = 0; i < recent.size(); ++i)
+        if (!has(shown_keys, recent_keys[i])) out.push_back(recent[i]);
+    for (std::size_t i = 0; i < shown.size(); ++i)
+        if (has(recent_keys, shown_keys[i])) out.push_back(shown[i]);
+    return out;
 }
 
 } // namespace openrts::editor

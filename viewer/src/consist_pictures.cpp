@@ -12,6 +12,7 @@
 #include <openrts/core/hash.hpp>
 #include <openrts/core/load_budget.hpp>
 #include <openrts/core/virtual_path.hpp>
+#include <openrts/editor/consist_catalog.hpp>
 #include <openrts/formats/ace_file.hpp>
 #include <openrts/formats/block_compression.hpp>
 #include <openrts/formats/png_file.hpp>
@@ -76,20 +77,16 @@ std::vector<std::uint8_t> halved(const std::vector<std::uint8_t>& pixels, const 
     return out;
 }
 
-// Written beside, then put in its place: a reader never sees half a file.
-void write_whole(const std::filesystem::path& file, const std::string& bytes) {
-    std::error_code error;
-    std::filesystem::create_directories(file.parent_path(), error);
-    auto beside = file;
-    beside += ".new";
+// A folder's stamp: from those kept, else looked at now and kept.
+std::string folder_stamp(const core::Vfs& vfs, const core::VirtualPath& folder, ConsistPictures::Folders* kept) {
+    if (!kept) return consist_folder_stamp(vfs, folder);
     {
-        std::ofstream out(beside, std::ios::binary | std::ios::trunc);
-        if (!out) return;
-        out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-        if (!out) return;
+        const std::lock_guard lock(kept->guard);
+        if (const auto it = kept->stamps.find(folder.key()); it != kept->stamps.end()) return it->second;
     }
-    std::filesystem::rename(beside, file, error);
-    if (error) std::filesystem::remove(beside, error);
+    auto stamp = consist_folder_stamp(vfs, folder);
+    const std::lock_guard lock(kept->guard);
+    return kept->stamps.emplace(folder.key(), std::move(stamp)).first->second;
 }
 
 } // namespace
@@ -122,7 +119,7 @@ void ConsistPictures::drop_retired(const bool all) {
 }
 
 ConsistPictures::Made ConsistPictures::make(const core::Vfs& vfs, const std::filesystem::path& folder, const std::string& car_folder, const std::string& name,
-                                            const bool engine, const std::string& held) {
+                                            const bool engine, const std::string& held, Folders* folders) {
     const auto begun = std::chrono::steady_clock::now();
     Made made;
     auto look = consist_read_look(vfs, car_folder, name, engine);
@@ -134,10 +131,18 @@ ConsistPictures::Made ConsistPictures::make(const core::Vfs& vfs, const std::fil
         made.error = "the car has no model";
         return made;
     }
-    // What it is drawn from, as those files are now: the picture's file is named by it.
+    // What it is drawn from, as those files are now: the picture's file is
+    // named by it. The car's own file, its model and its load's; and every
+    // file of the folders its model's textures are looked for in (beside
+    // it, their TEXTURES; renderer::shape_texture_candidates): the textures
+    // and what lies beside the model (its .sd, openRTS's own files).
     {
         std::string identity = std::string(drawn_as) + " " + std::to_string(width) + "x" + std::to_string(height);
         for (const auto& path : {formats::wagon_path(car_folder, name, engine), look.shape, look.own_freight}) identity += "|" + consist_file_stamp(vfs, path);
+        const auto beside = look.shape.parent();
+        identity += "|" + folder_stamp(vfs, beside, folders);
+        for (const auto& textures : {beside.resolve(std::string_view("TEXTURES")), beside.parent().resolve(std::string_view("TEXTURES"))})
+            if (textures) identity += "|" + folder_stamp(vfs, *textures, folders);
         char text[24];
         std::snprintf(text, sizeof text, "%016llx", static_cast<unsigned long long>(core::hash64(identity)));
         made.identity = text;
@@ -203,7 +208,7 @@ ConsistPictures::Made ConsistPictures::make(const core::Vfs& vfs, const std::fil
     }
     made.pixels = std::move(picture.pixels);
     made.ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begun).count();
-    if (!file.empty()) write_whole(file, formats::encode_png(width, height, made.pixels));
+    if (!file.empty()) (void)editor::write_whole_file(file, formats::encode_png(width, height, made.pixels));
     return made;
 }
 
@@ -273,7 +278,10 @@ void ConsistPictures::poll(std::shared_ptr<const core::Vfs> vfs, const std::file
         for (auto& [_, entry] : entries_) drop(entry);
         entries_.clear();
         vfs_ = std::move(vfs);
+        folders_.reset();
     }
+    // The folders' stamps are those of the files as now published.
+    if (generation != generation_ || !folders_) folders_ = std::make_shared<Folders>();
     generation_ = generation;
     // The finished ones onto the card.
     for (auto it = jobs_.begin(); it != jobs_.end();) {
@@ -343,9 +351,9 @@ void ConsistPictures::poll(std::shared_ptr<const core::Vfs> vfs, const std::file
         next->queued = false;
         jobs_.push_back({*next_key, epoch_, generation_,
                          std::async(std::launch::async, [files = vfs_, folder, car_folder = next->folder, name = next->name, engine = next->engine,
-                                                         held = next->view ? next->identity : std::string()] {
+                                                         held = next->view ? next->identity : std::string(), folders = folders_] {
                              const core::LoadSlot load_slot; // the loading threads' budget
-                             return make(*files, folder, car_folder, name, engine, held);
+                             return make(*files, folder, car_folder, name, engine, held, folders.get());
                          })});
     }
     // The folder held under its size: looked at once, then after every 200 pictures written.

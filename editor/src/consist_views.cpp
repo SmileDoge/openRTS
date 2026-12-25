@@ -87,12 +87,17 @@ struct LowButtons {
 
 float ConsistViews::side_height(const float available) {
     const float em = ImGui::GetFontSize();
-    return std::floor(std::clamp(available * 0.38f, em * 7.0f, em * 13.0f));
+    // In a short pane lower, for the table and its buttons under it to stay in view.
+    return std::floor(std::clamp(available * 0.38f, em * 5.0f, em * 13.0f));
 }
 
 void ConsistViews::refresh(ConsistModel& model) {
-    if (scene_made_ && scene_.revision == model.revision() && scene_.cars.size() == model.cars().size()) return;
-    scene_ = consist_scene(model.document(), model.infos(), model.revision());
+    // Made again when the consist changes, and when a car's file does: a
+    // file put where there was none, another length in it (the model reads
+    // them again as the files are published anew, at the same revision).
+    const auto& infos = model.infos();
+    if (scene_made_ && scene_.key == consist_scene_key(infos, model.revision()) && scene_.cars.size() == model.cars().size()) return;
+    scene_ = consist_scene(model.document(), infos, model.revision());
     scene_made_ = true;
 }
 
@@ -539,8 +544,14 @@ ConsistViews::Done ConsistViews::studio_window(ConsistModel& model, const Bridge
 
 void ConsistViews::end_frame(const Bridge* bridge, const bool closed) {
     if (closed) studio_open_ = false;
-    // What a picture not shown this frame last said is so no longer.
-    if (!side_shown_) side_last_ = {};
+    // What a picture not shown this frame last said is so no longer; a car
+    // held in it when it went (the window shut, behind another's tab) is
+    // held no more: its label would follow the mouse when it is back.
+    if (!side_shown_) {
+        side_last_ = {};
+        pressed_.reset();
+        dragging_ = panning_ = false;
+    }
     if (!studio_shown_) studio_last_ = {};
     const bool shown = !closed && (side_shown_ || studio_shown_);
     side_shown_ = studio_shown_ = false;

@@ -3,6 +3,7 @@
 #include <openrts/formats/rolling_stock.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 
 namespace openrts::editor {
@@ -12,6 +13,23 @@ namespace {
 [[nodiscard]] std::string file_name(const std::string& path) {
     const auto slash = path.find_last_of("/\\");
     return slash == std::string::npos ? path : path.substr(slash + 1);
+}
+
+// What a car's file says that its place in the scene is made of.
+struct Said {
+    bool read = false, model = false;
+    float length = consist_unread_length;
+};
+[[nodiscard]] Said said(const ConsistCarInfo* info) {
+    Said out;
+    out.read = info && info->read() && info->length > 0.0f;
+    out.model = info && info->read() && info->shape_there;
+    if (out.read) out.length = (std::min)(info->length, consist_longest_car);
+    return out;
+}
+
+[[nodiscard]] std::uint64_t mixed(const std::uint64_t key, const std::uint64_t value) {
+    return (key ^ value) * 0x100000001B3ull + 0x9E3779B97F4A7C15ull;
 }
 
 } // namespace
@@ -38,6 +56,7 @@ float ConsistScene::joint_place(const std::size_t joint) const {
 ConsistScene consist_scene(const formats::ConsistDocument& document, const std::vector<ConsistCarInfo>& infos, const std::uint64_t revision) {
     ConsistScene scene;
     scene.revision = revision;
+    scene.key = consist_scene_key(infos, revision);
     if (!document.ok()) return scene;
     const auto& cars = document.cars();
     // What the consist fastens to its cars, as the game reads the file.
@@ -54,9 +73,10 @@ ConsistScene consist_scene(const formats::ConsistDocument& document, const std::
         placed.folder = car.folder;
         placed.name = car.name;
         placed.flipped = car.flipped;
-        placed.read = info && info->read() && info->length > 0.0f;
-        placed.model = info && info->read() && info->shape_there;
-        placed.length = placed.read ? info->length : consist_unread_length;
+        const auto file = said(info);
+        placed.read = file.read;
+        placed.model = file.model;
+        placed.length = file.length;
         placed.front = at;
         at += placed.length;
         placed.rear = at;
@@ -74,6 +94,17 @@ ConsistScene consist_scene(const formats::ConsistDocument& document, const std::
     }
     scene.length = at;
     return scene;
+}
+
+std::uint64_t consist_scene_key(const std::vector<ConsistCarInfo>& infos, const std::uint64_t revision) {
+    std::uint64_t key = mixed(0xCBF29CE484222325ull, revision);
+    key = mixed(key, infos.size());
+    for (const auto& info : infos) {
+        const auto file = said(&info);
+        key = mixed(key, (file.read ? 1u : 0u) | (file.model ? 2u : 0u));
+        key = mixed(key, std::bit_cast<std::uint32_t>(file.length));
+    }
+    return key;
 }
 
 float consist_strip_fit(const ConsistScene& scene, const float width, const float most) {

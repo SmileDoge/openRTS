@@ -3,7 +3,9 @@
 // place by the lengths the model reads, a turned car turned, a car whose
 // file is not read given its stand-in length, what the consist fastens to
 // a car; and the side picture's window on the train: what stands under a
-// pixel, where a dragged car lands, the zoom.
+// pixel, where a dragged car lands, the zoom. The scene's key: a car's
+// file changed or put where there was none makes another scene at the same
+// revision; a length out of all measure in a file is held to the longest.
 
 #include <openrts/core/core.hpp>
 #include <openrts/core/vfs.hpp>
@@ -84,6 +86,8 @@ int main() {
 
     auto scene = editor::consist_scene(model.document(), model.infos(), model.revision());
     check(scene.cars.size() == 4 && scene.revision == model.revision(), "a car for each of the consist's");
+    check(scene.key == editor::consist_scene_key(model.infos(), model.revision()) && scene.key != editor::consist_scene_key({}, model.revision()),
+          "the scene carries the key of what it was made of");
     // Places: each car by its file's length, the head's front end at 0; a
     // car whose file is not there by the stand-in's.
     const float lengths[] = {32.0f, 14.5f, editor::consist_unread_length, 25.0f};
@@ -170,6 +174,44 @@ int main() {
     const editor::ConsistScene none;
     check(editor::consist_strip_fit(none, 800.0f) > 0.0f && !none.car_at(0.0f) && none.joint_at(3.0f) == 0 && near(none.joint_place(0), 0.0f),
           "an empty train has a window and no cars");
+
+    // The cars' files change under the open consist: one put where there
+    // was none, another length in one, a model put beside its car. The
+    // files are published anew, the consist is as it was (its revision
+    // too): the key is another one, and the scene made by it has what the
+    // files say now.
+    {
+        scene = editor::consist_scene(model.document(), model.infos(), model.revision());
+        const auto revision = model.revision();
+        const auto generation = vfs.generation();
+        write(set / "Wag" / "gone.wag", wagon("Freight", "box.s", 9.0));
+        write(set / "Wag" / "box.wag", wagon("Freight", "box.s", 25.0));
+        write(set / "Wag" / "nowhere.s", "shape");
+        vfs.rescan_all();
+        check(vfs.generation() != generation && model.revision() == revision, "the files published anew, the consist as it was");
+        const auto key = editor::consist_scene_key(model.infos(), model.revision());
+        check(key != scene.key, "a car's file changed: another key at the same revision");
+        const auto now = editor::consist_scene(model.document(), model.infos(), model.revision());
+        check(now.key == key && now.revision == revision, "the scene made again carries the new key");
+        check(now.cars[2].read && now.cars[2].model && near(now.cars[2].length, 9.0f), "the car whose file was put there: read, with its length");
+        check(near(now.cars[1].length, 25.0f) && near(now.cars[2].front, 32.0f + 25.0f), "the car whose length changed: its own, the next one's place with it");
+        check(now.cars[3].read && now.cars[3].model, "the car whose model was put there: with its model");
+        // Published anew with nothing changed (the watcher's look round): the same key, nothing to make again.
+        const auto again = vfs.generation();
+        vfs.rescan_all();
+        check(editor::consist_scene_key(model.infos(), model.revision()) == key, "the files looked at again, none changed: the same key");
+        std::cout << "generations: " << generation << " -> " << again << " -> " << vfs.generation() << '\n';
+
+        // A length out of all measure in a file (and none at all): the
+        // car is no longer than the longest, the train has an end.
+        write(set / "Wag" / "gone.wag", wagon("Freight", "box.s", 9000000000.0));
+        write(set / "Wag" / "box.wag", wagon("Freight", "box.s", 1e30));
+        vfs.rescan_all();
+        const auto far = editor::consist_scene(model.document(), model.infos(), model.revision());
+        check(far.key != key && near(far.cars[2].length, editor::consist_longest_car) && near(far.cars[1].length, editor::consist_longest_car),
+              "a car said to be longer than any is as long as the longest: " + std::to_string(far.cars[2].length) + " m, " + std::to_string(far.cars[1].length) + " m");
+        check(std::isfinite(far.length) && far.length <= 4.0f * editor::consist_longest_car, "and the train has an end: " + std::to_string(far.length) + " m");
+    }
 
     std::filesystem::remove_all(root, error);
     if (failures == 0) std::cout << "consist_scene_test: ok\n";

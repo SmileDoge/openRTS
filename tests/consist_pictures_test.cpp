@@ -2,10 +2,13 @@
 // with no window and no video card: the folder they are kept in is held
 // under its size (the files longest unused go first, a half-written one
 // left behind goes too), a car that is not there gives no picture and no
-// file. With the test installation: pictures of a sample of its cars are
-// made on this thread, written as files, and the second time taken from
-// those files.
+// file; a picture's name follows the files it is drawn from: the car's
+// own, its model's, and those of its folder (a texture repainted, the
+// model's .sd changed: another name, the picture is made again). With the
+// test installation: pictures of a sample of its cars are made on this
+// thread, written as files, and the second time taken from those files.
 
+#include "consist_look.hpp"
 #include "consist_pictures.hpp"
 
 #include <openrts/core/core.hpp>
@@ -83,6 +86,97 @@ void missing_car_check(const std::filesystem::path& scratch) {
     std::filesystem::remove_all(folder, error);
 }
 
+void put(const std::filesystem::path& file, const std::string& text) {
+    std::filesystem::create_directories(file.parent_path());
+    std::ofstream out(file, std::ios::binary);
+    out.write(text.data(), static_cast<std::streamsize>(text.size()));
+}
+
+// A picture's name (ConsistPictures::Made::identity) by the files it is
+// drawn from, with cars that are files of a few words: none can be drawn,
+// each has its name all the same.
+void identity_checks(const std::filesystem::path& scratch) {
+    std::error_code error;
+    const auto root = scratch / "named";
+    std::filesystem::remove_all(root, error);
+    const auto set = root / "TRAINS" / "TRAINSET";
+    const std::string wagon = "Wagon ( car Type ( Freight ) WagonShape ( box.s ) Size ( 3 4 14 ) Mass ( 22t ) NumWheels ( 4 ) TripleValveRatio ( 2.5 ) Coupling ( Type ( Automatic ) ) )";
+    put(set / "Wag" / "box.wag", wagon);
+    put(set / "Wag" / "other.wag", wagon);
+    put(set / "Wag" / "box.s", "shape");
+    put(set / "Wag" / "box.sd", "description");
+    put(set / "Wag" / "side.ace", "paint");
+    put(set / "Elsewhere" / "side.ace", "paint");
+    put(set / "Late" / "late.wag", wagon);
+    // A texture of the car's folder that another source gives (a mod's).
+    const auto over = scratch / "named_over";
+    std::filesystem::remove_all(over, error);
+    put(over / "TRAINS" / "TRAINSET" / "Wag" / "over.ace", "paint");
+    openrts::core::Vfs vfs;
+    vfs.mount_directory(root);
+    vfs.mount_directory(over);
+    vfs.build_index();
+    const auto pictures = root / "pictures";
+    const auto name_of = [&](const char* car = "box", ConsistPictures::Folders* folders = nullptr) {
+        return ConsistPictures::make(vfs, pictures, "Wag", car, false, {}, folders).identity;
+    };
+    const auto first = name_of();
+    check(first.size() == 16, "a car with a model has its picture's name, drawn or not: " + first);
+    check(name_of() == first, "the same files: the same name");
+    check(name_of("other") != first && !name_of("other").empty(), "another car of the folder: its own name");
+    // Written in the same instant a file keeps its time: each change is a second later than the last.
+    int later = 0;
+    const auto change = [&](const std::filesystem::path& file, const std::string& text) {
+        put(file, text);
+        std::filesystem::last_write_time(file, std::filesystem::file_time_type::clock::now() + std::chrono::seconds(++later));
+        vfs.rescan_all();
+    };
+    // A texture repainted: as many bytes, written later.
+    change(set / "Wag" / "side.ace", "PAINT");
+    const auto repainted = name_of();
+    check(repainted != first, "a texture of the folder repainted: another name");
+    change(set / "Wag" / "box.sd", "description 2");
+    const auto described = name_of();
+    check(described != repainted, "the model's .sd changed: another name");
+    change(set / "Wag" / "roof.ace", "new");
+    const auto added = name_of();
+    check(added != described, "a texture put into the folder: another name");
+    change(set / "Wag" / "TEXTURES" / "under.ace", "new");
+    const auto under = name_of();
+    check(under != added, "a texture put into the folder's TEXTURES: another name");
+    change(set / "Elsewhere" / "side.ace", "PAINT 2");
+    check(name_of() == under, "a file of another folder changed: the same name");
+    change(over / "TRAINS" / "TRAINSET" / "Wag" / "over.ace", "PAINT");
+    const auto over_repainted = name_of();
+    check(over_repainted != under, "a texture of the folder that another source gives repainted: another name");
+    change(set / "Wag" / "box.s", "shape 2");
+    const auto shaped = name_of();
+    check(shaped != over_repainted, "the model changed: another name");
+    // The folder's stamp kept: looked at once for all its cars, as it was then.
+    {
+        ConsistPictures::Folders folders;
+        check(name_of("box", &folders) == shaped && name_of("other", &folders) != shaped && folders.stamps.size() == 3,
+              "the folders' stamps are kept: " + std::to_string(folders.stamps.size()) + " for two cars of one folder");
+        change(set / "Wag" / "side.ace", "paint 3");
+        check(name_of("box", &folders) == shaped, "kept stamps are as the files were published; a new publication has its own");
+        check(name_of() != shaped, "looked at anew: the texture's change is seen");
+    }
+    check(!std::filesystem::exists(pictures) || std::filesystem::is_empty(pictures), "no picture drawn: no file");
+    // A car whose model is not there: what it names is known, and found once it is put there.
+    {
+        using openrts::viewer::consist_read_look;
+        const auto before = consist_read_look(vfs, "Late", "late", false);
+        check(before.read && before.shape.empty() && !before.named.empty(), "a car whose model is not there: the model it names is kept: " + before.named.str());
+        check(ConsistPictures::make(vfs, pictures, "Late", "late", false).identity.empty(), "and no picture's name");
+        change(set / "Late" / "box.s", "shape");
+        const auto after = consist_read_look(vfs, "Late", "late", false);
+        check(after.read && after.shape == before.named, "the model put there: found by the name kept");
+        check(!ConsistPictures::make(vfs, pictures, "Late", "late", false).identity.empty(), "and its picture has a name");
+    }
+    std::filesystem::remove_all(root, error);
+    std::filesystem::remove_all(over, error);
+}
+
 void content_checks(const std::filesystem::path& root, const std::filesystem::path& scratch) {
     std::error_code error;
     const auto folder = scratch / "pictures";
@@ -99,10 +193,12 @@ void content_checks(const std::filesystem::path& root, const std::filesystem::pa
     double ms = 0.0, slowest = 0.0;
     std::string slowest_car;
     std::vector<const openrts::editor::StockItem*> drawn;
+    // The folders' stamps are kept as the window keeps them while the files stand as published.
+    ConsistPictures::Folders folders;
     for (std::size_t i = 0; i < stock.size(); i += step) {
         const auto& item = stock[i];
         ++asked;
-        const auto made = ConsistPictures::make(vfs, folder, item.folder, item.name, item.engine);
+        const auto made = ConsistPictures::make(vfs, folder, item.folder, item.name, item.engine, {}, &folders);
         if (made.pixels.empty()) {
             ++no_model;
             std::cout << "  no picture: " << item.folder << "/" << item.name << ": " << made.error << '\n';
@@ -126,13 +222,33 @@ void content_checks(const std::filesystem::path& root, const std::filesystem::pa
     check(made_now * 10 >= asked * 8, "pictures are made for most of the cars asked for");
     check(covered * 10 >= made_now * 9, "the cars fill their pictures");
     // The second time: from the files.
+    std::vector<std::string> names;
     const auto begun = std::chrono::steady_clock::now();
     for (const auto* item : drawn) {
-        const auto again = ConsistPictures::make(vfs, folder, item->folder, item->name, item->engine);
+        const auto again = ConsistPictures::make(vfs, folder, item->folder, item->name, item->engine, {}, &folders);
         if (again.from_file && again.pixels.size() == std::size_t{ConsistPictures::width} * ConsistPictures::height * 4) ++from_files;
+        names.push_back(again.identity);
     }
     const double again_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begun).count();
     check(from_files == drawn.size(), "the second time every picture comes from its file");
+    // Published anew with nothing changed (the look round every few
+    // minutes): the files of each picture are looked at again, its
+    // folders' anew, and the picture stays.
+    ConsistPictures::Folders anew;
+    std::size_t stayed = 0;
+    double slowest_look = 0.0;
+    std::string slowest_looked;
+    const auto look_begun = std::chrono::steady_clock::now();
+    for (std::size_t i = 0; i < drawn.size(); ++i) {
+        const auto one_begun = std::chrono::steady_clock::now();
+        if (ConsistPictures::make(vfs, folder, drawn[i]->folder, drawn[i]->name, drawn[i]->engine, names[i], &anew).same) ++stayed;
+        if (const double one = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - one_begun).count(); one > slowest_look) {
+            slowest_look = one;
+            slowest_looked = drawn[i]->folder + "/" + drawn[i]->name;
+        }
+    }
+    const double look_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - look_begun).count();
+    check(stayed == drawn.size(), "published anew with nothing changed: every picture stays");
     std::uintmax_t bytes = 0;
     std::size_t files = 0;
     for (std::filesystem::directory_iterator it(folder, error), end; !error && it != end; it.increment(error)) {
@@ -142,7 +258,8 @@ void content_checks(const std::filesystem::path& root, const std::filesystem::pa
     check(files == drawn.size(), "a file a picture, none left half-written");
     std::cout << "consist pictures: " << stock.size() << " cars, asked " << asked << ", drawn " << made_now << " (" << (made_now ? ms / static_cast<double>(made_now) : 0.0)
               << " ms each, the slowest " << slowest << " ms: " << slowest_car << "), no picture " << no_model << ", filling the picture " << covered << "; again from files "
-              << from_files << " in " << again_ms << " ms; " << files << " files, " << bytes << " bytes\n";
+              << from_files << " in " << again_ms << " ms; looked at again " << stayed << " in " << look_ms << " ms (" << anew.stamps.size() << " folders; the slowest "
+              << slowest_look << " ms: " << slowest_looked << "); " << files << " files, " << bytes << " bytes\n";
     // Left for a look (the build tree's scratch); the next run starts clean.
 }
 
@@ -152,6 +269,7 @@ int main(const int argc, char** argv) {
     const auto scratch = argc > 2 ? std::filesystem::path(argv[2]) : std::filesystem::temp_directory_path() / "openrts_consist_pictures_test";
     folder_checks(scratch);
     missing_car_check(scratch);
+    identity_checks(scratch);
     if (argc > 1) content_checks(std::filesystem::path(argv[1]), scratch);
     if (failures == 0) std::cout << "consist_pictures_test: ok\n";
     return failures == 0 ? 0 : 1;

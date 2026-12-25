@@ -272,22 +272,49 @@ by a tooltip; long text wraps, the tables scroll.
   steam), a wagon by its (`Carriage`: passenger, `Freight`: freight);
   what says neither (a tender, an engine's own wagon part) is "Other".
   "Recent": the cars taken lately, the latest first (24 of them, kept in
-  `consist_recent.txt` of the user's data folder).
+  `consist_recent.txt` of the user's data folder). While the section is
+  open its cards keep their places, so a card double clicked again is
+  the same car again; a car taken meanwhile that is not among them comes
+  first. The section opened again, or its own button clicked once more,
+  puts the latest first.
 - **The search:** words; a card stays when each word is in its file's
   name, its folder or its name for people, whatever the case.
 - **The files are read in the background**; the cards are there from the
   start with their names. What was read is kept in
   `consist_catalogue.txt` of the user's data folder with each file's
-  size and time: the next start reads only the files that changed.
+  size and time: the next start reads only the files that changed. That
+  file and `consist_recent.txt` are written whole: beside, under a name
+  of the process's own (`<file>.<mark>.new`), then put in place, so two
+  editors at once do not write through each other; a file not written to
+  its end is not put there, and what a start cut short left beside goes
+  after an hour.
 - **The pictures** are made in the background, only for the cards in
   view, on the processor (`assets::side_picture`: the car's model
   standing as in the train's picture), and kept as PNG files in
   `consist_pictures/` of the user's data folder, named by a hash of the
-  files they are made from: a changed car gets a new picture. The folder
+  files they are made from: the car's file, its model and its load's,
+  and every file of the folders the model's textures are looked for in
+  (the model's own, `TEXTURES` in it and one folder up). A car changed,
+  a texture repainted, the model's `.sd` changed: a new picture the next
+  time the files are published. The folder
   is held under 192 MB (cleaned down to 144 MB, the longest unused
   first); on the card at most 220 pictures (30 MB).
 - Only the cards in view cost anything (a clipper), however many there
   are.
+- **A short pane** (1280×720; 1920×1080 at 150 %): a whole row of cards
+  is always shown, and the two buttons under the cards stay in view. The
+  line about the chosen car is left out first; then the sections stand
+  in one row that runs sideways (the wheel over it, an arrow at the end
+  where there is more; the section that is on is brought into view);
+  then the cards' pictures get lower (no lower than 0.6 of themselves).
+  The catalogue's pane does not scroll by itself. The window's three
+  panes are as tall as the window shows (what stands at a pane's foot is
+  in view), and no shorter than the catalogue needs laid so, nor than
+  13 font heights: only a window with less room scrolls, as a whole. In
+  a short window the train's picture is lower too (with the small train
+  under it down to 5 font heights), and the table shows no less than its
+  heading and two cars: the table's buttons and the totals stay in view,
+  and the middle pane scrolls only to the problems under them.
 - A card dragged is the car's path (`OPENRTS_STOCK`, the payload a car
   dragged from "Assets" has): the train's picture takes it at a joint,
   the table before the row's car, the train on the track before or
@@ -501,9 +528,12 @@ With the train's pictures and the catalogue:
   studio, studio_whole, yaw, pitch, distance, target, target_height }`.
 - `consist_catalog`: the catalogue's state (the cars, how many are read,
   each section's count, the first cards found, the cars taken lately,
-  the pictures of the cards in view) and `{ section, search, choose }`.
+  the pictures of the cards in view, how the pane was last laid:
+  `layout`) and `{ section, search, choose }`.
 - `consist_catalog_take`: `{ card }`, a card among those found taken
-  into the end of the consist as a double click on it does.
+  into the end of the consist as a double click on it does. Refused
+  while the Consist window is not shown with a consist open: nothing is
+  kept for later.
 
 ## Later
 
@@ -697,7 +727,8 @@ consist to scale, on the rails, in a soft light with its shadow on the
 floor. A click chooses a car (with Ctrl one more, with Shift a run, as
 in the table), a drag moves it (the joint it will go to is marked; near
 an edge the train runs under the dragged car; dragged by one of several
-chosen cars, they go there together), the right button on a car gives
+chosen cars, they come together at that joint wherever they stood, also
+when it is let go beside the car held), the right button on a car gives
 the cars' menu, the wheel zooms about the pointer (with Shift, or
 sideways: along the train), a drag of the floor or with the right
 button moves the picture. A turned
@@ -774,7 +805,15 @@ a new generation of the same files as "look again by each file's size
 and time": only a changed car is read, loaded or drawn again; nothing
 flickers and nothing is dropped. A picture ImGui was given is released
 two frames after it is let go (a frame's windows are drawn after they
-are built).
+are built). A car's file that did change under the open consist (one
+put where there was none, another length in it, its model put beside
+it) makes the train's pictures again at the same step of the undo
+(`consist_scene_key`); a model made again (its `.s` replaced) is stood
+on the rails anew. A texture repainted, or put where a model looks for
+one, makes the models that use it again: what each model is made of
+(`RenderModel::dependency_keys`) is watched as the car files are. No car
+is placed longer than 200 m and the studio's track is no longer than
+6 km, whatever a file says.
 
 **Measured** (the test installation: 9905 cars; RTX 4070 Ti SUPER,
 1920×1080, MSAA 4x; Vulkan, and Direct3D 12 where said):
@@ -797,26 +836,33 @@ are built).
   (the test) under a millisecond.
 - A card's picture: 320 ms on a loading thread (the slowest of the
   sample 1170 ms), read back from its file in 2 ms; a file is 35.5 KB on
-  average.
+  average. The files of its folders are looked at once a publication,
+  a folder on the disk in one pass: 47 ms for the sample's 57 folders,
+  26 ms of them the largest (10541 files).
 - Both backends, the validation's messages counted: none (Vulkan: the
   snapshot runs at 1920×1080, 1280×720 and 2560×1440; Direct3D 12: the
   run at 1920×1080).
 
 **Tests:** `openrts.consist_scene` (the cars' places, turns and lengths
-against the model's totals; the strip's zoom and joints),
-`openrts.side_picture` (a model's picture made on the processor),
-`openrts.consist_catalog` (the sections, the search, the cache, the
-files set again, the cars taken lately, a dragged car's path),
-`openrts.consist_pictures` (the folder's cleaning, a car that is not
-there), `openrts.content.consist_pictures` (a sample of the test
-installation's cars drawn, then read back from the folder),
+against the model's totals; the strip's zoom and joints; another key
+when a car's file changes; the longest car), `openrts.side_picture` (a
+model's picture made on the processor), `openrts.consist_catalog` (the
+sections, the search, the cache, the files set again, a car's card
+looked up, the cars taken lately and their places while shown, a file
+written whole, a dragged car's path), `openrts.consist_pictures` (the
+folder's cleaning, a car that is not there, a picture's name following
+its folder's files), `openrts.content.consist_pictures` (a sample of
+the test installation's cars drawn, then read back from the folder),
 `openrts.consist_window` (a card dragged into the table and onto the
 train on the track), `openrts.consist_views` (the window in an ImGui of
 the test's own, no graphics: a click in the picture with Ctrl and Shift,
-a car and the chosen cars dragged, each one step of the undo, the cars'
-menu, the wheel about the car under the mouse, "Whole train", the
+a car and the chosen cars dragged, each one step of the undo, every
+group of five cars to every joint, a car held when the window goes, the
+cars' menu, the wheel about the car under the mouse, "Whole train", the
 picture as tall whatever the cars, a card double clicked and dragged
-onto the picture, all undone byte for byte).
+onto the picture, all undone byte for byte; a car's file put there
+under the open consist; the cars taken lately keeping their places; the
+pane from a tall window to a short one).
 
 **Not done:**
 - the models do not shade themselves (the floor's shadow is the
@@ -824,8 +870,8 @@ onto the picture, all undone byte for byte).
 - a car's own tail parts and bulk loads (`oRTSCargo_*`) are not drawn;
 - the cars of an electric or diesel train are in "Electric" and
   "Diesel": the files give only the engine's type;
-- a changed texture is seen in the pictures when the window is opened
-  again (a changed car file or shape: at once);
+- a card's picture is made again when any file of its car's folder
+  changes, not only one its model uses;
 - the window lists the cars again at every new generation of the files
   (every three minutes); the catalogue keeps its cards through it;
 - the pictures' renderer is made when a train is first shown (and again

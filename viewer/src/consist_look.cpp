@@ -5,11 +5,15 @@
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
+#include <map>
 #include <set>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <unordered_map>
 #include <utility>
+
+#include <openrts/core/hash.hpp>
 
 namespace openrts::viewer {
 
@@ -31,6 +35,50 @@ std::string consist_file_stamp(const core::Vfs& vfs, const core::VirtualPath& pa
     return path.key() + ":" + std::to_string(origin->size) + ":" + (error ? std::string("0") : std::to_string(written.time_since_epoch().count()));
 }
 
+std::string consist_folder_stamp(const core::Vfs& vfs, const core::VirtualPath& folder) {
+    std::string all;
+    std::map<std::filesystem::path, std::string> archives; // an archive's time is asked for once
+    const auto written = [](const std::filesystem::path& file) {
+        std::error_code error;
+        const auto time = std::filesystem::last_write_time(file, error);
+        return error ? std::string("0") : std::to_string(time.time_since_epoch().count());
+    };
+    // The files' times of a folder on the disk, read in one pass over it:
+    // asked for by its own name a file is opened, and a folder of rolling
+    // stock holds up to ten thousand.
+    using Name = std::filesystem::path::string_type;
+    std::map<Name, std::unordered_map<Name, std::string>> read;
+    const auto in_its_folder = [&](const std::filesystem::path& file) {
+        const auto on_disk = file.parent_path();
+        auto it = read.find(on_disk.native());
+        if (it == read.end()) {
+            it = read.emplace(on_disk.native(), std::unordered_map<Name, std::string>{}).first;
+            std::error_code error;
+            for (std::filesystem::directory_iterator at(on_disk, error), end; !error && at != end; at.increment(error)) {
+                std::error_code none;
+                if (const auto time = at->last_write_time(none); !none) it->second.emplace(at->path().filename().native(), std::to_string(time.time_since_epoch().count()));
+            }
+        }
+        const auto found = it->second.find(file.filename().native());
+        return found != it->second.end() ? found->second : written(file);
+    };
+    for (const auto& entry : vfs.list(folder)) {
+        if (entry.directory) continue;
+        const auto origin = vfs.origin(entry.path);
+        if (!origin) continue;
+        std::string time;
+        if (origin->archive) {
+            auto it = archives.find(origin->location);
+            if (it == archives.end()) it = archives.emplace(origin->location, written(origin->location)).first;
+            time = it->second;
+        } else {
+            time = in_its_folder(origin->location);
+        }
+        all += entry.path.key() + ":" + std::to_string(origin->size) + ":" + time + "|";
+    }
+    return all.empty() ? std::string() : std::to_string(core::hash64(all));
+}
+
 core::VirtualPath consist_found_shape(const core::Vfs& vfs, const std::string& folder, const std::string& shape) {
     if (shape.empty()) return {};
     for (const std::string base : {"TRAINS/TRAINSET/" + folder + "/", std::string("TRAINS/OBJECTS/"), std::string("GLOBAL/SHAPES/")}) {
@@ -47,7 +95,10 @@ ConsistCarLook consist_read_look(const core::Vfs& vfs, const std::string& folder
     if (!look.definition.ok()) return look;
     look.read = true;
     if (!look.definition.shape.empty()) {
-        if (auto shape = core::VirtualPath::parse("TRAINS/TRAINSET/" + folder + "/" + look.definition.shape); shape && vfs.exists(*shape)) look.shape = *shape;
+        if (auto shape = core::VirtualPath::parse("TRAINS/TRAINSET/" + folder + "/" + look.definition.shape)) {
+            look.named = *shape;
+            if (vfs.exists(*shape)) look.shape = *shape;
+        }
     }
     look.own_freight = consist_found_shape(vfs, folder, look.definition.freight_shape);
     if (!look.shape.str().empty()) {

@@ -220,6 +220,10 @@ public:
     std::string shift_chosen(bool towards_tail);
     // Put where car `to` is (behind it when they come from ahead of it).
     std::string move_chosen(std::size_t to);
+    // Put together at a joint (before car `joint`; the cars' count: behind
+    // the last), in their order; the others keep theirs on either side of
+    // it. They stand so already: nothing, no step.
+    std::string move_chosen_to_joint(std::size_t joint);
     // Kept to be put into this consist or another one opened after it.
     std::string copy_chosen();
     std::string cut_chosen();

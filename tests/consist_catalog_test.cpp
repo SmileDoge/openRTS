@@ -3,13 +3,16 @@
 // section from what its file says, the search by the file's name, the
 // folder and the name for people, the cache file (a second start reads no
 // file that did not change, a changed one is read again), a few thousand
-// cars found at once, and the cars taken lately.
+// cars found at once, and the cars taken lately: kept in a file, shown in
+// an order that stays while their list is open. The files are written
+// whole, under a name beside of the process's own.
 
 #include <openrts/core/core.hpp>
 #include <openrts/core/vfs.hpp>
 #include <openrts/editor/consist.hpp>
 #include <openrts/editor/consist_catalog.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -193,6 +196,26 @@ int main() {
         check(total > 0, "something found among 6000");
         check(ms < 50.0, "a search of 6000 cards takes " + std::to_string(ms) + " ms");
         std::cout << "search of 6000 cards: " << ms << " ms\n";
+        // A car's card in a step, whatever the case of its names: the cars
+        // taken lately are looked up each time their list is put together.
+        const auto lookups = std::chrono::steady_clock::now();
+        std::size_t right = 0;
+        for (int k = 0; k < 2000; ++k) {
+            const int i = (k * 37) % 6000;
+            const auto index = big.index_of({.folder = "FOLDER" + std::to_string(i / 20), .name = "Car_" + std::to_string(i), .engine = i % 7 == 0});
+            if (index && *index == static_cast<std::size_t>(i)) ++right;
+        }
+        const auto lookups_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - lookups).count();
+        check(right == 2000, "every car's card found by the car: " + std::to_string(right) + " of 2000");
+        check(!big.index_of({.folder = "Folder0", .name = "car_20", .engine = false}) && !big.index_of({.folder = "Folder0", .name = "car_1", .engine = true}),
+              "no card for a car of another folder or another kind");
+        check(lookups_ms < 100.0, "2000 cards looked up among 6000 take " + std::to_string(lookups_ms) + " ms");
+        std::cout << "2000 cards looked up among 6000: " << lookups_ms << " ms\n";
+        // Listed again in another order: each car's card where it is now.
+        std::reverse(many.begin(), many.end());
+        big.set(nullptr, many);
+        const auto moved = big.index_of({.folder = "folder0", .name = "CAR_3", .engine = false});
+        check(moved && *moved == 5996 && big.cards()[*moved].item.name == "car_3", "listed in another order: the card is found where it is now");
     }
 
     // The cars taken lately: the latest first, each once, kept in a file.
@@ -210,6 +233,72 @@ int main() {
         check(loaded.items().size() == 2 && loaded.items()[0].folder == "WAG" && !loaded.items()[0].engine && loaded.items()[1].engine, "read back from its file");
         for (int i = 0; i < 40; ++i) loaded.add({.folder = "F", .name = "n" + std::to_string(i), .engine = false});
         check(loaded.items().size() == editor::StockRecent::most && loaded.items()[0].name == "n39", "no more than the most kept");
+    }
+
+    // The cars taken lately as a list that stays open shows them: a car of
+    // the list taken again stays where it is (the card under the mouse is
+    // the same car the next time), one it has not got comes before it, one
+    // no longer among the latest goes.
+    {
+        const auto names = [](const std::vector<editor::StockItem>& items) {
+            std::string out;
+            for (const auto& item : items) out += (out.empty() ? "" : " ") + item.name;
+            return out;
+        };
+        const auto car = [](const char* name) { return editor::StockItem{.folder = "Wag", .name = name, .engine = false}; };
+        editor::StockRecent recent;
+        for (const char* name : {"a", "b", "c"}) recent.add(car(name));
+        check(names(recent.items()) == "c b a", "taken: the latest first");
+        auto shown = recent.items(); // the list is opened
+        std::string taken;
+        for (int i = 0; i < 4; ++i) {
+            // The third card, taken four times.
+            taken += (taken.empty() ? "" : " ") + shown[2].name;
+            recent.add(shown[2]);
+            shown = editor::stock_recent_shown(shown, recent.items());
+        }
+        check(taken == "a a a a" && names(shown) == "c b a", "the third card taken four times is the same car: " + taken + "; shown " + names(shown));
+        check(names(recent.items()) == "a c b", "the cars taken lately themselves: the latest first");
+        recent.add(car("d"));
+        recent.add({.folder = "WAG", .name = "B", .engine = false});
+        shown = editor::stock_recent_shown(shown, recent.items());
+        check(names(shown) == "d c b a", "a car the list has not got comes before it: " + names(shown));
+        check(names(editor::stock_recent_shown(shown, {car("b"), car("e")})) == "e b", "a car no longer among the latest goes");
+        check(editor::stock_recent_shown({}, recent.items()).size() == recent.items().size(), "an empty list takes them all");
+    }
+
+    // A file written whole: beside it under a name of the process's own,
+    // then put in its place; what a writing cut short left there goes
+    // after an hour.
+    {
+        const auto folder = root / "whole";
+        const auto file = folder / "kept.txt";
+        check(editor::write_whole_file(file, "first") && editor::write_whole_file(file, "the second one"), "a file written, and written over");
+        std::string text;
+        {
+            std::ifstream in(file, std::ios::binary);
+            std::getline(in, text);
+        }
+        std::size_t files = 0;
+        for (std::filesystem::directory_iterator it(folder), end; it != end; ++it) ++files;
+        check(text == "the second one" && files == 1, "its bytes are the last written, nothing left beside it: " + std::to_string(files) + " file(s)");
+        // The name the old writing used is another's now: two that write it at once do not write through each other.
+        write(folder / "kept.txt.new", "another editor's, half written");
+        check(editor::write_whole_file(file, "third") && std::filesystem::exists(folder / "kept.txt.new"), "a file beside under the plain name is not this process's: left alone");
+        write(folder / "kept.txt.0000abcd.new", "left by a start cut short");
+        write(folder / "other.txt.0000abcd.new", "another file's");
+        std::filesystem::last_write_time(folder / "kept.txt.0000abcd.new", std::filesystem::file_time_type::clock::now() - std::chrono::hours(3));
+        std::filesystem::last_write_time(folder / "other.txt.0000abcd.new", std::filesystem::file_time_type::clock::now() - std::chrono::hours(3));
+        editor::drop_left_beside(file);
+        check(!std::filesystem::exists(folder / "kept.txt.0000abcd.new"), "what a start cut short left hours ago goes");
+        check(std::filesystem::exists(folder / "kept.txt.new") && std::filesystem::exists(folder / "other.txt.0000abcd.new") && std::filesystem::exists(file),
+              "a file written just now, another file's leftover and the file itself stay");
+        // Where a folder stands in the file's way nothing is written and nothing is left.
+        std::filesystem::create_directories(folder / "taken.txt");
+        check(!editor::write_whole_file(folder / "taken.txt", "x"), "a file that cannot be put in its place: not written");
+        files = 0;
+        for (std::filesystem::directory_iterator it(folder), end; it != end; ++it) ++files;
+        check(files == 4, "and nothing left beside it: " + std::to_string(files) + " entries");
     }
 
     // A dragged car's path and back.

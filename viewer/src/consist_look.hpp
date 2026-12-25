@@ -47,6 +47,7 @@ struct ConsistCarLook {
     bool read = false;
     formats::WagonDefinition definition;
     core::VirtualPath shape;       // empty: none, or its file is not there
+    core::VirtualPath named;       // the model its file names, there or not
     core::VirtualPath own_freight; // the car file's FreightAnim
     formats::ExteriorDetails details;
     bool fitted = false;
@@ -63,6 +64,11 @@ struct ConsistCarLook {
 // the files anew every few minutes whether any changed or not (its
 // reconcile): by its stamp a file is seen to have changed.
 [[nodiscard]] std::string consist_file_stamp(const core::Vfs& vfs, const core::VirtualPath& path);
+// The stamps of the files directly in a folder as one ("" none there): a
+// car's textures and the files beside its model (its .sd, openRTS's own)
+// lie in its folder; one of them changed, put there or taken away gives
+// another.
+[[nodiscard]] std::string consist_folder_stamp(const core::Vfs& vfs, const core::VirtualPath& folder);
 // A shape a car's files name: beside the car, among TRAINS/OBJECTS, in
 // GLOBAL/SHAPES; empty when it is nowhere.
 [[nodiscard]] core::VirtualPath consist_found_shape(const core::Vfs& vfs, const std::string& folder, const std::string& shape);

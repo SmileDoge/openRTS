@@ -175,7 +175,9 @@ private:
     std::string consist_rows_key_;
     std::string table_held_; // what the table's columns were made as wide as
     float below_height_ = 0.0f; // the buttons and the totals under the table, as last drawn
-    float stock_below_ = 0.0f; // the same under the list of the cars to take
+    // Under the cards to take: the buttons as last drawn, the line about
+    // the chosen car as it would be drawn.
+    float stock_buttons_ = 0.0f, stock_words_ = 0.0f;
     // On the track.
     bool on_track_ = false;
     bool has_mouse_ = false;

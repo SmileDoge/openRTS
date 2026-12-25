@@ -20,6 +20,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace openrts::editor {
@@ -96,6 +97,7 @@ private:
     std::vector<StockCard> cards_;
     std::vector<std::string> folded_; // each card's searched text, case folded
     std::vector<std::string> stamps_; // each known card's file as it was read ("" not yet)
+    std::unordered_map<std::string, std::size_t> places_; // each car's card (index_of in a step)
     std::size_t known_ = 0, from_cache_ = 0;
     std::uint64_t revision_ = 0;
     std::unique_ptr<Work> work_;
@@ -118,5 +120,18 @@ private:
     std::vector<StockItem> items_;
     std::uint64_t revision_ = 0;
 };
+// The cars taken lately as a list that stays open shows them: `shown`
+// keeps its order (the card under the mouse stays the same car when one is
+// taken), before it the cars of `recent` it has not got, without those
+// `recent` has no longer.
+[[nodiscard]] std::vector<StockItem> stock_recent_shown(const std::vector<StockItem>& shown, const std::vector<StockItem>& recent);
+
+// A file written whole: beside it under a name of this process's own, then
+// put in its place. A reader never sees half a file, two editors do not
+// write through each other, a disk that is full leaves the old file. False:
+// not written. (The catalogue's files and its cards' pictures.)
+bool write_whole_file(const std::filesystem::path& file, std::string_view bytes);
+// What such writing cut short left beside `file` an hour ago or more goes.
+void drop_left_beside(const std::filesystem::path& file);
 
 } // namespace openrts::editor

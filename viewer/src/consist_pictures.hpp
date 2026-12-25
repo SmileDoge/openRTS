@@ -5,16 +5,18 @@
 // picture stands it (consist_look.hpp), made on the processor
 // (assets::side_picture) on a loading thread, a few at a time, only for
 // the cards asked for lately. A picture made once is kept as a PNG in the
-// user's data folder (its name the hash of the car's files as they were:
-// a changed file's picture is made again), the folder held under a size:
-// the pictures longest unused go first. On the card: those shown lately,
-// at most `kept`.
+// user's data folder (its name the hash of the car's files as they were,
+// those of its folder with them: its textures, its model's .sd; a changed
+// file's picture is made again), the folder held under a size: the
+// pictures longest unused go first. On the card: those shown lately, at
+// most `kept`.
 
 #include <cstdint>
 #include <filesystem>
 #include <future>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -70,9 +72,16 @@ public:
         bool from_file = false;
         double ms = 0.0;
     };
-    // `held`: the identity of the picture there is already ("" none).
+    // The folders' stamps (consist_folder_stamp) while the files stand as
+    // they were published: the cars of a folder share its stamp.
+    struct Folders {
+        std::mutex guard;
+        std::map<std::string, std::string> stamps; // by the folder's key
+    };
+    // `held`: the identity of the picture there is already ("" none);
+    // `folders`: where the folders' stamps are kept (null: looked at anew).
     [[nodiscard]] static Made make(const core::Vfs& vfs, const std::filesystem::path& folder, const std::string& car_folder, const std::string& name, bool engine,
-                                   const std::string& held = {});
+                                   const std::string& held = {}, Folders* folders = nullptr);
     // The folder cleaned down to folder_after when it is over folder_most:
     // the files longest unused first. The bytes left.
     static std::uint64_t clean(const std::filesystem::path& folder, std::uint64_t most = folder_most, std::uint64_t after = folder_after);
@@ -104,6 +113,7 @@ private:
     std::uint64_t epoch_ = 0; // grows when what is being made no longer counts
     std::map<std::string, Entry> entries_;
     std::vector<Job> jobs_;
+    std::shared_ptr<Folders> folders_; // of generation_; what is being made holds its own
     // Pictures ImGui was given, dropped since: released two frames on (a
     // frame's windows are drawn after they were built).
     struct Retired {

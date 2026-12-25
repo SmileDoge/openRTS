@@ -643,6 +643,24 @@ std::string ConsistModel::move_chosen(const std::size_t to) {
                 [&](formats::ConsistDocument& document) { document.reorder(order); });
 }
 
+std::string ConsistModel::move_chosen_to_joint(const std::size_t joint) {
+    if (auto error = no_cars(selection_.cars); !error.empty()) return error;
+    if (joint > cars().size()) return tr("no such car in the consist");
+    // The cars not chosen ahead of the joint, the chosen ones, the rest.
+    std::vector<std::size_t> order;
+    order.reserve(cars().size());
+    for (std::size_t i = 0; i < joint; ++i)
+        if (!is_chosen(i)) order.push_back(i);
+    order.insert(order.end(), selection_.cars.begin(), selection_.cars.end());
+    for (std::size_t i = joint; i < cars().size(); ++i)
+        if (!is_chosen(i)) order.push_back(i);
+    bool moved = false;
+    for (std::size_t i = 0; i < order.size() && !moved; ++i) moved = order[i] != i;
+    if (!moved) return {};
+    return step(selection_.cars.size() == 1 ? tr("Move a car") : tr("Move cars"), after_order(order, selection_),
+                [&](formats::ConsistDocument& document) { document.reorder(order); });
+}
+
 std::string ConsistModel::copy_chosen() {
     if (auto error = no_cars(selection_.cars); !error.empty()) return error;
     clipboard_ = document_.blocks(selection_.cars);

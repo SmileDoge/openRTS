@@ -291,33 +291,41 @@ void ConsistWindow::toolbar() {
 }
 
 void ConsistWindow::stock_pane(const float height) {
-    ImGui::BeginChild("##stock", {0.0f, height});
+    // The pane does not scroll by itself: the catalogue is laid to its
+    // height, and the window gives it no less than it needs.
+    ImGui::BeginChild("##stock", {0.0f, height}, ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     look::section(tr("Cars to take"));
     // The catalogue (consist_catalog_view.hpp): the search, the sections,
-    // the cards; under it the chosen car and the buttons.
-    const float line = ImGui::GetTextLineHeightWithSpacing();
-    const float below = stock_below_ > 0.0f ? stock_below_ : line * 2.0f + ImGui::GetFrameHeightWithSpacing(); // as tall as it was last drawn
+    // the cards; under them the buttons, always in view, and over the
+    // buttons, where the pane has the room, a line about the chosen car.
+    // Both as tall as they were last drawn (the line: as it would be).
     const auto picked = catalog_.pane({.vfs = frame_.vfs, .held = frame_.held, .stock = &stock_, .listed = listed_generation_, .bridge = frame_.bridge, .user_data = frame_.user_data},
-                                      below);
-    const float under_list = ImGui::GetCursorPosY();
+                                      {.buttons = stock_buttons_ > 0.0f ? stock_buttons_ : ImGui::GetFrameHeightWithSpacing(),
+                                       .words = stock_words_ > 0.0f ? stock_words_ : ImGui::GetTextLineHeightWithSpacing()});
     std::optional<StockItem> add_now = picked.add;
     const StockItem* chosen = picked.chosen ? &*picked.chosen : nullptr;
+    std::string text;
     if (chosen) {
         const auto& info = stock_info(*chosen);
-        std::string text = chosen->name + " (" + chosen->folder + "): ";
+        text = chosen->name + " (" + chosen->folder + "): ";
         if (!info.file_there) text += tr("its file is not there");
         else if (!info.error.empty()) text += trf("not read: %s", info.error.c_str());
         else text += trf("%s, %.2f m, %.1f t, %d axles", kind_name(info, chosen->engine), static_cast<double>(info.length), static_cast<double>(info.mass) / 1000.0, info.axles);
-        ui::wrapped_text(text.c_str());
     } else {
-        ui::wrapped_hint(tr("Double click: to the end. Drag: to a place in the consist."));
+        text = tr("Double click: to the end. Drag: to a place in the consist.");
     }
+    stock_words_ = ImGui::CalcTextSize(text.c_str(), nullptr, false, ImGui::GetContentRegionAvail().x).y + ImGui::GetStyle().ItemSpacing.y;
+    if (picked.words) {
+        if (chosen) ui::wrapped_text(text.c_str());
+        else ui::wrapped_hint(text.c_str());
+    }
+    const float over_buttons = ImGui::GetCursorPosY();
     ImGui::BeginDisabled(!chosen || !model_.open());
     if (ui::wrapped_button(tr("Add to the end")) && chosen) add_now = *chosen;
     ui::same_line_for(tr("Put before the chosen car"));
     const bool before = ui::wrapped_button(tr("Put before the chosen car"));
     ImGui::EndDisabled();
-    stock_below_ = ImGui::GetCursorPosY() - under_list;
+    stock_buttons_ = ImGui::GetCursorPosY() - over_buttons;
     if (before && chosen && model_.open()) {
         const auto error = model_.add(model_.chosen(), *chosen);
         if (!error.empty()) say(error, true);
@@ -345,16 +353,8 @@ void ConsistWindow::side_view(const float height) {
     if (did.moved) {
         const auto [from, joint] = *did.moved;
         if (model_.is_chosen(from) && model_.selection().size() > 1) {
-            // The chosen cars as one to that joint: before the first car not
-            // chosen at or behind it, else behind the last one ahead of it.
-            std::optional<std::size_t> ahead, behind;
-            for (std::size_t i = 0; i < model_.cars().size(); ++i) {
-                if (model_.is_chosen(i)) continue;
-                if (i < joint) ahead = i;
-                else if (!behind) behind = i;
-            }
-            if (behind && model_.chosen() > *behind) done(model_.move_chosen(*behind));
-            else if (ahead && model_.chosen() < *ahead) done(model_.move_chosen(*ahead));
+            // The chosen cars as one to that joint, wherever they stood.
+            done(model_.move_chosen_to_joint(joint));
         } else if (joint != from && joint != from + 1) {
             // Let go at a joint (the car it goes before): the place it takes.
             done(model_.move(from, joint > from ? joint - 1 : joint));
@@ -418,7 +418,10 @@ void ConsistWindow::cars_table(const float height) {
             ImGui::Selectable(std::to_string(i + 1).c_str(), model_.is_chosen(i), ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap);
         if (row_clicked) choose_click(i);
         if (i == model_.chosen() && table_choice_ != i) {
-            ImGui::SetScrollHereY(0.5f);
+            // In a table two cars tall the chosen one is its first, whole:
+            // not half a car over it and half under.
+            if (const float row = ImGui::GetTextLineHeight() + 2.0f * ImGui::GetStyle().CellPadding.y; height < 4.0f * row) ImGui::SetScrollY(static_cast<float>(i) * row);
+            else ImGui::SetScrollHereY(0.5f);
             table_choice_ = i;
         }
         take_stock_drop(i);
@@ -700,6 +703,7 @@ void ConsistWindow::draw_window() {
         if (on_track_) (void)show_on_track(false);
         mark_on_track();
         views_.end_frame(frame_.bridge, true);
+        catalog_.end_frame();
         return;
     }
     draw_open_window();
@@ -711,6 +715,7 @@ void ConsistWindow::draw_window() {
         if (did.clicked) model_.choose(*did.clicked, did.range ? ConsistChoose::range : did.toggle ? ConsistChoose::toggle : ConsistChoose::replace);
     }
     views_.end_frame(frame_.bridge, !window_open_ || !model_.open());
+    catalog_.end_frame();
     finish_editing();
     // The train on the track follows the consist, its window's tab in front
     // or not (a car dropped from the Assets window beside it).
@@ -766,7 +771,11 @@ void ConsistWindow::draw_open_window() {
         ui::wrapped_hint(where.c_str());
 
         const float em = ImGui::GetFontSize();
-        const float height = (std::max)(ImGui::GetContentRegionAvail().y - ImGui::GetStyle().CellPadding.y * 2.0f - 1.0f, em * 17.0f);
+        // The panes are as tall as the window shows: what stands at a pane's
+        // foot is in view. No shorter than the catalogue needs for a whole
+        // row of cards and its buttons: a window with less room scrolls as
+        // a whole.
+        const float height = (std::max)(ImGui::GetContentRegionAvail().y - ImGui::GetStyle().CellPadding.y * 2.0f - 1.0f, (std::max)(em * 13.0f, catalog_.least_height()));
         // The cars' cards two in a row where the window is wide enough for
         // them beside the rest.
         const float cards = ImGui::GetContentRegionAvail().x >= em * 88.0f ? ConsistCatalogView::width_for(2) : (std::max)(em * 16.0f, ConsistCatalogView::width_for(1));
@@ -787,7 +796,9 @@ void ConsistWindow::draw_open_window() {
             const float lines = problems == 0 ? 1.0f : 1.0f + static_cast<float>((std::min)(problems, std::size_t{4}));
             const float below = (below_height_ > 0.0f ? below_height_ : ImGui::GetFrameHeightWithSpacing() * 2.2f) +
                                 ImGui::GetTextLineHeightWithSpacing() * lines + (problems == 0 ? 0.0f : ImGui::GetStyle().WindowPadding.y * 2.0f);
-            cars_table((std::max)(ImGui::GetContentRegionAvail().y - below, em * 7.0f));
+            // No lower than its heading and two cars: the buttons under it stay in view in a short pane.
+            const float table_least = 3.0f * (ImGui::GetTextLineHeight() + 2.0f * ImGui::GetStyle().CellPadding.y) + 2.0f;
+            cars_table((std::max)(ImGui::GetContentRegionAvail().y - below, table_least));
             totals_and_issues();
             ImGui::EndChild();
             ImGui::TableNextColumn();
