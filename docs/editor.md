@@ -3566,7 +3566,9 @@ Still planned:
   counts them with the ground's: "N tiles unsaved"); a tile emptied has
   its file removed. A file that is there but cannot be read (another
   program holds it) is told of and never written over, here as in the
-  scenes, the ground and the track's numbers.
+  scenes, the ground and the track's numbers. A file's name and the
+  `tile` in it must agree: one copied by hand under another tile's name
+  is refused by the editor and by the build, as is a name like `05_3`.
 - **Drawn** as any placement of the tile: static objects of the route
   streamer, UiDs from 0x80000000 (the scenes' objects from 1, the track
   scene's from 0x40000000). No renderer of their own yet: the levels of

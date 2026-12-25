@@ -94,6 +94,8 @@ std::optional<std::pair<std::int32_t, std::int32_t>> parse_scatter_tile_name(std
     if (split == std::string_view::npos) return std::nullopt;
     const auto x = whole(name.substr(0, split)), z = whole(name.substr(split + 1));
     if (!x || !z) return std::nullopt;
+    // As scatter_tile_name spells it: "05_3" is no tile's.
+    if (std::to_string(*x) + "_" + std::to_string(*z) != name) return std::nullopt;
     return std::pair{*x, *z};
 }
 
@@ -113,15 +115,21 @@ ScatterTile parse_scatter_tile(const std::string_view text, const std::string_vi
         return fail("its format is not \"openrts-scatter\"");
     if (const auto* version = root.find("version"); !version || !version->is_number() || version->number != scatter_version)
         return fail("its version is not " + std::to_string(scatter_version) + " (made by a newer openRTS?)");
-    if (const auto key = parse_scatter_tile_name(name)) {
-        tile.tile_x = key->first;
-        tile.tile_z = key->second;
+    const auto named = parse_scatter_tile_name(name);
+    if (named) {
+        tile.tile_x = named->first;
+        tile.tile_z = named->second;
     }
     if (const auto* at = root.find("tile")) {
         if (!at->is_array() || at->items.size() != 2 || !at->items[0].is_number() || !at->items[1].is_number())
             return fail(at->where() + ": tile is not [x, z]");
         tile.tile_x = static_cast<std::int32_t>(at->items[0].number);
         tile.tile_z = static_cast<std::int32_t>(at->items[1].number);
+        // Copied by hand under another tile's name: the game would show it at
+        // the one, the editor at the other.
+        if (named && (tile.tile_x != named->first || tile.tile_z != named->second))
+            return fail(at->where() + ": it is of the tile " + std::to_string(tile.tile_x) + ", " + std::to_string(tile.tile_z)
+                        + ", its name says " + std::to_string(named->first) + ", " + std::to_string(named->second));
     }
     if (const auto* models = root.find("models")) {
         if (!models->is_array()) return fail(models->where() + ": models is not a list");

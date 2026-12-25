@@ -70,6 +70,9 @@ struct ScatterBrush {
 };
 inline constexpr double scatter_least_radius = 1.0, scatter_most_radius = 500.0;
 inline constexpr double scatter_least_density = 0.01, scatter_most_density = 400.0;
+// Metres from a track's axis: every place tried looks for a track so far
+// around, and at a kilometre one stroke took most of a minute.
+inline constexpr double scatter_most_clearance = 50.0;
 // Along a platform nothing nearer its track's axis than this.
 inline constexpr double scatter_platform_clearance = 12.0;
 // A stroke plants this many at most (a slip of the density or the radius

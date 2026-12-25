@@ -108,7 +108,8 @@ struct BesidePlan {
     double length = 0.0;          // m, the new track's
     double sharpest = 0.0;        // m, its smallest radius (0: straight all along)
     double deviation = 0.0;       // m, its farthest from the exact offset
-    // Fitted with arcs (within half a millimetre); false: its curves kept
+    // Fitted with arcs (within half a millimetre, 3 cm where the laid
+    // track turns at a point); false: its curves kept
     // curves (each with its radius and transitions).
     bool fitted = false;
     std::string error;            // in the interface's language

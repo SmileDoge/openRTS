@@ -894,7 +894,13 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
             written = assets::write_container(container);
             if (!imported.warnings.empty()) r.state.message = imported.warnings.front();
         } else if (job.rule == Rule::scatter) {
-            const auto tile = assets::parse_scatter_tile(*bytes, utf8(job.file.filename()));
+            const auto name = utf8(job.file.filename());
+            if (!assets::parse_scatter_tile_name(name)) {
+                r.state.state = SourceState::State::failed;
+                r.state.message = name + ": its name is not <x>_<z>.scatter.json5";
+                return r;
+            }
+            const auto tile = assets::parse_scatter_tile(*bytes, name);
             if (!tile.ok()) {
                 r.state.state = SourceState::State::failed;
                 r.state.message = tile.error;

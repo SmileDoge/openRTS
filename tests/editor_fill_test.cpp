@@ -165,6 +165,11 @@ void files() {
               && assets::parse_scatter_tile_name("4_-5.scatter.json5.orc") == std::pair{4, -5} && !assets::parse_scatter_tile_name("4_5.scene.json5")
               && assets::scatter_tile_name(-3, 12) == "-3_12.scatter.json5",
           "a tile's file name both ways");
+    check(!assets::parse_scatter_tile_name("05_3.scatter.json5") && !assets::parse_scatter_tile_name("-0_3.scatter.json5"),
+          "a name no tile is looked for by is none");
+    const auto copied = assets::parse_scatter_tile(text, "4_12.scatter.json5");
+    check(!copied.ok() && copied.instances.empty() && copied.error.find("its name says 4, 12") != std::string::npos,
+          "a file copied under another tile's name is refused: " + copied.error);
 
     // What does not read says why.
     check(!assets::parse_scatter_tile("{format: \"other\", version: 1}", "0_0.scatter.json5").ok(), "another format is refused");

@@ -1599,7 +1599,7 @@ void TrackAids::add_tools(mcp::Endpoint& endpoint) {
                        "straights and plain curves between them, each curve stays a curve: an arc about the laid one's centre, its "
                        "radius less or more by the gap, its transitions shorter or longer to match (along a transition the spacing "
                        "is off by millimetres); other track (the run starting on a curve, a compound curve, formulas' transitions) "
-                       "is fitted with arcs within half a millimetre (fitted: true). preview true: nothing is laid, the answer "
+                       "is fitted with arcs within half a millimetre, 3 cm where the laid track turns at a point (fitted: true). preview true: nothing is laid, the answer "
                        "tells what would be; with the Track tool chosen it is shown in the Edit picture as after the clicks (Enter "
                        "there lays it; the gap and side given become the window's). Answers its object, length, sharpest radius "
                        "(0: straight), how far it is from the exact offset at most (deviation, m), its points and joints.",

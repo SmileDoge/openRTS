@@ -69,12 +69,13 @@ struct ScatterTile {
 void round_scatter(ScatterInstance& instance) noexcept;
 
 // "<x>_<z>.scatter.json5", and the tile of such a name (the built file's
-// too, ".orc" after it).
+// too, ".orc" after it); none for one spelled otherwise ("05_3"), which
+// would never be looked for by its tile.
 [[nodiscard]] std::string scatter_tile_name(std::int32_t tile_x, std::int32_t tile_z);
 [[nodiscard]] std::optional<std::pair<std::int32_t, std::int32_t>> parse_scatter_tile_name(std::string_view name);
 
-// A source read (`name`: its file's, for the errors and the tile when the
-// text names none) and written: an instance a line, in the order of their
+// A source read (`name`: its file's, for the errors and the tile: a text of
+// another tile, a file copied by hand, is refused) and written: an instance a line, in the order of their
 // numbers, the models no instance uses left out.
 [[nodiscard]] ScatterTile parse_scatter_tile(std::string_view text, std::string_view name);
 [[nodiscard]] std::string scatter_tile_text(const ScatterTile& tile);

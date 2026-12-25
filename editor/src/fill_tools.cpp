@@ -115,7 +115,7 @@ bool float_row(const char* label, const char* id, double& value, const float low
     base.limit_heights = bool_of(v.find("limit_heights"), base.limit_heights);
     base.height_min = number_of(v.find("height_min"), base.height_min);
     base.height_max = number_of(v.find("height_max"), base.height_max);
-    base.track_clearance = std::clamp(number_of(v.find("track_clearance"), base.track_clearance), 0.0, 1000.0);
+    base.track_clearance = std::clamp(number_of(v.find("track_clearance"), base.track_clearance), 0.0, scatter_most_clearance);
     base.clearings = std::clamp(number_of(v.find("clearings"), base.clearings), 0.0, 1.0);
     return base;
 }
@@ -815,7 +815,7 @@ void FillTools::brush_ui() {
                 brush_.height_max = top;
             }
         }
-        float_row(tr("Clearance from the track"), "##fill_clearance", brush_.track_clearance, 0.0f, 50.0f, tr("%.1f m"));
+        float_row(tr("Clearance from the track"), "##fill_clearance", brush_.track_clearance, 0.0f, static_cast<float>(scatter_most_clearance), tr("%.1f m"));
         float_row(tr("Clearings"), "##fill_clearings", brush_.clearings, 0.0f, 1.0f, "%.2f");
         row_label(tr("Seed"));
         const char* another = tr("Another seed##fill_seed");
@@ -957,7 +957,7 @@ void FillTools::add_tools(mcp::Endpoint& endpoint) {
                                        {"limit_heights", typed_schema("boolean", "Only between height_min and height_max.")},
                                        {"height_min", typed_schema("number", "Metres.")},
                                        {"height_max", typed_schema("number", "Metres.")},
-                                       {"track_clearance", typed_schema("number", "Metres from a track's axis.")},
+                                       {"track_clearance", typed_schema("number", "Metres from a track's axis, 0..50.")},
                                        {"clearings", typed_schema("number", "0: even; 1: thickets and wide clearings.")}},
                                       {"points"}),
         .changes = true,
