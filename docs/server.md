@@ -567,7 +567,23 @@ openRTS itself is the console (the user's choice, 2026-11-09):
     shunting order, its signals held at STOP_AND_PROCEED (RTS content's
     white invitation, `docs/reverse/multiplayer-protocol.md`), the train's
     signal mode left normal, each closed as the head passes it; its
-    approach locking is a train route's (3 minutes);
+    approach locking is a train route's (3 minutes). Since 2026-12-25
+    (testers: the invitation was given at an additional entry signal,
+    yellow, red, yellow, which has no light for it) the order is refused
+    when a train signal it would hold has no white lens ("signal ЧД has
+    no invitation light"): among the lamps of its mast's head types none
+    is white and of a lens's size, no smaller than half the head's
+    largest red, yellow, green or blue lamp, so a route indicator's
+    small lamps are not taken for one (`simulation::invitation_lamps`).
+    A head of white lamps alone standing apart from the mast, a signal
+    of its own within 10 m along the track and facing the same way
+    (the routes' `T_Head_I`), is the mast's lens too.
+    So on the maps, in the console's `route <train> invite` and `route from
+    invite` and over the wire; nothing is thrown or held, and the order
+    does not wait. A signal's "Open by the invitation signal..." on both
+    maps is grey there, "no invitation light" on its row. A signal that
+    works by itself or holds an aspect the dispatcher pinned is not the
+    order's to hold and is not asked;
   - cars in an earlier section: refused whatever the order ("train N stands
     on the way, M m ahead").
 

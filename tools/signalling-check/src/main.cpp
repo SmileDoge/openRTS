@@ -43,6 +43,15 @@
 //       console draws with an empty row between them and no platform there
 //       (diagram::spacing_gaps): the tracks, the metres, the columns, why the row
 //       stays; how many there were before the last step closed them
+//   openrts-signalling --root <game> --route Stepy_Priazovya --invitation [--list]
+//   openrts-signalling --root <game> --route "*" --invitation
+//       the train signals a train route starts from, by the invitation's light
+//       (signalling::invitation_light: a lunar-white lens on the mast, read from
+//       the heads' type names and, where a name does not say it, from the lamps
+//       of the route's sigcfg): entry, additional entry, exit and route signals
+//       with it and without; what STOP_AND_PROCEED and RESTRICTING light on the
+//       masts that have it; --list: each signal without the lens, and each
+//       whose names and lamps differ
 //
 // A tool for checking: its output is English.
 
@@ -56,11 +65,13 @@
 #include <openrts/diagram/builder.hpp>
 #include <openrts/formats/png_file.hpp>
 #include <openrts/formats/route_database.hpp>
+#include <openrts/formats/signal_config.hpp>
 #include <openrts/signalling/canonical.hpp>
 #include <openrts/signalling/derive_stations.hpp>
 #include <openrts/signalling/route_line.hpp>
 #include <openrts/signalling/world.hpp>
 #include <openrts/simulation/diamonds.hpp>
+#include <openrts/simulation/signals.hpp>
 #include <openrts/simulation/track_network.hpp>
 #include <openrts/ui/text.hpp>
 
@@ -71,6 +82,8 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <map>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -101,6 +114,8 @@ struct Options {
     std::string near;          // the marks with this text and what lies near them
     bool platforms = false;    // every station's platforms checked as their consoles draw them
     bool spacing = false;      // every station's empty rows between near neighbours, as its console draws them
+    bool invitation = false;   // the train signals by the invitation's light
+    bool list = false;         // with --invitation: each signal without the light
     int width = 1920, height = 1080;
 };
 
@@ -112,7 +127,9 @@ void usage() {
                "openrts-signalling --root <game> --route <name or \"*\"> --platforms\n"
                "  every station's platforms as their consoles draw them; \"*\": every route in ROUTES\n"
                "openrts-signalling --root <game> --route <name or \"*\"> --spacing\n"
-               "  the tracks side by side on the ground their consoles draw with an empty row between them, each with why\n",
+               "  the tracks side by side on the ground their consoles draw with an empty row between them, each with why\n"
+               "openrts-signalling --root <game> --route <name or \"*\"> --invitation [--list]\n"
+               "  the train signals with a lunar-white lens for the invitation and without; --list: each one without\n",
                stderr);
 }
 
@@ -601,6 +618,175 @@ int stretches_report(const simulation::TrackNetwork& network, const formats::Rou
     return 0;
 }
 
+// The invitation's light (rules 16, signalling::invitation_light): the train signals of the line as
+// the server builds it (with the route's sigcfg) that a train route starts from, by whether their mast
+// has a lunar-white lens: read from the heads' type names, and from the lamps where a name does not say
+// it (simulation::invitation_lamps: a white lamp of a lens's size), a head of white lamps alone standing
+// beside the mast counted to it (simulation::white_lens_apart). And what the routes' own aspects
+// light on the masts that have the lens: STOP_AND_PROCEED (the aspect the server holds for the
+// invitation) and RESTRICTING (the routes' white).
+struct InvitationTotals {
+    std::size_t routes = 0;
+    std::size_t with[4] = {}, without[4] = {}, unknown[4] = {}; // entry, additional entry, exit, route
+    std::size_t no_route = 0;     // train signals no train route starts from: nothing is asked there
+    std::size_t added = 0;        // with the lens by the lamps alone: the type names do not say it
+    std::size_t apart = 0;        // with the lens standing apart: a head of white lamps alone beside the mast
+    std::size_t names_only = 0;   // the white by the names, no white lens among the lamps
+    std::size_t unknown_bare = 0; // the lenses not read (asked as before), and by the lamps a train signal with no white lens
+    std::size_t no_types = 0;     // none of the mast's types is in sigcfg
+    std::size_t held_red = 0, held_white = 0, held_other = 0; // with the lens: what STOP_AND_PROCEED lights
+    std::size_t flashing = 0, steady = 0, no_white = 0;       // with the lens: RESTRICTING's white
+    void add(const InvitationTotals& o) {
+        routes += o.routes;
+        for (std::size_t k = 0; k < 4; ++k) {
+            with[k] += o.with[k];
+            without[k] += o.without[k];
+            unknown[k] += o.unknown[k];
+        }
+        no_route += o.no_route;
+        added += o.added;
+        apart += o.apart;
+        names_only += o.names_only;
+        unknown_bare += o.unknown_bare;
+        no_types += o.no_types;
+        held_red += o.held_red;
+        held_white += o.held_white;
+        held_other += o.held_other;
+        flashing += o.flashing;
+        steady += o.steady;
+        no_white += o.no_white;
+    }
+};
+
+void print_invitation_totals(const char* what, const InvitationTotals& t) {
+    static const char* const kinds[4] = {"entry", "additional entry", "exit", "route"};
+    std::printf("%s\n", what);
+    for (std::size_t k = 0; k < 4; ++k)
+        std::printf("  %-17s with the white lens %4zu, without %4zu, lenses not read %zu\n", kinds[k], t.with[k], t.without[k], t.unknown[k]);
+    std::printf("  train signals with no train route from them (not counted): %zu\n", t.no_route);
+    std::printf("  names against lamps: the lens by the lamps alone (added to the letters) %zu; the white by the names and no white lens among the "
+                "lamps %zu; lenses not read and no white lens among the lamps %zu; no type of the mast in sigcfg %zu\n",
+                t.added, t.names_only, t.unknown_bare, t.no_types);
+    std::printf("  the white lens standing apart (a head of white lamps alone beside the mast, counted with the lens): %zu\n", t.apart);
+    std::printf("  with the lens, STOP_AND_PROCEED lights: red %zu, a white lamp %zu, something else or nothing %zu\n", t.held_red, t.held_white, t.held_other);
+    std::printf("  with the lens, RESTRICTING lights the white: flashing %zu, steady %zu, not at all %zu\n", t.flashing, t.steady, t.no_white);
+}
+
+int invitation_report(core::Vfs& vfs, const std::string& name, InvitationTotals& all, const bool list) {
+    namespace sg = signalling;
+    using formats::SignalAspect;
+    using simulation::LightColour;
+    const auto route = core::VirtualPath::parse("ROUTES/" + name);
+    std::string error;
+    const auto network = route ? simulation::TrackNetwork::load(vfs, *route, &error) : nullptr;
+    if (!network) {
+        std::printf("%s: the route's track does not load: %s\n", name.c_str(), error.c_str());
+        return 1;
+    }
+    const auto database = formats::load_route_database(vfs, *route);
+    const auto config = formats::load_signal_config(vfs, *route);
+    if (!config.ok()) std::printf("%s: sigcfg does not read (%s): the lenses are the names' alone\n", name.c_str(), config.error.c_str());
+    // As the server's interlocking builds it: with the route's sigcfg.
+    const auto built = sg::build_route_line(*network, database, {}, {}, config.ok() ? &config : nullptr);
+    if (!built.ok()) {
+        std::printf("%s: the line does not build: %s\n", name.c_str(), built.error.c_str());
+        return 1;
+    }
+    const auto& line = *built.line;
+    const auto& in = *line.infra;
+    const auto& tdb = network->database();
+    // The letters by the heads' type names alone, by a signal's TDB item.
+    std::map<std::uint32_t, std::string> named;
+    const auto by_names_alone = sg::route_track(*network, database);
+    for (const auto& s : by_names_alone.signals)
+        for (const auto item : s.items) named.emplace(item, s.lenses);
+    // What an aspect lights on a type: the colours of its lamps, a white one flashing or not.
+    struct Lit {
+        bool red = false, white = false, white_flashing = false, other = false;
+    };
+    const auto colour_of = [&](const formats::SignalType& type, const std::uint32_t light) -> std::optional<LightColour> {
+        for (const auto& l : type.lights)
+            if (l.index == light)
+                if (const auto* c = config.find_colour(l.colour)) return simulation::light_colour(c->argb);
+        return std::nullopt;
+    };
+    const auto light_up = [&](Lit& out, const formats::SignalType& type, const SignalAspect aspect) {
+        for (const auto& a : type.aspects) {
+            if (a.aspect != aspect || a.draw_state_index < 0 || static_cast<std::size_t>(a.draw_state_index) >= type.draw_states.size()) continue;
+            for (const auto& d : type.draw_states[static_cast<std::size_t>(a.draw_state_index)].lights) {
+                const auto colour = colour_of(type, d.light);
+                if (!colour) continue;
+                if (*colour == LightColour::red) out.red = true;
+                else if (*colour == LightColour::white) (d.flashing ? out.white_flashing : out.white) = true;
+                else out.other = true;
+            }
+        }
+    };
+    InvitationTotals here;
+    here.routes = 1;
+    static const char* const kinds[4] = {"entry", "additional entry", "exit", "route"};
+    std::vector<std::string> lines;
+    for (std::size_t i = 0; i < in.signals.size(); ++i) {
+        const auto& s = in.signals[i];
+        if (s.als_only || (s.kind != sg::SignalKind::entry && s.kind != sg::SignalKind::exit && s.kind != sg::SignalKind::route)) continue;
+        const std::size_t k = s.kind == sg::SignalKind::entry ? (s.wrong_track ? 1 : 0) : s.kind == sg::SignalKind::exit ? 2 : 3;
+        bool train = false;
+        for (const auto id : in.routes_from(static_cast<sg::SignalId>(i))) train = train || in.at(id).kind == sg::RouteKind::train;
+        if (!train) {
+            ++here.no_route;
+            continue;
+        }
+        const bool lens = !s.lenses.empty() && sg::invitation_light(s);
+        ++(s.lenses.empty() ? here.unknown[k] : lens ? here.with[k] : here.without[k]);
+        // The mast by the names alone and by sigcfg.
+        std::string type_names, by_names;
+        std::vector<const formats::SignalType*> types;
+        Lit held, restricting;
+        if (i < line.binding.signal_items.size())
+            for (const auto item : line.binding.signal_items[i]) {
+                if (item >= tdb.items.size()) continue;
+                type_names += (type_names.empty() ? "" : " ") + tdb.items[item].name;
+                if (const auto it = named.find(item); it != named.end() && by_names.empty()) by_names = it->second;
+                const auto* type = config.ok() ? config.find_type(tdb.items[item].name) : nullptr;
+                if (!type) continue;
+                types.push_back(type);
+                light_up(held, *type, SignalAspect::stop_and_proceed);
+                light_up(restricting, *type, SignalAspect::restricting);
+            }
+        const auto lamps = simulation::invitation_lamps(types, config);
+        const bool white_name = by_names.find("Б") != std::string::npos;
+        std::string note;
+        if (config.ok() && types.empty()) {
+            ++here.no_types;
+            note = "no type of the mast in sigcfg";
+        } else if (config.ok() && s.lenses.empty()) {
+            if (lamps.missing()) {
+                ++here.unknown_bare;
+                note = "lenses not read (the invitation is asked as before); by the lamps a train signal with no white lens";
+            }
+        } else if (config.ok() && lens && !white_name) {
+            ++(lamps.white ? here.added : here.apart);
+            note = lamps.white ? "the white lens by the lamps, the type names do not say it" : "the white lens stands apart, a head of white lamps alone beside the mast";
+        } else if (config.ok() && white_name && !lamps.white) {
+            ++here.names_only;
+            note = "the white by the names, no white lens among the lamps";
+        }
+        if (lens && !types.empty()) {
+            ++(held.white || held.white_flashing ? here.held_white : held.red ? here.held_red : here.held_other);
+            ++(restricting.white_flashing ? here.flashing : restricting.white ? here.steady : here.no_white);
+        }
+        if (list && (!lens || !note.empty())) {
+            const auto station = s.station == sg::StationId::none ? std::string("-") : in.at(s.station).name;
+            lines.push_back("  " + station + " " + s.name + " (" + kinds[k] + "): lenses " + (s.lenses.empty() ? std::string("not read") : s.lenses) + "; types " +
+                            type_names + (note.empty() ? "" : "; " + note));
+        }
+    }
+    print_invitation_totals((name + ": train signals a train route starts from, by the invitation's light").c_str(), here);
+    for (const auto& l : lines) std::printf("%s\n", l.c_str());
+    all.add(here);
+    return 0;
+}
+
 // Every platform of every station as the station's console draws it (diagram::check_platforms;
 // dispatchers 2026-12-24, «проверь платформы везде»): the ones not drawn on their side within
 // diagram::platform_margin of their track's line over 3/4 of their length at least. And every
@@ -872,6 +1058,8 @@ int main(int argc, char** argv) {
         else if (a == "--near" && more) o.near = argv[++i];
         else if (a == "--platforms") o.platforms = true;
         else if (a == "--spacing") o.spacing = true;
+        else if (a == "--invitation") o.invitation = true;
+        else if (a == "--list") o.list = true;
         else if (a == "--no-crossings") o.no_crossings = true;
         else if (a == "--flyovers" && more) o.flyovers = static_cast<std::size_t>(std::atoi(argv[++i]));
         else if (a == "--items" && more) {
@@ -891,7 +1079,7 @@ int main(int argc, char** argv) {
             return 2;
         }
     }
-    if (o.route.empty() || (!o.stations && !o.all && !o.diamonds && !o.stretches && !o.platforms && !o.spacing && o.near.empty() && o.station.empty())) {
+    if (o.route.empty() || (!o.stations && !o.all && !o.diamonds && !o.stretches && !o.platforms && !o.spacing && !o.invitation && o.near.empty() && o.station.empty())) {
         usage();
         return 2;
     }
@@ -917,6 +1105,19 @@ int main(int argc, char** argv) {
         print_platform_totals(("every route: " + std::to_string(all.routes) + " routes, ").c_str(), all);
         return failed ? 1 : 0;
     }
+    if (o.invitation) {
+        InvitationTotals all;
+        if (o.route != "*") return invitation_report(vfs, o.route, all, o.list);
+        int failed = 0;
+        std::vector<std::string> routes;
+        std::error_code ec;
+        for (const auto& entry : std::filesystem::directory_iterator(o.root / "ROUTES", ec))
+            if (entry.is_directory(ec)) routes.push_back(core::path_text(entry.path().filename()));
+        std::sort(routes.begin(), routes.end());
+        for (const auto& name : routes) failed += invitation_report(vfs, name, all, o.list);
+        print_invitation_totals(("every route: " + std::to_string(all.routes) + " routes").c_str(), all);
+        return failed ? 1 : 0;
+    }
     const auto route = core::VirtualPath::parse("ROUTES/" + o.route);
     if (!route) {
         std::fprintf(stderr, "no route %s\n", o.route.c_str());
@@ -932,7 +1133,9 @@ int main(int argc, char** argv) {
     if (o.diamonds) return diamonds_report(*network, database, o.flyovers, o.items, o.no_crossings);
     if (o.stretches) return stretches_report(*network, database);
     const auto t1 = std::chrono::steady_clock::now();
-    const auto track = signalling::route_track(*network, database);
+    auto track = signalling::route_track(*network, database);
+    // The masts' white lenses by the route's sigcfg, as the server's line has them (rules 16).
+    if (const auto lamps = formats::load_signal_config(vfs, *route); lamps.ok()) signalling::add_white_lenses(track, network->database(), lamps);
     const auto stations = signalling::derive_stations(track, *network, database);
     const auto t2 = std::chrono::steady_clock::now();
     std::printf("%s: %zu pieces, %zu switches and ends, %zu named signals of %zu; loaded in %.0f ms, derived in %.0f ms\n", o.route.c_str(),

@@ -1108,7 +1108,8 @@ route instance's `source`, who asked a route that waits in the queue.
 Level 5: the graph's marks of the ДНЦ (possessions, warnings) and a
 train's marks by hand; a console of an older level is not sent them and
 its graph is without them, the journal's lines about them come to it as
-any other. The server says its own level in `sig_seated` (`level`; a
+any other. Level 6 (rules 16): the reason `invitation_no_light`. The
+server says its own level in `sig_seated` (`level`; a
 server that does not say it is of level 4), and a console offers its
 dispatcher nothing an older server has no words for.
 The state's words are all of level 4 (`state_level`), so a console of
@@ -5227,6 +5228,68 @@ and the login are what remains of this stage.
   - the change of item 16 of appendix 3 of the rules of operation (the
     entry signal before an exit signal open onto the wrong track) has
     no answer yet: left as it is.
+- **No invitation where the mast has no light for it** (rules 16,
+  2026-12-25; `invitation_light` in
+  `include/openrts/signalling/infrastructure.hpp`, the `Invitation`
+  branch of `conditions` in `signalling/src/commands.cpp`). The testers:
+  an additional entry signal, ЧД, with the lenses yellow, red, yellow
+  and no white one, was opened by the invitation from the console, which
+  wrote «огонь горит». The invitation is a lunar-white light, flashing;
+  a mast with no such lens has nothing to show it by. So the command is
+  asked only at a signal whose lenses (`Signal::lenses`, the letters the
+  diagram draws) have the white: an entry signal's own invitation
+  light, the white of an exit or a route signal's shunting indication,
+  which flashes for it. At a signal without it the command is refused,
+  nothing is locked, and the journal says why (`invitation_no_light`:
+  «на светофоре … нет пригласительного огня»); a train is let past such
+  a signal by an order, as past any signal that cannot be opened. A
+  signal with no lenses written (a line that gives none) is asked as
+  before: nothing is refused by a guess. The beat that keeps a lit
+  invitation is not asked about the lens. The console does not offer
+  the command there: the menu's and the object window's «Пригласительный…»
+  is grey with «нет пригласительного огня» beside it, and the directive
+  «ПС» answers a click on such a signal with «Нет пригласительного
+  огня: у светофора … нет лунно-белой линзы». The lenses are in the
+  infrastructure's text a console gets and not in its hash, so both
+  sides judge by the same letters.
+  On a route the lenses are read from the names of the signal's head
+  types (`head_letters` in `signalling/src/derive_stations.cpp`: a `W`
+  or an `I` is the white), and a name does not always say the white
+  one: `T_Head_YR_Gx_N` has a white lens under its green. So the line's
+  builder is given the route's sigcfg (`build_route_line`'s `lamps`: by
+  the server and by `openrts-arm --route`) and adds «Б» to a train
+  signal's letters where its mast has a white lens by its lamps
+  (`add_white_lenses` in `signalling/route/route_line.cpp`,
+  `simulation::invitation_lamps`): a white lamp no smaller than half
+  the head's largest red, yellow, green or blue one. A route
+  indicator's small whitish lamps are no lens (on the test installs a
+  white lens is 0.8 of the head's lens or more, an indicator's lamp
+  under 0.25), and whether an aspect lights the lens is not asked.
+  The lens may stand apart from the mast: on some routes the
+  invitation's white is a head of its own (`T_Head_I`: one white lamp,
+  function DISTANCE), a signal item 1 to 7 m along the track from the
+  mast's items, on the same vector node, facing the same way. So a
+  signal of white lamps alone within 10 m of the mast
+  (`simulation::invitation_head_reach`), on its piece and facing its
+  way, is the mast's lens too (`simulation::white_lens_apart`: no red,
+  yellow, green or blue lamp, and a white one no smaller than half the
+  mast's largest lens; a route indicator and a shunting signal with
+  its blue lamp are none).
+  `openrts-signalling --route <name|"*"> --invitation [--list]` counts
+  a route's train signals with and without the lens, names the signals
+  where the names and the lamps differ or the lens stands apart, and
+  says what STOP_AND_PROCEED and RESTRICTING light on the masts that
+  have it. The server's own routes (no interlocking) are judged by the
+  same lamps,
+  [server.md](server.md), "The dispatcher's console (in the game)".
+  What the mast shows in the world is not changed by these rules: the
+  unit holds STOP_AND_PROCEED (the signals' paragraph above), which the
+  routes' signal types draw with their red lamp, the flashing white
+  being their RESTRICTING aspect.
+  `openrts.signalling` (the trainer's НД with its lenses changed),
+  `openrts.signalling_net` (`test_invitation_light`: a console of this
+  level and of the programs before), `openrts.signalling_route`
+  (`test_white_lenses`), `openrts.signal` (`test_invitation_lamps`).
 - **The ДНЦ's way back.** A station's diagram opened from the line by a
   double click has «← Участок (Backspace)» in its toolbar: the button or
   the key shows the line's tab again.

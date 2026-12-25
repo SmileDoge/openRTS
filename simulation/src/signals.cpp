@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <set>
 #include <tuple>
 
@@ -1315,6 +1316,89 @@ std::vector<LitLight> head_lights(const SignalHead& head, const formats::SignalC
         out.push_back({.colour = *seen, .argb = colour->argb, .flashing = lit.flashing, .height = light->position[1]});
     }
     std::stable_sort(out.begin(), out.end(), [](const LitLight& a, const LitLight& b) { return a.height > b.height; });
+    return out;
+}
+
+namespace {
+
+std::optional<LightColour> lamp_colour(const formats::SignalLight& light, const formats::SignalConfig& config) {
+    const auto* colour = config.find_colour(light.colour);
+    return colour ? light_colour(colour->argb) : std::nullopt;
+}
+
+// A lens's size on a head: its largest red, yellow, green or blue lamp (the test installs' white
+// lenses are 0.8 of it or more, a route indicator's lamps under 0.25: 2026-12-25).
+float lens_size(const formats::SignalType& type, const formats::SignalConfig& config) {
+    float size = 0.0f;
+    for (const auto& light : type.lights) {
+        const auto colour = lamp_colour(light, config);
+        if (colour == LightColour::red || colour == LightColour::yellow || colour == LightColour::green || colour == LightColour::blue)
+            size = (std::max)(size, light.radius);
+    }
+    return size;
+}
+
+// The same of a mast: the largest of its heads'.
+float lens_size(const std::span<const formats::SignalType* const> types, const formats::SignalConfig& config) {
+    float size = 0.0f;
+    for (const auto* type : types)
+        if (type) size = (std::max)(size, lens_size(*type, config));
+    return size;
+}
+
+} // namespace
+
+InvitationLamps invitation_lamps(const std::span<const formats::SignalType* const> types, const formats::SignalConfig& config) {
+    InvitationLamps out;
+    const float mast = lens_size(types, config);
+    for (const auto* type : types) {
+        if (!type) continue;
+        float size = lens_size(*type, config);
+        if (size <= 0.0f) size = mast; // a head of white lamps alone: by the mast's lenses
+        for (const auto& light : type->lights) {
+            const auto colour = lamp_colour(light, config);
+            if (type->function == formats::SignalFunction::normal && (colour == LightColour::yellow || colour == LightColour::green)) out.train = true;
+            if (colour == LightColour::white && light.radius >= 0.5f * size) out.white = true;
+        }
+    }
+    return out;
+}
+
+bool white_lens_apart(const std::span<const formats::SignalType* const> mast, const std::span<const formats::SignalType* const> apart,
+                      const formats::SignalConfig& config) {
+    const float size = lens_size(mast, config);
+    if (size <= 0.0f || lens_size(apart, config) > 0.0f) return false;
+    for (const auto* type : apart) {
+        if (!type) continue;
+        for (const auto& light : type->lights)
+            if (lamp_colour(light, config) == LightColour::white && light.radius >= 0.5f * size) return true;
+    }
+    return false;
+}
+
+InvitationLamps invitation_lamps(const std::span<const SignalHead> all, const std::span<const std::uint32_t> heads, const formats::SignalConfig& config) {
+    std::vector<const formats::SignalType*> types;
+    types.reserve(heads.size());
+    const SignalHead* at = nullptr; // the mast's place: its first placed head
+    for (const auto h : heads) {
+        if (h >= all.size()) continue;
+        if (all[h].type) types.push_back(all[h].type);
+        if (!at && all[h].placed) at = &all[h];
+    }
+    auto out = invitation_lamps(types, config);
+    if (!out.missing() || !at) return out;
+    // Its white lens standing apart: the heads of another signal on the mast's node, facing its way,
+    // within the reach; those at one offset are one signal's.
+    std::map<double, std::vector<const formats::SignalType*>> beside;
+    for (std::uint32_t h = 0; h < all.size(); ++h) {
+        const auto& head = all[h];
+        if (!head.placed || !head.type || head.node != at->node || head.forward != at->forward) continue;
+        if (std::abs(head.offset - at->offset) > invitation_head_reach) continue;
+        if (std::find(heads.begin(), heads.end(), h) != heads.end()) continue;
+        beside[head.offset].push_back(head.type);
+    }
+    for (const auto& group : beside)
+        if (white_lens_apart(types, group.second, config)) out.white = true;
     return out;
 }
 

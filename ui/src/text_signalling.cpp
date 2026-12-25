@@ -152,6 +152,7 @@ std::span<const TextPair> signalling_texts() {
          "exit signal or by a written permission",
          "пригласительный на выходном %s не подаётся: он бывает только на двухпутном перегоне с автоблокировкой (или АЛСО); здесь поезд "
          "отправляется по выходному светофору или по письменному разрешению"},
+        {"signal %s has no invitation light", "на светофоре %s нет пригласительного огня"},
         {"green (a signal's light)", "зелёный"},
         {"lunar white", "лунно-белый"},
         {"closed (a signal)", "закрыт"},
@@ -347,6 +348,9 @@ std::span<const TextPair> signalling_texts() {
         {"no route is set", "маршрут не задан"},
         {"Invitation: hold RMB on the diagram", "Пригласительный: держите ПКМ на схеме"},
         {"Invitation… (responsible)", "Пригласительный… (ответственная)"},
+        {"no invitation light", "нет пригласительного огня"},
+        {"No invitation light:", "Нет пригласительного огня:"},
+        {"signal %s has no lunar-white lens", "у светофора %s нет лунно-белой линзы"},
         {"Reopen the signal", "Повторно открыть сигнал"},
         {"the signal needs no reopening", "повторное открытие не требуется"},
         {"Unblock the signal", "Снять блокировку сигнала"},

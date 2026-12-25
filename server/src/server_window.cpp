@@ -1940,7 +1940,11 @@ private:
             // it takes it.
             if (ImGui::MenuItem(tr("Open for a train route..."))) start_free_routing(menu_.signal, name, false);
             if (ImGui::MenuItem(tr("Open for a shunting route..."))) start_free_routing(menu_.signal, name, true);
-            if (ImGui::MenuItem(tr("Open by the invitation signal..."))) start_free_routing(menu_.signal, name, false, true);
+            // No white lens on the mast: nothing to show the invitation by, the order is refused there; the
+            // row says why (its right-hand text).
+            if (const bool light = game.invitation_light(*item);
+                ImGui::MenuItem(tr("Open by the invitation signal..."), light ? nullptr : tr("no invitation light"), false, light))
+                start_free_routing(menu_.signal, name, false, true);
             ImGui::Separator();
             // Its mode as RTS's console sets it: open for one train along the
             // junctions as they stand (till a train passes it), automatic

@@ -122,8 +122,14 @@ namespace openrts::signalling {
 // come to yet closes the route's signal at once (rules 1 to 14: it stayed
 // open over an unlocked section), and what is left of the route may be
 // cancelled (rules 1 to 14: refused as in use when the section was its first).
+// Rules 16 (2026-12-25): the invitation is asked only at a signal whose mast
+// has a lunar-white lens (infrastructure.hpp, invitation_light); at one
+// without it (an additional entry signal's yellow, red, yellow) the command
+// is refused with the reason invitation_no_light (rules 1 to 15: its route
+// was locked and the light counted as lit, though the mast had none to
+// light). A recording with an invitation at such a signal ends differently.
 inline constexpr int format_version = 3;
-inline constexpr int rules_version = 15;
+inline constexpr int rules_version = 16;
 
 [[nodiscard]] core::json5::Value state_value(const State& state, const Infrastructure& infra);
 // Empty on success, else what is wrong.

@@ -677,8 +677,15 @@ public:
     // RESTRICTING) and a reception by the invitation signal (a train route
     // onto an occupied track, its signals at STOP_AND_PROCEED, the white
     // invitation) may end in a section other cars stand in, stopping 5 m
-    // short of them; neither passes cars in an earlier section.
+    // short of them; neither passes cars in an earlier section. By the
+    // invitation signal only past train signals that have the light for it
+    // (invitation_light): one on the way without it refuses the order.
     enum class RouteKind : std::uint8_t { train, shunting, invitation };
+    // The signal of TDB item `item` has a light for the invitation, or is no
+    // train signal (simulation::invitation_lamps: a white lens among its
+    // mast's lamps). False: a train signal with no white lens, an additional
+    // entry signal's yellow, red, yellow.
+    [[nodiscard]] bool invitation_light(std::uint32_t item) const;
     bool set_route(std::uint32_t train, const std::vector<std::vector<std::uint32_t>>& stops, std::string& result,
                    RouteKind kind = RouteKind::train);
     bool cancel_route(std::uint32_t train, std::string& error);

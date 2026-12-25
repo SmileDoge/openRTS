@@ -136,6 +136,38 @@ struct LitLight {
 // (an invisible marker's "No Light").
 [[nodiscard]] std::vector<LitLight> head_lights(const SignalHead& head, const formats::SignalConfig& config);
 
+// A signal mast's lamps for the invitation, by its heads' types (null ones passed over). The invitation
+// is a lunar-white light, flashing: an entry signal's own lens for it, an exit or a route signal's
+// shunting white.
+//   train: a head of function NORMAL with a yellow or a green lamp, a train signal's (a shunting
+//          signal has neither);
+//   white: a white lens: a white lamp no smaller than half the head's largest red, yellow, green or
+//          blue lamp (of the mast's, on a head with none of those). A route indicator's small whitish
+//          lamps are not one. Whether an aspect of the type lights it is not asked: on the routes'
+//          types RESTRICTING lights it on most heads and nothing on some that have the lens.
+// A train signal without the white has nothing to show the invitation by: an additional entry signal
+// from the wrong track is often yellow, red, yellow.
+struct InvitationLamps {
+    bool train = false;
+    bool white = false;
+    [[nodiscard]] bool missing() const noexcept { return train && !white; }
+};
+[[nodiscard]] InvitationLamps invitation_lamps(std::span<const formats::SignalType* const> types, const formats::SignalConfig& config);
+// The white lens may stand apart from the mast's heads, a signal item of its own: RTS routes have such
+// a head (T_Head_I: one white lamp, function DISTANCE) 1 to 7 m along the track from the mast's
+// items, on the same vector node, facing the same way (the test installs, 2026-12-25). How far along
+// the track it is looked for:
+inline constexpr double invitation_head_reach = 10.0;
+// `apart`, the head types of another signal at such a place, is `mast`'s white lens: it has no red,
+// yellow, green or blue lamp, and a white one no smaller than half the mast's largest lens. A route
+// indicator (small lamps) and a shunting signal (its blue lamp) are none.
+[[nodiscard]] bool white_lens_apart(std::span<const formats::SignalType* const> mast, std::span<const formats::SignalType* const> apart,
+                                    const formats::SignalConfig& config);
+// The same of a mast's heads (indices into `all`, SignalSystem::heads()), a white lens standing apart
+// counted to it: the placed heads of `all` on its first placed head's node, facing its way, within
+// invitation_head_reach of it (those at one offset together, white_lens_apart).
+[[nodiscard]] InvitationLamps invitation_lamps(std::span<const SignalHead> all, std::span<const std::uint32_t> heads, const formats::SignalConfig& config);
+
 // A signal object along a train's way as RTS hands it to a locomotive DLL's
 // ALSN (SignalsInfo, 0x508520): the strongest aspect of its heads of each
 // function, which functions it has, and the speed the train obeys there.

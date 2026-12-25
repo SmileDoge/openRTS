@@ -452,6 +452,77 @@ void test_aspects(const std::shared_ptr<const sim::Line>& line) {
         }
     }
     {
+        // Rules 16: the invitation is a lunar-white light, so a mast without that lens has none. The additional
+        // entry signal НД as a real one is (yellow, red, yellow): refused at once with its own reason, nothing
+        // locked; the entry signal Н beside it keeps its invitation; lenses nobody wrote refuse nothing.
+        const auto& in = *line->infra;
+        const auto nd = in.signal("Берёзово:НД");
+        check(nd != SignalId::none && in.at(nd).wrong_track && !in.at(nd).lenses.empty() && invitation_light(in.at(nd)),
+              "the trainer's НД has its lenses, a white one among them");
+        check(invitation_light(in.at(in.signal("Берёзово:Н"))) && invitation_light(in.at(in.signal("Берёзово:НI"))),
+              "an entry signal and an exit signal with the white have the invitation's light");
+        check(!invitation_light(Signal{.lenses = "ЖКЖ"}) && !invitation_light(Signal{.lenses = "ЖЗК"}) && invitation_light(Signal{.lenses = "ЗЖКБ"}) &&
+                  invitation_light(Signal{}),
+              "no white lens: no light; with it, or with no lenses written: the light");
+        RouteEnd nd_end;
+        for (const auto id : in.routes_from(nd))
+            if (in.at(id).kind == RouteKind::train && nd_end.section == SectionId::none) nd_end.section = in.at(id).destination;
+        check(nd_end.section != SectionId::none, "a train route starts at НД");
+        const auto lit = [&](const std::string& lenses) {
+            auto changed = std::make_shared<Infrastructure>(in);
+            changed->signals[ix(nd)].lenses = lenses;
+            changed->finish();
+            check(changed->hash == in.hash, "the lenses are not of the infrastructure's hash");
+            auto other = std::make_shared<sim::Line>(*line);
+            other->infra = changed;
+            return other;
+        };
+        {
+            Rig rig(line);
+            rig.run(5);
+            const auto asked = rig.command(Invitation{nd, nd_end, false});
+            check(asked.outcome == Outcome::needs_confirmation, "НД with the white lens: the invitation is asked as before: " + rig.why(asked));
+        }
+        {
+            Rig rig(lit("ЖКЖ"));
+            rig.run(5);
+            const auto refused = rig.command(Invitation{nd, nd_end, false});
+            check(refused.outcome == Outcome::refused && refused.reasons.size() == 1 && refused.reasons.front().code == ReasonCode::invitation_no_light &&
+                      refused.reasons.front().subject == ref(nd),
+                  "НД with no white lens: the invitation is refused: " + rig.why(refused));
+            check(describe(refused.reasons, rig.in(), &rig.st()).find("НД") != std::string::npos, "the refusal names the signal: " + rig.why(refused));
+            check(rig.st().from_signal(rig.in(), nd) == nullptr && rig.st().signals[ix(nd)].shown == Aspect::red,
+                  "nothing is locked, the signal stays red");
+            check(rig.said(describe(refused.reasons, rig.in(), &rig.st())), "the refusal is a line of the journal with the same reason");
+            // With the reason given and a token too: no way round the window.
+            const auto forced = rig.command(Invitation{nd, nd_end, false}, "неисправность светофора", 12345);
+            check(forced.outcome == Outcome::refused && !forced.reasons.empty() && forced.reasons.front().code == ReasonCode::invitation_no_light,
+                  "nor with a confirmation: " + rig.why(forced));
+            // The button held with no invitation there: as before, nothing to hold.
+            const auto held = rig.command(Invitation{nd, nd_end, true});
+            check(held.outcome == Outcome::refused && !held.reasons.empty() && held.reasons.front().code == ReasonCode::no_route_from,
+                  "a hold with no invitation set is refused as it was: " + rig.why(held));
+            // The entry signal Н keeps its invitation, and the train route from НД is set as before.
+            Invitation entry;
+            entry.signal = rig.signal("Н");
+            entry.end.section = rig.section("3П");
+            const auto asked = rig.command(entry);
+            check(asked.outcome == Outcome::needs_confirmation, "the entry signal Н there is asked as before: " + rig.why(asked));
+            SetRoute train;
+            train.start = nd;
+            train.end = nd_end;
+            train.kind = RouteKind::train;
+            const auto set_ = rig.command(train);
+            check(set_.outcome == Outcome::done, "the train route from НД is set as before: " + rig.why(set_));
+        }
+        {
+            Rig rig(lit(""));
+            rig.run(5);
+            const auto asked = rig.command(Invitation{nd, nd_end, false});
+            check(asked.outcome == Outcome::needs_confirmation, "lenses not written: the invitation is not refused by a guess: " + rig.why(asked));
+        }
+    }
+    {
         // The names of the new aspects are written and read.
         for (const auto a : {Aspect::yellow_flashing, Aspect::yellow_white, Aspect::green_white, Aspect::two_yellow_white, Aspect::two_yellow_flashing_white}) {
             check(train_aspect(a), "a train goes by aspect " + name(a));

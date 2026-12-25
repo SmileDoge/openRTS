@@ -706,7 +706,7 @@ void test_works(const std::shared_ptr<const sim::Line>& line) {
     net.come(11, "Иванов", dsp);
     net.come(12, "Петров", dnc);
     net.come(13, "Старый", old_seat, wire::join_text(4)); // a console of the builds before
-    check(net.seats[11].server_level == console_level && console_level == 5, "the server says its level");
+    check(net.seats[11].server_level == console_level && console_level == 6, "the server says its level");
     net.run(60 * tps);
     const Tick now = net.room.simulator().tick();
 

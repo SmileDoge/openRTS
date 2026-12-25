@@ -106,6 +106,8 @@ enum class ReasonCode : std::uint8_t {
     invitation_wrong_track, // no invitation at %s for a departure onto the wrong track
     // Rules 8 (РУ-56-2018, 9.2).
     invitation_no_block, // no invitation at exit signal %s: only onto a double-track stretch with an automatic block
+    // Rules 16: the invitation is a lunar-white light, flashing; a mast without that lens shows none.
+    invitation_no_light, // signal %s has no invitation light
 };
 
 struct Reason {

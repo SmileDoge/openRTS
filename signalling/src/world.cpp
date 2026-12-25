@@ -628,6 +628,8 @@ std::string lenses_shown(const Infrastructure& in, const SignalId signal) {
     return lenses;
 }
 
+bool invitation_light(const Signal& signal) { return signal.lenses.empty() || signal.lenses.find("Б") != std::string::npos; }
+
 // A departure onto the wrong track: of a stretch with two tracks or more (a single track has none).
 bool World::Impl::wrong_way(const Route& r) const {
     return r.cls == RouteClass::departure && r.wrong_track && r.stretch != StretchId::none && in.at(r.stretch).tracks.size() >= 2;

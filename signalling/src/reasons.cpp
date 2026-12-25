@@ -154,6 +154,7 @@ std::string describe(const Reason& r, const Infrastructure& in, const State* st)
         return trf("no invitation at exit signal %s: it is given only onto a double-track stretch with an automatic block; here the train leaves "
                    "by the exit signal or by a written permission",
                    s.c_str());
+    case ReasonCode::invitation_no_light: return trf("signal %s has no invitation light", s.c_str());
     }
     return {};
 }

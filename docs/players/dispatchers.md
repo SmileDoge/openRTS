@@ -31,6 +31,8 @@ What the dispatcher does at the console:
   on the calling-on signal. The way is drawn on the map at once, and
   nothing changes until you confirm it. Then the switches are thrown and
   held until the tail passes, and the signals clear ahead of the train.
+  An order on the calling-on signal is refused past a train signal that
+  has no lunar-white lens ("signal ЧД has no invitation light").
 - **Station routes** from a list, like "Build a route" in the RTS server:
   the routes the train can take next, and a queue.
 - **Switches and signals:** throw a switch, lock it from the players, set

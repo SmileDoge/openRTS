@@ -1248,6 +1248,14 @@ void test_old_console(const std::shared_ptr<const sim::Line>& line) {
         for_level(2, later);
         check(later[0].code == ReasonCode::invitation_wrong_track && later[1].code == ReasonCode::not_built,
               "a console of rules 7 gets rules 8's reason as one it knows");
+        // Level 5 (the consoles before rules 16) has no word for a mast without the invitation's light.
+        std::vector<Reason> light{Reason{ReasonCode::invitation_no_light, {}, {}, -1, false}, Reason{ReasonCode::invitation_no_block, {}, {}, -1, false}};
+        auto today = light;
+        for_level(5, light);
+        check(light[0].code == ReasonCode::not_built && light[1].code == ReasonCode::invitation_no_block,
+              "a console of level 5 gets rules 16's reason as one it knows, and keeps what it knows");
+        for_level(console_level, today);
+        check(today[0].code == ReasonCode::invitation_no_light && console_level == 6, "this program's console gets it as it is");
         check(wire::join_level(wire::join_text(2)) == 2 && wire::join_level(wire::join_text()) == console_level && state_level == 4,
               "a console says its level; the state's words are whole from level 4");
     }
@@ -1358,6 +1366,91 @@ void test_old_console(const std::shared_ptr<const sim::Line>& line) {
           "the same person with this program sees the green and the lunar white");
 }
 
+// --- Rules 16: a console asks for the invitation at a signal with no lunar-white lens
+
+void test_invitation_light(const std::shared_ptr<const sim::Line>& line) {
+    // The line with Берёзово's additional entry signal НД as a real one is: yellow, red, yellow. Written in the
+    // station's layout: the server and its consoles read the lenses from the same text.
+    sim::LineFiles files = *line->files;
+    bool written = false;
+    for (auto& [name, text] : files.texts) {
+        if (name != "berezovo.layout.json5") continue;
+        const auto at = text.find("{name: \"НД\"");
+        const auto end = at == std::string::npos ? at : text.find('}', at);
+        if (end == std::string::npos) continue;
+        text.insert(end, ", lenses: \"ЖКЖ\"");
+        written = true;
+    }
+    const auto loaded = sim::load_line(std::move(files));
+    check(written && loaded.ok(), "the line with НД's lenses written is built: " + loaded.error);
+    if (!loaded.ok()) return;
+    const auto other = loaded.line;
+    const auto changed = other->infra;
+    const auto nd = changed->signal("Берёзово:НД");
+    check(nd != SignalId::none && changed->at(nd).lenses == "ЖКЖ" && changed->hash == line->infra->hash,
+          "НД is yellow, red, yellow there; the infrastructure's hash is the same");
+    if (nd == SignalId::none) return;
+    Invitation invite;
+    invite.signal = nd;
+    for (const auto id : changed->routes_from(nd))
+        if (changed->at(id).kind == RouteKind::train && invite.end.section == SectionId::none) invite.end.section = changed->at(id).destination;
+    check(invite.end.section != SectionId::none, "a train route starts at НД");
+    // The ДСП of Берёзово at a console of this program, then at one of the programs before.
+    const auto asked = [&](const bool older) {
+        Rig rig(other);
+        const auto& in = rig.in();
+        const auto berezovo = in.station("Берёзово");
+        Console c(older ? 31u : 32u, older ? "Старый" : "Новый", older);
+        rig.add(c);
+        rig.talk();
+        c.link->ask_seat(dsp_at(berezovo));
+        rig.talk();
+        rig.run(3);
+        Reply out;
+        check(c.link->session() != nullptr, "the console sits as the ДСП of Берёзово");
+        if (!c.link->session()) return out;
+        ask(c, RequestControl{berezovo, true});
+        for (int i = 0; i < 600 && !rig.st().stations[ix(berezovo)].directive; ++i) rig.run(1);
+        ask(c, AcceptControl{berezovo, true});
+        rig.run(3);
+        check(rig.st().stations[ix(berezovo)].control == Control::dsp && rig.st().stations[ix(berezovo)].user == c.user, "Берёзово is the console's");
+        // The automation's routes of the station are taken off (as test_old_console does).
+        for (int round = 0; round < 3; ++round) {
+            std::vector<RouteInstanceId> standing;
+            for (const auto& inst : rig.st().routes)
+                if (in.at(inst.route).station == berezovo) standing.push_back(inst.id);
+            for (const auto id : standing) ask(c, CancelRoute{id});
+            rig.run(80);
+        }
+        // The lenses come with the line: the console knows where the light is before it asks.
+        const auto infra = c.link->session()->hello().infra;
+        check(infra && infra->at(nd).lenses == "ЖКЖ" && !invitation_light(infra->at(nd)) && invitation_light(infra->at(infra->signal("Берёзово:Н"))),
+              "the console has the signals' lenses: no invitation's light at НД, one at Н");
+        const auto id = ask(c, invite);
+        rig.run(3);
+        const auto* reply = c.reply_to(id);
+        check(reply != nullptr, "the invitation is answered");
+        if (reply) out = *reply;
+        check(rig.st().from_signal(in, nd) == nullptr && rig.st().signals[ix(nd)].shown == Aspect::red, "the server locks nothing, НД stays red");
+        // The entry signal with the white beside it: asked as before.
+        Invitation entry;
+        entry.signal = in.signal("Берёзово:Н");
+        entry.end.section = in.section("Берёзово:3П");
+        const auto id2 = ask(c, entry);
+        rig.run(3);
+        check(c.reply_to(id2) && c.reply_to(id2)->outcome == Outcome::needs_confirmation, "the invitation at Н is asked as before");
+        return out;
+    };
+    const auto now = asked(false);
+    check(now.outcome == Outcome::refused && now.reasons.size() == 1 && now.reasons[0].code == ReasonCode::invitation_no_light &&
+              now.reasons[0].subject == ref(nd),
+          "the server refuses the invitation at НД by itself, with the reason: " + describe(now.reasons, *changed));
+    check(describe(now.reasons, *changed).find("НД") != std::string::npos, "the reason names the signal");
+    const auto old = asked(true);
+    check(old.outcome == Outcome::refused && old.reasons.size() == 1 && old.reasons[0].code == ReasonCode::not_built,
+          "a console of the programs before gets the refusal in words it knows");
+}
+
 int main() {
     const std::filesystem::path file = std::filesystem::path(OPENRTS_SOURCE_DIR) / "arm" / "demo" / "sim-line.json5";
     auto loaded = sim::load_line(file);
@@ -1373,6 +1466,7 @@ int main() {
     test_rubbish(loaded.line);
     test_flood(loaded.line);
     test_old_console(loaded.line);
+    test_invitation_light(loaded.line);
     if (failures != 0) {
         std::fprintf(stderr, "%d failed\n", failures);
         return 1;

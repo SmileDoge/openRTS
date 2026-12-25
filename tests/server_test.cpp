@@ -2334,6 +2334,218 @@ SCRIPT TestHead
           "a stretch whose block works by itself: the route ends at the exit: " + std::to_string(route_length()) + " m");
 }
 
+// A 4 km line as stretch_track's, with four train signals facing along it: item 0 at 1000 m with the
+// invitation's white, item 1 at 2000 m an additional entry signal's yellow, red, yellow, item 2 at
+// 3000 m with the white again, item 3 at 3500 m yellow, red, yellow again, its white lens standing
+// apart: item 4, a head of one white lamp 1.5 m along the track from it (the routes' T_Head_I).
+std::unique_ptr<simulation::TrackNetwork> invitation_track() {
+    std::string sections = "TrVectorSections ( 40 ";
+    for (int i = 0; i < 40; ++i) sections += section(0, i * 100.0);
+    sections += ") ";
+    const std::string nodes = "TrackNode ( 1 TrVectorNode ( " + sections +
+                              "TrItemRefs ( 5 TrItemRef ( 0 ) TrItemRef ( 1 ) TrItemRef ( 2 ) TrItemRef ( 3 ) TrItemRef ( 4 ) ) ) TrPins ( 1 1 " +
+                              pin(10, 1) + pin(11, 1) + ") )\n" +
+                              "TrackNode ( 10 TrEndNode ( 0 ) UiD ( 0 0 0 0 0 0 0 0 0 0 0 0 ) TrPins ( 1 0 " + pin(1, 1) + ") )\n" +
+                              "TrackNode ( 11 TrEndNode ( 0 ) UiD ( 0 0 0 0 0 0 0 0 0 0 0 0 ) TrPins ( 1 0 " + pin(1, 0) + ") )\n";
+    const std::string items = "SignalItem ( TrItemId ( 0 ) TrItemSData ( 1000 00000002 ) TrSignalType ( 00000000 0 0 T_Head_YGR_I ) )\n"
+                              "SignalItem ( TrItemId ( 1 ) TrItemSData ( 2000 00000002 ) TrSignalType ( 00000000 0 0 T_Head_YRY ) )\n"
+                              "SignalItem ( TrItemId ( 2 ) TrItemSData ( 3000 00000002 ) TrSignalType ( 00000000 0 0 T_Head_YGR_I ) )\n"
+                              "SignalItem ( TrItemId ( 3 ) TrItemSData ( 3500 00000002 ) TrSignalType ( 00000000 0 0 T_Head_YRY ) )\n"
+                              "SignalItem ( TrItemId ( 4 ) TrItemSData ( 3501.5 00000002 ) TrSignalType ( 00000000 0 0 T_Head_I ) )\n";
+    const std::string tdb =
+        "SIMISA@@@@@@@@@@JINX0T0t______\nTrackDB ( Serial ( 1 ) TrackNodes ( 11\n" + nodes + ") TrItemTable ( 5\n" + items + ") )\n";
+    auto library = formats::parse_track_sections(sections_text);
+    auto db = formats::parse_track_database(tdb);
+    check(library.ok() && db.ok(), "the invitation's track parses");
+    return std::make_unique<simulation::TrackNetwork>(std::move(db), std::move(library));
+}
+
+// A reception by the invitation signal on the server's own routes (the maps' «Open by the invitation
+// signal...», the console's `route <train> invite`, `route from invite`): only past train signals whose
+// mast has a white lamp (testers 2026-12-23: the invitation was given at an additional entry signal,
+// yellow, red, yellow, which has none). The order is refused with the signal's name before anything
+// is thrown or held; a train order and a shunting order the same way are as they were.
+void invitation_light_orders() {
+    auto network = invitation_track();
+    const auto car = car_definition();
+    auto config = std::make_shared<formats::SignalConfig>(formats::parse_signal_config(R"(SIMISA@@@@@@@@@@JINX0G0t______
+LightsTab ( 4
+	LightsTabEntry ( "Red Light" colour ( 255 255 20 28 ) )
+	LightsTabEntry ( "Yellow Light" colour ( 255 255 142 13 ) )
+	LightsTabEntry ( "Green Light" colour ( 255 0 255 130 ) )
+	LightsTabEntry ( "White Light" colour ( 255 215 243 255 ) )
+)
+SignalTypes ( 3
+	SignalType ( "T_Head_YGR_I"
+		SignalFnType ( NORMAL )
+		SignalLights ( 4
+			SignalLight ( 0 "Yellow Light" Position ( 0 3 0 ) Radius ( 0.1 ) )
+			SignalLight ( 1 "Green Light" Position ( 0 2.7 0 ) Radius ( 0.1 ) )
+			SignalLight ( 2 "Red Light" Position ( 0 2.4 0 ) Radius ( 0.1 ) )
+			SignalLight ( 3 "White Light" Position ( 0 2.1 0 ) Radius ( 0.1 ) )
+		)
+		SignalDrawStates ( 3
+			SignalDrawState ( 0 "Red" DrawLights ( 1 DrawLight ( 2 ) ) )
+			SignalDrawState ( 1 "White" DrawLights ( 1 DrawLight ( 3 SignalFlags ( FLASHING ) ) ) )
+			SignalDrawState ( 2 "Green" DrawLights ( 1 DrawLight ( 1 ) ) )
+		)
+		SignalAspects ( 3
+			SignalAspect ( STOP_AND_PROCEED "Red" )
+			SignalAspect ( RESTRICTING "White" )
+			SignalAspect ( CLEAR_2 "Green" )
+		)
+	)
+	SignalType ( "T_Head_YRY"
+		SignalFnType ( NORMAL )
+		SignalLights ( 3
+			SignalLight ( 0 "Yellow Light" Position ( 0 3 0 ) Radius ( 0.1 ) )
+			SignalLight ( 1 "Red Light" Position ( 0 2.7 0 ) Radius ( 0.1 ) )
+			SignalLight ( 2 "Yellow Light" Position ( 0 2.4 0 ) Radius ( 0.1 ) )
+		)
+		SignalDrawStates ( 3
+			SignalDrawState ( 0 "Stop" DrawLights ( 1 DrawLight ( 1 ) ) )
+			SignalDrawState ( 1 "Approach J" DrawLights ( 2 DrawLight ( 0 ) DrawLight ( 2 ) ) )
+			SignalDrawState ( 2 "White" DrawLights ( 1 DrawLight ( 1 ) ) )
+		)
+		SignalAspects ( 3
+			SignalAspect ( STOP_AND_PROCEED "Stop" )
+			SignalAspect ( RESTRICTING "White" )
+			SignalAspect ( APPROACH_2 "Approach J" )
+		)
+	)
+	SignalType ( "T_Head_I"
+		SignalFnType ( DISTANCE )
+		SignalLights ( 1
+			SignalLight ( 0 "White Light" Position ( 0 1.8 0 ) Radius ( 0.1 ) )
+		)
+		SignalDrawStates ( 1
+			SignalDrawState ( 0 "White" DrawLights ( 1 DrawLight ( 0 SignalFlags ( FLASHING ) ) ) )
+		)
+		SignalAspects ( 2
+			SignalAspect ( STOP_AND_PROCEED "White" )
+			SignalAspect ( RESTRICTING "White" )
+		)
+	)
+)
+SignalShapes ( 3
+	SignalShape ( "entry.s" "Entry" SignalSubObjs ( 1 SignalSubObj ( 0 "HEAD" "Head" SigSubType ( SIGNAL_HEAD ) SigSubSType ( "T_Head_YGR_I" ) ) ) )
+	SignalShape ( "extra.s" "Extra" SignalSubObjs ( 1 SignalSubObj ( 0 "HEAD" "Head" SigSubType ( SIGNAL_HEAD ) SigSubSType ( "T_Head_YRY" ) ) ) )
+	SignalShape ( "light.s" "Light" SignalSubObjs ( 1 SignalSubObj ( 0 "HEAD" "Head" SigSubType ( SIGNAL_HEAD ) SigSubSType ( "T_Head_I" ) ) ) )
+)
+ScriptFiles ( ScriptFile ( sigscr.dat ) )
+))"));
+    auto scripts = std::make_shared<formats::SignalScriptFile>(formats::compile_signal_scripts(R"(  header line padding for the 32-character start of the search
+SCRIPT T_Head_YGR_I
+	extern float state;
+	extern float draw_state;
+	extern float def_draw_state ();
+	state = SIGASP_STOP_AND_PROCEED;
+	draw_state = def_draw_state (state);
+SCRIPT T_Head_YRY
+	extern float state;
+	extern float draw_state;
+	extern float def_draw_state ();
+	state = SIGASP_STOP_AND_PROCEED;
+	draw_state = def_draw_state (state);
+SCRIPT T_Head_I
+	extern float state;
+	extern float draw_state;
+	extern float def_draw_state ();
+	state = SIGASP_STOP_AND_PROCEED;
+	draw_state = def_draw_state (state);
+)", config.get()));
+    std::vector<formats::WorldObjectPlacement> placements;
+    for (std::uint32_t i = 0; i < 5; ++i) {
+        formats::WorldObjectPlacement placement{.kind = formats::WorldObjectKind::signal,
+                                                .uid = i,
+                                                .shape_file = i == 1 || i == 3 ? "extra.s" : i == 4 ? "light.s" : "entry.s"};
+        placement.signal_units.push_back({.sub_object = 0, .track_item = i});
+        placements.push_back(placement);
+    }
+    simulation::SignalSystem signals(*network, config, scripts, placements);
+    signals.set_dispatched(true); // as the server runs them: every unit manual
+    check(config->ok() && signals.heads().size() == 5 && signals.stats().unplaced == 0 && signals.unit_count() == 5,
+          "the invitation's signals placed: " + config->error);
+    if (signals.heads().size() != 5 || signals.unit_count() != 5) return;
+
+    Recorder rec;
+    server::ServerOptions options;
+    options.route_id = "testroute";
+    options.consoles = true;
+    server::GameServer game(rec, options, *network, &signals);
+    game.set_signal_namer([](const std::uint32_t item) { return std::string(item == 0 ? "Ч" : item == 1 ? "ЧД" : item == 2 ? "ЧМ1" : "НД"); });
+    using Kind = server::GameServer::RouteKind;
+    std::string error, result;
+    double now = 0.0;
+    game.tick(now);
+    check(game.add_train(new_train(car, 1, 150.0, 2001), error) == 1u, "a train before the first signal: " + error);
+    game.tick(now += 0.05);
+    const auto mode = [&](const std::uint32_t item) {
+        const auto unit = signals.unit_of_item(item);
+        return unit ? signals.unit_mode(*unit) : simulation::UnitMode::automatic;
+    };
+    check(game.invitation_light(0) && !game.invitation_light(1) && game.invitation_light(2) && game.invitation_light(77),
+          "Ч and ЧМ1 have the invitation's light, ЧД has none; an item that is no signal is not said to lack it");
+    const std::string no_light = "signal ЧД has no invitation light";
+
+    // The map's order: past Ч only, then past ЧД too.
+    server::GameServer::RouteRequest past_first;
+    past_first.end = simulation::TrackLocation{1, 1800.0, true};
+    past_first.invitation = true;
+    const auto first = game.preview_route(1, past_first);
+    check(first.ok && first.error.empty(), "by the invitation signal past Ч, which has the light: " + first.error);
+    auto past_both = past_first;
+    past_both.end = simulation::TrackLocation{1, 2600.0, true};
+    const auto second = game.preview_route(1, past_both);
+    check(!second.ok && second.error == no_light, "by the invitation signal past ЧД is refused with its name: " + second.error);
+    check(!game.set_requested_route(1, past_both, result) && result == no_light && !game.route_leg(1), "and not set: " + result);
+    check(mode(0) == simulation::UnitMode::manual && mode(1) == simulation::UnitMode::manual && game.route_junctions(1).empty(),
+          "nothing held: the signals as they stood");
+    ui::set_ui_language(ui::UiLanguage::russian);
+    const auto second_ru = game.preview_route(1, past_both);
+    check(second_ru.error == "на светофоре ЧД нет пригласительного огня", "and in Russian: " + second_ru.error);
+    ui::set_ui_language(ui::UiLanguage::english);
+    // A way that ends at ЧД does not pass it.
+    auto up_to = past_first;
+    up_to.end = simulation::TrackLocation{1, 2000.0, true};
+    const auto third = game.preview_route(1, up_to);
+    check(third.ok, "a way that ends at ЧД does not pass it: by the invitation signal up to it: " + third.error);
+    // The same way as a train order and as a shunting order: as they were.
+    auto train_order = past_both;
+    train_order.invitation = false;
+    const auto as_train = game.preview_route(1, train_order);
+    check(as_train.ok, "a train order past ЧД is not refused for the light: " + as_train.error);
+    auto shunting_order = train_order;
+    shunting_order.shunting = true;
+    const auto as_shunting = game.preview_route(1, shunting_order);
+    check(as_shunting.ok, "nor a shunting order: " + as_shunting.error);
+
+    // The console's `route <train> invite <signal>`: to ЧМ1 the way passes Ч and ЧД.
+    check(!game.set_route(1, {{2}}, result, Kind::invitation) && result == no_light && !game.route_leg(1), "route 1 invite ЧМ1: refused, " + result);
+    // It does not wait for anything: asked again, refused again.
+    check(!game.set_route(1, {{2}}, result, Kind::invitation) && result == no_light, "and it is not left waiting: " + result);
+    // `route from invite <start> <signal>`: from ЧД itself, refused; from Ч up to ЧД, set.
+    check(!game.set_free_route(std::vector<std::uint32_t>{1}, {{2}}, Kind::invitation, result).has_value() && result == no_light,
+          "route from invite ЧД ЧМ1: refused, " + result);
+    const auto number = game.set_free_route(std::vector<std::uint32_t>{0}, {{1}}, Kind::invitation, result);
+    check(number.has_value(), "route from invite Ч ЧД (up to ЧД, not past it): set, " + result);
+    if (number) check(game.cancel_free_route(*number, result), "and cancelled: " + result);
+    // The order to Ч's own track: set, Ч held for it.
+    check(game.set_requested_route(1, past_first, result) && game.route_leg(1), "the order past Ч is set: " + result);
+    check(game.cancel_route(1, error), "and cancelled: " + error);
+    // A signal that works by itself is not the order's to hold: it is not asked for the light.
+    check(game.control_signal(1, server::GameServer::SignalAction::automatic, error), "ЧД on the automatic block: " + error);
+    const auto fourth = game.preview_route(1, past_both);
+    check(fourth.ok, "past ЧД working by itself the order is not refused: " + fourth.error);
+    // НД (item 3) is yellow, red, yellow as ЧД is, and its white lens stands apart: a head of one white
+    // lamp, a signal of its own 1.5 m along the track, facing the same way. It has the light.
+    check(game.invitation_light(3) && game.invitation_light(4), "a white head standing beside the mast is its invitation light");
+    auto past_apart = past_first;
+    past_apart.end = simulation::TrackLocation{1, 3700.0, true};
+    const auto fifth = game.preview_route(1, past_apart);
+    check(fifth.ok, "by the invitation signal past the mast whose white head stands apart: " + fifth.error);
+}
+
 // Protocol v2 (docs/net.md, "Protocol v2"): the hello and its refusals,
 // the trains' structures with lasting car numbers, train numbers never
 // given twice, one writer per train, pings and the silent closed.
@@ -8160,6 +8372,7 @@ int main(int argc, char** argv) {
     diamond_routes();
     section_hold();
     wrong_track_stretch();
+    invitation_light_orders();
     protocol_v2();
     mods_messages();
     world_for_joiners();

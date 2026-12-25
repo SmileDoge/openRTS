@@ -452,6 +452,11 @@ void Desk::ready(sg::CommandBody body, const sg::RouteId route) {
     }
 }
 
+void Desk::no_invitation_light(const sg::SignalId signal) {
+    notice_ = Notice{tr("No invitation light:"), trf("signal %s has no lunar-white lens", client_.infra().at(signal).name.c_str()), Tone::warn, {},
+                     time_ + 8.0};
+}
+
 void Desk::click(const diagram::Pick& pick) {
     selected_ = pick;
     if (notice_ && notice_->until == 0.0) notice_.reset();
@@ -518,6 +523,10 @@ void Desk::click(const diagram::Pick& pick) {
                              kind == sg::RouteKind::train ? trf("no train routes start from signal %s", pick.key.c_str())
                                                           : trf("no shunting routes start from signal %s", pick.key.c_str()),
                              Tone::warn, {}, time_ + 5.0};
+            return;
+        }
+        if (directive_ == Directive::invitation && !sg::invitation_light(in.at(signal))) {
+            no_invitation_light(signal);
             return;
         }
         pending_.start = signal;
@@ -684,6 +693,10 @@ void Desk::act(const std::string& action) {
             sg::RouteEnd end;
             end.section = r.destination != sg::SectionId::none ? r.destination : r.beyond;
             hold_ = Hold{signal, end, 0, false};
+        } else if (signal != sg::SignalId::none && !sg::invitation_light(in.at(signal))) {
+            // The menu's line is greyed there; a script's way here ends the same.
+            set_directive(Directive::train_route);
+            no_invitation_light(signal);
         } else {
             pending_.start = signal;
         }
@@ -783,8 +796,14 @@ std::vector<Desk::Act> Desk::acts(const diagram::Pick& pick) const {
         add(trf("Shunting route from %s…", name), "desk.shunt:" + k, !shunting, shunting ? "" : tr("no shunting routes start here"));
         add(trf("Cancel the route from %s", name), "desk.cancel:" + k, !inst, inst ? "" : tr("no route is set"));
         line();
-        if (inst && inst->invitation) add(tr("Invitation: hold RMB on the diagram"), "desk.invite:" + k, false, {}, true);
-        else add(tr("Invitation… (responsible)"), "desk.invite:" + k, !train, train ? "" : tr("no train routes start here"), true);
+        if (inst && inst->invitation) {
+            add(tr("Invitation: hold RMB on the diagram"), "desk.invite:" + k, false, {}, true);
+        } else {
+            // A mast with no lunar-white lens has nothing to show it by (rules 16): the interlocking refuses it too.
+            const bool light = sg::invitation_light(in.at(id));
+            add(tr("Invitation… (responsible)"), "desk.invite:" + k, !train || !light,
+                !train ? tr("no train routes start here") : light ? "" : tr("no invitation light"), true);
+        }
         if (!beyond_entries(in, id).empty()) add(tr("Out past the entry signal…"), "desk.beyond:" + k);
         if (const auto* out = beyond_past(id)) {
             if (out->consent_wanted) add(trf("Take back the request to go out past %s", name), "desk.beyond.cancel:" + k);

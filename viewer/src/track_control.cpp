@@ -1784,7 +1784,12 @@ void TrackControl::draw_menu(TrainView& trains, simulation::SignalSystem* signal
                 ImGui::Separator();
                 if (ImGui::MenuItem(tr("Open for a train route..."))) start_free_routing(*signals, menu_.signal, false, false);
                 if (ImGui::MenuItem(tr("Open for a shunting route..."))) start_free_routing(*signals, menu_.signal, true, false);
-                if (ImGui::MenuItem(tr("Open by the invitation signal..."))) start_free_routing(*signals, menu_.signal, false, true);
+                // No white lens on the mast: nothing to show the invitation by, and the server refuses
+                // the order there; the row says why (its right-hand text).
+                const bool light = menu_.signal >= signals->objects().size() ||
+                                   !simulation::invitation_lamps(signals->heads(), signals->objects()[menu_.signal].heads, signals->config()).missing();
+                if (ImGui::MenuItem(tr("Open by the invitation signal..."), light ? nullptr : tr("no invitation light"), false, light))
+                    start_free_routing(*signals, menu_.signal, false, true);
             }
             if (network_actions_.set_signal && signals && menu_.signal < signals->objects().size()) {
                 ImGui::Separator();

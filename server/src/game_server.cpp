@@ -1584,6 +1584,33 @@ struct GameServer::Impl {
         }
         return std::nullopt;
     }
+    // A reception by the invitation signal needs the light for it (the interlocking's rules 16 on the
+    // server's own routes): of the train signals the order would hold on its way (open_signals), the
+    // first whose mast has no white lens (simulation::invitation_lamps), by its name; none: each has
+    // one. The signal the way ends at is not passed and not asked.
+    [[nodiscard]] std::optional<std::string> no_invitation_light(const simulation::RouteLeg& leg) const {
+        if (!signals || !signals->dispatched()) return std::nullopt;
+        const double length = leg.length();
+        std::set<std::uint32_t> done;
+        std::optional<std::pair<double, std::uint32_t>> first; // its distance, its item
+        for (const auto& head : signals->heads()) {
+            const auto unit = signals->unit_of_item(head.track_item);
+            if (!head.placed || !unit || done.contains(*unit)) continue;
+            std::size_t span = 0;
+            const auto at = leg.locate(head.node, head.offset, 0, &span);
+            if (!at || span >= leg.spans.size() || leg.spans[span].forward != head.forward) continue;
+            done.insert(*unit);
+            if (*at > length - 1.0) continue;
+            if (route_system && route_system->owns_unit(*unit)) continue;
+            if (signals->unit_mode(*unit) != simulation::UnitMode::manual || signals->unit_pinned(*unit)) continue;
+            if (!simulation::invitation_lamps(signals->heads(), signals->unit_heads(*unit), signals->config()).missing()) continue;
+            if (!first || *at < first->first) first = std::pair{*at, head.track_item};
+        }
+        if (!first) return std::nullopt;
+        if (signal_namer)
+            if (auto name = signal_namer(first->second); !name.empty()) return name;
+        return std::to_string(first->second);
+    }
     // A train in a message: its id (the console's commands take it) and its
     // number, as the maps show it, where it has another.
     // The junctions thrown by hand (a console, the dispatcher, a player's
@@ -7995,6 +8022,13 @@ bool GameServer::restore_signal_defaults(std::string& error) {
     return true;
 }
 
+bool GameServer::invitation_light(const std::uint32_t item) const {
+    const auto* signals = impl_->signals;
+    if (!signals || !signals->dispatched()) return true;
+    const auto unit = signals->unit_of_item(item);
+    return !unit || !simulation::invitation_lamps(signals->heads(), signals->unit_heads(*unit), signals->config()).missing();
+}
+
 std::string GameServer::signal_report(const std::uint32_t item) const {
     const auto* signals = impl_->signals;
     if (!signals) return tr("the route's signals did not load");
@@ -8204,6 +8238,12 @@ bool GameServer::set_route(const std::uint32_t train, const std::vector<std::vec
     // The other trains on it, by its kind (Impl::fit_to_occupancy): a
     // train standing on it passes by itself, the route waits for it.
     auto leg = best->legs[0];
+    // By the invitation signal: each train signal of the way needs the light for it (no wait for that).
+    if (kind == RouteKind::invitation)
+        if (const auto without = impl.no_invitation_light(leg)) {
+            result = trf("signal %s has no invitation light", without->c_str());
+            return false;
+        }
     if (const auto why = impl.fit_to_occupancy(train, leg, kind)) {
         result = *why;
         impl.route_busy = true;
@@ -8230,6 +8270,13 @@ bool GameServer::hold_leg(const std::uint32_t train, const simulation::RouteLeg&
                           const bool shunting, const bool invitation) {
     auto& impl = *impl_;
     impl.requests.erase(train); // set_requested_route keeps its own after
+    // By the invitation signal: no signal of the way without the light for it, whoever asks.
+    if (invitation)
+        if (const auto without = impl.no_invitation_light(leg)) {
+            result = trf("signal %s has no invitation light", without->c_str());
+            impl.route_busy = false;
+            return false;
+        }
     // Its junctions and the routes coming the other way (Impl::leg_blocked).
     bool busy = false;
     if (const auto why = impl.leg_blocked(train, leg, busy)) {
@@ -8475,6 +8522,13 @@ GameServer::RoutePreview GameServer::preview_route(const std::uint32_t train, co
     auto leg = built->legs[0];
     const auto kind = request.invitation ? RouteKind::invitation : request.shunting ? RouteKind::shunting : RouteKind::train;
     const double whole = leg.length();
+    // By the invitation signal (as hold_leg takes the request: not a shunting order with the flag too):
+    // each train signal of the way needs the light for it.
+    if (request.invitation && !request.shunting)
+        if (const auto without = impl.no_invitation_light(leg)) {
+            out.error = trf("signal %s has no invitation light", without->c_str());
+            return out;
+        }
     if (const auto why = impl.fit_to_occupancy(train, leg, kind)) {
         out.error = *why;
         out.block = 2;
@@ -8650,6 +8704,11 @@ std::optional<std::uint32_t> GameServer::set_free_route(const std::vector<std::u
         result = tr("no free way from the start signal to the signal");
         return std::nullopt;
     }
+    if (kind == RouteKind::invitation)
+        if (const auto without = impl.no_invitation_light(*best)) {
+            result = trf("signal %s has no invitation light", without->c_str());
+            return std::nullopt;
+        }
     if (const auto why = impl.fit_to_occupancy(0, *best, kind)) {
         result = *why;
         return std::nullopt;

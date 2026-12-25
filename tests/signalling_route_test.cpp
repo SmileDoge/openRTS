@@ -21,6 +21,8 @@
 #include <openrts/core/virtual_path.hpp>
 #include <openrts/formats/route_database.hpp>
 #include <openrts/formats/route_world.hpp>
+#include <openrts/formats/signal_config.hpp>
+#include <openrts/formats/track_database.hpp>
 #include <openrts/signalling/canonical.hpp>
 #include <openrts/signalling/route_infrastructure.hpp>
 #include <openrts/signalling/occupancy.hpp>
@@ -2199,6 +2201,185 @@ void test_diamond() {
     check(got && got->phase != sg::Phase::waiting, "the train gone, it is set");
 }
 
+// A train signal's white lens its heads' type names do not say is read from the route's sigcfg
+// (sg::add_white_lenses, rules 16: the invitation is asked only where the mast has that lens). The
+// types as the routes' own are: T_Head_YR_Gx_N has a white lens under its green and a route indicator's
+// small lamps, T_Head_YR_G_N the indicator alone, T_Head_YRY is an additional entry signal's yellow,
+// red, yellow.
+void test_white_lenses() {
+    const auto config = formats::parse_signal_config(R"(SIMISA@@@@@@@@@@JINX0G0t______
+LightsTab ( 6
+	LightsTabEntry ( "Red Light" colour ( 255 255 20 28 ) )
+	LightsTabEntry ( "Yellow Light" colour ( 255 255 142 13 ) )
+	LightsTabEntry ( "Green Light" colour ( 255 0 255 130 ) )
+	LightsTabEntry ( "White Light" colour ( 255 215 243 255 ) )
+	LightsTabEntry ( "Blue Light" colour ( 255 31 117 254 ) )
+	LightsTabEntry ( "Route Light" colour ( 255 255 215 183 ) )
+)
+SignalTypes ( 6
+	SignalType ( "T_Head_YR_Gx_N"
+		SignalFnType ( NORMAL )
+		SignalLights ( 5
+			SignalLight ( 0 "Yellow Light" Position ( 0 3 0 ) Radius ( 0.49 ) )
+			SignalLight ( 1 "Red Light" Position ( 0 2.7 0 ) Radius ( 0.49 ) )
+			SignalLight ( 2 "Green Light" Position ( 0 2.4 0 ) Radius ( 0.49 ) )
+			SignalLight ( 3 "Route Light" Position ( 0.1 1.5 0 ) Radius ( 0.048 ) )
+			SignalLight ( 4 "White Light" Position ( 0 2.1 0 ) Radius ( 0.49 ) )
+		)
+		SignalDrawStates ( 2
+			SignalDrawState ( 0 "Red" DrawLights ( 1 DrawLight ( 1 ) ) )
+			SignalDrawState ( 1 "White" DrawLights ( 1 DrawLight ( 4 ) ) )
+		)
+		SignalAspects ( 2
+			SignalAspect ( STOP_AND_PROCEED "Red" )
+			SignalAspect ( RESTRICTING "White" )
+		)
+	)
+	SignalType ( "T_Head_YR_G_N"
+		SignalFnType ( NORMAL )
+		SignalLights ( 4
+			SignalLight ( 0 "Yellow Light" Position ( 0 3 0 ) Radius ( 0.49 ) )
+			SignalLight ( 1 "Red Light" Position ( 0 2.7 0 ) Radius ( 0.49 ) )
+			SignalLight ( 2 "Green Light" Position ( 0 2.4 0 ) Radius ( 0.49 ) )
+			SignalLight ( 3 "Route Light" Position ( 0.1 1.5 0 ) Radius ( 0.048 ) )
+		)
+		SignalDrawStates ( 2
+			SignalDrawState ( 0 "Red" DrawLights ( 1 DrawLight ( 1 ) ) )
+			SignalDrawState ( 1 "White" DrawLights ( 1 DrawLight ( 3 ) ) )
+		)
+		SignalAspects ( 2
+			SignalAspect ( STOP_AND_PROCEED "Red" )
+			SignalAspect ( RESTRICTING "White" )
+		)
+	)
+	SignalType ( "T_Head_YRY"
+		SignalFnType ( NORMAL )
+		SignalLights ( 3
+			SignalLight ( 0 "Yellow Light" Position ( 0 3 0 ) Radius ( 0.49 ) )
+			SignalLight ( 1 "Red Light" Position ( 0 2.7 0 ) Radius ( 0.49 ) )
+			SignalLight ( 2 "Yellow Light" Position ( 0 2.4 0 ) Radius ( 0.49 ) )
+		)
+		SignalDrawStates ( 1
+			SignalDrawState ( 0 "Stop" DrawLights ( 1 DrawLight ( 1 ) ) )
+		)
+		SignalAspects ( 2
+			SignalAspect ( STOP_AND_PROCEED "Stop" )
+			SignalAspect ( RESTRICTING "Stop" )
+		)
+	)
+	SignalType ( "T_Small_WB"
+		SignalFnType ( NORMAL )
+		SignalLights ( 2
+			SignalLight ( 0 "White Light" Position ( 0 1 0 ) Radius ( 0.3 ) )
+			SignalLight ( 1 "Blue Light" Position ( 0 0.7 0 ) Radius ( 0.3 ) )
+		)
+		SignalDrawStates ( 2
+			SignalDrawState ( 0 "Blue" DrawLights ( 1 DrawLight ( 1 ) ) )
+			SignalDrawState ( 1 "White" DrawLights ( 1 DrawLight ( 0 ) ) )
+		)
+		SignalAspects ( 2
+			SignalAspect ( STOP_AND_PROCEED "Blue" )
+			SignalAspect ( RESTRICTING "White" )
+		)
+	)
+	SignalType ( "T_Head_I"
+		SignalFnType ( DISTANCE )
+		SignalLights ( 1
+			SignalLight ( 0 "White Light" Position ( 0 1.8 0 ) Radius ( 0.49 ) )
+		)
+		SignalDrawStates ( 1
+			SignalDrawState ( 0 "White" DrawLights ( 1 DrawLight ( 0 SignalFlags ( FLASHING ) ) ) )
+		)
+		SignalAspects ( 1
+			SignalAspect ( RESTRICTING "White" )
+		)
+	)
+	SignalType ( "T_Head_Route_1"
+		SignalFnType ( INFO )
+		SignalLights ( 1
+			SignalLight ( 0 "Route Light" Position ( 0 4 0 ) Radius ( 0.048 ) )
+		)
+		SignalDrawStates ( 1
+			SignalDrawState ( 0 "On" DrawLights ( 1 DrawLight ( 0 ) ) )
+		)
+		SignalAspects ( 1
+			SignalAspect ( CLEAR_2 "On" )
+		)
+	)
+)
+)");
+    check(config.ok() && config.types.size() == 6, "the white lenses' sigcfg parses: " + config.error);
+    formats::TrackDatabase tdb;
+    const auto item = [&](const char* type) {
+        formats::TrackItem made;
+        made.kind = formats::TrackItemKind::signal;
+        made.name = type;
+        tdb.items.push_back(made);
+        return static_cast<std::uint32_t>(tdb.items.size() - 1);
+    };
+    sg::RouteTrack track;
+    const auto placed = [&](const std::uint32_t piece, const double offset, const int dir, const std::string& lenses, std::vector<std::uint32_t> items) {
+        sg::RouteTrack::Signal s;
+        s.piece = piece;
+        s.offset = offset;
+        s.dir = dir;
+        s.lenses = lenses;
+        s.items = std::move(items);
+        track.signals.push_back(std::move(s));
+    };
+    // Each on a piece of its own: nothing stands beside it.
+    const auto mast = [&](const std::string& lenses, std::vector<std::uint32_t> items) {
+        placed(static_cast<std::uint32_t>(track.signals.size()), 0.0, +1, lenses, std::move(items));
+    };
+    mast("ЖКЗ", {item("T_Head_YR_Gx_N")});                   // 0: the white lens the name does not say
+    mast("ЖКЖ", {item("T_Head_YRY")});                       // 1: an additional entry signal, no white lens
+    mast("ЖКЗ", {item("T_Head_YR_G_N")});                    // 2: a route indicator's lamps alone
+    mast("ЗЖКБ", {item("t_head_yr_gx_n")});                  // 3: the white among its letters already
+    mast("", {item("T_Head_YR_Gx_N")});                      // 4: no letters read
+    mast("СБ", {item("T_Small_WB")});                        // 5: a shunting signal
+    mast("ЖКЖ", {item("T_Head_YRY"), item("T_Small_WB")});   // 6: a shunting head with the white on the same mast
+    mast("ЖКЖ", {item("T_Head_YRY"), item("T_Missing"), 99}); // 7: a type sigcfg has not, an item that is not there
+    mast("ЖКЗ", {item("t_head_YR_GX_n")});                   // 8: the type's name in another case
+    // The white lens standing apart: a head of one white lamp (the routes' T_Head_I), a signal item of
+    // its own beside the mast's.
+    placed(100, 250.0, +1, "ЖКЖ", {item("T_Head_YRY")});     // 9: its white head 1.3 m along the piece
+    placed(100, 251.3, +1, "Б", {item("T_Head_I")});         // 10
+    placed(101, 250.0, +1, "ЖКЖ", {item("T_Head_YRY")});     // 11: the white head beside it faces the other way
+    placed(101, 251.3, -1, "Б", {item("T_Head_I")});         // 12
+    placed(102, 250.0, +1, "ЖКЖ", {item("T_Head_YRY")});     // 13: the white head 12 m along
+    placed(102, 262.0, +1, "Б", {item("T_Head_I")});         // 14
+    placed(103, 250.0, +1, "ЖКЖ", {item("T_Head_YRY")});     // 15: the white head of another piece
+    placed(104, 251.3, +1, "Б", {item("T_Head_I")});         // 16
+    placed(105, 250.0, -1, "ЖКЖ", {item("T_Head_YRY")});     // 17: a shunting signal and a route indicator beside it
+    placed(105, 248.0, -1, "СБ", {item("T_Small_WB")});      // 18
+    placed(105, 252.0, -1, "", {item("T_Head_Route_1")});    // 19
+    placed(106, 250.0, -1, "ЖКЖ", {item("T_Head_YRY")});     // 20: beside it a signal of a white and a blue head
+    placed(106, 247.0, -1, "СБ", {item("T_Head_I"), item("T_Small_WB")}); // 21
+    sg::add_white_lenses(track, tdb, config);
+    const auto lenses = [&](const std::size_t i) { return track.signals[i].lenses; };
+    check(lenses(0) == "ЖКЗБ", "a white lens the type's name does not say is added below the others: " + lenses(0));
+    check(lenses(1) == "ЖКЖ", "yellow, red, yellow stays without one: " + lenses(1));
+    check(lenses(2) == "ЖКЗ", "a route indicator's small lamps are no lens: " + lenses(2));
+    check(lenses(3) == "ЗЖКБ", "letters with the white already are left as they are: " + lenses(3));
+    check(lenses(4).empty(), "a signal with no letters read gets none: " + lenses(4));
+    check(lenses(5) == "СБ", "a shunting signal is left as it is: " + lenses(5));
+    check(lenses(6) == "ЖКЖБ", "a white lens of another head on the mast counts: " + lenses(6));
+    check(lenses(7) == "ЖКЖ", "an unknown type and an item that is not there add nothing: " + lenses(7));
+    check(lenses(8) == "ЖКЗБ", "the type is found whatever the case of its name: " + lenses(8));
+    check(lenses(9) == "ЖКЖБ" && lenses(10) == "Б", "a white head beside the mast, on its piece and facing its way, is the mast's lens: " + lenses(9));
+    check(lenses(11) == "ЖКЖ", "a white head facing the other way is not: " + lenses(11));
+    check(lenses(13) == "ЖКЖ", "nor one 12 m along: " + lenses(13));
+    check(lenses(15) == "ЖКЖ", "nor one of another piece: " + lenses(15));
+    check(lenses(17) == "ЖКЖ", "a shunting signal and a route indicator beside the mast are no lens of it: " + lenses(17));
+    check(lenses(20) == "ЖКЖ", "nor the white lamp of a signal that has a blue one: " + lenses(20));
+    // The interlocking's question by those letters (rules 16).
+    sg::Signal with, without, unread;
+    with.lenses = lenses(0);
+    without.lenses = lenses(1);
+    check(sg::invitation_light(with) && !sg::invitation_light(without) && sg::invitation_light(unread),
+          "the invitation's light by the letters: there, not there, not refused where no letters were read");
+}
+
 int main(int argc, char** argv) {
     core::Utf8CommandLine command_line(argc, argv);
     core::utf8_console();
@@ -2240,6 +2421,7 @@ int main(int argc, char** argv) {
     test_occupancy();
     test_way();
     test_text();
+    test_white_lenses();
     if (argc > 1) content(core::utf8_path(argv[1]));
     if (failures == 0) std::printf("signalling route: all checks passed\n");
     return failures == 0 ? 0 : 1;

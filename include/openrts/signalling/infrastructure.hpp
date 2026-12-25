@@ -302,4 +302,10 @@ private:
 // мигающий» is drawn as one yellow flashing, which no exit signal shows.
 [[nodiscard]] std::string lenses_shown(const Infrastructure& in, SignalId signal);
 
+// The signal has a light for the invitation (rules 16): a lunar-white lens on its mast, an entry
+// signal's own one or the white of an exit or a route signal's shunting indication, which flashes for
+// it. An additional entry signal from the wrong track often has none (yellow, red, yellow). Lenses not
+// written (a line that gives none): taken as there, nothing is refused by a guess.
+[[nodiscard]] bool invitation_light(const Signal& signal);
+
 } // namespace openrts::signalling

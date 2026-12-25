@@ -986,6 +986,291 @@ void test_head_lights() {
     check(simulation::head_lights(head, config).empty(), "an invisible marker's No Light: no lights");
 }
 
+// A mast's lamps for the invitation (simulation::invitation_lamps), on types made as the routes' own
+// are: an entry signal's two heads (the side way's with the invitation's own white), an additional
+// entry signal (yellow, red, yellow: RESTRICTING draws its red), an exit signal with the shunting
+// white, one whose white lens RESTRICTING does not light (it burns with the yellow flashing alone), a
+// head with a route indicator's small whitish lamps built in, with a white lens under them and
+// without, a shunting signal, a route indicator of its own.
+const std::string invitation_config = R"(SIMISA@@@@@@@@@@JINX0G0t______
+LightsTab ( 7
+	LightsTabEntry ( "Red Light" colour ( 255 255 20 28 ) )
+	LightsTabEntry ( "Yellow Light" colour ( 255 255 142 13 ) )
+	LightsTabEntry ( "Green Light" colour ( 255 0 255 130 ) )
+	LightsTabEntry ( "White Light" colour ( 255 215 243 255 ) )
+	LightsTabEntry ( "Blue Light" colour ( 255 31 117 254 ) )
+	LightsTabEntry ( "Route Light" colour ( 255 255 215 183 ) )
+	LightsTabEntry ( "No Light" colour ( 0 0 0 0 ) )
+)
+SignalTypes ( 10
+	SignalType ( "T_Head_YG_R"
+		SignalFnType ( NORMAL )
+		SignalLights ( 3
+			SignalLight ( 0 "Yellow Light" Position ( 0 3 0 ) Radius ( 0.49 ) )
+			SignalLight ( 1 "Green Light" Position ( 0 2.7 0 ) Radius ( 0.49 ) )
+			SignalLight ( 2 "Red Light" Position ( 0 2.4 0 ) Radius ( 0.49 ) )
+		)
+		SignalDrawStates ( 3
+			SignalDrawState ( 0 "Red" DrawLights ( 1 DrawLight ( 2 ) ) )
+			SignalDrawState ( 1 "White" DrawLights ( 1 DrawLight ( 2 ) ) )
+			SignalDrawState ( 2 "Green" DrawLights ( 1 DrawLight ( 1 ) ) )
+		)
+		SignalAspects ( 3
+			SignalAspect ( STOP_AND_PROCEED "Red" )
+			SignalAspect ( RESTRICTING "White" )
+			SignalAspect ( CLEAR_2 "Green" )
+		)
+	)
+	SignalType ( "T_Head_Yx_RY_I"
+		SignalFnType ( NORMAL )
+		SignalLights ( 4
+			SignalLight ( 0 "Yellow Light" Position ( 0 3 0 ) Radius ( 0.49 ) )
+			SignalLight ( 1 "Red Light" Position ( 0 2.4 0 ) Radius ( 0.49 ) )
+			SignalLight ( 2 "Yellow Light" Position ( 0 2.1 0 ) Radius ( 0.49 ) )
+			SignalLight ( 3 "White Light" Position ( 0 1.8 0 ) Radius ( 0.4 ) )
+		)
+		SignalDrawStates ( 3
+			SignalDrawState ( 0 "Red" DrawLights ( 1 DrawLight ( 1 ) ) )
+			SignalDrawState ( 1 "White" DrawLights ( 1 DrawLight ( 3 SignalFlags ( FLASHING ) ) ) )
+			SignalDrawState ( 2 "TwoYellow" DrawLights ( 2 DrawLight ( 0 ) DrawLight ( 2 ) ) )
+		)
+		SignalAspects ( 3
+			SignalAspect ( STOP_AND_PROCEED "Red" )
+			SignalAspect ( RESTRICTING "White" )
+			SignalAspect ( APPROACH_2 "TwoYellow" )
+		)
+	)
+	SignalType ( "T_Head_YRY"
+		SignalFnType ( NORMAL )
+		SignalLights ( 3
+			SignalLight ( 0 "Yellow Light" Position ( 0 3 0 ) Radius ( 0.49 ) )
+			SignalLight ( 1 "Red Light" Position ( 0 2.7 0 ) Radius ( 0.49 ) )
+			SignalLight ( 2 "Yellow Light" Position ( 0 2.4 0 ) Radius ( 0.49 ) )
+		)
+		SignalDrawStates ( 3
+			SignalDrawState ( 0 "Stop" DrawLights ( 1 DrawLight ( 1 ) ) )
+			SignalDrawState ( 1 "Approach J" DrawLights ( 2 DrawLight ( 0 ) DrawLight ( 2 ) ) )
+			SignalDrawState ( 2 "White" DrawLights ( 1 DrawLight ( 1 ) ) )
+		)
+		SignalAspects ( 3
+			SignalAspect ( STOP_AND_PROCEED "Stop" )
+			SignalAspect ( RESTRICTING "White" )
+			SignalAspect ( APPROACH_2 "Approach J" )
+		)
+	)
+	SignalType ( "T_Head_YG_RW"
+		SignalFnType ( NORMAL )
+		SignalLights ( 4
+			SignalLight ( 0 "Yellow Light" Position ( 0 3 0 ) Radius ( 0.49 ) )
+			SignalLight ( 1 "Green Light" Position ( 0 2.7 0 ) Radius ( 0.49 ) )
+			SignalLight ( 2 "Red Light" Position ( 0 2.4 0 ) Radius ( 0.49 ) )
+			SignalLight ( 3 "White Light" Position ( 0 2.1 0 ) Radius ( 0.49 ) )
+		)
+		SignalDrawStates ( 3
+			SignalDrawState ( 0 "Red" DrawLights ( 1 DrawLight ( 2 ) ) )
+			SignalDrawState ( 1 "White" DrawLights ( 1 DrawLight ( 3 ) ) )
+			SignalDrawState ( 2 "Green" DrawLights ( 1 DrawLight ( 1 ) ) )
+		)
+		SignalAspects ( 3
+			SignalAspect ( STOP_AND_PROCEED "Red" )
+			SignalAspect ( RESTRICTING "White" )
+			SignalAspect ( CLEAR_2 "Green" )
+		)
+	)
+	SignalType ( "T_Small_WB"
+		SignalFnType ( NORMAL )
+		SignalLights ( 2
+			SignalLight ( 0 "White Light" Position ( 0 1 0 ) Radius ( 0.3 ) )
+			SignalLight ( 1 "Blue Light" Position ( 0 0.7 0 ) Radius ( 0.3 ) )
+		)
+		SignalDrawStates ( 2
+			SignalDrawState ( 0 "Blue" DrawLights ( 1 DrawLight ( 1 ) ) )
+			SignalDrawState ( 1 "White" DrawLights ( 1 DrawLight ( 0 ) ) )
+		)
+		SignalAspects ( 2
+			SignalAspect ( STOP_AND_PROCEED "Blue" )
+			SignalAspect ( RESTRICTING "White" )
+		)
+	)
+	SignalType ( "T_Head_Route_1"
+		SignalFnType ( INFO )
+		SignalLights ( 2
+			SignalLight ( 0 "Route Light" Position ( 0 4 0 ) Radius ( 0.048 ) )
+			SignalLight ( 1 "No Light" Position ( 0 -1 0 ) Radius ( 0.01 ) )
+		)
+		SignalDrawStates ( 2
+			SignalDrawState ( 0 "Off" DrawLights ( 1 DrawLight ( 1 ) ) )
+			SignalDrawState ( 1 "On" DrawLights ( 1 DrawLight ( 0 ) ) )
+		)
+		SignalAspects ( 2
+			SignalAspect ( STOP_AND_PROCEED "Off" )
+			SignalAspect ( CLEAR_2 "On" )
+		)
+	)
+	SignalType ( "T_Head_YR_xW"
+		SignalFnType ( NORMAL )
+		SignalLights ( 4
+			SignalLight ( 0 "Yellow Light" Position ( 0 3 0 ) Radius ( 0.49 ) )
+			SignalLight ( 1 "Red Light" Position ( 0 2.7 0 ) Radius ( 0.49 ) )
+			SignalLight ( 2 "White Light" Position ( 0 2.1 0 ) Radius ( 0.49 ) )
+			SignalLight ( 3 "No Light" Position ( 0 -1 0 ) Radius ( 0.01 ) )
+		)
+		SignalDrawStates ( 3
+			SignalDrawState ( 0 "Red" DrawLights ( 1 DrawLight ( 1 ) ) )
+			SignalDrawState ( 1 "White" DrawLights ( 1 DrawLight ( 3 ) ) )
+			SignalDrawState ( 2 "YellowWhite" DrawLights ( 2 DrawLight ( 0 SignalFlags ( FLASHING ) ) DrawLight ( 2 ) ) )
+		)
+		SignalAspects ( 3
+			SignalAspect ( STOP_AND_PROCEED "Red" )
+			SignalAspect ( RESTRICTING "White" )
+			SignalAspect ( APPROACH_2 "YellowWhite" )
+		)
+	)
+	SignalType ( "T_Head_YR_Gx_N"
+		SignalFnType ( NORMAL )
+		SignalLights ( 6
+			SignalLight ( 0 "Yellow Light" Position ( 0 3 0 ) Radius ( 0.49 ) )
+			SignalLight ( 1 "Red Light" Position ( 0 2.7 0 ) Radius ( 0.49 ) )
+			SignalLight ( 2 "Green Light" Position ( 0 2.4 0 ) Radius ( 0.49 ) )
+			SignalLight ( 3 "Route Light" Position ( 0.1 1.5 0 ) Radius ( 0.048 ) )
+			SignalLight ( 4 "Route Light" Position ( -0.1 1.5 0 ) Radius ( 0.048 ) )
+			SignalLight ( 5 "White Light" Position ( 0 2.1 0 ) Radius ( 0.49 ) )
+		)
+		SignalDrawStates ( 3
+			SignalDrawState ( 0 "Red" DrawLights ( 1 DrawLight ( 1 ) ) )
+			SignalDrawState ( 1 "White" DrawLights ( 1 DrawLight ( 5 ) ) )
+			SignalDrawState ( 2 "Green" DrawLights ( 3 DrawLight ( 2 ) DrawLight ( 3 ) DrawLight ( 4 ) ) )
+		)
+		SignalAspects ( 3
+			SignalAspect ( STOP_AND_PROCEED "Red" )
+			SignalAspect ( RESTRICTING "White" )
+			SignalAspect ( CLEAR_2 "Green" )
+		)
+	)
+	SignalType ( "T_Head_YR_G_N"
+		SignalFnType ( NORMAL )
+		SignalLights ( 5
+			SignalLight ( 0 "Yellow Light" Position ( 0 3 0 ) Radius ( 0.49 ) )
+			SignalLight ( 1 "Red Light" Position ( 0 2.7 0 ) Radius ( 0.49 ) )
+			SignalLight ( 2 "Green Light" Position ( 0 2.4 0 ) Radius ( 0.49 ) )
+			SignalLight ( 3 "Route Light" Position ( 0.1 1.5 0 ) Radius ( 0.048 ) )
+			SignalLight ( 4 "Route Light" Position ( -0.1 1.5 0 ) Radius ( 0.048 ) )
+		)
+		SignalDrawStates ( 3
+			SignalDrawState ( 0 "Red" DrawLights ( 1 DrawLight ( 1 ) ) )
+			SignalDrawState ( 1 "White" DrawLights ( 2 DrawLight ( 3 ) DrawLight ( 4 ) ) )
+			SignalDrawState ( 2 "Green" DrawLights ( 1 DrawLight ( 2 ) ) )
+		)
+		SignalAspects ( 3
+			SignalAspect ( STOP_AND_PROCEED "Red" )
+			SignalAspect ( RESTRICTING "White" )
+			SignalAspect ( CLEAR_2 "Green" )
+		)
+	)
+	SignalType ( "T_Head_I"
+		SignalFnType ( DISTANCE )
+		SignalLights ( 2
+			SignalLight ( 0 "White Light" Position ( 0 1.8 0 ) Radius ( 0.49 ) )
+			SignalLight ( 1 "No Light" Position ( 0 -1 0 ) Radius ( 0.01 ) )
+		)
+		SignalDrawStates ( 2
+			SignalDrawState ( 0 "No Light" DrawLights ( 1 DrawLight ( 1 ) ) )
+			SignalDrawState ( 1 "White" DrawLights ( 1 DrawLight ( 0 SignalFlags ( FLASHING ) ) ) )
+		)
+		SignalAspects ( 2
+			SignalAspect ( STOP_AND_PROCEED "No Light" )
+			SignalAspect ( RESTRICTING "White" )
+		)
+	)
+)
+)";
+
+void test_invitation_lamps() {
+    const auto config = formats::parse_signal_config(invitation_config);
+    check(config.ok(), "invitation sigcfg: " + config.error);
+    std::vector<simulation::SignalHead> heads;
+    for (const char* name : {"T_Head_YG_R", "T_Head_Yx_RY_I", "T_Head_YRY", "T_Head_YG_RW", "T_Small_WB", "T_Head_Route_1", "T_Head_YR_xW", "T_Head_YR_Gx_N",
+                             "T_Head_YR_G_N"}) {
+        simulation::SignalHead head;
+        head.type = config.find_type(name);
+        check(head.type != nullptr, std::string("invitation sigcfg: type ") + name);
+        heads.push_back(head);
+    }
+    const auto lamps = [&](const std::vector<std::uint32_t>& mast) { return simulation::invitation_lamps(heads, mast, config); };
+    const auto entry = lamps({0, 1});
+    check(entry.train && entry.white && !entry.missing(), "an entry signal's mast: the invitation's own white on the side way's head");
+    const auto extra = lamps({2});
+    check(extra.train && !extra.white && extra.missing(), "an additional entry signal (yellow, red, yellow): a train signal with no white lens");
+    check(lamps({2, 5}).missing(), "a route indicator's small whitish lamps beside it are no lens");
+    const auto exit = lamps({3});
+    check(exit.train && exit.white && !exit.missing(), "an exit signal with the shunting white: that lens shows it");
+    const auto shunt = lamps({4});
+    check(!shunt.train && shunt.white && !shunt.missing(), "a shunting signal (blue, white) is no train signal: nothing is missing there");
+    check(!lamps({0}).white && lamps({0}).missing(), "the main way's head alone has no white");
+    check(!lamps({2, 4}).missing(), "a white lens on the mast, of whatever head, is the light (nothing refused by a guess)");
+    const auto unlit = lamps({6});
+    check(unlit.train && unlit.white, "a white lens RESTRICTING does not light is a lens all the same");
+    const auto indicator = lamps({7});
+    check(indicator.train && indicator.white, "a white lens under a built-in route indicator, the type's name without it");
+    check(lamps({8}).missing(), "the route indicator's lamps alone, lit at RESTRICTING, are no lens");
+    check(!lamps({}).missing() && !lamps({99}).missing(), "no head, a head that is not there: nothing missing");
+    simulation::SignalHead bare;
+    heads.push_back(bare);
+    check(!lamps({9}).missing(), "a head with no type: nothing missing");
+    // By the types themselves, as a line's builder asks with the track database's type names.
+    const std::vector<const formats::SignalType*> mast{config.find_type("T_Head_YRY"), nullptr, config.find_type("T_Head_Yx_RY_I")};
+    check(!simulation::invitation_lamps(mast, config).missing() && simulation::invitation_lamps(std::vector<const formats::SignalType*>{mast[0]}, config).missing(),
+          "the same by the heads' types, a null one passed over");
+    // The white lens standing apart: a head of one white lamp (the routes' T_Head_I), a signal item of
+    // its own some metres along the track from the mast's.
+    const auto types = [&](const std::initializer_list<const char*> names) {
+        std::vector<const formats::SignalType*> out;
+        for (const char* name : names) out.push_back(config.find_type(name));
+        return out;
+    };
+    check(config.find_type("T_Head_I") != nullptr, "invitation sigcfg: type T_Head_I");
+    check(simulation::white_lens_apart(types({"T_Head_YRY"}), types({"T_Head_I"}), config), "a head of one white lamp beside the mast is its white lens");
+    check(!simulation::white_lens_apart(types({"T_Head_YRY"}), types({"T_Head_Route_1"}), config), "a route indicator beside the mast is none");
+    check(!simulation::white_lens_apart(types({"T_Head_YRY"}), types({"T_Small_WB"}), config), "a shunting signal beside the mast (its blue lamp) is none");
+    check(!simulation::white_lens_apart(types({"T_Head_YRY"}), types({"T_Head_I", "T_Small_WB"}), config),
+          "nor a white lamp of a signal that has a coloured one");
+    check(!simulation::white_lens_apart(types({"T_Head_Route_1"}), types({"T_Head_I"}), config) &&
+              !simulation::white_lens_apart(types({}), types({"T_Head_I"}), config) && !simulation::white_lens_apart(types({"T_Head_YRY"}), types({}), config),
+          "no lens on the mast to measure by, nothing beside it: none");
+    // The same by the heads: the white head on the mast's node, facing its way, within the reach.
+    const auto placed = [&](const char* name, const std::uint32_t node, const double offset, const bool forward) {
+        simulation::SignalHead head;
+        head.type = config.find_type(name);
+        head.placed = true;
+        head.node = node;
+        head.offset = offset;
+        head.forward = forward;
+        return head;
+    };
+    std::vector<simulation::SignalHead> line;
+    line.push_back(placed("T_Head_YRY", 7, 100.0, true));     // 0: a mast
+    line.push_back(placed("T_Head_I", 7, 101.3, true));       // 1: its white head, 1.3 m on
+    line.push_back(placed("T_Head_YRY", 7, 300.0, true));     // 2: a mast, the white head beside it faces the other way
+    line.push_back(placed("T_Head_I", 7, 301.3, false));      // 3
+    line.push_back(placed("T_Head_YRY", 7, 500.0, true));     // 4: a mast, the white head 12 m along
+    line.push_back(placed("T_Head_I", 7, 512.0, true));       // 5
+    line.push_back(placed("T_Head_YRY", 8, 100.0, true));     // 6: a mast of another node, at the first one's offset
+    line.push_back(placed("T_Head_YRY", 7, 700.0, true));     // 7: a mast, a route indicator and a shunting signal beside it
+    line.push_back(placed("T_Head_Route_1", 7, 701.0, true)); // 8
+    line.push_back(placed("T_Small_WB", 7, 702.0, true));     // 9
+    line.push_back(placed("T_Head_YRY", 7, 900.0, true));     // 10: a mast, beside it a signal of a white and a blue head
+    line.push_back(placed("T_Head_I", 7, 903.0, true));       // 11
+    line.push_back(placed("T_Small_WB", 7, 903.0, true));     // 12
+    const auto at = [&](const std::vector<std::uint32_t>& mast_heads) { return simulation::invitation_lamps(line, mast_heads, config); };
+    check(at({0}).train && at({0}).white && !at({0}).missing(), "a white head 1.3 m along the track, facing the same way: the mast's lens");
+    check(at({2}).missing(), "a white head facing the other way is not the mast's");
+    check(at({4}).missing(), "nor one 12 m along the track");
+    check(at({6}).missing(), "nor one of another node");
+    check(at({7}).missing(), "a route indicator and a shunting signal beside the mast are no lens of it");
+    check(at({10}).missing(), "nor the white lamp of a signal that has a blue one");
+    check(!at({1}).train && !at({1}).missing(), "the white head itself is no train signal");
+}
+
 // The test install's entry signals (Novokuznetsk's T_Head_YB_RW): CLEAR_2
 // is a flashing yellow.
 void test_route_lights(const std::filesystem::path& root) {
@@ -1084,6 +1369,7 @@ int main(int argc, char* argv[]) {
     test_manual_repeater();
     test_signal_names();
     test_head_lights();
+    test_invitation_lamps();
     // With an installation (openrts.content.signal_names): Uspensk's names,
     // Novokuznetsk's entry signal lights.
     if (argc > 1) test_uspensk_names(argv[1]);

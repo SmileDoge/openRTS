@@ -159,6 +159,8 @@ private:
     void set_directive(Directive directive);
     // The permission to shunt beyond this entry signal that stands (or is being set); null: none.
     [[nodiscard]] const signalling::RouteInstance* beyond_past(signalling::SignalId entry) const;
+    // The strip's words for a signal with no lunar-white lens: no invitation is asked there (rules 16).
+    void no_invitation_light(signalling::SignalId signal);
     void click(const diagram::Pick& pick);
     void confirm();
     void drop();

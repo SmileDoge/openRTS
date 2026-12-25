@@ -724,6 +724,12 @@ void World::Impl::conditions(const Command& command, std::vector<Reason>& reason
                                              : c.end.section != SectionId::none ? ref(c.end.section) : ObjectRef{}));
                     return;
                 }
+                // Rules 16: a mast with no lunar-white lens has nothing to show the invitation by (an
+                // additional entry signal's yellow, red, yellow).
+                if (!invitation_light(in.at(c.signal))) {
+                    reasons.push_back(reason(ReasonCode::invitation_no_light, ref(c.signal)));
+                    return;
+                }
                 // РУ-56-2018, 3.2.4 (p. 7) and 9.2 (p. 11): no departure onto the wrong track by an invitation.
                 if (wrong_way(*r)) {
                     reasons.push_back(reason(ReasonCode::invitation_wrong_track, ref(c.signal)));

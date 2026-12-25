@@ -188,7 +188,9 @@ timed release (3 min a train route, 1 min a shunting one, as now). The
 white with the red) only while the ДСП holds it: as in МПЦ, the route
 prepared, the directive given, then ПКМ (the right mouse button) held until
 the train's head has passed the signal (the dispatcher among the testers,
-2026-12-13); no time-out. **Auto working** *(corrected)*: the route stays set after its
+2026-12-13); no time-out. Only at a signal whose mast has a lunar-white
+lens (rules 16, 2026-12-25): an additional entry signal's yellow, red,
+yellow has none. **Auto working** *(corrected)*: the route stays set after its
 train and locks again; a manual cancel ends it. Routes that ask for
 themselves (by a plan, or when a train approaches) are the automation's,
 outside the interlocking. **Changing a stretch's direction:** allowed

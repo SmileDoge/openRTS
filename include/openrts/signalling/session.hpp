@@ -310,7 +310,8 @@ public:
 //   3  rules 8: the reason invitation_no_block;
 //   4  rules 11: a route instance's `source` (who asked a route of the queue);
 //   5  the graph's marks of the ДНЦ and by hand (GraphMark: possession,
-//      warning, hand). Not sent to an older console: its graph is without them.
+//      warning, hand). Not sent to an older console: its graph is without them;
+//   6  rules 16: the reason invitation_no_light.
 // To a console of an older level the server writes the nearest of what that
 // console knows, in the state, in its changes and in the hash it checks its
 // copy against: such a console works as it did, without the new words. (A
@@ -318,7 +319,7 @@ public:
 // again without end.) A new word of the wire raises the level. A server says
 // its own in its answer to a seat (Hello::level): of an older one a console
 // asks nothing it has no words for.
-inline constexpr int console_level = 5;
+inline constexpr int console_level = 6;
 // The level the state's words are all known from (the aspects of level 2, a
 // route's source of level 4): a console of it or above gets the state, its
 // changes and its hash as they are.

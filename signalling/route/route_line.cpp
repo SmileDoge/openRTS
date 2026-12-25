@@ -3,6 +3,8 @@
 #include <openrts/signalling/route_line.hpp>
 
 #include <openrts/formats/route_database.hpp>
+#include <openrts/formats/signal_config.hpp>
+#include <openrts/simulation/signals.hpp>
 #include <openrts/simulation/track_network.hpp>
 
 #include <openrts/core/json5.hpp>
@@ -27,6 +29,30 @@ double since(const std::chrono::steady_clock::time_point from) {
 }
 
 } // namespace
+
+void add_white_lenses(RouteTrack& track, const formats::TrackDatabase& tdb, const formats::SignalConfig& config) {
+    const auto types_of = [&](const RouteTrack::Signal& s) {
+        std::vector<const formats::SignalType*> types;
+        for (const auto item : s.items)
+            if (item < tdb.items.size())
+                if (const auto* type = config.find_type(tdb.items[item].name)) types.push_back(type);
+        return types;
+    };
+    for (auto& s : track.signals) {
+        const bool train = s.lenses.find("Ж") != std::string::npos || s.lenses.find("З") != std::string::npos;
+        if (!train || s.lenses.find("Б") != std::string::npos) continue;
+        const auto types = types_of(s);
+        bool white = simulation::invitation_lamps(types, config).white;
+        // Or the lens stands apart: a signal of white lamps alone some metres along the same track,
+        // facing the same way (T_Head_I beside the masts of some routes).
+        for (const auto& o : track.signals) {
+            if (white) break;
+            if (&o == &s || o.piece != s.piece || o.dir != s.dir || std::abs(o.offset - s.offset) > simulation::invitation_head_reach) continue;
+            white = simulation::white_lens_apart(types, types_of(o), config);
+        }
+        if (white) s.lenses += "Б";
+    }
+}
 
 RouteNames route_names(const RouteStations& stations, const std::vector<RouteLine::Diagram>& diagrams, const std::span<const diagram::Edit> edits) {
     RouteNames names;
@@ -282,11 +308,12 @@ ConsoleFiles console_files(const RouteLine& line, const std::string_view name, c
 }
 
 RouteLineResult build_route_line(const simulation::TrackNetwork& network, const formats::RouteDatabase& database,
-                                 const std::span<const diagram::Edit> edits, const RouteBuildOptions& options) {
+                                 const std::span<const diagram::Edit> edits, const RouteBuildOptions& options, const formats::SignalConfig* lamps) {
     RouteLineResult result;
     auto line = std::make_shared<RouteLine>();
     auto t0 = std::chrono::steady_clock::now();
     line->track = route_track(network, database);
+    if (lamps && lamps->ok()) add_white_lenses(line->track, network.database(), *lamps);
     line->stations = derive_stations(line->track, network, database);
     line->derive_ms = since(t0);
     t0 = std::chrono::steady_clock::now();

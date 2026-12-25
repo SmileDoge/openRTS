@@ -222,7 +222,16 @@ Both files have two numbers.
   with the same number: a route a train has used, its track taken out of
   it by the artificial release, is no longer hostile to a route onto that
   track from the other end, where under rules 1 to 14 it was while any
-  section of it was left locked.
+  section of it was left locked; 16 (2026-12-25) — the invitation is
+  asked only at a signal whose mast has a lunar-white lens (an entry
+  signal's own invitation light, the white of an exit or a route signal's
+  shunting indication), and is refused at one without it, an additional
+  entry signal's yellow, red, yellow, with «на светофоре … нет
+  пригласительного огня», where under rules 1 to 15 the route was locked
+  and the console said the light was lit. A signal with no lenses written
+  is asked as before. A recording with an invitation at a signal without
+  the lens opens with the note about its rules and plays to another end:
+  the command is refused and nothing is locked.
 
 ## Recordings as tests
 
@@ -415,6 +424,18 @@ of rules 14, hash for hash, and were not written again: the seven of the
 program keep `rules: 14`, the testers' hour its 11. The rule's own checks
 are `test_room_behind` and `test_released_route` in
 `tests/signalling_test.cpp`.
+
+### Rules 16 and these recordings
+
+Rules 16 refuse the invitation at a signal whose mast has no lunar-white
+lens. The one signal the recordings ask the invitation at, Берёзово's
+entry signal Н in `03-invitation.json5`, has that lens, as every train
+signal of the trainer's line has. So the recordings end in their states
+of rules 15, hash for hash, and were not written again: the seven of the
+program keep `rules: 14`, the testers' hour its 11. The rule's own check is in
+`tests/signalling_test.cpp` (the trainer's НД with its lenses changed to
+yellow, red, yellow), the wire's in `test_invitation_light` of
+`tests/signalling_net_test.cpp`.
 
 ## Pictures of a moment
 
