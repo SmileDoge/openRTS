@@ -210,12 +210,14 @@ void station_window(Console& console, const Fonts& fonts, const double time, con
         canvas.x = std::max(size.x, view_w * unit);
         canvas.y = std::max(size.y - ImGui::GetStyle().ScrollbarSize, view_h * unit);
     }
-    ImGui::BeginChild("##diagram", size, ImGuiChildFlags_None,
-                      (unit > 0.0f ? ImGuiWindowFlags_HorizontalScrollbar : ImGuiWindowFlags_NoScrollbar) | ImGuiWindowFlags_NoScrollWithMouse);
+    // A new scale or another station is scrolled to its place before the box
+    // begins, with the new size known: set inside it, both came a frame late,
+    // and each step of the wheel flashed another part of the station (testers
+    // 2026-12-25).
+    ImVec2 scroll{-1.0f, -1.0f}; // negative: as it is
     if (console.zoom_anchor) {
         const auto [share, mouse] = *console.zoom_anchor;
-        ImGui::SetScrollX(std::max(0.0f, share.x * canvas.x - mouse.x));
-        ImGui::SetScrollY(std::max(0.0f, share.y * canvas.y - mouse.y));
+        scroll = {std::max(0.0f, share.x * canvas.x - mouse.x), std::max(0.0f, share.y * canvas.y - mouse.y)};
         console.zoom_anchor.reset();
         console.scrolled_layout = console.layout;
         console.scrolled_unit = unit;
@@ -225,7 +227,7 @@ void station_window(Console& console, const Fonts& fonts, const double time, con
         console.scrolled_unit = unit;
         // Across: the station's middle in the window's (it opened at its left
         // end, the yard's empty corner; the user 2026-12-19).
-        if (unit > 0.0f && canvas.x > size.x) ImGui::SetScrollX((canvas.x - size.x) / 2);
+        if (unit > 0.0f && canvas.x > size.x) scroll.x = (canvas.x - size.x) / 2;
         if (unit > 0.0f && canvas.y > size.y) {
             // The rows of the stretches' ends in the window's middle (a yard's far tracks are a scroll away).
             double sum = 0.0;
@@ -237,9 +239,15 @@ void station_window(Console& console, const Fonts& fonts, const double time, con
                 }
             const double row = count > 0 ? sum / count : (view[1] + view[3]) / 2;
             const float at = canvas.y / 2 + static_cast<float>((view[1] + view[3]) / 2 - row) * unit * yscale;
-            ImGui::SetScrollY(std::max(0.0f, at - size.y / 2));
+            scroll.y = std::max(0.0f, at - size.y / 2);
         }
     }
+    if (unit > 0.0f) {
+        ImGui::SetNextWindowContentSize(canvas);
+        ImGui::SetNextWindowScroll(scroll);
+    }
+    ImGui::BeginChild("##diagram", size, ImGuiChildFlags_None,
+                      (unit > 0.0f ? ImGuiWindowFlags_HorizontalScrollbar : ImGuiWindowFlags_NoScrollbar) | ImGuiWindowFlags_NoScrollWithMouse);
     {
         const ImVec2 p = ImGui::GetCursorScreenPos();
         ImGui::InvisibleButton("##canvas", canvas,

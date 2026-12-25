@@ -31,6 +31,7 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <iostream>
 #include <memory>
 #include <set>
 #include <string>
@@ -647,6 +648,59 @@ void test_direction(const bool shared) {
     check(arrows == 8 && wrong == 0, std::to_string(wrong) + " of " + std::to_string(arrows) + " arrows run the other way" + of);
 }
 
+// The wheel over the station: the place under the mouse stays under it in every
+// frame, the first at the new scale too (testers 2026-12-25: each step flashed
+// another part of the station, scrolled a frame late).
+void test_station_zoom() {
+    auto loaded = sim::load_line(std::filesystem::path(OPENRTS_SOURCE_DIR) / "arm" / "demo" / "sim-line.json5");
+    if (!loaded.ok()) return;
+    auto scenario = loaded.line->scenario;
+    scenario.trains.clear();
+    sim::Simulator simulator(loaded.line, scenario);
+    const auto station = simulator.infra().station("Берёзово");
+    sim::LocalSession session(simulator, sg::Role::dsp, station);
+    Client client(session);
+    Desk desk(client, station, loaded.line->stations[static_cast<std::size_t>(station)].layout);
+    Fonts fonts;
+    fonts.ui = ImGui::GetIO().Fonts->Fonts[0];
+    auto& io = ImGui::GetIO();
+    const auto draw = [&] {
+        client.pump();
+        desk.update();
+        ImGui::NewFrame();
+        desk.draw(fonts, 0.0);
+        ImGui::Render();
+        return desk.console.diagram_rect;
+    };
+    draw();
+    draw();
+    ImRect rect = draw();
+    // Off its middle, towards the far corner: the old size's scroll would stop short there.
+    const ImVec2 mouse{std::floor(rect.Min.x + rect.GetWidth() * 0.8f), std::floor(rect.Min.y + rect.GetHeight() * 0.7f)};
+    io.AddMousePosEvent(mouse.x, mouse.y);
+    draw();
+    rect = draw();
+    check(desk.console.diagram_hovered, "the mouse is over the station");
+    float widest = rect.GetWidth(), worst = 0.0f;
+    for (const float step : {1.0f, 1.0f, 1.0f, 2.0f, 1.0f, -1.0f, -2.0f, 3.0f}) {
+        const ImVec2 share{(mouse.x - rect.Min.x) / rect.GetWidth(), (mouse.y - rect.Min.y) / rect.GetHeight()};
+        const bool sized = rect.GetWidth() > widest * 1.01f; // it scrolls both ways by then
+        io.AddMouseWheelEvent(0.0f, step);
+        draw(); // reads the wheel, still at the old scale
+        for (int frame = 0; frame < 3; ++frame) {
+            rect = draw();
+            if (!sized) continue;
+            const float off = std::max(std::fabs(rect.Min.x + share.x * rect.GetWidth() - mouse.x), std::fabs(rect.Min.y + share.y * rect.GetHeight() - mouse.y));
+            worst = std::max(worst, off);
+            check(off < 2.5f, "wheel " + std::to_string(step) + ", frame " + std::to_string(frame) + ": the place under the mouse is " + std::to_string(off) + " px off");
+        }
+    }
+    check(rect.GetWidth() > widest * 1.5f, "the wheel made the station larger (" + std::to_string(widest) + " to " + std::to_string(rect.GetWidth()) + " px)");
+    std::cout << "station zoom: at most " << worst << " px off under the mouse\n";
+    io.AddMousePosEvent(-1.0f, -1.0f);
+    draw();
+}
+
 } // namespace
 
 int main() {
@@ -762,6 +816,7 @@ int main() {
     test_desk();
     test_desk_hand();
     test_cells();
+    test_station_zoom();
     test_direction(false);
     test_direction(true);
 
