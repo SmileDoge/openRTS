@@ -1349,6 +1349,11 @@ if(TARGET openrts_editor)
     openrts_configure_target(openrts_editor_look_test)
     target_link_libraries(openrts_editor_look_test PRIVATE openrts_editor openrts_ui openrts_core)
     add_test(NAME openrts.editor_look COMMAND openrts_editor_look_test)
+    # What is not saved asked about before a project is left (editor/src/host.cpp, let_go).
+    add_executable(openrts_editor_unsaved_test editor_unsaved_test.cpp)
+    openrts_configure_target(openrts_editor_unsaved_test)
+    target_link_libraries(openrts_editor_unsaved_test PRIVATE openrts_editor openrts_mcp openrts_project openrts_assets openrts_ui openrts_core)
+    add_test(NAME openrts.editor_unsaved COMMAND openrts_editor_unsaved_test)
     # The consist editor's model (docs/consist-editor.md, stages 1, 2): edits as
     # steps of the undo, the totals, the checks, saving.
     add_executable(openrts_consist_editor_test consist_editor_test.cpp)

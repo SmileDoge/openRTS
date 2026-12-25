@@ -173,13 +173,17 @@ bool ProjectWork::open(const fs::path& folder, std::string& error) {
     close();
     if (!recovered.empty()) say(recovered);
     project_ = std::move(*loaded);
+    remember(folder);
+    watch();
+    say(trf("project %s opened: %s", project_->id.c_str(), utf8(folder).c_str()));
+    return true;
+}
+
+void ProjectWork::remember(const fs::path& folder) {
     const auto text = utf8(folder);
     recent.erase(std::remove(recent.begin(), recent.end(), text), recent.end());
     recent.insert(recent.begin(), text);
     if (recent.size() > 8) recent.resize(8);
-    watch();
-    say(trf("project %s opened: %s", project_->id.c_str(), text.c_str()));
-    return true;
 }
 
 bool ProjectWork::create(const fs::path& folder, const std::string& name, const std::string& id, std::string& error) {
@@ -418,7 +422,7 @@ std::vector<std::string> ProjectWork::installed_routes() const {
 }
 
 void ProjectWork::update() {
-    // A conversion done: its project opened and built.
+    // A conversion done: the host opens its project.
     std::optional<Converted> converted;
     {
         const std::lock_guard lock(mutex_);
@@ -463,13 +467,7 @@ void ProjectWork::update() {
             } else if (!converted->track_error.empty()) {
                 say(trf("converting: the track scene not made: %s", converted->track_error.c_str()));
             }
-            std::string error;
-            if (open(converted->folder, error)) {
-                build();
-                converted_now_ = true;
-            } else {
-                say(trf("converting: %s", error.c_str()));
-            }
+            converted_now_ = converted->folder;
         }
     }
     std::optional<project::BuildReport> finished;

@@ -380,6 +380,18 @@ took one click takes two; the keys, the commands and MCP's names stay.
   right, the main button in the accent at the bottom right; Enter
   presses it, Esc goes back. A folder's field has "Browse..." beside it:
   the system's folder dialog (`Bridge::pick_folder`, Windows).
+- **What is not saved is asked about** before it would be lost
+  (`Host::Impl::let_go`), not only when the window closes: File > New,
+  Open, Recent projects and Close the project, a converted route's
+  project opening by itself, and the editor starting again on the
+  project's route ("New rails: save, build, open again" too, when
+  something was changed during the build). "Save the changes?" lists the
+  files; Save, Do not save or Cancel, and what was asked for goes on
+  after the first two. The consist and a model's material (the Model
+  window) are no project's: another project leaves them as they are, only
+  the editor's end asks about them. A material changed and not saved is
+  kept while another model is chosen. A recent project that is not there
+  any more: the Open dialog says so.
 - **Over the Edit picture**: a compass in the top right corner (its top
   is where the camera looks, the red mark on its rim is north, the
   number is the course from north); the
@@ -418,7 +430,9 @@ took one click takes two; the keys, the commands and MCP's names stay.
 
 **Checks:** `openrts.editor_look` (the style and the font round the
 editor's frame, the icons, the scale, the toolbar's rows at 1920, 1280
-and 1000, the start screen without a project) and `openrts.ui_text`;
+and 1000, the start screen without a project), `openrts.editor_unsaved`
+(the question about what is not saved, by its menus and buttons, and what
+is in the files after each answer) and `openrts.ui_text`;
 snapshots of the whole window at 1280 × 720, 1920 × 1080 and
 2560 × 1440, at 100 and 150 %, in Russian and in English.
 
@@ -1221,7 +1235,8 @@ Built 2026-12-09 as shared lamps, a prefab's (the user's choice): see
   chooses it in "Assets"; `show_window` brings the Log, "Assets", the
   hierarchy, the inspector or the map overlays' window (opened if
   closed) to the front; `open_project_route` restarts
-  the editor on the project's built route. Each changing call is one step
+  the editor on the project's built route (refused while something is not
+  saved: the user is asked). Each changing call is one step
   of the undo, "MCP: <command>".
 - **Tests:** `editor_world` (a project built and attached; making, moving
   with undo and redo, a duplicate's UiD, two objects scaled in one step,

@@ -66,7 +66,6 @@ constexpr TextPair texts[] = {
     {"Its faces seen from both sides", "Грани видны с обеих сторон"},
     {"%s cannot be moved: another program has it open", "%s не перенести: файл открыт в другой программе"},
     {"%s cannot be copied", "%s не скопировать"},
-    {"The former files are in %s", "Прежние файлы лежат в %s"},
     {"%s km", "%s км"},
     {"%s m", "%s м"},
     {"%s cm", "%s см"},

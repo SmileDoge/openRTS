@@ -4075,6 +4075,9 @@ private:
             if (auto* drawn = library_->find(*path)) drawn->set_lights(lights);
     }
 
+    [[nodiscard]] std::string editor_unsaved_model() const override { return inspector_.unsaved_model(); }
+    std::string editor_save_model() override { return inspector_.save_models(inspector_world()); }
+
     [[nodiscard]] std::optional<std::pair<glm::vec3, glm::vec3>> editor_model_box(const EditorObjectId& id) const override {
         if (!streamer_ || !library_) return std::nullopt;
         for (const auto& v : streamer_->visible_instances()) {

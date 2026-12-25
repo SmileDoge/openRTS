@@ -296,11 +296,52 @@ void Inspector::fly_to(const InspectorWorld& world) {
     fly_to_ = std::pair{centre + glm::normalize(glm::vec3{1.0f, 0.55f, 1.0f}) * reach, centre};
 }
 
+namespace {
+
+// What was left of a shape, no longer left.
+template <typename File>
+[[nodiscard]] std::optional<File> take_left(std::vector<std::pair<core::VirtualPath, File>>& left, const core::VirtualPath& shape) {
+    const auto it = std::find_if(left.begin(), left.end(), [&](const auto& one) { return one.first.key() == shape.key(); });
+    if (it == left.end()) return std::nullopt;
+    std::optional<File> file(std::move(it->second));
+    left.erase(it);
+    return file;
+}
+
+} // namespace
+
+std::string Inspector::unsaved_model() const {
+    if (material_dirty_ && material_path_) return material_path_->str();
+    if (look_dirty_ && edited_path_) return edited_path_->str();
+    if (!materials_left_.empty()) return materials_left_.front().first.str();
+    return looks_left_.empty() ? std::string() : looks_left_.front().first.str();
+}
+
+std::string Inspector::save_models(const InspectorWorld& world) {
+    // The shapes left first, each made the one being edited.
+    while (!materials_left_.empty() || (material_dirty_ && material_path_)) {
+        const auto shape = material_dirty_ && material_path_ ? *material_path_ : materials_left_.front().first;
+        (void)material_file(world, shape);
+        save_material(world, shape);
+        if (material_dirty_) return material_status_;
+    }
+    while (!looks_left_.empty() || (look_dirty_ && edited_path_)) {
+        const auto shape = look_dirty_ && edited_path_ ? *edited_path_ : looks_left_.front().first;
+        (void)edited(world, shape);
+        save_edit(world, shape);
+        if (look_dirty_) return status_;
+    }
+    return {};
+}
+
 formats::ShapeOverride& Inspector::edited(const InspectorWorld& world, const core::VirtualPath& shape) {
     if (edited_shape_ != shape.key()) {
+        if (look_dirty_ && edited_path_ && !edited_shape_.empty()) looks_left_.emplace_back(*edited_path_, std::move(edited_));
+        auto left = take_left(looks_left_, shape);
         edited_shape_ = shape.key();
-        edited_ = world.vfs ? renderer::find_shape_override(*world.vfs, shape) : formats::ShapeOverride{};
-        dirty_ = false;
+        edited_path_ = shape;
+        dirty_ = look_dirty_ = left.has_value();
+        edited_ = left ? std::move(*left) : world.vfs ? renderer::find_shape_override(*world.vfs, shape) : formats::ShapeOverride{};
         status_.clear();
     }
     return edited_;
@@ -335,19 +376,22 @@ void Inspector::save_edit(const InspectorWorld& world, const core::VirtualPath& 
     }
     const bool added = list_mod(world.root, mod);
     remember("inspector_mod", mod);
-    dirty_ = false;
+    dirty_ = look_dirty_ = false;
     status_ = edited_.empty() ? trf("Removed: %s", utf8(relative).c_str()) : trf("Saved: %s", utf8(relative).c_str());
     if (added) status_ += std::string("\n") + tr("The mod was added to openrts.ini: it is mounted from the next start (here the change is on already).");
 }
 
 formats::ShapeMaterialFile& Inspector::material_file(const InspectorWorld& world, const core::VirtualPath& shape) {
     if (material_shape_ != shape.key()) {
+        if (material_dirty_ && material_path_ && !material_shape_.empty()) materials_left_.emplace_back(*material_path_, std::move(material_));
+        auto left = take_left(materials_left_, shape);
         material_shape_ = shape.key();
-        material_ = world.vfs ? renderer::find_shape_material(*world.vfs, shape) : formats::ShapeMaterialFile{};
+        material_path_ = shape;
+        material_ = left ? std::move(*left) : world.vfs ? renderer::find_shape_material(*world.vfs, shape) : formats::ShapeMaterialFile{};
         material_.error.clear();
         material_.warnings.clear();
         material_part_ = 0;
-        material_dirty_ = false;
+        material_dirty_ = left.has_value();
         material_status_.clear();
     }
     return material_;
@@ -637,7 +681,7 @@ void Inspector::draw_materials(const InspectorWorld& world, const core::VirtualP
     bool night = !over.night_textures || *over.night_textures;
     if (ui::wrapped_checkbox(tr("Its night textures at night (TEXTURES\\NIGHT)"), &night)) {
         over.night_textures = night ? std::nullopt : std::optional<bool>{false};
-        dirty_ = true;
+        dirty_ = look_dirty_ = true;
         apply_edit(world, shape);
     }
     ImGui::TextDisabled("%s", tr("Off: the day's textures at night too, for a shape whose night ones look lit up (only this shape, kept in a mod)."));
@@ -711,7 +755,7 @@ void Inspector::draw_materials(const InspectorWorld& world, const core::VirtualP
             if (ImGui::Checkbox(id.c_str(), &lit)) {
                 for (const auto index : group.indices)
                     over.set_light_material(index, primitive.image, lit ? std::optional<std::int32_t>{-5} : std::nullopt);
-                dirty_ = true;
+                dirty_ = look_dirty_ = true;
                 apply_edit(world, shape);
             }
         }
@@ -728,6 +772,7 @@ void Inspector::draw_materials(const InspectorWorld& world, const core::VirtualP
         renderer::hold_shape_override(shape, std::nullopt);
         if (world.library) world.library->notify_changes({renderer::shape_override_path(shape)});
         edited_shape_.clear();
+        look_dirty_ = false;
     }
     ImGui::EndDisabled();
     if (dirty_) {
@@ -883,6 +928,7 @@ void Inspector::draw_pbr_material(const InspectorWorld& world, const core::Virtu
         renderer::hold_shape_material(shape, std::nullopt);
         if (world.library) world.library->notify_changes({renderer::shape_material_path(shape)});
         material_shape_.clear();
+        material_dirty_ = false;
     }
     ImGui::EndDisabled();
     if (material_dirty_) {

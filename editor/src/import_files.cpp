@@ -674,14 +674,8 @@ std::optional<PlacedFiles> put_files(const std::vector<FileToCopy>& files, const
             if (std::find(out.folders.begin(), out.folders.end(), its) == out.folders.end()) out.folders.push_back(its);
     }
     std::sort(out.folders.begin(), out.folders.end(), [](const fs::path& a, const fs::path& b) { return a.native().size() > b.native().size(); });
-    if (put_back(out, error)) return out;
-    // Not put in, and what it replaced back in its place; one that would not go back is not thrown away.
-    bool left = false;
-    for (std::size_t i = 0; i < out.files.size(); ++i) left |= there(kept(out, i, true));
-    if (!left) return give_up();
-    for (std::size_t i = 0; i < out.files.size(); ++i) fs::remove(kept(out, i, false), ec);
-    error += ". " + trf("The former files are in %s", utf8(keep).c_str());
-    return std::nullopt;
+    if (!put_back(out, error)) return give_up();
+    return out;
 }
 
 bool take_out(PlacedFiles& placed, std::string& error) {

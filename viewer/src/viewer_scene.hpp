@@ -556,6 +556,10 @@ public:
         return std::nullopt;
     }
     virtual void editor_set_model_lamps(const std::string&, const std::vector<formats::ShapeLight>&) {}
+    // A model changed in the Model window and not saved ("" none); saved as
+    // its buttons do ("" done, else why not).
+    [[nodiscard]] virtual std::string editor_unsaved_model() const { return {}; }
+    virtual std::string editor_save_model() { return {}; }
     // The start's loading, as the last update left it.
     [[nodiscard]] virtual SceneLoading loading() const { return {}; }
     // For the Discord profile, asked about once a second; none: nothing shown.

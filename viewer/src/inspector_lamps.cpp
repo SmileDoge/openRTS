@@ -828,7 +828,7 @@ void Inspector::save_edit_to_route(const InspectorWorld& world, const core::Virt
             return;
         }
     }
-    dirty_ = false;
+    dirty_ = look_dirty_ = false;
     const auto shown = file.generic_u8string();
     status_ = trf("Saved beside the shape in the route: %s", std::string(shown.begin(), shown.end()).c_str());
     // A mod's copy wins over the route's (the mods are above): say so.

@@ -126,6 +126,11 @@ public:
     // The choice as text: open or not, what is chosen, its shape and
     // primitive states (--capture-inspect).
     [[nodiscard]] std::string report(const InspectorWorld& world) const;
+    // A shape whose materials were changed here and not saved: its file ("":
+    // none); all of them saved to the mod, as their buttons do ("" done, else
+    // why not).
+    [[nodiscard]] std::string unsaved_model() const;
+    std::string save_models(const InspectorWorld& world);
     // The world object's lamp the lamps' editor holds on (to set it by day,
     // paused too): its tile, UiD and lamp.
     struct HeldLamp {
@@ -220,16 +225,23 @@ private:
     std::optional<std::pair<glm::vec3, glm::vec3>> fly_to_;
     // The override being edited, of `edited_shape_`; `dirty_`: not saved.
     std::string edited_shape_;
+    std::optional<core::VirtualPath> edited_path_;
     formats::ShapeOverride edited_;
     bool dirty_ = false;
+    bool look_dirty_ = false; // its materials' part of it (the lamps' is lamp_dirty_)
     std::string status_;
     // The shape's material entries being edited (PBR stage 4), of
     // `material_shape_`; the part chosen; `material_dirty_`: not saved.
     std::string material_shape_;
+    std::optional<core::VirtualPath> material_path_;
     formats::ShapeMaterialFile material_;
     std::uint32_t material_part_ = 0;
     bool material_dirty_ = false;
     std::string material_status_;
+    // Changed and not saved when another shape was chosen: theirs again once
+    // they are, asked about with the rest when the editor closes.
+    std::vector<std::pair<core::VirtualPath, formats::ShapeOverride>> looks_left_;
+    std::vector<std::pair<core::VirtualPath, formats::ShapeMaterialFile>> materials_left_;
     // The lamps' editor: the chosen lamp and State, of the selection
     // `lamp_of_`; held on; `lamp_dirty_`: not saved.
     std::string lamp_of_;

@@ -192,6 +192,11 @@ struct Host::Impl {
     bool wanted_map = false; // the Map tab (the viewer's window "###editor_map") to the front
     bool ask_close = false, close_confirmed = false; // Host::may_close
     std::string close_error;
+    // What waits for the answer about what is not saved (let_go); none: the
+    // window told to close.
+    std::function<void()> ask_then;
+    bool ask_ends = true;  // it ends the editor's run (closed, started again)
+    bool let_gone = false; // "Do not save": the next let_go passes
     enum class ConsistPlace { own, wanted, made } consist_place = ConsistPlace::own; // place_consist()
     std::string wanted_window; // a docked window's id ("###console" ...) to the front of its tabs
     Tool tool = Tool::select;
@@ -256,6 +261,9 @@ struct Host::Impl {
     bool convert_terrain = false;
     char new_name[128]{}, new_id[64]{}, new_folder[512]{}, open_folder[512]{};
     std::string project_error;
+    // Why a project did not open or was not made after the question about what
+    // is not saved, or from the recent ones: its dialog comes up with it.
+    std::string dialog_error;
     // The start screen (start_screen.hpp): over the Edit picture while no
     // project is open, until the route is looked at.
     StartScreen start_page;
@@ -947,7 +955,8 @@ struct Host::Impl {
                         return reply(mcp::text_result("the game shows the project's route already"));
                     if (project.building()) return reply(mcp::text_result("the project is being built: ask again when it ends", true));
                     if (!project_route_built()) return reply(mcp::text_result("the project's route is not built: build_route first", true));
-                    open_project_route();
+                    if (!open_project_route())
+                        return reply(mcp::text_result("something is not saved: the user is asked in the editor (objects_history save first to go without the question)", true));
                     reply(mcp::text_result("starting again on " + project.project()->id + ": the server answers again in a few seconds"));
                 },
         });
@@ -1340,9 +1349,9 @@ struct Host::Impl {
                 for (const auto& r : project.recent)
                     if (ImGui::MenuItem(r.c_str())) chosen = r;
                 ImGui::EndMenu();
-                if (chosen) open_project(*chosen);
+                if (chosen) open_project_or_say(*chosen);
             }
-            if (ImGui::MenuItem(tr("Close the project"), nullptr, false, project.project().has_value())) project.close();
+            if (ImGui::MenuItem(tr("Close the project"), nullptr, false, project.project().has_value())) close_project();
             if (ImGui::MenuItem(tr("Convert an RTS route..."), nullptr, false, !project.building() && !project.converting())) convert_open = true;
             ImGui::Separator();
             if (ImGui::MenuItem(tr("Import..."), nullptr, false, project.project().has_value())) from_disk.choose_files();
@@ -1817,12 +1826,20 @@ struct Host::Impl {
     }
 
     // The open project's route instead of the one shown: the editor started
-    // again on it (its windows, settings and flags kept).
-    void open_project_route() {
-        if (!project.project() || !project_route_built() || project.building()) return;
+    // again on it (its windows, settings and flags kept). False: not now.
+    bool open_project_route() {
+        if (!project.project() || !project_route_built() || project.building()) return false;
+        // Changed since the save the build was of, or the consist: asked
+        // first; what was saved then is built before it is shown.
+        if (!let_go([this] {
+                if (let_gone) open_project_route();
+                else project.build(), open_after_build = true;
+            }, true))
+            return false;
         commands.restart_route = project.project()->id;
         commands.restart_project = utf8_path(project.project()->root);
         commands.restart_play = play.take_restart();
+        return true;
     }
 
     // Why the objects are not edited here, in plain words, with the way to
@@ -2145,9 +2162,82 @@ struct Host::Impl {
         ImGui::End();
     }
 
-    void open_project(const std::string& folder) {
+    // --- What is not saved, before it would be lost
+
+    // The project's edits (its scenes, its track and prefabs with them,
+    // models' lamps, the ground, the trees) are lost with it. The consist and
+    // a model's material (saved in a mod) are no project's: they stay as they
+    // are till the editor's run ends.
+    [[nodiscard]] bool unsaved_work(const bool ends) { return unsaved_edits() || (ends && (consist.unsaved() || !unsaved_model().empty())); }
+    [[nodiscard]] std::string unsaved_model() const { return bridge.unsaved_model ? bridge.unsaved_model() : std::string(); }
+
+    // Whether what is not saved may go now: nothing is, or the person has just
+    // said so. Else the question comes up, and `then` is run once it is saved
+    // or let go. Every way out of a project asks here: another one opened or
+    // made, a converted one, the project closed; the editor started again
+    // (`ends`).
+    bool let_go(std::function<void()> then, const bool ends = false) {
+        if (std::exchange(let_gone, false) || !unsaved_work(ends)) return true;
+        ask_then = std::move(then);
+        ask_ends = ends;
+        ask_close = true;
+        return false;
+    }
+
+    void close_project() {
+        if (let_go([this] { close_project(); })) project.close();
+    }
+
+    // Opened, or (from a menu, after the question) the Open dialog says why not.
+    void open_project_or_say(const std::string& folder) {
+        open_project(folder);
+        if (project_error.empty()) return;
+        dialog_error = project_error;
+        std::snprintf(open_folder, sizeof open_folder, "%s", folder.c_str());
+        open_open = true;
+    }
+
+    // File > New project's Make.
+    void make_project(const std::filesystem::path& folder, const std::string& name, const std::string& id) {
+        project_error.clear();
+        if (!let_go([this, folder, name, id] {
+                make_project(folder, name, id);
+                if (project_error.empty()) return;
+                dialog_error = project_error;
+                new_open = true;
+            }))
+            return;
         std::string error;
-        if (project.open(std::filesystem::path(std::u8string(folder.begin(), folder.end())), error)) {
+        if (project.create(folder, name, id, error)) save_settings();
+        else project_error = error;
+    }
+
+    // A route just converted: its project opened and built, its route offered.
+    void open_converted(const std::filesystem::path& folder) {
+        if (!let_go([this, folder] { open_converted(folder); })) {
+            // Not now: it waits among the recent ones.
+            project.remember(folder);
+            return;
+        }
+        std::string error;
+        if (project.open(folder, error)) {
+            project.build();
+            converted_popup = true;
+        } else {
+            project.log.push_back(trf("converting: %s", error.c_str()));
+        }
+    }
+
+    void open_project(const std::string& folder) {
+        std::filesystem::path path(std::u8string(folder.begin(), folder.end()));
+        project_error.clear();
+        // The open project itself, however its folder is spelled: what is
+        // changed in it stays as it is.
+        std::error_code ec;
+        if (project.project() && std::filesystem::equivalent(project.project()->root, path, ec)) path = project.project()->root;
+        else if (!let_go([this, folder] { open_project_or_say(folder); })) return;
+        std::string error;
+        if (project.open(path, error)) {
             project_error.clear();
             save_settings();
             if (project.auto_build) project.build();
@@ -2194,7 +2284,7 @@ struct Host::Impl {
     // File > New project / Open project.
     void project_dialogs() {
         // A route just converted: its built route offered at once.
-        if (project.take_converted()) converted_popup = true;
+        if (const auto folder = project.take_converted()) open_converted(*folder);
         if (std::exchange(converted_popup, false)) ImGui::OpenPopup("###converted_route");
         const std::string converted_title = std::string(tr("The route is converted")) + "###converted_route";
         if (look::begin_dialog(converted_title.c_str(), 520.0f)) {
@@ -2221,11 +2311,11 @@ struct Host::Impl {
                 const auto base = utf8_path(project::default_projects_folder());
                 std::snprintf(new_folder, sizeof new_folder, "%s", base.c_str());
             }
-            project_error.clear();
+            project_error = std::exchange(dialog_error, {});
             ImGui::OpenPopup("###new_project");
         }
         if (std::exchange(open_open, false)) {
-            project_error.clear();
+            project_error = std::exchange(dialog_error, {});
             ImGui::OpenPopup("###open_project");
         }
         const std::string new_title = std::string(tr("New project")) + "###new_project";
@@ -2247,17 +2337,10 @@ struct Host::Impl {
             if (!id.empty() && !project::valid_route_id(id)) look::note(look::Icon::error, tr("the id is not a valid folder name"), look::Tone::bad);
             if (!project_error.empty()) look::note(look::Icon::error, project_error.c_str(), look::Tone::bad);
             switch (look::dialog_buttons(tr("Make"), tr("Cancel"), project::valid_route_id(id))) {
-            case look::DialogChoice::ok: {
-                std::string error;
-                if (project.create(folder, new_name[0] ? new_name : id, id, error)) {
-                    project_error.clear();
-                    save_settings();
-                    ImGui::CloseCurrentPopup();
-                } else {
-                    project_error = error;
-                }
+            case look::DialogChoice::ok:
+                make_project(folder, new_name[0] ? new_name : id, id);
+                if (project_error.empty()) ImGui::CloseCurrentPopup();
                 break;
-            }
             case look::DialogChoice::cancel: ImGui::CloseCurrentPopup(); break;
             default: break;
             }
@@ -2344,9 +2427,11 @@ struct Host::Impl {
         close_dialog();
     }
 
-    // The window told to close with something not saved.
+    // The window told to close with something not saved, or the project left
+    // with it (let_go).
     void close_dialog() {
-        const std::string title = std::string(tr("Close the editor?")) + "###close_editor";
+        const bool closing = !ask_then;
+        const std::string title = std::string(closing ? tr("Close the editor?") : tr("Save the changes?")) + "###close_editor";
         if (ask_close) {
             ImGui::OpenPopup(title.c_str());
             close_error.clear();
@@ -2358,26 +2443,40 @@ struct Host::Impl {
             ImGui::BulletText("%s", trf("the world's objects: files %zu", scenes).c_str());
         if (const auto tiles = terrain.unsaved(); tiles > 0) ImGui::BulletText("%s", trf("the ground: tiles %zu", tiles).c_str());
         if (const auto tiles = fill.unsaved(); tiles > 0) ImGui::BulletText("%s", trf("the trees: tiles %zu", tiles).c_str());
-        if (consist.unsaved()) ImGui::BulletText("%s", trf("the consist \"%s\"", consist.model().document().name().c_str()).c_str());
+        if (ask_ends && consist.unsaved()) ImGui::BulletText("%s", trf("the consist \"%s\"", consist.model().document().name().c_str()).c_str());
+        if (const auto model = unsaved_model(); ask_ends && !model.empty()) ImGui::BulletText("%s", trf("the material of %s", model.c_str()).c_str());
         if (!close_error.empty()) look::note(look::Icon::error, close_error.c_str(), look::Tone::bad);
-        // Enter saves and closes, Esc goes back.
-        const auto choice = look::dialog_buttons(tr("Save and close"), tr("Back to the editor"), true, true, tr("Close without saving"));
+        // Enter saves and goes on, Esc goes back.
+        const auto choice = closing ? look::dialog_buttons(tr("Save and close"), tr("Back to the editor"), true, true, tr("Close without saving"))
+                                    : look::dialog_buttons(tr("Save"), tr("Cancel"), true, true, tr("Do not save"));
         const bool save = choice == look::DialogChoice::ok;
         bool close = choice == look::DialogChoice::other;
         const bool back = choice == look::DialogChoice::cancel;
         if (save) {
             close_error.clear();
             close = objects.world().active() ? objects.save(close_error) : terrain.save(close_error);
+            if (close && ask_ends && !unsaved_model().empty()) {
+                close_error = bridge.save_model ? bridge.save_model() : std::string();
+                close = close_error.empty();
+            }
             // Not saved, or in no file yet: its window asks where or says why.
-            if (close && consist.unsaved() && !consist.save()) {
+            if (close && ask_ends && consist.unsaved() && !consist.save()) {
                 close = false;
                 wanted_window = "###editor_consist";
+                ask_then = {};
                 ImGui::CloseCurrentPopup();
             }
         }
-        if (close) close_confirmed = commands.quit = true;
+        if (close && closing) close_confirmed = commands.quit = true;
         if (close || back) ImGui::CloseCurrentPopup();
         look::end_dialog();
+        if (back) ask_then = {}, (void)play.take_restart(); // Play's wish goes with it
+        // Once this dialog is gone: what goes on may bring up one of its own.
+        if (close && !closing) {
+            let_gone = choice == look::DialogChoice::other;
+            std::exchange(ask_then, {})();
+            let_gone = false;
+        }
     }
 
     void shortcuts() {
@@ -2921,7 +3020,9 @@ bool Host::unsaved_objects() const {
 }
 
 bool Host::may_close() {
-    if (impl_->close_confirmed || (!unsaved_objects() && !impl_->consist.unsaved())) return true;
+    if (impl_->close_confirmed || !impl_->unsaved_work(true)) return true;
+    impl_->ask_then = {};
+    impl_->ask_ends = true;
     impl_->ask_close = true;
     return false;
 }

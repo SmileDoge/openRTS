@@ -5490,6 +5490,8 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                 return editor::LampSource{.shape = std::move(found->first), .lights = std::move(found->second)};
             },
             .set_model_lamps = [&](const std::string& shape, const std::vector<formats::ShapeLight>& lights) { scene.editor_set_model_lamps(shape, lights); },
+            .unsaved_model = [&] { return scene.editor_unsaved_model(); },
+            .save_model = [&] { return scene.editor_save_model(); },
             .show_consist =
                 [&](const std::filesystem::path& file) {
                     if (!edit_camera_made) {

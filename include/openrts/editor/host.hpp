@@ -343,6 +343,11 @@ struct Bridge {
     // model (World::set_lamps, docs/editor.md 3.1).
     std::function<std::optional<LampSource>(const std::string& model_file)> model_lamps;
     std::function<void(const std::string& shape, const std::vector<formats::ShapeLight>& lights)> set_model_lamps;
+    // A model whose material was changed in the Model window and not saved
+    // (its file; "" none), and those changes saved as the window's own
+    // buttons do ("" done, else why not).
+    std::function<std::string()> unsaved_model;
+    std::function<std::string()> save_model;
     // The consist editor's "Show on the track" (docs/consist-editor.md): the
     // .con at `file` put down as a standing, sleeping train on the track
     // nearest the Edit camera, the camera moved to its side; put down again
@@ -466,8 +471,9 @@ public:
     // Unsaved scenes and ground.
     [[nodiscard]] bool unsaved_objects() const;
     // The window told to close (its cross, File > Quit): true, it may;
-    // false: something is not saved (the scenes, the ground, the consist),
-    // the editor asks, and its "Close without saving" quits.
+    // false: something is not saved (the scenes, the ground, the consist, a
+    // model's material), the editor asks, and its "Close without saving"
+    // quits.
     [[nodiscard]] bool may_close();
     // The terrain tools (docs/editor.md 3.3): the tiles' changes for the
     // game (once a frame), the tiles edited and not saved, each whole (a

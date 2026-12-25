@@ -262,6 +262,9 @@ constexpr TextPair texts[] = {
     {"the consist \"%s\"", "состав «%s»"},
     {"Save and close", "Сохранить и закрыть"},
     {"Close without saving", "Закрыть без сохранения"},
+    {"Save the changes?", "Сохранить изменения?"},
+    {"Do not save", "Не сохранять"},
+    {"the material of %s", "материал модели %s"},
     {"Back to the editor", "Вернуться в редактор"},
     // The viewer's side: the consist on the track.
     {"no track within %d m of the Edit camera", "в %d м от камеры вкладки «Мир» нет пути"},

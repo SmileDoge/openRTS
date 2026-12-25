@@ -57,6 +57,8 @@ public:
 
     [[nodiscard]] const std::optional<project::Project>& project() const noexcept { return project_; }
     bool open(const std::filesystem::path& folder, std::string& error);
+    // The first of the recent ones.
+    void remember(const std::filesystem::path& folder);
     bool create(const std::filesystem::path& folder, const std::string& name, const std::string& id, std::string& error);
     void close();
     // The track's limits (the checks', stage 4 part 5) set and project.json5
@@ -69,13 +71,14 @@ public:
     bool set_start_tile(std::int32_t tile_x, std::int32_t tile_z, std::string& error);
 
     // File > Convert an RTS route: the route made a project in `folder` in
-    // the background (route_convert), then opened and built; with
+    // the background (route_convert), then given by take_converted(); with
     // `native_terrain` its terrain made openRTS's own too (3.5).
     void convert(const std::string& route, const std::filesystem::path& folder, const std::string& id, bool with_mods,
                  bool native_terrain = false);
     [[nodiscard]] bool converting() const noexcept { return converting_.load(); }
-    // A conversion just ended with its project open (once).
-    [[nodiscard]] bool take_converted() noexcept { return std::exchange(converted_now_, false); }
+    // The project a conversion just made (once), for the host to open: what is
+    // not saved in the one open is asked about first.
+    [[nodiscard]] std::optional<std::filesystem::path> take_converted() { return std::exchange(converted_now_, std::nullopt); }
     // The installation's routes (ROUTES' folders with a .trk).
     [[nodiscard]] std::vector<std::string> installed_routes() const;
 
@@ -157,7 +160,7 @@ private:
         std::size_t track_crossings = 0, track_crossing_items = 0, track_crossing_items_kept = 0;
     };
     std::optional<Converted> converted_;
-    bool converted_now_ = false;
+    std::optional<std::filesystem::path> converted_now_;
     std::atomic<std::size_t> done_{0}, total_{0};
     std::atomic<std::uint64_t> files_version_{1};
     std::uint64_t builds_ = 0;
