@@ -341,6 +341,7 @@ void TerrainTiles::put(std::shared_ptr<assets::TerrainTile> tile, const bool ove
     auto& entry = tiles_[{tile->tile_x, tile->tile_z}];
     entry.tile = std::move(tile);
     entry.changed = true;
+    ++edits_;
     entry.cleared = over_removed;
     entry.put_back = false;
 }
@@ -350,6 +351,7 @@ void TerrainTiles::put_back(std::shared_ptr<assets::TerrainTile> tile) {
     auto& entry = tiles_[{tile->tile_x, tile->tile_z}];
     entry.tile = std::move(tile);
     entry.changed = true;
+    ++edits_;
     entry.cleared = false;
     entry.put_back = true;
 }
@@ -358,6 +360,7 @@ void TerrainTiles::remove(const std::int32_t tile_x, const std::int32_t tile_z, 
     auto& entry = tiles_[{tile_x, tile_z}];
     entry.tile.reset();
     entry.changed = true;
+    ++edits_;
     entry.cleared = cleared;
     entry.put_back = false;
 }
@@ -379,6 +382,7 @@ std::optional<bool> TerrainTiles::held(const std::int32_t tile_x, const std::int
 }
 
 void TerrainTiles::mark_changed(const std::int32_t tile_x, const std::int32_t tile_z, const bool changed) {
+    ++edits_;
     if (const auto it = tiles_.find({tile_x, tile_z}); it != tiles_.end()) it->second.changed = changed;
 }
 
@@ -494,6 +498,7 @@ bool TerrainTiles::save(const fs::path& folder, std::string& error, const fs::pa
 }
 
 void TerrainTiles::clear() {
+    ++edits_;
     tiles_.clear();
     trashed_.clear();
     kept_.clear();
@@ -502,6 +507,7 @@ void TerrainTiles::clear() {
 void TerrainTiles::forget(const std::int32_t tile_x, const std::int32_t tile_z) {
     const auto it = tiles_.find({tile_x, tile_z});
     if (it != tiles_.end() && it->second.changed) return;
+    ++edits_;
     if (it != tiles_.end()) tiles_.erase(it);
     kept_.erase({tile_x, tile_z});
 }
@@ -1066,6 +1072,31 @@ void TerrainEdit::ramp_to(const RoutePoint& end) {
             }
         }
     });
+}
+
+std::size_t TerrainEdit::put_samples(const std::span<const GroundSample> given) {
+    // The tiles first: a sample of an edge goes into each that holds it.
+    std::set<TerrainKey> tiles;
+    for (const auto& sample : given) {
+        Holder h[4];
+        const int n = holders(sample.column, sample.row, h);
+        for (int i = 0; i < n; ++i) tiles.emplace(h[i].tile_x, h[i].tile_z);
+    }
+    for (const auto& key : tiles) {
+        auto* w = work(key.first, key.second, true, false);
+        if (!w || !w->metres.empty()) continue;
+        w->metres.resize(w->heights.size());
+        for (std::size_t i = 0; i < w->heights.size(); ++i) w->metres[i] = w->before_metres(i);
+    }
+    std::size_t written = 0;
+    for (const auto& sample : given) {
+        Holder h[4];
+        const int n = holders(sample.column, sample.row, h);
+        if (std::none_of(h, h + n, [&](const Holder& holder) { return work_.contains({holder.tile_x, holder.tile_z}); })) continue;
+        put(sample.column, sample.row, sample.height);
+        ++written;
+    }
+    return written;
 }
 
 void TerrainEdit::restore_heights(const RouteArea& area) {

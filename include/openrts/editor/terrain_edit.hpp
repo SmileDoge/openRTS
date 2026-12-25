@@ -85,6 +85,12 @@ struct BrushSettings {
 // What a dab of raise does at the centre at full strength: metres (it
 // scales with the radius: 2.5 % of it).
 [[nodiscard]] double raise_per_dab(const BrushSettings& brush) noexcept;
+// A sample of the route's grid (its column east, its row north) and a height for it.
+struct GroundSample {
+    std::int64_t column = 0;
+    std::int64_t row = 0;
+    double height = 0.0;
+};
 // The brushes whose dabs pile up while the button is held still (the
 // heights' ones), and how often: by time, not by frames (the same at 30 and
 // 240 frames a second; raise at full strength: a quarter of the radius a
@@ -154,6 +160,9 @@ public:
     [[nodiscard]] std::optional<bool> held(std::int32_t tile_x, std::int32_t tile_z) const;
     void mark_changed(std::int32_t tile_x, std::int32_t tile_z, bool changed = true);
     [[nodiscard]] bool is_changed(std::int32_t tile_x, std::int32_t tile_z) const;
+    // Another number whenever some tile holds something else: what was
+    // worked out of the ground is worked out anew.
+    [[nodiscard]] std::uint64_t edits() const noexcept { return edits_; }
     [[nodiscard]] std::vector<TerrainKey> keys() const; // the tiles in memory
     [[nodiscard]] std::vector<TerrainKey> unsaved() const;
     // Each changed tile's sources written into `folder` (<x>_<z>.terrain.json5
@@ -190,6 +199,7 @@ private:
         bool put_back = false; // a removed tile put back: its files back from the trash
     };
     std::map<TerrainKey, Entry> tiles_;
+    std::uint64_t edits_ = 0;
     std::map<TerrainKey, std::filesystem::path> trashed_; // the trash's item a save made for each
     std::set<TerrainKey> kept_;                           // files there, not read
     Source source_;
@@ -348,6 +358,10 @@ public:
     // its area that have no ground. False with `error` (too many tiles).
     bool heightmap(const HeightmapSettings& settings, const HeightmapImage& image, const HeightmapImage* mask, const MakeTile& make,
                    std::string& error);
+
+    // Samples given heights of their own (the ground brought to a track,
+    // track_ground.hpp); those no tile holds are left out. How many were put.
+    std::size_t put_samples(std::span<const GroundSample> given);
 
     // "Add ground" (docs/editor.md 3.3): a tile made at each of `keys` that
     // has no ground (those with ground left as they are), stitched to the

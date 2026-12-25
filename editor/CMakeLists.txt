@@ -28,6 +28,8 @@ add_library(openrts_editor STATIC
     src/terrain_geodata.cpp
     src/dem.cpp
     src/track_tools.cpp
+    src/track_ground.cpp
+    src/track_ground_tools.cpp
     src/track_object_tools.cpp
     src/train_path_tools.cpp
     src/track_speed_posts.cpp

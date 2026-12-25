@@ -271,6 +271,7 @@ public:
 
 private:
     friend class TrainPathTools;
+    friend class TrackGroundTools;
     TrackTools& track_;
     TrackFrame frame_;
     TrainPathTools paths_{*this, track_};

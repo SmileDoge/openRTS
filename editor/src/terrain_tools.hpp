@@ -138,6 +138,11 @@ public:
     // A whole stroke along route points (MCP, the tests): one step of the
     // undo named `name`.
     StrokeResult stroke(const BrushSettings& brush, std::span<const RoutePoint> points, bool keep_objects, const std::string& name);
+    // Samples given their heights (the ground brought to a track): one step
+    // named `name`. `stays`: an object that stands as it is though the
+    // ground under it changes (a platform by the track).
+    StrokeResult put_ground(std::span<const GroundSample> samples, bool keep_objects,
+                            const std::function<bool(const ObjectKey& key, const RoutePoint& at)>& stays, const std::string& name);
     // A heightmap: shown as it would be (preview), then applied (one step)
     // or cancelled.
     bool preview_heightmap(const HeightmapSettings& settings, bool make_tiles, std::string& error);
@@ -328,7 +333,8 @@ private:
     void take_changes(TerrainEdit& edit);
     void push_change(const TerrainChange& change);
     // An edit's end: its step on the undo with the objects that followed the ground.
-    StrokeResult finish(std::unique_ptr<TerrainEdit> edit, bool keep_objects, const std::string& name);
+    using Stays = std::function<bool(const ObjectKey& key, const RoutePoint& at)>;
+    StrokeResult finish(std::unique_ptr<TerrainEdit> edit, bool keep_objects, const std::string& name, const Stays& stays = {});
     void apply_patches(const std::vector<std::string>& patches);
     void end_stroke();
     void brush_settings_ui();

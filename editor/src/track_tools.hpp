@@ -54,6 +54,8 @@ struct TrackFrame {
     // The project's track limits set and project.json5 written (the
     // Problems window's); false with the error.
     std::function<bool(const project::TrackLimits&, std::string&)> set_track_limits;
+    // The ground's height at a route point, metres (a drawn track's profile).
+    std::function<std::optional<double>(double x, double z)> ground_height;
     // The installation and the built route (the build's check reads
     // GLOBAL's tsection.dat there).
     std::filesystem::path installation, output;
@@ -84,6 +86,7 @@ struct TrackLaid {
     std::optional<ObjectKey> object;
     std::size_t joints = 0; // the joints made with the track there
     std::vector<track::AlignmentIssue> issues;
+    std::optional<track::DrawnAlignment::AlongGround> along_ground; // a drawn one's profile
     std::vector<track::FormulaError> formula_errors;
     std::string error;
 };
@@ -101,8 +104,10 @@ public:
     // In the Edit panel after the picture: laying and drawing (the Track tool).
     void draw_in_picture(ImVec2 pos, ImVec2 size, bool hovered);
     // The Track window (shown with the tool, or opened), and the Problems
-    // window when open.
+    // window when open. `ground_ui`: its part "The ground to the track"
+    // (track_ground_tools.hpp).
     void draw_window();
+    std::function<void()> ground_ui;
     void open_window() { window_open_ = true; }
     void open_problems() { problems_.open_window(); }
     void open_track_map() { map_window_.open_window(); }
@@ -195,6 +200,7 @@ public:
     TrackMode mode = TrackMode::piece;
     track::MagnetSettings magnet;
     track::DrawSettings drawing;
+    bool along_ground = true;          // a drawn track's profile along the ground (else straight between its ends)
     double grid = 0.0;                 // m: drawn points on a grid of this step (0: none)
     double heading = 0.0;              // radians: a free piece's (and a free formula's)
     std::optional<std::uint32_t> chosen_shape;
@@ -280,6 +286,8 @@ private:
     void load_library();
     [[nodiscard]] track::PieceSource piece_source();
     std::size_t join_free(const ObjectKey& key, std::span<const std::uint32_t> skip = {});
+    // `drawing`, with the ground when the profile goes along it.
+    [[nodiscard]] track::DrawSettings draw_settings() const;
     void finish_drawing(const std::optional<track::MagnetTarget>& to);
     void cancel_drawing();
     void piece_in_picture(ImVec2 pos, ImVec2 size, bool hovered, double metres_per_pixel);

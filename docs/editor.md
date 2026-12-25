@@ -3389,6 +3389,54 @@ track, the heads' ways):**
   no rails near, the rails changed, a route with no rails, after opening
   again: once and not built a second time).
 
+**Built 2026-12-25, part 8 (the ground to the track, the profile along
+the ground):**
+- **"The ground to the track"**, a part of the Track window under the
+  ruler's buttons: an embankment where the chosen track (or the way of the chosen train
+  path) lies over the ground, a cutting where it lies in it. Two
+  settings: the bed's width (7.5 m) and the slopes (1 to 1.5); under
+  "More" how far the bed lies under the track's base (0.05 m: the
+  standard pieces' ballast is 0.2 m over it) and a stretch of it, from
+  and to. What comes of it is drawn in the picture at once: the bed's
+  edges white, the slopes orange on an embankment and blue in a cutting;
+  the volumes and the greatest height stand by the button. One step of
+  the undo.
+- **The rails stay free**: the ground is at the bed over its whole
+  width, nowhere over the track's base and nowhere hanging under it, on
+  curves and grades too. Ground more than 12 m off the track is left for
+  a bridge or a tunnel, and how much of the track that is, is said; the
+  same again when the ground is brought once more. Two
+  tracks side by side get one bed, sloping from one to the other where
+  their heights differ; where one track crosses over another the ground
+  is the lower one's.
+- **What stays as it is**: a track beside that was not chosen (neither
+  buried nor undercut); platforms and level crossings (the bed goes on
+  under them, the ground stays 0.2 m under their top); objects within
+  4 m of the axis. Other objects standing on the ground move with it
+  (the Ground window's "Keep objects on the ground").
+- **Drawn track lies along the ground** ("Profile along the ground", on
+  by itself): as near it as grades no steeper than the limit let it
+  (10 per mille), as deep in a hill as high over a valley, in runs of
+  one grade from 100 m, with vertical curves between them. The ends'
+  heights are kept, and at a connector its grade; ends too far apart in
+  height for the limit get the gentlest grade there is, and it is said.
+  Off: straight between the ends, as before.
+- **MCP:** `terrain_to_track` (`objects`: track or a train path, else
+  the chosen ones; `from`, `to`, `width`, `slope`, `below`, `dry_run`);
+  `track_draw` with `profile` (`ground`, `straight`) and `max_grade`:
+  answers the steepest grade, the deepest cutting and the highest
+  embankment.
+- **Not done**: ditches, a cover of its own on the slopes, a new profile
+  for track laid already.
+- Tests: `editor_track_ground` (the profile: flat, gentle and steep
+  ground, the limit, the ends' heights and grades, a gap in the ground;
+  the ground: widths, slopes and volume, on a curve and a grade 0 to
+  0.12 m under the sleepers, brought twice the same, two beds, a track
+  beside, a platform, a valley under a bridge, a tunnel's mouth, a
+  crossing over; in a project: one step,
+  undone, redone, saved, the house moved, the mast and the platform kept,
+  a stretch, a train path; MCP).
+
 ## Before stage 6: a small acceptance run (plan, 2026-12-20)
 
 Stages 1–5 were built in two weeks and checked by tests and captures; no
@@ -3472,7 +3520,8 @@ under power: that needs the keyboard, which the run did not use.
    starter materials and a picker (stage 6, assets).
 4. *The track's profile.* `track_draw` takes heights only at the ends;
    there is no "ground to the track" tool, only the ramp brush stroke
-   by stroke. Stage 8 (cuttings and embankments).
+   by stroke. Built 2026-12-25: embankments and cuttings along the
+   track, a drawn track's profile along the ground (stage 5, part 8).
 5. *A new project over MCP.* Only File > New and `openrts-build --new`.
 6. *Station tracks.* A loop's 200 m curves are reported against the
    main line's limits; a track cannot be marked as a station track.
@@ -4434,7 +4483,8 @@ by stage 3 (when the tools edit):
   the track object the thing goes on, between tracks side by side;
   `train_paths`, `train_path_draw`, `train_path_edit`,
   `train_path_reverse` (part 6); `play_control` with `path` and
-  `from: "view"` (part 7).
+  `from: "view"` (part 7); `terrain_to_track`, `track_draw` with
+  `profile` and `max_grade` (part 8).
 - stage 6: assets. Built (2026-12-25): `prefab`, `asset_used_by`,
   `asset_needs`, `asset_move`, `assets_moved_outside`, `assets_view`.
 - stage 8: a brush's stroke, a row of objects, the track's aids. Built
@@ -4556,6 +4606,9 @@ splines.
   5, part 5). `track/src/train_paths.cpp`, `project/src/train_paths.cpp`
   and `editor/src/train_path_tools.cpp`: the train paths (part 6);
   `editor/src/play_start.cpp`: where Play puts the train (part 7).
+  `track/src/ground_profile.cpp`, `editor/src/track_ground.cpp` and
+  `track_ground_tools.cpp`: the profile along the ground, the ground
+  brought to the track (part 8).
 - `assets/src/scatter.cpp`, `editor/src/scatter.cpp`,
   `editor/src/fill_row.cpp`, `editor/src/fill_tools.cpp`: the scatter
   brush and the rows of objects (stage 8, parts 1 and 2);

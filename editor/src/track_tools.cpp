@@ -466,6 +466,12 @@ TrackLaid TrackTools::lay_piece(const TrackLibraryPiece& piece, const track::Pie
     return laid;
 }
 
+track::DrawSettings TrackTools::draw_settings() const {
+    auto settings = drawing;
+    if (along_ground) settings.ground = frame_.ground_height;
+    return settings;
+}
+
 TrackLaid TrackTools::draw_alignment(const std::optional<track::MagnetTarget>& from, const std::span<const glm::dvec3> points,
                                      const std::optional<track::MagnetTarget>& to, const std::string& name) {
     TrackLaid laid;
@@ -490,8 +496,9 @@ TrackLaid TrackTools::draw_alignment(const std::optional<track::MagnetTarget>& f
         }
     }
     const auto drawn = track::draw_alignment(from ? std::optional(from->connector) : std::nullopt, points,
-                                             to ? std::optional(to->connector) : std::nullopt, drawing);
+                                             to ? std::optional(to->connector) : std::nullopt, draw_settings());
     laid.issues = drawn.issues;
+    laid.along_ground = drawn.along_ground;
     if (!drawn.ok()) {
         laid.error = tr("an alignment needs two points (or a connector and a point)");
         return laid;
@@ -1094,7 +1101,7 @@ void TrackTools::alignment_in_picture(const ImVec2 pos, const ImVec2 size, const
         std::optional<track::Connector> end;
         if (target) end = targets[*target].connector;
         else if (point) pts.push_back(*point);
-        const auto drawn = track::draw_alignment(from_ ? std::optional(from_->connector) : std::nullopt, pts, end, drawing);
+        const auto drawn = track::draw_alignment(from_ ? std::optional(from_->connector) : std::nullopt, pts, end, draw_settings());
         if (drawn.ok()) {
             track::TrackAlignment alignment;
             drawn.apply(alignment);
@@ -1120,6 +1127,10 @@ void TrackTools::alignment_in_picture(const ImVec2 pos, const ImVec2 size, const
                 before = p;
             }
             preview_line_ = trf("%.1f m, points: %zu", length, alignment.points.size());
+            if (const auto& g = drawn.along_ground) {
+                preview_line_ += "\n" + trf("grade to %.1f‰; cutting to %.1f m, embankment to %.1f m", g->steepest * 1000.0, (std::max)(g->cut, 0.0), (std::max)(g->fill, 0.0));
+                if (g->over_limit) preview_line_ += "\n" + std::string(tr("the ends are too far apart in height for a gentler grade"));
+            }
             if (!drawn.issues.empty()) preview_line_ += "\n" + issues_line(drawn.issues);
         }
     } else {
@@ -1292,6 +1303,8 @@ json5::Value TrackTools::settings_json() const {
         {"radius", mcp::number_value(drawing.radius)},
         {"transition", mcp::number_value(drawing.transition)},
         {"vertical_radius", mcp::number_value(drawing.vertical_radius)},
+        {"along_ground", mcp::boolean_value(along_ground)},
+        {"max_grade", mcp::number_value(drawing.max_grade * 1000.0)},
         {"grid", mcp::number_value(grid)},
         {"mirrored", mcp::boolean_value(lay_mirrored)},
         {"shape", chosen_shape && *chosen_shape < own_piece_base ? mcp::number_value(*chosen_shape) : mcp::null_value()},
@@ -1324,6 +1337,8 @@ void TrackTools::load_settings(const json5::Value& value) {
     drawing.radius = std::clamp(number_of(value.find("radius"), drawing.radius), 10.0, 100000.0);
     drawing.transition = std::clamp(number_of(value.find("transition"), drawing.transition), 0.0, 1000.0);
     drawing.vertical_radius = std::clamp(number_of(value.find("vertical_radius"), drawing.vertical_radius), 100.0, 1000000.0);
+    along_ground = bool_of(value.find("along_ground"), along_ground);
+    drawing.max_grade = std::clamp(number_of(value.find("max_grade"), drawing.max_grade * 1000.0), 0.0, 100.0) / 1000.0;
     grid = std::clamp(number_of(value.find("grid"), grid), 0.0, 1000.0);
     lay_mirrored = bool_of(value.find("mirrored"), lay_mirrored);
     if (const auto* shape = value.find("shape"); shape && shape->is_number() && shape->number < own_piece_base)
@@ -1942,6 +1957,7 @@ void TrackTools::draw_window() {
     ui::same_line_for(tr("Formulas (the section generator)"));
     mode_button(tr("Formulas (the section generator)"), TrackMode::formula);
     if (more_ui) more_ui();
+    if (ground_ui) ground_ui();
     ImGui::Separator();
     ui::wrapped_checkbox(magnet.on ? tr("Magnet: on (Ctrl held turns it off)") : tr("Magnet: off"), &magnet.on);
     if (magnet.on) {
@@ -1966,6 +1982,11 @@ void TrackTools::draw_window() {
     } else {
         double_row(tr("Curves' radius, m"), "##draw_radius", drawing.radius, 10.0, 100.0, "%.0f");
         double_row(tr("Transition curves, m"), "##draw_transition", drawing.transition, 5.0, 20.0, "%.0f");
+        ui::wrapped_checkbox(tr("Profile along the ground"), &along_ground);
+        if (along_ground) {
+            double grade = drawing.max_grade * 1000.0;
+            if (double_row(tr("Grades no steeper than, ‰"), "##draw_grade", grade, 1.0, 5.0, "%.1f")) drawing.max_grade = std::clamp(grade, 0.0, 100.0) / 1000.0;
+        }
         double_row(tr("Vertical curves' radius, m"), "##draw_vertical", drawing.vertical_radius, 500.0, 2000.0, "%.0f");
         double_row(tr("Grid of the points, m (0: none)"), "##draw_grid", grid, 1.0, 5.0, "%.1f");
         drawing.radius = std::clamp(drawing.radius, 10.0, 100000.0);
@@ -2219,12 +2240,17 @@ void TrackTools::add_tools(mcp::Endpoint& endpoint) {
         .description = "Draws an alignment (free track) through route places, one step of the undo (\"MCP: ...\"): from a connector "
                        "(from: along it, the first place put on its line) and/or into one (to), each place a corner of the given "
                        "radius (less where its legs are short), transitions of that length. Heights: the ends' (connectors' or the "
-                       "places'), their grades kept near them. Answers its object, length, joints made and what is wrong with it.",
+                       "places'), their grades kept near them; between them (profile: ground) along the ground, no steeper than max_grade "
+                       "where the ends let it, or (straight) straight. Answers its object, length, joints made, what is wrong with it and, "
+                       "along the ground, its steepest grade (steepest, per mille), cut_m, fill_m (its deepest cutting, highest embankment) "
+                       "and over_limit (the ends' heights need a steeper grade than max_grade).",
         .input_schema = object_schema({{"points", typed_schema("array", "Route places [{tile_x, tile_z, x, z, y}].")},
                                        {"from", connector_schema},
                                        {"to", connector_schema},
                                        {"radius", typed_schema("number", "Curves' radius, m (default: the window's).")},
-                                       {"transition", typed_schema("number", "Transition curves, m (default: the window's).")}}),
+                                       {"transition", typed_schema("number", "Transition curves, m (default: the window's).")},
+                                       {"profile", typed_schema("string", "\"ground\" or \"straight\" (default: the window's, ground).")},
+                                       {"max_grade", typed_schema("number", "Along the ground: the steepest grade, per mille (default: the window's, 10).")}}),
         .changes = true,
         .call =
             [this, off, place_from, target_from, connector_value](const json5::Value& args, const mcp::Reply& reply) {
@@ -2244,13 +2270,20 @@ void TrackTools::add_tools(mcp::Endpoint& endpoint) {
                     *end = target_from(value, error);
                     if (!*end || !error.empty()) return reply(mcp::text_result(std::string(name) + ": " + error, true));
                 }
+                const auto profile = string_of(args.find("profile"));
+                if (!profile.empty() && profile != "ground" && profile != "straight")
+                    return reply(mcp::text_result("profile: ground or straight", true));
                 const auto saved = drawing;
+                const bool saved_along = along_ground;
                 drawing.radius = std::clamp(number_of(args.find("radius"), drawing.radius), 1.0, 100000.0);
                 drawing.transition = std::clamp(number_of(args.find("transition"), drawing.transition), 0.0, 1000.0);
+                drawing.max_grade = std::clamp(number_of(args.find("max_grade"), drawing.max_grade * 1000.0), 0.0, 100.0) / 1000.0;
+                if (!profile.empty()) along_ground = profile == "ground";
                 frame_.world->set_step_prefix("MCP: ");
                 const auto laid = draw_alignment(from, points, to, tr("Draw track"));
                 frame_.world->set_step_prefix({});
                 drawing = saved;
+                along_ground = saved_along;
                 if (!laid.error.empty()) return reply(mcp::text_result(laid.error, true));
                 double length = 0.0;
                 if (const auto* object = frame_.world->find(*laid.object))
@@ -2258,12 +2291,18 @@ void TrackTools::add_tools(mcp::Endpoint& endpoint) {
                 std::vector<json5::Value> list;
                 for (const auto& c : connectors())
                     if (c.object == laid.object->id) list.push_back(connector_value(c));
-                reply(mcp::text_result(json5::write(mcp::object_value({{"object", track_key_value(laid.object->id)},
-                                                                       {"length", mcp::number_value(length)},
-                                                                       {"joints", mcp::number_value(static_cast<double>(laid.joints))},
-                                                                       {"issues", issues_value(laid.issues)},
-                                                                       {"connectors", mcp::array_value(std::move(list))}}),
-                                                    {.strict = true})));
+                auto told = mcp::object_value({{"object", track_key_value(laid.object->id)},
+                                               {"length", mcp::number_value(length)},
+                                               {"joints", mcp::number_value(static_cast<double>(laid.joints))},
+                                               {"issues", issues_value(laid.issues)},
+                                               {"connectors", mcp::array_value(std::move(list))}});
+                if (const auto& g = laid.along_ground) {
+                    mcp::set_member(told, "steepest", mcp::number_value(g->steepest * 1000.0));
+                    mcp::set_member(told, "cut_m", mcp::number_value((std::max)(g->cut, 0.0)));
+                    mcp::set_member(told, "fill_m", mcp::number_value((std::max)(g->fill, 0.0)));
+                    mcp::set_member(told, "over_limit", mcp::boolean_value(g->over_limit));
+                }
+                reply(mcp::text_result(json5::write(told, {.strict = true})));
             },
     });
 

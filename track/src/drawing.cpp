@@ -1,5 +1,7 @@
 #include <openrts/track/drawing.hpp>
 
+#include <openrts/track/ground_profile.hpp>
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -123,6 +125,23 @@ DrawnAlignment draw_alignment(const std::optional<Connector>& start, const std::
 
     // The profile: the ends' heights, their grades kept near them.
     const double end_height = (end ? end->position.y : points.back().y) - drawn.origin.y;
+    if (settings.ground && length > 1.0) {
+        const auto along = ground_profile(
+            length,
+            [&](const double s) {
+                const auto p = plan.at(s).position;
+                const auto height = settings.ground(drawn.origin.x + p.x, drawn.origin.z + p.y);
+                return height ? std::optional(*height - drawn.origin.y) : std::nullopt;
+            },
+            {.height = 0.0, .grade = start ? std::optional(start->grade) : std::nullopt},
+            {.height = end_height, .grade = end ? std::optional(-end->grade) : std::nullopt},
+            {.max_grade = settings.max_grade, .vertical_radius = settings.vertical_radius});
+        if (along.ok()) {
+            drawn.profile = along.points;
+            drawn.along_ground = {.steepest = along.steepest, .cut = along.cut, .fill = along.fill, .over_limit = along.over_limit};
+            return drawn;
+        }
+    }
     std::vector<ProfilePoint> profile{{0.0, 0.0, 0.0}};
     if (length > 3.0) {
         const double a = (std::min)(length / 3.0, 100.0);
@@ -131,16 +150,7 @@ DrawnAlignment draw_alignment(const std::optional<Connector>& start, const std::
     }
     profile.push_back({length, end_height, 0.0});
     // Vertical curves where the grade changes, as long as the room allows.
-    for (std::size_t k = 1; k + 1 < profile.size(); ++k) {
-        const auto& a = profile[k - 1];
-        auto& b = profile[k];
-        const auto& c = profile[k + 1];
-        const double left = b.chainage - a.chainage, right = c.chainage - b.chainage;
-        if (left <= 1e-6 || right <= 1e-6) continue;
-        const double change = std::abs((c.height - b.height) / right - (b.height - a.height) / left);
-        if (change < 1e-6) continue;
-        b.radius = (std::min)(settings.vertical_radius, 0.9 * (std::min)(left, right) / change);
-    }
+    fit_vertical_curves(profile, settings.vertical_radius);
     drawn.profile = std::move(profile);
     return drawn;
 }

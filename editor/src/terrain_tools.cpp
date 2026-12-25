@@ -354,7 +354,7 @@ void TerrainTools::apply_patches(const std::vector<std::string>& patches) {
 }
 
 // An edit's end: its step, the objects on the ground moved with it.
-StrokeResult TerrainTools::finish(std::unique_ptr<TerrainEdit> edit, const bool keep, const std::string& name) {
+StrokeResult TerrainTools::finish(std::unique_ptr<TerrainEdit> edit, const bool keep, const std::string& name, const Stays& stays) {
     StrokeResult result;
     auto* world = frame_.world;
     if (!edit) return result;
@@ -391,7 +391,7 @@ StrokeResult TerrainTools::finish(std::unique_ptr<TerrainEdit> edit, const bool 
                 const auto before = edit->height_before(at);
                 const auto after = edit->ground_at(at);
                 if (!before || !after || std::abs(pose->position.y - *before) > on_ground || std::abs(*after - *before) < 0.001) continue;
-                if (!world->why_fixed(key).empty() || world->model_lamp(key)) {
+                if (!world->why_fixed(key).empty() || world->model_lamp(key) || (stays && stays(key, at))) {
                     ++result.objects_fixed;
                     continue;
                 }
@@ -589,6 +589,23 @@ StrokeResult TerrainTools::stroke(const BrushSettings& brush, const std::span<co
         shown_at_ = route_position(points.back(), *height);
         shown_brush_ = brush;
     }
+    return result;
+}
+
+// The ground brought to a track
+
+StrokeResult TerrainTools::put_ground(const std::span<const GroundSample> samples, const bool keep,
+                                      const std::function<bool(const ObjectKey& key, const RoutePoint& at)>& stays, const std::string& name) {
+    StrokeResult result;
+    if (edit_ || import_ || (frame_.world && frame_.world->stepping())) {
+        result.error = tr("a gesture is under way in the editor: try again");
+        return result;
+    }
+    auto edit = std::make_unique<TerrainEdit>(tiles_, BrushSettings{});
+    if (edit->put_samples(samples) == 0) return result;
+    result = finish(std::move(edit), keep, name, stays);
+    if (result.objects_moved > 0 || result.objects_fixed > 0)
+        last_result_ = trf("%zu objects followed the ground, %zu fixed ones (the track's) stayed", result.objects_moved, result.objects_fixed);
     return result;
 }
 

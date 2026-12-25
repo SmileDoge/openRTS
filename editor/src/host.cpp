@@ -9,6 +9,7 @@
 #include "consist_window.hpp"
 #include "fill_tools.hpp"
 #include "terrain_tools.hpp"
+#include "track_ground_tools.hpp"
 #include "track_object_tools.hpp"
 #include "track_tools.hpp"
 #include "track_aids.hpp"
@@ -341,6 +342,8 @@ struct Host::Impl {
     TrackObjectTools track_objects{track};
     // Filling the map (stage 8): the scatter brush, rows of objects.
     FillTools fill;
+    // The ground brought to the track: the terrain tools' heights, the Track window's part.
+    TrackGroundTools track_ground{track, track_objects, terrain};
     OverlayTools overlays;
     // The consist editor (docs/consist-editor.md): its steps on the objects' undo.
     ConsistWindow consist;
@@ -363,6 +366,7 @@ struct Host::Impl {
                 if (const auto* t = v.find("track_aids")) track_aids.load_settings(*t);
                 if (const auto* t = v.find("track_objects")) track_objects.load_settings(*t);
                 if (const auto* t = v.find("fill")) fill.load_settings(*t);
+                if (const auto* t = v.find("track_ground")) track_ground.load_settings(*t);
                 if (const auto* s = v.find("show"); s && s->is_object()) {
                     show.grid = bool_of(s->find("grid"), show.grid);
                     show.tile_borders = bool_of(s->find("tile_borders"), show.tile_borders);
@@ -436,6 +440,7 @@ struct Host::Impl {
             << "  track_aids: " << json5::write(track_aids.settings_json(), {.strict = false}) << ",\n"
             << "  track_objects: " << json5::write(track_objects.settings_json(), {.strict = false}) << ",\n"
             << "  fill: " << json5::write(fill.settings_json(), {.strict = false}) << ",\n"
+            << "  track_ground: " << json5::write(track_ground.settings_json(), {.strict = false}) << ",\n"
             << "  recent_projects: [" << [&] {
                    std::string list;
                    for (std::size_t i = 0; i < project.recent.size(); ++i) list += (i ? ", " : "") + json5::quote(project.recent[i]);
@@ -990,6 +995,7 @@ struct Host::Impl {
         track_aids.add_tools(*endpoint);
         track_objects.add_tools(*endpoint);
         fill.add_tools(*endpoint);
+        track_ground.add_tools(*endpoint);
         overlays.add_tools(*endpoint);
         consist.add_tools(*endpoint);
         endpoint->add_resource({
@@ -1950,6 +1956,7 @@ struct Host::Impl {
             track_aids.draw_in_picture(at, size, game_hovered);
             track_objects.draw_in_picture(at, size, game_hovered);
             fill.draw_in_picture(at, size, game_hovered);
+            track_ground.draw_in_picture(at, size);
             overlays.draw_in_picture(at, size);
             objects.prefab_bar(at, size);
         }
@@ -2454,6 +2461,7 @@ Host::Host(Options options) : impl_(std::make_unique<Impl>()) {
         if (impl->project.building()) impl->build_after_save = true;
         else impl->project.build();
     });
+    impl_->track.ground_ui = [impl = impl_.get()] { impl->track_ground.draw_ui(); };
     impl_->assets.show_moved = [impl = impl_.get()] { impl->moves.show_offers(); };
     impl_->assets.move = [impl = impl_.get()](const std::string& path, const bool folder) { impl->moves.ask(path, folder); };
     // "Where it is used": to the object, chosen and in the view.
@@ -2524,6 +2532,7 @@ void Host::begin_frame(const FrameState& state) {
                        .set_track_limits = [&impl](const project::TrackLimits& limits, std::string& error) {
                            return impl.project.set_track_limits(limits, error);
                        },
+                       .ground_height = [&impl](const double x, const double z) { return impl.terrain.tiles().height({x, z}); },
                        .installation = impl.project.installation(),
                        .output = impl.project.project() ? impl.project.output() : std::filesystem::path()});
     impl.track_aids.update({.frame = &impl.frame, .bridge = &impl.bridge, .world = &impl.objects.world(), .tab = impl.tab, .tool = impl.tool, .terrain = &impl.terrain});
@@ -2545,6 +2554,14 @@ void Host::begin_frame(const FrameState& state) {
                       .tab = impl.tab,
                       .tool = impl.tool,
                       .terrain = &impl.terrain});
+    impl.track_ground.update({.frame = &impl.frame,
+                              .bridge = &impl.bridge,
+                              .project = impl.project.project() ? &*impl.project.project() : nullptr,
+                              .world = &impl.objects.world(),
+                              .tab = impl.tab,
+                              .tool = impl.tool,
+                              .installation = impl.project.installation(),
+                              .output = impl.project.project() ? impl.project.output() : std::filesystem::path()});
     impl.overlays.update({.frame = &impl.frame,
                           .bridge = &impl.bridge,
                           .project = impl.project.project() ? &*impl.project.project() : nullptr,

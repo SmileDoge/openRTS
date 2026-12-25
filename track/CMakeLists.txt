@@ -15,6 +15,7 @@ add_library(openrts_track STATIC
     src/convert.cpp
     src/bundle.cpp
     src/drawing.cpp
+    src/ground_profile.cpp
     src/formula.cpp
     src/geometry.cpp
     src/items.cpp
