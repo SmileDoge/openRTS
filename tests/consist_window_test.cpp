@@ -66,6 +66,7 @@ struct Ui {
     editor::UndoStack undo;
     std::vector<std::size_t> marks;
     int shown = 0;
+    std::vector<std::string> opened; // the cars asked for in the car editor
     ImVec2 display{1920.0f, 1400.0f}, window_size{1450.0f, 1380.0f};
 
     void step(const int frames = 1) {
@@ -283,7 +284,8 @@ int main(int argc, char** argv) {
             return std::pair{place, x * 10.0f - static_cast<float>(place)};
         };
         ui.bridge.mark_consist = [&](const std::vector<std::size_t>& cars) { ui.marks = cars; };
-        ui.frame = {.vfs = vfs.get(), .held = vfs, .bridge = &ui.bridge, .installation = root / "game", .user_data = root / "user", .undo = &ui.undo};
+        ui.frame = {.vfs = vfs.get(), .held = vfs, .bridge = &ui.bridge, .installation = root / "game", .user_data = root / "user", .undo = &ui.undo,
+                    .open_car = [&](const editor::StockItem& item) { ui.opened.push_back(item.folder + "/" + item.name + (item.engine ? ".eng" : ".wag")); }};
         auto& model = ui.window.model();
         ui.window.open_window();
         ui.step();
@@ -311,6 +313,14 @@ int main(int argc, char** argv) {
         }
         ui.click(row_at[1]);
         check(chosen(model) == "1", "a click: that car: " + chosen(model));
+        ui.step(30);
+        check(ui.opened.empty(), "one click opens nothing");
+        ui.click(row_at[0]);
+        ui.click(row_at[0]);
+        check(ui.opened == std::vector<std::string>{"loco/vl.eng"} && names(model) == "vl a gon_e c",
+              "a double one opens it, the consist as it was: " + (ui.opened.empty() ? "nothing" : ui.opened.front()) + ", " + names(model));
+        ui.step(30);
+        ui.click(row_at[1]);
         ui.hold(ImGuiMod_Shift, true);
         ui.click(row_at[3]);
         ui.hold(ImGuiMod_Shift, false);

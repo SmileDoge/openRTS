@@ -13,6 +13,7 @@
 #include <openrts/formats/route_world.hpp>
 #include <openrts/formats/train_path.hpp>
 #include <openrts/mcp/endpoint.hpp>
+#include <openrts/simulation/train.hpp>
 
 #include <imgui.h>
 
@@ -21,6 +22,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -222,6 +224,13 @@ struct Commands {
     std::string restart_play; // and Play from there (Options::play)
 };
 
+// The windows the viewer's own inspector shares its places with, taken by
+// the editor for a car (docs/car-editor.md): the Hierarchy, the Inspector.
+struct ClaimedWindows {
+    bool tree = false;
+    bool properties = false;
+};
+
 // The viewer's side of MCP's tools (called on the main thread).
 // A file's picture for the Assets window (Bridge::thumbnail).
 struct Thumbnail {
@@ -248,10 +257,29 @@ struct CarPicture {
 // the viewer (viewer/src/consist_studio.hpp). Asked for each frame a
 // picture is shown.
 struct ConsistScene;
+// The car editor's picture of its car (docs/car-editor.md): the scene's
+// one car, in the same studio. In the car's own space, seen from car_eye.
+struct CarViewAsk {
+    // section: the body seen through, what is in it and the running gear whole.
+    enum class Shown : std::uint8_t { outside, cab, section } shown = Shown::outside;
+    glm::vec3 target{0.0f, 2.0f, 0.0f}; // yaw, pitch and distance: the ask's (distance 0: the eye at it)
+    float body = 0.30f;                 // section: how much of the body is seen
+    std::span<const std::int32_t> gear; // section: the body's nodes left whole
+    // Outlined, through whatever stands before it: nodes of the body's
+    // model, or of the cab's (`in_cab`), or of the load's (`in_load`); a
+    // box where there are none (low > high: no box). `key`: another one
+    // when any of this is another.
+    bool in_cab = false, in_load = false;
+    std::span<const std::int32_t> outlined;
+    glm::vec3 low{1.0f}, high{-1.0f};
+    std::uint64_t key = 0;
+};
 struct ConsistViewAsk {
     // side: the train from its side, flat (ConsistStrip: `start` metres at
     // the left edge, `scale` pixels a metre). studio: round a point of it.
-    enum class Kind : std::uint8_t { side, studio } kind = Kind::side;
+    // car: the car editor's, as `car` says.
+    enum class Kind : std::uint8_t { side, studio, car } kind = Kind::side;
+    const CarViewAsk* car = nullptr;
     const ConsistScene* scene = nullptr; // the train, as of this call
     int width = 0, height = 0;           // the picture, px
     float start = 0.0f, scale = 8.0f;
@@ -366,6 +394,8 @@ struct Bridge {
     // Lets the pictures and the models loaded for them go (the window
     // closed); the card's memory they still hold, bytes.
     std::function<std::uint64_t()> consist_views_close;
+    // The same for the car editor's picture (its models are its own).
+    std::function<void()> car_view_close;
     // A car's picture for its card in the catalogue, asked for again each
     // frame the card is shown (TRAINS/TRAINSET/<folder>/<name>.eng or .wag).
     std::function<CarPicture(const std::string& folder, const std::string& name, bool engine)> consist_car_picture;
@@ -373,6 +403,14 @@ struct Bridge {
     // showing those that match `pattern` ("*.fbx;*.obj") as `description`;
     // none when it is cancelled.
     std::function<std::vector<std::filesystem::path>(const std::string& description, const std::string& pattern)> open_files;
+    // The open project's data of cars (docs/car-editor.md): their
+    // companions' bytes by their paths in the game's files ("" none), read
+    // in place of those there by every car made or drawn from now on, the
+    // trains there put back with them at Play. All of them each time.
+    std::function<void(const std::map<std::string, std::string>& companions)> car_companions;
+    // How the game's trains brake now (the player's settings), asked every
+    // frame: what a car's data are checked and drawn with.
+    std::function<simulation::TrainSettings()> train_settings;
     // The script mods' status and debugger: one JSON5 request, its answer
     // (GameMods::command, docs/mods-api.md §1.14); `may_change` false:
     // status and breakpoints only.
@@ -465,6 +503,9 @@ public:
     [[nodiscard]] bool objects_active() const noexcept;
     [[nodiscard]] std::vector<PlacementChange> take_world_changes();
     [[nodiscard]] std::vector<ObjectMark> object_marks() const;
+    // Which of the shared windows show a car from now on (once a frame, the
+    // viewer's inspector told the same: one window is one's).
+    [[nodiscard]] ClaimedWindows claim_windows();
     // The editor's windows have the mouse over the picture this frame (its
     // gizmo, a box being drawn): the game takes no click.
     [[nodiscard]] bool objects_have_mouse() const noexcept;

@@ -813,7 +813,7 @@ void draw_assets_window(const char* title, bool* open, AssetsBrowser& browser, c
     view_switch(browser);
     {
         // Beside the ticks when it fits whole, else under them, wrapped.
-        const char* what = tr("Double click: into a folder; a .con into the consist editor. Files from GLOBAL, TRAINS and packs are read only here.");
+        const char* what = tr("Double click: into a folder; a .con into the consist editor, an .eng or .wag into the car editor. Files from GLOBAL, TRAINS and packs are read only here.");
         ui::same_line_if_fits(ImGui::CalcTextSize(what).x);
         ImGui::AlignTextToFramePadding();
         look::hint(what);
@@ -827,6 +827,10 @@ void draw_assets_window(const char* title, bool* open, AssetsBrowser& browser, c
             stock_drag_source(row.entry.path.str());
         }
         if (!ImGui::BeginPopupContextItem()) return;
+        if (!row.entry.directory && browser.open_car && stock_item_of(row.entry.path.str())) {
+            if (ImGui::MenuItem(tr("Open the car"))) (void)browser.open_car(row.entry.path.str());
+            ImGui::Separator();
+        }
         if (ImGui::MenuItem(tr("Copy the path"))) ImGui::SetClipboardText(row.entry.path.str().c_str());
         // A file on disk (not in a pack): its place shown.
         const auto origin = row.entry.directory ? std::nullopt : vfs->origin(row.entry.path);
@@ -866,6 +870,7 @@ void draw_assets_window(const char* title, bool* open, AssetsBrowser& browser, c
         else if (events.opened == 0 && first == 1) browser.folder = browser.folder.parent();
         else if (events.opened >= first && browser.open_consist && lower(row_at(events.opened).entry.path.str()).ends_with(".con"))
             browser.open_consist(row_at(events.opened).entry.path.str());
+        else if (events.opened >= first && browser.open_car) (void)browser.open_car(row_at(events.opened).entry.path.str());
         if (shown.empty()) empty_note(filter.empty() ? tr("No files here.") : tr("Nothing found."));
     }
     if (!browser.tiles.on && ImGui::BeginTable("##assets_table", 3, ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV,
@@ -895,6 +900,7 @@ void draw_assets_window(const char* title, bool* open, AssetsBrowser& browser, c
                 browser.chosen = i;
                 if (row.entry.directory && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) enter = row.entry.path;
                 if (browser.open_consist && lower(name).ends_with(".con") && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) browser.open_consist(row.entry.path.str());
+                if (!row.entry.directory && browser.open_car && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) (void)browser.open_car(row.entry.path.str());
             }
             if (scroll_to_chosen && browser.chosen == i) ImGui::SetScrollHereY(0.5f);
             if (!row.entry.directory) hover_preview(browser, row.entry.path.str());

@@ -27,6 +27,10 @@
 #include <string_view>
 #include <vector>
 
+namespace openrts::simulation {
+struct TrainSettings;
+}
+
 namespace openrts::editor {
 
 // A car of the game's files: TRAINS/TRAINSET/<folder>/<name>.eng or .wag.
@@ -64,9 +68,17 @@ struct ConsistCarInfo {
     // The couplers' types (formats::Coupling::type) at the car's own front
     // and rear ends.
     std::uint8_t coupler_front{}, coupler_rear{};
+    // What of its data does not hold together (car_checks.hpp), in words.
+    std::vector<std::string> data_issues;
     [[nodiscard]] bool read() const noexcept { return file_there && error.empty(); }
 };
-[[nodiscard]] ConsistCarInfo car_info(const core::Vfs& vfs, std::string_view folder, std::string_view name, bool engine);
+// `settings`: how the game's trains brake, its data checked with them
+// (car_checks.hpp); null: not checked.
+[[nodiscard]] ConsistCarInfo car_info(const core::Vfs& vfs, std::string_view folder, std::string_view name, bool engine,
+                                      const simulation::TrainSettings* settings = nullptr);
+// The same of a car read already (with a project's data: car_data.hpp).
+[[nodiscard]] ConsistCarInfo car_info(const core::Vfs& vfs, std::string_view folder, const formats::WagonDefinition& car,
+                                      const simulation::TrainSettings* settings = nullptr);
 
 struct ConsistTotals {
     std::size_t cars = 0;
@@ -89,6 +101,7 @@ enum class ConsistIssueKind : std::uint8_t {
     couplers,      // different couplers at a joint (`car` and the next)
     load_model,    // a load's shape is not there
     load_refused,  // a load that names a cargo no pickup would work on the car
+    data,          // its data do not hold together (car_checks.hpp)
 };
 struct ConsistIssue {
     static constexpr std::size_t whole = ~std::size_t{0};
@@ -164,6 +177,8 @@ struct ConsistSelection {
 // A path inside `root` (or `root` itself); false for an empty root.
 [[nodiscard]] bool path_inside(const std::filesystem::path& file, const std::filesystem::path& root);
 
+class CarDataModel;
+
 class ConsistModel {
 public:
     ConsistModel();
@@ -177,6 +192,9 @@ public:
     void set_undo(UndoStack* undo) noexcept { undo_ = undo; }
     void set_vfs(const core::Vfs* vfs);
     void set_installation(std::filesystem::path root) { installation_ = std::move(root); }
+    // The cars' data of the open project (null: the files' alone): what it
+    // says of a car goes into the lengths, the masses and the problems.
+    void set_car_data(CarDataModel* data) noexcept { car_data_ = data; }
 
     // A consist open ("" done, else why not). The steps of the one open
     // before do nothing from now on.
@@ -283,6 +301,8 @@ private:
 
     UndoStack* undo_ = nullptr;
     const core::Vfs* vfs_ = nullptr;
+    CarDataModel* car_data_ = nullptr;
+    std::uint64_t car_data_revision_ = 0, train_settings_revision_ = 0;
     std::filesystem::path installation_;
     formats::ConsistDocument document_, saved_;
     std::filesystem::path file_;

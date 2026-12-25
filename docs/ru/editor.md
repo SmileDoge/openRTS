@@ -4612,6 +4612,9 @@ MSTS, `formats/msts_geo`), так что проект всегда знает, �
   (2026-12-25): `scatter_state`, `scatter_stroke`, `scatter_preview`
   (часть 1); `row_place` (часть 2); `track_measure`, `track_beside`,
   `track_curve_between` (часть 3).
+- вагоны (`car-editor.md`). Сделано (2026-12-25): `car_data`,
+  `car_data_set`, `car_data_reset`, `car_data_save`; `car_open`,
+  `car_tree`, `car_view`.
 
 **Ресурсы:** документы редактора, сцена тайла, журнал. Сделано
 (2026-12-09): `openrts://editor/state`, `openrts://editor/log`,

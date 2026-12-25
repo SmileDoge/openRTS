@@ -435,8 +435,9 @@ void Inspector::draw(const InspectorWorld& world) {
 #ifdef OPENRTS_HAS_IMGUI
     apply_lamp_requests(world);
     if (!open_) return;
-    if (!objects_mode_) draw_tree(world);
-    if (open_) draw_properties(world);
+    if (!objects_mode_ && !tree_claimed_) draw_tree(world);
+    // (In the live world its properties are the Model window, not that place.)
+    if (open_ && (objects_mode_ || !properties_claimed_)) draw_properties(world);
 #else
     (void)world;
 #endif

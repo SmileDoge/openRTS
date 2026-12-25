@@ -287,7 +287,7 @@ int main() {
 
     // What a car's files say.
     const auto loco = editor::car_info(vfs, "Loco", "vl", true);
-    check(loco.read() && loco.has_engine && std::abs(loco.length - 32.0f) < 1e-3f && std::abs(loco.mass - 180000.0f) < 1.0f && loco.axles == 8 && loco.shape_there,
+    check(loco.read() && loco.has_engine && std::abs(loco.length - 32.0f) < 1e-3f && std::abs(loco.mass - 180000.0f) < 1.0f && loco.axles == 4 && loco.shape_there,
           "the locomotive's length, mass, axles, model: " + loco.error + " " + std::to_string(loco.length) + " " + std::to_string(loco.mass) + " " +
               std::to_string(loco.axles) + " " + loco.shape + (loco.shape_there ? " there" : " missing") + (loco.has_engine ? " engine" : ""));
     check(!editor::car_info(vfs, "Wag", "missing", false).file_there, "a file that is not there");
@@ -305,8 +305,8 @@ int main() {
     for (const auto& issue : model.issues()) std::cerr << "  " << editor::consist_issue_text(issue) << '\n';
     check(model.issues().empty(), "no problems in it");
     auto totals = model.totals();
-    check(totals.cars == 2 && totals.engines == 1 && std::abs(totals.length - 46.0) < 1e-3 && std::abs(totals.mass - 202000.0) < 1.0 && totals.axles == 12 && totals.unread == 0,
-          "the totals: 2 cars, 46 m, 202 t, 12 axles");
+    check(totals.cars == 2 && totals.engines == 1 && std::abs(totals.length - 46.0) < 1e-3 && std::abs(totals.mass - 202000.0) < 1.0 && totals.axles == 8 && totals.unread == 0,
+          "the totals: 2 cars, 46 m, 202 t, 8 axles");
 
     // Edits, each a step.
     const editor::StockItem box{.folder = "Wag", .name = "box"}, old{.folder = "Wag", .name = "old"}, ghost{.folder = "Wag", .name = "ghost"},

@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -264,6 +265,9 @@ struct SceneInput {
     // a project.
     editor::UndoStack* editor_undo = nullptr;
     std::vector<EditorMark> editor_marks;
+    // The Hierarchy's and the Inspector's places the editor shows a car in
+    // itself (docs/car-editor.md): the inspector draws nothing there.
+    bool editor_tree = false, editor_properties = false;
 };
 
 // Lighting and background colour the scene wants for the current frame.
@@ -549,6 +553,11 @@ public:
     [[nodiscard]] virtual std::string editor_play(const editor::PlayStart& /*start*/) { return "this scene has no track"; }
     // The route was loaded with track for trains.
     [[nodiscard]] virtual bool editor_has_track() const { return false; }
+    // The open project's data of cars (editor::Bridge::car_companions) for
+    // every car made from now on, and whether a train there has a car made
+    // with others.
+    virtual void editor_car_companions(const std::map<std::string, std::string>& /*companions*/) {}
+    [[nodiscard]] virtual bool editor_cars_outdated() const { return false; }
     // A model's lamps as the game has them (the editor's model lamps,
     // docs/editor.md 3.1): its file as found (VFS) and its lamps; and the
     // lamps the editor gave a model, shown at once.

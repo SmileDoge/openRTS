@@ -24,6 +24,12 @@ add_library(openrts_editor STATIC
     src/picture_maker.cpp
     src/material_library.cpp
     src/material_window.cpp
+    src/car_data.cpp
+    src/car_checks.cpp
+    src/car_panel.cpp
+    src/car_editor.cpp
+    src/car_tree.cpp
+    src/car_view.cpp
     src/world.cpp
     src/field_ui.cpp
     src/objects.cpp

@@ -101,6 +101,18 @@ struct TrainSettings {
     bool physical_air = false;
 };
 
+// A car's own shoes in a train of these settings, none changed in a depot:
+// shoe_of (brake_shoes.hpp), composite on every freight car with the auto
+// mode.
+[[nodiscard]] formats::BrakeShoe car_shoe(const formats::WagonDefinition& car, const TrainSettings& settings) noexcept;
+
+// Under the realistic air, a car's full brake force with `shoe` on it at
+// shoe_reference_speed, N: its ORTSBrakeForce, else MaxBrakeForce, with the
+// limit at most what real stock of `mass` kg with such shoes gives (not for
+// ORTSBrakeForce: the author's own figure). Before its rigging's wear, the
+// brake pressing factor and brake_force_base.
+[[nodiscard]] float shoes_full_force(const formats::WagonDefinition& car, formats::BrakeShoe shoe, float mass, const TrainSettings& settings) noexcept;
+
 struct CarSetup {
     const formats::WagonDefinition* definition = nullptr;
     // The car's identity in its world (car_registry.hpp); none: a car only

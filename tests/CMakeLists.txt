@@ -1385,6 +1385,50 @@ if(TARGET openrts_editor)
     target_link_libraries(openrts_consist_views_test PRIVATE openrts_editor openrts_ui openrts_formats openrts_text openrts_core)
     target_include_directories(openrts_consist_views_test PRIVATE ${PROJECT_SOURCE_DIR}/editor/src)
     add_test(NAME openrts.consist_views COMMAND openrts_consist_views_test)
+    # The data of a car (docs/consist-editor.md, stage 3): fields set, taken back
+    # and kept in a project; with the test installation, on every car of it (in
+    # four parts side by side), the project in the build tree.
+    add_executable(openrts_car_data_editor_test car_data_editor_test.cpp)
+    openrts_configure_target(openrts_car_data_editor_test)
+    target_link_libraries(openrts_car_data_editor_test PRIVATE openrts_editor openrts_simulation openrts_formats openrts_text openrts_core)
+    add_test(NAME openrts.car_data_editor COMMAND openrts_car_data_editor_test)
+    if(OPENRTS_TEST_ROOT)
+        foreach(part RANGE 3)
+            add_test(NAME openrts.content.car_data_editor_${part}
+                COMMAND openrts_car_data_editor_test "${OPENRTS_TEST_ROOT}" "${CMAKE_BINARY_DIR}/car_data_scratch" ${part} 4)
+        endforeach()
+    endif()
+    # What does not hold together in a car's data, and the curves it gives
+    # (docs/car-editor.md); with the test installation, over every car of it.
+    add_executable(openrts_car_checks_test car_checks_test.cpp)
+    openrts_configure_target(openrts_car_checks_test)
+    target_link_libraries(openrts_car_checks_test PRIVATE openrts_editor openrts_simulation openrts_formats openrts_text openrts_core)
+    add_test(NAME openrts.car_checks COMMAND openrts_car_checks_test)
+    if(OPENRTS_TEST_ROOT)
+        add_test(NAME openrts.content.car_checks COMMAND openrts_car_checks_test "${OPENRTS_TEST_ROOT}")
+    endif()
+    # A car as a tree of its parts, outside and cab; with the test
+    # installation, every engine's.
+    add_executable(openrts_car_tree_test car_tree_test.cpp)
+    openrts_configure_target(openrts_car_tree_test)
+    target_link_libraries(openrts_car_tree_test PRIVATE openrts_editor openrts_simulation openrts_assets openrts_formats openrts_text openrts_core)
+    add_test(NAME openrts.car_tree COMMAND openrts_car_tree_test)
+    if(OPENRTS_TEST_ROOT)
+        add_test(NAME openrts.content.car_tree COMMAND openrts_car_tree_test "${OPENRTS_TEST_ROOT}")
+        set_tests_properties(openrts.content.car_tree PROPERTIES TIMEOUT 900)
+    endif()
+    # The Inspector's body for cars in an ImGui of the test's own.
+    add_executable(openrts_car_panel_test car_panel_test.cpp)
+    openrts_configure_target(openrts_car_panel_test)
+    target_link_libraries(openrts_car_panel_test PRIVATE openrts_editor openrts_ui openrts_formats openrts_text openrts_core)
+    target_include_directories(openrts_car_panel_test PRIVATE ${PROJECT_SOURCE_DIR}/editor/src)
+    add_test(NAME openrts.car_panel COMMAND openrts_car_panel_test)
+    # The car editor's mode in one too: its tree, the picture's clicks and eye.
+    add_executable(openrts_car_view_test car_view_test.cpp)
+    openrts_configure_target(openrts_car_view_test)
+    target_link_libraries(openrts_car_view_test PRIVATE openrts_editor openrts_ui openrts_mcp openrts_formats openrts_text openrts_core)
+    target_include_directories(openrts_car_view_test PRIVATE ${PROJECT_SOURCE_DIR}/editor/src)
+    add_test(NAME openrts.car_view COMMAND openrts_car_view_test)
     # Its live world (docs/editor.md 3.1): steps, undo, paste, lights.
     add_executable(openrts_editor_world_test editor_world_test.cpp)
     openrts_configure_target(openrts_editor_world_test)

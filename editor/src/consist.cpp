@@ -1,6 +1,8 @@
 #include <openrts/editor/consist.hpp>
 
 #include <openrts/core/core.hpp>
+#include <openrts/editor/car_checks.hpp>
+#include <openrts/editor/car_data.hpp>
 #include <openrts/project/build.hpp>
 #include <openrts/simulation/cargo.hpp>
 #include <openrts/ui/text.hpp>
@@ -111,12 +113,18 @@ std::vector<const StockItem*> find_stock(const std::vector<StockItem>& stock, co
     return found;
 }
 
-ConsistCarInfo car_info(const core::Vfs& vfs, const std::string_view folder, const std::string_view name, const bool engine) {
+ConsistCarInfo car_info(const core::Vfs& vfs, const std::string_view folder, const std::string_view name, const bool engine,
+                        const simulation::TrainSettings* settings) {
     ConsistCarInfo info;
     const auto path = formats::wagon_path(folder, name, engine);
     info.file_there = !path.empty() && vfs.exists(path);
     if (!info.file_there) return info;
-    const auto car = formats::load_wagon(vfs, folder, name, engine);
+    return car_info(vfs, folder, formats::load_wagon(vfs, folder, name, engine), settings);
+}
+
+ConsistCarInfo car_info(const core::Vfs& vfs, const std::string_view folder, const formats::WagonDefinition& car, const simulation::TrainSettings* settings) {
+    ConsistCarInfo info;
+    info.file_there = true;
     if (!car.ok()) {
         info.error = car.error;
         return info;
@@ -128,10 +136,9 @@ ConsistCarInfo car_info(const core::Vfs& vfs, const std::string_view folder, con
     info.mass = car.mass;
     info.width = car.width;
     info.height = car.height;
-    // As the simulation counts them (simulation/train.cpp).
-    info.axles = car.engine && car.engine->num_axles > 0 ? static_cast<int>(car.engine->num_axles)
-                 : car.wheels >= 2 && car.wheels <= 12 ? car.wheels
-                                                       : 4;
+    info.axles = axles_of(car);
+    if (settings)
+        for (auto& issue : check_car(car, *settings)) info.data_issues.push_back(std::move(issue.text));
     info.shape = car.shape;
     if (!car.shape.empty()) {
         const auto shape = core::VirtualPath::parse(std::string(trainset) + "/" + std::string(folder) + "/" + car.shape);
@@ -165,6 +172,7 @@ std::string consist_issue_text(const ConsistIssue& issue) {
     case ConsistIssueKind::couplers: return trf("Cars %zu and %zu: different couplers (%s)", number, number + 1, issue.detail.c_str());
     case ConsistIssueKind::load_model: return trf("Car %zu (%s): its load's model is not there: %s", number, issue.name.c_str(), issue.detail.c_str());
     case ConsistIssueKind::load_refused: return trf("Car %zu (%s): pickups will not work its load: %s", number, issue.name.c_str(), issue.detail.c_str());
+    case ConsistIssueKind::data: return trf("Car %zu (%s): %s", number, issue.name.c_str(), issue.detail.c_str());
     }
     return {};
 }
@@ -797,11 +805,18 @@ const std::vector<double>& ConsistModel::loads() {
 
 void ConsistModel::refresh() {
     const auto generation = vfs_ ? vfs_->generation() : 0;
-    if (refreshed_ == revision_ && cache_generation_ == generation) return;
+    const auto data_revision = car_data_ ? car_data_->revision() : 0;
+    if (refreshed_ == revision_ && cache_generation_ == generation && car_data_revision_ == data_revision) return;
+    car_data_revision_ = data_revision;
     if (cache_generation_ != generation) {
         cache_.clear();
         cargo_.reset();
         cache_generation_ = generation;
+    }
+    const auto* settings = car_data_ ? &car_data_->train_settings() : nullptr;
+    if (car_data_ && train_settings_revision_ != car_data_->train_settings_revision()) {
+        cache_.clear(); // checked with others
+        train_settings_revision_ = car_data_->train_settings_revision();
     }
     refreshed_ = revision_;
     infos_.clear();
@@ -812,11 +827,19 @@ void ConsistModel::refresh() {
             continue;
         }
         const auto key = core::fold_case(car.folder + "/" + car.name + (car.engine ? ".eng" : ".wag"));
+        // With the open project's data, where it has any of the car.
+        if (const StockItem item{.folder = car.folder, .name = car.name, .engine = car.engine}; car_data_ && car_data_->keeps(item)) {
+            infos_.push_back(car_info(*vfs_, car.folder, car_data_->car(item), settings));
+            continue;
+        }
         auto it = cache_.find(key);
-        if (it == cache_.end()) it = cache_.emplace(key, car_info(*vfs_, car.folder, car.name, car.engine)).first;
+        if (it == cache_.end()) it = cache_.emplace(key, car_info(*vfs_, car.folder, car.name, car.engine, settings)).first;
         infos_.push_back(it->second);
     }
     issues_ = open() ? check_consist(cars(), infos_) : std::vector<ConsistIssue>{};
+    for (std::size_t i = 0; i < infos_.size() && open(); ++i)
+        for (const auto& text : infos_[i].data_issues)
+            issues_.push_back({.kind = ConsistIssueKind::data, .warning = true, .car = i, .name = car_label(cars()[i]), .detail = text});
     // The loads: their mass, and those the game would not do as they say.
     loads_.assign(cars().size(), 0.0);
     for (std::size_t i = 0; i < cars().size() && vfs_; ++i) {

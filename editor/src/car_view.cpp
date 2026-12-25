@@ -1,0 +1,865 @@
+#include "car_view.hpp"
+
+#include <openrts/core/core.hpp>
+#include <openrts/editor/car_eye.hpp>
+#include <openrts/ui/game_view.hpp>
+#include <openrts/ui/layout.hpp>
+#include <openrts/ui/look.hpp>
+#include <openrts/ui/text.hpp>
+
+#include <imgui.h>
+#include <imgui_internal.h>
+
+#include <algorithm>
+#include <cfloat>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <numbers>
+#include <utility>
+
+namespace openrts::editor {
+
+using ui::tr;
+using ui::trf;
+namespace json5 = core::json5;
+namespace look = ui::look;
+
+namespace {
+
+constexpr const char* tree_id = "###inspector_tree";
+constexpr const char* studio_id = "###editor_consist_studio";
+constexpr double held_unseen = 8.0; // the picture's models are kept this long after it was last shown, s
+constexpr float nearest = 0.35f, farthest = 160.0f; // the eye from what it looks at, m
+
+[[nodiscard]] glm::vec3 to_glm(const std::array<float, 3>& v) {
+    return {v[0], v[1], v[2]};
+}
+
+[[nodiscard]] look::Icon icon_of(const CarPartKind kind) {
+    using look::Icon;
+    switch (kind) {
+    case CarPartKind::car: return Icon::train;
+    case CarPartKind::model: return Icon::cube;
+    case CarPartKind::group: return Icon::folder;
+    case CarPartKind::bogie: return Icon::layers;
+    case CarPartKind::axle: return Icon::pivot;
+    case CarPartKind::pantograph: return Icon::plug;
+    case CarPartKind::door: return Icon::crossing;
+    case CarPartKind::lamp: return Icon::light;
+    case CarPartKind::coupler: return Icon::magnet;
+    case CarPartKind::fitting: return Icon::track;
+    case CarPartKind::chair: return Icon::pin;
+    case CarPartKind::control: return Icon::sliders;
+    case CarPartKind::instrument: return Icon::clock;
+    case CarPartKind::window: return Icon::tile;
+    case CarPartKind::light: return Icon::light;
+    case CarPartKind::room: return Icon::grid;
+    case CarPartKind::seat: return Icon::pin;
+    case CarPartKind::node: return Icon::object;
+    }
+    return Icon::object;
+}
+
+[[nodiscard]] const char* shown_key(const CarViewAsk::Shown shown) {
+    switch (shown) {
+    case CarViewAsk::Shown::outside: return "outside";
+    case CarViewAsk::Shown::cab: return "cab";
+    case CarViewAsk::Shown::section: return "section";
+    }
+    return "";
+}
+
+// Text on the picture: a dark plate under it.
+void plate_text(ImDrawList* draw, const ImVec2 at, const char* text) {
+    const auto size = ImGui::CalcTextSize(text);
+    const float pad = ImGui::GetFontSize() * 0.3f;
+    draw->AddRectFilled({at.x - pad, at.y - pad * 0.5f}, {at.x + size.x + pad, at.y + size.y + pad * 0.5f}, look::u32(look::colour::base, 0.72f), pad);
+    draw->AddText(at, look::u32(look::colour::text), text);
+}
+
+[[nodiscard]] std::uint64_t mixed(std::uint64_t seed, const std::uint64_t value) {
+    seed ^= value + 0x9E3779B97F4A7C15ull + (seed << 6) + (seed >> 2);
+    return seed;
+}
+
+[[nodiscard]] std::string companion_name(const StockItem& item) {
+    return core::fold_case(formats::wagon_override_path(item.folder, item.name, item.engine).str());
+}
+
+} // namespace
+
+CarView::~CarView() {
+    if (cancel_) *cancel_ = true;
+    if (reading_.valid()) reading_.wait();
+    for (auto& one : left_)
+        if (one.valid()) one.wait();
+}
+
+// The car read
+
+void CarView::update(CarViewFrame frame) {
+    frame_ = std::move(frame);
+    std::erase_if(left_, [](auto& one) { return !one.valid() || one.wait_for(std::chrono::seconds(0)) == std::future_status::ready; });
+    if (!item_) return;
+    if (reading_.valid() && reading_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) took_tree(reading_.get());
+    if (!frame_.data || !frame_.held || reading_.valid()) return;
+    // The project's data of it changed, or the game's files are others (a
+    // route's own): read again, the old tree stays till then.
+    const bool other_files = read_files_ != frame_.held.get();
+    if (tree_ && !other_files && read_revision_ == frame_.data->revision()) return;
+    const auto of_project = frame_.data->companions();
+    read_revision_ = frame_.data->revision();
+    std::string now;
+    for (const auto& [path, bytes] : of_project)
+        if (core::fold_case(path) == companion_name(*item_)) now = bytes;
+    if (tree_ && !other_files && now == read_data_) return;
+    read_files_ = frame_.held.get();
+    read_data_ = std::move(now);
+    read_aside();
+}
+
+void CarView::read_aside() {
+    const auto& car = frame_.data->car(*item_);
+    cancel_ = std::make_shared<std::atomic<bool>>(false);
+    if (!tree_) reading_since_ = ImGui::GetTime();
+    reading_ = std::async(std::launch::async, [files = frame_.held, item = *item_, car, cancel = cancel_] { return read_car_tree(*files, item, car, cancel.get()); });
+    // Its picture: the one car on the track.
+    scene_ = {};
+    ConsistSceneCar placed;
+    placed.engine = item_->engine;
+    placed.folder = item_->folder;
+    placed.name = item_->name;
+    placed.read = car.ok();
+    placed.model = true;
+    placed.length = car.ok() && car.length > 0.5f ? (std::min)(car.length, consist_longest_car) : consist_unread_length;
+    placed.rear = placed.length;
+    scene_.length = placed.length;
+    scene_.cars.push_back(std::move(placed));
+    scene_.key = mixed(std::hash<std::string>{}(companion_name(*item_)), static_cast<std::uint64_t>(scene_.length * 1000.0f)) | 1u;
+}
+
+void CarView::took_tree(CarTree tree) {
+    const bool first = !tree_;
+    tree_ = std::move(tree);
+    ++tree_count_;
+    if (first) {
+        opened_ = {"car"};
+        place_eyes();
+    }
+    gear_.clear();
+    for (const auto& part : tree_->parts)
+        if ((part.kind == CarPartKind::bogie || part.kind == CarPartKind::axle) && part.model >= 0 && tree_->models[static_cast<std::size_t>(part.model)].role == CarModel::Role::body)
+            for (const auto node : part.nodes) {
+                const auto under = tree_->models[static_cast<std::size_t>(part.model)].branch(node);
+                gear_.insert(gear_.end(), under.begin(), under.end());
+            }
+    std::sort(gear_.begin(), gear_.end());
+    gear_.erase(std::unique(gear_.begin(), gear_.end()), gear_.end());
+    if (shown_ == Shown::cab && !has_cab()) shown_ = Shown::outside;
+    if (!choose(chosen_)) (void)choose("");
+}
+
+void CarView::open(const StockItem& item) {
+    if (item_ && core::fold_case(item_->folder + "/" + item_->name) == core::fold_case(item.folder + "/" + item.name) && item_->engine == item.engine) return;
+    close();
+    item_ = item;
+    shown_ = Shown::outside;
+    search_[0] = '\0';
+}
+
+void CarView::close() {
+    if (cancel_) *cancel_ = true;
+    if (reading_.valid()) left_.push_back(std::move(reading_));
+    reading_ = {};
+    item_.reset();
+    tree_.reset();
+    chosen_.clear();
+    chosen_part_ = -1;
+    outlined_.clear();
+    scene_ = {};
+    last_ = {};
+}
+
+bool CarView::has_cab() const {
+    return tree_ && tree_->cab() >= 0 && tree_->seat && tree_->models[static_cast<std::size_t>(tree_->cab())].ok();
+}
+
+// The eye
+
+// The eye from where it looks so that a box fills `share` of the picture,
+// in its middle.
+void CarView::fit(Eye& eye, const glm::vec3& low, const glm::vec3& high, const float share, const float closest) const {
+    eye.target = 0.5f * (low + high);
+    eye.distance = farthest;
+    const float half_width = 0.5f * width_, half_height = 0.5f * height_;
+    // Where the box is in the picture, -1..1; nothing: a corner is behind the eye.
+    const auto seen = [&](const float distance) -> std::optional<glm::vec4> {
+        const auto from = car_eye(eye.target, eye.yaw, eye.pitch, distance);
+        glm::vec4 bounds{FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX};
+        for (int corner = 0; corner < 8; ++corner) {
+            const auto at = from.pixel({corner & 1 ? high.x : low.x, corner & 2 ? high.y : low.y, corner & 4 ? high.z : low.z}, width_, height_);
+            if (!at) return std::nullopt;
+            const float x = at->x / half_width - 1.0f, y = at->y / half_height - 1.0f;
+            bounds = {(std::min)(bounds.x, x), (std::min)(bounds.y, y), (std::max)(bounds.z, x), (std::max)(bounds.w, y)};
+        }
+        return bounds;
+    };
+    for (int turn = 0; turn < 4; ++turn) {
+        float near_by = closest, far_off = farthest;
+        for (int i = 0; i < 24; ++i) {
+            const float middle = 0.5f * (near_by + far_off);
+            const auto box = seen(middle);
+            const bool fits = box && (std::max)(box->z - box->x, box->w - box->y) <= 2.0f * share;
+            (fits ? far_off : near_by) = middle;
+        }
+        eye.distance = far_off;
+        const auto box = seen(eye.distance);
+        if (!box) break;
+        const auto from = car_eye(eye.target, eye.yaw, eye.pitch, eye.distance);
+        const float metres = eye.distance * std::tan(0.5f * from.lens) / half_height;
+        eye.target += from.right * (0.5f * (box->x + box->z) * half_width * metres) - from.up * (0.5f * (box->y + box->w) * half_height * metres);
+    }
+}
+
+// A three quarter view of the whole car; the driver's own place, looking
+// along the car out of the nearer end.
+void CarView::place_eyes() {
+    const float length = scene_.cars.empty() ? consist_unread_length : scene_.cars.front().length;
+    outside_ = {.target = {0.0f, 1.9f, 0.0f}, .yaw = 0.72f, .pitch = 0.17f};
+    glm::vec3 low{-1.55f, 0.0f, -0.5f * length}, high{1.55f, 3.6f, 0.5f * length};
+    if (tree_ && !tree_->parts.empty() && tree_->parts.front().placed()) high.y = std::clamp(tree_->parts.front().high[1], 1.5f, 6.0f);
+    fit(outside_, low, high, 0.84f, 3.0f);
+    take_seat();
+}
+
+void CarView::take_seat() {
+    if (!tree_ || !tree_->seat) return;
+    inside_.target = to_glm(*tree_->seat);
+    inside_.yaw = inside_.target.z >= 0.0f ? std::numbers::pi_v<float> : 0.0f;
+    inside_.pitch = 0.16f;
+    inside_.distance = 0.0f;
+    if (!tree_->seat_ahead) return;
+    const auto way = to_glm(*tree_->seat_ahead) - inside_.target;
+    if (glm::length(way) < 0.05f) return;
+    inside_.yaw = std::atan2(-way.x, -way.z);
+    inside_.pitch = std::clamp(std::asin(-glm::normalize(way).y), -0.4f, 0.4f);
+}
+
+void CarView::show(const Shown shown) {
+    if (shown == Shown::cab && !has_cab()) return;
+    shown_ = shown;
+}
+
+void CarView::look_at_chosen() {
+    if (!tree_) return;
+    if (chosen_part_ <= 0) {
+        place_eyes();
+        return;
+    }
+    const auto& part = tree_->parts[static_cast<std::size_t>(chosen_part_)];
+    if (whole_low_.x > whole_high_.x) return;
+    const auto low = whole_low_, high = whole_high_;
+    const auto centre = 0.5f * (low + high);
+    const float radius = (std::max)(0.5f * glm::length(high - low), 0.06f);
+    if (part.inside && has_cab()) {
+        shown_ = Shown::cab;
+        // From where the driver sits, nearer to a small thing.
+        const auto seat = to_glm(*tree_->seat);
+        auto way = centre - seat;
+        const float far_off = glm::length(way);
+        if (far_off < 0.05f || (glm::all(glm::greaterThan(seat, low)) && glm::all(glm::lessThan(seat, high)))) {
+            take_seat(); // all round the driver: the cab itself, its controls together
+            return;
+        }
+        way /= far_off;
+        const float wanted = std::clamp(radius / std::tan(0.5f * car_inside_lens) * 1.7f, 0.38f, far_off);
+        inside_.target = centre - way * wanted;
+        inside_.yaw = std::atan2(-way.x, -way.z);
+        inside_.pitch = std::asin(std::clamp(-way.y, -1.0f, 1.0f));
+        inside_.distance = 0.0f;
+        return;
+    }
+    if (shown_ == Shown::cab) shown_ = Shown::outside;
+    // From the side it is on; the roof's from above.
+    const float half_length = 0.5f * (scene_.cars.empty() ? 14.0f : scene_.cars.front().length);
+    const float along = centre.z / (std::max)(half_length, 1.0f), across = centre.x / 1.6f;
+    const float side = std::abs(across) > 0.15f ? across : std::sin(outside_.yaw) >= 0.0f ? 0.6f : -0.6f;
+    const float ahead = std::abs(along) > 0.92f ? along * 1.6f : along * 0.55f;
+    outside_.yaw = std::atan2(side, ahead);
+    const auto size = high - low;
+    const bool flat = size.y < 0.1f * (std::min)(size.x, size.z); // a sheet: seen from its side it is a line
+    outside_.pitch = centre.y > 3.4f || flat ? 0.55f : centre.y < 1.0f ? 0.03f : 0.14f;
+    fit(outside_, low, high, 0.62f, 1.6f);
+}
+
+std::vector<bool> CarView::models_shown() const {
+    std::vector<bool> shown;
+    for (const auto& model : tree_->models) shown.push_back((model.role == CarModel::Role::cab) == (shown_ == Shown::cab));
+    return shown;
+}
+
+std::int32_t CarView::part_at(const float x, const float y) const {
+    if (!tree_) return -1;
+    const auto& from = eye();
+    const auto seen = car_eye(from.target, from.yaw, from.pitch, from.distance);
+    const auto way = seen.ray(x * width_, y * height_, width_, height_);
+    const std::array<float, 3> origin{seen.from.x, seen.from.y, seen.from.z}, direction{way.x, way.y, way.z};
+    if (shown_ == Shown::section && tree_->cab() >= 0) {
+        // What is in the body stands before the body it is seen through.
+        std::vector<bool> only(tree_->models.size(), false);
+        only[static_cast<std::size_t>(tree_->cab())] = true;
+        if (const auto hit = hit_car(*tree_, origin, direction, only)) return tree_->part_of(hit->model, hit->node);
+    }
+    const auto hit = hit_car(*tree_, origin, direction, models_shown());
+    return hit ? tree_->part_of(hit->model, hit->node) : -1;
+}
+
+// The choice
+
+bool CarView::choose(const std::string_view key) {
+    chosen_part_ = -1;
+    chosen_ = std::string(key);
+    if (!key.empty()) {
+        if (!tree_) return false;
+        chosen_part_ = tree_->find(key);
+        if (chosen_part_ < 0) {
+            chosen_.clear();
+            mark_chosen();
+            return false;
+        }
+        if (chosen_part_ == 0) chosen_.clear();
+        for (auto up = tree_->parts[static_cast<std::size_t>(chosen_part_)].parent; up >= 0; up = tree_->parts[static_cast<std::size_t>(up)].parent)
+            opened_.insert(tree_->parts[static_cast<std::size_t>(up)].key);
+        to_chosen_ = true;
+    }
+    mark_chosen();
+    return true;
+}
+
+// What the picture outlines for the choice: its nodes, a group's all its
+// parts', a box for what has none.
+void CarView::mark_chosen() {
+    outlined_.clear();
+    outlined_cab_ = outlined_load_ = false;
+    box_low_ = whole_low_ = glm::vec3{1.0f};
+    box_high_ = whole_high_ = glm::vec3{-1.0f};
+    mark_key_ = mixed(tree_count_, std::hash<std::string>{}(chosen_));
+    if (!tree_ || chosen_part_ <= 0) return;
+    std::int32_t of_model = -1;
+    std::vector<std::int32_t> work{chosen_part_};
+    glm::vec3 low{FLT_MAX}, high{-FLT_MAX};
+    while (!work.empty()) {
+        const auto& part = tree_->parts[static_cast<std::size_t>(work.back())];
+        work.pop_back();
+        if (part.placed()) low = glm::min(low, to_glm(part.low)), high = glm::max(high, to_glm(part.high));
+        const bool drawn_model = part.model >= 0 && tree_->models[static_cast<std::size_t>(part.model)].role != CarModel::Role::object;
+        if (drawn_model && (of_model < 0 || of_model == part.model)) {
+            const auto& model = tree_->models[static_cast<std::size_t>(part.model)];
+            auto nodes = part.nodes;
+            // A model whole.
+            if (nodes.empty() && part.kind == CarPartKind::model)
+                for (std::size_t n = 0; n < model.nodes.size(); ++n)
+                    if (model.nodes[n].parent < 0) nodes.push_back(static_cast<std::int32_t>(n));
+            if (!nodes.empty()) of_model = part.model;
+            for (const auto node : nodes) {
+                const auto under = model.branch(node);
+                outlined_.insert(outlined_.end(), under.begin(), under.end());
+            }
+            if (!nodes.empty()) continue; // its parts are of them
+        }
+        for (const auto child : part.children) work.push_back(child);
+    }
+    std::sort(outlined_.begin(), outlined_.end());
+    outlined_.erase(std::unique(outlined_.begin(), outlined_.end()), outlined_.end());
+    if (of_model >= 0) {
+        const auto role = tree_->models[static_cast<std::size_t>(of_model)].role;
+        outlined_cab_ = role == CarModel::Role::cab;
+        outlined_load_ = role == CarModel::Role::load;
+        const auto& nodes = tree_->models[static_cast<std::size_t>(of_model)].nodes;
+        if (std::none_of(outlined_.begin(), outlined_.end(), [&](const std::int32_t node) { return nodes[static_cast<std::size_t>(node)].drawn(); })) outlined_.clear();
+    }
+    if (low.x <= high.x) whole_low_ = low, whole_high_ = high;
+    if (outlined_.empty() && low.x <= high.x) box_low_ = low - glm::vec3{0.01f}, box_high_ = high + glm::vec3{0.01f};
+}
+
+// The tree
+
+void CarView::fill_rows() {
+    lines_.clear();
+    if (!tree_ || tree_->parts.empty()) return;
+    const std::string search = search_;
+    std::vector<bool> found;
+    if (!search.empty()) found = find_parts(*tree_, search);
+    std::vector<std::pair<std::int32_t, std::int32_t>> work{{0, 0}};
+    while (!work.empty()) {
+        const auto [index, depth] = work.back();
+        work.pop_back();
+        const auto& part = tree_->parts[static_cast<std::size_t>(index)];
+        const bool open = !part.children.empty() && (!search.empty() || opened_.contains(part.key));
+        lines_.push_back({index, depth, open});
+        if (!open) continue;
+        for (auto child = part.children.rbegin(); child != part.children.rend(); ++child)
+            if (found.empty() || found[static_cast<std::size_t>(*child)]) work.push_back({*child, depth + 1});
+    }
+    if (!found.empty() && !found.front()) lines_.clear();
+}
+
+void CarView::tree_row(const std::size_t row) {
+    const auto line = lines_[row];
+    const auto& part = tree_->parts[static_cast<std::size_t>(line.part)];
+    ImGui::PushID(part.key.c_str());
+    const float step = std::floor(ImGui::GetTreeNodeToLabelSpacing() * 0.72f); // whole pixels: a name's place is as wide as it is
+    if (line.depth > 0) ImGui::Indent(step * static_cast<float>(line.depth));
+    ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_NoTreePushOnOpen | ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAvailWidth;
+    if (part.children.empty()) flags |= ImGuiTreeNodeFlags_Leaf;
+    if (line.part == chosen_part_ || (line.part == 0 && chosen_part_ < 0)) flags |= ImGuiTreeNodeFlags_Selected;
+    ImGui::SetNextItemOpen(line.open);
+    const bool open = ImGui::TreeNodeEx("##part", flags);
+    if (open != line.open && !part.children.empty()) {
+        if (open) opened_.insert(part.key);
+        else opened_.erase(part.key);
+    }
+    if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && !ImGui::IsItemToggledOpen()) {
+        const std::string key = line.part == 0 ? std::string() : part.key;
+        (void)choose(key);
+        to_chosen_ = false; // it is under the pointer
+        if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) look_at_chosen();
+    }
+    const bool broken = part.kind == CarPartKind::model && part.model >= 0 && !tree_->models[static_cast<std::size_t>(part.model)].ok();
+    look::row_text(look::label(broken ? look::Icon::error : icon_of(part.kind), part.name.c_str()).c_str());
+    // The files' own name for it only beside a whole name: the Inspector has it too.
+    if (!part.note.empty()) {
+        const float gap = look::px(8.0f), name_end = ImGui::GetItemRectMax().x;
+        const auto* window = ImGui::GetCurrentWindow();
+        if (broken) look::row_note(part.note.c_str(), look::Tone::bad);
+        else if (name_end + window->Scroll.x + gap + ImGui::CalcTextSize(part.note.c_str()).x <= window->InnerClipRect.Max.x - look::px(2.0f)) look::row_note(part.note.c_str());
+    }
+    if (line.depth > 0) ImGui::Unindent(step * static_cast<float>(line.depth));
+    ImGui::PopID();
+}
+
+void CarView::draw_tree() {
+    if (!item_) return;
+    ui::dockable_next_window();
+    const std::string title = std::string(tr("Hierarchy")) + tree_id;
+    if (!ImGui::Begin(title.c_str())) {
+        ImGui::End();
+        return;
+    }
+    if (!tree_) {
+        look::empty_state(look::Icon::train, item_->name.c_str(), frame_.held ? tr("The car is being read...") : tr("The game's files are not in yet."));
+        ImGui::End();
+        return;
+    }
+    if (!tree_->ok()) {
+        look::empty_state(look::Icon::error, trf("%s is not read", item_->name.c_str()).c_str(), (tree_->error + "\n" + tr("The game shows no such car either: look at its file.")).c_str());
+        ImGui::End();
+        return;
+    }
+    if (ImGui::Shortcut(ImGuiKey_F)) look_at_chosen();
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    look::search_field("##car_parts", tr("Search among the car's parts"), search_, sizeof search_);
+    if (ImGui::BeginChild("##car_tree", {0.0f, 0.0f}, ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar)) {
+        fill_rows();
+        if (lines_.empty()) look::empty_state(look::Icon::search, tr("Nothing found."), tr("Try a part of the name: door, lamp, axle."));
+        int wanted = -1;
+        if (std::exchange(to_chosen_, false))
+            for (std::size_t i = 0; i < lines_.size(); ++i)
+                if (lines_[i].part == chosen_part_) wanted = static_cast<int>(i);
+        const float line = ImGui::GetTextLineHeightWithSpacing();
+        if (wanted >= 0) {
+            const float y = line * static_cast<float>(wanted), tall = ImGui::GetWindowHeight();
+            if (y < ImGui::GetScrollY() || y + line > ImGui::GetScrollY() + tall) ImGui::SetScrollY((std::max)(0.0f, y - tall * 0.4f));
+        }
+        ImGuiListClipper clipper;
+        clipper.Begin(static_cast<int>(lines_.size()), line);
+        while (clipper.Step())
+            for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) tree_row(static_cast<std::size_t>(i));
+    }
+    ImGui::EndChild();
+    ImGui::End();
+}
+
+// The Studio
+
+void CarView::picture_buttons() {
+    const auto mode = [&](const Shown which, const look::Icon icon, const char* text, const bool first) {
+        const look::ButtonLook how{.selected = shown_ == which};
+        if (!first) ui::same_line_if_fits(look::button_width(icon, text, how));
+        if (look::button(icon, text, how)) show(which);
+    };
+    mode(Shown::outside, look::Icon::eye, tr("Outside"), true);
+    if (has_cab()) mode(Shown::cab, look::Icon::sliders, tree_ && tree_->item.engine ? tr("Cab") : tr("Salon"), false);
+    mode(Shown::section, look::Icon::layers, tr("See-through"), false);
+    const look::ButtonLook to_chosen{.quiet = true, .enabled = chosen_part_ > 0};
+    ui::same_line_if_fits(look::button_width(look::Icon::centre, tr("Show the chosen"), to_chosen));
+    if (look::button(look::Icon::centre, tr("Show the chosen"), to_chosen)) look_at_chosen();
+    const look::ButtonLook whole{.quiet = true};
+    ui::same_line_if_fits(look::button_width(look::Icon::fullscreen, tr("Whole car"), whole));
+    if (look::button(look::Icon::fullscreen, tr("Whole car"), whole)) {
+        if (shown_ == Shown::cab) shown_ = Shown::outside;
+        place_eyes();
+    }
+}
+
+void CarView::picture() {
+    auto& io = ImGui::GetIO();
+    const float em = ImGui::GetFontSize();
+    const auto room = ImGui::GetContentRegionAvail();
+    width_ = std::floor((std::max)(room.x, em * 8.0f));
+    height_ = std::floor((std::max)(room.y, em * 6.0f));
+    ImGui::InvisibleButton("##car", {width_, height_}, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonMiddle | ImGuiButtonFlags_MouseButtonRight);
+    const bool hovered = ImGui::IsItemHovered(), active = ImGui::IsItemActive();
+    const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+    ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);
+    if (ImGui::IsItemActivated()) dragged_ = false;
+    auto& eye = this->eye();
+    const bool inside = shown_ == Shown::cab;
+    const auto kept = [&](glm::vec3 at) {
+        // Within the cab, and not far from the car.
+        glm::vec3 low{-6.0f, -1.0f, -0.5f * scene_.length - 6.0f}, high{6.0f, 8.0f, 0.5f * scene_.length + 6.0f};
+        if (inside && tree_ && tree_->cab() >= 0)
+            for (const auto& part : tree_->parts)
+                if (part.key == "cab" && part.placed()) low = to_glm(part.low), high = to_glm(part.high);
+        return glm::clamp(at, low, high);
+    };
+    if (active && (io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f)) {
+        const auto button = ImGui::IsMouseDown(ImGuiMouseButton_Left) ? ImGuiMouseButton_Left : ImGui::IsMouseDown(ImGuiMouseButton_Right) ? ImGuiMouseButton_Right : ImGuiMouseButton_Middle;
+        const auto travelled = ImGui::GetMouseDragDelta(button, io.MouseDragThreshold);
+        if (travelled.x != 0.0f || travelled.y != 0.0f) dragged_ = true;
+        if (button == ImGuiMouseButton_Left && !io.KeyShift) {
+            if (inside) {
+                // The head turned: what is under the pointer goes with it.
+                const float turn = car_inside_lens / height_;
+                eye.yaw -= io.MouseDelta.x * turn;
+                eye.pitch = std::clamp(eye.pitch - io.MouseDelta.y * turn, -1.45f, 1.45f);
+            } else {
+                eye.yaw += io.MouseDelta.x * 0.008f;
+                eye.pitch = std::clamp(eye.pitch + io.MouseDelta.y * 0.008f, -0.35f, 1.45f);
+            }
+        } else {
+            const auto seen = car_eye(eye.target, eye.yaw, eye.pitch, eye.distance);
+            const float metres = 2.0f * (inside ? 1.0f : eye.distance) * std::tan(0.5f * seen.lens) / height_;
+            eye.target = kept(eye.target - seen.right * (io.MouseDelta.x * metres) + seen.up * (io.MouseDelta.y * metres));
+        }
+    }
+    if (hovered && io.MouseWheel != 0.0f) {
+        if (inside) eye.target = kept(eye.target + car_eye(eye.target, eye.yaw, eye.pitch, 0.0f).ahead * (io.MouseWheel * 0.12f));
+        else eye.distance = std::clamp(eye.distance * std::exp(-io.MouseWheel * 0.15f), nearest, farthest);
+    }
+
+    ConsistViewShown shown;
+    if (frame_.bridge && frame_.bridge->consist_view && !scene_.cars.empty()) {
+        CarViewAsk car;
+        car.shown = shown_;
+        car.target = eye.target;
+        car.gear = gear_;
+        car.in_cab = outlined_cab_;
+        car.in_load = outlined_load_;
+        car.outlined = outlined_;
+        car.low = box_low_;
+        car.high = box_high_;
+        car.key = mark_key_;
+        ConsistViewAsk ask;
+        ask.kind = ConsistViewAsk::Kind::car;
+        ask.car = &car;
+        ask.scene = &scene_;
+        ask.width = static_cast<int>(width_);
+        ask.height = static_cast<int>(height_);
+        ask.yaw = eye.yaw;
+        ask.pitch = eye.pitch;
+        ask.distance = eye.distance;
+        const auto back = ImGui::GetStyleColorVec4(ImGuiCol_WindowBg);
+        const auto& mark = look::colour::accent_hovered;
+        ask.background[0] = back.x, ask.background[1] = back.y, ask.background[2] = back.z;
+        ask.accent[0] = mark.x, ask.accent[1] = mark.y, ask.accent[2] = mark.z;
+        shown = frame_.bridge->consist_view(ask);
+    }
+    last_ = shown;
+    auto* draw = ImGui::GetWindowDrawList();
+    const float rounding = look::px(5.0f);
+    if (shown.texture) {
+        draw->AddImageRounded(shown.texture, a, b, {0.0f, 0.0f}, {1.0f, 1.0f}, IM_COL32_WHITE, rounding);
+    } else {
+        draw->AddRectFilled(a, b, look::u32(look::colour::base), rounding);
+        const char* text = tr("The game draws this picture: there is none here.");
+        const auto size = ImGui::CalcTextSize(text);
+        if (size.x + em < width_) draw->AddText({std::floor((a.x + b.x - size.x) * 0.5f), std::floor((a.y + b.y - size.y) * 0.5f)}, look::u32(look::colour::text_dim), text);
+    }
+    // The box of what has no drawn part of its own.
+    if (box_low_.x <= box_high_.x) {
+        const auto seen = car_eye(eye.target, eye.yaw, eye.pitch, eye.distance);
+        std::array<std::optional<glm::vec2>, 8> at;
+        for (int k = 0; k < 8; ++k) at[static_cast<std::size_t>(k)] = seen.pixel({k & 1 ? box_high_.x : box_low_.x, k & 2 ? box_high_.y : box_low_.y, k & 4 ? box_high_.z : box_low_.z}, width_, height_);
+        draw->PushClipRect(a, b, true);
+        for (int k = 0; k < 8; ++k)
+            for (const int side : {1, 2, 4})
+                if (const auto &one = at[static_cast<std::size_t>(k)], &other = at[static_cast<std::size_t>(k | side)]; (k & side) == 0 && one && other)
+                    draw->AddLine({a.x + one->x, a.y + one->y}, {a.x + other->x, a.y + other->y}, look::u32(look::colour::accent_hovered, 0.55f), look::px(1.0f));
+        draw->PopClipRect();
+    }
+    // Chosen by a click; what is under the pointer named.
+    const bool clicked = ImGui::IsItemDeactivated() && !dragged_ && ImGui::IsMouseReleased(ImGuiMouseButton_Left);
+    const bool twice = hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
+    const auto under = tree_ && ((hovered && !active) || clicked || twice) ? part_at((io.MousePos.x - a.x) / width_, (io.MousePos.y - a.y) / height_) : -1;
+    if (clicked || (twice && under > 0)) (void)choose(under > 0 ? tree_->parts[static_cast<std::size_t>(under)].key : std::string());
+    if (twice && under > 0) look_at_chosen();
+    if (!tree_ || shown.loading > 0 || reading_.valid()) {
+        const std::string text = shown.loading > 0 ? trf("Models loading: %d", shown.loading) : std::string(tr("The car is being read..."));
+        plate_text(draw, {a.x + em * 0.6f, a.y + em * 0.45f}, text.c_str());
+    }
+    if (under > 0 && !active) plate_text(draw, {a.x + em * 0.6f, b.y - em * 1.6f}, tree_->parts[static_cast<std::size_t>(under)].name.c_str());
+    else if (!active) {
+        const char* text = inside ? tr("Drag: look round. Wheel: forward.") : tr("Drag: look round. Wheel: closer.");
+        if (inside && shown.texture) plate_text(draw, {a.x + em * 0.6f, b.y - em * 1.6f}, text);
+        else draw->AddText({a.x + em * 0.6f, b.y - em * 1.6f}, look::u32(look::colour::text_dim), text);
+    }
+}
+
+void CarView::draw_studio() {
+    if (!item_) return;
+    ui::dockable_next_window();
+    ui::dock_next_beside("###editor_edit");
+    ImGui::SetNextWindowSize({look::px(920.0f), look::px(560.0f)}, ImGuiCond_FirstUseEver);
+    const std::string title = std::string(tr("Studio")) + studio_id;
+    bool open = true;
+    if (ImGui::Begin(title.c_str(), &open)) {
+        drawn_ = true;
+        if (ImGui::Shortcut(ImGuiKey_F)) look_at_chosen();
+        picture_buttons();
+        picture();
+    }
+    ImGui::End();
+    if (!open) close();
+}
+
+// The Inspector
+
+bool CarView::draw_part() {
+    if (!tree_ || chosen_part_ <= 0 || !frame_.panel) return false;
+    const auto& part = tree_->parts[static_cast<std::size_t>(chosen_part_)];
+    if (look::begin_card("car_part", part.name.c_str(), icon_of(part.kind))) {
+        if (!part.note.empty()) look::hint(part.note.c_str());
+        if (!part.facts.empty()) {
+            look::begin_form("##facts", 0.40f);
+            for (const auto& [name, value] : part.facts) {
+                look::form_row(name.c_str());
+                wrapped_path(value);
+            }
+            look::end_form();
+        }
+        if (!part.fields.empty()) frame_.panel->draw_part(std::span(&*item_, 1), part.fields);
+        if (look::button(look::Icon::centre, tr("Show the chosen"))) look_at_chosen();
+        ImGui::SameLine();
+        if (look::button(look::Icon::none, tr("To the whole car"), {.quiet = true})) (void)choose("");
+    }
+    look::end_card();
+    return true;
+}
+
+void CarView::end_frame() {
+    const bool drawn = std::exchange(drawn_, false);
+    if (drawn) {
+        held_ = true;
+        unseen_since_ = ImGui::GetTime();
+        return;
+    }
+    last_ = {};
+    if (!held_ || (item_ && ImGui::GetTime() - unseen_since_ < held_unseen)) return;
+    held_ = false;
+    if (frame_.bridge && frame_.bridge->car_view_close) frame_.bridge->car_view_close();
+}
+
+std::string CarView::status() const {
+    if (!item_) return {};
+    const std::string car = item_->name + (item_->engine ? ".eng" : ".wag");
+    return tree_ && chosen_part_ > 0 ? car + ": " + tree_->parts[static_cast<std::size_t>(chosen_part_)].name : car;
+}
+
+// MCP
+
+std::string CarView::state_json() const {
+    auto state = mcp::object_value();
+    if (!item_) {
+        mcp::set_member(state, "car", mcp::string_value(""));
+        return json5::write(state, {.strict = true});
+    }
+    mcp::set_member(state, "car", mcp::string_value(item_->folder + "/" + item_->name + (item_->engine ? ".eng" : ".wag")));
+    mcp::set_member(state, "reading", mcp::boolean_value(!tree_ || reading_.valid()));
+    if (tree_) {
+        if (!tree_->ok()) mcp::set_member(state, "error", mcp::string_value(tree_->error));
+        mcp::set_member(state, "parts", mcp::number_value(static_cast<double>(tree_->parts.size())));
+        mcp::set_member(state, "cab", mcp::boolean_value(has_cab()));
+    }
+    mcp::set_member(state, "chosen", mcp::string_value(chosen_));
+    mcp::set_member(state, "shown", mcp::string_value(shown_key(shown_)));
+    const auto& eye = this->eye();
+    mcp::set_member(state, "yaw", mcp::number_value(eye.yaw));
+    mcp::set_member(state, "pitch", mcp::number_value(eye.pitch));
+    mcp::set_member(state, "distance", mcp::number_value(eye.distance));
+    auto target = mcp::array_value();
+    for (int k = 0; k < 3; ++k) target.items.push_back(mcp::number_value(eye.target[k]));
+    mcp::set_member(state, "target", std::move(target));
+    mcp::set_member(state, "width", mcp::number_value(width_));
+    mcp::set_member(state, "height", mcp::number_value(height_));
+    mcp::set_member(state, "picture", mcp::boolean_value(last_.texture != ImTextureID{}));
+    mcp::set_member(state, "loading", mcp::number_value(last_.loading));
+    mcp::set_member(state, "memory_bytes", mcp::number_value(static_cast<double>(last_.memory)));
+    mcp::set_member(state, "draw_ms", mcp::number_value(last_.draw_ms));
+    return json5::write(state, {.strict = true});
+}
+
+void CarView::add_tools(mcp::Endpoint& endpoint, std::function<void(const StockItem&)> opened) {
+    using mcp::object_schema;
+    using mcp::typed_schema;
+    endpoint.add_tool({
+        .name = "car_open",
+        .title = "Open a car in the car editor",
+        .description = "Opens one car of the game's files in the car editor (docs/car-editor.md): its parts as a tree in the Hierarchy, the car in the "
+                       "Studio window, its data in the Inspector. Read only: a change goes into the open project (car_data_set). car and folder: "
+                       "TRAINS/TRAINSET/<folder>/<car>; engine true: an .eng. close true: the car is closed. Its files are read aside: car_view's "
+                       "`reading` says when they are in.",
+        .input_schema = object_schema({{"car", typed_schema("string", "The file's name without .eng or .wag.")},
+                                       {"folder", typed_schema("string", "Its folder in TRAINS/TRAINSET (left out: the car's name).")},
+                                       {"engine", typed_schema("boolean", "An .eng, not a .wag.")},
+                                       {"close", typed_schema("boolean", "Close the car.")}}),
+        .changes = false,
+        .call =
+            [this, opened = std::move(opened)](const json5::Value& args, const mcp::Reply& reply) {
+                if (const auto* shut = args.find("close"); shut && shut->is_boolean() && shut->boolean) {
+                    close();
+                    return reply(mcp::text_result(state_json()));
+                }
+                const auto* car = args.find("car");
+                if (!car || !car->is_string() || car->string.empty()) return reply(mcp::text_result("name the car: {car, folder, engine}", true));
+                const auto* folder = args.find("folder");
+                const auto* engine = args.find("engine");
+                opened({.folder = folder && folder->is_string() && !folder->string.empty() ? folder->string : car->string,
+                        .name = car->string,
+                        .engine = engine && engine->is_boolean() && engine->boolean});
+                reply(mcp::text_result(state_json()));
+            },
+    });
+    endpoint.add_tool({
+        .name = "car_tree",
+        .title = "The open car's parts",
+        .description = "The parts of the car open in the car editor, as its files have them: the body with its bogies, axles, pantographs, doors, lamps, "
+                       "couplers, load and additional models, and the cab (or salon) as a branch of the same tree with its controls and instruments; "
+                       "the models' own nodes last. Lines: the key, the kind, the name, the note; indented by depth. part: only what is under that "
+                       "key; search: only parts with these words; depth: levels shown (2 when left out); most: lines at most (300 when left out). "
+                       "facts true: with what the files say of each and its box in the car (metres; x right, y up, z the front).",
+        .input_schema = object_schema({{"part", typed_schema("string", "Only what is under this key.")},
+                                       {"search", typed_schema("string", "Only the parts with these words in the name or note.")},
+                                       {"depth", typed_schema("integer", "Levels shown.")},
+                                       {"most", typed_schema("integer", "Lines at most.")},
+                                       {"facts", typed_schema("boolean", "With what the files say and the boxes.")}}),
+        .changes = false,
+        .call =
+            [this](const json5::Value& args, const mcp::Reply& reply) {
+                if (!item_) return reply(mcp::text_result("no car is open: car_open", true));
+                if (!tree_) return reply(mcp::text_result("its files are still being read", true));
+                if (!tree_->ok()) return reply(mcp::text_result(tree_->error, true));
+                const auto text_of = [&](const char* key) {
+                    const auto* value = args.find(key);
+                    return value && value->is_string() ? value->string : std::string();
+                };
+                const auto number_of = [&](const char* key, const int usual) {
+                    const auto* value = args.find(key);
+                    return value && value->is_number() ? static_cast<int>(value->number) : usual;
+                };
+                const auto search = text_of("search"), under = text_of("part");
+                const auto found = find_parts(*tree_, search);
+                const auto* facts = args.find("facts");
+                const bool said = facts && facts->is_boolean() && facts->boolean;
+                const int deep = number_of("depth", search.empty() ? 2 : 100), most = number_of("most", 300);
+                const auto top = under.empty() ? 0 : tree_->find(under);
+                if (top < 0) return reply(mcp::text_result("no part " + under, true));
+                std::string out;
+                int lines = 0, more = 0;
+                std::vector<std::pair<std::int32_t, int>> work{{top, 0}};
+                while (!work.empty()) {
+                    const auto [index, depth] = work.back();
+                    work.pop_back();
+                    const auto& part = tree_->parts[static_cast<std::size_t>(index)];
+                    if (!found[static_cast<std::size_t>(index)]) continue;
+                    if (lines >= most) {
+                        ++more;
+                        continue;
+                    }
+                    ++lines;
+                    out.append(static_cast<std::size_t>(depth) * 2, ' ');
+                    out += part.key + "  " + part.name;
+                    if (!part.note.empty()) out += "  (" + part.note + ")";
+                    if (depth >= deep && !part.children.empty()) out += "  +" + std::to_string(part.children.size());
+                    if (said) {
+                        for (const auto& [name, value] : part.facts) out += "; " + name + ": " + value;
+                        if (part.placed()) {
+                            char box[160];
+                            std::snprintf(box, sizeof box, "; box %.2f %.2f %.2f .. %.2f %.2f %.2f", part.low[0], part.low[1], part.low[2], part.high[0], part.high[1], part.high[2]);
+                            out += box;
+                        }
+                    }
+                    out += '\n';
+                    if (depth >= deep) continue;
+                    for (auto child = part.children.rbegin(); child != part.children.rend(); ++child) work.push_back({*child, depth + 1});
+                }
+                if (more > 0) out += "... and more: a part or a search narrows it\n";
+                reply(mcp::text_result(out.empty() ? "nothing found" : out));
+            },
+    });
+    endpoint.add_tool({
+        .name = "car_view",
+        .title = "The car editor's picture and choice",
+        .description = "The car open in the car editor: with no arguments the state (the car, whether its files are still read, the chosen part, the "
+                       "eye, the models still loading). Sets what is given: shown (outside, cab, section: the body seen through), choose (a part's "
+                       "key of car_tree, \"\" the whole car: outlined in the picture, shown in the Inspector), focus (true: the eye goes to the "
+                       "chosen part), pick {x, y} (0..1 of the picture: chooses what is seen there, as a click does), yaw, pitch (radians), "
+                       "distance (m), target [x, y, z] (m in the car: x right, y up, z its front).",
+        .input_schema = object_schema({{"shown", typed_schema("string", "outside, cab or section.")},
+                                       {"choose", typed_schema("string", "A part's key; empty: the whole car.")},
+                                       {"focus", typed_schema("boolean", "The eye to the chosen part.")},
+                                       {"pick", typed_schema("object", "{x, y}, 0..1 of the picture from its top left.")},
+                                       {"yaw", typed_schema("number", "Round the car, radians (0: before its front).")},
+                                       {"pitch", typed_schema("number", "Above it, radians.")},
+                                       {"distance", typed_schema("number", "Metres from the point looked at.")},
+                                       {"target", typed_schema("array", "The point looked at, metres in the car.")}}),
+        .changes = false,
+        .call =
+            [this](const json5::Value& args, const mcp::Reply& reply) {
+                if (args.items.empty() && args.members.empty()) return reply(mcp::text_result(state_json()));
+                if (!item_) return reply(mcp::text_result("no car is open: car_open", true));
+                if (!tree_) return reply(mcp::text_result("its files are still being read", true));
+                const auto number = [&](const char* key) -> std::optional<float> {
+                    const auto* value = args.find(key);
+                    return value && value->is_number() ? std::optional<float>{static_cast<float>(value->number)} : std::nullopt;
+                };
+                if (const auto* mode = args.find("shown"); mode && mode->is_string()) {
+                    if (mode->string == "cab" && !has_cab()) return reply(mcp::text_result("this car has no cab and no salon", true));
+                    if (mode->string == "cab") show(Shown::cab);
+                    else if (mode->string == "section") show(Shown::section);
+                    else if (mode->string == "outside") show(Shown::outside);
+                    else return reply(mcp::text_result("shown: outside, cab or section", true));
+                }
+                if (const auto* part = args.find("choose"); part && part->is_string())
+                    if (!choose(part->string)) return reply(mcp::text_result("no part " + part->string + ": car_tree lists them", true));
+                if (const auto* at = args.find("pick")) {
+                    const auto *x = at->find("x"), *y = at->find("y");
+                    if (!x || !y || !x->is_number() || !y->is_number()) return reply(mcp::text_result("pick: {x, y}, 0..1", true));
+                    const auto part = part_at(static_cast<float>(x->number), static_cast<float>(y->number));
+                    (void)choose(part > 0 ? tree_->parts[static_cast<std::size_t>(part)].key : std::string());
+                }
+                if (const auto* go = args.find("focus"); go && go->is_boolean() && go->boolean) look_at_chosen();
+                auto& seen = eye();
+                if (const auto yaw = number("yaw")) seen.yaw = *yaw;
+                if (const auto pitch = number("pitch")) seen.pitch = std::clamp(*pitch, -1.45f, 1.45f);
+                if (const auto distance = number("distance"); distance && shown_ != Shown::cab) seen.distance = std::clamp(*distance, nearest, farthest);
+                if (const auto* target = args.find("target"); target && target->items.size() == 3)
+                    for (int k = 0; k < 3; ++k)
+                        if (target->items[static_cast<std::size_t>(k)].is_number()) seen.target[k] = static_cast<float>(target->items[static_cast<std::size_t>(k)].number);
+                reply(mcp::text_result(state_json()));
+            },
+    });
+}
+
+} // namespace openrts::editor

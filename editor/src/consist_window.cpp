@@ -2,6 +2,7 @@
 
 #include <openrts/core/core.hpp>
 #include <openrts/core/json5.hpp>
+#include <openrts/editor/car_data.hpp>
 #include <openrts/project/build.hpp>
 #include <openrts/project/project.hpp>
 #include <openrts/ui/game_view.hpp>
@@ -16,6 +17,7 @@
 #include <cfloat>
 #include <cstdio>
 #include <cstring>
+#include <set>
 #include <span>
 #include <utility>
 
@@ -81,6 +83,7 @@ const char* short_issue(const ConsistIssueKind kind) {
     case ConsistIssueKind::couplers: return tr("another coupler behind");
     case ConsistIssueKind::load_model: return tr("load's model missing");
     case ConsistIssueKind::load_refused: return tr("load not for pickups");
+    case ConsistIssueKind::data: return tr("its data");
     }
     return "";
 }
@@ -118,6 +121,7 @@ void ConsistWindow::update(const ConsistFrame& frame) {
     model_.set_undo(frame.undo);
     model_.set_vfs(frame.vfs);
     model_.set_installation(frame.installation);
+    model_.set_car_data(frame.cars);
     if (!frame.vfs) return;
     if (!window_open_ && listed_vfs_ == nullptr) return; // listed when first wanted (the window, a tool)
     const auto generation = frame.vfs->generation();
@@ -154,8 +158,11 @@ void ConsistWindow::say(std::string text, const bool error) {
 }
 
 const ConsistCarInfo& ConsistWindow::stock_info(const StockItem& item) {
-    const auto key = item.folder + "/" + item.name + (item.engine ? ".eng" : ".wag");
+    // (One the project changes: by what it says now.)
+    const bool own = frame_.vfs && frame_.cars && frame_.cars->keeps(item);
+    const auto key = item.folder + "/" + item.name + (item.engine ? ".eng" : ".wag") + (own ? "|" + std::to_string(frame_.cars->revision()) : "");
     auto it = stock_infos_.find(key);
+    if (it == stock_infos_.end() && own) it = stock_infos_.emplace(key, car_info(*frame_.vfs, item.folder, frame_.cars->car(item))).first;
     if (it == stock_infos_.end())
         it = stock_infos_.emplace(key, frame_.vfs ? car_info(*frame_.vfs, item.folder, item.name, item.engine) : ConsistCarInfo{}).first;
     return it->second;
@@ -180,6 +187,16 @@ bool ConsistWindow::save() {
 std::string ConsistWindow::cars_text() const {
     std::string text;
     for (std::size_t i = 0; i < model_.cars().size(); ++i) text += model_.document().car_text(i);
+    // And what the project says of them.
+    if (frame_.cars) {
+        const auto companions = frame_.cars->companions();
+        std::set<std::string> told;
+        for (const auto& car : model_.cars()) {
+            const auto path = formats::wagon_override_path(car.folder, car.name, car.engine).key();
+            for (const auto& [file, bytes] : companions)
+                if (core::fold_case(file) == path && told.insert(path).second) text += "|" + bytes;
+        }
+    }
     return text;
 }
 
@@ -199,6 +216,7 @@ std::string ConsistWindow::show_on_track(const bool show) {
     std::error_code made;
     std::filesystem::create_directories(file.parent_path(), made);
     shown_revision_ = model_.revision();
+    shown_data_ = frame_.cars ? frame_.cars->revision() : 0;
     shown_cars_ = cars_text();
     if (!project::write_file_atomically(file, model_.document().bytes())) {
         on_track_ = false;
@@ -212,6 +230,19 @@ std::string ConsistWindow::show_on_track(const bool show) {
 void ConsistWindow::open_from_game(const std::string& path) {
     window_open_ = true;
     ask(Ask::open_game, path);
+}
+
+std::vector<StockItem> ConsistWindow::chosen_files() const {
+    std::vector<StockItem> out;
+    if (!model_.open() || model_.cars().empty()) return out;
+    const auto add = [&](const std::size_t i) {
+        const auto& car = model_.cars()[i];
+        if (!car.name.empty()) out.push_back({.folder = car.folder, .name = car.name, .engine = car.engine});
+    };
+    add(model_.chosen());
+    for (const auto i : model_.selection())
+        if (i != model_.chosen()) add(i);
+    return out;
 }
 
 void ConsistWindow::done(const std::string& error) {
@@ -325,6 +356,12 @@ void ConsistWindow::stock_pane(const float height) {
     ui::same_line_for(tr("Put before the chosen car"));
     const bool before = ui::wrapped_button(tr("Put before the chosen car"));
     ImGui::EndDisabled();
+    if (frame_.open_car) {
+        ui::same_line_for(tr("Open the car"));
+        ImGui::BeginDisabled(!chosen);
+        if (ui::wrapped_button(tr("Open the car")) && chosen) frame_.open_car(*chosen);
+        ImGui::EndDisabled();
+    }
     stock_buttons_ = ImGui::GetCursorPosY() - over_buttons;
     if (before && chosen && model_.open()) {
         const auto error = model_.add(model_.chosen(), *chosen);
@@ -415,8 +452,10 @@ void ConsistWindow::cars_table(const float height) {
         ImGui::TableNextColumn();
         ImGui::PushID(static_cast<int>(i));
         const bool row_clicked =
-            ImGui::Selectable(std::to_string(i + 1).c_str(), model_.is_chosen(i), ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap);
+            ImGui::Selectable(std::to_string(i + 1).c_str(), model_.is_chosen(i), ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap | ImGuiSelectableFlags_AllowDoubleClick);
         if (row_clicked) choose_click(i);
+        if (row_clicked && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && frame_.open_car && !car.name.empty())
+            frame_.open_car({.folder = car.folder, .name = car.name, .engine = car.engine});
         if (i == model_.chosen() && table_choice_ != i) {
             // In a table two cars tall the chosen one is its first, whole:
             // not half a car over it and half under.
@@ -470,6 +509,10 @@ void ConsistWindow::cars_table(const float height) {
 void ConsistWindow::cars_menu() {
     const auto count = model_.cars().size(), chosen = model_.selection().size();
     std::optional<std::string> error;
+    if (frame_.open_car && count > 0 && !model_.cars()[model_.chosen()].name.empty()) {
+        if (ImGui::MenuItem(tr("Open the car"))) frame_.open_car(chosen_files().front());
+        ImGui::Separator();
+    }
     if (ImGui::MenuItem(tr("Copy"), "Ctrl+C", false, count > 0)) error = model_.copy_chosen();
     if (ImGui::MenuItem(tr("Cut"), "Ctrl+X", false, count > 0)) error = model_.cut_chosen();
     if (ImGui::MenuItem(tr("Paste behind the chosen"), "Ctrl+V", false, model_.copied() > 0)) error = model_.paste(count == 0 ? 0 : model_.selection().back() + 1);
@@ -543,8 +586,12 @@ void ConsistWindow::shortcuts() {
         if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Z)) frame_.undo->undo();
         if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Y) || ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z)) frame_.undo->redo();
     }
+    // With the cars' data the project has.
+    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_S)) {
+        if (frame_.cars && frame_.cars->unsaved()) done(frame_.cars->save());
+        if (model_.open()) (void)save();
+    }
     if (!model_.open()) return;
-    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_S)) (void)save();
     const auto count = model_.cars().size();
     std::optional<std::string> error;
     if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_V) && model_.copied() > 0) error = model_.paste(count == 0 ? 0 : model_.selection().back() + 1);
@@ -709,7 +756,7 @@ void ConsistWindow::draw_window() {
     draw_open_window();
     // The Studio window beside this one; the pictures let go once neither
     // is shown.
-    if (window_open_ && model_.open()) {
+    if (window_open_ && model_.open() && !frame_.studio_taken) {
         const auto did = views_.studio_window(model_, frame_.bridge,
                                               model_.cars().empty() ? std::span<const std::size_t>{} : std::span<const std::size_t>{model_.selection()});
         if (did.clicked) model_.choose(*did.clicked, did.range ? ConsistChoose::range : did.toggle ? ConsistChoose::toggle : ConsistChoose::replace);
@@ -719,8 +766,9 @@ void ConsistWindow::draw_window() {
     finish_editing();
     // The train on the track follows the consist, its window's tab in front
     // or not (a car dropped from the Assets window beside it).
-    if (on_track_ && shown_revision_ != model_.revision()) {
+    if (on_track_ && (shown_revision_ != model_.revision() || shown_data_ != (frame_.cars ? frame_.cars->revision() : 0))) {
         shown_revision_ = model_.revision();
+        shown_data_ = frame_.cars ? frame_.cars->revision() : 0;
         if (cars_text() != shown_cars_) {
             const auto error = show_on_track(true);
             if (!error.empty()) say(trf("Not shown on the track: %s", error.c_str()), true);

@@ -104,6 +104,9 @@ public:
         }
     }
     [[nodiscard]] bool objects_mode() const noexcept { return objects_mode_; }
+    // The editor draws a car in the Hierarchy's or the Inspector's place
+    // (docs/car-editor.md): this one's are left out of it.
+    void set_claimed(const bool tree, const bool properties) noexcept { tree_claimed_ = tree, properties_claimed_ = properties; }
     // The chosen object's name ("" when nothing is chosen).
     [[nodiscard]] std::string chosen_name(const InspectorWorld& world) const;
     // The editor's F: the camera to the chosen object, as a double click
@@ -216,6 +219,7 @@ private:
     bool editor_ = false;       // docked in the map editor
     bool editor_picks_ = false; // its Edit tab: a click chooses
     bool objects_mode_ = false; // the editor's live world: only the Model window
+    bool tree_claimed_ = false, properties_claimed_ = false; // set_claimed
     bool editor_edit_ = false;  // its Edit tab shown
     int editor_gizmo_ = -1;     // the lamp gizmo its tool asks (1 move, 0 turn, -1 none)
     char filter_[96]{};

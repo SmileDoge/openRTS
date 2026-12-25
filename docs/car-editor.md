@@ -1,6 +1,8 @@
-# The car editor (plan)
+# The car editor
 
-Status: **a plan** (2026-12-25), the code begun with stage 0. It builds on the map
+Status: a plan (2026-12-25) with **stage 1 built**: a car's data in the
+Inspector and the mode a car opens in ("Built" below); the rest is not. It
+builds on the map
 editor's shell and prefabs (`editor.md`, `scene.md`), the consist editor
 (`consist-editor.md`, stages 3–5) and the car's components
 (`car-architecture.md`).
@@ -14,6 +16,138 @@ editor's shell and prefabs (`editor.md`, `scene.md`), the consist editor
   the definition apart from the running state.
 
 What is marked *proposed* is this document's own suggestion.
+
+## Built: a car's data (2026-12-25)
+
+A car chosen in the consist editor has its data in the Inspector. The
+files of the game are never written: a change goes into the open project,
+`Trains/TRAINSET/<folder>/<car>.eng.openrts` or `.wag.openrts`, the
+companion the game lays over the car's file.
+
+**The panel.**
+- Four cards: Appearance, Physics, Systems, Controls. The main fields at
+  once, the rest under "More", a search over all of them. Names, units,
+  limits and choices come from the reflection (`CarData`, `EngineData`);
+  the internal ones are shown and not changed. A number no file says is
+  "not given", not zero.
+- A value the project changes has its label in the accent's colour and a
+  line under it: what the file has and "Revert". "Revert all" at the top,
+  beside "Changed: N".
+- Several cars at once: a value they differ in is "—", a change goes into
+  each car's file, one step of the undo; in a set of flags (the brake
+  equipment) the one clicked alone. The two couplers are one row while
+  they are alike.
+- "Wheels (NumWheels)" is that value as the file has it: content
+  writes there the wheels of a four-axle car (8) or its axles (4). The
+  consist's axles and the load on one are counted as the game counts them
+  for the weight: half of it from 8 on.
+- Curves of the braking and of the traction by the speed, only where the
+  file's numbers give them; a locomotive whose DLL works its traction out
+  has a line about it and no curve. The braking one is what a train
+  brakes with under the player's own brake settings, asked of the game.
+  Over it how it comes out of the car's brake force: the file's force is
+  the shoes' at 40 km/h with the cylinder at the pressure the car's data
+  give it for; with "at most real stock's" on, as it is unless
+  turned off, the game takes no more of it than such a car has (not of
+  `ORTSBrakeForce`) and the line gives both numbers; then times 1.3 and
+  the brake pressing. Its numbers are those at 40 km/h till the pointer is
+  on another speed.
+- Without a project the values are shown and locked, with "Open
+  project..." beside them.
+
+**In the game.** The project's companions, saved or not, are read in place
+of those of the game's files by every car made or drawn from then on: the
+consist's table and totals, its pictures, the train shown on the track.
+The trains already there are made again with them at Play, where they
+stand. **For now they act in the editor and in the game played from it
+alone:** a built route does not take them, and a game started by itself
+reads the car as its files have it.
+
+**The checks** (`car_checks.hpp`), in words over the panel and in the
+consist's problems, a click goes to the field: no mass or length, lighter
+than empty, heavier than full, too much on an axle, a wheel of no railway,
+the full brake (with the player's brake settings, at any speed), the
+handbrake or the traction stronger than the wheels hold, the hour's
+force over the greatest, its own pull over its coupler's strength, a
+compressor that starts no lower than it stops, a voltage range upside
+down.
+
+**Undo and saving.** The steps are on the editor's one stack. Ctrl+S, the
+Save button and "Save and close" write the companions. Another project
+opened, or this one closed: the editor asks first ("Save the changes?"), and
+"Do not save" drops them with it. A project that does not take them (its
+file held, the disk full): a dialog says which file, and the changes stay
+till they are written or dropped. A number still
+being typed when all is saved is taken as Enter takes it. Everything taken back leaves the companion as it was, or no file
+where there was none. A companion changed by another program meanwhile is
+read, with the changes made here laid over it; the steps made before it
+still go back and forth, by the values they changed, and the other
+program's words stay. One that another program holds shut is not changed:
+the editor says so. A companion saved in UTF-8 with a mark before it (as
+Notepad may) is read, by the game too.
+
+**MCP:** `car_data` (fields, values, where each is said, the checks),
+`car_data_set`, `car_data_reset`, `car_data_save`. A car is named by its
+file, else the chosen ones are meant.
+
+**Files:** `editor/src/car_data.cpp` (the model),
+`editor/src/car_checks.cpp`, `editor/src/car_panel.cpp`,
+`editor/src/car_editor.cpp`, `formats/src/car_companion.cpp` (the text of
+a companion); tests `car_data_editor_test`, `car_checks_test`,
+`car_panel_test`.
+
+## Built: a car opens (2026-12-25)
+
+**The mode.** At the right of the menu's row a switch: Map, Consist, Car.
+It says whose the Hierarchy and the Inspector are, and follows the hand:
+the World picture is the map's, the Consist window its cars', the Studio
+with a car the car's. A car opens by a double click in "Assets" and in the
+consist's table, by "Open the car" in their menus and under the catalogue
+(a double click on a card there still puts the car at the train's end).
+The map's tools are in the toolbar only while the map is worked on.
+
+**The tree** in the Hierarchy is made of the car's files, read aside and
+never written:
+- the body with its bogies, wheel sets, pantographs and doors; the lamps,
+  the couplers with their hoses and cocks, the car's second model (a load
+  where the car's Type is Freight, else an additional model), the models
+  that stand on it;
+- the cab (a passenger car's salon) as the second branch: the driver's
+  seats, the controls and the instruments by the names its description
+  gives them, doors, windows, lights, rooms, seats;
+- what means something first; the models' own nodes last, inside their
+  model, folded. A search over names and notes. A model that is missing
+  or not read has its reason in the tree, the rest of the car is there.
+
+**The picture** is the consist's Studio with one car:
+- "Outside"; "Cab": from where the driver sits (a salon: by the first
+  passenger's seat), a drag turns the head, the wheel moves it;
+  "See-through": the body half transparent, the cab and the running gear
+  whole;
+- a click chooses the part under the pointer, the tree goes to it; a part
+  chosen in the tree is outlined, through whatever stands before it;
+- "Show the chosen" (F, a double click) brings the eye to it: a part of the
+  cab from the driver's side, another from the side of the car it is on;
+- Esc: back to the whole car.
+
+**The Inspector** has the chosen part over the car's data: what the files
+say of it and the data that are its own (a coupler's, the wheels'
+radius).
+
+The car's pictures and models are its own renderer's; they are let go when
+the car is closed, or after 8 s of not being shown.
+
+**MCP:** `car_open`, `car_tree` (the parts, by depth, by a search, with
+their boxes), `car_view` (what is shown, the chosen part, a click at a
+point, the eye); `editor_state` has `work`: map, consist or car.
+
+**Files:** `editor/src/car_tree.cpp` (the tree, a ray's hit),
+`editor/src/car_view.cpp` (the windows), `include/openrts/editor/car_eye.hpp`
+(where the picture is seen from), `viewer/src/consist_studio.cpp` (the
+drawing); tests `car_tree_test`, `car_view_test`.
+
+**Not there yet:** moving parts, bindings, a car's own file, "New car from
+a model", "Play" that puts the open car on a track by itself.
 
 ## The idea in one paragraph
 
@@ -30,7 +164,7 @@ way it shows a map's objects, in the same windows.
 | the definition apart from the state | the definition is read once and never written; the state is components by `CarId` | one file that holds the whole definition |
 | components | the scene's for objects, the car's for a running car, mods' in Luau | the car's parts as objects of a tree |
 | inheritance | prefabs: nested, with overrides per copy | a prefab made of another one (a variant) |
-| undo and redo | one stack for the map and the consists | the car's changes put on it |
+| undo and redo | one stack for the map, the consists and the cars' data | the parts' changes put on it |
 | a format's version | in scene files | in a car's file, with migrations |
 | hot reload | the project's files, mods | a car's definition while it runs |
 | attach points | planned (`consist-editor.md`, stage 4) | all |
@@ -185,8 +319,8 @@ every mode.
 
 - The same windows: the tree in "Hierarchy", the car in the "Studio" tab
   the consist editor has, the parts in "Inspector", the files in "Assets".
-- Over the picture three switches: "Outside", "Cab", "Cut" (the body half
-  transparent).
+- Over the picture three switches: "Outside", "Cab", "See-through" (the
+  body half transparent).
 - Opened by a double click on a car in the consist editor or in
   "Assets", or by "New car from a model".
 - "Play" puts the car on a short piece of track, the player in its cab.

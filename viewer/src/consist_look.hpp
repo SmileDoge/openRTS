@@ -72,7 +72,10 @@ struct ConsistCarLook {
 // A shape a car's files name: beside the car, among TRAINS/OBJECTS, in
 // GLOBAL/SHAPES; empty when it is nowhere.
 [[nodiscard]] core::VirtualPath consist_found_shape(const core::Vfs& vfs, const std::string& folder, const std::string& shape);
-[[nodiscard]] ConsistCarLook consist_read_look(const core::Vfs& vfs, const std::string& folder, const std::string& name, bool engine);
+// `companion`: the car's companion in place of the one the files have (the
+// editor's; null: the files').
+[[nodiscard]] ConsistCarLook consist_read_look(const core::Vfs& vfs, const std::string& folder, const std::string& name, bool engine,
+                                               const std::string* companion = nullptr);
 // With the car's model in: `rig` its nodes, hierarchy and animations,
 // `wheel` a WHEELS node's wheel as drawn (none: not drawn).
 void consist_fit_look(ConsistCarLook& look, const assets::Model& rig, const std::function<std::optional<formats::ShapeWheel>(std::size_t node)>& wheel);

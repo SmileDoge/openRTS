@@ -50,6 +50,9 @@ struct ConsistFrame {
     std::filesystem::path installation; // never written into
     std::filesystem::path user_data;    // the preview's file goes under it
     UndoStack* undo = nullptr;
+    CarDataModel* cars = nullptr; // the project's data of cars (car_data.hpp)
+    std::function<void(const StockItem&)> open_car; // into the car editor (null: none)
+    bool studio_taken = false; // the Studio window shows the car editor's car
 };
 
 class ConsistWindow {
@@ -60,6 +63,9 @@ public:
     // of the consist on the track chooses it, a car dragged from a list is
     // put before or behind the one under the cursor.
     void draw_in_picture(ImVec2 pos, ImVec2 size, bool hovered, bool select_tool);
+    // Its Studio was asked for since the last call: the window is the consist's again.
+    [[nodiscard]] bool studio_open() const noexcept { return views_.studio_open(); }
+    [[nodiscard]] bool take_studio_asked() noexcept { return views_.take_studio_asked(); }
     // The click this frame was the consist's.
     [[nodiscard]] bool has_mouse() const noexcept { return has_mouse_; }
     // A .con of the game's files opened (the Assets window's double click);
@@ -70,6 +76,8 @@ public:
     void add_tools(mcp::Endpoint& endpoint);
 
     [[nodiscard]] ConsistModel& model() noexcept { return model_; }
+    // The chosen cars' files, the active one's first (the Inspector's).
+    [[nodiscard]] std::vector<StockItem> chosen_files() const;
     // Where "Save as" offers to write: the project's Trains/CONSISTS, else
     // the user's Documents/openRTS/Consists.
     [[nodiscard]] std::filesystem::path default_folder() const;
@@ -181,7 +189,7 @@ private:
     // On the track.
     bool on_track_ = false;
     bool has_mouse_ = false;
-    std::uint64_t shown_revision_ = ~std::uint64_t{0};
+    std::uint64_t shown_revision_ = ~std::uint64_t{0}, shown_data_ = 0;
     std::string shown_cars_;
     std::vector<std::size_t> marked_; // the cars outlined there, the active one last
 };

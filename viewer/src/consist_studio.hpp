@@ -16,7 +16,9 @@
 // when something in it changed. close() lets everything go.
 
 #include <cstdint>
+#include <map>
 #include <memory>
+#include <string>
 
 #include <webgpu/webgpu.h>
 
@@ -40,6 +42,9 @@ public:
     // models taken in, the pictures asked for this frame drawn where they
     // changed (its own commands, submitted here).
     void draw();
+    // The project's data of cars (editor::Bridge::car_companions): the
+    // cars whose data changed are read again.
+    void set_companions(const std::map<std::string, std::string>& companions);
     // Everything let go: the pictures, the models, their textures.
     void close();
     // The card's memory held now, bytes (0 after close()).

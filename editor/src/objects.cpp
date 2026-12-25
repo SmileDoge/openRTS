@@ -774,13 +774,14 @@ void ObjectsEditor::tree_node(const SceneKey& scene_key, scene::Object& object, 
     ImGui::PopID();
 }
 
-void ObjectsEditor::draw_windows() {
+void ObjectsEditor::draw_windows(const bool tree, const bool properties) {
+    tree_shown_ = tree;
     if (!world_.active()) return;
     // The Hierarchy: the route's scene and the tiles' (the camera's first),
     // a tile read when opened.
-    ui::dockable_next_window();
+    if (tree) ui::dockable_next_window();
     const std::string tree_title = std::string(tr("Hierarchy")) + "###inspector_tree";
-    if (ImGui::Begin(tree_title.c_str())) {
+    if (tree && ImGui::Begin(tree_title.c_str())) {
         auto& undo = world_.undo();
         const auto unsaved = world_.unsaved().size();
         const auto lamps = world_.unsaved_models().size();
@@ -897,14 +898,14 @@ void ObjectsEditor::draw_windows() {
         }
         ImGui::EndChild();
     }
-    ImGui::End();
+    if (tree) ImGui::End();
 
-    ui::dockable_next_window();
+    if (properties) ui::dockable_next_window();
     const std::string inspector_title = std::string(tr("Inspector")) + "###inspector_properties";
     // No sideways scroll: its lines wrap and its fields are as wide as the
     // window (with one, a line once wider than the window stayed so).
-    if (ImGui::Begin(inspector_title.c_str())) inspector();
-    ImGui::End();
+    if (properties && ImGui::Begin(inspector_title.c_str())) inspector();
+    if (properties) ImGui::End();
     if (const auto work = std::exchange(after_windows_, {})) work();
     // An edit undone at its end (a prefab put inside itself): why, at the
     // field it was made in.
@@ -1186,7 +1187,7 @@ void ObjectsEditor::shortcuts(const bool picture) {
     if (frame_.tab != Tab::edit || world_.stepping()) return;
     // The rest where the objects are: the picture or the Hierarchy.
     const auto* window = ImGui::GetCurrentContext()->NavWindow;
-    const bool tree = window && std::strstr(window->Name, "###inspector_tree");
+    const bool tree = tree_shown_ && window && std::strstr(window->Name, "###inspector_tree");
     if (!picture && !tree) return;
     std::vector<ObjectKey> choice(world_.choice().begin(), world_.choice().end());
     if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_D, global) && !choice.empty()) world_.duplicate(choice);

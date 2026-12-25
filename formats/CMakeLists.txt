@@ -14,6 +14,7 @@ add_library(openrts_formats STATIC
     src/shape_description.cpp
     src/rolling_stock.cpp
     src/consist_document.cpp
+    src/car_companion.cpp
     src/cab_description.cpp
     src/electrification.cpp
     src/object_index.cpp

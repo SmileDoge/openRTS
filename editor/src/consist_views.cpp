@@ -126,7 +126,7 @@ void ConsistViews::frame_train() {
 }
 
 void ConsistViews::open_studio(const std::optional<std::size_t> car) {
-    studio_open_ = true;
+    studio_open_ = studio_asked_ = true;
     if (car) studio_focus_ = car;
 }
 
@@ -656,7 +656,7 @@ void ConsistViews::add_tools(mcp::Endpoint& endpoint, ConsistModel& model) {
                 }
                 if (const auto scale = number("scale")) strip_.scale = *scale, whole_ = false;
                 if (const auto start = number("start")) strip_.start = *start, whole_ = false;
-                if (const auto studio = flag("studio")) studio_open_ = *studio;
+                if (const auto studio = flag("studio")) studio_open_ = studio_asked_ = *studio;
                 if (flag("studio_whole").value_or(false)) frame_train(), studio_focus_.reset();
                 if (const auto car = number("car"); car && *car >= 0.0f && static_cast<std::size_t>(*car) < scene_.cars.size()) {
                     show_car_ = static_cast<std::size_t>(*car);

@@ -180,7 +180,9 @@ by a tooltip; long text wraps, the tables scroll.
   the chosen". A double click adds to the end, a drag puts the car
   where it is let go (the train's picture: that joint; the table:
   before that row's car; the train on the track). The chosen car's
-  length, mass and kind under the cards.
+  length, mass and kind under the cards, with "Open the car": it opens
+  in the car editor (`car-editor.md`); a double click on a car's row
+  opens a car of the consist.
 - **Right, the settings:** the whole consist's (the speed limit; under
   "More" its name for other programs and the durability) and those of the
   chosen cars (a cold locomotive, the handbrake, chocks; under "More" the
@@ -411,6 +413,8 @@ untouched.
 **Done when:** a mass changed in the Inspector is in the companion, the
 game started with the project's `Trains/` mounted gives the car that mass,
 and the content's file has not changed.
+
+**Built (2026-12-25):** see `car-editor.md`, "Built: a car's data".
 
 ### Stage 4: couplers, bogies, wheelsets, attach points
 

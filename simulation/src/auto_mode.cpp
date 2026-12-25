@@ -20,18 +20,18 @@ constexpr float gross_per_axle = 23500.0f;       // kg
 constexpr float relay_gain = 8.0f;
 constexpr float relay_rate = 1.0f;
 
-float axles_of(const formats::WagonDefinition& wagon) noexcept {
+} // namespace
+
+float car_axles(const formats::WagonDefinition& wagon) noexcept {
     const int wheels = wagon.wheels;
     if (wheels >= 8) return static_cast<float>(wheels) / 2.0f;
     if (wheels >= 2) return static_cast<float>(wheels);
     return 4.0f;
 }
 
-} // namespace
-
 AutoModeMasses auto_mode_masses(const formats::WagonDefinition& wagon) noexcept {
     const float mass = (std::max)(wagon.mass, 1.0f);
-    const float axles = axles_of(wagon);
+    const float axles = car_axles(wagon);
     const auto& brakes = wagon.brakes;
     AutoModeMasses out;
     out.tare = brakes.empty_mass > 0.0f ? brakes.empty_mass : (std::min)(mass, tare_per_axle * axles);

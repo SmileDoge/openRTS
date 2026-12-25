@@ -217,8 +217,9 @@ void end_card();
 // label wraps.
 bool begin_form(const char* id, float label_share = 0.40f);
 // The next row: its label, then the cursor in the field's column, the next
-// item filling it.
-void form_row(const char* label);
+// item filling it. `marked`: a value other than where it comes from (a
+// prefab's, a car's file), its label in the accent's colour.
+void form_row(const char* label, bool marked = false);
 // A row whose field needs the whole width: its label over it.
 void form_wide(const char* label);
 // How wide the field's column is.

@@ -82,16 +82,7 @@ using formats::WagonDefinition;
 // author's own figure), through its rigging (wear) and the brake pressing
 // factor.
 [[nodiscard]] float bogie_full_force(const CarState& car, const std::size_t bogie, const TrainSettings& settings) {
-    const auto& brakes = car.definition->brakes;
-    const bool own = brakes.realistic_brake_force > 0.0f;
-    const auto shoe = shoe_in_use(car, bogie, settings);
-    // The content's force is its own shoes'; others on the same rigging
-    // grip as they do (the auto mode's composite shoes are the freight
-    // cars' own).
-    const bool auto_mode = settings.freight_auto_mode && car.definition->kind == formats::WagonKind::freight;
-    const auto fitted_for = auto_mode ? formats::BrakeShoe::composite : shoe_of(*car.definition);
-    float full = 0.5f * (own ? brakes.realistic_brake_force : brakes.max_brake_force) * shoe_swap_factor(fitted_for, shoe);
-    if (settings.limit_brake_force && !own) full = (std::min)(full, shoe_force_limit(shoe) * 0.5f * mass_of(car) * gravity);
+    const float full = 0.5f * shoes_full_force(*car.definition, shoe_in_use(car, bogie, settings), mass_of(car), settings);
     return full * car.wear.rigging * settings.brake_force_factor * TrainSettings::brake_force_base;
 }
 
@@ -368,6 +359,20 @@ void equalise(std::vector<CarState>& cars, const std::size_t a, const std::size_
 
 float running_resistance(const formats::WagonDefinition& wagon, const float speed) {
     return rolling_resistance(wagon, speed);
+}
+
+formats::BrakeShoe car_shoe(const formats::WagonDefinition& car, const TrainSettings& settings) noexcept {
+    return settings.freight_auto_mode && car.kind == formats::WagonKind::freight ? formats::BrakeShoe::composite : shoe_of(car);
+}
+
+float shoes_full_force(const formats::WagonDefinition& car, const formats::BrakeShoe shoe, const float mass, const TrainSettings& settings) noexcept {
+    const auto& brakes = car.brakes;
+    const bool own = brakes.realistic_brake_force > 0.0f;
+    // The content's force is its own shoes'; others on the same rigging
+    // grip as they do (the auto mode's composite shoes are the freight
+    // cars' own).
+    const float full = (own ? brakes.realistic_brake_force : brakes.max_brake_force) * shoe_swap_factor(car_shoe(car, settings), shoe);
+    return settings.limit_brake_force && !own ? (std::min)(full, shoe_force_limit(shoe) * mass * gravity) : full;
 }
 
 // ---------------------------------------------------------------------------

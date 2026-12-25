@@ -10,35 +10,18 @@
 namespace openrts::formats {
 namespace {
 
+using detail::pressure_atm;
+using detail::psi_to_atm;
 using detail::rts_atof;
 using detail::rts_atoi;
+using detail::rts_companion_name;
 using detail::rts_find;
+using detail::rts_find_own;
 using detail::rts_next;
 using detail::rts_product;
 using detail::rts_quantity;
 using detail::rts_token;
 using detail::TextRange;
-
-// psi to atmospheres as RTS converts brake values (1 / 14.69).
-constexpr double psi_to_atm = 0.06807351940095303158;
-
-// A pressure as MSTS writes it, in atm: psi unless the token names its unit
-// (bar, kPa, inHg; one AirBrakesCompressorRestartPressure of the installation
-// says "7.5bar"). 0 for none or nonsense.
-[[nodiscard]] float pressure_atm(const std::string_view token) {
-    std::size_t length = 0;
-    while (length < token.size() && (std::isdigit(static_cast<unsigned char>(token[length])) || token[length] == '.' || token[length] == '-'))
-        ++length;
-    if (length == 0) return 0.0f;
-    const double number = std::atof(std::string(token.substr(0, length)).c_str());
-    std::string unit(token.substr(length));
-    for (auto& c : unit) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    double atm = number * psi_to_atm;
-    if (unit.starts_with("bar")) atm = number * 0.98692327;
-    else if (unit.starts_with("kpa")) atm = number / 101.325;
-    else if (unit.starts_with("inhg")) atm = number * 0.0334211;
-    return atm > 0.0 ? static_cast<float>(atm) : 0.0f;
-}
 
 // Reads consecutive values of the block `keyword` found in `within`.
 class Values {
@@ -88,27 +71,8 @@ private:
     return values(text, keyword, {0, text.size()});
 }
 
-// The block `keyword` among `within`'s own entries, not inside a block of
-// its (a light's or a coupling's Type is not the wagon's). A companion's
-// block (.rtseng, .rtswag) comes first in the merged text, so its lights'
-// "Type ( 1.0 )" would be found before the .eng's "Type ( Engine )".
 [[nodiscard]] Values own_values(std::string_view text, std::string_view keyword, TextRange within) {
-    std::size_t from = within.begin;
-    int depth = 0;
-    bool quoted = false;
-    while (const auto found = rts_find(text, keyword, {from, within.end})) {
-        // The brackets open between the last match and this one (its own
-        // "(" included: an own entry stands at depth 1).
-        for (; from < found->begin; ++from) {
-            const char c = text[from];
-            if (c == '"') quoted = !quoted;
-            if (quoted) continue;
-            if (c == '(') ++depth;
-            else if (c == ')') --depth;
-        }
-        if (depth == 1) return Values(text, found);
-    }
-    return Values(text, std::nullopt);
+    return Values(text, rts_find_own(text, keyword, within));
 }
 
 [[nodiscard]] bool contains(std::string_view text, std::optional<TextRange> range, std::string_view word) {
@@ -623,14 +587,6 @@ void read_exhausts(std::string_view text, TextRange block, EngineDefinition& eng
     return engine;
 }
 
-[[nodiscard]] std::string rts_companion_name(std::string_view path) {
-    // name.eng -> name.rtseng (RTS inserts "rts" before the extension).
-    const auto dot = path.find_last_of('.');
-    const auto slash = path.find_last_of('/');
-    if (dot == std::string_view::npos || (slash != std::string_view::npos && dot < slash)) return {};
-    return std::string(path.substr(0, dot + 1)) + "rts" + std::string(path.substr(dot + 1));
-}
-
 } // namespace
 
 double rts_quantity_value(std::string_view token) {
@@ -818,8 +774,11 @@ WagonDefinition stand_in_wagon(const float width, const float height, const floa
     return wagon;
 }
 
-WagonDefinition load_wagon(const core::Vfs& vfs, const std::string_view folder, const std::string_view name,
-                           const bool engine, const WagonRules& rules) {
+namespace {
+
+// `companion`: openRTS's own, its bytes ("" none).
+WagonDefinition load_wagon_with(const core::Vfs& vfs, const std::string_view folder, const std::string_view name, const bool engine,
+                                const WagonRules& rules, const std::string_view companion_given) {
     const auto path = wagon_path(folder, name, engine);
     std::string error;
     const auto bytes = vfs.read(path, &error);
@@ -841,17 +800,15 @@ WagonDefinition load_wagon(const core::Vfs& vfs, const std::string_view folder, 
     // openRTS's own companion (a mod's), over RTS's: its values come first.
     bool own_distributor = false, own_compressor = false, own_capacity = false, own_gear = false;
     const bool file_gear = draft_gear_from(values(*main, "ortsdraftgear").token()).has_value();
-    if (const auto own = wagon_override_path(folder, name, engine); vfs.exists(own)) {
-        if (const auto own_bytes = vfs.read(own, &error)) {
-            if (auto own_text = detail::rts_text(*own_bytes, error)) {
-                detail::rts_blank_comments(*own_text);
-                own_distributor = own_text->find("ortsbrakedistributor") != std::string::npos;
-                own_compressor = own_text->find("airbrakesmainmaxairpressure") != std::string::npos ||
-                                 own_text->find("airbrakescompressorrestartpressure") != std::string::npos;
-                own_capacity = own_text->find("ortscompressorcapacity") != std::string::npos;
-                own_gear = own_text->find("ortsdraftgear") != std::string::npos;
-                detail::rts_merge(*main, *own_text, {"wagon", "engine", "engextended"});
-            }
+    if (!companion_given.empty()) {
+        if (auto own_text = detail::rts_text(detail::companion_bytes(companion_given), error)) {
+            detail::rts_blank_comments(*own_text);
+            own_distributor = own_text->find("ortsbrakedistributor") != std::string::npos;
+            own_compressor = own_text->find("airbrakesmainmaxairpressure") != std::string::npos ||
+                             own_text->find("airbrakescompressorrestartpressure") != std::string::npos;
+            own_capacity = own_text->find("ortscompressorcapacity") != std::string::npos;
+            own_gear = own_text->find("ortsdraftgear") != std::string::npos;
+            detail::rts_merge(*main, *own_text, {"wagon", "engine", "engextended"}, true);
         }
     }
     // parse_wagon expects file bytes; the merged text is already decoded.
@@ -892,6 +849,20 @@ WagonDefinition load_wagon(const core::Vfs& vfs, const std::string_view folder, 
         }
     }
     return wagon;
+}
+
+} // namespace
+
+WagonDefinition load_wagon(const core::Vfs& vfs, const std::string_view folder, const std::string_view name,
+                           const bool engine, const WagonRules& rules) {
+    const auto own = wagon_override_path(folder, name, engine);
+    const auto companion = vfs.exists(own) ? vfs.read(own) : std::nullopt;
+    return load_wagon_with(vfs, folder, name, engine, rules, companion ? std::string_view(*companion) : std::string_view());
+}
+
+WagonDefinition load_wagon(const core::Vfs& vfs, const std::string_view folder, const std::string_view name,
+                           const bool engine, const WagonRules& rules, const std::string_view companion) {
+    return load_wagon_with(vfs, folder, name, engine, rules, companion);
 }
 
 BrakeShoe brake_shoe_from(const std::string_view name) {

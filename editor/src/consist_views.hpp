@@ -51,6 +51,7 @@ public:
     Done studio_window(ConsistModel& model, const Bridge* bridge, std::span<const std::size_t> chosen);
     void open_studio(std::optional<std::size_t> car = std::nullopt);
     [[nodiscard]] bool studio_open() const noexcept { return studio_open_; }
+    [[nodiscard]] bool take_studio_asked() noexcept { return std::exchange(studio_asked_, false); }
     // Once a frame after the windows: the pictures let go once neither was
     // shown for a while (their window behind another's tab), at once when
     // the Consist window is `closed` (the Studio closes with it).
@@ -84,7 +85,7 @@ private:
     std::optional<std::size_t> show_car_; // brought into the picture next frame
     std::optional<std::size_t> last_chosen_;
     // The studio.
-    bool studio_open_ = false;
+    bool studio_open_ = false, studio_asked_ = false;
     float yaw_ = -0.62f, pitch_ = 0.22f, distance_ = 34.0f, target_ = 0.0f, target_height_ = 2.1f;
     bool studio_framed_ = false; // its eye was put somewhere for this train
     std::optional<std::size_t> studio_focus_;

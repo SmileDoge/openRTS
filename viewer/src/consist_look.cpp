@@ -87,11 +87,12 @@ core::VirtualPath consist_found_shape(const core::Vfs& vfs, const std::string& f
     return {};
 }
 
-ConsistCarLook consist_read_look(const core::Vfs& vfs, const std::string& folder, const std::string& name, const bool engine) {
+ConsistCarLook consist_read_look(const core::Vfs& vfs, const std::string& folder, const std::string& name, const bool engine,
+                                 const std::string* companion) {
     ConsistCarLook look;
     const auto path = formats::wagon_path(folder, name, engine);
     if (path.empty() || !vfs.exists(path)) return look;
-    look.definition = formats::load_wagon(vfs, folder, name, engine);
+    look.definition = companion ? formats::load_wagon(vfs, folder, name, engine, {}, *companion) : formats::load_wagon(vfs, folder, name, engine);
     if (!look.definition.ok()) return look;
     look.read = true;
     if (!look.definition.shape.empty()) {

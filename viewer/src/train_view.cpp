@@ -473,6 +473,7 @@ struct TrainView::Car {
     // Its files are not here: a stand-in (formats::stand_in_wagon) drawn as
     // a dark box (renderer car_box_shape.hpp), a network game's train.
     bool stand_in = false;
+    std::uint64_t companion = 0; // the editor's companion it was made with: its hash (0 none)
     bool requested = false; // its shape asked for (TrainView::shape_loads_)
     bool fitted = false;
     std::uint64_t looked_for = 0; // its shape by fit_shapes: ModelLibrary::Changes::made then, + 1
@@ -1371,7 +1372,7 @@ std::string TrainView::make_unit_from(std::string name, const std::vector<format
     bool passenger = false;
     for (const auto& entry : entries) {
         auto wagon = std::make_unique<formats::WagonDefinition>(
-            formats::load_wagon(*vfs_, entry.folder, entry.name, entry.engine, stock_rules()));
+            read_wagon(entry.folder, entry.name, entry.engine));
         // Not here, in a network game's train: a stand-in of its size.
         bool stand_in = false;
         if (const auto k = cars.size(); !wagon->ok() && k < stand_ins.size()) {
@@ -1447,6 +1448,7 @@ std::string TrainView::make_unit_from(std::string name, const std::vector<format
             if (!car.freight_loads[k]) wagon->mass += (std::max)(f.mass, 0.0f);
         }
         car.base_mass = wagon->mass; // without its loads
+        if (const auto* companion = editor_companion(entry.folder, entry.name, entry.engine)) car.companion = core::hash64(*companion);
         car.weigh_cargo();
         // FreightAnimShape: in the car's folder, else TRAINS\OBJECTS, else GLOBAL\SHAPES.
         const auto freight_path = [&](const std::string& shape) {
@@ -12100,6 +12102,32 @@ formats::WagonRules TrainView::stock_rules() const {
     return stock_rules_->hook();
 }
 
+const std::string* TrainView::editor_companion(const std::string& folder, const std::string& name, const bool engine) const {
+    if (editor_companions_.empty()) return nullptr;
+    const auto it = editor_companions_.find(formats::wagon_override_path(folder, name, engine).key());
+    return it != editor_companions_.end() ? &it->second : nullptr;
+}
+
+formats::WagonDefinition TrainView::read_wagon(const std::string& folder, const std::string& name, const bool engine) const {
+    if (const auto* companion = editor_companion(folder, name, engine))
+        return formats::load_wagon(*vfs_, folder, name, engine, stock_rules(), *companion);
+    return formats::load_wagon(*vfs_, folder, name, engine, stock_rules());
+}
+
+void TrainView::set_car_companions(const std::map<std::string, std::string>& companions) {
+    editor_companions_.clear();
+    for (const auto& [path, bytes] : companions) editor_companions_.emplace(core::fold_case(path), bytes);
+}
+
+bool TrainView::cars_outdated() const {
+    for (const auto& unit : units_)
+        for (const auto& car : unit.cars) {
+            const auto* companion = editor_companion(car.folder, car.file, car.engine);
+            if (car.companion != (companion ? core::hash64(*companion) : 0)) return true;
+        }
+    return false;
+}
+
 void TrainView::choose_distributor(const Car& chosen, const formats::BrakeDistributor distributor) {
     if (install_root_.empty()) {
         message_ = tr("no installation to keep the mod in");
@@ -13965,7 +13993,7 @@ void TrainView::revert_car_lights(const std::uint64_t train, const std::size_t c
     auto* lights = car_lights(train, car);
     if (!unit || !lights || !vfs_) return;
     const auto& c = unit->cars[car];
-    auto fresh = formats::load_wagon(*vfs_, c.folder, c.file, c.engine, stock_rules());
+    auto fresh = read_wagon(c.folder, c.file, c.engine);
     if (fresh.ok()) *lights = std::move(fresh.lights);
 }
 

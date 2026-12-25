@@ -813,14 +813,14 @@ bool begin_form(const char* id, const float label_share) {
     return true;
 }
 
-void form_row(const char* text) {
+void form_row(const char* text, const bool marked) {
     ImGuiWindow* window = ImGui::GetCurrentWindow();
     if (window->SkipItems) return;
     const auto& forms = state().forms;
     const float width = forms.empty() ? std::floor(ImGui::GetContentRegionAvail().x * 0.40f) : forms.back().label_width;
     const float left = window->DC.CursorPos.x;
     ImGui::AlignTextToFramePadding();
-    ImGui::PushStyleColor(ImGuiCol_Text, colour::text_dim);
+    ImGui::PushStyleColor(ImGuiCol_Text, marked ? colour::accent_text : colour::text_dim);
     ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width - ImGui::GetStyle().ItemInnerSpacing.x);
     ImGui::TextUnformatted(text, ImGui::FindRenderedTextEnd(text));
     ImGui::PopTextWrapPos();

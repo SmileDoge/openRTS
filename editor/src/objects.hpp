@@ -58,8 +58,9 @@ public:
     // In the Edit panel right after its picture (its button the last item):
     // the gizmo, the clicks and the box, a model dropped from the Assets.
     void draw_in_picture(ImVec2 pos, ImVec2 size, bool hovered);
-    // The Hierarchy and the Inspector (the viewer's own windows' places).
-    void draw_windows();
+    // The Hierarchy and the Inspector (the viewer's own windows' places);
+    // one that shows a car's instead (host.cpp) is left out.
+    void draw_windows(bool tree = true, bool properties = true);
     // The keys (Ctrl+S, Ctrl+Z ...); `picture`: the Edit picture has the keys.
     void shortcuts(bool picture);
     // F: the Edit camera to the chosen objects (true: done).
@@ -110,6 +111,7 @@ private:
     ObjectsFrame frame_;
     World world_;
     bool lamps_wired_ = false;
+    bool tree_shown_ = true; // the Hierarchy is the map's (draw_windows)
     std::string why_;                  // why it is not active
     const void* tried_content_ = nullptr; // attach tried with this route
     std::string tried_project_;

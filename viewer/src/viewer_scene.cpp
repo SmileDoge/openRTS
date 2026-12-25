@@ -1131,6 +1131,7 @@ public:
         // The editor's live world: its Hierarchy and Inspector; this one's
         // properties the Model window of its active object.
         if (input.editor) inspector_.set_objects_mode(input.editor_objects, input.editor_active_object);
+        inspector_.set_claimed(input.editor_tree, input.editor_properties);
         inspector_.set_shared_undo(input.editor ? input.editor_undo : nullptr);
         editor_objects_ = input.editor_objects;
         editor_marks_ = input.editor_marks;
@@ -3974,6 +3975,11 @@ private:
     }
 
     void editor_mark_consist(const std::vector<std::size_t>& cars) override { editor_consist_marks_ = cars; }
+
+    void editor_car_companions(const std::map<std::string, std::string>& companions) override {
+        if (train_) train_->set_car_companions(companions);
+    }
+    [[nodiscard]] bool editor_cars_outdated() const override { return train_ && train_->cars_outdated(); }
 
     [[nodiscard]] std::optional<std::pair<std::size_t, float>> editor_consist_car_at(const float x, const float y, const bool through) const override {
         if (!train_ || editor_consist_id_ == 0) return std::nullopt;

@@ -66,6 +66,9 @@ struct AssetsBrowser {
     std::function<Thumbnail(const std::string& path)> thumbnail;
     // A .con of the game's files double-clicked: into the consist editor.
     std::function<void(const std::string& path)> open_consist;
+    // A car's file double-clicked (and in its menu): into the car editor;
+    // false: the file is no car's.
+    std::function<bool(const std::string& path)> open_car;
     TileView tiles; // tiles instead of the table, in both tabs
     std::string table_place; // whose files the table shows: another one starts at its top
     bool previews = true;

@@ -1257,6 +1257,12 @@ public:
     // two ends on the track. remove_train() takes it off.
     [[nodiscard]] std::string put_asleep(std::string_view consist, const simulation::TrackLocation& where, std::uint64_t& id, double& length,
                                          simulation::TrackPoint& head, simulation::TrackPoint& tail);
+    // The editor's data of cars (docs/car-editor.md): companions by their
+    // paths in the game's files, read in place of those there by every car
+    // made from now on ("" none); and whether a car of the trains here was
+    // made with other ones.
+    void set_car_companions(const std::map<std::string, std::string>& companions);
+    [[nodiscard]] bool cars_outdated() const;
     // Saves train `id`'s path as <user_path_folder>/<name>.pat (never into the route).
     [[nodiscard]] std::string save_path(std::uint64_t id, const std::string& name);
     // The camera follows train `id` (0: the driven train).
@@ -2168,6 +2174,11 @@ private:
     // openRTS's stock rules in Luau (TRAINS/OPENRTS/STOCK), read once.
     mutable std::shared_ptr<simulation::StockRules> stock_rules_;
     [[nodiscard]] formats::WagonRules stock_rules() const;
+    // A car's file as every car here is made from it: with the stock rules
+    // and the editor's companion, if it has one.
+    [[nodiscard]] formats::WagonDefinition read_wagon(const std::string& folder, const std::string& name, bool engine) const;
+    [[nodiscard]] const std::string* editor_companion(const std::string& folder, const std::string& name, bool engine) const;
+    std::map<std::string, std::string> editor_companions_; // set_car_companions, by the paths' keys
     // The car menu's distributor for car `car`'s type: kept in the edits mod
     // (formats::wagon_override_path) and given to every car of that type now.
     void choose_distributor(const Car& car, formats::BrakeDistributor distributor);

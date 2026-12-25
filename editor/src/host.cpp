@@ -2,6 +2,7 @@
 
 #include "asset_import.hpp"
 #include "assets_window.hpp"
+#include "car_editor.hpp"
 #include "asset_links.hpp"
 #include "asset_move.hpp"
 #include "objects.hpp"
@@ -76,6 +77,7 @@ std::string editor_document(const std::string& name) {
 constexpr const char* edit_window = "###editor_edit";
 constexpr const char* play_window = "###editor_play";
 constexpr const char* assets_window = "###editor_assets";
+constexpr const char* studio_window = "###editor_consist_studio"; // the consist's, or the open car's
 constexpr const char* mcp_window = "###editor_mcp";
 constexpr std::uint16_t default_mcp_port = 47615;
 
@@ -361,6 +363,15 @@ struct Host::Impl {
     MaterialWindow materials;
     // Models from the disk (2.3): their steps on the objects' undo.
     AssetImport from_disk;
+    // The car editor (docs/car-editor.md): the project's data of cars.
+    CarEditor cars;
+    // Whose things the Inspector and the Hierarchy show: the map's, the
+    // consist's chosen cars', the car's that is open. It follows the hand
+    // (follow_work) and the switch at the menu's right.
+    enum class Work { map, consist, car } work = Work::map;
+    bool car_studio = false; // the Studio window shows the car, not the consist
+    const void* work_window = nullptr; // the window with the keys, last frame
+    ClaimedWindows claimed;            // Host::claim_windows
     bool build_after_save = false; // Ctrl+S during a build: built again after it
     bool model_tab_seen = false;   // the viewer's Model window docked beside the Inspector
 
@@ -912,6 +923,7 @@ struct Host::Impl {
                                                 [reply](const std::string& chosen) { reply(mcp::text_result(chosen)); });
                         return;
                     }
+                    if (!none) work = Work::map; // as a click there
                     const auto error = bridge.select(none ? 0.0 : x->number, none ? 0.0 : y->number, none);
                     reply(error.empty() ? mcp::text_result(none ? "nothing chosen" : "clicked: editor_state says what is chosen")
                                         : mcp::text_result(error, true));
@@ -1050,6 +1062,9 @@ struct Host::Impl {
         consist.add_tools(*endpoint);
         materials.add_tools(*endpoint);
         from_disk.add_tools(*endpoint);
+        cars.add_tools(
+            *endpoint, [this] { return work == Work::car && cars.view().item() ? std::vector<StockItem>{*cars.view().item()} : consist.chosen_files(); },
+            [this](const StockItem& item) { open_car(item); });
         endpoint->add_resource({
             .uri = "openrts://editor/state",
             .name = "Editor state",
@@ -1210,6 +1225,7 @@ struct Host::Impl {
     [[nodiscard]] std::string state_json() const {
         auto state = mcp::object_value({
             {"tab", mcp::string_value(tab == Tab::edit ? "edit" : "play")},
+            {"work", mcp::string_value(work == Work::map ? "map" : work == Work::consist ? "consist" : "car")},
             {"tool", mcp::string_value(tool_ids[static_cast<int>(tool)])},
             {"preview", mcp::string_value([&] {
                  for (const auto& m : modes)
@@ -1419,7 +1435,10 @@ struct Host::Impl {
             for (int i = 0; i < static_cast<int>(std::size(tool_names)); ++i) {
                 const bool ready = i < ready_tools;
                 const std::string name = std::string(tr(tool_names[i])) + (ready ? "" : tr(" (a later stage)"));
-                if (ImGui::MenuItem(name.c_str(), tool_keys[i], tool == static_cast<Tool>(i), ready)) tool = static_cast<Tool>(i);
+                if (ImGui::MenuItem(name.c_str(), tool_keys[i], tool == static_cast<Tool>(i), ready)) {
+                    tool = static_cast<Tool>(i);
+                    if (work != Work::map) go_to(Work::map); // it is the map's
+                }
             }
             ImGui::Separator();
             if (ImGui::MenuItem(tr("Consist editor"), nullptr, consist.window_open())) wanted_window = "###editor_consist", consist.open_window();
@@ -1442,6 +1461,7 @@ struct Host::Impl {
             if (ImGui::MenuItem(tr("The editor's keys and mouse"))) help_open = true;
             ImGui::EndMenu();
         }
+        work_switch();
         ImGui::EndMainMenuBar();
     }
 
@@ -1457,8 +1477,9 @@ struct Host::Impl {
 
     // The toolbar's items, the same calls when they are measured and when
     // they are drawn (look::Flow): Play and Build, the tools, and at the
-    // right edge how the gizmo and the picture are worked with. `keys`:
-    // the tools' keys beside their names.
+    // right edge how the gizmo and the picture are worked with; the tools
+    // and the gizmo are the map's, not there while a consist or a car is
+    // worked on. `keys`: the tools' keys beside their names.
     void toolbar_items(look::Flow& flow, const bool keys) {
         using look::Icon;
         enum : int { group_play, group_build, group_tools, group_gizmo, group_picture };
@@ -1515,7 +1536,8 @@ struct Host::Impl {
         }
 
         // The tools: the chosen one lit. One chosen from the Play tab shows the Edit tab.
-        for (int i = 0; i < static_cast<int>(std::size(tool_names)); ++i) {
+        const bool of_map = work == Work::map;
+        for (int i = 0; of_map && i < static_cast<int>(std::size(tool_names)); ++i) {
             const std::string label = std::string(tr(tool_names[i])) + "##tool" + std::to_string(i);
             const look::ButtonLook how{.selected = tool == static_cast<Tool>(i),
                                        .quiet = true,
@@ -1529,33 +1551,35 @@ struct Host::Impl {
         }
 
         // At the right edge. The gizmo: its axes, its point, the snapping.
-        const bool local = snap.space == Space::local;
-        if (item(local ? Icon::cube : Icon::globe, local ? tr("Local##space") : tr("World##space"), {.quiet = true}, group_gizmo, true))
-            snap.space = local ? Space::world : Space::local;
-        {
-            const bool pivot = snap.pivot == PivotMode::pivot;
-            look::ButtonLook how{.quiet = true};
-            how.width = (std::max)(look::button_width(Icon::pivot, tr("Pivot##pivot"), how), look::button_width(Icon::centre, tr("Centre##pivot"), how));
-            if (flow.item(how.width, group_gizmo, true)
-                && look::button(pivot ? Icon::pivot : Icon::centre, pivot ? tr("Pivot##pivot") : tr("Centre##pivot"), how))
-                snap.pivot = pivot ? PivotMode::centre : PivotMode::pivot;
-        }
-        if (item(Icon::magnet, tr("Snapping##snap"), {.selected = snap.on, .quiet = true}, group_gizmo, true)) snap.on = !snap.on;
-        if (menu(Icon::ruler, tr("Steps##snap_menu"), {}, group_gizmo, "##snap_popup", 360.0f)) {
-            look::begin_form("##steps", 0.56f);
-            look::form_row(tr("Move step, m"));
-            ImGui::DragFloat("##move", &snap.move, 0.05f, 0.01f, 100.0f, "%.2f");
-            look::form_row(tr("Turn step, degrees"));
-            ImGui::DragFloat("##turn", &snap.rotate, 0.5f, 1.0f, 90.0f, "%.1f");
-            look::form_row(tr("Scale step"));
-            ImGui::DragFloat("##scale", &snap.scale, 0.01f, 0.01f, 1.0f, "%.2f");
-            const char* surfaces[] = {tr("not to a surface"), tr("to the ground"), tr("to the ground, along its normal"), tr("to the track")};
-            look::form_wide(tr("Put onto"));
-            int surface = static_cast<int>(snap.surface);
-            if (ImGui::Combo("##onto", &surface, surfaces, 4)) snap.surface = static_cast<SurfaceSnap>(surface);
-            look::end_form();
-            look::hint(tr("Ctrl held while dragging: the snapping the other way"));
-            ImGui::EndPopup();
+        if (of_map) {
+            const bool local = snap.space == Space::local;
+            if (item(local ? Icon::cube : Icon::globe, local ? tr("Local##space") : tr("World##space"), {.quiet = true}, group_gizmo, true))
+                snap.space = local ? Space::world : Space::local;
+            {
+                const bool pivot = snap.pivot == PivotMode::pivot;
+                look::ButtonLook how{.quiet = true};
+                how.width = (std::max)(look::button_width(Icon::pivot, tr("Pivot##pivot"), how), look::button_width(Icon::centre, tr("Centre##pivot"), how));
+                if (flow.item(how.width, group_gizmo, true)
+                    && look::button(pivot ? Icon::pivot : Icon::centre, pivot ? tr("Pivot##pivot") : tr("Centre##pivot"), how))
+                    snap.pivot = pivot ? PivotMode::centre : PivotMode::pivot;
+            }
+            if (item(Icon::magnet, tr("Snapping##snap"), {.selected = snap.on, .quiet = true}, group_gizmo, true)) snap.on = !snap.on;
+            if (menu(Icon::ruler, tr("Steps##snap_menu"), {}, group_gizmo, "##snap_popup", 360.0f)) {
+                look::begin_form("##steps", 0.56f);
+                look::form_row(tr("Move step, m"));
+                ImGui::DragFloat("##move", &snap.move, 0.05f, 0.01f, 100.0f, "%.2f");
+                look::form_row(tr("Turn step, degrees"));
+                ImGui::DragFloat("##turn", &snap.rotate, 0.5f, 1.0f, 90.0f, "%.1f");
+                look::form_row(tr("Scale step"));
+                ImGui::DragFloat("##scale", &snap.scale, 0.01f, 0.01f, 1.0f, "%.2f");
+                const char* surfaces[] = {tr("not to a surface"), tr("to the ground"), tr("to the ground, along its normal"), tr("to the track")};
+                look::form_wide(tr("Put onto"));
+                int surface = static_cast<int>(snap.surface);
+                if (ImGui::Combo("##onto", &surface, surfaces, 4)) snap.surface = static_cast<SurfaceSnap>(surface);
+                look::end_form();
+                look::hint(tr("Ctrl held while dragging: the snapping the other way"));
+                ImGui::EndPopup();
+            }
         }
 
         // The picture: what it shows, what is drawn over it, the camera.
@@ -1620,11 +1644,14 @@ struct Host::Impl {
             keys = bar_flow_plain.rows() >= bar_flow.rows();
         }
         look::Flow& flow = keys ? bar_flow : bar_flow_plain;
+        // Not higher or lower while the mouse holds something: the picture
+        // under it does not move at a click that gives the map its tools.
+        if (bar_height == 0.0f || !ImGui::IsAnyMouseDown()) bar_height = flow.height();
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, padding);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
         ImGui::PushStyleColor(ImGuiCol_WindowBg, look::colour::base);
         const auto flags = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoSavedSettings;
-        const bool shown = ImGui::BeginViewportSideBar("##editor_toolbar", viewport, ImGuiDir_Up, flow.height() + padding.y * 2.0f, flags);
+        const bool shown = ImGui::BeginViewportSideBar("##editor_toolbar", viewport, ImGuiDir_Up, bar_height + padding.y * 2.0f, flags);
         ImGui::PopStyleColor();
         ImGui::PopStyleVar(2);
         if (shown) {
@@ -1659,7 +1686,9 @@ struct Host::Impl {
         ImGui::PopStyleColor();
         if (shown && ImGui::BeginMenuBar()) {
             std::string state;
-            if (!objects.active() && !objects.why_off().empty()) state = tr("objects: not edited here (why: over the Edit picture)");
+            const bool of_car = work == Work::car && cars.view().item();
+            if (of_car) state = cars.view().status();
+            else if (!objects.active() && !objects.why_off().empty()) state = tr("objects: not edited here (why: over the Edit picture)");
             else if (auto objects_line = objects.status(); !objects_line.empty()) state = std::move(objects_line);
             else if (auto ground_line = terrain.status(); !ground_line.empty()) state = std::move(ground_line);
             else if (auto fill_line = fill.status(); !fill_line.empty()) state = std::move(fill_line);
@@ -1686,7 +1715,7 @@ struct Host::Impl {
             const float mark = look::px(13.0f); // a state's round mark and the space after it
             const float left = ImGui::GetCursorPosX();
             const float right = ImGui::GetWindowWidth() - left;
-            bool with_route = !frame.route.empty(), with_place = !frame.camera_place.empty(), with_mcp = !mcp_line.empty(), with_rate = true;
+            bool with_route = !frame.route.empty(), with_place = !of_car && !frame.camera_place.empty(), with_mcp = !mcp_line.empty(), with_rate = true;
             const float route_width = width_of(frame.route), state_width = width_of(state), place_width = width_of(frame.camera_place);
             const float build_width = build.empty() ? 0.0f : mark + width_of(build), mcp_width = mark + width_of(mcp_line), rate_width = width_of(rate);
             const auto needed = [&] {
@@ -1816,7 +1845,7 @@ struct Host::Impl {
 
     // Edits of the open project not in its files yet.
     [[nodiscard]] bool unsaved_edits() {
-        return !objects.world().unsaved().empty() || !objects.world().unsaved_models().empty() || terrain.unsaved() > 0 || fill.unsaved() > 0;
+        return !objects.world().unsaved().empty() || !objects.world().unsaved_models().empty() || terrain.unsaved() > 0 || fill.unsaved() > 0 || cars.unsaved();
     }
 
     // Whether the open project's built route is there to be shown.
@@ -2165,7 +2194,7 @@ struct Host::Impl {
     // --- What is not saved, before it would be lost
 
     // The project's edits (its scenes, its track and prefabs with them,
-    // models' lamps, the ground, the trees) are lost with it. The consist and
+    // models' lamps, the ground, the trees, its cars' data) are lost with it. The consist and
     // a model's material (saved in a mod) are no project's: they stay as they
     // are till the editor's run ends.
     [[nodiscard]] bool unsaved_work(const bool ends) { return unsaved_edits() || (ends && (consist.unsaved() || !unsaved_model().empty())); }
@@ -2427,6 +2456,80 @@ struct Host::Impl {
         close_dialog();
     }
 
+    // The Inspector is of what was last worked on: a car chosen in the
+    // consist's windows or its train on the track, an object of the map.
+    // Looking round with the right button changes nothing.
+    void follow_work() {
+        const auto* window = ImGui::GetCurrentContext()->NavWindow;
+        if (window) window = window->RootWindow;
+        const bool moved = window != work_window, click = ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+        work_window = window;
+        if (!window || (!moved && !click)) return;
+        const auto is = [&](const char* id) { return std::strstr(window->Name, id) != nullptr; };
+        if (is(studio_window)) work = car_studio ? Work::car : Work::consist;
+        else if (is("###editor_consist")) work = Work::consist;
+        else if (is("###inspector_tree") && !claimed.tree) work = Work::map;
+        else if (is(edit_window) && click) work = consist.has_mouse() ? Work::consist : Work::map;
+    }
+
+    // A car into the car editor: its Studio in front.
+    void open_car(const StockItem& item) {
+        cars.view().open(item);
+        show_car();
+    }
+    void show_car() {
+        work = Work::car;
+        car_studio = true;
+        wanted_window = studio_window;
+    }
+
+    // Map, consist, car: at the right end of the menu's row, as the rest of
+    // the row leaves room for them.
+    void work_switch() {
+        const auto& style = ImGui::GetStyle();
+        const char* names[]{tr("Map"), tr("Consist"), tr("Car")};
+        const look::Icon icons[]{look::Icon::map, look::Icon::train, look::Icon::cube};
+        float width = 0.0f;
+        look::ButtonLook looks[3];
+        for (int i = 0; i < 3; ++i) {
+            looks[i] = {.selected = static_cast<int>(work) == i, .quiet = true};
+            width += look::button_width(icons[i], names[i], looks[i]) + (i > 0 ? style.ItemSpacing.x : 0.0f);
+        }
+        const float x = ImGui::GetWindowWidth() - width - style.WindowPadding.x;
+        if (x < ImGui::GetCursorPosX()) return;
+        ImGui::SetCursorPosX(x);
+        for (int i = 0; i < 3; ++i) {
+            if (i > 0) ImGui::SameLine();
+            if (look::button(icons[i], (std::string(names[i]) + "##work" + std::to_string(i)).c_str(), looks[i])) go_to(static_cast<Work>(i));
+        }
+    }
+    void go_to(const Work what) {
+        if (what == Work::map) {
+            work = Work::map;
+            car_studio = false;
+            wanted_tab = Tab::edit;
+        } else if (what == Work::consist) {
+            work = Work::consist;
+            car_studio = false;
+            consist.open_window();
+            wanted_window = "###editor_consist";
+        } else if (cars.view().item()) {
+            show_car();
+        } else if (const auto chosen = consist.chosen_files(); !chosen.empty()) {
+            open_car(chosen.front());
+        } else {
+            look::toast(look::Icon::cube, tr("Double click a car: in Assets or in the consist's table."));
+            assets_open = true;
+            wanted_window = assets_window;
+        }
+    }
+
+    // Every changed companion of a car, and the project's own word on it.
+    [[nodiscard]] bool save_cars(std::string& error) {
+        if (cars.unsaved()) error = cars.save();
+        return error.empty();
+    }
+
     // The window told to close with something not saved, or the project left
     // with it (let_go).
     void close_dialog() {
@@ -2445,6 +2548,7 @@ struct Host::Impl {
         if (const auto tiles = fill.unsaved(); tiles > 0) ImGui::BulletText("%s", trf("the trees: tiles %zu", tiles).c_str());
         if (ask_ends && consist.unsaved()) ImGui::BulletText("%s", trf("the consist \"%s\"", consist.model().document().name().c_str()).c_str());
         if (const auto model = unsaved_model(); ask_ends && !model.empty()) ImGui::BulletText("%s", trf("the material of %s", model.c_str()).c_str());
+        if (const auto files = cars.data().unsaved_files().size(); files > 0) ImGui::BulletText("%s", trf("the cars' data: files %zu", files).c_str());
         if (!close_error.empty()) look::note(look::Icon::error, close_error.c_str(), look::Tone::bad);
         // Enter saves and goes on, Esc goes back.
         const auto choice = closing ? look::dialog_buttons(tr("Save and close"), tr("Back to the editor"), true, true, tr("Close without saving"))
@@ -2455,6 +2559,7 @@ struct Host::Impl {
         if (save) {
             close_error.clear();
             close = objects.world().active() ? objects.save(close_error) : terrain.save(close_error);
+            close = close && save_cars(close_error);
             if (close && ask_ends && !unsaved_model().empty()) {
                 close_error = bridge.save_model ? bridge.save_model() : std::string();
                 close = close_error.empty();
@@ -2474,6 +2579,7 @@ struct Host::Impl {
         // Once this dialog is gone: what goes on may bring up one of its own.
         if (close && !closing) {
             let_gone = choice == look::DialogChoice::other;
+            if (let_gone) cars.let_go();
             std::exchange(ask_then, {})();
             let_gone = false;
         }
@@ -2487,11 +2593,14 @@ struct Host::Impl {
             commands.play = commands.play_here = true;
         if (ImGui::Shortcut(ImGuiMod_Shift | ImGuiKey_Space, ImGuiInputFlags_RouteGlobal)) maximized = !maximized;
         if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_B, ImGuiInputFlags_RouteGlobal) && project.project()) project.build();
+        // (With the live world its own Ctrl+S saves the cars' data too.)
+        if (!objects.active() && cars.unsaved() && ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_S, ImGuiInputFlags_RouteGlobal)) (void)cars.save();
         // Esc in Edit: the choice dropped, whichever of its windows has the
         // keys (an open menu or popup takes it first, to close).
         const bool escape = tab == Tab::edit && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId) && ImGui::IsKeyPressed(ImGuiKey_Escape, false);
         // The start screen first: Esc puts it away.
         if (escape && start_visible()) start_shown = false;
+        else if (escape && work == Work::car) (void)cars.view().choose("");
         else if (escape && (terrain.escape() || track_aids.escape() || track.escape() || track_objects.escape() || fill.escape())) {
         } else if (escape && objects.active()) objects.escape();
         else if (escape && !frame.selection.empty()) commands.deselect = true;
@@ -2508,7 +2617,7 @@ struct Host::Impl {
         if (tab != Tab::edit || !game_focused || ImGui::IsMouseDown(ImGuiMouseButton_Right) || io.KeyCtrl || io.KeyAlt) return;
         static constexpr ImGuiKey keys[] = {ImGuiKey_Q, ImGuiKey_W, ImGuiKey_E, ImGuiKey_R, ImGuiKey_T, ImGuiKey_Y, ImGuiKey_U, ImGuiKey_I};
         for (int i = 0; i < ready_tools; ++i)
-            if (ImGui::IsKeyPressed(keys[i], false)) tool = static_cast<Tool>(i);
+            if (ImGui::IsKeyPressed(keys[i], false)) tool = static_cast<Tool>(i), work = Work::map;
         if (!f_taken && ImGui::IsKeyPressed(ImGuiKey_F, false)) {
             if (objects.active()) objects.focus();
             else if (!frame.selection.empty()) commands.focus = true;
@@ -2581,6 +2690,7 @@ struct Host::Impl {
     }
 
     look::Flow bar_flow;       // the toolbar's rows
+    float bar_height = 0.0f; // how high they are drawn
     look::Flow bar_flow_plain; // the same without the tools' keys, when that saves a row
     bool visible_[2] = {true, true};
 };
@@ -2598,7 +2708,7 @@ Host::Host(Options options) : impl_(std::make_unique<Impl>()) {
     impl_->dock_class = ImHashStr("openrts_editor");
     // Saved scenes built (a build under way: once it ends).
     // Ctrl+S, the menu's Save, MCP's save: the ground's tiles with the scenes.
-    impl_->objects.set_also_save([impl = impl_.get()](std::string& error) { return impl->terrain.save(error) && impl->fill.save(error); },
+    impl_->objects.set_also_save([impl = impl_.get()](std::string& error) { return impl->terrain.save(error) && impl->fill.save(error) && impl->save_cars(error); },
                                  [impl = impl_.get()] { return impl->terrain.unsaved() + impl->fill.unsaved(); });
     impl_->assets.open_prefab = [impl = impl_.get()](const std::string& file) {
         impl->objects.open_asked(file);
@@ -2799,8 +2909,29 @@ void Host::end_frame(const core::Vfs* vfs) {
         impl.assets.sources.clear(); // listed again
         impl.assets.reveal_source = impl.moves.take_shown();
     }
+    impl.follow_work();
+    // The cars' data first: what the windows show of a car is the project's.
+    const auto held = impl.bridge.vfs ? impl.bridge.vfs() : nullptr;
+    impl.cars.update({.vfs = held ? held.get() : vfs,
+                      .held = held,
+                      .bridge = &impl.bridge,
+                      .project = impl.project.project() ? &*impl.project.project() : nullptr,
+                      .installation = impl.project.installation(),
+                      .undo = &impl.objects.world().undo(),
+                      .loading = impl.frame.loading,
+                      .open_project = [&impl] { impl.open_open = true; }});
+    // The Studio is the car's while one is open and the consist's was not asked for since.
+    if (impl.consist.take_studio_asked()) impl.car_studio = false, impl.work = Impl::Work::consist;
+    if (!impl.cars.view().item() && std::exchange(impl.car_studio, false) && !impl.consist.studio_open()) impl.wanted_tab = Tab::edit; // closed: the World in its place
+    if (impl.work == Impl::Work::car && !impl.car_studio) impl.work = impl.consist.window_open() && impl.consist.model().open() ? Impl::Work::consist : Impl::Work::map;
     if (impl.maximized) return;
-    impl.objects.draw_windows();
+    impl.objects.draw_windows(!impl.claimed.tree, !impl.claimed.properties);
+    if (impl.claimed.tree) impl.cars.view().draw_tree();
+    if (impl.claimed.properties) {
+        if (impl.claimed.tree && impl.cars.view().item()) impl.cars.draw_inspector(std::span(&*impl.cars.view().item(), 1), true);
+        else impl.cars.draw_inspector(impl.consist.chosen_files());
+    }
+    if (impl.car_studio) impl.cars.view().draw_studio();
     // The Ground window beside the Inspector the first time it shows.
     if (!ImGui::FindWindowByName("###editor_terrain") && !ImGui::FindWindowSettingsByID(ImHashStr("###editor_terrain")))
         if (const auto* inspector = ImGui::FindWindowByName("###inspector_properties"); inspector && inspector->DockId && impl.tool == Tool::terrain)
@@ -2827,18 +2958,19 @@ void Host::end_frame(const core::Vfs* vfs) {
     impl.fill.draw_window();
     impl.overlays.draw_window();
     // The consist editor: the game's files, the objects' undo.
-    {
-        auto held = impl.bridge.vfs ? impl.bridge.vfs() : nullptr;
-        impl.consist.update({.vfs = held ? held.get() : vfs,
-                             .held = held,
-                             .bridge = &impl.bridge,
-                             .project = impl.project.project() ? &*impl.project.project() : nullptr,
-                             .installation = impl.project.installation(),
-                             .user_data = impl.options.settings_file.parent_path(),
-                             .undo = &impl.objects.world().undo()});
-        impl.place_consist();
-        impl.consist.draw_window();
-    }
+    impl.consist.update({.vfs = held ? held.get() : vfs,
+                         .held = held,
+                         .bridge = &impl.bridge,
+                         .project = impl.project.project() ? &*impl.project.project() : nullptr,
+                         .installation = impl.project.installation(),
+                         .user_data = impl.options.settings_file.parent_path(),
+                         .undo = &impl.objects.world().undo(),
+                         .cars = &impl.cars.data(),
+                         .open_car = [&impl](const StockItem& item) { impl.open_car(item); },
+                         .studio_taken = impl.car_studio});
+    impl.place_consist();
+    impl.consist.draw_window();
+    impl.cars.end_frame();
     // The Materials window beside the Inspector the first time it shows.
     if (impl.materials.take_shown()) impl.wanted_window = "###editor_materials";
     if (impl.materials.window_open() && !ImGui::FindWindowByName("###editor_materials") && !ImGui::FindWindowSettingsByID(ImHashStr("###editor_materials")))
@@ -2867,6 +2999,11 @@ void Host::end_frame(const core::Vfs* vfs) {
         };
         impl.assets.open_material = [&impl](const std::string& source) { impl.materials.open_material(source); };
         impl.assets.open_import = [&impl](const std::string& source) { impl.from_disk.open_model(source); };
+        impl.assets.open_car = [self = &impl](const std::string& path) {
+            const auto item = stock_item_of(path);
+            if (item) self->open_car(*item);
+            return item.has_value();
+        };
         impl.assets.links = impl.links.links();
         impl.assets.moved_outside = impl.moves.offers().size();
         impl.assets.links_wanted = false;
@@ -2980,6 +3117,14 @@ Commands Host::take_commands() {
 
 bool Host::objects_active() const noexcept {
     return impl_->objects.active();
+}
+
+ClaimedWindows Host::claim_windows() {
+    auto& impl = *impl_;
+    impl.claimed = {};
+    if (impl.work == Impl::Work::car && impl.car_studio && impl.cars.view().item()) return impl.claimed = {.tree = true, .properties = true};
+    impl.claimed.properties = impl.work == Impl::Work::consist && impl.consist.window_open() && !impl.consist.chosen_files().empty();
+    return impl.claimed;
 }
 
 std::vector<PlacementChange> Host::take_world_changes() {

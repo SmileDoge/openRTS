@@ -1,5 +1,6 @@
 #include "consist_studio.hpp"
 
+#include "cab_view.hpp"
 #include "consist_look.hpp"
 
 #include <algorithm>
@@ -27,6 +28,7 @@
 #include <openrts/assets/model.hpp>
 #include <openrts/core/load_budget.hpp>
 #include <openrts/core/virtual_path.hpp>
+#include <openrts/editor/car_eye.hpp>
 #include <openrts/editor/consist_scene.hpp>
 #include <openrts/formats/cab_description.hpp>
 #include <openrts/formats/rolling_stock.hpp>
@@ -251,14 +253,32 @@ constexpr const char* cast_shader = R"(
 }
 )";
 
+// The box of an outlined thing with no shape of its own, into the ids the
+// outline is drawn from.
+constexpr const char* mark_shader = R"(
+@group(0) @binding(0) var<uniform> to_picture: mat4x4<f32>;
+@vertex fn vs_mark(@location(0) position: vec3<f32>) -> @builtin(position) vec4<f32> {
+    return to_picture * vec4<f32>(position, 1.0);
+}
+@fragment fn fs_mark() -> @location(0) u32 {
+    return 1u;
+}
+)";
+
 // The drawn frame to the picture ImGui shows: display colours, a little
-// noise against the bands of a dark gradient in 8 bits, alpha 1.
+// noise against the bands of a dark gradient in 8 bits, alpha 1. The car
+// editor's: another frame seen through it, the outline of a chosen part.
 constexpr const char* present_shader = R"(
 struct Present {
-    mode: vec4<f32>, // x: 1 the frame holds linear light; y: the frame's pixels a pixel's side
+    // x: 1 the frame holds linear light; y: the frame's pixels a pixel's
+    // side; z: how much of `over` is seen; w: 1 something is outlined.
+    mode: vec4<f32>,
+    accent: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> present: Present;
 @group(0) @binding(1) var frame: texture_2d<f32>;
+@group(0) @binding(2) var over: texture_2d<f32>;
+@group(0) @binding(3) var marked: texture_2d<u32>;
 
 @vertex fn vs_present(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
     let p = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u));
@@ -275,6 +295,15 @@ struct Present {
             colour = colour + max(textureLoad(frame, first + vec2<i32>(i, j), 0).rgb, vec3<f32>(0.0));
         }
     }
+    if (present.mode.z > 0.0) {
+        var body = vec3<f32>(0.0);
+        for (var j = 0; j < side; j = j + 1) {
+            for (var i = 0; i < side; i = i + 1) {
+                body = body + max(textureLoad(over, first + vec2<i32>(i, j), 0).rgb, vec3<f32>(0.0));
+            }
+        }
+        colour = mix(colour, body, present.mode.z);
+    }
     colour = colour / f32(side * side);
     if (present.mode.x > 0.5) {
         // The highlights rolled off, then the display's encoding.
@@ -284,6 +313,24 @@ struct Present {
             colour = colour * ((1.0 - room * room / (peak + room - 0.76)) / peak);
         }
         colour = pow(colour, vec3<f32>(1.0 / 2.2));
+    }
+    if (present.mode.w > 0.5) {
+        // The outlined: a line where a circle of 2.5 pixels is partly on it,
+        // and a breath of its colour within.
+        let last = vec2<i32>(textureDimensions(marked)) - 1;
+        var held = 0.0;
+        var taps = 0.0;
+        for (var j = -2; j <= 2; j = j + 1) {
+            for (var i = -2; i <= 2; i = i + 1) {
+                if (i * i + j * j > 6) { continue; }
+                let on = textureLoad(marked, clamp(first + vec2<i32>(i, j) * side, vec2<i32>(0), last), 0).r;
+                held = held + select(0.0, 1.0, on != 0u);
+                taps = taps + 1.0;
+            }
+        }
+        held = held / taps;
+        let line = smoothstep(0.0, 0.28, held) * (1.0 - smoothstep(0.72, 1.0, held));
+        colour = mix(colour, present.accent.rgb, clamp(line * 0.95 + held * 0.12, 0.0, 1.0));
     }
     let noise = fract(52.9829189 * fract(dot(at.xy, vec2<f32>(0.06711056, 0.00583715))));
     colour = colour + vec3<f32>((noise - 0.5) / 255.0);
@@ -488,13 +535,15 @@ struct ConsistStudio::Impl {
 
     // The stage's pipelines (made with the renderer).
     WGPUBindGroupLayout stage_layout = nullptr, cast_layout = nullptr, present_layout = nullptr;
-    WGPURenderPipeline back_pipeline = nullptr, stage_pipeline = nullptr, cast_pipeline = nullptr, present_pipeline = nullptr;
+    WGPURenderPipeline back_pipeline = nullptr, stage_pipeline = nullptr, cast_pipeline = nullptr, mark_pipeline = nullptr, present_pipeline = nullptr;
     WGPUSampler shadow_sampler = nullptr;
+    Texture no_over, no_marks; // one texel each: a picture with neither
 
     // The train.
     editor::ConsistScene scene;
     bool scene_set = false;
     std::map<std::string, ConsistCarLook> looks; // by "folder/name.ext", lower case
+    std::map<std::string, std::string> companions; // set_companions, by the paths' keys
     struct Car {
         ConsistCarLook* look = nullptr;
         std::vector<core::VirtualPath> freight; // the consist's objects on it
@@ -502,6 +551,15 @@ struct ConsistStudio::Impl {
         bool own_freight = true;
     };
     std::vector<Car> cars;
+    // The car editor's car's cab (or salon), as the game reads it: its
+    // model's place, its nodes at rest. Read aside when it is first shown.
+    struct Cab {
+        std::shared_ptr<const core::Vfs> files; // read by the view while it is there
+        std::unique_ptr<CabView> view;
+    };
+    Cab cab;
+    std::future<Cab> cab_load;
+    bool cab_asked = false;
     WGPUBuffer track_buffer = nullptr;
     std::uint32_t track_vertices = 0;
     float track_length = -1.0f;
@@ -524,6 +582,7 @@ struct ConsistStudio::Impl {
     // Models on the way; those of a train let go meanwhile (ended, dropped).
     std::map<std::string, std::future<renderer::StreamedModelAsset>> loads;
     std::vector<std::future<renderer::StreamedModelAsset>> orphans;
+    std::vector<std::future<Cab>> cab_orphans;
     std::set<std::string> asked, failed;
     // The models asked for: when a car of the train last had each.
     struct Held {
@@ -541,26 +600,33 @@ struct ConsistStudio::Impl {
         std::uint32_t width = 0, height = 0;
         std::uint32_t oversample = 1; // the frame's pixels a pixel's side of the picture
         Texture colour, hdr, msaa, depth, key_map, top_map;
+        // The car editor's: the frame seen through the first, the outlined's ids.
+        Texture over, marked, marked_depth;
         WGPUBuffer stage_buffer = nullptr, key_buffer = nullptr, top_buffer = nullptr, box_buffer = nullptr, present_buffer = nullptr;
+        WGPUBuffer mark_buffer = nullptr, mark_box = nullptr;
         std::uint64_t box_capacity = 0;
-        WGPUBindGroup stage_group = nullptr, key_group = nullptr, top_group = nullptr, present_group = nullptr;
+        WGPUBindGroup stage_group = nullptr, key_group = nullptr, top_group = nullptr, mark_group = nullptr, present_group = nullptr;
+        // The car editor's ask, its lists kept (ask.car is null).
+        editor::CarViewAsk car;
+        std::vector<std::int32_t> gear, outlined;
         glm::mat4 view_projection{1.0f};
         glm::vec3 eye{};
 
         // All but `colour`, the picture ImGui was given (Impl::release_view retires it).
         void release_all() {
-            for (auto* texture : {&hdr, &msaa, &depth, &key_map, &top_map}) texture->release();
-            for (auto* buffer : {&stage_buffer, &key_buffer, &top_buffer, &box_buffer, &present_buffer}) viewer::release(*buffer);
-            for (auto* group : {&stage_group, &key_group, &top_group, &present_group}) viewer::release(*group);
+            for (auto* texture : {&hdr, &msaa, &depth, &key_map, &top_map, &over, &marked, &marked_depth}) texture->release();
+            for (auto* buffer : {&stage_buffer, &key_buffer, &top_buffer, &box_buffer, &present_buffer, &mark_buffer, &mark_box}) viewer::release(*buffer);
+            for (auto* group : {&stage_group, &key_group, &top_group, &mark_group, &present_group}) viewer::release(*group);
             width = height = 0;
             box_capacity = 0;
             drawn = 0;
         }
         [[nodiscard]] std::uint64_t bytes() const {
-            return colour.bytes + hdr.bytes + msaa.bytes + depth.bytes + key_map.bytes + top_map.bytes + box_capacity + 3 * sizeof(StageUniform);
+            return colour.bytes + hdr.bytes + msaa.bytes + depth.bytes + key_map.bytes + top_map.bytes + over.bytes + marked.bytes + marked_depth.bytes + box_capacity
+                   + 3 * sizeof(StageUniform);
         }
     };
-    std::array<View, 2> views;
+    std::array<View, 3> views; // by ConsistViewAsk::Kind
     // Pictures ImGui was given, let go since: released two frames on (a
     // frame's windows are drawn after they were built: a picture let go
     // while they were being built is still in that frame's lists).
@@ -575,6 +641,8 @@ struct ConsistStudio::Impl {
         let_go();
         drop_retired(true);
         for (auto& load : orphans)
+            if (load.valid()) load.wait();
+        for (auto& load : cab_orphans)
             if (load.valid()) load.wait();
     }
 
@@ -598,7 +666,17 @@ struct ConsistStudio::Impl {
 
     // The loads let go that have ended: their models dropped.
     void drop_orphans() {
-        std::erase_if(orphans, [](auto& load) { return !load.valid() || load.wait_for(std::chrono::seconds(0)) == std::future_status::ready; });
+        const auto ended = [](auto& load) { return !load.valid() || load.wait_for(std::chrono::seconds(0)) == std::future_status::ready; };
+        std::erase_if(orphans, ended);
+        std::erase_if(cab_orphans, ended);
+    }
+
+    void drop_cab() {
+        cab.view.reset();
+        cab.files.reset();
+        if (cab_load.valid()) cab_orphans.push_back(std::move(cab_load));
+        cab_load = {};
+        cab_asked = false;
     }
 
     void let_go() {
@@ -616,6 +694,7 @@ struct ConsistStudio::Impl {
         track_vertices = 0;
         track_length = -1.0f;
         cars.clear();
+        drop_cab();
         looks.clear();
         fitted_made = 0;
         scene = {};
@@ -630,7 +709,9 @@ struct ConsistStudio::Impl {
             renderer->collect_retired();
         }
         renderer.reset();
-        for (auto* pipeline : {&back_pipeline, &stage_pipeline, &cast_pipeline, &present_pipeline}) {
+        no_over.release();
+        no_marks.release();
+        for (auto* pipeline : {&back_pipeline, &stage_pipeline, &cast_pipeline, &mark_pipeline, &present_pipeline}) {
             if (*pipeline) wgpuRenderPipelineRelease(*pipeline);
             *pipeline = nullptr;
         }
@@ -642,7 +723,9 @@ struct ConsistStudio::Impl {
         shadow_sampler = nullptr;
     }
 
-    [[nodiscard]] bool ready() const { return renderer && renderer->ready() && stage_pipeline && cast_pipeline && present_pipeline && back_pipeline; }
+    [[nodiscard]] bool ready() const {
+        return renderer && renderer->ready() && stage_pipeline && cast_pipeline && mark_pipeline && present_pipeline && back_pipeline && no_over.view && no_marks.view;
+    }
 
     // The renderer of its own and the stage's pipelines, the first time a
     // picture is asked for (and again after close()).
@@ -765,17 +848,48 @@ struct ConsistStudio::Impl {
             if (shader) wgpuShaderModuleRelease(shader);
             if (layout) wgpuPipelineLayoutRelease(layout);
         }
+        // An outlined box among the outlined's ids, whatever stands before it.
+        {
+            const auto layout = layout_of(cast_layout);
+            const auto shader = shader_of(mark_shader);
+            const WGPUColorTargetState target{.format = renderer::pick_format, .writeMask = WGPUColorWriteMask_All};
+            const WGPUFragmentState fragment{.module = shader, .entryPoint = wgsl_name("fs_mark"), .targetCount = 1, .targets = &target};
+            const WGPUDepthStencilState depth{
+                .format = renderer::depth_format,
+                .depthWriteEnabled = WGPUOptionalBool_False,
+                .depthCompare = WGPUCompareFunction_Always,
+                .stencilFront = keep,
+                .stencilBack = keep,
+                .stencilReadMask = ~0u,
+                .stencilWriteMask = ~0u,
+            };
+            const WGPURenderPipelineDescriptor pipeline{
+                .layout = layout,
+                .vertex = {.module = shader, .entryPoint = wgsl_name("vs_mark"), .bufferCount = 1, .buffers = &positions},
+                .primitive = {.topology = WGPUPrimitiveTopology_TriangleList, .frontFace = WGPUFrontFace_CW, .cullMode = WGPUCullMode_None},
+                .depthStencil = &depth,
+                .multisample = {.count = 1, .mask = ~0u},
+                .fragment = &fragment,
+            };
+            if (shader && layout) mark_pipeline = wgpuDeviceCreateRenderPipeline(device, &pipeline);
+            if (shader) wgpuShaderModuleRelease(shader);
+            if (layout) wgpuPipelineLayoutRelease(layout);
+            no_over = make_texture(device, 1, 1, renderer::hdr_format, WGPUTextureUsage_TextureBinding, 1, 8);
+            no_marks = make_texture(device, 1, 1, renderer::pick_format, WGPUTextureUsage_TextureBinding, 1, 4);
+        }
         // The frame to the picture.
         {
-            std::array<WGPUBindGroupLayoutEntry, 2> entries{};
+            std::array<WGPUBindGroupLayoutEntry, 4> entries{};
             entries[0].binding = 0;
             entries[0].visibility = WGPUShaderStage_Fragment;
             entries[0].buffer.type = WGPUBufferBindingType_Uniform;
-            entries[0].buffer.minBindingSize = sizeof(glm::vec4);
-            entries[1].binding = 1;
-            entries[1].visibility = WGPUShaderStage_Fragment;
-            entries[1].texture.sampleType = WGPUTextureSampleType_Float;
-            entries[1].texture.viewDimension = WGPUTextureViewDimension_2D;
+            entries[0].buffer.minBindingSize = 2 * sizeof(glm::vec4);
+            for (std::uint32_t k = 1; k <= 3; ++k) {
+                entries[k].binding = k;
+                entries[k].visibility = WGPUShaderStage_Fragment;
+                entries[k].texture.sampleType = k == 3 ? WGPUTextureSampleType_Uint : WGPUTextureSampleType_Float;
+                entries[k].texture.viewDimension = WGPUTextureViewDimension_2D;
+            }
             const WGPUBindGroupLayoutDescriptor descriptor{.entryCount = entries.size(), .entries = entries.data()};
             present_layout = wgpuDeviceCreateBindGroupLayout(device, &descriptor);
             const auto layout = layout_of(present_layout);
@@ -885,6 +999,7 @@ struct ConsistStudio::Impl {
         scene = now;
         scene_set = true;
         cars.clear();
+        drop_cab();
         cars.reserve(scene.cars.size());
         for (const auto& placed : scene.cars) {
             Car car;
@@ -892,7 +1007,10 @@ struct ConsistStudio::Impl {
                 const auto key = lower(placed.folder + "/" + placed.name + (placed.engine ? ".eng" : ".wag"));
                 auto it = looks.find(key);
                 if (it == looks.end()) {
-                    it = looks.emplace(key, consist_read_look(*vfs, placed.folder, placed.name, placed.engine)).first;
+                    const auto companion = companions.find(formats::wagon_override_path(placed.folder, placed.name, placed.engine).key());
+                    it = looks.emplace(key, consist_read_look(*vfs, placed.folder, placed.name, placed.engine,
+                                                              companion != companions.end() ? &companion->second : nullptr))
+                             .first;
                     note(formats::wagon_path(placed.folder, placed.name, placed.engine), key);
                 }
                 car.look = &it->second;
@@ -920,6 +1038,21 @@ struct ConsistStudio::Impl {
             track_vertices = static_cast<std::uint32_t>(mesh.size());
             track_length = wanted;
         }
+    }
+
+    // The car editor's car's cab, read aside once it is to be seen.
+    void want_cab() {
+        if (cab_asked || cars.empty() || !cars.front().look || !cars.front().look->read) return;
+        cab_asked = true;
+        const auto& car = cars.front().look->definition;
+        if (!CabView::has_room(car)) return;
+        const auto& placed = scene.cars.front();
+        cab_load = std::async(std::launch::async, [files = vfs, car, file = formats::wagon_path(placed.folder, placed.name, placed.engine)] {
+            const core::LoadSlot load_slot;
+            Cab read{.files = files};
+            read.view = CabView::create(*files, car, file);
+            return read;
+        });
     }
 
     // A model asked for once; a few at a time.
@@ -995,6 +1128,23 @@ struct ConsistStudio::Impl {
             if (car.own_freight) want(car.look->own_freight);
             for (const auto& path : car.freight) want(path);
         }
+        if (cab_load.valid() && cab_load.wait_for(std::chrono::seconds(0)) == std::future_status::ready) cab = cab_load.get();
+        if (cab_load.valid()) on_the_way.insert("the cab");
+        if (cab.view) {
+            const auto& shape = cab.view->shape();
+            used(shape);
+            if (auto* model = library->find(shape)) {
+                if (!cab.view->bound())
+                    if (const auto* rig = model->rig()) cab.view->bind(*rig);
+            } else if (failed.contains(shape.key())) {
+                // it stays empty: the tree says why
+            } else if (!loads.contains(shape.key()) && !library->pending(shape) && asked.contains(shape.key())) {
+                failed.insert(shape.key());
+            } else {
+                want(shape);
+                on_the_way.insert(shape.key());
+            }
+        }
         // The models no car has had for a while: let go (asked for again when a car has them).
         bool let_go_some = false;
         for (auto it = held.begin(); it != held.end();) {
@@ -1026,8 +1176,12 @@ struct ConsistStudio::Impl {
             view.stage_buffer = make_buffer(device, WGPUBufferUsage_Uniform, sizeof(StageUniform));
             view.key_buffer = make_buffer(device, WGPUBufferUsage_Uniform, sizeof(glm::mat4));
             view.top_buffer = make_buffer(device, WGPUBufferUsage_Uniform, sizeof(glm::mat4));
-            view.present_buffer = make_buffer(device, WGPUBufferUsage_Uniform, sizeof(glm::vec4));
-            if (!view.key_map.view || !view.top_map.view || !view.stage_buffer || !view.key_buffer || !view.top_buffer || !view.present_buffer) return false;
+            view.present_buffer = make_buffer(device, WGPUBufferUsage_Uniform, 2 * sizeof(glm::vec4));
+            view.mark_buffer = make_buffer(device, WGPUBufferUsage_Uniform, sizeof(glm::mat4));
+            view.mark_box = make_buffer(device, WGPUBufferUsage_Vertex, 36 * sizeof(StageVertex));
+            if (!view.key_map.view || !view.top_map.view || !view.stage_buffer || !view.key_buffer || !view.top_buffer || !view.present_buffer || !view.mark_buffer
+                || !view.mark_box)
+                return false;
             const std::array<WGPUBindGroupEntry, 4> entries{
                 WGPUBindGroupEntry{.binding = 0, .buffer = view.stage_buffer, .offset = 0, .size = sizeof(StageUniform)},
                 WGPUBindGroupEntry{.binding = 1, .textureView = view.key_map.view},
@@ -1036,7 +1190,7 @@ struct ConsistStudio::Impl {
             };
             const WGPUBindGroupDescriptor descriptor{.layout = stage_layout, .entryCount = entries.size(), .entries = entries.data()};
             view.stage_group = wgpuDeviceCreateBindGroup(device, &descriptor);
-            for (const auto& [buffer, group] : {std::pair{view.key_buffer, &view.key_group}, std::pair{view.top_buffer, &view.top_group}}) {
+            for (const auto& [buffer, group] : {std::pair{view.key_buffer, &view.key_group}, std::pair{view.top_buffer, &view.top_group}, std::pair{view.mark_buffer, &view.mark_group}}) {
                 const WGPUBindGroupEntry entry{.binding = 0, .buffer = buffer, .offset = 0, .size = sizeof(glm::mat4)};
                 const WGPUBindGroupDescriptor cast{.layout = cast_layout, .entryCount = 1, .entries = &entry};
                 *group = wgpuDeviceCreateBindGroup(device, &cast);
@@ -1056,11 +1210,12 @@ struct ConsistStudio::Impl {
     // The frame a picture is drawn in (the picture itself aside): made when
     // the picture is drawn, let go a little after its last drawing.
     void release_frame(View& view) {
-        for (auto* texture : {&view.hdr, &view.msaa, &view.depth}) texture->release();
+        for (auto* texture : {&view.hdr, &view.msaa, &view.depth, &view.over, &view.marked, &view.marked_depth}) texture->release();
         viewer::release(view.present_group);
     }
-    [[nodiscard]] bool ensure_frame(View& view) {
-        if (view.hdr.view && view.depth.view && view.present_group && (samples <= 1 || view.msaa.view)) return true;
+    // `over`: with another frame seen through it; `marks`: with something outlined.
+    [[nodiscard]] bool ensure_frame(View& view, const bool over = false, const bool marks = false) {
+        if (view.hdr.view && view.depth.view && view.present_group && (samples <= 1 || view.msaa.view) && (!over || view.over.view) && (!marks || view.marked.view)) return true;
         release_frame(view);
         const std::uint32_t width = view.width, height = view.height;
         // Drawn larger while the card takes a frame that large.
@@ -1072,9 +1227,18 @@ struct ConsistStudio::Impl {
         view.depth = make_texture(device, frame_width, frame_height, renderer::depth_format, WGPUTextureUsage_RenderAttachment, samples, 4);
         if (samples > 1) view.msaa = make_texture(device, frame_width, frame_height, renderer::hdr_format, WGPUTextureUsage_RenderAttachment, samples, 8);
         if (!view.hdr.view || !view.depth.view || (samples > 1 && !view.msaa.view)) return false;
-        const std::array<WGPUBindGroupEntry, 2> entries{
-            WGPUBindGroupEntry{.binding = 0, .buffer = view.present_buffer, .offset = 0, .size = sizeof(glm::vec4)},
+        const auto drawn_and_read = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding;
+        if (over) view.over = make_texture(device, frame_width, frame_height, renderer::hdr_format, drawn_and_read, 1, 8);
+        if (marks) {
+            view.marked = make_texture(device, frame_width, frame_height, renderer::pick_format, drawn_and_read, 1, 4);
+            view.marked_depth = make_texture(device, frame_width, frame_height, renderer::depth_format, WGPUTextureUsage_RenderAttachment, 1, 4);
+        }
+        if ((over && !view.over.view) || (marks && (!view.marked.view || !view.marked_depth.view))) return false;
+        const std::array<WGPUBindGroupEntry, 4> entries{
+            WGPUBindGroupEntry{.binding = 0, .buffer = view.present_buffer, .offset = 0, .size = 2 * sizeof(glm::vec4)},
             WGPUBindGroupEntry{.binding = 1, .textureView = view.hdr.view},
+            WGPUBindGroupEntry{.binding = 2, .textureView = over ? view.over.view : no_over.view},
+            WGPUBindGroupEntry{.binding = 3, .textureView = marks ? view.marked.view : no_marks.view},
         };
         const WGPUBindGroupDescriptor descriptor{.layout = present_layout, .entryCount = entries.size(), .entries = entries.data()};
         view.present_group = wgpuDeviceCreateBindGroup(device, &descriptor);
@@ -1098,7 +1262,7 @@ struct ConsistStudio::Impl {
             return glm::normalize(by_eye.x * ahead + glm::vec3{0.0f, by_eye.y, 0.0f} + by_eye.z * right);
         }
     };
-    [[nodiscard]] Eye eye_of(const editor::ConsistViewAsk& ask) const {
+    [[nodiscard]] Eye eye_of(const editor::ConsistViewAsk& ask, const editor::CarViewAsk* car = nullptr) const {
         Eye eye;
         const auto mirror_x = glm::scale(glm::mat4{1.0f}, glm::vec3{-1.0f, 1.0f, 1.0f});
         const float width = static_cast<float>((std::max)(ask.width, 1)), height = static_cast<float>((std::max)(ask.height, 1));
@@ -1116,6 +1280,17 @@ struct ConsistStudio::Impl {
             eye.position = centre - ahead * std::clamp(tall / 0.9f, 8.0f, 400.0f);
             eye.first = ask.start;
             eye.last = ask.start + shown;
+        } else if (car && !scene.cars.empty()) {
+            const auto seen = editor::car_eye(car->target, ask.yaw, ask.pitch, ask.distance);
+            // The car stands lifted on the rails, its middle at its place on the track.
+            const auto place = transform_of(0);
+            const auto from = glm::vec3{place * glm::vec4{seen.from, 1.0f}};
+            const auto view = mirror_x * glm::lookAtRH(from, from + seen.ahead, glm::vec3{0.0f, 1.0f, 0.0f});
+            eye.view_projection = renderer::reversed_z_perspective(seen.lens, width / height, ask.distance > 0.0f ? 0.08f : 0.03f, 2000.0f) * view;
+            eye.ahead = glm::vec3{-std::sin(ask.yaw), 0.0f, -std::cos(ask.yaw)};
+            eye.position = from;
+            eye.first = -60.0f;
+            eye.last = scene.length + 60.0f;
         } else {
             const float pitch = std::clamp(ask.pitch, -0.05f, 1.45f);
             const float distance = std::clamp(ask.distance, 3.0f, 2000.0f);
@@ -1144,7 +1319,7 @@ struct ConsistStudio::Impl {
     // True: the picture was drawn anew.
     [[nodiscard]] bool draw_view(View& view, const int on_the_way) {
         const auto& ask = view.ask;
-        const auto eye = eye_of(ask);
+        const auto eye = eye_of(ask, ask.kind == editor::ConsistViewAsk::Kind::car ? &view.car : nullptr);
         view.view_projection = eye.view_projection;
         view.eye = eye.position;
         const float seconds = std::chrono::duration<float>(std::chrono::steady_clock::now() - started).count();
@@ -1158,6 +1333,17 @@ struct ConsistStudio::Impl {
             now = mixed(now, bits(value));
         now = mixed(now, static_cast<std::uint64_t>(ask.kind));
         for (const auto index : view.chosen) now = mixed(now, index + 1);
+        const bool of_car = ask.kind == editor::ConsistViewAsk::Kind::car;
+        const auto shown = of_car ? view.car.shown : editor::CarViewAsk::Shown::outside;
+        const bool section = shown == editor::CarViewAsk::Shown::section, inside = shown == editor::CarViewAsk::Shown::cab;
+        const bool boxed = view.car.low.x <= view.car.high.x;
+        const bool outlines = of_car && (!view.outlined.empty() || boxed);
+        if (of_car) {
+            now = mixed(now, static_cast<std::uint64_t>(shown) + 1);
+            now = mixed(now, view.car.key);
+            for (const float value : {view.car.target.x, view.car.target.y, view.car.target.z, view.car.body}) now = mixed(now, bits(value));
+            now = mixed(now, cab.view ? (cab.view->bound() ? 2 : 1) : 0);
+        }
         const auto changes = library->changes();
         now = mixed(now, changes.made);
         now = mixed(now, changes.let_go);
@@ -1165,7 +1351,7 @@ struct ConsistStudio::Impl {
         // While models load their stand-ins' wave moves.
         if (on_the_way > 0) now = mixed(now, frame);
         if (now == view.drawn) return false;
-        if (!ensure_frame(view)) return false;
+        if (!ensure_frame(view, section, outlines)) return false;
         view.drawn = now;
         view.drawn_at = std::chrono::steady_clock::now();
 
@@ -1177,44 +1363,86 @@ struct ConsistStudio::Impl {
         const auto key = light_map(cast_light, glm::vec3{0.0f, 1.0f, 0.0f}, box_low, box_high);
         const auto top = light_map(glm::vec3{0.0f, -1.0f, 0.0f}, glm::vec3{1.0f, 0.0f, 0.0f}, box_low, box_high);
 
-        const auto encoding = renderer::frame_encoding();
-        renderer::frame_encoding() = linear ? renderer::FrameEncoding::linear : renderer::FrameEncoding::gamma;
         renderer::ModelLighting lighting;
         lighting.sun_diffuse = glm::vec4{1.0f, 0.985f, 0.96f, 1.0f};
         lighting.sun_ambient = glm::vec4{0.56f, 0.58f, 0.62f, 1.0f};
         lighting.sun_direction = key_light;
-        renderer->begin_frame({.view_projection = eye.view_projection, .camera_position = eye.position, .lighting = lighting});
-        renderer->set_effects(nullptr);
 
+        // What a frame holds: the train; of the car editor's one car its
+        // body, its running gear alone, its cab, the outlined nodes alone.
+        enum class What { train, gear_and_cab, cab, marked };
         Mesh boxes;
         std::vector<renderer::NodeAdjustment> adjustments;
-        for (std::size_t i = 0; i < scene.cars.size() && i < cars.size(); ++i) {
-            const auto& placed = scene.cars[i];
-            if (placed.rear < first || placed.front > last) continue;
-            const auto& car = cars[i];
-            auto* model = car.look && !car.look->shape.str().empty() ? library->find(car.look->shape) : nullptr;
-            if (!model) {
-                const bool loading = car.look && !car.look->shape.str().empty() && !failed.contains(car.look->shape.key());
-                const bool sized = car.look && car.look->read;
-                add_stand_in(boxes, -placed.centre(), placed.length, sized ? car.look->definition.width : 0.0f, sized ? car.look->definition.height : 0.0f,
-                             loading ? 2.0f : 3.0f);
-                continue;
+        const auto only = [&](const renderer::RenderModel& model, const std::vector<std::int32_t>& kept) {
+            const auto count = model.rig() ? model.rig()->nodes.size() : 0;
+            std::vector<std::uint8_t> keep(count, 0);
+            for (const auto node : kept)
+                if (node >= 0 && static_cast<std::size_t>(node) < count) keep[static_cast<std::size_t>(node)] = 1;
+            for (std::size_t n = 0; n < count; ++n)
+                if (!keep[n]) adjustments.push_back({.matrix = static_cast<std::int32_t>(n), .hidden = true});
+        };
+        const auto submit_cab = [&](const std::vector<std::int32_t>* kept) {
+            auto* model = cab.view && cab.view->bound() ? library->find(cab.view->shape()) : nullptr;
+            if (!model) return;
+            adjustments.clear();
+            cab.view->adjustments(nullptr, adjustments);
+            if (kept) only(*model, *kept);
+            renderer->submit(*model, transform_of(0) * cab.view->placement(), adjustments, {}, renderer::ObjectPass::last);
+        };
+        const auto submit = [&](const What what) {
+            const auto encoding = renderer::frame_encoding();
+            renderer::frame_encoding() = linear ? renderer::FrameEncoding::linear : renderer::FrameEncoding::gamma;
+            renderer->begin_frame({.view_projection = eye.view_projection, .camera_position = eye.position, .lighting = lighting});
+            renderer->set_effects(nullptr);
+            renderer->set_pick(what == What::marked);
+            boxes.clear();
+            for (std::size_t i = 0; i < scene.cars.size() && i < cars.size(); ++i) {
+                const auto& placed = scene.cars[i];
+                if (placed.rear < first || placed.front > last) continue;
+                if (what == What::cab || (what == What::marked && view.car.in_cab)) break;
+                const auto& car = cars[i];
+                auto* model = car.look && !car.look->shape.str().empty() ? library->find(car.look->shape) : nullptr;
+                if (!model) {
+                    if (what == What::marked) continue;
+                    const bool loading = car.look && !car.look->shape.str().empty() && !failed.contains(car.look->shape.key());
+                    const bool sized = car.look && car.look->read;
+                    add_stand_in(boxes, -placed.centre(), placed.length, sized ? car.look->definition.width : 0.0f, sized ? car.look->definition.height : 0.0f,
+                                 loading ? 2.0f : 3.0f);
+                    continue;
+                }
+                const auto transform = transform_of(i);
+                if (what != What::marked || !view.car.in_load) {
+                    // The train's free ends: a turned car's A (its shape's front) is the train's rear end of it.
+                    const bool head = i == 0, tail = i + 1 == scene.cars.size();
+                    adjustments = consist_adjustments(*car.look, placed.flipped ? tail : head, placed.flipped ? head : tail);
+                    if (what == What::gear_and_cab) only(*model, view.gear);
+                    if (what == What::marked) only(*model, view.outlined);
+                    renderer->submit(*model, transform, adjustments);
+                }
+                // A freight car's load is seen whole through its body.
+                const auto kind = car.look->definition.kind;
+                const bool for_loads = kind == formats::WagonKind::freight || kind == formats::WagonKind::tender;
+                if ((what == What::gear_and_cab && !for_loads) || (what == What::marked && !view.car.in_load)) continue;
+                if (car.own_freight) {
+                    if (auto* freight = car.look->own_freight.str().empty() ? nullptr : library->find(car.look->own_freight)) {
+                        adjustments.clear();
+                        if (what == What::marked) only(*freight, view.outlined);
+                        renderer->submit(*freight, transform, adjustments);
+                    }
+                }
+                for (std::size_t k = 0; k < car.freight.size(); ++k) {
+                    if (auto* freight = car.freight[k].str().empty() ? nullptr : library->find(car.freight[k]))
+                        renderer->submit(*freight, transform * glm::translate(glm::mat4{1.0f}, car.freight_at[k]));
+                }
             }
-            const auto transform = transform_of(i);
-            // The train's free ends: a turned car's A (its shape's front) is the train's rear end of it.
-            const bool head = i == 0, tail = i + 1 == scene.cars.size();
-            adjustments = consist_adjustments(*car.look, placed.flipped ? tail : head, placed.flipped ? head : tail);
-            renderer->submit(*model, transform, adjustments);
-            if (car.own_freight) {
-                if (auto* freight = car.look->own_freight.str().empty() ? nullptr : library->find(car.look->own_freight)) renderer->submit(*freight, transform);
-            }
-            for (std::size_t k = 0; k < car.freight.size(); ++k) {
-                if (auto* freight = car.freight[k].str().empty() ? nullptr : library->find(car.freight[k]))
-                    renderer->submit(*freight, transform * glm::translate(glm::mat4{1.0f}, car.freight_at[k]));
-            }
-        }
-        renderer->prepare();
-        renderer::frame_encoding() = encoding;
+            if (what == What::cab || what == What::gear_and_cab) submit_cab(nullptr);
+            else if (what == What::marked && view.car.in_cab) submit_cab(&view.outlined);
+            renderer->prepare();
+            renderer::frame_encoding() = encoding;
+        };
+        // The section: the whole car first (it casts the shadow), what is
+        // left of it whole over it after.
+        submit(inside ? What::cab : What::train);
 
         const auto queue = wgpuDeviceGetQueue(device);
         // The stage's data.
@@ -1253,8 +1481,9 @@ struct ConsistStudio::Impl {
         wgpuQueueWriteBuffer(queue, view.stage_buffer, 0, &uniform, sizeof(uniform));
         wgpuQueueWriteBuffer(queue, view.key_buffer, 0, &key.matrix, sizeof(glm::mat4));
         wgpuQueueWriteBuffer(queue, view.top_buffer, 0, &top.matrix, sizeof(glm::mat4));
-        const glm::vec4 mode{linear ? 1.0f : 0.0f, static_cast<float>(view.oversample), 0.0f, 0.0f};
-        wgpuQueueWriteBuffer(queue, view.present_buffer, 0, &mode, sizeof(mode));
+        const glm::vec4 mode[2]{{linear ? 1.0f : 0.0f, static_cast<float>(view.oversample), section ? view.car.body : 0.0f, outlines ? 1.0f : 0.0f},
+                                {ask.accent[0], ask.accent[1], ask.accent[2], 0.0f}};
+        wgpuQueueWriteBuffer(queue, view.present_buffer, 0, mode, sizeof(mode));
         const std::uint64_t box_bytes = boxes.size() * sizeof(StageVertex);
         if (box_bytes > view.box_capacity) {
             viewer::release(view.box_buffer);
@@ -1264,7 +1493,16 @@ struct ConsistStudio::Impl {
         if (box_bytes > 0 && view.box_buffer) wgpuQueueWriteBuffer(queue, view.box_buffer, 0, boxes.data(), box_bytes);
         const auto box_vertices = view.box_buffer ? static_cast<std::uint32_t>(boxes.size()) : 0u;
 
-        const auto encoder = wgpuDeviceCreateCommandEncoder(device, nullptr);
+        auto encoder = wgpuDeviceCreateCommandEncoder(device, nullptr);
+        // A frame of the renderer's is sent before its next one is made: its data are written over.
+        const auto send = [&](const bool more) {
+            const auto commands = renderer::finish_commands(encoder);
+            if (commands) wgpuQueueSubmit(queue, 1, &commands);
+            renderer->frame_submitted(queue);
+            if (commands) wgpuCommandBufferRelease(commands);
+            wgpuCommandEncoderRelease(encoder);
+            encoder = more ? wgpuDeviceCreateCommandEncoder(device, nullptr) : nullptr;
+        };
         // The light's maps: the models, then the stand-ins.
         const auto map_pass = [&](const Texture& map, const std::uint32_t slot, const glm::mat4& matrix, const WGPUBindGroup group) {
             const WGPURenderPassDepthStencilAttachment depth{
@@ -1292,11 +1530,11 @@ struct ConsistStudio::Impl {
         map_pass(view.key_map, 0, key.matrix, view.key_group);
         map_pass(view.top_map, 1, top.matrix, view.top_group);
         // The picture: the backdrop, the floor and the track, the stand-ins, the models.
-        {
+        const auto picture = [&](const Texture& into) {
             const WGPURenderPassColorAttachment colour{
-                .view = samples > 1 ? view.msaa.view : view.hdr.view,
+                .view = samples > 1 ? view.msaa.view : into.view,
                 .depthSlice = WGPU_DEPTH_SLICE_UNDEFINED,
-                .resolveTarget = samples > 1 ? view.hdr.view : nullptr,
+                .resolveTarget = samples > 1 ? into.view : nullptr,
                 .loadOp = WGPULoadOp_Clear,
                 .storeOp = samples > 1 ? WGPUStoreOp_Discard : WGPUStoreOp_Store,
                 .clearValue = {0.0, 0.0, 0.0, 1.0},
@@ -1328,6 +1566,48 @@ struct ConsistStudio::Impl {
             renderer->render(pass);
             wgpuRenderPassEncoderEnd(pass);
             wgpuRenderPassEncoderRelease(pass);
+        };
+        picture(section ? view.over : view.hdr);
+        if (section) {
+            send(true);
+            submit(What::gear_and_cab);
+            picture(view.hdr);
+        }
+        if (outlines) {
+            if (!view.outlined.empty()) {
+                send(true);
+                submit(What::marked);
+            }
+            if (boxed) {
+                Mesh box;
+                add_box(box, view.car.low, view.car.high, glm::vec3{1.0f}, 1.0f, true);
+                const auto to_picture = eye.view_projection * transform_of(0);
+                wgpuQueueWriteBuffer(queue, view.mark_box, 0, box.data(), box.size() * sizeof(StageVertex));
+                wgpuQueueWriteBuffer(queue, view.mark_buffer, 0, &to_picture, sizeof(to_picture));
+            }
+            const WGPURenderPassColorAttachment ids{
+                .view = view.marked.view, .depthSlice = WGPU_DEPTH_SLICE_UNDEFINED, .loadOp = WGPULoadOp_Clear, .storeOp = WGPUStoreOp_Store};
+            const WGPURenderPassDepthStencilAttachment depth{
+                .view = view.marked_depth.view,
+                .depthLoadOp = WGPULoadOp_Clear,
+                .depthStoreOp = WGPUStoreOp_Discard,
+                .depthClearValue = renderer::depth_clear_value,
+                .depthReadOnly = false,
+                .stencilLoadOp = WGPULoadOp_Undefined,
+                .stencilStoreOp = WGPUStoreOp_Undefined,
+                .stencilReadOnly = true,
+            };
+            const WGPURenderPassDescriptor descriptor{.colorAttachmentCount = 1, .colorAttachments = &ids, .depthStencilAttachment = &depth};
+            const auto pass = wgpuCommandEncoderBeginRenderPass(encoder, &descriptor);
+            if (!view.outlined.empty()) renderer->render_depth(pass, renderer::ModelRenderer::pick_slot, eye.view_projection, renderer::DepthPassKind::pick);
+            if (boxed) {
+                wgpuRenderPassEncoderSetPipeline(pass, mark_pipeline);
+                wgpuRenderPassEncoderSetBindGroup(pass, 0, view.mark_group, 0, nullptr);
+                wgpuRenderPassEncoderSetVertexBuffer(pass, 0, view.mark_box, 0, 36 * sizeof(StageVertex));
+                wgpuRenderPassEncoderDraw(pass, 36, 1, 0, 0);
+            }
+            wgpuRenderPassEncoderEnd(pass);
+            wgpuRenderPassEncoderRelease(pass);
         }
         {
             const WGPURenderPassColorAttachment colour{
@@ -1340,11 +1620,7 @@ struct ConsistStudio::Impl {
             wgpuRenderPassEncoderEnd(pass);
             wgpuRenderPassEncoderRelease(pass);
         }
-        const auto commands = renderer::finish_commands(encoder);
-        if (commands) wgpuQueueSubmit(queue, 1, &commands);
-        renderer->frame_submitted(queue);
-        if (commands) wgpuCommandBufferRelease(commands);
-        wgpuCommandEncoderRelease(encoder);
+        send(false);
         if (queue) wgpuQueueRelease(queue);
         return true;
     }
@@ -1406,6 +1682,17 @@ ConsistStudio::ConsistStudio(const WGPUDevice device) : impl_(std::make_unique<I
 
 ConsistStudio::~ConsistStudio() = default;
 
+void ConsistStudio::set_companions(const std::map<std::string, std::string>& companions) {
+    std::map<std::string, std::string> now;
+    for (const auto& [path, bytes] : companions) now.emplace(core::fold_case(path), bytes);
+    if (now == impl_->companions) return;
+    impl_->companions = std::move(now);
+    // The looks are held by pointers: the cars set again from the scene.
+    impl_->looks.clear();
+    impl_->cars.clear();
+    impl_->scene_set = false;
+}
+
 editor::ConsistViewShown ConsistStudio::view(const editor::ConsistViewAsk& ask, std::shared_ptr<const core::Vfs> vfs) {
     auto& impl = *impl_;
     editor::ConsistViewShown shown;
@@ -1418,20 +1705,29 @@ editor::ConsistViewShown ConsistStudio::view(const editor::ConsistViewAsk& ask, 
     if (!impl.ready()) return shown;
     // Another train: the consist changed, or what a car's file says did.
     if (!impl.scene_set || impl.scene.key != ask.scene->key || impl.scene.cars.size() != ask.scene->cars.size()) impl.set_scene(*ask.scene);
-    auto& view = impl.views[ask.kind == editor::ConsistViewAsk::Kind::side ? 0 : 1];
+    auto& view = impl.views[static_cast<std::size_t>(ask.kind)];
     const auto width = static_cast<std::uint32_t>((std::min)(ask.width, 8192)), height = static_cast<std::uint32_t>((std::min)(ask.height, 4096));
     if (!impl.ensure(view, width, height)) return shown;
     view.ask = ask;
     view.ask.scene = nullptr;
     view.chosen.assign(ask.chosen.begin(), ask.chosen.end());
     view.ask.chosen = {};
+    if (ask.kind == editor::ConsistViewAsk::Kind::car) {
+        view.car = ask.car ? *ask.car : editor::CarViewAsk{};
+        view.gear.assign(view.car.gear.begin(), view.car.gear.end());
+        view.outlined.assign(view.car.outlined.begin(), view.car.outlined.end());
+        view.car.gear = view.car.outlined = {};
+        view.ask.car = nullptr;
+        // The cab, or a part of it outlined through the body.
+        if (view.car.shown != editor::CarViewAsk::Shown::outside || (view.car.in_cab && !view.outlined.empty())) impl.want_cab();
+    }
     view.wanted = true;
     view.asked_at = std::chrono::steady_clock::now();
     shown.texture = static_cast<ImTextureID>(reinterpret_cast<std::uintptr_t>(view.colour.view));
     shown.loading = impl.waiting;
     // The car under the pointer, by the eye this ask gives.
     if (ask.pointer_x >= 0.0f && ask.pointer_y >= 0.0f) {
-        view.view_projection = impl.eye_of(ask).view_projection;
+        view.view_projection = impl.eye_of(ask, ask.kind == editor::ConsistViewAsk::Kind::car ? ask.car : nullptr).view_projection;
         shown.car_under = impl.car_under(view, ask.pointer_x, ask.pointer_y);
     }
     shown.memory = impl.bytes();

@@ -91,6 +91,7 @@
 #include "mod_ui.hpp"
 #include "rts_config.hpp"
 #include "thunder_view.hpp"
+#include "brake_settings_ui.hpp"
 #include "viewer_state.hpp"
 
 #include <webgpu/wgpu.h>
@@ -5359,6 +5360,8 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
     std::unique_ptr<EditorThumbnails> editor_thumbnails;
     // The consist editor's pictures of its train (docs/consist-editor.md, "The 3D view").
     std::unique_ptr<ConsistStudio> consist_studio;
+    // The car editor's (docs/car-editor.md): the same studio with its one car, its models its own.
+    std::unique_ptr<ConsistStudio> car_studio;
     std::unique_ptr<ConsistPictures> consist_pictures;
     // The terrain tools' brush over the picture (3.3), by the main pass's depth.
     std::unique_ptr<BrushDecal> brush_decal;
@@ -5412,6 +5415,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         editor_pick = std::make_unique<EditorPick>(device);
         editor_thumbnails = std::make_unique<EditorThumbnails>(device);
         consist_studio = std::make_unique<ConsistStudio>(device);
+        car_studio = std::make_unique<ConsistStudio>(device);
         consist_pictures = std::make_unique<ConsistPictures>(device);
         brush_decal = std::make_unique<BrushDecal>(device);
         overlay_decal = std::make_unique<OverlayDecal>(device);
@@ -5514,17 +5518,28 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                 },
             .consist_car_at = [&](const float x, const float y, const bool through) { return scene.editor_consist_car_at(x, y, through); },
             .mark_consist = [&](const std::vector<std::size_t>& cars) { scene.editor_mark_consist(cars); },
-            .consist_view = [&](const editor::ConsistViewAsk& ask) { return consist_studio->view(ask, scene.shared_vfs()); },
+            .consist_view =
+                [&](const editor::ConsistViewAsk& ask) {
+                    return (ask.kind == editor::ConsistViewAsk::Kind::car ? car_studio : consist_studio)->view(ask, scene.shared_vfs());
+                },
             .consist_views_close =
                     [&] {
                         consist_studio->close();
                         consist_pictures->close();
                         return consist_studio->memory() + consist_pictures->memory();
                     },
+            .car_view_close = [&] { car_studio->close(); },
             .consist_car_picture = [&](const std::string& folder, const std::string& name, const bool engine) { return consist_pictures->get(folder, name, engine); },
             .open_files = [](const std::string& description, const std::string& pattern) {
                 return open_files_dialog({}, core::utf8_path(description).wstring(), core::utf8_path(pattern).wstring());
             },
+            .car_companions =
+                [&](const std::map<std::string, std::string>& companions) {
+                    scene.editor_car_companions(companions);
+                    consist_studio->set_companions(companions);
+                    car_studio->set_companions(companions);
+                },
+            .train_settings = [] { return remembered_train_settings(); },
             .mods = [&](const std::string& request, const bool may_change) { return game_mods.command(request, may_change); },
 #ifdef _WIN32
             .pick_folder =
@@ -6254,6 +6269,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
             // The consist editor's pictures asked for by its windows: drawn
             // now, before the windows are.
             if (consist_studio) consist_studio->draw();
+            if (car_studio) car_studio->draw();
             // What the editor asked: play, pause, stop (docs/editor.md, 1.7).
             const auto commands = editor->take_commands();
             if (commands.quit) glfwSetWindowShouldClose(window.get(), GLFW_TRUE);
@@ -6272,6 +6288,11 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                     session_note = session_saved ? std::string(tr("Playing: Stop puts the trains and the clock back as they were"))
                                                  : trf("Playing: Stop cannot put the game back (%s)", error.c_str());
                     session = true;
+                    // The cars' data changed in the editor since its trains
+                    // were made: made again with them, where they stand.
+                    if (session_saved && scene.editor_cars_outdated())
+                        if (const auto again = scene.load_game(session_file, true); !again.empty())
+                            std::cout << trf("editor: the trains could not be made again with the cars' new data: %s", again.c_str()) << std::endl;
                     std::cout << tr("editor: the play session started") << std::endl;
                     // Its train where it was asked for, or where the game
                     // puts one; none: on from the Edit tab's view.
@@ -6655,6 +6676,9 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                                               .active = mark.active};
             }
             frame_input.editor_objects = editor->objects_active();
+            const auto claimed = editor->claim_windows();
+            frame_input.editor_tree = claimed.tree;
+            frame_input.editor_properties = claimed.properties;
             frame_input.editor_undo = editor->shared_undo();
             if (frame_input.editor_objects) {
                 for (const auto& mark : editor->object_marks()) {

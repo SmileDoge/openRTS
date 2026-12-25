@@ -1,0 +1,55 @@
+#pragma once
+
+// Where the car editor's picture of its car is seen from
+// (docs/car-editor.md; editor::CarViewAsk), one reckoning for the window
+// that asks for the picture and points at it, and for the viewer that draws
+// it. In the car's own space (x right, y up, z its front, metres); no ImGui
+// and no graphics.
+
+#include <array>
+#include <cmath>
+#include <optional>
+
+#include <glm/glm.hpp>
+
+namespace openrts::editor {
+
+inline constexpr float car_lens = 0.60f;        // the picture's height, radians
+inline constexpr float car_inside_lens = 1.02f; // from within the cab
+
+struct CarEye {
+    glm::vec3 from{}, ahead{0.0f, 0.0f, 1.0f}, right{1.0f, 0.0f, 0.0f}, up{0.0f, 1.0f, 0.0f};
+    float lens = car_lens;
+
+    // The way through a pixel of a picture `width` x `height`, unit.
+    [[nodiscard]] glm::vec3 ray(const float x, const float y, const float width, const float height) const {
+        const float tall = std::tan(0.5f * lens);
+        const float u = (2.0f * x / width - 1.0f) * tall * width / height, v = (1.0f - 2.0f * y / height) * tall;
+        return glm::normalize(ahead + u * right + v * up);
+    }
+    // The pixel a point is seen at (none: behind the eye).
+    [[nodiscard]] std::optional<glm::vec2> pixel(const glm::vec3& point, const float width, const float height) const {
+        const auto way = point - from;
+        const float deep = glm::dot(way, ahead);
+        if (deep < 1e-3f) return std::nullopt;
+        const float tall = std::tan(0.5f * lens) * deep;
+        return glm::vec2{(glm::dot(way, right) / (tall * width / height) + 1.0f) * 0.5f * width, (1.0f - glm::dot(way, up) / tall) * 0.5f * height};
+    }
+};
+
+// The eye `distance` from `target` (0: at it, the cab's), round it by
+// `yaw` (0: before the car's front, looking back along it) and `pitch`
+// over it.
+[[nodiscard]] inline CarEye car_eye(const glm::vec3& target, const float yaw, const float pitch, const float distance) {
+    CarEye eye;
+    const glm::vec3 back{std::cos(pitch) * std::sin(yaw), std::sin(pitch), std::cos(pitch) * std::cos(yaw)};
+    eye.from = target + distance * back;
+    eye.ahead = -back;
+    // The car's space is left-handed: the right hand of who looks along +z is +x.
+    eye.right = glm::normalize(glm::vec3{-std::cos(yaw), 0.0f, std::sin(yaw)});
+    eye.up = glm::cross(eye.ahead, eye.right);
+    if (distance <= 0.0f) eye.lens = car_inside_lens;
+    return eye;
+}
+
+} // namespace openrts::editor
