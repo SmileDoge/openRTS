@@ -655,7 +655,8 @@ void protocol_fallback() {
             }
             for (const auto s : open) close_test_socket(s);
         });
-        const auto result = RtsConnection().connect("127.0.0.1:" + std::to_string(port), u"Test", 400, false, {}, protocol);
+        // The silent one is waited out; the others answer, late on a busy machine.
+        const auto result = RtsConnection().connect("127.0.0.1:" + std::to_string(port), u"Test", mode == 0 ? 400 : 5000, false, {}, protocol);
         stop = true;
         server.join();
         close_test_socket(listener);

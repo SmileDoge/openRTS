@@ -2275,7 +2275,9 @@ static std::string run_command_unchecked(GameServer& server, ServerRoute& route,
         }
         if (words.size() < 3) return server.signal_report(item);
         const auto what = lower(arg(2));
-        const auto action = [&](const GameServer::SignalAction a) { return done(server.control_signal(item, a, error), server.signal_report(item)); };
+        // Done first, then told (two arguments of one call have no order: the answer was the state before it).
+        const auto report = [&](const bool ok) { return done(ok, server.signal_report(item)); };
+        const auto action = [&](const GameServer::SignalAction a) { return report(server.control_signal(item, a, error)); };
         if (what == "open") return action(GameServer::SignalAction::open);
         if (what == "auto" || what == "automatic") return action(GameServer::SignalAction::automatic);
         if (what == "close") return action(GameServer::SignalAction::close);
@@ -2286,7 +2288,7 @@ static std::string run_command_unchecked(GameServer& server, ServerRoute& route,
             if (!n || *n > 7) return std::string(tr("error: ")) + trf("unknown aspect %s", std::string(arg(2)).c_str());
             aspect = static_cast<formats::SignalAspect>(*n);
         }
-        return done(server.set_signal(item, aspect, error), server.signal_report(item));
+        return report(server.set_signal(item, aspect, error));
     }
     if (command == "helper") {
         if (words.size() < 3) return "usage: helper <nick> <train|off>";
