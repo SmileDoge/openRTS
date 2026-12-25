@@ -123,6 +123,25 @@ public:
     // Let go (0x527190): a controller takes the nearest position, a PRECISE
     // switch stays; a NONFIXED one returns to its FixedState.
     void drag_end();
+    // The player's own control desk (cab_hands.hpp) on switch `id` of the
+    // player's cab, the way a click goes. desk_set: to `state`, false when
+    // the DLL refuses; desk_slide: a smooth one by `delta` positions, as a
+    // drag; desk_let_go: a NONFIXED one back to its FixedState. While the
+    // desk holds it (desk_hold) no spring of the cab takes it back; a
+    // `smooth` one let go takes its nearest position.
+    bool desk_set(std::uint32_t id, std::uint32_t state);
+    bool desk_slide(std::uint32_t id, float delta);
+    void desk_let_go(std::uint32_t id);
+    void desk_hold(std::uint32_t id, bool held, bool smooth);
+    [[nodiscard]] bool desk_holds(const std::uint32_t id) const { return desk_held_.contains(id); }
+    // The mouse or a key has switch `id` of the player's cab now; how many
+    // times they moved it.
+    [[nodiscard]] bool in_hand(std::uint32_t id) const;
+    [[nodiscard]] std::uint32_t touched(std::uint32_t id) const;
+    // The player's cab's .sd (null: none); this LegacyCab's own number, for
+    // who keeps something made from it.
+    [[nodiscard]] const formats::CabDescription* description() const { return cab_of(player()); }
+    [[nodiscard]] std::uint32_t serial() const noexcept { return serial_; }
     // `extra`: more of the window, drawn under the cab keys checkbox.
     void draw_window(const std::function<void()>& extra = {});
 
@@ -250,7 +269,8 @@ private:
     // RTS's switch activation (0x437AA4): the next state of switch `id` for
     // a click (0) or a step up / down (+1 / -1).
     [[nodiscard]] std::uint32_t next_state(std::uint32_t id, int direction, bool shift, std::size_t car = SIZE_MAX);
-    void operate(std::uint32_t id, std::uint32_t state, std::size_t car = SIZE_MAX);
+    // False: the DLL refused it.
+    bool operate(std::uint32_t id, std::uint32_t state, std::size_t car = SIZE_MAX, bool by_desk = false);
     void bind_keys(std::size_t car);
     // The cab's state and .sd, and the hand's way to the DLLs: the consist
     // here, or the engineer's for a helper (remote_).
@@ -258,7 +278,7 @@ private:
     [[nodiscard]] const formats::CabDescription* cab_of(std::size_t car) const;
     // False: the DLL refused it (a helper's goes over the network: true).
     bool apply_operate(std::size_t car, std::uint32_t id, std::uint32_t state);
-    void apply_drag(std::size_t car, std::uint32_t id, float delta, bool release);
+    bool apply_drag(std::size_t car, std::uint32_t id, float delta, bool release);
     void take_log();
     [[nodiscard]] bool working() const noexcept { return driver_ != nullptr || remote_.has_value(); }
     std::vector<std::string> shell_asked_; // take_shell_asked
@@ -310,6 +330,11 @@ private:
         std::uint32_t flags{};
     };
     std::optional<Drag> drag_; // the switch the mouse holds
+    std::map<std::uint32_t, bool> desk_held_;          // desk_hold: true a smooth one
+    std::map<std::uint32_t, std::uint32_t> touched_;   // by the player's cab's switch
+    std::uint32_t serial_ = next_serial();
+    [[nodiscard]] static std::uint32_t next_serial() noexcept;
+    void release_desk(); // before the player's cab becomes another one
     std::deque<std::string> log_;
     // The host's stop as last logged: once, not every frame (2026-12-12: the
     // line filled the DLL's messages, the DLL's own last words pushed out).

@@ -465,6 +465,11 @@ in `viewer_state.ini` gives a button another key (`gamepad_rt=A`,
 as the keyboard and the mouse"); keyboards with a gamepad mode (Wooting's
 and the like) are gamepads to Windows too.
 
+**A control desk, a joystick or a wheel of your own** works the cab's
+controls directly: the handle in the cab stands where the real one does, in
+any locomotive, a DLL's too. Assigned in Esc → "Controls" → "Desks and
+joysticks" ([more](docs/control-desk.md)).
+
 | Gamepad | Action |
 |---|---|
 | RT / LT | A / D: the controller |

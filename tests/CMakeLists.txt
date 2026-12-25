@@ -1246,6 +1246,14 @@ openrts_copy_wgpu_runtime(openrts_gamepad_test)
 target_link_libraries(openrts_gamepad_test PRIVATE openrts_viewer_core)
 add_test(NAME openrts.gamepad COMMAND openrts_gamepad_test)
 
+# The player's own control desk: its axes and buttons as the cab's controls
+# (viewer/src/desk_controls.cpp), with a desk and a cab made up here.
+add_executable(openrts_desk_controls_test desk_controls_test.cpp)
+openrts_configure_target(openrts_desk_controls_test)
+openrts_copy_wgpu_runtime(openrts_desk_controls_test)
+target_link_libraries(openrts_desk_controls_test PRIVATE openrts_viewer_core)
+add_test(NAME openrts.desk_controls COMMAND openrts_desk_controls_test)
+
 add_executable(openrts_savpe_test savpe_test.cpp)
 openrts_configure_target(openrts_savpe_test)
 target_link_libraries(openrts_savpe_test PRIVATE openrts_simulation openrts_trainplugin openrts_formats)

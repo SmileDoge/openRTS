@@ -383,6 +383,9 @@ public:
         // index of `cars`; set_own_klub).
         std::vector<std::uint8_t> klub_vent;
         std::vector<float> klub_saut_service; // openRTS's САУТ's УР reduction asked, atm (KlubOutput::saut_service)
+        // The switches the player's own control desk holds between two
+        // positions (set_smooth_switch), by car and id.
+        std::vector<std::pair<std::size_t, std::uint32_t>> smooth_switches;
         // openRTS's cab brake devices' air sounds since the last step, by
         // car, and whether a car's devices worked (own_brakes): its
         // controller writes them (through the read-only outputs it holds),
@@ -508,6 +511,11 @@ public:
     [[nodiscard]] DllAir air() const noexcept { return air_->mode; }
     // openRTS's cab brake devices in place of Brakes.dll's, with the books'
     // numbers or Brakes.dll's (DllAirSetting::own_brakes, book_numbers).
+    // Car `car`'s switch `id` stands where its frame is, not at its State:
+    // openRTS's brakes read the independent brake valve between its steps
+    // (the player's own control desk, a real valve on a potentiometer; the
+    // mouse's drags stay at the steps).
+    void set_smooth_switch(std::size_t car, std::uint32_t id, bool smooth);
     void set_own_brakes(const bool own, const bool books) noexcept {
         air_->own_brakes = own || stubbed_count_ > 0;
         air_->book_numbers = books;

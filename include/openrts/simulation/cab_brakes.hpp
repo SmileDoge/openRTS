@@ -160,6 +160,10 @@ struct CabBrakeControls {
     // not fitted or shut off (its cock, the 367 off): the independent
     // brake's target stays where it was.
     std::optional<IndependentPosition> independent, independent2;
+    // The first one's handle between two steps, in positions from `running`
+    // (0 .. 4: 1.5 is halfway from step1 to step2); below 0: at a position
+    // (set_independent_between).
+    float independent_between = -1.0f;
     std::optional<Vk4Position> vk4;
     bool buffer_kvt = false;          // BR_BUFERKVT
     bool release_train_brake = false; // ОТ (BR_OTID) on
@@ -312,6 +316,10 @@ CabBrakeOutput step_cab_brakes(CabBrakeState& state, const CabBrakeControls& con
 // way). Out of range: none.
 [[nodiscard]] std::optional<ValvePosition> valve_position_of(int state, bool flipped);
 [[nodiscard]] std::optional<IndependentPosition> independent_position_of(int state, bool flipped);
+// The independent brake valve's handle at `position` between two (0 the
+// release, 1 running, 2 .. 5 the steps): a real one's on the player's own
+// control desk.
+void set_independent_between(CabBrakeControls& controls, float position);
 [[nodiscard]] std::optional<Vk4Position> vk4_position_of(int state, bool flipped = true);
 
 } // namespace openrts::simulation

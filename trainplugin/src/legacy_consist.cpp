@@ -800,6 +800,16 @@ private:
         controls.epk = controls.epk || epk;
         controls.wagons = wagons_;
         const auto o = outputs_.lock();
+        if (o && !o->smooth_switches.empty() && controls.independent && cab < brakes_.cabs.size()) {
+            // The player's own control desk holds the 254 between two steps.
+            const auto id = brakes_.cabs[cab].independent;
+            if (id >= 0 && static_cast<std::size_t>(id) < out.switches.size()
+                && std::find(o->smooth_switches.begin(), o->smooth_switches.end(), std::pair{car_, static_cast<std::uint32_t>(id)})
+                       != o->smooth_switches.end()) {
+                const float frame = out.switches[static_cast<std::size_t>(id)].current_frame;
+                simulation::set_independent_between(controls, brakes_.flipped ? frame : 5.0f - frame);
+            }
+        }
         // openRTS's САУТ braking (below): the air goes out through the
         // valve's exhaust as in V while it takes the УР down and the pipe
         // follows (testers, the 2026-11-28 event: the САУТ braked silently).
@@ -2058,6 +2068,7 @@ bool LegacyConsist::reconsist(const core::Vfs& vfs, std::vector<std::vector<Lega
     dll_ = std::move(dll);
     aux_index_ = std::move(aux);
     train_first_ = std::move(first);
+    if (outputs_) outputs_->smooth_switches.clear(); // by the cars as they were; the desk says again
     refresh_stubbed();
     request.running = !sims.empty() && sims[0] && std::abs(sims[0]->speed()) > 0.01;
     request.inputs = inputs(sims, nullptr);
@@ -2086,6 +2097,13 @@ bool LegacyConsist::operate(std::size_t car, std::uint32_t id, std::uint32_t sta
     // A КЛУБ key acts at the click (Brakes.dll: CanSwitch to a state not 0).
     if (ok && state != 0 && (id & dllhost::screen_click_flag) == 0) klub_key(flat(0, car), id);
     return ok && allowed;
+}
+
+void LegacyConsist::set_smooth_switch(const std::size_t car, const std::uint32_t id, const bool smooth) {
+    if (!outputs_) return;
+    auto& all = outputs_->smooth_switches;
+    std::erase(all, std::pair{flat(0, car), id});
+    if (smooth) all.emplace_back(flat(0, car), id);
 }
 
 bool LegacyConsist::drag(std::size_t car, std::uint32_t id, float delta, bool release) {

@@ -1485,8 +1485,13 @@ struct Key {
     }
 };
 
-void draw_controls(GameMenuState& state) {
+void draw_controls(GameMenuState& state, GameMenuResult& result) {
     if (back_header(tr("Controls"))) state.page = GameMenuPage::main;
+    if (ImGui::Button(tr("Desks and joysticks"))) {
+        result.desks = true;
+        state.open = false;
+    }
+    ImGui::Spacing();
     ImGui::AlignTextToFramePadding();
     ImGui::TextColored(dim, "%s", tr("Key layout"));
     ImGui::SameLine(0.0f, 14.0f);
@@ -1682,7 +1687,7 @@ GameMenuResult draw_game_menu(GameMenuState& state, const ViewerScene& scene, Ga
         switch (state.page) {
         case GameMenuPage::main: draw_main(state, scene, frame, result); break;
         case GameMenuPage::saves: draw_saves(state, scene, frame, result); break;
-        case GameMenuPage::controls: draw_controls(state); break;
+        case GameMenuPage::controls: draw_controls(state, result); break;
         case GameMenuPage::exit: draw_exit(state, scene, frame, result); break;
         case GameMenuPage::environment: draw_environment(state, frame, result); break;
         default: draw_settings(state, frame, result); break;

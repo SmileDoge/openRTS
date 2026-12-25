@@ -133,6 +133,11 @@ std::optional<IndependentPosition> independent_position_of(const int state, cons
     return static_cast<IndependentPosition>(d);
 }
 
+void set_independent_between(CabBrakeControls& controls, const float position) {
+    controls.independent = position < 0.5f ? IndependentPosition::release : IndependentPosition::running;
+    controls.independent_between = position > 1.05f ? (std::min)(position, 5.0f) - 1.0f : -1.0f;
+}
+
 std::optional<Vk4Position> vk4_position_of(const int state, const bool flipped) {
     if (state < 0 || state > 2) return std::nullopt;
     return static_cast<Vk4Position>(flipped ? state : 2 - state);
@@ -421,7 +426,13 @@ CabBrakeOutput step_cab_brakes(CabBrakeState& s, const CabBrakeControls& c, cons
         const auto k = static_cast<std::size_t>(*p) - static_cast<std::size_t>(IndependentPosition::step1);
         return (std::min)(n.independent_steps[k], mr);
     };
-    const float stepped = (std::max)(step_value(c.independent), step_value(c.independent2));
+    const auto between = [&](const float at) -> float {
+        if (at <= 0.0f) return -1.0f;
+        const auto k = (std::min)(static_cast<std::size_t>(at), n.independent_steps.size() - 1);
+        const float low = k == 0 ? 0.0f : n.independent_steps[k - 1];
+        return (std::min)(low + (n.independent_steps[k] - low) * (std::min)(at - static_cast<float>(k), 1.0f), mr);
+    };
+    const float stepped = (std::max)({step_value(c.independent), step_value(c.independent2), between(c.independent_between)});
     const bool at_release = c.independent == IndependentPosition::release || c.independent2 == IndependentPosition::release;
     if (stepped >= 0.0f) {
         s.independent = stepped;

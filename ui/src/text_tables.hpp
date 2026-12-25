@@ -44,6 +44,8 @@ struct TextPair {
 [[nodiscard]] std::span<const TextPair> mods_texts();
 // The speed recorder tape: its analysis, table, rules (text_tape.cpp).
 [[nodiscard]] std::span<const TextPair> tape_texts();
+// The player's own control desks: their window and messages (text_desk.cpp).
+[[nodiscard]] std::span<const TextPair> desk_texts();
 // openRTS's sky's settings: its air, the colours of the sky and sunsets (text_sky.cpp).
 [[nodiscard]] std::span<const TextPair> sky_texts();
 // The map editor's look: its toolbar, start screen, messages (text_look.cpp).

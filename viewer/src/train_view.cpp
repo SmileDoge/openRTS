@@ -8,6 +8,7 @@
 #include <openrts/assets/height_field.hpp>
 #include <openrts/assets/model_loader.hpp>
 #include "cargo_view.hpp"
+#include "desks.hpp"
 #include "train_displays.hpp"
 
 #include <openrts/core/core.hpp>
@@ -2408,22 +2409,27 @@ void TrainView::fit_shapes(renderer::ModelLibrary& library) {
     }
 }
 
+int TrainView::cab_forward() const {
+    if (units_.empty() || !units_.front().train || cab_car_ >= units_.front().cars.size()) return 1;
+    const auto& cars = units_.front().train->cars();
+    return cab_car_ < cars.size() && cars[cab_car_].flipped != (cab_ && cab_->turned()) ? -1 : 1;
+}
+
 void TrainView::apply_handles(const SceneInput& input) {
     using Handle = simulation::DriverHandles::BrakeHandle;
     if (!driver_ || units_.empty() || units_.front().role != Role::driven) return;
     auto& d = *driver_;
     // Position I is held: the handle springs back to II when [ is let go.
-    if (d.brake == Handle::charge && !input.brake_less_held) d.brake = Handle::running;
+    if (d.brake == Handle::charge && !input.brake_less_held) {
+        const auto* desk = hands_of_.kind == HandsOf::Kind::keys ? static_cast<const KeyboardHands*>(hands_.get()) : nullptr;
+        if (!desk || !desk->holds_brake()) d.brake = Handle::running;
+    }
     if (!any_handle(input)) return;
     if (input.throttle_up && d.throttle < d.notches) ++d.throttle;
     if (input.throttle_down && d.throttle > 0) --d.throttle;
     // The reverser is kept towards the train front; the driver's "forward"
     // is his cab's (a cab facing the train rear: the other way).
-    int forward = 1;
-    if (cab_car_ < units_.front().cars.size() && cab_car_ < driven().cars().size()) {
-        const bool turned = cab_ && cab_->turned();
-        if (driven().cars()[cab_car_].flipped != turned) forward = -1;
-    }
+    const int forward = cab_forward();
     if (input.reverser_forward && d.reverser * forward < 1) d.reverser += forward;
     if (input.reverser_back && d.reverser * forward > -1) d.reverser -= forward;
     if (input.brake_more && d.brake != Handle::emergency) d.brake = static_cast<Handle>(static_cast<int>(d.brake) + 1);
@@ -2866,6 +2872,8 @@ void TrainView::native_operate(const std::uint32_t id, const int direction) {
         target = std::clamp(target + (down ? -1 : 1), 0, states - 1);
     }
     if (static_cast<float>(target) == c.target) return;
+    if (native_touched_.size() < controls.size()) native_touched_.resize(controls.size(), 0u);
+    ++native_touched_[id];
     if (!native_->operate(static_cast<OrtsHandle>(id), static_cast<float>(target))) message_ = tr("the locomotive refuses that");
 }
 
@@ -3311,6 +3319,96 @@ bool TrainView::engineer_action_at_hand() const {
     return offers_enter(board_prompt_) || offers_enter(engineer_.prompt());
 }
 
+bool TrainView::hands_alive() const {
+    switch (hands_of_.kind) {
+    case HandsOf::Kind::dll: return legacy_ && legacy_->serial() == hands_of_.serial;
+    case HandsOf::Kind::helper: return helper_cab_ && helper_cab_->serial() == hands_of_.serial;
+    case HandsOf::Kind::plugin:
+    case HandsOf::Kind::keys: return !hands_owner_.expired();
+    case HandsOf::Kind::none: break;
+    }
+    return false;
+}
+
+void TrainView::refresh_hands(const bool live, const std::optional<glm::vec3>& eye) {
+    // Whose cab he has under his hands, as pointer() has it for the mouse.
+    using Kind = HandsOf::Kind;
+    HandsOf now;
+    LegacyCab* cab = nullptr;
+    if (live && !units_.empty()) {
+        const bool in_car = cab_car_ < units_.front().cars.size(); // else a locomotive without a cab: the keys
+        if (helping_) {
+            if (guest_hands_ && helper_cab_ && in_car) cab = helper_cab_.get();
+        } else if (!units_.front().remote && units_.front().role == Role::driven) {
+            if (in_car && legacy_ && legacy_->player() == cab_car_) cab = legacy_.get();
+            else if (in_car && native_ && native_car_ == cab_car_ && cab_) now = {.kind = Kind::plugin, .of = native_.get(), .car = cab_car_};
+            else if (driver_ && !legacy_ && !native_) now = {.kind = Kind::keys, .of = driver_.get(), .car = cab_car_};
+        }
+        if (cab && cab->description() && cab->output_of())
+            now = {.kind = helping_ ? Kind::helper : Kind::dll, .serial = cab->serial(), .of = cab->description(), .car = cab->player(), .own_brakes = cab->own_brakes()};
+    }
+    if (hands_ && (now != hands_of_ || !hands_alive())) {
+        if (hands_alive()) desks_->controls().leave(*hands_);
+        hands_.reset();
+        hands_owner_.reset();
+        hands_of_ = {};
+    }
+    if (now.kind != Kind::none && !hands_) {
+        // The cab as every locomotive with it has it: its folder and file.
+        std::string file;
+        if (const auto& cars = units_.front().cars; now.car < cars.size() && cars[now.car].definition && cars[now.car].definition->engine)
+            file = core::fold_case(cars[now.car].folder + "/" + cars[now.car].definition->engine->cabin);
+        if (now.kind == Kind::plugin) {
+            native_touched_.assign(native_->cab().controls().size(), 0u);
+            hands_ = std::make_unique<NativeHands>(*native_, cab_->description(), file, native_touched_);
+            hands_owner_ = native_;
+        } else if (now.kind == Kind::keys) {
+            hands_ = std::make_unique<KeyboardHands>(*driver_, [this] { return cab_forward(); });
+            hands_owner_ = driver_;
+        } else {
+            hands_ = std::make_unique<LegacyHands>(*cab, *cab->description(), file);
+        }
+        hands_of_ = now;
+    }
+    if (hands_) hands_->set_eye(eye);
+}
+
+void TrainView::step_desk(const float dt, const bool live, const std::optional<glm::vec3>& eye) {
+    if (!desks_ || (!desks_->active() && !hands_)) return;
+    refresh_hands(live && desks_->active(), eye);
+    auto& controls = desks_->controls();
+    controls.update(hands_.get(), {.dt = dt,
+                                   .speed = units_.empty() || !units_.front().train ? 0.0 : units_.front().train->speed(),
+                                   .helping = helping_ != 0 && !helping_owner_ && !helping_by_server_});
+    for (const auto& note : controls.take_notes()) {
+        message_ = note;
+        show_note(note);
+        std::cout << note << std::endl;
+    }
+    // A test's scripted desk (OPENRTS_TEST_DESK): what it does to the cab, to the log.
+    if (static const bool trace = std::getenv("OPENRTS_TEST_DESK") != nullptr; trace && hands_) {
+        static std::map<std::size_t, std::string> shown;
+        static double clock = 0.0;
+        clock += dt;
+        for (std::size_t i = 0; i < hands_->controls().size(); ++i) {
+            if (controls.bindings_of(*hands_, i).empty()) continue;
+            const auto s = hands_->state(i);
+            const auto status = controls.status(i);
+            char text[160];
+            std::snprintf(text, sizeof text, "at %d asked %d frame %.2f, %d %s", s.at, s.asked, static_cast<double>(s.exact), static_cast<int>(status.state),
+                          status.text.c_str());
+            if (auto& last = shown[i]; last != text) {
+                last = text;
+                const auto& all = units_.front().train->cars();
+                const auto& car = all[cab_car_ < all.size() ? cab_car_ : 0];
+                std::fprintf(stderr, "test desk %.2f s, %.1f km/h: %s (%s): %s; pipe %.2f, independent %.2f\n", clock, units_.front().train->speed() * 3.6,
+                             hands_->controls()[i].name.c_str(), hands_->controls()[i].label.c_str(), text, static_cast<double>(car.pipe),
+                             static_cast<double>(car.independent));
+            }
+        }
+    }
+}
+
 void TrainView::spring_brake_handles() {
     // Brakes.dll's springs with openRTS's cab brake devices (trainplugin::
     // brake_springs): the 254's release and the КПТ's last position back
@@ -3329,7 +3427,9 @@ void TrainView::spring_brake_handles() {
     for (const auto& spring : trainplugin::brake_springs(parameters)) {
         if (spring.id < 0 || static_cast<std::size_t>(spring.id) >= out->switches.size()) continue;
         if (out->switches[static_cast<std::size_t>(spring.id)].state != spring.from) continue;
-        if (mouse_down_ || legacy_->key_held(static_cast<std::uint32_t>(spring.id), spring.direction)) continue;
+        if (mouse_down_ || legacy_->key_held(static_cast<std::uint32_t>(spring.id), spring.direction)
+            || legacy_->desk_holds(static_cast<std::uint32_t>(spring.id)))
+            continue;
         // Once, and again only if it is still there half a second later: the
         // handle goes back over some steps, and each set played the switch's
         // sound (testers 2026-11-29: the КПТ back from I to II sounded many
@@ -9298,7 +9398,23 @@ void TrainView::update(const SceneInput& given_input, ViewerCamera& camera, cons
         }
     }
     keys_were_live_ = keys_live;
-    if (keys_live && !keyboard_captured()) apply_default_systems(input);
+    step_desk(elapsed, keys_live, key_eye);
+    if (keys_live && !keyboard_captured()) {
+        if (hands_of_.kind == HandsOf::Kind::keys) {
+            // The desk's buttons beside the keys.
+            const auto desk = static_cast<KeyboardHands*>(hands_.get())->take_systems();
+            SceneInput both = input;
+            both.horn = both.horn || desk.horn;
+            both.sander = both.sander || desk.sander;
+            both.bell = both.bell || desk.bell;
+            both.pantographs = both.pantographs || desk.pantographs;
+            both.doors_left = both.doors_left || desk.doors_left;
+            both.doors_right = both.doors_right || desk.doors_right;
+            apply_default_systems(both);
+        } else {
+            apply_default_systems(input);
+        }
+    }
     // A coupling being fixed (0x424488 counts the 120 s down).
     if (repair_) {
         repair_->left -= game_elapsed;

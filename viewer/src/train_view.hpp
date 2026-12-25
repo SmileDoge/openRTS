@@ -72,6 +72,7 @@
 #include "air_inspector.hpp"
 #include "brake_settings_ui.hpp"
 #include "camera.hpp"
+#include "cab_hands.hpp"
 #include "cab_view.hpp"
 #include "car_works.hpp"
 #include "pantograph_arcs.hpp"
@@ -87,6 +88,8 @@
 #include "viewer_scene.hpp"
 
 namespace openrts::viewer {
+
+class Desks;
 
 class CargoCatalog; // cargo_view.hpp
 class TrainDisplays; // train_displays.hpp
@@ -366,6 +369,11 @@ public:
         if (!out || id >= out->switches.size()) return std::nullopt;
         return std::pair{out->switches[id].state, out->switches[id].set_state};
     }
+    // The player's own control desk (desks.hpp): its controls kept where its
+    // handles stand, each update, while there is something to do; null: none.
+    void set_desks(Desks* desks) noexcept { desks_ = desks; }
+    // The cab the desk works now, as the last update left it (null: none).
+    [[nodiscard]] const CabHands* cab_hands() const noexcept { return hands_.get(); }
     // Car `car` of the driven train: shape space to world (no body sway).
     [[nodiscard]] std::optional<glm::mat4> car_transform(std::size_t car) const;
     // The car the player rides in (in its cab or salon, seated or standing,
@@ -2038,6 +2046,7 @@ private:
     std::array<bool, 2> doors_open_{};    // [0] right (GlobalID 1), [1] left (GlobalID 2)
     // The native plugin of the driven train (attach_native).
     std::shared_ptr<trainplugin::NativeLocomotive> native_;
+    std::vector<std::uint32_t> native_touched_; // by switch: moved by the mouse and the keys (NativeHands)
     std::size_t native_car_ = SIZE_MAX;
     dllhost::CarOutput native_output_;    // its cab as the 3-D cab draws it
     struct NativeBinding {
@@ -2494,6 +2503,25 @@ private:
     std::size_t merge_units(const simulation::Train* survivor, const simulation::Train* absorbed, bool absorbed_ahead,
                             bool absorbed_turned, bool announce = true);
     std::string message_;
+    // The player's own control desk and the cab it works (step_desk).
+    void step_desk(float dt, bool live, const std::optional<glm::vec3>& eye);
+    // The cab now, made again when it is another (its driving car, its DLLs, its plugin).
+    void refresh_hands(bool live, const std::optional<glm::vec3>& eye);
+    [[nodiscard]] bool hands_alive() const;
+    // Forward in the reverser's terms: +1, or -1 in a cab that faces the train's rear.
+    [[nodiscard]] int cab_forward() const;
+    Desks* desks_ = nullptr;
+    struct HandsOf {
+        enum class Kind : std::uint8_t { none, dll, helper, plugin, keys } kind = Kind::none;
+        std::uint32_t serial = 0; // LegacyCab::serial
+        const void* of = nullptr;
+        std::size_t car = SIZE_MAX;
+        bool own_brakes = false;
+        bool operator==(const HandsOf&) const = default;
+    };
+    HandsOf hands_of_;
+    std::weak_ptr<const void> hands_owner_; // the plugin's or the handles'
+    std::unique_ptr<CabHands> hands_;
     ModNodes mod_nodes_; // set_mod_nodes
     ModColours mod_colours_; // set_mod_colours
 };

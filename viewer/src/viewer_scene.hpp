@@ -607,6 +607,9 @@ public:
     [[nodiscard]] virtual std::string inspector_report() const { return {}; }
     // The tape window's tape as text (--capture-tape).
     [[nodiscard]] virtual std::string tape_report() const { return {}; }
+    // The window the player's own control desks are assigned in (desks.hpp).
+    virtual void open_desks() {}
+    [[nodiscard]] virtual bool desks_open() const { return false; }
     // The pneumatics inspector on car `car` of the driven train and what it
     // shows (--capture-air-inspector).
     virtual void open_air_inspector(std::size_t) {}

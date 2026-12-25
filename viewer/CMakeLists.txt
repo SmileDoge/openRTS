@@ -56,6 +56,11 @@ add_library(openrts_viewer_core STATIC
     src/profile_strip.cpp
     src/key_repeat.cpp
     src/gamepad.cpp
+    src/desk_devices.cpp
+    src/cab_hands.cpp
+    src/desk_controls.cpp
+    src/desks.cpp
+    src/desk_window.cpp
     src/file_dialog.cpp
     src/viewer_state.cpp
     src/legacy_cab.cpp
@@ -113,6 +118,11 @@ endif()
 # "GPU Engine" counters (gpu_busy.cpp).
 if(WIN32)
     target_link_libraries(openrts_viewer_core PRIVATE pdh)
+endif()
+# The player's own control desks: any HID game controller, coming and going
+# (desk_devices.cpp).
+if(WIN32)
+    target_link_libraries(openrts_viewer_core PRIVATE hid cfgmgr32)
 endif()
 
 if(OPENRTS_ENABLE_GLFW)

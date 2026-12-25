@@ -89,6 +89,7 @@
 #include "viewer_state.hpp"
 #include "track_control.hpp"
 #include "inspector.hpp"
+#include "desks.hpp"
 #include "tape_view.hpp"
 #include "net_session.hpp"
 #include "chat_window.hpp"
@@ -624,6 +625,7 @@ public:
         camera.fly = true;
         if (track_) {
             train_ = std::make_unique<TrainView>(content_.vfs(), route_, origin_, track_->network());
+            train_->set_desks(&desks_);
             // The cars' data before a train is built (the server's steps,
             // mods/train_spawn.hpp; single player's trains.Spawning).
             train_->set_car_spawning([this](const mods::SpawnTrain& draft, const mods::SpawnBuild& build) { return mod_world()->spawn(draft, build); });
@@ -1141,6 +1143,7 @@ public:
         // without them made again (ModelLibrary).
         if (inspector_.open() || input.editor) scene_models.want_editor_resources();
         if (input.tape_window) tape_view_.toggle();
+        desks_.read(clock.elapsed, train_ && train_->cab_hands() != nullptr);
         // The ray under the mouse, from the last frame's camera.
         std::optional<glm::vec3> direction;
         if (input.pointer) direction = ray_at(input.pointer_x, input.pointer_y);
@@ -2945,6 +2948,8 @@ public:
     }
     [[nodiscard]] std::string inspector_report() const override { return inspector_.report(inspector_world()); }
     [[nodiscard]] std::string tape_report() const override { return tape_view_.report(); }
+    void open_desks() override { desks_.open(); }
+    [[nodiscard]] bool desks_open() const override { return desks_.is_open(); }
     void open_air_inspector(const std::size_t car) override {
         if (train_) train_->open_air_inspector(car);
     }
@@ -3287,6 +3292,7 @@ public:
             static const std::filesystem::path none;
             tape_view_.draw(train_ && train_->tape_rolling() ? train_->tape_path() : none, content_.root());
         }
+        desks_.draw(train_ ? train_->cab_hands() : nullptr);
         // The game's HUD: not in the map editor's Edit tab.
         if (!editor_edit_) {
             if (train_) train_->draw_hud();
@@ -4905,6 +4911,9 @@ private:
     mutable Inspector inspector_;
     // Ctrl+F9: the tapes drawn as a speed recorder's paper.
     mutable TapeView tape_view_;
+    // The player's own control desks: read here, at work in the train
+    // (TrainView::step_desk), their window drawn with the others.
+    mutable Desks desks_;
     // The ray through a point of the picture (-1..1, up), by the last frame's camera.
     [[nodiscard]] std::optional<glm::vec3> ray_at(const float x, const float y) const {
         const glm::vec4 far = glm::inverse(last_view_projection_) * glm::vec4{x, y, 0.5f, 1.0f};

@@ -1087,6 +1087,7 @@ struct PanelState {
     // The menu on Esc (game_menu.hpp) and what it asked the frame loop for.
     GameMenuState game_menu;
     bool track_control_request = false;
+    bool desks_request = false;
     std::optional<BrakeSettings> brake_request;
     GameMenuResult::Exit exit_request = GameMenuResult::Exit::none;
     std::optional<int> exit_code; // the window closed by the menu: the run's code
@@ -1572,6 +1573,7 @@ private:
         }
         if (result.brakes) panel.brake_request = *result.brakes;
         if (result.track_control) panel.track_control_request = true;
+        if (result.desks) panel.desks_request = true;
         if (result.panel) set_panels_shown(true);
         if (result.train_panel) {
             set_panels_shown(true);
@@ -5613,7 +5615,8 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
             remember("mouse_lock", mouse_lock() ? "1" : "0");
             panel.lock_note_until = ImGui::GetTime() + 3.0;
         }
-        input.locked = mouse_lock() && !capture && !panel.menu && loading.done && !panels_shown() && !panel.game_menu.open && !options.editor;
+        input.locked = mouse_lock() && !capture && !panel.menu && loading.done && !panels_shown() && !panel.game_menu.open && !options.editor
+                       && !scene.desks_open();
         input.control_in_hand = scene.control_in_hand();
         update_cursor_capture(window.get(), input);
         center_locked_cursor(window.get(), input);
@@ -6709,6 +6712,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
             }
             // The menu's track map and brakes (the scene changed out of the panels).
             if (std::exchange(panel.track_control_request, false)) scene.open_track_control();
+            if (std::exchange(panel.desks_request, false)) scene.open_desks();
             if (panel.brake_request) scene.apply_brake_settings(*std::exchange(panel.brake_request, std::nullopt));
             if (panel.load_request) {
                 const auto file = *std::exchange(panel.load_request, std::nullopt);

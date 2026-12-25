@@ -6,6 +6,7 @@
 #include <cmath>
 #include <iostream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <openrts/simulation/cab_brakes.hpp>
@@ -472,6 +473,13 @@ void independent() {
         rig.run(dt);
         check(near(rig.out.independent_brake, 1.0f), "224 state 3: 1 atm");
         check(independent_position_of(5, false) == IndependentPosition::release, "224 state 5: I");
+    }
+    // Between two steps (a control desk's real handle): between their pressures.
+    for (const auto& [position, expected] : {std::pair{2.0f, 1.0f}, std::pair{2.5f, 1.5f}, std::pair{4.75f, 3.75f}, std::pair{5.0f, 4.0f}}) {
+        Rig rig;
+        set_independent_between(rig.controls, position);
+        rig.run(dt);
+        check(near(rig.out.independent_brake, expected), "254 at " + std::to_string(position));
     }
     // The higher of the 254 and its second; at most the main reservoir.
     {
