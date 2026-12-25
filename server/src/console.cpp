@@ -309,6 +309,7 @@ NewTrain made_train(ConsistTrain made, const std::uint32_t number) {
     NewTrain train;
     train.cars = std::move(made.cars);
     train.records = std::move(made.records);
+    train.cargo = std::move(made.cargo);
     train.top_speed = made.top_speed;
     train.number = number;
     train.subtype = category_by_number(number).value_or(category_by_cars(passenger, freight));

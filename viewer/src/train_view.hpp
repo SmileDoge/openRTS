@@ -2388,6 +2388,8 @@ private:
     };
     std::optional<CarMenu> car_menu_;
     const CargoCatalog* cargo_catalog_ = nullptr;
+    // Cars whose consist's cargo no pickup works, told in the log already.
+    mutable std::set<std::string> consist_cargo_told_;
     std::set<std::pair<std::uint64_t, std::size_t>> cargo_dirty_; // cars whose loads changed here, by train id
     double cargo_sent_at_ = -1.0;
     // Cargo models the cars' loads need (submit asks, update loads them).

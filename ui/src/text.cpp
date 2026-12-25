@@ -303,6 +303,7 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"The wind flows round the trains and shelters: the snow drifts along the ground, the wheels' snow is carried (with the eddies)",
          "Ветер обтекает поезда и укрытия: позёмка метёт по земле, снег из-под колёс уносит ветром (вместе с вихрями)"},
         {" [cargo %s %.0f%%]", " [груз %s %.0f%%]"},
+        {" [cargo %s %.0f t]", " [груз %s %.0f т]"},
         {"Cargo loading", "Погрузка"},
         {"World draw distance", "Дальность прорисовки мира"},
         {"(objects as far as this; 1800 m as RTS; over 1900 m the next ring of tiles loads too, from the route's next load, heavier)",

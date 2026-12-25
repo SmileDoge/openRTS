@@ -166,6 +166,9 @@ struct NewTrain {
     // placement kept it: a JSON5 object's text a car, empty none; shorter
     // than `cars`: none for the rest.
     std::vector<std::string> data;
+    // Each car's loads from the start (its consist's own, ConsistTrain::cargo;
+    // the bytes of set_train_cargo); shorter than `cars`: none for the rest.
+    std::vector<net::Bytes> cargo;
 };
 
 // A train about to be made, as the script mods see it before it is built

@@ -41,8 +41,8 @@ grows with its load, so the train feels it.
   many, and what the car has; Load, Unload, Unload all. A load too heavy
   for the car or one that does not fit is refused with RTS's message.
   Closed, the crane is ready again.
-- **Cargo information** in the car menu lists what the pickups loaded
-  besides the consist's FreightAnim.
+- **Cargo information** in the car menu lists the car's loads (a pickup's,
+  the consist's) and the cargo fastened to it, each once.
 - **Sounds:** `pickup.sms` (the route's SOUND, else the global one) at
   the pickup within 300 m: "ready" and "off" when it is switched (diesel
   1 / 2, sand 11 / 12, bulk 21 / 22, liquid 31 / 32, gas 35 / 36), the
@@ -109,6 +109,60 @@ points and fill twice as fast, or by none):
   stock and state are still each computer's own. From step 3 of protocol
   v2 on (`net-protocol-v2.md`: all motion on the server, cargo with one
   writer), the server computes the pickups and the clients show them.
+
+## Loaded from the start
+
+A consist's cars can come loaded, and the pickups work that load as any
+other (2026-12-25): a trestle or a crane takes it off, a loader or a crane
+adds to it. RTS's own fields say so, in the `FreightAnim` block of the
+car's entry in the `.con`; nothing of openRTS's is written there, and RTS
+reads the file as before:
+
+```
+Wagon (
+    WagonData ( mdd_Gondola-0001e tsrFr_Gondola )
+    FreightAnim (
+        FreightAnimCargoType ( COAL )
+        FreightAnimMass ( 45t )
+        FreightAnimVolume ( 40 )
+    )
+    UiD ( 1 )
+)
+```
+
+- **A bulk or liquid kind** (`FreightAnimCargoType`: RTS's names, or
+  openRTS's own from openRTSCargo.dat, `ASH`) goes into the areas a loader
+  fills, each its share by its room; `FreightAnimContainerID` (from 1)
+  names one of them. A car without areas (a hopper, a tank) holds it as a
+  whole.
+- **A cargo object** (`CargoObjectID`: its ID in RTSObjects.dat) stands
+  where `FreightAnimPosition` puts it, or, without a position, where a
+  crane would (the middle of the area). `FreightAnimCargoID` is only the
+  load's own number on the car, not what it is.
+- **The mass and the volume** are the block's. One of a bulk load's two
+  missing comes from the other by the kind's density; an object without a
+  mass weighs what RTSObjects.dat says. A mass over the car's limit is kept
+  (RTS weighs the car so); no loader adds to it until the car is under the
+  limit again.
+- **Drawn** as any load: a pile, the object's shape. The block's own
+  `FreightAnimShape` is not drawn beside it; only where the load shows
+  nothing (a hopper's, a tank's) it is, until the car is empty.
+- **Fastened as before**, not worked by pickups: a block with neither a
+  kind nor an object, whatever its mass; mail, food, luggage and metal
+  given by the kind alone (no pickup pours them); a kind or an object the
+  car's LoadingTypes do not take; a car no WagonType matches; a cargo of
+  neither mass nor volume; an unknown name. When the block names a cargo,
+  the log says why, once for a car's file and cargo.
+- **A saved game's and a placement's loads win**: a train put from them is
+  loaded as it was saved, a car emptied before stays empty.
+- **In a network game the server loads the car**, when it makes the train
+  from the consist (its window and command line, the generator), for its
+  own and the players' trains alike; every computer gets the load with the
+  train (`0x461C`). A consist sent by its cars from a console or the game's
+  map (`0x45F3`, `server.md`) comes without its loads so far.
+
+The rules are `simulation::CarCargo::take_consist_load`'s
+(`tests/consist_cargo_test.cpp`).
 
 ## Checking a route (Ctrl+Num*)
 
@@ -216,7 +270,8 @@ to its places on the track.
 ## Kept
 
 A saved game keeps each car's loads (`cargo=` lines of its train) and the
-diesels' fuel. In a network game each car's loads go to the others as
+diesels' fuel; a placement keeps the loads (`placements.md`, "The file"),
+the single player's since 2026-12-25 as the server's. In a network game each car's loads go to the others as
 `0x461C` (`net.md`, "Cargo"). A pickup switched on loads only the
 trains loaded on that computer: the player's own, the one he is aboard
 (an owner, helper or guest) and those nobody runs (STATIC, LOOSE); another

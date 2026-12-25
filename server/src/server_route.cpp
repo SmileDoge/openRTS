@@ -19,6 +19,8 @@
 #include <openrts/formats/signal_config.hpp>
 #include <openrts/formats/signal_script.hpp>
 #include <openrts/net/wire.hpp>
+#include <openrts/net/world.hpp>
+#include <openrts/simulation/cargo.hpp>
 #include <openrts/simulation/pneumatic_devices.hpp>
 #include <openrts/ui/text.hpp>
 
@@ -473,6 +475,21 @@ ConsistTrain ServerRoute::consist_of(const std::vector<std::string>& names, cons
     return cars(entries, top, number);
 }
 
+net::Bytes ServerRoute::consist_cargo(const formats::ConsistEntry& entry, const formats::WagonDefinition& definition) {
+    const bool named = std::any_of(entry.freight.begin(), entry.freight.end(),
+                                   [](const formats::ConsistFreight& f) { return !f.cargo_type.empty() || !f.cargo_object.empty(); });
+    if (!named) return {};
+    if (!cargo_) {
+        cargo_ = std::make_unique<CargoFiles>(CargoFiles{.kinds = formats::load_cargo_kinds(vfs_),
+                                                         .descriptions = formats::load_cargo_descriptions(vfs_),
+                                                         .objects = formats::load_cargo_objects(vfs_, route_)});
+    }
+    simulation::CarCargo cargo(cargo_->descriptions.find(entry.name + (entry.engine ? ".eng" : ".wag")),
+                               {definition.width, definition.height, definition.length});
+    for (const auto& f : entry.freight) (void)cargo.take_consist_load(f, cargo_->kinds, cargo_->objects);
+    return net::placement_cargo(cargo.loads());
+}
+
 ConsistTrain ServerRoute::cars(const std::vector<formats::ConsistEntry>& entries, const float max_velocity, const std::uint32_t number) {
     ConsistTrain out;
     for (std::size_t i = 0; i < entries.size(); ++i) {
@@ -513,6 +530,7 @@ ConsistTrain ServerRoute::cars(const std::vector<formats::ConsistEntry>& entries
         car.handbrake = handbrake;
         car.max_handbrake = definition->brakes.max_handbrake_force;
         out.records.push_back(std::move(car));
+        out.cargo.push_back(consist_cargo(entry, *definition));
         if (out.top_speed <= 0.0f && definition->engine && definition->engine->max_velocity > 0.0f) out.top_speed = definition->engine->max_velocity;
     }
     if (max_velocity > 0.0f) out.top_speed = max_velocity;

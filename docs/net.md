@@ -655,7 +655,9 @@ object's id, `i32` area, `f32` volume m³, `f32` mass kg, `i32` count,
 three `f32` its place and three its size. All the car's loads, replacing
 what it had; at most twice a second per car while one pours. A body that
 is not openRTS's (RTS's own) is left alone. A train placed later (another
-player's not yet on the screen) gets the bodies kept with its record.
+player's not yet on the screen) gets the bodies kept with its record. A
+train the server makes from a consist whose cars come loaded (`cargo.md`,
+"Loaded from the start") has such bodies in its record from the first.
 
 ## Car menu items (openRTS's own `0x45FE`)
 

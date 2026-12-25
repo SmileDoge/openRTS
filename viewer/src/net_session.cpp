@@ -2931,17 +2931,7 @@ void NetSession::send_states(TrainView& trains, const double t) {
     for (const auto& change : trains.take_cargo_changes(t)) {
         const auto sid = server_train(change.train);
         if (!sid) continue;
-        net::OpenrtsCarCargo cargo{.train = sid, .car = static_cast<std::uint32_t>(change.car)};
-        for (const auto& load : change.loads) {
-            cargo.loads.push_back({.cargo = load.cargo,
-                                   .object = load.object,
-                                   .area = load.area,
-                                   .volume = load.volume,
-                                   .mass = load.mass,
-                                   .count = load.count,
-                                   .position = load.position,
-                                   .extent = load.extent});
-        }
+        const auto cargo = net::car_cargo_of(sid, static_cast<std::uint32_t>(change.car), change.loads);
         connection_->send(net::id(net::Package::car_cargo), net::encode_openrts_car_cargo(cargo), 0, stamp(sid));
     }
     // Car menu items done here, on any train (0x45FE).
@@ -3054,18 +3044,7 @@ void NetSession::apply_cargo(const net::ByteView body, TrainView& trains) {
     const auto cargo = net::decode_openrts_car_cargo(body);
     if (!cargo) return;
     if (const auto view = view_train(cargo->train)) {
-        std::vector<simulation::CarLoad> loads;
-        for (const auto& load : cargo->loads) {
-            loads.push_back({.cargo = load.cargo,
-                             .object = load.object,
-                             .area = load.area,
-                             .volume = load.volume,
-                             .mass = load.mass,
-                             .count = load.count,
-                             .position = load.position,
-                             .extent = load.extent});
-        }
-        trains.apply_remote_cargo(view, cargo->car, std::move(loads));
+        trains.apply_remote_cargo(view, cargo->car, net::car_loads(*cargo));
         return;
     }
     // Not placed here yet: kept with its record, put on it when it is.

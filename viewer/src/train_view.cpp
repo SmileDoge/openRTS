@@ -14,6 +14,7 @@
 #include <openrts/tape/journal.hpp>
 #include <bit>
 #include <openrts/net/placement.hpp>
+#include <openrts/net/world.hpp>
 #include <openrts/core/profile.hpp>
 
 #include <openrts/renderer/car_box_shape.hpp>
@@ -523,6 +524,10 @@ struct TrainView::Car {
     float net_travelled{};
     // FreightAnim of its consist entry: objects fastened to the car and the cargo.
     std::vector<formats::ConsistFreight> freight;
+    // By `freight`: the load it became (CarCargo::take_consist_load), which
+    // draws, weighs and unloads as a pickup's; nullopt: fastened to the car.
+    std::vector<std::optional<simulation::CarLoad>> freight_loads;
+    [[nodiscard]] bool fastened(const std::size_t k) const { return k >= freight_loads.size() || !freight_loads[k]; }
     std::vector<core::VirtualPath> freight_shapes; // resolved, empty when missing
     // Its .wag's own FreightAnim (its cargo, details, a shadow), drawn where
     // the car's shape is: its place in freight_shapes, past the consist's.
@@ -532,6 +537,18 @@ struct TrainView::Car {
     // WagonType), its mass without it, the models its loads were drawn with.
     std::optional<simulation::CarCargo> cargo;
     float base_mass{};
+    // Its loads changed: the car's own definition (TrainView::stock_ owns it,
+    // made for it alone in make_unit_from) gets its mass, which the physics
+    // reads each step.
+    void weigh_cargo() {
+        if (cargo && definition) const_cast<formats::WagonDefinition*>(definition)->mass = base_mass + cargo->load_mass();
+    }
+    // Its loads as a placement kept them or the network sent them.
+    void restore_cargo(std::vector<simulation::CarLoad> loads) {
+        if (!cargo || !definition) return;
+        cargo->restore(std::move(loads));
+        weigh_cargo();
+    }
     mutable std::vector<core::VirtualPath> cargo_paths;
     // A scenario's car: the service and train it started in (its ID with its uid).
     std::optional<std::pair<std::uint32_t, std::uint32_t>> activity_origin;
@@ -1358,8 +1375,6 @@ std::string TrainView::make_unit_from(std::string name, const std::vector<format
             return entry.folder + "/" + entry.name + ": " + wagon->error;
         }
         passenger = passenger || formats::carries_passengers(*wagon);
-        // The cargo's mass rides with the car (RTS counts it in the car's mass).
-        for (const auto& f : entry.freight) wagon->mass += (std::max)(f.mass, 0.0f);
         Car car;
         car.definition = wagon.get();
         const auto index = cars.size();
@@ -1388,12 +1403,38 @@ std::string TrainView::make_unit_from(std::string name, const std::vector<format
         car.flipped = entry.flipped;
         car.cold = entry.cold;
         car.freight = entry.freight;
-        // Its loading (RTSCargo.dat's WagonType for its file), its mass empty.
-        car.base_mass = wagon->mass;
+        // Its loading (RTSCargo.dat's WagonType for its file).
+        const std::array<float, 3> size{wagon->width, wagon->height, wagon->length};
         if (cargo_catalog_) {
             if (const auto* loading = cargo_catalog_->descriptions.find(entry.name + (entry.engine ? ".eng" : ".wag")))
-                car.cargo.emplace(loading, std::array<float, 3>{wagon->width, wagon->height, wagon->length});
+                car.cargo.emplace(loading, size);
         }
+        // A FreightAnim that names a cargo is the car's load, as if a pickup
+        // had loaded it (docs/cargo.md, "Loaded from the start"); the rest is
+        // fastened to the car. Either way its mass rides with the car (RTS
+        // counts it in the car's mass).
+        car.freight_loads.resize(entry.freight.size());
+        std::vector<bool> drawn(entry.freight.size(), false); // the load has a pile or a shape of its own
+        for (std::size_t k = 0; k < entry.freight.size(); ++k) {
+            const auto& f = entry.freight[k];
+            if (cargo_catalog_) {
+                const auto& kinds = cargo_catalog_->kinds;
+                const auto& objects = cargo_catalog_->objects;
+                std::string why;
+                simulation::CarCargo none(nullptr, size), alone(car.cargo ? car.cargo->description() : nullptr, size);
+                car.freight_loads[k] = (car.cargo ? *car.cargo : none).take_consist_load(f, kinds, objects, &why);
+                if (car.freight_loads[k] && alone.take_consist_load(f, kinds, objects)) drawn[k] = !cargo_draws(*cargo_catalog_, alone).empty();
+                // Once for a car's file and cargo: a rake has fifty of them.
+                const auto& what = f.cargo_object.empty() ? f.cargo_type : f.cargo_object;
+                if (!why.empty() && consist_cargo_told_.insert(entry.folder + "/" + entry.name + "|" + what).second)
+                    std::cout << trf("consist: %s/%s: its cargo \"%s\" stays fastened to the car, pickups do not work it: %s", entry.folder.c_str(),
+                                     entry.name.c_str(), what.c_str(), tr(why.c_str()))
+                              << std::endl;
+            }
+            if (!car.freight_loads[k]) wagon->mass += (std::max)(f.mass, 0.0f);
+        }
+        car.base_mass = wagon->mass; // without its loads
+        car.weigh_cargo();
         // FreightAnimShape: in the car's folder, else TRAINS\OBJECTS, else GLOBAL\SHAPES.
         const auto freight_path = [&](const std::string& shape) {
             for (const std::string base : {"TRAINS/TRAINSET/" + entry.folder + "/", std::string("TRAINS/OBJECTS/"), std::string("GLOBAL/SHAPES/")}) {
@@ -1402,7 +1443,18 @@ std::string TrainView::make_unit_from(std::string name, const std::vector<format
             }
             return core::VirtualPath{};
         };
-        for (const auto& f : entry.freight) car.freight_shapes.push_back(f.remove ? core::VirtualPath{} : freight_path(f.shape));
+        // A load draws itself; the consist's own shape for it only where that
+        // shows nothing (a hopper's, a tank's bulk). A cargo object fastened
+        // to the car: its shape when the consist names none.
+        for (std::size_t k = 0; k < entry.freight.size(); ++k) {
+            const auto& f = entry.freight[k];
+            const auto* object = f.shape.empty() && cargo_catalog_ ? cargo_catalog_->object(f.cargo_object) : nullptr;
+            if (f.remove || drawn[k]) {
+                car.freight_shapes.push_back(core::VirtualPath{});
+            } else {
+                car.freight_shapes.push_back(object ? cargo_catalog_->shape(*object).value_or(core::VirtualPath{}) : freight_path(f.shape));
+            }
+        }
         // The .wag's own FreightAnim (loaded cars' cargo, details, shadows:
         // never drawn till 2026-12-04, testers: "груза нет" on loaded
         // gondolas), unless the consist takes it off (FreightAnimRemove).
@@ -5209,6 +5261,7 @@ std::string TrainView::save_placement(const std::string& name) const {
                 if (states[i].handbrake > 0.0f) out.handbrake = states[i].handbrake;
                 out.file = net::from_utf8(car.folder + "\\" + car.file + (car.engine ? ".eng" : ".wag"));
                 out.shoes = std::string(formats::brake_shoe_name(states[i].shoes[0])) + "," + formats::brake_shoe_name(states[i].shoes[1]);
+                if (car.cargo) out.cargo = net::placement_cargo(car.cargo->loads());
                 train.cars.push_back(std::move(out));
                 ++cars;
             }
@@ -5253,6 +5306,7 @@ std::string TrainView::preview_placement(const std::filesystem::path& file) {
     for (const auto& read : trains) {
         if (read.cars.empty()) continue;
         std::vector<formats::ConsistEntry> entries;
+        std::vector<net::ByteView> loads; // by entries: the "cargo" line of each
         for (std::size_t i = 0; i < read.cars.size(); ++i) {
             const auto& car = read.cars[i];
             const auto path = net::to_utf8(car.file);
@@ -5274,6 +5328,7 @@ std::string TrainView::preview_placement(const std::filesystem::path& file) {
                 entry.shoes[1] = comma == std::string::npos ? entry.shoes[0] : formats::brake_shoe_from(car.shoes.substr(comma + 1));
             }
             entries.push_back(std::move(entry));
+            loads.push_back(car.cargo);
         }
         auto label = net::to_utf8(read.name);
         if (label.empty()) label = read.number ? "№" + std::to_string(read.number) : std::string(tr("train"));
@@ -5284,6 +5339,8 @@ std::string TrainView::preview_placement(const std::filesystem::path& file) {
             ++missing;
             continue;
         }
+        for (std::size_t i = 0; i < unit.cars.size() && i < loads.size(); ++i)
+            if (auto kept = net::placement_loads(loads[i])) unit.cars[i].restore_cargo(std::move(*kept));
         if (!unit.train->place(*network_, read.node, read.offset, read.forward, &error)) {
             std::cout << trf("placement: %s: %s", label.c_str(), error.c_str()) << std::endl;
             ++missing;
@@ -7739,7 +7796,10 @@ void TrainView::draw_hud() {
                                 }
                                 if (!what.empty()) break;
                             }
-                            marks += trf(" [cargo %s %.0f%%]", what.empty() ? tr("cargo") : what.c_str(), car.cargo->fill_percent());
+                            // A flat car's file may give neither room nor a mass limit: its tonnes then.
+                            const float full = car.cargo->fill_percent();
+                            const char* name = what.empty() ? tr("cargo") : what.c_str();
+                            marks += full >= 0.5f ? trf(" [cargo %s %.0f%%]", name, full) : trf(" [cargo %s %.0f t]", name, car.cargo->load_mass() * 0.001f);
                         }
                         // Wheel slide and the shoes (the realistic air, adhesion.hpp).
                         if (state.wheelslip != 0) {
@@ -10935,9 +10995,7 @@ void TrainView::cargo_changed(const std::size_t unit, const std::size_t car) {
     if (unit >= units_.size() || car >= units_[unit].cars.size()) return;
     auto& c = units_[unit].cars[car];
     if (!c.cargo || !c.definition) return;
-    // The car's own definition (TrainView::stock_ owns it, made for it alone
-    // in make_unit_from): the physics reads its mass each step.
-    const_cast<formats::WagonDefinition*>(c.definition)->mass = c.base_mass + c.cargo->load_mass();
+    c.weigh_cargo();
     if (units_[unit].train) cargo_dirty_.insert({units_[unit].train->id(), car});
 }
 
@@ -10965,10 +11023,7 @@ std::vector<TrainView::CargoChange> TrainView::take_cargo_changes(const double n
 void TrainView::apply_remote_cargo(const std::uint64_t train, const std::size_t car, std::vector<simulation::CarLoad> loads) {
     auto* unit = find_unit(train);
     if (!unit || car >= unit->cars.size()) return;
-    auto& c = unit->cars[car];
-    if (!c.cargo || !c.definition) return;
-    c.cargo->restore(std::move(loads));
-    const_cast<formats::WagonDefinition*>(c.definition)->mass = c.base_mass + c.cargo->load_mass();
+    unit->cars[car].restore_cargo(std::move(loads));
 }
 
 std::string TrainView::car_menu_report() const {
@@ -11368,11 +11423,11 @@ std::vector<TrainView::CarMenuItem> TrainView::car_menu_items(const CarMenu& men
         }
         // RTS: a freight car with cargo (FreightAnim with a mass or a cargo type).
         if (menu.car < unit->cars.size() && car.definition->kind == formats::WagonKind::freight) {
-            const auto& freight = unit->cars[menu.car].freight;
-            const auto& loaded = unit->cars[menu.car].cargo;
-            if (std::any_of(freight.begin(), freight.end(), [](const formats::ConsistFreight& f) { return f.mass > 0.0f || !f.cargo_type.empty(); })
-                || (loaded && !loaded->empty()))
-                items.push_back({8, "Cargo information"});
+            const auto& here = unit->cars[menu.car];
+            bool loaded = here.cargo && !here.cargo->empty();
+            for (std::size_t k = 0; k < here.freight.size() && !loaded; ++k)
+                loaded = here.fastened(k) && (here.freight[k].mass > 0.0f || !here.freight[k].cargo_type.empty());
+            if (loaded) items.push_back({8, "Cargo information"});
         }
         return items;
     }
@@ -11725,13 +11780,16 @@ void TrainView::do_car_menu_item(const CarMenu& menu, const int id) {
             if (i >= unit->cars.size()) break;
             const auto& c = unit->cars[i];
             std::string text = trf("Car %zu (%s):", i + 1, c.definition->name.c_str());
-            for (const auto& f : c.freight) {
+            for (std::size_t k = 0; k < c.freight.size(); ++k) {
+                const auto& f = c.freight[k];
+                if (!c.fastened(k)) continue; // a load, among the loads below
                 if (f.mass <= 0.0f && f.cargo_type.empty()) continue;
-                const std::string what = f.cargo_type.empty() ? tr("cargo") : f.cargo_type;
+                const auto* object = cargo_catalog_ ? cargo_catalog_->object(f.cargo_object) : nullptr;
+                const std::string what = object ? object->name : f.cargo_type.empty() ? tr("cargo") : f.cargo_type;
                 text += "\n" + (f.volume > 0.0f ? trf("%s: %.1f t, %.1f m3", what.c_str(), f.mass * 0.001f, f.volume)
                                                  : trf("%s: %.1f t", what.c_str(), f.mass * 0.001f));
             }
-            // And what pickups loaded (cargo_view.hpp).
+            // And its loads (cargo_view.hpp): a pickup's, the consist's.
             if (c.cargo && cargo_catalog_) {
                 for (const auto& load : c.cargo->loads()) {
                     std::string what;
@@ -15913,6 +15971,8 @@ void TrainView::submit(renderer::ModelRenderer& renderer, renderer::ModelLibrary
         // FreightAnim: objects fastened to the car, at FreightAnimPosition.
         for (std::size_t k = 0; k < car.freight_shapes.size() && k < car.freight.size(); ++k) {
             if (car.freight_shapes[k].str().empty()) continue;
+            // A load nothing else draws: gone once it is unloaded.
+            if (!car.fastened(k) && !(car.cargo && car.cargo->carries(*car.freight_loads[k]))) continue;
             auto* freight = library.find(car.freight_shapes[k]);
             if (!freight) continue;
             const auto& p = car.freight[k].position;
@@ -15922,7 +15982,7 @@ void TrainView::submit(renderer::ModelRenderer& renderer, renderer::ModelLibrary
         if (car.wag_freight && *car.wag_freight < car.freight_shapes.size()) {
             if (auto* freight = library.find(car.freight_shapes[*car.wag_freight])) renderer.submit(*freight, transform);
         }
-        // Cargo loaded at pickups: its piles and objects (cargo_view.hpp).
+        // Its loads (a pickup's, the consist's): piles and objects (cargo_view.hpp).
         car.cargo_paths.clear();
         if (car.cargo && !car.cargo->empty() && cargo_catalog_) {
             for (const auto& draw : cargo_draws(*cargo_catalog_, *car.cargo)) {

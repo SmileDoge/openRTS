@@ -1168,10 +1168,14 @@ ConsistDefinition parse_consist(const std::string_view bytes) {
             f.shape_location = static_cast<std::uint32_t>((std::max)(0, rts_atoi(shape.here())));
             if (auto position = values(t, "freightanimposition", anim); position.found()) {
                 for (auto& v : f.position) v = static_cast<float>(position.atof());
+                f.placed = true;
             }
             if (auto mass = values(t, "freightanimmass", anim); mass.found()) f.mass = static_cast<float>(mass.quantity());
             if (auto volume = values(t, "freightanimvolume", anim); volume.found()) f.volume = static_cast<float>(volume.atof());
             f.cargo_type = values(t, "freightanimcargotype", anim).token();
+            f.cargo_object = values(t, "cargoobjectid", anim).token();
+            f.service_object = values(t, "serviceobjectid", anim).token();
+            if (auto area = values(t, "freightanimcontainerid", anim); area.found()) f.area = rts_atoi(area.here());
             if (auto id = values(t, "freightanimcargoid", anim); id.found()) f.cargo_id = rts_atoi(id.here());
             f.remove = rts_find(t, "freightanimremove", anim).has_value();
             entry.freight.push_back(std::move(f));

@@ -175,6 +175,13 @@ constexpr TextPair texts[] = {
     {"net: train %llu car %zu: its sound set as its owner's", "сеть: поезд %llu, вагон %zu: звук выставлен как у владельца"},
     {"train \"%s\" car %zu: %s/%s is not here (%s): a dark box of its size in its place",
      "поезд «%s», вагон %zu: %s/%s здесь нет (%s): на его месте тёмная коробка его размера"},
+    // A consist's own cargo (FreightAnim) no pickup can work.
+    {"consist: %s/%s: its cargo \"%s\" stays fastened to the car, pickups do not work it: %s",
+     "состав: %s/%s: груз «%s» остаётся закреплённым на вагоне, погрузчики с ним не работают: %s"},
+    {"the car has no loading description (RTSCargo.dat)", "у вагона нет описания погрузки (RTSCargo.dat)"},
+    {"no such cargo object (RTSObjects.dat)", "нет такого груза-объекта (RTSObjects.dat)"},
+    {"no such kind of cargo", "нет такого вида груза"},
+    {"neither its mass nor its volume is given", "не указаны ни масса, ни объём"},
     // Trains put back: placements, situations, saved games.
     {"placement: %s", "расстановка: %s"},
     {"placement: %s: %s", "расстановка: %s: %s"},

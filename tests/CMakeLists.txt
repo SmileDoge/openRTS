@@ -391,6 +391,14 @@ openrts_configure_target(openrts_cargo_sim_test)
 target_link_libraries(openrts_cargo_sim_test PRIVATE openrts_simulation openrts_formats)
 add_test(NAME openrts.cargo_sim COMMAND openrts_cargo_sim_test)
 
+# A car loaded from the start (docs/cargo.md, "Loaded from the start"): a
+# consist's FreightAnim that names a cargo is the car's load, one that names
+# none stays fastened; the loads a placement keeps.
+add_executable(openrts_consist_cargo_test consist_cargo_test.cpp)
+openrts_configure_target(openrts_consist_cargo_test)
+target_link_libraries(openrts_consist_cargo_test PRIVATE openrts_net_world openrts_net openrts_simulation openrts_formats)
+add_test(NAME openrts.consist_cargo COMMAND openrts_consist_cargo_test)
+
 # A pickup's several points at once (docs/cargo.md, "Several points"): a car
 # at each point, one point a car, the stock and the whole rate shared fairly,
 # no flicker at the edge, the same whatever order the cars come in.

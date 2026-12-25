@@ -3524,6 +3524,24 @@ void content(const std::filesystem::path& root) {
         std::cout << "server content: Kuban_RTS not installed (" << error << "), skipped\n";
         return;
     }
+    {
+        // A consist's own cargo with the installed cargo files and gondola:
+        // coal is a load, a mass alone is an object fastened to the car.
+        const auto consist = formats::parse_consist("SIMISA@@@@@@@@@@JINX0D0t______\nTrain ( TrainCfg ( \"c\"\n"
+                                                    " Wagon ( UiD ( 1 ) WagonData ( mdd_Gondola-0001e tsrFr_Gondola )\n"
+                                                    "  FreightAnim ( FreightAnimMass ( 45t ) FreightAnimVolume ( 40 ) FreightAnimCargoType ( COAL ) ) )\n"
+                                                    " Wagon ( UiD ( 2 ) WagonData ( mdd_Gondola-0001e tsrFr_Gondola )\n"
+                                                    "  FreightAnim ( FreightAnimShape ( \"star.s\" 3 ) FreightAnimMass ( 5t ) ) )\n) )\n");
+        const auto made = route->cars(consist.entries, 0.0f, 1);
+        if (!made.ok()) {
+            std::cout << "server content: tsrFr_Gondola not installed, a consist's cargo skipped\n";
+        } else {
+            const auto loads = made.cargo.empty() ? std::nullopt : net::placement_loads(made.cargo[0]);
+            check(made.cargo.size() == 2 && made.cargo[1].empty() && loads && loads->size() == 1 && loads->front().cargo == 10 &&
+                      std::abs(loads->front().mass - 45000.0f) < 1.0f,
+                  "a consist's coal is the car's load on the server, an object stays an object");
+        }
+    }
     const auto& c = route->counts();
     // rts_server.exe's numbers were taken on the 2025 build's Kuban (its
     // TDB 1653 nodes). The 2026-11 build redrew its track: there the
@@ -6098,6 +6116,41 @@ void voice_records() {
     std::filesystem::remove_all(folder, removed);
 }
 
+// A train put with loads (its consist's own cargo, docs/cargo.md, "Loaded
+// from the start"): in the record every player gets, kept and saved as a
+// pickup's.
+void consist_loads() {
+    auto network = switch_track();
+    const auto car = car_definition();
+    Recorder rec;
+    server::ServerOptions options;
+    options.route_id = "testroute";
+    options.description = server::game_description("TestRoute", 1);
+    server::GameServer game(rec, options, *network, nullptr);
+    std::string error;
+    game.tick(0.0);
+    const auto cargo = net::placement_cargo(std::vector<simulation::CarLoad>{{.cargo = 10, .area = 1, .volume = 40.0f, .mass = 60000.0f}});
+    auto train = new_train(car, 1, 45.0, 101);
+    train.cargo = {net::Bytes{}, cargo};
+    check(game.add_train(std::move(train), error) == 1u, "consist loads: a train with coal in its second car: " + error);
+    const auto kept = game.train_cargo(1);
+    check(kept.size() == 2 && kept[0].empty() && kept[1] == cargo, "consist loads: kept by the car");
+    game.connected(1, "127.0.0.1:1");
+    game.received(1, P(Package::login), login(u"Alice"));
+    take_reply(rec, 1);
+    check(game.assign(1, "Alice", error), "consist loads: train 1 to Alice: " + error);
+    rec.out[1].clear();
+    game.received(1, P(Package::snapshot), {});
+    const auto read = net::read_snapshot(rec.out[1]);
+    check(read.ok() && read.snapshot.trains.size() == 1 && read.snapshot.trains[0].cargo.size() == 1, "consist loads: in the world Alice gets");
+    if (read.ok() && read.snapshot.trains.size() == 1 && read.snapshot.trains[0].cargo.size() == 1) {
+        const auto got = net::decode_openrts_car_cargo(read.snapshot.trains[0].cargo[0]);
+        const auto loads = got ? net::car_loads(*got) : std::vector<simulation::CarLoad>{};
+        check(got && got->train == 1 && got->car == 1 && loads.size() == 1 && loads[0].cargo == 10 && loads[0].mass == 60000.0f,
+              "consist loads: 60 t of coal in the second car");
+    }
+}
+
 // The industry's statistics through the server (docs/server.md, "Industry
 // statistics"): Alice's openRTS loads a car of the train (0x461C), Bob
 // drives it, the server counts his run from his positions; Bob unloads.
@@ -7964,6 +8017,7 @@ int main(int argc, char** argv) {
     station_segments();
     segment_waits();
     retarders();
+    consist_loads();
     industry();
     traffic();
     own_trains_move_once();

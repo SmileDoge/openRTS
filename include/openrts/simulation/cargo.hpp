@@ -19,6 +19,10 @@ template <typename T>
 class Type;
 } // namespace openrts::reflect
 
+namespace openrts::formats {
+struct ConsistFreight;
+} // namespace openrts::formats
+
 namespace openrts::simulation {
 
 class Train;
@@ -85,6 +89,22 @@ public:
     // in the selected area").
     int place_objects(const formats::CargoObject& object, std::uint16_t cargo, float mass, int count, int area,
                       CargoPlacement placement, bool centred, std::string* why = nullptr);
+    // The consist's own load (a FreightAnim block of the car's entry in the
+    // .con; docs/cargo.md, "Loaded from the start") put on the car as if a
+    // pickup had: a bulk or liquid kind (FreightAnimCargoType) into the areas
+    // a loader pours it in, each its share by its room (or into the one
+    // FreightAnimContainerID names), a cargo object (CargoObjectID) where the
+    // consist places it. The mass and volume are the consist's (one missing:
+    // by the kind's density; an object's own), over the car's limit too: RTS
+    // weighs the car so, and no pickup adds to it. Returns what it loaded as
+    // one load; nullopt: the car is as it was, `why` the reason (English, a
+    // tr() key), "" for a block that names no cargo a pickup works (an object
+    // fastened to the car).
+    std::optional<CarLoad> take_consist_load(const formats::ConsistFreight& freight, const formats::CargoKinds& kinds,
+                                             std::span<const formats::CargoObject> objects, std::string* why = nullptr);
+    // Whether anything of such a load is on the car (the same bulk kind, the
+    // same object).
+    [[nodiscard]] bool carries(const CarLoad& load) const;
     // Takes one load (its index in loads()), or every load of an area (0:
     // all).
     bool unload(std::size_t index);

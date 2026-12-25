@@ -68,16 +68,26 @@ enum class DraftGear : std::uint8_t { file, sh1tm, r2p, r5p, passenger };
 
 // ---- consists ---------------------------------------------------------------
 
-// FreightAnim of a consist entry (RTS "FreightAnim description"): a cargo or
-// another object fastened to the car, with its mass.
+// FreightAnim of a consist entry (RTS "FreightAnim description", read by
+// rts1.exe 0x4D7AE8): a cargo or another object fastened to the car, with its
+// mass. One that names a cargo (a bulk kind, a cargo object) is a load of the
+// car (simulation::CarCargo::take_consist_load).
 struct ConsistFreight {
     std::string shape;                 // FreightAnimShape, relative to the car's folder
     std::uint32_t shape_location{};    // its second value
     std::array<float, 3> position{};   // FreightAnimPosition, in the car
+    bool placed = false;               // FreightAnimPosition given
     float mass{};                      // FreightAnimMass, kg
     float volume{};                    // FreightAnimVolume, m³
-    std::string cargo_type;            // FreightAnimCargoType
-    std::int32_t cargo_id{};           // FreightAnimCargoID
+    std::string cargo_type;            // FreightAnimCargoType: a kind's id (coal, iron_ore, ash ...), lower case
+    std::string cargo_object;          // CargoObjectID: a CargoObject of RTSObjects.dat by its ID, lower case
+    std::string service_object;        // ServiceObjectID: a ServiceObject of it (a drag), no cargo
+    // FreightAnimContainerID: the car's loading area it lies in, 1..n; 0 none,
+    // -1 the object's own box.
+    std::int32_t area{};
+    // FreightAnimCargoID: the load's own number on the car (RTS: 0 of no
+    // account, -1 the next free), not what it is.
+    std::int32_t cargo_id{};
     // FreightAnimRemove ( ): not an object; takes the .wag's own FreightAnim
     // off the car (RTS: "remove one of the standard FreightAnims written in
     // the car's .wag"), the one of its shape, or any when it names none.

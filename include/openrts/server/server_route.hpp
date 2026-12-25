@@ -12,6 +12,7 @@
 #include <vector>
 
 #include <openrts/core/vfs.hpp>
+#include <openrts/formats/cargo.hpp>
 #include <openrts/formats/rolling_stock.hpp>
 #include <openrts/simulation/stock_rules.hpp>
 #include <openrts/formats/route_database.hpp>
@@ -47,6 +48,9 @@ struct RouteCounts {
 struct ConsistTrain {
     std::vector<simulation::CarSetup> cars;
     std::vector<net::TrainCar> records;
+    // Each car's own load from the consist (docs/cargo.md, "Loaded from the
+    // start"), as a placement keeps it (net::placement_cargo); empty: none.
+    std::vector<net::Bytes> cargo;
     float top_speed{}; // m/s: the consist's MaxVelocity, else its first engine's
     std::string error;
     [[nodiscard]] bool ok() const noexcept { return error.empty() && !cars.empty(); }
@@ -165,8 +169,18 @@ private:
     std::atomic<std::size_t> summaries_read_{0}, summaries_total_{0};
     std::vector<ConsistSummary> summaries_; // written once, before summaries_ready_
 
+    // A consist's car's load for its record (ConsistTrain::cargo).
+    [[nodiscard]] net::Bytes consist_cargo(const formats::ConsistEntry& entry, const formats::WagonDefinition& definition);
+
     core::Vfs vfs_;
     std::shared_ptr<simulation::StockRules> stock_rules_; // TRAINS/OPENRTS/STOCK, read with the first car
+    // The cargo files, read with the first consist that names a cargo.
+    struct CargoFiles {
+        formats::CargoKinds kinds;
+        formats::CargoDescriptions descriptions;
+        std::vector<formats::CargoObject> objects;
+    };
+    std::unique_ptr<CargoFiles> cargo_;
     core::VirtualPath route_;
     std::string folder_;
     std::string route_id_;

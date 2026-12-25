@@ -6157,6 +6157,15 @@ std::optional<std::uint32_t> GameServer::add_train(NewTrain made, std::string& e
     // (testers 2026-12-21; before, every train it ran obeyed freight ones).
     t.run.category = speed_category_of(t.record.subtype);
     const auto id = t.record.id;
+    // Its cars' loads from the start, in the record the players get.
+    for (std::uint32_t car = 0; car < made.cargo.size() && car < t.record.cars.size(); ++car) {
+        if (made.cargo[car].empty()) continue;
+        net::WireWriter w;
+        w.u32(id);
+        w.u32(car);
+        w.bytes(made.cargo[car]);
+        t.record.cargo.push_back(w.take());
+    }
     const auto bytes = train_packages(t.record);
     impl.train_id_taken(id);
     impl.trains.emplace(id, std::move(t));

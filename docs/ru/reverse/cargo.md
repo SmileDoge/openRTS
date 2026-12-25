@@ -147,9 +147,25 @@ ESD_Pickup_Object (
 
 ### В других местах
 
-- Состав: `FreightAnim` с `FreightAnimCargoID`, `FreightAnimCargoType`,
-  `CargoObjectID`, `ServiceObjectID`, `FreightAnimRemove` (openRTS его
-  читает: `ConsistFreight`, масса вагона, окно груза).
+- Состав: `FreightAnim` в записи вагона (`rts1.exe` `0x4D7AE8`, его
+  вызывает чтение состава в `0x4781FB`; CONFIRMED по коду и справочнику
+  RTS): `FreightAnimShape ( модель место )` (место 0 и 3 — папка вагона, 1 —
+  сценариев, 2 — маршрута), `FreightAnimPosition` (от начала координат
+  вагона), `FreightAnimMaxY`, `FreightAnimMass` (величина: `50t`, просто
+  число — кг), `FreightAnimVolume` (м³), `FreightAnimContainerID` (область
+  погрузки вагона с 1, 0 — никакая, -1 — собственный короб объекта),
+  `FreightAnimCargoType` (вид груза по названию, `0x45B930`),
+  `FreightAnimCargoID` (собственный номер груза на вагоне, 0 — не важен,
+  -1 — следующий: это **не** объект RTSObjects.dat), `CargoObjectID` (а это
+  он: CargoObject по его ID, `0x4EA860`), `ServiceObjectID`,
+  `FreightAnimRemove`. Блок без модели, объекта, массы, объёма и номера
+  отвергается. Каждый попадает в список грузов вагона той же функцией, что
+  и погрузка на пунктах (`0x50155C`), масса и объём — как записаны.
+  openRTS: `ConsistFreight`, а блок, который называет груз, становится
+  грузом вагона (`cargo.md`, «Вагон, гружёный с самого начала»). Ни один
+  установленный здесь состав или сценарий груза в нём не называет
+  (2026-12-25): сам блок есть у двух составов, в обоих это закреплённая
+  модель.
 - Сценарий: условие `PickupEvent` (`Location`, `Radius`, `WagonList`,
   `CargoMassLoad`, `CargoMassUnload`, `CargoType`, `PickupTask`,
   `TrainID`); `CargoMass` группы вагонов.
