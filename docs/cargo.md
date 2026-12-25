@@ -159,7 +159,12 @@ Wagon (
   from the consist (its window and command line, the generator), for its
   own and the players' trains alike; every computer gets the load with the
   train (`0x461C`). A consist sent by its cars from a console or the game's
-  map (`0x45F3`, `server.md`) comes without its loads so far.
+  map (`0x45F3`, `server.md`) brings its blocks that name a cargo with each
+  car, and the server loads the car by them just as from a consist of its
+  own; a train put from a console's placement brings the loads the
+  placement kept. That needs both ends of 2026-12-25 or newer (protocol v2
+  revision 5): with an older server or an older console the cars come
+  empty, as before.
 
 The rules are `simulation::CarCargo::take_consist_load`'s
 (`tests/consist_cargo_test.cpp`).

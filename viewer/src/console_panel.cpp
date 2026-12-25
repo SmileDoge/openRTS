@@ -44,6 +44,15 @@ std::optional<net::ConsolePlace> consist_place(const core::Vfs& vfs, const std::
         place.cars.push_back({.folder = net::from_utf8(entry.folder), .name = net::from_utf8(entry.name), .engine = entry.engine,
                               .flipped = entry.flipped, .cold = entry.cold, .handbrake = entry.handbrake ? *entry.handbrake : -1.0f,
                               .chocks = entry.place_drag});
+        // Its FreightAnim blocks that name a cargo: the server loads the car
+        // by them as by a consist of its own (docs/cargo.md, "Loaded from the
+        // start"). The rest (objects fastened to the car) the server needs not.
+        for (const auto& f : entry.freight) {
+            if (f.remove || (f.cargo_type.empty() && f.cargo_object.empty())) continue;
+            if (place.cars.back().freight.size() >= net::console_freight_most) break;
+            place.cars.back().freight.push_back({.cargo_type = f.cargo_type, .cargo_object = f.cargo_object, .mass = f.mass, .volume = f.volume,
+                                                 .area = f.area, .placed = f.placed, .position = f.position});
+        }
     }
     if (place.cars.empty()) {
         error = "the consist has no cars";

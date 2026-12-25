@@ -2258,7 +2258,7 @@ std::optional<ConsoleNext> decode_console_next(const ByteView body) {
     return n;
 }
 
-Bytes encode_console_place(const ConsolePlace& p) {
+Bytes encode_console_place(const ConsolePlace& p, const bool loads) {
     WireWriter w;
     w.text_u32(p.consist);
     w.f32(p.max_velocity);
@@ -2278,6 +2278,23 @@ Bytes encode_console_place(const ConsolePlace& p) {
     w.u16(p.kind);
     w.u8(p.state);
     w.text_u32(p.notes);
+    if (!loads) return w.take();
+    // Revision 5: each car's loads, by car.
+    w.u32(static_cast<std::uint32_t>(p.cars.size()));
+    for (const auto& car : p.cars) {
+        w.u32(static_cast<std::uint32_t>(car.freight.size()));
+        for (const auto& f : car.freight) {
+            w.text_u32(from_utf8(f.cargo_type));
+            w.text_u32(from_utf8(f.cargo_object));
+            w.f32(f.mass);
+            w.f32(f.volume);
+            w.i32(f.area);
+            w.u8(f.placed ? 1 : 0);
+            for (const auto v : f.position) w.f32(v);
+        }
+        w.u32(static_cast<std::uint32_t>(car.cargo.size()));
+        w.bytes(car.cargo);
+    }
     return w.take();
 }
 
@@ -2389,6 +2406,35 @@ std::optional<ConsolePlace> decode_console_place(const ByteView body) {
             p.kind = r.u16();
             p.state = r.u8();
             if (!r.at_end()) p.notes = r.text_u32();
+        }
+        // Revision 5: each car's loads (a FreightAnim's fields, the loads a
+        // placement kept); for other cars than those above: broken.
+        if (r.ok() && !r.at_end()) {
+            if (r.u32() != p.cars.size()) return r.fail();
+            for (auto& car : p.cars) {
+                const auto blocks = r.u32();
+                if (blocks > console_freight_most) return r.fail();
+                for (std::uint32_t k = 0; k < blocks && r.ok(); ++k) {
+                    ConsoleFreight f;
+                    f.cargo_type = to_utf8(r.text_u32());
+                    f.cargo_object = to_utf8(r.text_u32());
+                    f.mass = r.f32();
+                    f.volume = r.f32();
+                    f.area = r.i32();
+                    f.placed = r.u8() != 0;
+                    for (auto& v : f.position) v = r.f32();
+                    // No number for a mass would weigh the train so for good.
+                    if (!std::isfinite(f.mass) || !std::isfinite(f.volume) ||
+                        !std::all_of(f.position.begin(), f.position.end(), [](const float v) { return std::isfinite(v); }))
+                        return r.fail();
+                    car.freight.push_back(std::move(f));
+                }
+                const auto size = r.u32();
+                if (size > r.remaining()) return r.fail();
+                const auto bytes = r.bytes(size);
+                car.cargo.assign(bytes.begin(), bytes.end());
+                if (!r.ok()) return;
+            }
         }
     });
     if (!ok || p.cars.empty()) return std::nullopt;

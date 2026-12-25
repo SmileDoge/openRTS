@@ -36,7 +36,11 @@ namespace openrts::net::v2 {
 // The same unreleased revision (2026-12-21): a player in a train told by
 // his place in its car (PlayerPlace), the others drawing him on their own
 // copy of the car; to an older peer nothing (the world place as before).
-inline constexpr std::uint32_t revision = 4;
+// Revision 5 (2026-12-25): a consist put on the track by its cars
+// (console_place, 0x45F3) carries each car's loads after its notes; a server
+// of an older revision takes nothing after them, so the client sends them
+// only to one that agreed on revision 5.
+inline constexpr std::uint32_t revision = 5;
 inline constexpr std::uint32_t oldest_revision = 1;
 // The revision from which the server alone couples and cuts trains.
 inline constexpr std::uint32_t structure_by_server_revision = 2;
@@ -48,6 +52,8 @@ inline constexpr std::uint32_t mods_revision = 3;
 inline constexpr std::uint32_t train_sound_revision = 4;
 // The revision from which a player's place in a train's car crosses (PlayerPlace).
 inline constexpr std::uint32_t player_place_revision = 4;
+// The revision from which console_place carries its cars' loads (net/play.hpp).
+inline constexpr std::uint32_t place_loads_revision = 5;
 
 enum class MessageType : std::uint32_t {
     hello = 1,   // client -> server, first

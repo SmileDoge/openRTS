@@ -574,6 +574,18 @@ std::string place_cars(GameServer& server, ServerRoute& route, const net::Consol
         entry.cold = car.cold;
         entry.place_drag = car.chocks;
         if (car.handbrake >= 0.0f) entry.handbrake = car.handbrake;
+        // Its consist's cargo (2026-12-25; a console of revision 5): the
+        // server makes the car's load of it as of a consist of its own
+        // (ServerRoute::cars, docs/cargo.md "Loaded from the start").
+        for (const auto& f : car.freight) {
+            entry.freight.push_back({.position = f.position,
+                                     .placed = f.placed,
+                                     .mass = f.mass,
+                                     .volume = f.volume,
+                                     .cargo_type = f.cargo_type,
+                                     .cargo_object = f.cargo_object,
+                                     .area = f.area});
+        }
         entries.push_back(std::move(entry));
     }
     const auto number = place.number ? place.number : server.free_number();
@@ -611,6 +623,14 @@ std::string place_cars(GameServer& server, ServerRoute& route, const net::Consol
         if (place.cars[i].data.empty()) continue;
         train->data.resize(train->records.size());
         train->data[i] = place.cars[i].data;
+    }
+    // The loads a placement kept for a car: as they were saved, whatever its
+    // consist said (a car emptied since stays empty: such a place names no
+    // consist's cargo).
+    for (std::size_t i = 0; i < train->records.size() && i < place.cars.size(); ++i) {
+        if (place.cars[i].cargo.empty()) continue;
+        train->cargo.resize(train->records.size());
+        train->cargo[i] = place.cars[i].cargo;
     }
     train->name = place.name;
     train->kind = place.kind <= 3 ? place.kind : 0;
@@ -652,11 +672,10 @@ net::PlacementTrain placement_of(const StandingTrain& t) {
 // A placement's train on the track again: its owner waited for, its state kept.
 std::string place_back(GameServer& server, ServerRoute& route, const net::PlacementTrain& t, std::uint32_t* placed) {
     std::uint32_t id = 0;
+    // Its cars' loads go with the place (ConsoleCar::cargo), in the train's
+    // record from the first.
     auto answer = place_cars(server, route, net::place_of(t), &id);
     if (id != 0) {
-        std::vector<net::Bytes> cargo;
-        for (const auto& car : t.cars) cargo.push_back(car.cargo);
-        if (std::any_of(cargo.begin(), cargo.end(), [](const net::Bytes& b) { return !b.empty(); })) server.set_train_cargo(id, cargo);
         if (!t.own_state.empty()) server.set_train_state(id, t.own_state);
         if (!t.owner.empty()) server.give_when_back(id, net::from_utf8(t.owner));
     }

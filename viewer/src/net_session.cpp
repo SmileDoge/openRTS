@@ -400,7 +400,10 @@ void NetSession::send_command(const std::string_view line) {
 
 void NetSession::send_place(const net::ConsolePlace& place) {
     if (!connection_ || place.cars.empty()) return;
-    connection_->send(net::id(net::Package::console_place), net::encode_console_place(place));
+    // The cars' loads only to a server that takes them (protocol v2 revision
+    // 5): an older one drops a place with anything after its notes.
+    const bool loads = connection_->protocol() == 2 && connection_->revision() >= net::v2::place_loads_revision;
+    connection_->send(net::id(net::Package::console_place), net::encode_console_place(place, loads));
     console_log_.push_back(trf("> %s: %zu cars", net::to_utf8(place.consist).c_str(), place.cars.size()));
 }
 

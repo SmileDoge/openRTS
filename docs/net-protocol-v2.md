@@ -326,6 +326,14 @@ user's PC).
    freed at once; the client's queue keeps the newest value of each key;
    the game logs in again by itself for a minute and gets its train back;
    RTS's login only after a server's explicit legacy refusal.
+
+   **Revision 5** (2026-12-25): no message of its own. A consist a console
+   or the game's map puts by its cars (`0x45F3`) carries each car's loads
+   after its notes (the consist's FreightAnim blocks that name a cargo; the
+   loads a placement kept), and the server loads the cars as from a consist
+   of its own (`cargo.md`, "Loaded from the start"). Sent only to a server
+   of revision 5: an older one takes nothing after the notes and would drop
+   the place.
 3. All motion on the server: the driver's client sends its hands, moves
    them at once and draws its own train smoothly from the server's state;
    couplings, contacts, nobody's cars and handovers on the server (6–8). It

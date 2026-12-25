@@ -537,6 +537,23 @@ struct ConsoleTraffic {
 // console_place: a consist the console puts on the track, by its cars, not
 // its name: the dispatcher's own consists need not be on the server, only
 // the cars' files. It stands there, nobody's, until given to a player.
+//
+// A FreightAnim block of the car's entry in the consist that names a cargo
+// (docs/cargo.md, "Loaded from the start"): what a load is made of, the
+// fields of formats::ConsistFreight the server's cargo rules read. The server
+// makes the car's load from it as from a consist of its own.
+struct ConsoleFreight {
+    std::string cargo_type;   // FreightAnimCargoType: a kind's id, lower case
+    std::string cargo_object; // CargoObjectID: a cargo object's id, lower case
+    float mass{};             // FreightAnimMass, kg
+    float volume{};           // FreightAnimVolume, m³
+    std::int32_t area{};      // FreightAnimContainerID
+    bool placed = false;      // FreightAnimPosition given
+    std::array<float, 3> position{};
+    bool operator==(const ConsoleFreight&) const = default;
+};
+// A car's blocks at most: a place with more of them for one car is broken.
+inline constexpr std::uint32_t console_freight_most = 64;
 struct ConsoleCar {
     std::u16string folder; // under TRAINS/TRAINSET
     std::u16string name;   // the file's stem
@@ -551,6 +568,13 @@ struct ConsoleCar {
     // What a placement kept set for this car alone (its "data" line), empty
     // none; never on the wire.
     std::string data;
+    // Its loads (2026-12-25; on the wire only with `loads`, below): the
+    // consist's FreightAnim blocks that name a cargo, the server making the
+    // loads of them; and the loads a placement kept for it (the body of
+    // car_cargo past the train and the car: net::placement_cargo), empty
+    // none, which win over the blocks.
+    std::vector<ConsoleFreight> freight;
+    Bytes cargo;
 };
 struct ConsolePlace {
     std::u16string consist;  // its name, for the log
@@ -571,7 +595,11 @@ struct ConsolePlace {
     std::uint8_t state{};
     std::u16string notes; // after the state (0x461A's second text)
 };
-[[nodiscard]] Bytes encode_console_place(const ConsolePlace& place);
+// `loads`: each car's loads after the notes (ConsoleCar::freight, cargo).
+// Only to a server of protocol v2 revision 5 (v2::place_loads_revision): an
+// older one drops a place with anything after its notes. Without them the
+// bytes are as before.
+[[nodiscard]] Bytes encode_console_place(const ConsolePlace& place, bool loads = false);
 
 // 0x45FA openrts_weather (openRTS's own, 2026-11-21): the game's weather, as
 // the server sets it while it runs. `dynamic` 0: `weather` stands (0 clear,

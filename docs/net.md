@@ -1319,7 +1319,7 @@ skipped, so a newer peer's additions do not break an older one.
 | 36 | train_sound (either way, revision 4) | 1 train, 2 its structure version, 3 a car each: 1 car, 2 slot (absent 3), 3 the eight values (32 bytes, f32 little-endian), 4 travelled (f32), 5 volume (f32, absent 1) |
 | 37 | player_place (either way, revision 4) | 1 user (the server's; the client's own: absent), 2 train (absent: in no train), 3 car (its index in the train), 4 x, 5 y, 6 z (f32: the eye in the car's shape space, m), 7 heading (f32, rad about the car's up axis, 0 its front) |
 
-The revision is 4 (3 from 2026-12-18, 2 from 2026-12-14, 1 before). The hello offers a range;
+The revision is 5 (4 from 2026-12-20, 3 from 2026-12-18, 2 from 2026-12-14, 1 before). The hello offers a range;
 the server takes the newest both speak (`common_revision`) or refuses with
 its own range. Revision 2 adds the couplings and cuts asked of the server
 ("Couplings and cuts by the server" below); with revision 1 they go as
@@ -1330,7 +1330,11 @@ comes as before. Revision 3 carries the script mods' messages too (types
 Revision 4 (2026-12-20) adds a train's sound values in one message and the
 server's silence limit in the welcome ("Keep-alive and drops" below), and
 (2026-12-21) a player's place in the car he rides in ("Players in trains"
-below).
+below). Revision 5 (2026-12-25) has no message of its own: a console's
+consist put by its cars (`0x45F3`, `server.md`) carries each car's loads
+after its notes, and only to a server of revision 5 (an older one drops a
+place with anything after them, so it gets the place as before, without
+the loads).
 Refusals:
 other, revision, not a hello, bad nick, nick busy, not admitted, full, wrong
 password, consoles off, not a dispatcher, broken. Goodbyes: other, kicked,

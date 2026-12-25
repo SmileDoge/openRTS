@@ -1018,9 +1018,52 @@ void game() {
             const auto older = net::decode_console_place(old);
             check(older && older->cars.size() == 2 && older->name.empty() && older->kind == 0 && older->state == 0, "an older console's place");
         }
+        // The cars' loads after the notes (protocol v2 revision 5,
+        // 2026-12-25): the consist's FreightAnim blocks that name a cargo and
+        // the loads a placement kept. Without them the bytes are those of
+        // before (a server of revision 4 drops a place with anything more).
+        auto loaded = place;
+        loaded.notes = u"уголь";
+        loaded.cars[1].freight = {{.cargo_type = "coal", .mass = 45000.0f, .volume = 40.0f, .area = 1},
+                                  {.cargo_object = "container1_1", .placed = true, .position = {0.0f, 1.3f, 2.0f}}};
+        loaded.cars[0].cargo = net::Bytes{'o', 1, 0, 0, 0, 0};
+        const auto with_loads = net::encode_console_place(loaded, true);
+        {
+            auto bare = loaded;
+            for (auto& car : bare.cars) {
+                car.freight.clear();
+                car.cargo.clear();
+            }
+            const auto without = net::encode_console_place(loaded);
+            check(without == net::encode_console_place(bare) && without.size() < with_loads.size() &&
+                      std::equal(without.begin(), without.end(), with_loads.begin()),
+                  "console_place without the loads: the bytes of before, the loads after them");
+            const auto plain = net::decode_console_place(without);
+            check(plain && plain->cars.size() == 2 && plain->cars[0].cargo.empty() && plain->cars[1].freight.empty(), "console_place without the loads reads");
+            const auto read = net::decode_console_place(with_loads);
+            check(read && read->cars.size() == 2 && read->notes == u"уголь" && read->cars[0].freight.empty() && read->cars[0].cargo == loaded.cars[0].cargo &&
+                      read->cars[1].cargo.empty() && read->cars[1].freight == loaded.cars[1].freight,
+                  "console_place's loads read back, by the car");
+            // Broken: cut short, for other cars than the place's, a mass
+            // that is no number, more blocks than a car has.
+            auto cut = with_loads;
+            cut.pop_back();
+            check(!net::decode_console_place(cut), "console_place's loads cut short: no place");
+            auto other = with_loads;
+            other[without.size()] = 3; // the cars' count before the loads
+            check(!net::decode_console_place(other), "console_place's loads for three cars of two: no place");
+            auto unweighed = loaded;
+            unweighed.cars[1].freight[0].mass = std::numeric_limits<float>::quiet_NaN();
+            check(!net::decode_console_place(net::encode_console_place(unweighed, true)), "console_place's load with no number for its mass: no place");
+            auto many = loaded;
+            many.cars[1].freight.assign(net::console_freight_most + 1, net::ConsoleFreight{.cargo_type = "coal", .mass = 1.0f});
+            check(!net::decode_console_place(net::encode_console_place(many, true)), "console_place with too many blocks for a car: no place");
+        }
         std::size_t placed = 0;
+        std::optional<net::ConsolePlace> last;
         game.set_console_place([&](const net::ConsolePlace& p) {
             ++placed;
+            last = p;
             return "placed " + std::to_string(p.cars.size());
         });
         game.received(4, P(Package::console_place), bytes);
@@ -1028,6 +1071,12 @@ void game() {
         game.received(6, P(Package::console_place), bytes);
         got = take(rec, 6);
         check(placed == 1 && got.size() == 1 && got[0].id == P(Package::console_reply), "the console's consist is placed and answered");
+        check(last && last->cars.size() == 2 && last->cars[1].freight.empty() && last->cars[0].cargo.empty(), "an older console's consist: no loads");
+        game.received(6, P(Package::console_place), with_loads);
+        got = take(rec, 6);
+        check(placed == 2 && got.size() == 1 && last && last->cars.size() == 2 && last->cars[1].freight == loaded.cars[1].freight &&
+                  last->cars[0].cargo == loaded.cars[0].cargo,
+              "the console's consist with its cars' loads: handed on with them");
     }
 
     // The console.
@@ -2430,13 +2479,13 @@ void protocol_v2() {
         check(r && r->reason == v2::RefuseReason::not_a_hello && rec.closed.contains(2), "v2: a ping first: refused, closed");
     }
     game.connected(3, "127.0.0.1:3");
-    game.received_message(3, type(MessageType::hello), v2::encode(v2::Hello{.oldest = 5, .newest = 6, .nick = "Future"}));
+    game.received_message(3, type(MessageType::hello), v2::encode(v2::Hello{.oldest = v2::revision + 1, .newest = v2::revision + 2, .nick = "Future"}));
     {
         const auto got = take_messages(3, MessageType::refuse);
         const auto r = got.size() == 1 ? v2::decode_refuse(got[0].body) : std::nullopt;
         check(r && r->reason == v2::RefuseReason::revision && r->oldest == v2::oldest_revision && r->newest == v2::revision &&
                   rec.closed.contains(3),
-              "v2: revisions 5 to 6: refused with the server's range");
+              "v2: revisions past the server's: refused with the server's range");
     }
     game.connected(4, "127.0.0.1:4");
     game.received(4, P(Package::login), login(u"Old"));
@@ -4288,6 +4337,79 @@ void content(const std::filesystem::path& root) {
         check(standing, "a STATIC train of three cars, nobody's");
         const auto again = server::place_cars(game, *route, place);
         check(again.find("occupied") != std::string::npos, "not placed again where it stands: " + again);
+        take(rec, 1);
+    }
+    // The console's consist with its cars' loads (protocol v2 revision 5,
+    // 2026-12-25; docs/cargo.md, "Loaded from the start"): a FreightAnim's
+    // cargo sent with its car makes the load a consist of the server's own
+    // would, the loads a placement kept come as they were saved; an older
+    // console's place (no loads after its notes) gives the cars empty.
+    {
+        // A wagon of the installation a loader pours coal in (RTSCargo.dat).
+        const auto descriptions = formats::load_cargo_descriptions(route->vfs());
+        std::u16string folder, stem;
+        if (const auto trainset = core::VirtualPath::parse("TRAINS/TRAINSET")) {
+            for (const auto& dir : route->vfs().list(*trainset)) {
+                if (!dir.directory || !stem.empty()) continue;
+                for (const auto& file : route->vfs().list(dir.path)) {
+                    const auto name = std::string(file.path.filename());
+                    if (file.directory || name.size() < 5 || !file.path.key().ends_with(".wag")) continue;
+                    const auto* loading = descriptions.find(name);
+                    if (!loading || !(loading->loading & formats::cargo_pile)) continue;
+                    if (!formats::load_wagon(route->vfs(), std::string(dir.path.filename()), name.substr(0, name.size() - 4), false).ok()) continue;
+                    folder = net::from_utf8(std::string(dir.path.filename()));
+                    stem = net::from_utf8(name.substr(0, name.size() - 4));
+                    break;
+                }
+            }
+        }
+        // Two more long nodes, away from the trains.
+        std::vector<std::uint32_t> nodes;
+        for (auto n = static_cast<std::uint32_t>(route->network().node_count() - 1); n > 0 && nodes.size() < 3; --n) {
+            const auto* candidate = route->network().node(n);
+            if (candidate && candidate->kind == formats::TrackNodeKind::vector && candidate->length > 400.0) nodes.push_back(n);
+        }
+        if (stem.empty() || nodes.size() < 3) {
+            std::cout << "server content: no wagon a loader pours coal in (or no free track), the console's loads skipped\n";
+        } else {
+            std::cout << "server content: the console's loads on " << net::to_utf8(folder) << "/" << net::to_utf8(stem) << '\n';
+            const auto kept = net::placement_cargo(std::vector<simulation::CarLoad>{{.cargo = 10, .area = 1, .volume = 12.0f, .mass = 9000.0f}});
+            net::ConsolePlace place;
+            place.consist = u"Coal (the console's)";
+            place.cars.push_back({.folder = folder, .name = stem, .freight = {{.cargo_type = "coal", .mass = 30000.0f}}});
+            place.cars.push_back({.folder = folder, .name = stem});
+            place.cars.push_back({.folder = folder, .name = stem, .cargo = kept});
+            place.node = nodes[1];
+            place.offset = 300.0;
+            // What a consist of the server's own with this FreightAnim gives.
+            std::vector<formats::ConsistEntry> entries(3);
+            for (auto& entry : entries) {
+                entry.folder = net::to_utf8(folder);
+                entry.name = net::to_utf8(stem);
+            }
+            entries[0].freight.push_back({.mass = 30000.0f, .cargo_type = "coal"});
+            const auto own = route->cars(entries, 0.0f, 7001);
+            check(own.ok() && own.cargo.size() == 3 && !own.cargo[0].empty() && own.cargo[1].empty(), "the server's own consist: coal in its first car");
+            const auto sent = net::decode_console_place(net::encode_console_place(place, true));
+            std::uint32_t id = 0;
+            const auto answer = sent ? server::place_cars(game, *route, *sent, &id) : std::string("not read");
+            check(id != 0, "the console's loaded cars placed: " + answer);
+            const auto cargo = game.train_cargo(id);
+            check(cargo.size() == 3 && own.cargo.size() == 3 && cargo[0] == own.cargo[0] && cargo[1].empty() && cargo[2] == kept,
+                  "the console's loads: the consist's coal as the server's own consist loads it, an empty car, a placement's as saved");
+            const auto loads = cargo.empty() ? std::nullopt : net::placement_loads(cargo[0]);
+            float mass = 0.0f;
+            for (const auto& load : loads ? *loads : std::vector<simulation::CarLoad>{}) mass += load.mass;
+            check(loads && !loads->empty() && std::abs(mass - 30000.0f) < 1.0f, "30 t of coal in the first car: " + std::to_string(mass));
+            // An older console: the same cars without their loads.
+            place.node = nodes[2];
+            const auto old = net::decode_console_place(net::encode_console_place(place));
+            std::uint32_t bare = 0;
+            const auto old_answer = old ? server::place_cars(game, *route, *old, &bare) : std::string("not read");
+            const auto none = game.train_cargo(bare);
+            check(bare != 0 && none.size() == 3 && none[0].empty() && none[1].empty() && none[2].empty(),
+                  "an older console's place: the cars empty, as before: " + old_answer);
+        }
         take(rec, 1);
     }
     // A junction thrown from the console.

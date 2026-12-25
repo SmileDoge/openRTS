@@ -756,7 +756,15 @@ openRTS itself is the console (the user's choice, 2026-11-09):
     "Put a consist here", and in the server window's "Новый поезд" and its
     map. `0x45F3` carries the name, kind and state after the cars (an older
     console's place has none: STATIC, cold). A TRAFFIC train is driven by
-    the server ("Traffic");
+    the server ("Traffic"). After them, to a server of protocol v2
+    revision 5 (2026-12-25), each car's loads: the consist's FreightAnim
+    blocks that name a cargo (the kind or the object, the mass, the volume,
+    the area, the place), by which the server loads the car as from a
+    consist of its own (`cargo.md`, "Loaded from the start"), and the loads
+    a placement kept for the car. An older server drops a place with
+    anything after its notes, so to it the console sends the place as
+    before, and the cars come empty; an older console's place has no
+    loads;
   - a train's menu on the map (the console's and the server window's):
     "Номер и название", changed in place;
   - Track control in the console: the camera does not follow the trains

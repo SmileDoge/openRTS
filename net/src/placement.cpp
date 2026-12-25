@@ -288,7 +288,8 @@ ConsolePlace place_of(const PlacementTrain& train) {
                               .handbrake = car.handbrake ? *car.handbrake * 100.0f : -1.0f,
                               .chocks = car.chocks(),
                               .lasting = car.id,
-                              .data = car.data});
+                              .data = car.data,
+                              .cargo = car.cargo});
     }
     return place;
 }

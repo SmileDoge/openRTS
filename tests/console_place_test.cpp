@@ -37,7 +37,11 @@ int main() {
                "Train (\r\n\tTrainCfg ( \"rzd_cargo23\"\r\n\t\tName ( \"rzd_cargo23\" )\r\n\t\tSerial ( 1 )\r\n"
                "\t\tMaxVelocity ( 22.2 0.1 )\r\n\t\tNextWagonUID ( 3 )\r\n\t\tDurability ( 1.00 )\r\n"
                "\t\tEngine ( UiD ( 0 ) EngineData ( VL80s-436A \"mdd VL80s-436\" ) )\r\n"
-               "\t\tWagon ( UiD ( 1 ) WagonData ( cargo4_1 \"rzd cargo\" ) )\r\n"
+               "\t\tWagon ( UiD ( 1 ) WagonData ( cargo4_1 \"rzd cargo\" )\r\n"
+               "\t\t\tFreightAnim ( FreightAnimShape ( \"coal.s\" 0 ) FreightAnimMass ( 45t ) FreightAnimVolume ( 40 ) FreightAnimCargoType ( COAL ) )\r\n"
+               "\t\t\tFreightAnim ( FreightAnimShape ( \"star.s\" 3 ) FreightAnimMass ( 1t ) )\r\n"
+               "\t\t\tFreightAnim ( CargoObjectID ( Container1_1 ) FreightAnimPosition ( 0 1.3 2 ) FreightAnimContainerID ( 2 ) )\r\n"
+               "\t\t)\r\n"
                "\t\tWagon ( UiD ( 2 ) Flip ( ) WagonData ( cargo4_2 \"rzd cargo\" ) )\r\n\t)\r\n)\r\n";
     }
     const core::Vfs vfs;
@@ -53,6 +57,25 @@ int main() {
               "the engine first, its folder and name");
         check(place->cars.size() == 3 && !place->cars[1].engine && place->cars[2].flipped, "the wagons, the last flipped");
         check(place->consist == u"rzd_cargo23 50vag", "named by its file");
+        // Its cars' loads (2026-12-25): the FreightAnim blocks that name a
+        // cargo go with the car (the server loads it by them), the one
+        // fastened to the car does not; over the network both ways.
+        if (place->cars.size() == 3) {
+            const auto& freight = place->cars[1].freight;
+            check(freight.size() == 2 && place->cars[0].freight.empty() && place->cars[2].freight.empty(), "the blocks that name a cargo, by the car");
+            if (freight.size() == 2) {
+                check(freight[0].cargo_type == "coal" && freight[0].cargo_object.empty() && freight[0].mass == 45000.0f && freight[0].volume == 40.0f &&
+                          !freight[0].placed,
+                      "45 t of coal");
+                check(freight[1].cargo_object == "container1_1" && freight[1].placed && freight[1].position[1] == 1.3f && freight[1].position[2] == 2.0f &&
+                          freight[1].area == 2,
+                      "a container where the consist places it");
+            }
+            const auto back = net::decode_console_place(net::encode_console_place(*place, true));
+            check(back && back->cars.size() == 3 && back->cars[1].freight == freight, "the loads over the network");
+            const auto old = net::decode_console_place(net::encode_console_place(*place));
+            check(old && old->cars.size() == 3 && old->cars[1].freight.empty(), "to an older server: the cars without them");
+        }
     }
     std::string missing_error;
     check(!viewer::consist_place(vfs, "TRAINS/CONSISTS/none at all.con", missing_error) && !missing_error.empty(),
