@@ -847,6 +847,9 @@ int main(int argc, char** argv) {
         std::vector<std::string> stations;
         for (const auto& point : formats::load_route_database(vfs, route).points)
             if (!point.station.empty()) stations.push_back(point.station);
+        // The train signals, for the speed over switches (as the game's maker).
+        const auto unit_base = formats::load_route_database(vfs, route);
+        const auto guards = simulation::map_signals(signals, simulation::signal_units_by_item(*network, unit_base), unit_base);
         std::printf("САВПЭ voices: %zu lines\n", lines.size());
         for (const auto& line : lines)
             std::printf("  line %u: %zu trains, %zu points, odd trains %s, next '%s' doors '%s' welcome '%s' all '%s' terminus '%s'\n",
@@ -944,7 +947,7 @@ int main(int argc, char** argv) {
                 }
                 std::vector<double> along;
                 for (const auto& s : stops) along.push_back((s.leg < leg_start.size() ? leg_start[s.leg] : 0.0) + s.far);
-                const auto route_limits = simulation::savpe_route_limits(*network, limits, built, simulation::TrainCategory::passenger);
+                const auto route_limits = simulation::savpe_route_limits(*network, limits, built, simulation::TrainCategory::passenger, guards);
                 auto strict = simulation::savpe_new_timetable(stops);
                 auto easy = strict;
                 easy.strict = false;
@@ -953,6 +956,8 @@ int main(int argc, char** argv) {
                 std::printf("  timetable: %zu limit steps, %zu switches off the straight; strict %.1f min, easy %.1f min (130 m, 120 km/h, every stop)\n",
                             route_limits.posts.size(), route_limits.turns.size(), strict.stops.back().arrival / 60.0,
                             easy.stops.back().arrival / 60.0);
+                for (const auto& p : route_limits.posts) std::printf("    limit %8.0f m: %.0f km/h\n", p.at, p.speed * 3.6f);
+                for (const auto& p : route_limits.turns) std::printf("    switch %8.0f m: %.0f km/h from %.0f m\n", p.at, p.speed * 3.6f, p.from >= 0.0 ? p.from : p.at);
                 for (std::size_t i = 0; i < stops.size(); ++i)
                     std::printf("    %-28s strict %s - %s  easy %s - %s\n", stops[i].name.c_str(),
                                 simulation::savpe_clock_text(strict.stops[i].arrival).c_str(),

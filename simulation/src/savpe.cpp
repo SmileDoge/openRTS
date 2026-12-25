@@ -1155,10 +1155,18 @@ double SavpeDevice::beyond(const std::size_t i) const noexcept {
     return std::clamp(next_from - along_[i], passed_least, passed_beyond);
 }
 
+double SavpeDevice::arrival_at(const std::size_t i) const noexcept {
+    const double latest = along_[i] - arrival_before;
+    double from = (std::min)(latest, along_[i] - static_cast<double>(stops_[i].length) - arrival_lead);
+    if (i > 0) from = (std::max)(from, (std::min)(latest, along_[i - 1] + beyond(i - 1)));
+    if (foretold_at_ && i + 1 == stops_.size()) from = (std::max)(from, (std::min)(latest, *foretold_at_ + terminus_gap));
+    return from;
+}
+
 void SavpeDevice::follow_silently(const double at) {
     const std::size_t n = stops_.size();
     for (std::size_t i = 0; i < n; ++i) {
-        if (along_[i] - arrival_before <= at) arrived_[i] = 1;
+        if (arrival_at(i) <= at) arrived_[i] = 1;
         if (i + 1 < n && along_[i] + beyond(i) < at) {
             arrived_[i] = 1;
             departed_[i + 1] = 1;
@@ -1196,7 +1204,10 @@ std::vector<int> SavpeDevice::carry_on(const SavpeDevice& before) {
             break;
         }
     }
-    if (!were.empty() && were.back() >= 0 && were.back() + 1 == static_cast<int>(before.stops_.size())) foretold_ = before.foretold_;
+    if (!were.empty() && were.back() >= 0 && were.back() + 1 == static_cast<int>(before.stops_.size())) {
+        foretold_ = before.foretold_;
+        if (before.foretold_at_) foretold_at_ = along_.back() - (before.along_.back() - *before.foretold_at_);
+    }
     return were;
 }
 
@@ -1246,7 +1257,7 @@ std::vector<SavpeAnnouncement> SavpeDevice::update(const std::optional<double> a
     // board); the stop it stands at is reached, its departure still to come.
     if (!place_) {
         for (std::size_t i = 0; i < n; ++i) {
-            if (along_[i] - arrival_before <= at) arrived_[i] = 1;
+            if (arrival_at(i) <= at) arrived_[i] = 1;
             if (i == 0 || along_[i - 1] + beyond(i - 1) < at) departed_[i] = 1;
         }
     }
@@ -1273,9 +1284,9 @@ std::vector<SavpeAnnouncement> SavpeDevice::update(const std::optional<double> a
     }
     const auto zone = [&](const std::size_t i) { return at_stop(i, at); };
     const float v = std::abs(speed);
-    // Arriving: some 200 m before the platform's far end, moving.
+    // Arriving (arrival_at), moving.
     for (std::size_t i = 0; i < n; ++i) {
-        if (arrived_[i] || at < along_[i] - arrival_before) continue;
+        if (arrived_[i] || at < arrival_at(i)) continue;
         arrived_[i] = 1;
         if (at <= along_[i] + beyond(i) && v > standing_speed) {
             say(SavpeAnnouncement::Kind::arrival, i, arrival_files(i));
@@ -1328,10 +1339,12 @@ std::vector<SavpeAnnouncement> SavpeDevice::update(const std::optional<double> a
     }
     // The last stop told of ahead, the stop before it behind.
     if (const std::size_t last = n - 1; !foretold_ && !arrived_[last] && v > standing_speed) {
-        const double from = (std::max)(along_[last] - terminus_before, last > 0 ? along_[last - 1] + beyond(last - 1) : 0.0);
+        const double before = (std::min)(along_[last] - terminus_before, arrival_at(last) - terminus_lead);
+        const double from = (std::max)(before, last > 0 ? along_[last - 1] + beyond(last - 1) : 0.0);
         if (at > from && at <= along_[last] - terminus_least) {
             if (auto files = terminus_files(); !files.empty()) {
                 foretold_ = true;
+                foretold_at_ = at;
                 say(SavpeAnnouncement::Kind::terminus, last, std::move(files));
             }
         }

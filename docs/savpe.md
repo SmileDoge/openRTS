@@ -14,7 +14,7 @@ gathered; it does not know the train's coordinate.
    voices (below).
 2. **The device** (done 2026-12-10, below), by the train's place on its route all along (testers
    2026-11-28: no odometer, no "Пуск" clearing it, in a simulator): "Платформа
-   А, следующая Б" some 200 m before the platform's end, "Следующая Б, двери
+   А, следующая Б" on arriving, "Следующая Б, двери
    закрываются" some 15 s after stopping, the welcome, "со всеми
    остановками", "конечная". No keyed route nor hidden key presses: the
    stops come from the train's path, the number from its timetable. A
@@ -145,12 +145,16 @@ the train's route (each stop's far end from `savpe_stops`):
   the first stop the welcome after 3 s ("добро пожаловать" + the last
   stop + "со всеми остановками"), at any stop "следующая Б, двери
   закрываются" by its timer (below);
-- moving, within 200 m before a stop's far end: "А, следующая Б", or "А,
-  конечная" at the last one;
-- moving, 1000 m before the last stop's far end (2026-12-25, testers):
-  "перед конечной", its name, "вещи", when there is a `перед конечной`
-  file (below). With the stop before nearer than that, right past it; with
-  less than 400 m to go, all of it on arriving, in one;
+- moving, 100 m before a stop's platform begins, 200 m before its far end
+  at the latest, once the stop before is behind: "А, следующая Б", or "А,
+  конечная" at the last one (2026-12-26, testers: on platforms of
+  310-580 m a short train stands at the beginning and never came within
+  200 m of the far end, so nothing was said);
+- moving, 1000 m before the last stop's far end (2026-12-25, testers;
+  with a platform over 500 m, 400 m before its arrival): "перед конечной",
+  its name, "вещи", when there is a `перед конечной` file (below). With the
+  stop before nearer than that, right past it, the arrival 200 m on or
+  more; with less than 400 m to go, all of it on arriving, in one;
 - a stop passed beyond its zone without standing (200 m, nearer by the
   next stop): "следующая" for the one after it.
 
@@ -538,7 +542,9 @@ counted), `USAVP_TRAIN` (the series it shows). The screen is the cab's own
     draft counted it all along, with no number and no ПУСК, taking the
     testers' "no distance" for that, while its cause was the installed
     САВПЭ of the trains with an ИТП, below);
-  - 5 "0.0";
+  - 5 the grade under the train in ‰, from its rear to its leading end:
+    uphill without a sign, downhill with a minus (2026-12-26, testers; "0.0"
+    before that);
   - 6 the cab signal's letter: "з" green, "ж" yellow, "б" white or none,
     "к" red-yellow or red;
   - 7 the metres to the next signal;
@@ -605,6 +611,14 @@ can choose it again.
   once the whole train is past its post. A multiple unit speeds up and
   slows down at 0.6 m/s² (strict) or 0.45 (easy), the same for every one
   (testers' figures).
+- **Switches** (2026-12-26, testers: a train taking a side track at
+  Ведмидивка): a switch's speed holds from the train signal before it
+  (at most 1500 m before), as two yellows mean it, till the whole train is
+  over the switch; without such a signal, at the switch itself.
+- **A minute more** (2026-12-26, testers) on the way to the first stop
+  after the start, for the brakes tried on the move, and another on the way
+  to the last one, for arriving at a red signal; with only two stops, both.
+  A hand-set arrival is called too early by the limits alone, without them.
 - **A passenger train** (2026-12-23, testers: a loco-hauled one speeds up
   far slower than a multiple unit). «Поезд: ЭП2К-025 + 16 ваг., 1063 т»
   in the window: the driven train. A locomotive with no coaches, or a

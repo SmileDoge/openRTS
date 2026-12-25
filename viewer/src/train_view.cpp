@@ -15600,6 +15600,14 @@ void TrainView::update_savpe_panel(const float elapsed) {
     if (signals_)
         if (const auto next = signals_->ahead(*unit.train); next.valid) in.signal_distance = static_cast<float>(next.distance);
     if (savpe_) in.place = savpe_->place();
+    // The grade it stands on, uphill the way it goes: from end to end, as
+    // the profile strip's.
+    if (const auto front = unit.train->front_end(), rear = unit.train->rear_end(); front && rear && unit.train->length() > 1.0) {
+        const auto* progress = dispatcher_->progress(unit.train->id());
+        const bool front_leads = progress ? progress->front_leads : !unit.train->rear_leads();
+        const double rise = front->pose().y - rear->pose().y;
+        in.grade = static_cast<float>((front_leads ? rise : -rise) / unit.train->length() * 1000.0);
+    }
     panel.update(elapsed, in);
     // ПУСК in the log: the way it counts, or why none (testers 2026-12-18:
     // an ЭД2Т with a made timetable showed no way after ПУСК).
@@ -15667,7 +15675,10 @@ void TrainView::open_savpe_maker() {
     simulation::savpe_mark_halts(source.stops, stations ? *stations : std::vector<std::string>{});
     source.stations_by_base = stations && !stations->empty();
     source.along = savpe_->all_along();
-    source.limits = simulation::savpe_route_limits(*network_, *limits_, *route, unit.speed_category());
+    // The train signals: a switch's speed holds from the one before it.
+    std::vector<simulation::MapSignal> guards;
+    if (const auto* units = signal_units(); units && signals_) guards = simulation::map_signals(*signals_, units->item_unit, units->database);
+    source.limits = simulation::savpe_route_limits(*network_, *limits_, *route, unit.speed_category(), guards);
     source.train_length = unit.train->length();
     for (const auto& car : unit.cars) {
         if (!car.definition || !car.definition->engine || car.definition->engine->max_velocity <= 0.0f) continue;

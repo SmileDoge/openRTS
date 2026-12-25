@@ -5,7 +5,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <iterator>
+#include <map>
 #include <optional>
+#include <utility>
 
 #include <openrts/formats/rolling_stock.hpp>
 #include <openrts/simulation/electronic_map.hpp>
@@ -68,8 +70,12 @@ constexpr double gravity = 9.81; // m/s²
 
 } // namespace
 
-SavpeLimits savpe_route_limits(const TrackNetwork& network, const SpeedLimits& limits, const TrainRoute& route, const TrainCategory category) {
+SavpeLimits savpe_route_limits(const TrackNetwork& network, const SpeedLimits& limits, const TrainRoute& route, const TrainCategory category,
+                               const std::span<const MapSignal> signals) {
     SavpeLimits out;
+    std::multimap<std::uint32_t, const MapSignal*> on_node;
+    for (const auto& s : signals)
+        if (!shunting_signal_name(s.name)) on_node.emplace(s.node, &s);
     double base = 0.0;
     for (const auto& leg : route.legs) {
         if (!leg.spans.empty()) {
@@ -80,10 +86,25 @@ SavpeLimits savpe_route_limits(const TrackNetwork& network, const SpeedLimits& l
                 limits.limits_on(span.node, span.from, span.to, span.forward, base + span.start, category, found);
                 for (const auto& [speed, at] : found) out.posts.push_back({at, speed});
             }
+            // The train signals facing the leg, by place.
+            std::vector<double> guards;
+            for (const auto& span : leg.spans) {
+                const auto [first_on, last_on] = on_node.equal_range(span.node);
+                for (auto it = first_on; it != last_on; ++it) {
+                    const auto& s = *it->second;
+                    const double in = span.forward ? s.offset - span.from : span.from - s.offset;
+                    if (s.forward == span.forward && in >= 0.0 && in <= span.length()) guards.push_back(span.start + in);
+                }
+            }
+            std::sort(guards.begin(), guards.end());
             for (const auto& junction : leg.junctions) {
                 const auto* node = network.node(junction.junction);
                 const float speed = turn_speed(node ? node->shape : nullptr, junction.branch, network.sections());
-                if (speed > 0.0f) out.turns.push_back({base + junction.distance, speed});
+                if (speed <= 0.0f) continue;
+                SavpeTurn turn{.at = base + junction.distance, .speed = speed};
+                const auto after = std::upper_bound(guards.begin(), guards.end(), junction.distance);
+                if (after != guards.begin() && junction.distance - *std::prev(after) <= savpe_guard_reach) turn.from = base + *std::prev(after);
+                out.turns.push_back(turn);
             }
             // The profile: the height at each span's ends and at every joint
             // of its sections between (a section is of one grade, so the
@@ -111,7 +132,7 @@ SavpeLimits savpe_route_limits(const TrackNetwork& network, const SpeedLimits& l
     for (auto& p : out.turns) p.speed = without_tolerance(p.speed);
     const auto by_place = [](const SavpeLimit& a, const SavpeLimit& b) { return a.at < b.at; };
     std::stable_sort(out.posts.begin(), out.posts.end(), by_place);
-    std::stable_sort(out.turns.begin(), out.turns.end(), by_place);
+    std::stable_sort(out.turns.begin(), out.turns.end(), [](const SavpeTurn& a, const SavpeTurn& b) { return a.at < b.at; });
     std::stable_sort(out.heights.begin(), out.heights.end(), [](const SavpeHeight& a, const SavpeHeight& b) { return a.at < b.at; });
     return out;
 }
@@ -175,10 +196,14 @@ double savpe_running_time(const SavpeLimits& limits, const double from, const do
         front[i] = speed_for(limit_at(limits.posts, at));
     }
     for (const auto& turn : limits.turns) {
+        // Its cell, and those from its signal on.
         const double cell_at = (turn.at - from) / ds + static_cast<double>(behind);
-        if (cell_at < 0.0 || cell_at > static_cast<double>(front.size() - 1)) continue;
-        auto& v = front[static_cast<std::size_t>(std::lround(cell_at))];
-        v = (std::min)(v, speed_for(turn.speed));
+        const double cell_from = turn.from >= 0.0 ? (std::min)((turn.from - from) / ds + static_cast<double>(behind), cell_at) : cell_at;
+        const auto last_cell = static_cast<double>(front.size() - 1);
+        if (cell_at < 0.0 || cell_from > last_cell) continue;
+        const auto first = static_cast<std::size_t>(std::lround((std::max)(cell_from, 0.0)));
+        const auto end = static_cast<std::size_t>(std::lround((std::min)(cell_at, last_cell)));
+        for (std::size_t k = first; k <= end; ++k) front[k] = (std::min)(front[k], speed_for(turn.speed));
     }
     // A higher limit once all of the train has passed: the lowest over its length.
     std::vector<double> v(n + 1);
@@ -247,6 +272,10 @@ void savpe_make_times(SavpeTimetable& timetable, const std::vector<double>& alon
                        : max_speed > 0.0f                          ? (std::min)(max_speed, savpe_suburban_speed)
                                                                    : savpe_suburban_speed;
     std::optional<std::size_t> last;
+    std::size_t final_stop = 0; // the last one it stops at
+    for (std::size_t i = 0; i < timetable.stops.size() && i < along.size(); ++i)
+        if (timetable.stops[i].stops) final_stop = i;
+    bool tried = false; // the brakes, on the first way
     double t = timetable.start;
     for (std::size_t i = 0; i < timetable.stops.size(); ++i) {
         auto& stop = timetable.stops[i];
@@ -254,8 +283,10 @@ void savpe_make_times(SavpeTimetable& timetable, const std::vector<double>& alon
         if (!stop.stops || i >= along.size()) continue;
         if (last) {
             t += savpe_running_time(limits, along[*last], along[i], train_length, most, driving, hauled);
+            stop.earliest = savpe_round_arrival(t);
+            if (!std::exchange(tried, true)) t += savpe_brake_test;
+            if (i == final_stop) t += savpe_red_ahead;
             t = savpe_round_arrival(t);
-            stop.earliest = t;
             if (stop.set_arrival >= 0.0) {
                 // Its day: within half a day of the earliest.
                 double hand = stop.set_arrival + std::floor(t / 86400.0) * 86400.0;

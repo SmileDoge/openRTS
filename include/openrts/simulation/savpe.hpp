@@ -311,7 +311,7 @@ struct SavpeAnnouncement {
     enum class Kind : std::uint8_t {
         welcome,   // at the first stop: "добро пожаловать, поезд следует до" the last, "со всеми остановками"
         departure, // standing ~15 s at a stop (or past it): "следующая" B, "двери закрываются"
-        arrival,   // ~200 m before a platform's far end: its name, "следующая" B, or "конечная"
+        arrival,   // before the platform (SavpeDevice::arrival_at): its name, "следующая" B, or "конечная"
         terminus,  // ~1000 m before the last one's: "перед конечной", its name, "вещи"
     };
     Kind kind = Kind::arrival;
@@ -322,12 +322,22 @@ struct SavpeAnnouncement {
 class SavpeDevice {
 public:
     // When it speaks (docs/savpe.md, stage 2).
+    // The arrival (arrival_at): so far before the platform begins, and
+    // arrival_before before its far end at the latest. A short train stops
+    // at a long platform's beginning (testers 2026-12-26: Тимашевская-1's
+    // are 310-550 m, Прокопьевск's 584; it never came within 200 m of the
+    // end, nothing was said).
+    static constexpr double arrival_lead = 100.0;    // m before the platform
     static constexpr double arrival_before = 200.0;  // m before the platform's far end
     // The last stop told of ahead (testers 2026-12-25): so far before its far
-    // end, or once the stop before is behind; with less than terminus_least
-    // to go it is said with the arrival, in one.
+    // end (terminus_lead before the arrival's place at the latest: a long
+    // platform), or once the stop before is behind; with less than
+    // terminus_least to go it is said with the arrival, in one. The arrival
+    // follows it no nearer than terminus_gap.
     static constexpr double terminus_before = 1000.0;
     static constexpr double terminus_least = 400.0;
+    static constexpr double terminus_lead = 400.0;
+    static constexpr double terminus_gap = 200.0;
     static constexpr float departure_after = 15.0f;  // s standing at a stop
     static constexpr double departure_lead = 15.0;   // s before the timetable's departure
     static constexpr float welcome_after = 3.0f;     // s standing at the first stop
@@ -414,6 +424,10 @@ public:
     [[nodiscard]] std::optional<double> along_by_km(float km) const;
     // How far past stop i's far end it is still at it (passed_beyond).
     [[nodiscard]] double beyond(std::size_t i) const noexcept;
+    // Where stop i's arrival is said, metres along the route: arrival_lead
+    // before its platform, arrival_before before its far end at the latest,
+    // not while still at the stop before.
+    [[nodiscard]] double arrival_at(std::size_t i) const noexcept;
 
     [[nodiscard]] const std::vector<SavpeStop>& stops() const noexcept { return stops_; }
     [[nodiscard]] const std::vector<double>& along() const noexcept { return along_; }
@@ -449,6 +463,7 @@ private:
     bool welcomed_ = false;
     bool moved_ = false; // gone on from a stop: no more welcome
     bool foretold_ = false; // the last stop told of ahead
+    std::optional<double> foretold_at_; // there, metres along
     bool powered_ = true;
     bool keyed_ = false;
     bool started_ = false; // keyed: the first ПУСК since the power came

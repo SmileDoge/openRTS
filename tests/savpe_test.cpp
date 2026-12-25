@@ -99,7 +99,7 @@ void device_checks() {
     check(!heard.empty() && heard[0].files == std::vector<std::string>{"welk.wav", "c.wav", "vsemi.wav"},
           "the welcome: the last stop, all stops");
     check(heard.size() > 1 && heard[1].files == std::vector<std::string>{"sled.wav", "b.wav", "dver.wav"}, "leaving: next B, doors closing");
-    // To the second: its arrival 200 m before the far end, then standing.
+    // To the second: its arrival 100 m before the platform, then standing.
     heard.clear();
     run(990.0, 2990.0, 20.0f, 100.0f);
     check(heard.size() == 1 && heard[0].kind == Kind::arrival && heard[0].stop == 1
@@ -131,18 +131,19 @@ void device_checks() {
         check(said.size() == 2 && said[0].second.kind == Kind::terminus && std::abs(said[0].first - 5000.0) < 3.0 &&
                   said[0].second.files == Files{"pered.wav", "c.wav", "veschi.wav"},
               "1000 m before the last: перед конечной, its name, вещи");
-        check(said.size() == 2 && said[1].second.kind == Kind::arrival && std::abs(said[1].first - 5800.0) < 3.0 &&
+        check(said.size() == 2 && said[1].second.kind == Kind::arrival && std::abs(said[1].first - 5700.0) < 3.0 &&
                   said[1].second.files == Files{"c.wav", "konech.wav"},
-              "200 m before it: its name, конечная");
+              "100 m before its platform: its name, конечная");
         // The stop before 700 m from it, passed: its next stop first, then the last ahead.
         said = ride({1000.0, 5300.0, 6000.0}, 5000.0, phrases);
         check(said.size() == 3 && said[0].second.kind == Kind::departure && said[1].second.kind == Kind::terminus &&
-                  said[1].first > 5500.0 && said[2].second.files == Files{"c.wav", "konech.wav"},
-              "the stop before nearer than 1000 m: told of right past it");
+                  said[1].first > 5500.0 && said[2].second.files == Files{"c.wav", "konech.wav"} && said[2].first - said[1].first > 199.0 &&
+                  said[2].first <= 5802.0,
+              "the stop before nearer than 1000 m: told of right past it, the arrival 200 m on");
         check(!said.empty() && said[0].second.files == Files{"sled.wav", "c.wav", "konech.wav", "dver.wav"},
               "leaving for the last: следующая, its name, конечная, the doors");
         // Nearer still: all of it on arriving, in one.
-        said = ride({1000.0, 5500.0, 6000.0}, 5710.0, phrases);
+        said = ride({1000.0, 5350.0, 6000.0}, 5610.0, phrases);
         check(said.size() == 1 && said[0].second.files == Files{"pered.wav", "c.wav", "konech.wav", "veschi.wav"},
               "under 400 m to go: one announcement, all four (" + std::to_string(said.size()) + ")");
         // No "перед конечной": as before.
@@ -155,6 +156,32 @@ void device_checks() {
         check(was.update(5100.0, 20.0f, 0.1f).size() == 1, "in the last kilometre: told of");
         now.carry_on(was);
         check(now.update(5110.0, 20.0f, 0.1f).empty() && now.arrival_files(2) == Files{"c.wav", "konech.wav"}, "carried on: not again");
+        // A long platform (testers 2026-12-26: 310-584 m, a short train
+        // standing at its beginning): said before the platform begins.
+        const auto kept = stops;
+        for (const double length : {60.0, 550.0}) {
+            stops[1].length = stops[2].length = length;
+            const double lead = (std::max)(200.0, length + 100.0);
+            said = ride({1000.0, 3000.0, 6000.0}, 3300.0, phrases);
+            check(said.size() == 2 && said[0].second.kind == Kind::terminus && std::abs(said[0].first - (std::min)(5000.0, 5600.0 - lead)) < 3.0 &&
+                      said[1].second.kind == Kind::arrival && std::abs(said[1].first - (6000.0 - lead)) < 3.0,
+                  "the last stop's platform of " + std::to_string(length) + " m: its announcements before it");
+            SavpeDevice train(stops, {1000.0, 3000.0, 6000.0}, phrases);
+            std::vector<double> at_b;
+            for (double at = 1500.0; at < 3000.0 - length + 60.0; at += 2.0)
+                for (const auto& a : train.update(at, 20.0f, 0.1f))
+                    if (a.kind == Kind::arrival) at_b.push_back(at);
+            check(length < 100.0 ? at_b.size() <= 1 : at_b.size() == 1 && std::abs(at_b[0] - 2350.0) < 3.0,
+                  "a train stopping at the platform's beginning: heard");
+        }
+        // The stop before right in front of a long platform: not while still at it.
+        stops[1].length = 200.0;
+        stops[2].length = 550.0;
+        {
+            const SavpeDevice close(stops, {1000.0, 5300.0, 6000.0}, phrases);
+            check(close.arrival_at(2) >= 5300.0 + close.beyond(1) && close.arrival_at(2) <= 5800.0, "the arrival once the stop before is behind");
+        }
+        stops = kept;
         check(savpe_standing_text(30) == "0:30" && savpe_standing_text(750) == "12:30" && savpe_standing_text(3900) == "1:05:00", "a standing time in words");
     }
     // A stop gone by without standing: the next one announced past it.
@@ -305,6 +332,14 @@ void panel_checks() {
               t(7) == u"300",
           "with a train: the limit, the speed, the star, the distance standing, the signal and its distance");
     check(t(9) == u"03:00*" && t(8).empty() && t(10) == u"30", "the time to the next stop's arrival, not late, the speed it takes");
+    in.grade = 8.26f;
+    panel.update(0.1f, in);
+    const bool up = t(5) == u"8.3";
+    in.grade = -12.04f;
+    panel.update(0.1f, in);
+    check(up && t(5) == u"-12.0", "the grade under the train: uphill without a sign, downhill with a minus");
+    check(simulation::savpe_grade_text(-0.04f) == u"0.0" && simulation::savpe_grade_text(-0.06f) == u"-0.1" && simulation::savpe_grade_text({}) == u"0.0",
+          "no \"-0.0\"; not known: 0.0");
     in.aspect = 1;
     panel.update(0.1f, in);
     check(t(6) == u"к", "КЖ: к");
@@ -373,7 +408,14 @@ void timetable_checks() {
     check(long_train > short_train + 5.0, "a higher limit once the whole train has passed");
     SavpeLimits turn = flat;
     turn.turns = {{1000.0, 40.0f / 3.6f}};
-    check(savpe_running_time(turn, 0.0, 2000.0, 100.0, 0.0f, plain) > run + 5.0, "a switch off the straight slows it");
+    const double at_switch = savpe_running_time(turn, 0.0, 2000.0, 100.0, 0.0f, plain);
+    check(at_switch > run + 5.0, "a switch off the straight slows it");
+    // Its speed from the signal before it (two yellows): 300 m at 40 instead of 72 km/h.
+    turn.turns[0].from = 700.0;
+    const double from_signal = savpe_running_time(turn, 0.0, 2000.0, 100.0, 0.0f, plain);
+    check(std::abs(from_signal - at_switch - (300.0 / (40.0 / 3.6) - 300.0 / 20.0)) < 1.5,
+          "the switch's speed from its signal on (" + std::to_string(from_signal - at_switch) + " s more)");
+    check(savpe_running_time(turn, 900.0, 2900.0, 100.0, 0.0f, plain) < from_signal, "a train starting past the signal: from its start");
     check(savpe_running_time(flat, 0.0, 2000.0, 0.0, 0.0f, savpe_strict) < savpe_running_time(flat, 0.0, 2000.0, 0.0, 0.0f, savpe_easy),
           "strict is quicker than easy");
 
@@ -425,15 +467,17 @@ void timetable_checks() {
     savpe_make_times(timetable, along, flat, 0.0, 0.0f);
     const auto& s = timetable.stops;
     const double first = savpe_running_time(flat, 0.0, 2000.0, 0.0, 0.0f, savpe_strict);
-    check(s[0].arrival < 0.0 && s[0].departure == 43200.0 && s[1].arrival == savpe_round_arrival(43200.0 + first) &&
+    // A minute more to the first stop (the brakes tried) and to the last (a red signal ahead).
+    check(s[1].earliest == savpe_round_arrival(43200.0 + first) && s[2].arrival - s[2].earliest == savpe_red_ahead, "its earliest: without the minutes");
+    check(s[0].arrival < 0.0 && s[0].departure == 43200.0 && s[1].arrival == savpe_round_arrival(43200.0 + first + savpe_brake_test) &&
               s[1].departure == s[1].arrival + 30.0 &&
               s[2].arrival > s[1].departure && s[2].departure < 0.0,
           "the times: the start, each run and standing, no departure from the last");
     timetable.stops[1].stops = false;
     savpe_make_times(timetable, along, flat, 0.0, 0.0f);
     check(s[1].arrival < 0.0 && s[1].departure < 0.0 &&
-              s[2].arrival == savpe_round_arrival(43200.0 + savpe_running_time(flat, 0.0, 5000.0, 0.0, 0.0f, savpe_strict)),
-          "an unticked stop passed at speed");
+              s[2].arrival == savpe_round_arrival(43200.0 + savpe_running_time(flat, 0.0, 5000.0, 0.0, 0.0f, savpe_strict) + savpe_brake_test + savpe_red_ahead),
+          "an unticked stop passed at speed; the only way: both minutes");
     {
         // On 30 s: down when less than 5 s past, else up (testers 2026-12-21).
         const double at = 14.0 * 3600.0 + 5.0 * 60.0;
@@ -777,7 +821,8 @@ void hand_arrival_checks() {
     const std::vector<double> along = {0.0, 2000.0, 5000.0};
     savpe_make_times(timetable, along, flat, 0.0, 0.0f);
     auto& s = timetable.stops;
-    const double earliest = s[1].arrival;
+    const double earliest = s[1].earliest;
+    check(s[1].arrival == earliest + savpe_brake_test, "worked out: a minute after the earliest");
     const double run_bc = s[2].arrival - s[1].departure;
     s[1].set_arrival = earliest + 120.0;
     savpe_make_times(timetable, along, flat, 0.0, 0.0f);
@@ -880,11 +925,11 @@ void hauled_checks() {
     timetable.kind = SavpeTrainKind::passenger;
     savpe_make_times(timetable, along, flat, 0.0, 0.0f);
     const double own_rates = savpe_running_time(flat, 0.0, 6000.0, 0.0, 0.0f, savpe_passenger_strict);
-    check(std::abs(own_rates - 343.3) < 1.0 && timetable.stops[1].arrival == savpe_round_arrival(43200.0 + own_rates) && timetable.stops[1].arrival > as_unit,
+    check(std::abs(own_rates - 343.3) < 1.0 && timetable.stops[1].arrival == savpe_round_arrival(43200.0 + own_rates + savpe_brake_test + savpe_red_ahead) && timetable.stops[1].arrival > as_unit,
           "a passenger train without its traction: 0.15 m/s² up, 0.4 down (" + std::to_string(own_rates) + " s)");
     timetable.hauled = hauled;
     savpe_make_times(timetable, along, flat, 0.0, 0.0f);
-    check(timetable.stops[1].arrival == savpe_round_arrival(43200.0 + strict) && timetable.stops[1].arrival > as_unit,
+    check(timetable.stops[1].arrival == savpe_round_arrival(43200.0 + strict + savpe_brake_test + savpe_red_ahead) && timetable.stops[1].arrival > as_unit,
           "a passenger train's times by its traction");
 
     // Its lines in the file; a force typed over kept.

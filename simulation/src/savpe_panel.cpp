@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 
 namespace openrts::simulation {
 
@@ -42,6 +43,14 @@ namespace {
 }
 
 } // namespace
+
+std::u16string savpe_grade_text(const std::optional<float> grade) {
+    // Rounded first: no "-0.0".
+    const long tenths = grade && std::isfinite(*grade) ? std::lround(std::clamp(*grade, -999.0f, 999.0f) * 10.0f) : 0L;
+    char text[16];
+    std::snprintf(text, sizeof text, "%s%ld.%ld", tenths < 0 ? "-" : "", std::abs(tenths) / 10, std::abs(tenths) % 10);
+    return ascii16(text);
+}
 
 SavpeControls savpe_controls(const std::vector<formats::EngineParameter>& parameters) {
     SavpeControls c;
@@ -348,7 +357,7 @@ void SavpePanel::show(const SavpePanelInputs& in) {
     if (star_) t[3] = u"*";
     t[4] = u"0";
     if (counting_ && in.place && target_ < along_.size()) t[4] = number16((std::max)(0L, std::lround((along_[target_] - *in.place) / 100.0)));
-    t[5] = u"0.0";
+    t[5] = savpe_grade_text(in.grade);
     t[6] = signal_letter(in.aspect);
     t[7] = in.signal_distance >= 0.0f ? number16((std::min)(9999L, std::lround(in.signal_distance))) : std::u16string(u"0");
     // The timetable: the time left to the departure (standing at a stop)

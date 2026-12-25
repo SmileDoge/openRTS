@@ -238,7 +238,8 @@ std::optional<simulation::SavpeTimetable> SavpeMaker::draw() {
         dirty_ = true;
     }
     ImGui::TextWrapped("%s", tr("Tick the stops the train makes; the standing goes in steps of 30 s. The times come from the path's "
-                                "permanent limits and switches."));
+                                "permanent limits and switches, a minute more to the first stop (the brakes tried) and to the last "
+                                "(a red signal ahead)."));
     ImGui::TextWrapped("%s", tr("An arrival may be typed in (hh:mm or hh:mm:ss, then Enter): the departure follows by the standing, the "
                                 "times after it from there; «by the limits» gives the worked-out one back."));
     if (source_.stations_by_base)

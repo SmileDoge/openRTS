@@ -54,7 +54,11 @@ struct SavpePanelInputs {
     std::uint32_t aspect = 8;     // the cab's locomotive signal (Cabin::Signal: 0 К, 1 КЖ, 2 Б, 3-5 Ж, 6-7 З), 8: none
     float signal_distance = -1.0f; // m to the next signal, -1: none
     std::optional<double> place;  // the leading end in metres along the route (SavpeDevice's), none: not known
+    std::optional<float> grade;   // under the train, per mille, + uphill the way it goes; none: not known
 };
+// The grade as the screen writes it: tenths, uphill without a sign, downhill
+// with a minus (testers 2026-12-26).
+[[nodiscard]] std::u16string savpe_grade_text(std::optional<float> grade);
 
 // The device's screen and keys. Its pages as the installed one's: power on,
 // some 10 s of its name with a blinking block, then the run screen (the

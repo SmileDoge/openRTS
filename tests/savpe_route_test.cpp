@@ -11,6 +11,8 @@
 #include <openrts/formats/track_database.hpp>
 #include <openrts/formats/track_sections.hpp>
 #include <openrts/simulation/dispatcher.hpp>
+#include <openrts/simulation/electronic_map.hpp>
+#include <openrts/simulation/speed_limits.hpp>
 #include <openrts/simulation/track_network.hpp>
 #include <openrts/simulation/train_route.hpp>
 
@@ -132,6 +134,26 @@ int main() {
         // Along the whole line: nothing said.
         for (int i = 0; i < 280; ++i) voice.update(50.0 + 10.0 * i, -1.0f, 10.0f, 1.0f, nullptr, nullptr, vfs);
         check(voice.said().empty() && voice.place() && *voice.place() > 2800.0, "it follows the train and says nothing");
+    }
+    // Switches off the straight on a route: each one's speed from the train
+    // signal before it that faces the train.
+    {
+        auto route = simulation::build_route(*network, to(2900.0));
+        for (const double at : {300.0, 900.0, 1000.0, 2800.0}) route.legs[0].junctions.push_back({.junction = 999, .distance = at});
+        const simulation::SpeedLimits limits(*network, 0.0f);
+        // Node 1's offsets: 50 m more than the route's metres.
+        const std::vector<simulation::MapSignal> signals = {
+            {.object = 1, .node = 1, .offset = 750.0, .forward = true, .name = "Н"},   // 700 m
+            {.object = 2, .node = 1, .offset = 900.0, .forward = false, .name = "Ч2"}, // facing the other way
+            {.object = 3, .node = 1, .offset = 1000.0, .forward = true, .name = "М5"}, // a shunting one
+            {.object = 4, .node = 2, .offset = 900.0, .forward = true, .name = "Н9"},  // on another track
+        };
+        const auto bare = simulation::savpe_route_limits(*network, limits, route, simulation::TrainCategory::passenger);
+        const auto known = simulation::savpe_route_limits(*network, limits, route, simulation::TrainCategory::passenger, signals);
+        check(bare.turns.size() == 4 && bare.turns[1].from < 0.0 && std::abs(bare.turns[1].speed * 3.6f - 40.0f) < 0.1f, "no signals: at the switches");
+        check(known.turns.size() == 4 && known.turns[0].from < 0.0 && std::abs(known.turns[1].from - 700.0) < 0.1 && std::abs(known.turns[2].from - 700.0) < 0.1 &&
+                  known.turns[1].at == 900.0 && known.turns[3].from < 0.0,
+              "both switches past the signal from it; one before it and one 2 km on by themselves");
     }
     if (failures == 0) std::cout << "savpe route: ok\n";
     return failures == 0 ? 0 : 1;
