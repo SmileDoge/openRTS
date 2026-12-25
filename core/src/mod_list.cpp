@@ -274,6 +274,7 @@ template <typename Change> ModListResult change_list(const fs::path& root, const
     const auto file = root / "openrts.ini";
     std::string text;
     if (!read_file(file, text)) return ModListResult::not_read;
+    text = installation_text(std::move(text)); // written back as UTF-8
     const auto now = without_repeats(parse_installation_config(text).mods);
     auto mods = now;
     change(mods);

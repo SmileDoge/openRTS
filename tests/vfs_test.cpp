@@ -277,6 +277,14 @@ void test_mod_list(const fs::path& root) {
           "moved in the file");
     check(core::set_mod_listed(root, "b", false) == core::ModListResult::done && read_bytes(ini) == "; mine\n[Mods]\n2 = hd ; note\n", "switched off in the file");
     check(!fs::exists(root / "openrts.ini.new"), "nothing left beside it");
+    // Saved by Notepad as ANSI (cp1251): «моды» and «звуки» by their bytes.
+    write_file(ini, "[Mods]\n1 = \xEC\xEE\xE4\xFB\n2 = \xE7\xE2\xF3\xEA\xE8\n");
+    check(core::load_installation_config(root).mods == Mods{"моды", "звуки"}, "a Cyrillic name in an ANSI openrts.ini");
+    check(core::set_mod_listed(root, "Звуки", true) == core::ModListResult::done && read_bytes(ini).find("\xEC\xEE\xE4\xFB") != std::string::npos,
+          "listed already: the file not written");
+    check(core::set_mod_listed(root, "hd", true) == core::ModListResult::done && read_bytes(ini) == "[Mods]\n1 = моды\n2 = звуки\n3 = hd\n",
+          "changed: written as UTF-8");
+    write_file(ini, "; mine\n[Mods]\n2 = hd ; note\n");
 #ifdef _WIN32 // elsewhere a file is renamed over whatever its own rights
     fs::permissions(ini, fs::perms::owner_read, fs::perm_options::replace);
     check(core::set_mod_listed(root, "c", true) == core::ModListResult::not_written && read_bytes(ini) == "; mine\n[Mods]\n2 = hd ; note\n" &&

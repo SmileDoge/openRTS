@@ -220,9 +220,10 @@ The start menu's "Mods" tab shows what lies in `MODS_OPENRTS` and what
 - a mod switched off leaves the file; its line is commented out instead when
   it has a comment of its own;
 - the result is read back as the game reads it before it is written, and
-  written beside the file, then renamed over it. A file that is not UTF-8
-  text, one that cannot be written and a name with a `;` are told in the tab,
-  the file left as it was.
+  written beside the file, then renamed over it. A file Notepad saved as
+  ANSI (cp1251) is read as such, by the game too, and written back as UTF-8.
+  A UTF-16 file, one that cannot be written and a name with a `;` are told in
+  the tab, the file left as it was.
 
 The running game keeps the mods it started with.
 

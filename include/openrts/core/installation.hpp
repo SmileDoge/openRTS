@@ -58,6 +58,10 @@ std::size_t mount_new_built_routes(Vfs& vfs, const std::filesystem::path& root);
 // `folders`: the routes' folders, in the same order.
 void tell_routes_apart(std::vector<std::string>& names, const std::vector<std::string>& folders);
 
+// openrts.ini's bytes as UTF-8: one Notepad saved as ANSI is cp1251 (a
+// Cyrillic mod's name in it was not found). UTF-16 stays as it is, unread.
+[[nodiscard]] std::string installation_text(std::string bytes);
+
 // The folder the running program is in.
 [[nodiscard]] std::filesystem::path program_directory();
 // openRTS's own packs: PACKS beside the program (the release's thunder,

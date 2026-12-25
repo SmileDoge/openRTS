@@ -8,6 +8,8 @@
 #include <string_view>
 #include <system_error>
 
+#include <openrts/core/cp1251.hpp>
+
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -65,7 +67,12 @@ namespace {
 InstallationConfig load_installation_config(const fs::path& root) {
     std::ifstream input(root / "openrts.ini", std::ios::binary);
     if (!input) return {};
-    return parse_installation_config(std::string(std::istreambuf_iterator<char>(input), {}));
+    return parse_installation_config(installation_text(std::string(std::istreambuf_iterator<char>(input), {})));
+}
+
+std::string installation_text(std::string bytes) {
+    if (bytes.starts_with("\xFF\xFE") || bytes.starts_with("\xFE\xFF") || valid_utf8(bytes)) return bytes;
+    return cp1251_to_utf8(bytes);
 }
 
 InstallationConfig parse_installation_config(const std::string_view file) {

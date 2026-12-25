@@ -47,7 +47,7 @@ const volcanic_half_width: f32 = 7000.0;
 const pi: f32 = 3.14159265;
 
 struct VertexOut {
-    @builtin(position) clip: vec4<f32>,
+    @builtin(position) @invariant clip: vec4<f32>,
     @location(0) ndc: vec2<f32>,
 };
 
