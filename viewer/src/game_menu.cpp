@@ -692,7 +692,7 @@ void draw_main(GameMenuState& state, const ViewerScene& scene, const GameMenuFra
     // The driven train's own window (the САВПЭ timetable maker, the tail's
     // check, the brakes' state, ...): the old panel's Train tab, which the
     // tiles hid (testers 2026-12-17).
-    if (tile(tr("Train"), tr("САВПЭ timetable, the tail's check, the brakes"), "", size, false, Icon::train, !scene.has_train_panel())) {
+    if (tile(tr("Train"), tr("the timetable, the tail's check, the brakes"), "", size, false, Icon::train, !scene.has_train_panel())) {
         result.train_panel = true;
         state.open = false;
     }

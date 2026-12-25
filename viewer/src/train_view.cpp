@@ -12736,6 +12736,33 @@ void TrainView::brake_log_header() {
     f << tape::journal_extra_header() << "\r\n";
 }
 
+namespace {
+
+// What a train is made of, for its kind of traffic (tape::train_kind).
+[[nodiscard]] tape::TrainMakeup makeup_of(const simulation::Train& train) {
+    tape::TrainMakeup makeup;
+    for (const auto& c : train.cars()) {
+        if (!c.definition) continue;
+        ++makeup.cars;
+        makeup.length += c.definition->length;
+        if (c.definition->engine) {
+            const bool seated = c.definition->passenger_capacity > 0.0f;
+            makeup.seated_engines += seated ? 1 : 0;
+            if (c.definition->engine->max_power >= tape::traction_power_w) {
+                ++makeup.traction;
+                makeup.seated_traction += seated ? 1 : 0;
+            }
+        } else if (c.definition->kind == formats::WagonKind::passenger) {
+            ++makeup.passenger_cars;
+        } else if (c.definition->kind == formats::WagonKind::freight) {
+            ++makeup.freight_cars;
+        }
+    }
+    return makeup;
+}
+
+} // namespace
+
 void TrainView::log_brakes(const double dt) {
     if (!brake_log_) return;
     const auto at = tape_car();
@@ -12899,25 +12926,7 @@ void TrainView::log_brakes(const double dt) {
         else if (u == 0 && savpe_panel_ && savpe_panel_->train()) extra.train_number = savpe_panel_->train();
         // The kind of traffic: a multiple unit by the makeup, else by the
         // number, else by the cars when all of one kind (tape::train_kind).
-        tape::TrainMakeup makeup;
-        for (const auto& c : cars) {
-            if (!c.definition) continue;
-            ++makeup.cars;
-            makeup.length += c.definition->length;
-            if (c.definition->engine) {
-                const bool seated = c.definition->passenger_capacity > 0.0f;
-                makeup.seated_engines += seated ? 1 : 0;
-                if (c.definition->engine->max_power >= tape::traction_power_w) {
-                    ++makeup.traction;
-                    makeup.seated_traction += seated ? 1 : 0;
-                }
-            } else if (c.definition->kind == formats::WagonKind::passenger) {
-                ++makeup.passenger_cars;
-            } else if (c.definition->kind == formats::WagonKind::freight) {
-                ++makeup.freight_cars;
-            }
-        }
-        extra.kind = tape::train_kind(makeup, extra.train_number);
+        extra.kind = tape::train_kind(makeup_of(train), extra.train_number);
         // The emergency's cause: the engine's request as the model tells it
         // (the ЭПК's exhaust: the КЛУБ's КОН or the ЭПК; the valve in VI);
         // a DLL's vent of its own unknown, left empty. The fronts' started
@@ -14674,6 +14683,10 @@ void TrainView::update_extra_sounds(const float elapsed, const ViewerCamera& cam
     extra_sounds_->update(elapsed, trains, camera.eye(), outside_gain_, squeal, sound);
 }
 
+bool TrainView::hauled_passenger() const {
+    return !units_.empty() && units_.front().role == Role::driven && units_.front().train && tape::hauled_passenger(makeup_of(*units_.front().train));
+}
+
 void TrainView::update_savpe(const float elapsed, audio::AudioEngine* sound) {
     const auto off = [&] {
         if (!savpe_) return;
@@ -14715,9 +14728,12 @@ void TrainView::update_savpe(const float elapsed, audio::AudioEngine* sound) {
     savpe_beeps_ = 0;
     const bool go = std::exchange(savpe_go_, false);
     const bool chosen = std::exchange(savpe_chosen_, false);
-    if (own_savpe_ != 1 || units_.empty() || units_.front().role != Role::driven || !network_ || !vfs_ || !dispatcher_ ||
-        (legacy_ && !legacy_->savpe_stubbed() && !legacy_->savpe_beside()))
-        return off();
+    if (units_.empty() || units_.front().role != Role::driven || !network_ || !vfs_ || !dispatcher_) return off();
+    // A passenger train behind a locomotive has its timetable with no САВПЭ
+    // too (testers 2026-12-25: the САВПЭ is the electric trains').
+    const bool device = own_savpe_ == 1 && (!legacy_ || legacy_->savpe_stubbed() || legacy_->savpe_beside());
+    const bool coaches = hauled_passenger();
+    if (!device && !coaches) return off();
     auto& unit = units_.front();
     // The car with the САВПЭ (its Usavp.dll naming the САВПЭ's «Сеть» or
     // screen, LegacyConsist::is_savpe_library) and its script: its voice is
@@ -14737,7 +14753,8 @@ void TrainView::update_savpe(const float elapsed, audio::AudioEngine* sound) {
         return out;
     };
     std::optional<core::VirtualPath> script;
-    if (legacy_) {
+    if (!device) {
+    } else if (legacy_) {
         if (const auto player = legacy_->player(); player < unit.cars.size()) script = script_of(unit.cars[player]);
     } else {
         for (std::size_t i = 0; i < unit.cars.size() && !script; ++i) script = script_of(unit.cars[i]);
@@ -14778,10 +14795,10 @@ void TrainView::update_savpe(const float elapsed, audio::AudioEngine* sound) {
         savpe_no_route_told_ = id;
         std::cout << tr("САВПЭ: the train has no path (an activity, a timetable or a path it was put on): no stops to announce") << '\n';
     }
-    if (!script || !route) return off();
+    if ((!script && !coaches) || !route) return off();
     const SavpeVoice::Setup setup{.train = id,
                                   .route = route,
-                                  .script = *script,
+                                  .script = script.value_or(core::VirtualPath{}),
                                   .route_folder = std::string(route_.filename()),
                                   .timetable = savpe_timetable_ ? &*savpe_timetable_ : nullptr,
                                   .timetable_version = savpe_timetable_version_,
@@ -14932,6 +14949,7 @@ void TrainView::toggle_savpe_timetable() {
 SavpeTimetableWindow::Now TrainView::savpe_window_now() {
     SavpeTimetableWindow::Now now;
     now.has_device = savpe_ != nullptr;
+    now.passenger = hauled_passenger();
     now.clock = day_time_;
     if (!units_.empty() && units_.front().train) now.speed = static_cast<float>(units_.front().train->speed());
     if (savpe_timetable_) {
@@ -15175,21 +15193,11 @@ void TrainView::open_savpe_maker() {
     // A loco-hauled train (not a multiple unit, as the brake journal tells
     // it): its traction for a passenger train's times (2026-12-23, testers).
     std::vector<const formats::WagonDefinition*> definitions;
-    tape::TrainMakeup makeup;
-    for (const auto& car : unit.train->cars()) {
-        if (!car.definition) continue;
-        definitions.push_back(car.definition);
-        ++makeup.cars;
-        makeup.length += car.definition->length;
-        if (!car.definition->engine) continue;
-        const bool seated = car.definition->passenger_capacity > 0.0f;
-        makeup.seated_engines += seated ? 1 : 0;
-        if (car.definition->engine->max_power >= tape::traction_power_w) {
-            ++makeup.traction;
-            makeup.seated_traction += seated ? 1 : 0;
-        }
-    }
+    for (const auto& car : unit.train->cars())
+        if (car.definition) definitions.push_back(car.definition);
+    const auto makeup = makeup_of(*unit.train);
     if (!tape::multiple_unit(makeup)) source.hauled = simulation::savpe_hauled(definitions);
+    source.passenger = tape::hauled_passenger(makeup) && source.hauled;
     source.clock = day_time_;
     source.line = savpe_->line();
     source.odd_direction = savpe_->odd_direction();
@@ -16550,10 +16558,26 @@ void TrainView::draw_panel() {
             if (legacy_) legacy_->set_own_klub(own_klub_ == 1);
             if (legacy_) legacy_->set_own_brakes(own_brakes_ == 1, brake_numbers_ == 1);
         }
-        // openRTS's САВПЭ's timetable (docs/savpe.md, stage 4): made here, taken at once.
-        if (savpe_) {
-            ImGui::SeparatorText("САВПЭ");
+        // A passenger train's timetable, apart from the САВПЭ, which is the
+        // electric trains' (testers 2026-12-25).
+        const bool coaches = hauled_passenger();
+        if (coaches) {
+            ImGui::SeparatorText(tr("Passenger train's timetable"));
             if (savpe_timetable_)
+                ImGui::TextWrapped("%s", trf("Goes by the timetable of train %u (made on the path %s).", savpe_timetable_->number,
+                                             savpe_timetable_->path.c_str()).c_str());
+            if (network_game_) ImGui::TextWrapped("%s", tr("A passenger train's timetable is made in single player."));
+            else if (!savpe_) ImGui::TextWrapped("%s", tr("The train needs a path: an activity, a timetable or the path of the start menu."));
+            else if (ImGui::Button(tr("Passenger train's timetable..."))) open_savpe_maker();
+            if (savpe_ && ImGui::Button(savpe_window_.is_open() ? tr("Hide the timetable (Ctrl+F11)") : tr("Show the timetable (Ctrl+F11)")))
+                toggle_savpe_timetable();
+        }
+        // openRTS's САВПЭ's timetable (docs/savpe.md, stage 4): made here, taken at once.
+        if (savpe_ && !savpe_->silent()) {
+            ImGui::SeparatorText("САВПЭ");
+            if (coaches) {
+                // Above, with its timetable.
+            } else if (savpe_timetable_)
                 ImGui::TextWrapped("%s", trf("Goes by the timetable of train %u (made on the path %s).", savpe_timetable_->number,
                                              savpe_timetable_->path.c_str()).c_str());
             else
@@ -16567,11 +16591,11 @@ void TrainView::draw_panel() {
                 ImGui::TextWrapped("%s", tr("The САВПЭ waits for ПУСК: the first ПУСК gives the welcome; then ТЕСТ takes the pause (the star) off, "
                                             "the next stop comes 15 s before the departure."));
             // The timetable while driving (also Ctrl+F11).
-            if (ImGui::Button(savpe_window_.is_open() ? tr("Hide the САВПЭ timetable (Ctrl+F11)") : tr("Show the САВПЭ timetable (Ctrl+F11)")))
+            if (!coaches && ImGui::Button(savpe_window_.is_open() ? tr("Hide the САВПЭ timetable (Ctrl+F11)") : tr("Show the САВПЭ timetable (Ctrl+F11)")))
                 toggle_savpe_timetable();
             if (network_game_)
                 ImGui::TextWrapped("%s", tr("A САВПЭ timetable is made in single player; here it is taken by the train's number."));
-            else if (ImGui::Button(tr("Make a САВПЭ timetable...")))
+            else if (!coaches && ImGui::Button(tr("Make a САВПЭ timetable...")))
                 open_savpe_maker();
         }
         draw_end_cock_test(train, driven);

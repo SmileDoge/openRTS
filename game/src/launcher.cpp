@@ -1737,7 +1737,7 @@ void Launcher::State::draw_single(const float height) {
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn();
                 ImGui::TableNextColumn();
-                hint(tr("Electric trains with a САВПЭ (ЭД4М, ЭД2Т and others) and openRTS's САВПЭ: its timetable maker opens once the train stands on its path."));
+                hint(tr("Electric trains with openRTS's САВПЭ (ЭД4М, ЭД2Т and others), passenger trains behind a locomotive: the timetable maker opens once the train stands on its path."));
             }
             const char* spawns[4];
             for (int i = 0; i < 4; ++i) spawns[i] = tr(spawn_names[i]);

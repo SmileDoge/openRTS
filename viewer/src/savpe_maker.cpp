@@ -73,6 +73,7 @@ void SavpeMaker::open(Source source, const simulation::SavpeTimetable* current) 
         }
     }
     if (!draft_.hauled) draft_.kind = simulation::SavpeTrainKind::multiple_unit;
+    else if (source_.passenger) draft_.kind = simulation::SavpeTrainKind::passenger;
     draft_.path = source_.path;
     number_.fill(0);
     if (draft_.number) std::snprintf(number_.data(), number_.size(), "%u", draft_.number);
@@ -109,7 +110,8 @@ std::optional<simulation::SavpeTimetable> SavpeMaker::save(const bool replace) {
         message_ = trf("Could not write %s", reinterpret_cast<const char*>(name.c_str()));
         return std::nullopt;
     }
-    message_ = trf("Train %u saved; the САВПЭ goes by it now.", draft_.number);
+    message_ = source_.passenger ? trf("Train %u saved; it goes by this timetable now.", draft_.number)
+                                 : trf("Train %u saved; the САВПЭ goes by it now.", draft_.number);
     return draft_;
 }
 
@@ -118,7 +120,8 @@ std::optional<simulation::SavpeTimetable> SavpeMaker::draw() {
     if (!open_) return std::nullopt;
     if (dirty_) recompute();
     ImGui::SetNextWindowSize(ImVec2(700.0f, 620.0f), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin(tr("САВПЭ timetable###savpe_maker"), &open_, ImGuiWindowFlags_NoCollapse)) {
+    if (!ImGui::Begin(source_.passenger ? tr("Passenger train's timetable###savpe_maker") : tr("САВПЭ timetable###savpe_maker"), &open_,
+                      ImGuiWindowFlags_NoCollapse)) {
         ImGui::End();
         return std::nullopt;
     }
@@ -126,7 +129,8 @@ std::optional<simulation::SavpeTimetable> SavpeMaker::draw() {
     ImGui::TextWrapped("%s", trf("Path: %s", source_.path.c_str()).c_str());
     if (!source_.voices.empty()) ImGui::TextWrapped("%s", source_.voices.c_str());
     else if (source_.line >= 0) ImGui::TextWrapped("%s", trf("Voices: line %d of the installed САВПЭ's sounds.", source_.line).c_str());
-    else ImGui::TextWrapped("%s", tr("No voices found for this path: the timetable works, the stops are not announced."));
+    else if (!source_.passenger)
+        ImGui::TextWrapped("%s", tr("No voices found for this path: the timetable works, the stops are not announced."));
 
     // The number and its check, said beside it.
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 5.0f);
@@ -139,7 +143,7 @@ std::optional<simulation::SavpeTimetable> SavpeMaker::draw() {
     // else not checked: the kilometres say nothing of it (testers
     // 2026-12-21).
     const int odd_way = source_.odd_direction != 0 ? simulation::savpe_direction(source_.stops) * source_.odd_direction : 0;
-    const auto check = simulation::savpe_check_number(draft_.number, odd_way);
+    const auto check = simulation::savpe_check_number(draft_.number, odd_way, draft_.kind);
     const bool number_ok = check == simulation::SavpeNumberCheck::fits;
     // What to change, with a number that would do (testers, 2026-12-21:
     // 6001 on an even path, "Make the timetable" grey, the line read as a
@@ -149,6 +153,7 @@ std::optional<simulation::SavpeTimetable> SavpeMaker::draw() {
     case simulation::SavpeNumberCheck::fits: check_text = tr("The number fits."); break;
     case simulation::SavpeNumberCheck::not_four_digits: check_text = tr("A suburban train's number: four digits from 6 or 7."); break;
     case simulation::SavpeNumberCheck::not_suburban: check_text = tr("A suburban train's number starts with 6 or 7."); break;
+    case simulation::SavpeNumberCheck::not_passenger: check_text = tr("A passenger train's number: 1 to 998."); break;
     case simulation::SavpeNumberCheck::odd_wanted:
         check_text = trf("On this line the odd trains run this way (by the route's САВПЭ timetables): the number must be odd (for example %u).",
                          draft_.number + 1);
@@ -161,15 +166,18 @@ std::optional<simulation::SavpeTimetable> SavpeMaker::draw() {
     if (check == simulation::SavpeNumberCheck::fits) ImGui::TextDisabled("%s", check_text.c_str());
     else ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), "%s", check_text.c_str());
     // An express (testers 2026-12-22): its welcome "с остановками" and the
-    // stops it makes; only with more passed than made.
-    const bool express_allowed = simulation::savpe_express_allowed(draft_);
-    bool express = draft_.express && express_allowed;
-    ImGui::BeginDisabled(!express_allowed);
-    if (ImGui::Checkbox(express_allowed ? tr("Express: «с остановками» and its stops##savpe_express")
-                                        : tr("Express: more stops passed than made needed##savpe_express"),
-                        &express))
-        draft_.express = express;
-    ImGui::EndDisabled();
+    // stops it makes; only with more passed than made. The voice's alone: a
+    // passenger train without a САВПЭ has no tick for it.
+    if (!source_.passenger || !source_.voices.empty()) {
+        const bool express_allowed = simulation::savpe_express_allowed(draft_);
+        bool express = draft_.express && express_allowed;
+        ImGui::BeginDisabled(!express_allowed);
+        if (ImGui::Checkbox(express_allowed ? tr("Express: «с остановками» and its stops##savpe_express")
+                                            : tr("Express: more stops passed than made needed##savpe_express"),
+                            &express))
+            draft_.express = express;
+        ImGui::EndDisabled();
+    }
 
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 5.0f);
     if (ImGui::InputText(tr("Leaves the first stop at (hh:mm)##savpe_start"), start_.data(), start_.size())) {
@@ -183,20 +191,25 @@ std::optional<simulation::SavpeTimetable> SavpeMaker::draw() {
     if (!start_ok) ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), "%s", tr("The time as hh:mm, for example 12:05."));
 
     // The train (2026-12-23, testers): a multiple unit speeds up at one
-    // rate, a loco-hauled passenger train by its traction; it needs the
-    // driven train loco-hauled, or this timetable saved as one.
+    // rate, a loco-hauled passenger train by its traction. Coaches behind a
+    // locomotive are the one, a multiple unit the other: nothing to choose
+    // (testers 2026-12-25); a choice for a locomotive without coaches, or
+    // this timetable saved as a passenger train's.
     int train = draft_.kind == simulation::SavpeTrainKind::passenger && draft_.hauled ? 1 : 0;
-    bool kind_changed = ImGui::RadioButton(tr("Multiple unit##savpe_kind"), &train, 0);
-    ImGui::BeginDisabled(!draft_.hauled);
-    const std::string passenger =
-        draft_.hauled ? trf("Passenger: %s + %d cars, %.0f t###savpe_passenger", draft_.hauled->locomotive.c_str(), draft_.hauled->cars,
-                            draft_.hauled->mass / 1000.0f)
-                      : std::string(tr("Passenger: a loco-hauled train needed###savpe_passenger"));
-    kind_changed = ImGui::RadioButton(passenger.c_str(), &train, 1) || kind_changed;
-    ImGui::EndDisabled();
-    if (kind_changed) {
-        draft_.kind = train == 1 ? simulation::SavpeTrainKind::passenger : simulation::SavpeTrainKind::multiple_unit;
-        dirty_ = true;
+    if (draft_.hauled) {
+        const auto& hauled = *draft_.hauled;
+        if (source_.passenger) {
+            ImGui::TextWrapped("%s", trf("Train: %s + %d cars, %.0f t", hauled.locomotive.c_str(), hauled.cars, hauled.mass / 1000.0f).c_str());
+        } else {
+            bool kind_changed = ImGui::RadioButton(tr("Multiple unit##savpe_kind"), &train, 0);
+            const auto passenger =
+                trf("Passenger: %s + %d cars, %.0f t###savpe_passenger", hauled.locomotive.c_str(), hauled.cars, hauled.mass / 1000.0f);
+            kind_changed = ImGui::RadioButton(passenger.c_str(), &train, 1) || kind_changed;
+            if (kind_changed) {
+                draft_.kind = train == 1 ? simulation::SavpeTrainKind::passenger : simulation::SavpeTrainKind::multiple_unit;
+                dirty_ = true;
+            }
+        }
     }
     const bool by_traction = train == 1 && draft_.hauled;
     if (by_traction) {
@@ -471,18 +484,25 @@ bool SavpeTimetableWindow::draw(const Now& now) {
     const float font = ImGui::GetFontSize();
     ImGui::SetNextWindowSize(ImVec2(font * 49.0f, font * 30.0f), ImGuiCond_FirstUseEver);
     bool open = true;
-    if (!ImGui::Begin(tr("САВПЭ: the timetable###savpe_timetable_window"), &open, ImGuiWindowFlags_NoCollapse)) {
+    if (!ImGui::Begin(now.passenger ? tr("The passenger train's timetable###savpe_timetable_window")
+                                    : tr("САВПЭ: the timetable###savpe_timetable_window"),
+                      &open, ImGuiWindowFlags_NoCollapse)) {
         ImGui::End();
         open_ = open;
         return !open;
     }
     const ImVec4 warm(1.0f, 0.75f, 0.3f, 1.0f);
     const ImVec4 green(0.55f, 0.9f, 0.55f, 1.0f);
-    if (!now.has_device) {
+    if (!now.has_device && now.passenger) {
+        ImGui::TextWrapped("%s", tr("The train needs a path: an activity, a timetable or the path of the start menu."));
+    } else if (!now.has_device) {
         ImGui::TextWrapped("%s", tr("openRTS's САВПЭ is not on this train: it runs on a train with an installed САВПЭ (its keys in the "
                                     "cab) put on a path, an activity or a timetable."));
     } else {
         if (now.number) ImGui::TextWrapped("%s", trf("Train %u on the path %s.", now.number, now.path.c_str()).c_str());
+        else if (now.passenger)
+            ImGui::TextWrapped("%s", tr("No timetable: make one in the Train window («Passenger train's timetable...»). The path's stops "
+                                        "below, without times."));
         else
             ImGui::TextWrapped("%s", tr("No timetable: enter the train's number on the САВПЭ's keys (Ф1), or make one in the Train window "
                                         "(«Make a САВПЭ timetable...»). The path's stops below, without times."));

@@ -375,6 +375,13 @@ void timetable_checks() {
               savpe_check_number(6402, -1) == SavpeNumberCheck::fits && savpe_check_number(6401, -1) == SavpeNumberCheck::even_wanted &&
               savpe_check_number(5123, 0) == SavpeNumberCheck::not_suburban && savpe_check_number(716, 0) == SavpeNumberCheck::not_four_digits,
           "the number: four digits from 6 or 7, odd with the kilometres rising");
+    {
+        constexpr auto passenger = SavpeTrainKind::passenger;
+        check(savpe_check_number(31, 0, passenger) == SavpeNumberCheck::fits && savpe_check_number(998, 0, passenger) == SavpeNumberCheck::fits &&
+                  savpe_check_number(6402, 0, passenger) == SavpeNumberCheck::fits && savpe_check_number(0, 0, passenger) == SavpeNumberCheck::not_passenger &&
+                  savpe_check_number(2101, 0, passenger) == SavpeNumberCheck::not_passenger && savpe_check_number(31, -1, passenger) == SavpeNumberCheck::even_wanted,
+              "a passenger train's number: 1 to 998, or a suburban one");
+    }
 
     timetable.stops[1].name = "Б\tэто";
     const auto text = savpe_write_timetables({timetable});

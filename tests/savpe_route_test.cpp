@@ -107,6 +107,32 @@ int main() {
         }
         std::cout << "a new route at the old one's address " << at_the_same << " times of 39\n";
     }
+    // A passenger train without a САВПЭ in its cab: the stops and a timetable's
+    // times, nothing said and nothing told of voices.
+    {
+        const auto route = simulation::build_route(*network, to(2900.0));
+        SavpeVoice voice;
+        std::string log;
+        SavpeVoice::Setup setup{.train = 7, .route = &route, .route_folder = "none"};
+        voice.make(setup, *network, vfs, log);
+        check(voice.silent() && voice.all_stops().size() == 4 && voice.voices_text().empty() && voice.train_voices().empty(), "the stops alone: " + log);
+        auto timetable = simulation::savpe_new_timetable(voice.all_stops());
+        timetable.number = 31;
+        timetable.path = "path";
+        timetable.kind = simulation::SavpeTrainKind::passenger;
+        timetable.start = 43200.0;
+        timetable.stops[1].stops = false;
+        simulation::savpe_make_times(timetable, voice.all_along(), {}, 300.0, 0.0f);
+        setup.timetable = &timetable;
+        setup.timetable_version = 1;
+        check(!voice.fits(setup), "a timetable made: taken anew");
+        voice.make(setup, *network, vfs, log);
+        check(voice.device().stops().size() == 3 && voice.arrival().size() == 3 && voice.arrival()[2] > voice.arrival()[1] && voice.train_voices().empty(),
+              "its three stops with their times: " + log);
+        // Along the whole line: nothing said.
+        for (int i = 0; i < 280; ++i) voice.update(50.0 + 10.0 * i, -1.0f, 10.0f, 1.0f, nullptr, nullptr, vfs);
+        check(voice.said().empty() && voice.place() && *voice.place() > 2800.0, "it follows the train and says nothing");
+    }
     if (failures == 0) std::cout << "savpe route: ok\n";
     return failures == 0 ? 0 : 1;
 }

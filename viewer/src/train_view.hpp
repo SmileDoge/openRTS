@@ -2180,7 +2180,10 @@ private:
     // openRTS's САВПЭ (docs/savpe.md, stage 2) on the driven train with an
     // installed САВПЭ left unloaded (own_savpe_) or kept for its ИТП
     // (LegacyCab::savpe_beside): its announcements.
+    // For coaches behind a locomotive without a САВПЭ: their timetable alone.
     void update_savpe(float elapsed, audio::AudioEngine* sound);
+    // The driven train is coaches behind a locomotive (tape::hauled_passenger).
+    [[nodiscard]] bool hauled_passenger() const;
     std::unique_ptr<SavpeVoice> savpe_;
     std::uint64_t savpe_no_route_told_{}; // the train "no path: no stops" was told for
     bool savpe_place_lost_ = false;       // "the train's place on its path not known" told, not yet found again

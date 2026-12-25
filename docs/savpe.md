@@ -561,8 +561,13 @@ can choose it again.
 
 `simulation/savpe_timetable.hpp`; the window `viewer/src/savpe_maker.*`.
 
-- **Where**: the Train window's "САВПЭ" section, "Make a САВПЭ
-  timetable..."; or the start menu's "САВПЭ: timetable window"
+- **Where**: an electric train's in the Train window's "САВПЭ" section,
+  "Make a САВПЭ timetable..."; a passenger train's (coaches behind a
+  locomotive, `tape::hauled_passenger`) in a section of its own,
+  "Passenger train's timetable..." (2026-12-25, testers: the САВПЭ is the
+  electric trains'), and it needs no САВПЭ in the cab: without one nothing
+  is said, the times are in the timetable's window (Ctrl+F11). Or the
+  start menu's "САВПЭ: timetable window"
   (`savpe_maker_on_spawn`), which opens it once the train stands on its
   path. Single player only: in a network game neither. There a saved
   timetable is taken by its number on the "поезд" page (2026-12-22,
@@ -572,8 +577,8 @@ can choose it again.
   log says so, nothing announced.
 - **The window**: the path, the voices' line, the number (and the express
   tick, above), the start (the
-  departure from the first stop, hh:mm), the train («Электропоезд» or
-  «Пассажирский», below), strict or easy, the stops (tick,
+  departure from the first stop, hh:mm), a passenger train's locomotive
+  and traction (below), strict or easy, the stops (tick,
   platform, km, standing −/+, arrives, leaves; above them «Выбрать все»
   ticks every stop, «Убрать все» all but the first and the last, for an
   express, 2026-12-24, testers). The times follow every
@@ -590,12 +595,12 @@ can choose it again.
   slows down at 0.6 m/s² (strict) or 0.45 (easy), the same for every one
   (testers' figures).
 - **A passenger train** (2026-12-23, testers: a loco-hauled one speeds up
-  far slower than a multiple unit). «Пассажирский: ЭП2К-025 + 16 ваг.,
-  1063 т» in the window: the driven train when it is loco-hauled (not a
-  multiple unit as the brake journal tells it, `tape::multiple_unit`),
-  else what this timetable was saved with; with neither the choice is
-  grey («нужен поезд с локомотивом»). Chosen by default for a loco-hauled
-  train. Cell by cell (5 m) it speeds up at the timetable's rate, 0.15
+  far slower than a multiple unit). «Поезд: ЭП2К-025 + 16 ваг., 1063 т»
+  in the window: the driven train. A locomotive with no coaches, or a
+  timetable saved as a passenger train's, has the choice of the two
+  («Электропоезд» or «Пассажирский», the default behind a locomotive); a
+  multiple unit (as the brake journal tells it, `tape::multiple_unit`)
+  has nothing to choose. Cell by cell (5 m) it speeds up at the timetable's rate, 0.15
   m/s² strict and 0.1 easy (testers' runs, 2026-12-24,
   `savpe_passenger_acceleration_*`), but no quicker than its traction
   allows, a = (F(v) − W(v) − G) / (m (1 + γ)):
@@ -654,7 +659,8 @@ can choose it again.
   worked-out one back. One earlier than the train can be there by the
   limits is kept and named under the table ("not before hh:mm:ss"). Past
   midnight: the day nearest the worked-out arrival.
-- **The number**: four digits, the first 6 or 7; odd or even by the way
+- **The number**: four digits, the first 6 or 7 (a passenger train's: 1
+  to 998, or such a one); odd or even by the way
   the line's own trains run (2026-12-21, testers with MDD's наряд: on
   Pavlovsk's line 6001 runs Павловск-1 - Ильичёвск-2, the kilometres
   falling). The installed САВПЭ's timetables tell it
@@ -705,6 +711,7 @@ goes by the path of the timetable taken.
 ### The timetable while driving
 
 Ctrl+F11, or the Train window's "САВПЭ" section ("Show the САВПЭ
+timetable"; a passenger train's: "Passenger train's timetable", "Show the
 timetable"): a window with the train's number and path, the stops the
 САВПЭ goes by (station or о.п. by the base), each with its arrival and
 departure, when the train came and left (or passed), late or early at

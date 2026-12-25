@@ -276,9 +276,14 @@ double savpe_round_arrival(const double seconds) noexcept {
     return below + 30.0;
 }
 
-SavpeNumberCheck savpe_check_number(const std::uint32_t number, const int direction) noexcept {
-    if (number < 1000 || number > 9999) return SavpeNumberCheck::not_four_digits;
-    if (number / 1000 != 6 && number / 1000 != 7) return SavpeNumberCheck::not_suburban;
+SavpeNumberCheck savpe_check_number(const std::uint32_t number, const int direction, const SavpeTrainKind kind) noexcept {
+    const bool suburban = number / 1000 == 6 || number / 1000 == 7;
+    if (kind == SavpeTrainKind::passenger) {
+        if (!suburban && (number < 1 || number > 998)) return SavpeNumberCheck::not_passenger;
+    } else {
+        if (number < 1000 || number > 9999) return SavpeNumberCheck::not_four_digits;
+        if (!suburban) return SavpeNumberCheck::not_suburban;
+    }
     const bool odd = number % 2 == 1;
     if (direction > 0 && !odd) return SavpeNumberCheck::odd_wanted;
     if (direction < 0 && odd) return SavpeNumberCheck::even_wanted;

@@ -66,13 +66,13 @@ void SavpeVoice::make(const Setup& setup, const simulation::TrackNetwork& networ
     announcement_codes_.clear();
     device_.set_keyed(keyed_);
     if (!route_ || !route_->ok()) return;
-    const auto script = assets::exists(vfs, setup.script) ? formats::load_sound_script(vfs, setup.script) : formats::SoundScript{};
+    const auto script = !silent() && assets::exists(vfs, setup.script) ? formats::load_sound_script(vfs, setup.script) : formats::SoundScript{};
     const auto lines = simulation::savpe_voice_lines(script);
     announcement_codes_ = simulation::savpe_announcement_codes(script);
     auto stops = simulation::savpe_stops(network, *route_);
     // The installed САВПЭ's voices, the route's own over them; the files
     // become the VFS's paths.
-    const auto voicing = simulation::savpe_voice_stops(stops, lines, folder_, vfs, setup.route_folder);
+    const auto voicing = silent() ? simulation::SavpeVoicing{} : simulation::savpe_voice_stops(stops, lines, folder_, vfs, setup.route_folder);
     const int line = voicing.line;
     auto phrases = voicing.phrases;
     // Each stop's far end in metres along the whole route.
@@ -166,14 +166,14 @@ void SavpeVoice::make(const Setup& setup, const simulation::TrackNetwork& networ
         }
     }
     std::size_t voiced = 0;
-    std::string silent;          // the stops without a voice, by name
+    std::string no_voice;        // the stops without a voice, by name
     std::string silent_example;  // the file one of them would need
     for (const auto& s : stops) {
         if (s.voiced()) {
             ++voiced;
             continue;
         }
-        if (silent.find(s.name) == std::string::npos) silent += (silent.empty() ? "" : ", ") + s.name;
+        if (no_voice.find(s.name) == std::string::npos) no_voice += (no_voice.empty() ? "" : ", ") + s.name;
         if (silent_example.empty()) silent_example = simulation::savpe_voice_file_name(s.name);
     }
     const auto count = stops.size();
@@ -184,21 +184,23 @@ void SavpeVoice::make(const Setup& setup, const simulation::TrackNetwork& networ
     odd_direction_ = line >= 0 ? lines[static_cast<std::size_t>(line)].odd_direction : 0;
     voiced_ = voiced;
     const std::string own_folder = "SOUND/OPENRTS/SAVPE/" + setup.route_folder;
-    log = ui::trf("openRTS's САВПЭ: %zu stops on the route, %zu with a voice (line %d)", count, voiced, number);
+    if (silent()) log = ui::trf("The passenger train's timetable: %zu stops on its path", count);
+    else log = ui::trf("openRTS's САВПЭ: %zu stops on the route, %zu with a voice (line %d)", count, voiced, number);
     if (voicing.own_files > 0)
         log += "\n" + ui::trf("САВПЭ: own voices: %zu files for the route, %zu stops voiced by them", voicing.own_files, voicing.own);
     // What the Train window and the timetable maker tell.
-    voices_text_ = number >= 0 ? ui::trf("Voices: %zu stops of %zu (the installed САВПЭ's line %d: %zu, own: %zu).", voiced, count, number,
-                                         voicing.installed, voicing.own)
-                               : ui::trf("Voices: %zu stops of %zu (own: %zu).", voiced, count, voicing.own);
-    if (voiced < count) {
+    if (!silent())
+        voices_text_ = number >= 0 ? ui::trf("Voices: %zu stops of %zu (the installed САВПЭ's line %d: %zu, own: %zu).", voiced, count, number,
+                                             voicing.installed, voicing.own)
+                                   : ui::trf("Voices: %zu stops of %zu (own: %zu).", voiced, count, voicing.own);
+    if (voiced < count && !silent()) {
         std::string why;
         if (number < 0 && voicing.own_files == 0) why = ui::tr("The installed САВПЭ's sounds have no line for this route, and it has no own voices.");
-        const auto told = ui::trf("No voice for: %s.", silent.c_str());
+        const auto told = ui::trf("No voice for: %s.", no_voice.c_str());
         const auto how = ui::trf("Own voices: sound files named by the stops (for example %s) in %s (docs/savpe.md).", silent_example.c_str(),
                                  own_folder.c_str());
         voices_text_ += "\n" + (why.empty() ? std::string() : why + "\n") + told + "\n" + how;
-        log += "\n" + ui::trf("САВПЭ: %zu stops are not announced, no voice: %s", count - voiced, silent.c_str());
+        log += "\n" + ui::trf("САВПЭ: %zu stops are not announced, no voice: %s", count - voiced, no_voice.c_str());
         const std::string prefix = ui::tr("САВПЭ: ");
         if (!why.empty()) log += "\n" + prefix + why;
         log += "\n" + prefix + how;
@@ -237,7 +239,7 @@ void SavpeVoice::make(const Setup& setup, const simulation::TrackNetwork& networ
         // passed than made, "без остановок, кроме" those made (an express
         // "с остановками" and them); or what is missing for it (the train's
         // own welcome says what it says).
-        if (recorded_) left_out.clear();
+        if (recorded_ || silent()) left_out.clear();
         if (!left_out.empty()) {
             std::string names;
             for (const auto& s : left_out) names += (names.empty() ? "" : ", ") + s.name;
@@ -293,7 +295,7 @@ void SavpeVoice::make(const Setup& setup, const simulation::TrackNetwork& networ
     }
     // The train's voices told, nothing to voice it with too (testers
     // 2026-12-21: "if nothing can voice it, say so clearly").
-    if (train_number != 0 && !recorded_) {
+    if (train_number != 0 && !recorded_ && !silent()) {
         bool any = false;
         for (std::size_t i = 1; i < stops.size(); ++i) any = any || stops[i].voiced();
         if (!any)
@@ -317,7 +319,7 @@ void SavpeVoice::make(const Setup& setup, const simulation::TrackNetwork& networ
     // The welcome, if it cannot be said: why (testers 2026-12-21: no
     // welcome and nothing told; Kuban's line has no stops' names alone).
     welcome_missing_.clear();
-    if (phrases.welcome_whole.empty() && !stops.empty()) {
+    if (phrases.welcome_whole.empty() && !stops.empty() && !silent()) {
         if (phrases.welcome.empty())
             welcome_missing_ = ui::trf("САВПЭ: no welcome: no file добро пожаловать.wav (or welcome.wav, ласкаво просимо.wav) in %s",
                                        own_folder.c_str());

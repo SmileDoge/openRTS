@@ -200,9 +200,11 @@ void savpe_make_times(SavpeTimetable& timetable, const std::vector<double>& alon
 
 // A suburban train's number: four digits from 6 or 7; odd when
 // `direction` > 0, even when < 0, either when 0 (the line's odd way times
-// savpe_direction: the kilometres alone say nothing of it).
-enum class SavpeNumberCheck : std::uint8_t { fits, not_four_digits, not_suburban, odd_wanted, even_wanted };
-[[nodiscard]] SavpeNumberCheck savpe_check_number(std::uint32_t number, int direction) noexcept;
+// savpe_direction: the kilometres alone say nothing of it). A passenger
+// train's (behind a locomotive): 1 to 998, or a suburban one.
+enum class SavpeNumberCheck : std::uint8_t { fits, not_four_digits, not_suburban, odd_wanted, even_wanted, not_passenger };
+[[nodiscard]] SavpeNumberCheck savpe_check_number(std::uint32_t number, int direction,
+                                                  SavpeTrainKind kind = SavpeTrainKind::multiple_unit) noexcept;
 // +1 the kilometres rise from the first stop to the last, -1 they fall, 0 not known.
 [[nodiscard]] int savpe_direction(const std::vector<SavpeStop>& stops) noexcept;
 

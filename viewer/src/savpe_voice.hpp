@@ -39,7 +39,9 @@ public:
     struct Setup {
         std::uint64_t train{};
         const simulation::TrainRoute* route = nullptr;
-        core::VirtualPath script; // the САВПЭ's AuxLibrarySound
+        // The САВПЭ's AuxLibrarySound; none: a passenger train without a
+        // САВПЭ in its cab, its timetable alone, nothing said.
+        core::VirtualPath script;
         std::string route_folder; // the route's folder's name: its own voices (simulation::savpe_own_voice_folders)
         // A timetable made in the game (stage 4): its ticked stops only, its
         // times; `timetable_version` tells a new one.
@@ -91,6 +93,8 @@ public:
     void set_speaker(audio::SpeakerWear wear) noexcept { announcer_.set_speaker(wear); }
 
     [[nodiscard]] const simulation::SavpeDevice& device() const noexcept { return device_; }
+    // No САВПЭ in the cab: the stops and the timetable alone (Setup::script).
+    [[nodiscard]] bool silent() const noexcept { return script_path_.empty(); }
     // Every stop of the route (a timetable's ticks aside), each one's far
     // end along the route, the voices' line (-1 none): the timetable maker's.
     [[nodiscard]] const std::vector<simulation::SavpeStop>& all_stops() const noexcept { return all_stops_; }
