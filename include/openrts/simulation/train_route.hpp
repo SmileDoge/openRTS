@@ -158,6 +158,25 @@ struct RouteCrossing {
 [[nodiscard]] std::vector<RouteCrossing> route_crossings(const TrackNetwork& network, const TrainRoute& route, const TrackPoint& point,
                                                          double tolerance = 10.0);
 
+// Why no way leads from one place to another in one run (build_route's "no
+// way"; the map editor's train paths). `faces`: the train is at `from`
+// facing the way `from` runs; else it may start either way.
+// - gap: the two are on tracks nothing joins: `from`, `to` the ends of the
+//   one and of the other nearest each other, `distance` metres apart (a
+//   track with no end, a ring: the place itself).
+// - turn: they are joined, but the train would have to run past a switch
+//   and come back: `from` the switch, `turn` the place just past it on the
+//   track it would turn on, `to` that place's.
+// - turns: joined, with more than one such turn between them.
+struct RouteBreak {
+    enum class Kind : std::uint8_t { gap, turn, turns } kind = Kind::gap;
+    TrackPoint from, to;
+    double distance{};
+    std::uint32_t from_node{}, to_node{}; // gap: the ends' nodes; turn: the junction and the track past it
+    std::optional<TrackLocation> turn;
+};
+[[nodiscard]] RouteBreak find_break(const TrackNetwork& network, const TrackLocation& from, const TrackLocation& to, bool faces = false);
+
 // The junction node whose world position is within `tolerance` metres of
 // `point` (RTS 0x47E700 matches .pat junction points this way).
 [[nodiscard]] std::optional<std::uint32_t> junction_near(const TrackNetwork& network, const TrackPoint& point,

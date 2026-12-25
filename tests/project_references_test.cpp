@@ -280,6 +280,9 @@ const std::set<std::string> not_files{
     "TrackPlatform.station",
     "TrackSiding.name",
     "TrackSignal.heads[].type", // of the route's sigcfg
+    "TrackTrainPath.end_name",
+    "TrackTrainPath.file", // the .pat the build writes
+    "TrackTrainPath.start_name",
 };
 
 // The list a scene is read and rewritten by has every field that names a file.

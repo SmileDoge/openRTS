@@ -29,7 +29,9 @@
 // tsection.dat goes first in the built one, Scenes/track_ids.json5 keeps
 // the numbers (the build writes it). The tiles' copies of the TrackObj and
 // Dyntrack the converted TDB lies on are left out of the built tile scenes:
-// the track scene stands for them.
+// the track scene stands for them. The scene's train paths are written as
+// PATHS/<file>.pat (project/train_paths.hpp) beside Content's own, which
+// are carried over as they are.
 
 #include <atomic>
 #include <cstdint>

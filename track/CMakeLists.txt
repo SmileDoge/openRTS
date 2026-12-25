@@ -25,6 +25,7 @@ add_library(openrts_track STATIC
     src/piece.cpp
     src/placements.cpp
     src/sections.cpp
+    src/train_paths.cpp
     src/turnout.cpp)
 openrts_configure_target(openrts_track)
 target_link_libraries(openrts_track PUBLIC openrts_scene openrts_formats PRIVATE openrts_script Luau.Ast)

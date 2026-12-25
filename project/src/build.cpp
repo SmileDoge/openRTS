@@ -1,6 +1,7 @@
 #include <openrts/project/build.hpp>
 #include <openrts/project/files.hpp>
 #include <openrts/project/references.hpp>
+#include <openrts/project/train_paths.hpp>
 #include <openrts/project/walk.hpp>
 
 #include <algorithm>
@@ -692,6 +693,15 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
     std::map<std::string, const Source*> own_outputs;
     for (const auto& job : jobs)
         if (job.source.root != Root::content) own_outputs.emplace(core::fold_case(output_name_of(job)), &job.source);
+    // The project's own .pat files: their names stay theirs, the track
+    // scene's paths are written beside them.
+    std::set<std::string> own_paths;
+    std::string paths_folder = "PATHS";
+    for (const auto& job : jobs)
+        if (const auto name = lower(job.source.path); job.source.root == Root::content && name.starts_with("paths/") && ends_with(name, ".pat")) {
+            own_paths.insert(name.substr(6, name.size() - 10));
+            paths_folder = job.source.path.substr(0, 5);
+        }
     // A partial build: these sources only (the others keep their entries).
     const std::set<Source> only(options.only.begin(), options.only.end());
     // A prefab changed, or gone (a folder of them): the scenes and prefabs
@@ -797,8 +807,15 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
             key.add(std::uint64_t{scene_rule_version});
             // The track scene: what the track is built with. A tile's: the
             // world objects the track scene stands for.
-            if (track_inputs && in_route == "scenes/track.scene.json5") key.add(track_inputs->key);
-            else if (track_inputs && in_route.starts_with("scenes/tiles/") && !track_inputs->stood_for.empty()) key.add(track_inputs->key);
+            if (track_inputs && in_route == "scenes/track.scene.json5") {
+                key.add(track_inputs->key);
+                if (bytes->find("TrackTrainPath") != std::string::npos) {
+                    key.add(std::uint64_t{train_path_rule_version});
+                    for (const auto& name : own_paths) key.add(std::string_view(name));
+                }
+            } else if (track_inputs && in_route.starts_with("scenes/tiles/") && !track_inputs->stood_for.empty()) {
+                key.add(track_inputs->key);
+            }
             // What it has of prefabs (a word most scenes have nowhere).
             if (bytes->find("Prefab") != std::string::npos) {
                 tree = json5::parse(*bytes);
@@ -1014,6 +1031,23 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
                 }
                 if (!track.issues.empty())
                     r.state.message = std::to_string(track.issues.size()) + " track issues, the first: " + track::track_build_issue_message(track.issues.front());
+                // Its train paths.
+                if (has_train_paths(*loaded.scene)) {
+                    const auto paths = train_path_files(*loaded.scene, *track_inputs, track, own_paths);
+                    if (!paths.files.empty()) fs::create_directories(report.output / from_utf8(paths_folder), ec);
+                    for (const auto& path : paths.files) {
+                        const auto name = paths_folder + "/" + path.name;
+                        if (!write_file_atomically(report.output / from_utf8(name), path.bytes)) {
+                            r.state.state = SourceState::State::failed;
+                            r.state.message = name + ": cannot be written";
+                            return r;
+                        }
+                        more_outputs.push_back(name);
+                    }
+                    if (!paths.notes.empty())
+                        r.state.message += (r.state.message.empty() ? "" : "; ") + std::to_string(paths.notes.size()) + " train path notes, the first: "
+                            + paths.notes.front();
+                }
             }
             const auto built = scene::build_scene(*loaded.scene);
             assets::Container c;

@@ -3224,6 +3224,68 @@ track, the heads' ways):**
   refused; `track_turnout` designed, saved, remade, refused; the
   pickets' model by default).
 
+**Built 2026-12-25, part 6 (train paths, `.pat`):**
+- **The tool**: "a train path" among what a click on the track places
+  (the Track objects window, U). A click on the rails is the start, a
+  second one the end. The way between them is found by itself, on the
+  track built as the build would build it, and drawn at once along the
+  rails: arrows the way it runs, a mark at each switch (a plus: straight,
+  a minus: off it), its length and switches by the cursor. Shift+click: a
+  point on the way. Where the train has to run past a switch and come
+  back, the turn is put in by itself. Esc takes the last point back.
+- **No way**: the picture marks the place and says what is there: a gap
+  of so many metres (its ends joined by a dashed line), rails lying end
+  to end but not joined, more than one turn back needed. No path is made.
+- **The chosen path** is drawn thick with its ends' names. A point is
+  dragged along the rails, the line itself onto other rails (a point on
+  the way appears there); a change that leaves no way is refused. The
+  window: the paths with their lengths (or "no way"), the name, the start
+  and the end in words, "Turn round (F)", "The way back too" (one more
+  path beside it), "Delete"; under "More" the points on the way (runs
+  through, waits so many seconds, turns back) and the file's name. Each
+  change is one step of the undo.
+- **Names**: the ends are named by the platform's station or the siding
+  within 400 m, the path "start — end", its file the same in Latin
+  letters. A name made of the ends changes with them, one given stays.
+- **Kept** as the component `TrackTrainPath` on an object of the track
+  scene (`track/train_paths.hpp`): its points are places on track objects
+  (the object, its path, the distance along it and where on the route
+  that was). They go with the rails when these are moved or changed; when
+  the rails under a point are deleted it stays where it was and takes new
+  rails laid there (within 0.5 m).
+- **The build** writes each path that has a way to `PATHS/<file>.pat`
+  (`project/train_paths.hpp`): its points and each switch between them,
+  as in RTS's paths, by the code the game saves Track control's path
+  with. The project's own `.pat` files of Content/PATHS are carried over
+  as they are and keep their names (a path of the scene gets `_2`). A
+  path with no way is not written: a note of the build and an error of
+  the Problems list (the kind "Train paths") with the place and the track
+  where it breaks.
+- **A point after the start**: where the straight line from the start to
+  the next point does not run the way the rails do there, one more point
+  is written to the `.pat`, 20 m on at most: RTS and openRTS read from
+  that line which way the train stands. So are the paths Track control
+  saves.
+- **MCP:** `train_paths` (the paths with their ways and switches, or
+  where they break; the project's own `.pat` files), `train_path_draw`
+  (`start`, `end`, `through`, names), `train_path_edit`,
+  `train_path_reverse` (`beside`: the way back beside it); deleted as any
+  object (`objects_edit`).
+- **Chosen here:** the train stands with its rear at the path's start, as
+  in the game; the way is the shortest, straight through the switches of
+  equal ones; a path has one way (no MSTS passing sidings,
+  `next_siding`); a point goes no nearer than 2 m to a switch's toe or a
+  track's end, or a `.pat`'s millimetres would not tell the branch it is
+  on.
+- Tests: `editor_train_path` (a path over two turnouts, named by a
+  station and a siding; the turn past a switch; refusals with the gap's
+  place; the end moved, a point added, undone, redone; names; turned
+  round and the way back beside it; a straight taken out from under it
+  and put back; the rails under its start deleted and new ones laid; MCP;
+  saved, read, built: the `.pat` files read as the game reads them run
+  over the same rails; the project's own `.pat` untouched; a path with no
+  end not written), `path` and `project_build`.
+
 ## Before stage 6: a small acceptance run (plan, 2026-12-20)
 
 Stages 1–5 were built in two weeks and checked by tests and captures; no
@@ -3293,8 +3355,8 @@ under power: that needs the keyboard, which the run did not use.
    paths"), Play in the editor has no train either; only Track control
    by mouse works. A two-point `.pat` written by hand in
    `Content/PATHS` does work (the dispatcher finds the way between the
-   points). Needed: a path tool in the editor (a start, an end, via
-   points), and Play "from here". Goes to stage 8.
+   points). Built 2026-12-25: train paths in the editor (stage 5, part
+   6).
 2. *Signals.* A new route has no `sigcfg.dat`/`sigscr.dat`, and writing
    them is not an author's work: the run's own files drive the logic,
    but their lights' places were guessed for the model, and close by
@@ -4249,6 +4311,8 @@ by stage 3 (when the tools edit):
   `track_place_level_crossing`, `track_level_crossing` (part 4);
   `track_turnout` (part 5). The placing tools take `track` (2026-12-25):
   the track object the thing goes on, between tracks side by side;
+  `train_paths`, `train_path_draw`, `train_path_edit`,
+  `train_path_reverse` (part 6).
 - stage 6: assets. Built (2026-12-25): `prefab`, `asset_used_by`,
   `asset_needs`, `asset_move`, `assets_moved_outside`, `assets_view`.
 - stage 8: a brush's stroke, a row of objects, the track's aids. Built
@@ -4367,7 +4431,8 @@ splines.
   (stage 5: signals, speed posts, kilometre posts, platforms, sidings,
   level crossings). `track/src/turnout.cpp` and
   `editor/src/track_turnouts.cpp`: turnouts by their parameters (stage
-  5, part 5).
+  5, part 5). `track/src/train_paths.cpp`, `project/src/train_paths.cpp`
+  and `editor/src/train_path_tools.cpp`: the train paths (part 6).
 - `assets/src/scatter.cpp`, `editor/src/scatter.cpp`,
   `editor/src/fill_row.cpp`, `editor/src/fill_tools.cpp`: the scatter
   brush and the rows of objects (stage 8, parts 1 and 2);

@@ -231,6 +231,21 @@ void TrackIssues::check_build() {
         issue.objects = b.objects;
         built_.push_back(std::move(issue));
     }
+    // The train paths with no way.
+    for (const auto& path : built_cache_->train_paths(*frame_)) {
+        if (path.way.ok()) continue;
+        const auto& p = *path.way.problem;
+        track::TrackIssue issue;
+        issue.kind = track::TrackIssueKind::train_path;
+        issue.message = p.message;
+        issue.arguments = p.arguments;
+        issue.where = "Train path \"%s\"";
+        issue.where_arguments = {path.name};
+        issue.position = p.position;
+        issue.objects = p.objects;
+        issue.objects.insert(issue.objects.begin(), path.object);
+        built_.push_back(std::move(issue));
+    }
 }
 
 void TrackIssues::find_holes() {
@@ -289,20 +304,22 @@ bool TrackIssues::go_to(const track::TrackIssue& issue) {
         if (frame_->world->find({SceneKey::track_scene(), id})) keys.push_back({SceneKey::track_scene(), id});
     if (!keys.empty()) frame_->world->choose(keys);
     if (!frame_->bridge || !frame_->bridge->set_camera) return !keys.empty();
-    // Over the place, looking at it from 60 m along the camera's heading
-    // (north without one), 35 degrees down.
+    return camera_over(*frame_, issue.position);
+}
+
+bool camera_over(const TrackFrame& frame, const glm::dvec3& place, const double distance) {
+    if (!frame.bridge || !frame.bridge->set_camera) return false;
     double yaw = 0.0;
-    if (frame_->frame && frame_->frame->edit_camera.valid) {
-        const glm::vec3 forward = glm::normalize(glm::vec3{-glm::inverse(frame_->frame->edit_camera.view)[2]});
+    if (frame.frame && frame.frame->edit_camera.valid) {
+        const glm::vec3 forward = glm::normalize(glm::vec3{-glm::inverse(frame.frame->edit_camera.view)[2]});
         if (std::hypot(forward.x, forward.z) > 1e-3) yaw = std::atan2(forward.x, forward.z);
     }
     constexpr double pitch = 35.0 * 3.14159265358979323846 / 180.0;
-    constexpr double distance = 60.0;
     const glm::dvec3 ahead(std::sin(yaw) * std::cos(pitch), -std::sin(pitch), std::cos(yaw) * std::cos(pitch));
-    auto place = place_value(issue.position - ahead * distance);
-    place.members.emplace_back("yaw", mcp::number_value(yaw * 180.0 / 3.14159265358979323846));
-    place.members.emplace_back("pitch", mcp::number_value(35.0));
-    return frame_->bridge->set_camera(place).empty();
+    auto from = place_value(place - ahead * distance);
+    from.members.emplace_back("yaw", mcp::number_value(yaw * 180.0 / 3.14159265358979323846));
+    from.members.emplace_back("pitch", mcp::number_value(35.0));
+    return frame.bridge->set_camera(from).empty();
 }
 
 void TrackIssues::limits_ui() {
@@ -463,11 +480,11 @@ void TrackIssues::add_tools(mcp::Endpoint& endpoint) {
                        "to nothing; curvature jumps with no transition curve; cant jumps; radius, grade, cant and its run-out past the "
                        "project's limits; tracks crossing with no diamond; free ends; the objects' own: alignments' plans, formulas' "
                        "mistakes, lines' issues; the converter's notes), the build's notes (the track built as the project's build "
-                       "would, part 6: pieces left out, rings, track items put again or lost; build: its numbers or error) and the "
-                       "terrain's holes no model covers (looked for in the "
+                       "would, part 6: pieces left out, rings, track items put again or lost; build: its numbers or error), the train "
+                       "paths with no way (their rails gone, not joined) and the terrain's holes no model covers (looked for in the "
                        "background: holes is \"looking\" till they come). Each with its level: an error (joints, crossings, the "
-                       "objects' own) or a warning (the rest). kinds: those listed (joint, curvature_jump, cant_jump, limits, "
-                       "crossing, free_end, shape, converted, build, hole, msts_joint: two converted objects' joints apart within 0.2 m, a "
+                       "objects' own, the train paths) or a warning (the rest). kinds: those listed (joint, curvature_jump, cant_jump, limits, "
+                       "crossing, free_end, shape, converted, build, hole, train_path, msts_joint: two converted objects' joints apart within 0.2 m, a "
                        "warning); offset, limit (up to 500, default 50); go_to: an index of the list "
                        "answered, its objects chosen and the camera taken there; holes_again: the holes looked for again.",
         .input_schema = object_schema({{"kinds", mcp::object_value({{"type", mcp::string_value("array")},

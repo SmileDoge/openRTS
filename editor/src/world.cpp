@@ -20,6 +20,7 @@
 #include <openrts/track/items.hpp>
 #include <openrts/track/network.hpp>
 #include <openrts/track/placements.hpp>
+#include <openrts/track/train_paths.hpp>
 #include <openrts/ui/text.hpp>
 
 #include <glm/common.hpp>
@@ -740,17 +741,32 @@ void World::follow_track_edits() {
         // A speed post's items with it.
         if (track::move_items(*object, impl.pieces, was.spot)) changed(key.scene);
     }
-    // The track objects the step changed: the objects on them follow.
-    std::set<scene::ObjectId> tracks;
+    // The track objects the step changed: the objects on them follow; the
+    // train paths too, and those whose rails it took away.
+    std::set<scene::ObjectId> tracks, gone, paths;
     for (const auto& [key, state] : impl.before) {
         if (!key.scene.track) continue;
         const auto* object = find(key);
-        if (object && track::is_track_object(*object) && state_of(object) != state) tracks.insert(key.id);
+        if (!object) gone.insert(key.id);
+        else if (track::is_train_path_object(*object)) paths.insert(key.id);
+        else if (track::is_track_object(*object) && state_of(object) != state) tracks.insert(key.id);
     }
-    if (tracks.empty()) return;
+    if (tracks.empty() && gone.empty() && paths.empty()) return;
     auto* s = scene(SceneKey::track_scene());
     if (!s) return;
     for (auto* object : s->ordered()) {
+        if (const auto* path = object->get<track::TrackTrainPath>()) {
+            // Its points put on the rails there now (a point whose rails
+            // went before gets those just laid there).
+            const bool on_them = paths.contains(object->id()) || std::any_of(path->points.begin(), path->points.end(), [&](const auto& point) {
+                return tracks.contains(point.track.id) || gone.contains(point.track.id) || (!tracks.empty() && !s->find(point.track.id));
+            });
+            if (!on_them) continue;
+            const ObjectKey key{SceneKey::track_scene(), object->id()};
+            touch(key);
+            if (track::follow_train_path(*object, impl.pieces)) changed(key.scene);
+            continue;
+        }
         const auto* a = object->get<track::TrackAttachment>();
         if (!a || done.contains(object->id()) || !tracks.contains(a->track.id)) continue;
         const ObjectKey key{SceneKey::track_scene(), object->id()};
@@ -1452,6 +1468,8 @@ std::vector<ObjectKey> World::duplicate(const std::span<const ObjectKey> keys) {
                 };
                 if (auto* platform = o->get<track::TrackPlatform>()) new_ends(*platform);
                 if (auto* siding = o->get<track::TrackSiding>()) new_ends(*siding);
+                // A train path's copy: a file of its own.
+                if (auto* path = o->get<track::TrackTrainPath>()) path->file = track::free_train_path_file(o->scene(), path->file, {}, o->id());
                 // A generated post's copy: the user's own (its generator's
                 // next making does not delete it).
                 if (const auto* generated = o->get<track::TrackGenerated>()) o->remove(*generated);

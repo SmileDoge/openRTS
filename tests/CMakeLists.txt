@@ -1423,6 +1423,12 @@ if(TARGET openrts_editor)
     target_link_libraries(openrts_editor_import_test PRIVATE openrts_editor openrts_project openrts_assets openrts_formats openrts_ui openrts_core)
     target_include_directories(openrts_editor_import_test PRIVATE ${PROJECT_SOURCE_DIR}/editor/src)
     add_test(NAME openrts.editor_import COMMAND openrts_editor_import_test)
+    # Its train paths (docs/editor.md stage 5): drawn, changed, checked, built, read back.
+    add_executable(openrts_editor_train_path_test editor_train_path_test.cpp)
+    openrts_configure_target(openrts_editor_train_path_test)
+    target_link_libraries(openrts_editor_train_path_test PRIVATE openrts_editor openrts_track openrts_project openrts_simulation openrts_assets openrts_formats openrts_scene openrts_core)
+    target_include_directories(openrts_editor_train_path_test PRIVATE ${PROJECT_SOURCE_DIR}/editor/src)
+    add_test(NAME openrts.editor_train_path COMMAND openrts_editor_train_path_test)
     # Its map overlays (docs/editor.md 3.4): images, map tiles, their cache.
     add_executable(openrts_editor_overlay_test editor_overlay_test.cpp)
     openrts_configure_target(openrts_editor_overlay_test)

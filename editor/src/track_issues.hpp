@@ -35,6 +35,9 @@ struct TrackFrame;
 
 // The project's limits as the checks take them.
 [[nodiscard]] track::TrackLimits track_limits_of(const project::TrackLimits& limits);
+// The camera taken over a place, looking at it from `distance` metres along
+// its heading (north without one), 35 degrees down; false: no camera here.
+bool camera_over(const TrackFrame& frame, const glm::dvec3& place, double distance = 60.0);
 
 class TrackIssues {
 public:

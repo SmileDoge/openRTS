@@ -54,5 +54,7 @@ struct TextPair {
 [[nodiscard]] std::span<const TextPair> cargo_texts();
 // The points where freight trains appear by themselves (text_spawn.cpp).
 [[nodiscard]] std::span<const TextPair> spawn_texts();
+// The map editor's train paths (text_train_paths.cpp).
+[[nodiscard]] std::span<const TextPair> train_path_texts();
 
 } // namespace openrts::ui

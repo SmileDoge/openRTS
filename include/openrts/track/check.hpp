@@ -21,9 +21,10 @@
 // - The objects on the track's notes (stage 5): a kilometre post generator
 //   whose pickets carry no numbers (no model with plates for them).
 // The build's notes (track/build.hpp: pieces left out, track items put
-// again or lost) and the terrain's holes no model covers are the
-// editor's (it has the route's files). Errors: joints, crossings, the objects' own; the rest
-// are warnings (a radius under the limit among them).
+// again or lost), the train paths with no way (project/train_paths.hpp)
+// and the terrain's holes no model covers are the editor's (it has the
+// route's files). Errors: joints, crossings, the objects' own, the train
+// paths; the rest are warnings (a radius under the limit among them).
 //
 // The limits' defaults are assumptions (railwaymen gave only the
 // radius of main tracks): station tracks' grade 1.5 per mille (2.5 in
@@ -69,8 +70,9 @@ enum class TrackIssueKind : std::uint8_t {
     build,     // the build's notes: pieces left out, track items put again or lost (the editor's)
     hole,      // a terrain hole no model covers (the editor's)
     track_objects, // the objects on the track's notes: a generator's pickets with no numbers
+    train_path,    // a train path with no way: its rails gone or not joined (the editor's)
 };
-inline constexpr std::size_t track_issue_kind_count = 12;
+inline constexpr std::size_t track_issue_kind_count = 13;
 // Two converted objects' joints apart up to this are the MSTS sections'
 // imprecision (a warning), past it a break (an error).
 inline constexpr double msts_joint_gap = 0.2; // m
@@ -80,7 +82,7 @@ inline constexpr double msts_joint_gap = 0.2; // m
 [[nodiscard]] const char* track_issue_kind_name(TrackIssueKind kind) noexcept;
 // A warning (the MSTS sections' imprecision, past the limits, jumps, free
 // ends, the converter's and the build's notes, holes), else an error (joints,
-// crossings, the objects' own).
+// crossings, the objects' own, the train paths).
 [[nodiscard]] bool track_issue_warning(TrackIssueKind kind) noexcept;
 
 // `message` English with "%s" for `arguments` in order (the interface

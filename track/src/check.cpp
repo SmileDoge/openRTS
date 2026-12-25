@@ -528,6 +528,7 @@ const char* track_issue_kind_key(const TrackIssueKind kind) noexcept {
     case TrackIssueKind::build: return "build";
     case TrackIssueKind::hole: return "hole";
     case TrackIssueKind::track_objects: return "track_objects";
+    case TrackIssueKind::train_path: return "train_path";
     }
     return "joint";
 }
@@ -546,6 +547,7 @@ const char* track_issue_kind_name(const TrackIssueKind kind) noexcept {
     case TrackIssueKind::build: return "The build's notes";
     case TrackIssueKind::hole: return "Terrain holes no model covers";
     case TrackIssueKind::track_objects: return "The objects on the track's notes";
+    case TrackIssueKind::train_path: return "Train paths";
     }
     return "";
 }
@@ -569,7 +571,7 @@ std::string filled(const std::string& text, const std::vector<std::string>& argu
 } // namespace
 
 bool track_issue_warning(const TrackIssueKind kind) noexcept {
-    return kind != TrackIssueKind::joint && kind != TrackIssueKind::crossing && kind != TrackIssueKind::shape;
+    return kind != TrackIssueKind::joint && kind != TrackIssueKind::crossing && kind != TrackIssueKind::shape && kind != TrackIssueKind::train_path;
 }
 
 std::string track_issue_message(const TrackIssue& issue) {

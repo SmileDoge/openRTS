@@ -3,7 +3,8 @@
 // The map editor's objects on the track (docs/editor.md stage 5, parts
 // 2-3): the Track objects tool (U) and its window. A click on the track
 // places a signal, a speed post or a kilometre post generator (the
-// window's choice); speed posts and the generator: track_speed_posts.cpp.
+// window's choice); speed posts and the generator: track_speed_posts.cpp;
+// a train path: train_path_tools.hpp.
 // A signal of the route's
 // sigcfg.dat placed on the track under the cursor, a chosen one dragged
 // along the track, Tab: to the other side, F: turned round; its heads'
@@ -15,6 +16,7 @@
 // the World keeps them on their track when it is edited.
 
 #include "track_tools.hpp"
+#include "train_path_tools.hpp"
 
 #include <openrts/formats/signal_config.hpp>
 #include <openrts/track/attach.hpp>
@@ -48,7 +50,7 @@ struct SignalPlacing {
 };
 
 // What a click on the track places.
-enum class TrackPlacing : std::uint8_t { signal, speed_post, chainage, platform, siding, level_crossing };
+enum class TrackPlacing : std::uint8_t { signal, speed_post, chainage, platform, siding, level_crossing, train_path };
 
 // A platform or siding: its name, a platform's station, least wait and
 // passengers, its length from its first end the way it faces.
@@ -241,6 +243,9 @@ public:
     // (walked along the track; the picture's line).
     [[nodiscard]] std::vector<glm::dvec3> span_line(const scene::Object& object);
 
+    // The train paths.
+    [[nodiscard]] TrainPathTools& train_paths() noexcept { return paths_; }
+
     // What a click places, and the speed posts' and generators' settings.
     TrackPlacing placing = TrackPlacing::signal;
     std::string post_model;   // a template's model (speed posts and the generators' posts)
@@ -265,8 +270,11 @@ public:
     double step = 1.0;                               // m: dragged along in these (0: freely)
 
 private:
+    friend class TrainPathTools;
     TrackTools& track_;
     TrackFrame frame_;
+    TrainPathTools paths_{*this, track_};
+    std::optional<ObjectKey> active_; // the choice's active object last seen (a train path brings its tool's part)
     std::string attached_;
     const void* attached_route_ = nullptr;
     std::shared_ptr<const formats::SignalConfig> config_;

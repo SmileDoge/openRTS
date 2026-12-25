@@ -610,6 +610,113 @@ std::optional<PathPlan> plan_from_path(const TrackNetwork& network, const format
     return plan;
 }
 
+namespace {
+
+// The nodes joined to `from` by their pins, the way they are run aside.
+std::set<std::uint32_t> joined_nodes(const TrackNetwork& network, const std::uint32_t from) {
+    std::set<std::uint32_t> seen{from};
+    std::vector<std::uint32_t> open{from};
+    while (!open.empty()) {
+        const auto* node = network.node(open.back());
+        open.pop_back();
+        if (!node) continue;
+        for (const auto& pin : node->pins)
+            if (network.node(pin.node) && seen.insert(pin.node).second) open.push_back(pin.node);
+    }
+    return seen;
+}
+
+// The ends of a joined track (its end nodes' places).
+std::vector<std::pair<std::uint32_t, TrackPoint>> ends_of(const TrackNetwork& network, const std::set<std::uint32_t>& nodes) {
+    std::vector<std::pair<std::uint32_t, TrackPoint>> out;
+    for (const auto n : nodes) {
+        const auto* node = network.node(n);
+        if (!node || node->kind != formats::TrackNodeKind::end) continue;
+        if (const auto at = network.node_position(n)) out.emplace_back(n, *at);
+    }
+    return out;
+}
+
+// Every track a train comes to from a place, running the way it faces (or
+// either way) and never turning back: how far it is (the track's near end)
+// and the last junction before it.
+struct Reached {
+    double distance{};
+    std::uint32_t junction{};
+};
+std::map<std::pair<std::uint32_t, bool>, Reached> reached_from(const TrackNetwork& network, const TrackLocation& from, const bool faces) {
+    std::map<std::pair<std::uint32_t, bool>, Reached> out;
+    using Entry = std::tuple<double, std::uint32_t, bool, std::uint32_t>; // distance, node, forward, junction
+    std::priority_queue<Entry, std::vector<Entry>, std::greater<>> open;
+    std::vector<Transition> ways;
+    const auto expand = [&](const std::uint32_t node, const bool forward, const double leave) {
+        ways.clear();
+        transitions(network, node, forward ? 1 : 0, {}, ways);
+        for (const auto& w : ways) open.push({leave, w.node, w.forward, w.steps.empty() ? 0u : w.steps.back().junction});
+    };
+    const auto* start = network.node(from.node);
+    if (!start) return out;
+    if (!faces || from.forward) expand(from.node, true, start->length - from.offset);
+    if (!faces || !from.forward) expand(from.node, false, from.offset);
+    while (!open.empty()) {
+        const auto [distance, n, forward, junction] = open.top();
+        open.pop();
+        if (!out.emplace(std::pair{n, forward}, Reached{distance, junction}).second) continue;
+        if (const auto* node = network.node(n)) expand(n, forward, distance + node->length);
+    }
+    return out;
+}
+
+} // namespace
+
+RouteBreak find_break(const TrackNetwork& network, const TrackLocation& from, const TrackLocation& to, const bool faces) {
+    RouteBreak out;
+    const auto here = joined_nodes(network, from.node);
+    if (!here.contains(to.node)) {
+        out.kind = RouteBreak::Kind::gap;
+        auto mine = ends_of(network, here), others = ends_of(network, joined_nodes(network, to.node));
+        if (mine.empty())
+            if (const auto at = network.point(from.node, from.offset)) mine.emplace_back(from.node, *at);
+        if (others.empty())
+            if (const auto at = network.point(to.node, to.offset)) others.emplace_back(to.node, *at);
+        double best = std::numeric_limits<double>::infinity();
+        for (const auto& [a, pa] : mine)
+            for (const auto& [b, pb] : others)
+                if (const double d = distance(pa, pb); d < best) {
+                    best = d;
+                    out.from = pa;
+                    out.to = pb;
+                    out.from_node = a;
+                    out.to_node = b;
+                }
+        out.distance = std::isfinite(best) ? best : 0.0;
+        return out;
+    }
+    // Joined: a track both come onto running the same way is one a train
+    // from the first runs onto, stops and goes back from to the second.
+    out.kind = RouteBreak::Kind::turns;
+    const auto mine = reached_from(network, from, faces), others = reached_from(network, to, false);
+    double best = std::numeric_limits<double>::infinity();
+    for (const auto& [state, reached] : mine) {
+        const auto other = others.find(state);
+        if (other == others.end() || reached.junction == 0) continue;
+        const double cost = reached.distance + other->second.distance;
+        const auto* node = network.node(state.first);
+        const auto at = network.node_position(reached.junction);
+        if (!node || !at || cost >= best) continue;
+        best = cost;
+        out.kind = RouteBreak::Kind::turn;
+        // Just past the switch (its end of the track it is joined by).
+        const double in = (std::min)(node->length * 0.5, 1.0);
+        out.turn = TrackLocation{state.first, state.second ? in : node->length - in, state.second};
+        out.from = *at;
+        out.from_node = reached.junction;
+        out.to_node = state.first;
+        if (const auto place = network.point(out.turn->node, out.turn->offset)) out.to = *place;
+    }
+    return out;
+}
+
 formats::TrainPath path_from_route(const TrackNetwork& network, const PathPlan& plan, const TrainRoute& route) {
     formats::TrainPath path;
     path.file = plan.name;
@@ -627,7 +734,31 @@ formats::TrainPath path_from_route(const TrackNetwork& network, const PathPlan& 
         if (!location) return;
         if (const auto where = network.point(location->node, location->offset)) add(*where, 1, flags);
     };
-    if (const auto start = network.point(plan.start.node, plan.start.offset)) add(*start, 1, 0);
+    const auto start = network.point(plan.start.node, plan.start.offset);
+    if (start) add(*start, 1, 0);
+    // The game and RTS read the way a train faces at the start off the
+    // straight line to the next point: one is put a little way on when that
+    // line does not run the way the track does (a curve before the first
+    // junction).
+    if (start && !route.legs.empty()) {
+        const auto& leg = route.legs.front();
+        std::optional<TrackPoint> next;
+        double next_distance = leg.length();
+        if (!leg.marks.empty()) next_distance = leg.marks.front().distance;
+        if (!leg.junctions.empty() && leg.junctions.front().distance <= next_distance) {
+            next_distance = leg.junctions.front().distance;
+            next = network.node_position(leg.junctions.front().junction);
+        } else if (const auto location = leg.at(next_distance)) {
+            next = network.point(location->node, location->offset);
+        }
+        if (next) {
+            const double x = (next->tile_x - start->tile_x) * tile_size + next->x - start->x;
+            const double z = (next->tile_z - start->tile_z) * tile_size + next->z - start->z;
+            const double away = std::sqrt(x * x + z * z);
+            const double ahead = (x * std::sin(start->heading) + z * std::cos(start->heading)) * (plan.start.forward ? 1.0 : -1.0);
+            if (away > 1.0 && ahead < away * 0.5) add_on_leg(leg, (std::min)(20.0, next_distance * 0.5), 4);
+        }
+    }
     for (const auto& leg : route.legs) {
         // Junctions and marks in order of distance.
         struct Event {
