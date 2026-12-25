@@ -64,6 +64,7 @@
 #include <glm/packing.hpp>
 #include <glm/vector_relational.hpp>
 
+#include "catenary_shape.hpp"
 #include "rts_light_shapes.hpp"
 #include <webgpu/wgpu.h>
 #include "shader_code.hpp"
@@ -1322,6 +1323,9 @@ struct RenderModel::Impl {
     // By the model's draw: 1 its vertices' colours carry thin wires (renderer/thin_wires.hpp;
     // its MaterialUniform's layer_data w bit 16). Empty without any.
     std::vector<std::uint8_t> thin_wire_draws;
+    // openRTS's own contact line (catenary_shape.hpp): its wires are widened
+    // in the RTS path too, which draws a shape's own as RTS does.
+    bool own_wires = false;
     std::vector<std::shared_ptr<const GpuTexture>> textures; // by shape image index
     std::vector<TextureAvailability> availability;
     std::vector<Draw> draws;
@@ -1604,6 +1608,9 @@ struct ModelRenderer::Impl {
     // (0) or not (1) and depth written; all made or none used.
     std::array<std::array<std::array<WGPURenderPipeline, 2>, 2>, 2> wire_pipelines{};
     bool wire_pipelines_ready = false;
+    // The RTS path's, for openRTS's own contact line (RenderModel::Impl::own_wires).
+    std::array<WGPURenderPipeline, 2> rts_wire_pipelines{};
+    bool rts_wires_ready = false;
     // The short pipelines of ordinary primitives (PipelineKey::plain), faces
     // culled: by the state (none blended and alpha-tested both: no such
     // primitive), the cut-outs' shading after their depth, the thin wires'
@@ -2019,6 +2026,8 @@ struct ModelRenderer::Impl {
                 if (pipeline) wgpuRenderPipelineRelease(pipeline);
             }
         }
+        for (const auto pipeline : rts_wire_pipelines)
+            if (pipeline) wgpuRenderPipelineRelease(pipeline);
         for (const auto& by_tangents : wire_pipelines)
             for (const auto& by_cull : by_tangents)
                 for (const auto pipeline : by_cull)
@@ -3018,6 +3027,11 @@ ModelRenderer::ModelRenderer(const WGPUDevice device, const WGPUTextureFormat ta
                 }
             }
         }
+        if (!experimental) {
+            for (const bool cull : {true, false})
+                make(impl_->rts_wire_pipelines[cull ? 0 : 1], pipeline_layout, shader,
+                     {.blend = true, .depth_write = true, .alpha_test = false, .thin_wire = true}, cull);
+        }
         if (experimental) {
             for (const bool depth_write : {false, true}) {
                 const PipelineKey key{.blend = true, .depth_write = depth_write, .alpha_test = false, .thin_wire = true};
@@ -3157,6 +3171,7 @@ ModelRenderer::ModelRenderer(const WGPUDevice device, const WGPUTextureFormat ta
         wgpuPipelineLayoutRelease(experimental_layout);
         wgpuPipelineLayoutRelease(depth_pipeline_layout);
     }
+    impl_->rts_wires_ready = impl_->rts_wire_pipelines[0] && impl_->rts_wire_pipelines[1];
     if (experimental_possible) {
         impl_->depth_first_ready = true;
         for (const auto* set : {&impl_->depth_first_prepass, &impl_->depth_first_equal})
@@ -3344,6 +3359,7 @@ RenderModel ModelRenderer::create_model(StreamedModelAsset&& asset) {
     // axis in their colours, which those draws read for nothing else.
     const auto wires = find_thin_wires(model);
     if (wires.any()) gpu->thin_wire_draws = wires.draws;
+    gpu->own_wires = wires.any() && model.origin.importer == catenary_importer;
     std::vector<GpuVertex> vertices;
     vertices.reserve(model.vertices.size());
     for (std::size_t i = 0; i < model.vertices.size(); ++i) {
@@ -4037,8 +4053,19 @@ void ModelRenderer::prepare() {
                 : queued.transfer  ? rts::transfer_pass
                                    : rts::object_pass(queued.model->model_flags, queued.static_flags));
         }
+        // openRTS's own contact lines' wires, widened to a pixel and blended
+        // by their share of it (set_thin_wires): after the opaque passes,
+        // before the translucent primitives. RTS has no such objects.
+        auto& wires = impl_->frame_wires;
+        wires.clear();
+        const bool widen = impl_->thin_wires > 0.0f && impl_->rts_wires_ready;
         for (const int object_pass_number : {rts::transfer_pass, rts::terrain_pass, rts::global_pass, rts::opaque_pass,
                                              rts::translucent_pass, rts::last_pass}) {
+            if (object_pass_number == rts::translucent_pass) {
+                for (const auto& item : wires)
+                    emit(item.instance, *item.draw, {.blend = true, .depth_write = true, .alpha_test = false, .thin_wire = true},
+                         object_pass_number);
+            }
             // The cab (pass 3). RTS draws it in the shape's order, and its
             // glass (BlendATexDiff, z_buf_mode 1) writes depth: what the shape
             // has after it behind a window (the ЧМЭ3эко's walkway and hood)
@@ -4062,6 +4089,10 @@ void ModelRenderer::prepare() {
                         if (!cab
                             && !rts::draws_in_pass(object_pass_number, object_pass, model.model_flags, draw.material.flags,
                                                    queued.static_flags)) {
+                            continue;
+                        }
+                        if (widen && model.own_wires && object_pass_number == rts::opaque_pass && (draw.layer_data[3] & thin_wire_draw_bit) != 0u) {
+                            wires.push_back({instance, &draw, 0.0f});
                             continue;
                         }
                         const auto state = rts::apply_material(draw.material);
@@ -5056,6 +5087,8 @@ void ModelRenderer::render(const WGPURenderPassEncoder pass, const std::function
             bound_pipeline = pipeline_index;
             if (plain) {
                 wgpuRenderPassEncoderSetPipeline(pass, batch.pipeline.thin_wire ? impl_->plain_wire : impl_->plain_pipelines[batch.pipeline.state()]);
+            } else if (batch.pipeline.thin_wire && !experimental) {
+                wgpuRenderPassEncoderSetPipeline(pass, impl_->rts_wire_pipelines[impl_->face_culling ? 0 : 1]);
             } else if (batch.pipeline.thin_wire) {
                 wgpuRenderPassEncoderSetPipeline(
                     pass, impl_->wire_pipelines[tangents ? 1 : 0][impl_->face_culling ? 0 : 1][batch.pipeline.depth_write ? 1 : 0]);
@@ -5144,6 +5177,8 @@ void ModelRenderer::render_depth(const WGPURenderPassEncoder pass, const std::ui
     ids.reserve(impl.depth_id_total);
     for (const auto& batch : impl.depth_batches) {
         if (batch.shadow_only && !shadow) continue;
+        // The contact line's own wires throw none: thinner than a texel.
+        if (shadow && batch.model->own_wires && (batch.draw->layer_data[3] & thin_wire_draw_bit) != 0u) continue;
         if (casters == DepthCasters::untraced && in_rays(*batch.model, static_cast<std::size_t>(batch.draw - batch.model->draws.data()))) continue;
         if ((casters == DepthCasters::still && batch.moving) || (casters == DepthCasters::moving && !batch.moving)
             || (casters == DepthCasters::trains && !batch.train))

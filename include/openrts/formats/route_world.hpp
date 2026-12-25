@@ -114,6 +114,23 @@ struct TrackCurve {
     std::uint64_t hash{};
 };
 
+// openRTS's own: the overhead contact line over a stretch of track, and its
+// masts (the editor's track scene, track/catenary.hpp): round bars along
+// their points, in the object's space (the route's axes from its place;
+// such an object is not turned). A bar's radius runs evenly from its first
+// point to its last. `hash` tells one from another (the model made once).
+enum class CatenaryStuff : std::uint8_t { contact, messenger, dropper, concrete, steel, insulator };
+struct CatenaryBar {
+    CatenaryStuff stuff{};
+    float radius_from{}, radius_to{}; // m
+    std::uint32_t first{}, count{};   // of CatenaryShape::points
+};
+struct CatenaryShape {
+    std::vector<std::array<float, 3>> points;
+    std::vector<CatenaryBar> bars;
+    std::uint64_t hash{};
+};
+
 struct WorldObjectPlacement {
     WorldObjectKind kind = WorldObjectKind::static_object;
     std::uint32_t uid{};
@@ -182,6 +199,9 @@ struct WorldObjectPlacement {
     // A Dyntrack of openRTS's own: laid along this curve instead of the
     // sections (never in a .w; the editor's live world).
     std::shared_ptr<const TrackCurve> track_curve;
+    // A Gantry of openRTS's own: this contact line, no shape file (never in
+    // a .w either).
+    std::shared_ptr<const CatenaryShape> catenary;
     // The object's fields openRTS does not read (VDbId, StaticDetailLevel,
     // ...), as the file has them: kept by the converter's scenes.
     std::vector<std::string> other_fields;

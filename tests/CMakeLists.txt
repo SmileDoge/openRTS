@@ -1533,6 +1533,13 @@ add_executable(openrts_track_model_test track_model_test.cpp)
 openrts_configure_target(openrts_track_model_test)
 target_link_libraries(openrts_track_model_test PRIVATE openrts_track openrts_text)
 add_test(NAME openrts.track_model COMMAND openrts_track_model_test)
+# The overhead contact line (docs/editor.md): the masts' places, the wires,
+# their models, no window.
+add_executable(openrts_catenary_test catenary_test.cpp)
+openrts_configure_target(openrts_catenary_test)
+openrts_copy_wgpu_runtime(openrts_catenary_test)
+target_link_libraries(openrts_catenary_test PRIVATE openrts_renderer openrts_track openrts_assets openrts_scene)
+add_test(NAME openrts.catenary COMMAND openrts_catenary_test)
 add_executable(openrts_track_build_test track_build_test.cpp)
 openrts_configure_target(openrts_track_build_test)
 target_link_libraries(openrts_track_build_test PRIVATE openrts_track openrts_simulation openrts_formats)

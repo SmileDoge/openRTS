@@ -9,6 +9,7 @@ add_library(openrts_track STATIC
     src/alignment.cpp
     src/attach.cpp
     src/build.cpp
+    src/catenary.cpp
     src/chainage.cpp
     src/check.cpp
     src/components.cpp

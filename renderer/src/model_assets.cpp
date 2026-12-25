@@ -23,6 +23,7 @@
 
 #include "car_box_shape.hpp"
 #include "cargo_shape.hpp"
+#include "catenary_shape.hpp"
 #include "dynamic_track_shape.hpp"
 #include "forest_shape.hpp"
 #include "transfer_shape.hpp"
@@ -258,6 +259,40 @@ RecentImages& recent_images() {
     texture.source_path = core::VirtualPath::parse("TRAINS/TRAINSET/openrts-car-box.ace");
     texture.image = std::make_shared<const formats::AceRgbaImage>(std::move(box.image));
     result.textures.push_back(std::move(texture));
+    return result;
+}
+
+// openRTS's own contact line (catenary_shape.hpp), loaded as a shape; its
+// textures made with it. Its materials for the experimental path: the wires
+// and tubes throw no shadow (thinner than the shadow maps' texels).
+[[nodiscard]] StreamedModelAsset load_catenary_asset(const core::Vfs& vfs, const core::VirtualPath& path) {
+    StreamedModelAsset result{.source_path = path};
+    const auto object = find_catenary(vfs, path);
+    result.sources = {object.world_file};
+    auto built = object.shape ? build_catenary_model(*object.shape) : CatenaryModel{};
+    result.error = !object.error.empty() ? object.error : built.error;
+    if (!result.error.empty()) {
+        std::fprintf(stderr, "contact line %s: %s\n", path.str().c_str(), result.error.c_str());
+        return result;
+    }
+    result.model = procedural_model(built.model, catenary_importer);
+    for (std::size_t i = 0; i < built.images.size(); ++i) {
+        StreamedTextureAsset texture{.image_name = result.model.images[i]};
+        texture.source_path = core::VirtualPath::parse("GLOBAL/TEXTURES/" + result.model.images[i] + ".ace");
+        texture.image = std::make_shared<const formats::AceRgbaImage>(std::move(built.images[i]));
+        result.textures.push_back(std::move(texture));
+    }
+    auto& patches = result.model.material_patches;
+    patches.resize(result.model.materials.size());
+    const auto look = [&](const CatenaryMaterial material, const float roughness, const formats::ShadowMode shadow) {
+        auto& patch = patches[static_cast<std::size_t>(material)];
+        patch.roughness = roughness;
+        patch.shadow_mode = shadow;
+    };
+    look(CatenaryMaterial::metal, 0.6f, formats::ShadowMode::none);
+    look(CatenaryMaterial::insulator, 0.25f, formats::ShadowMode::automatic);
+    look(CatenaryMaterial::concrete, 0.95f, formats::ShadowMode::automatic);
+    load_model_materials(vfs, result);
     return result;
 }
 
@@ -524,6 +559,7 @@ StreamedModelAsset load_model_asset_unguarded(const core::Vfs& vfs,
     if (shape.extension() == ".forest") return load_forest_asset(vfs, shape, cache, variant);
     if (shape.extension() == ".cargopile" || shape.extension() == ".cargostream") return load_cargo_asset(vfs, shape, cache, variant);
     if (shape.extension() == ".carbox") return load_car_box_asset(shape);
+    if (shape.extension() == ".catenary") return load_catenary_asset(vfs, shape);
     StreamedModelAsset result{.source_path = shape};
     // An RTS .repaint (TSR's ChS2 and others: the .rtseng's WagonShape, a
     // cab's Cabin): Repaint ( Shape ( "x.s" ) ShapeDescription ( "x.sd" )

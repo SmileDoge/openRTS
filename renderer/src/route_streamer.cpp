@@ -22,6 +22,7 @@
 #include <openrts/assets/route_content.hpp>
 #include <openrts/renderer/route_space.hpp>
 
+#include "catenary_shape.hpp"
 #include "dynamic_track_shape.hpp"
 #include "forest_shape.hpp"
 #include "transfer_shape.hpp"
@@ -155,6 +156,10 @@ struct RouteStreamer::Impl {
                 // Track laid by its sections: RTS's piece of track bent along
                 // them (dynamic_track_shape.hpp).
                 source = dynamic_track_shape_path(file, object.uid);
+            } else if (object.catenary) {
+                // openRTS's own contact line: a model made of it
+                // (catenary_shape.hpp).
+                source = catenary_shape_path(file, object.uid);
             } else if (object.kind == formats::WorldObjectKind::car_spawner) {
                 // Road traffic: no shape of its own; listed (an empty path)
                 // for the viewer's RoadTraffic to find it.
@@ -478,9 +483,9 @@ void RouteStreamer::apply(const std::span<const StreamedChange> changes) {
         impl.world_files.clear();
         impl.index_world_files();
     }
-    const auto generated = [](const formats::WorldObjectKind kind) {
-        return kind == formats::WorldObjectKind::transfer || kind == formats::WorldObjectKind::forest
-               || kind == formats::WorldObjectKind::dynamic_track;
+    const auto generated = [](const formats::WorldObjectPlacement& p) {
+        return p.kind == formats::WorldObjectKind::transfer || p.kind == formats::WorldObjectKind::forest
+               || p.kind == formats::WorldObjectKind::dynamic_track || p.catenary;
     };
     // Many changes at once (the editor's scatter brush: a stroke undone is
     // thousands of a tile's instances): each tile's instances found by their
@@ -529,7 +534,7 @@ void RouteStreamer::apply(const std::span<const StreamedChange> changes) {
             impl.relocate(*made);
             made->shape = impl.shape_number(made->source_path);
         }
-        if (change.placement && generated(change.placement->kind) && made) impl.rebuilt.push_back(made->source_path);
+        if (change.placement && generated(*change.placement) && made) impl.rebuilt.push_back(made->source_path);
         if (had != instances.end() && made && had->source_path == made->source_path && had->kind == made->kind
             && had->static_flags == made->static_flags && had->collide_flags == made->collide_flags) {
             // Moved (or turned): where it stands, in the visible list too.

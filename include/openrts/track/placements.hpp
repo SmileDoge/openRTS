@@ -14,7 +14,10 @@
 // order (a line: its runs, the straights between two turnouts, then its
 // crossovers' pieces); whether the editor shows one is its own business.
 // The objects on the track (items.hpp: a signal) are placed as their world
-// objects by their Transform, a signal's heads naming their items.
+// objects by their Transform, a signal's heads naming their items. A stretch
+// of contact line (catenary.hpp) is pieces of a few spans, a model made for
+// each (a Gantry with a formats::CatenaryShape), and, with a model of its
+// own, its masts, a static each.
 
 #include <cstdint>
 #include <map>
@@ -30,6 +33,7 @@
 #include <openrts/formats/route_world.hpp>
 #include <openrts/scene/scene.hpp>
 #include <openrts/track/alignment.hpp>
+#include <openrts/track/catenary.hpp>
 #include <openrts/track/network.hpp>
 
 namespace openrts::track {
@@ -50,8 +54,11 @@ struct TrackPart {
     // on the track (items.hpp), its world Signal.
     // signal, speed_post, level_crossing: an object on the track with its
     // items; attached: a model on the track the game only shows (a picket).
-    enum class Kind : std::uint8_t { piece, curve, run, link, crossover_piece, piece_path, signal, speed_post, attached, level_crossing } kind = Kind::piece;
-    std::size_t index = 0;       // a run's, a link's, a path's, or (crossover << 2 | piece)
+    // catenary: a few spans of a contact line; mast: one mast of its model.
+    enum class Kind : std::uint8_t {
+        piece, curve, run, link, crossover_piece, piece_path, signal, speed_post, attached, level_crossing, catenary, mast
+    } kind = Kind::piece;
+    std::size_t index = 0;       // a run's, a link's, a path's, a piece's of a contact line, its mast's, or (crossover << 2 | piece)
     std::int32_t tile_x = 0, tile_z = 0;
     std::uint32_t uid = 0;
     glm::dvec3 position{0.0};    // its anchor in the route
@@ -103,6 +110,14 @@ private:
         std::vector<std::shared_ptr<const formats::TrackCurve>> runs; // the runs', then the links'
     };
     std::map<scene::ObjectId, LineCurves> lines_;
+    struct CatenaryPiece {
+        std::vector<CatenaryPost> posts; // its spans' masts
+        CatenaryForm form;
+        glm::dvec3 origin{0.0};
+        bool from_start = false, to_end = false;
+        std::shared_ptr<const formats::CatenaryShape> shape;
+    };
+    std::map<scene::ObjectId, std::vector<CatenaryPiece>> catenaries_;
 };
 
 } // namespace openrts::track

@@ -200,8 +200,9 @@ void ObjectBoundsView::add_boxes(const std::vector<renderer::StreamedInstance>& 
             }
             continue;
         }
-        // Track pieces: their models' boxes would hide the track.
-        if (instance.kind == Kind::track || instance.kind == Kind::dynamic_track) continue;
+        // Track pieces: their models' boxes would hide the track; a contact
+        // line's (openRTS's own) too.
+        if (instance.kind == Kind::track || instance.kind == Kind::dynamic_track || instance.source_path.extension() == ".catenary") continue;
         auto* model = library.find(instance.source_path);
         if (!model) continue;
         const auto bounds = model->bounds();

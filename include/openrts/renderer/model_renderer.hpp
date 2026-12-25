@@ -630,9 +630,10 @@ public:
     // Thin wires no thinner than a pixel (renderer/thin_wires.hpp): the half
     // width a wire is drawn at least per metre of depth (thin_wire_half_width;
     // 0: as they are), in the main pass and the camera's depth pre-pass, not
-    // in the shadows; the experimental path's alone. Widened, a wire is
-    // drawn blended by its real width's share of the drawn one, after the
-    // opaque models, the sky and the water, before the glass.
+    // in the shadows. The experimental path's; the RTS path's for openRTS's
+    // own contact line alone. Widened, a wire is drawn blended by its real
+    // width's share of the drawn one, after the opaque models, the sky and
+    // the water, before the glass.
     void set_thin_wires(float half_width_per_metre) noexcept;
     // After prepare(): a hash of this frame's moving instances (set_moving):
     // their models, distance levels, places and node poses, to a millimetre

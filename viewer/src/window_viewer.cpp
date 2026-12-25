@@ -7158,15 +7158,16 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                                               : 0.0f);
             // Thin wires no thinner than a pixel of the frame drawn
             // (renderer/thin_wires.hpp; testers 2026-12-20: wires rippled
-            // under the TAA and DLAA), blended by their share of it; the
-            // experimental path's, not in VR (an eye's own projection).
+            // under the TAA and DLAA), blended by their share of it; in the
+            // RTS path openRTS's own contact line's alone; not in VR (an
+            // eye's own projection).
             // OPENRTS_THIN_WIRE_PIXELS: another least width (checks).
             static const float wire_pixels = [] {
                 const char* value = std::getenv("OPENRTS_THIN_WIRE_PIXELS");
                 const float pixels = value ? std::strtof(value, nullptr) : 1.0f;
                 return pixels > 0.0f ? (std::min)(pixels, 4.0f) : 1.0f;
             }();
-            const bool wires = panel.effects.thin_wires && !vr_frame && renderer.shading_path() == renderer::ShadingPath::experimental;
+            const bool wires = panel.effects.thin_wires && !vr_frame;
             renderer.set_thin_wires(wires ? renderer::thin_wire_half_width(projection_matrix[1][1], static_cast<float>(height), wire_pixels) : 0.0f);
         }
         FrameView frame{
