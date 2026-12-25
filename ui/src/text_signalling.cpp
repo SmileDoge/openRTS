@@ -153,6 +153,8 @@ std::span<const TextPair> signalling_texts() {
          "пригласительный на выходном %s не подаётся: он бывает только на двухпутном перегоне с автоблокировкой (или АЛСО); здесь поезд "
          "отправляется по выходному светофору или по письменному разрешению"},
         {"signal %s has no invitation light", "на светофоре %s нет пригласительного огня"},
+        {"you send on this track already; its direction is changed by station %s, when it is to send",
+         "по этому пути уже отправляете вы; направление меняет станция %s, когда отправлять нужно ей"},
         {"green (a signal's light)", "зелёный"},
         {"lunar white", "лунно-белый"},
         {"closed (a signal)", "закрыт"},

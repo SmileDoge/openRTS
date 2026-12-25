@@ -279,7 +279,7 @@ unsigned int graph_colour(const std::string_view name) {
     static constexpr Named table[] = {
         {"red", rgb(255, 98, 92)},     {"yellow", rgb(236, 204, 70)}, {"brown", rgb(200, 136, 84)}, {"blue", rgb(92, 132, 255)},
         {"lblue", rgb(110, 202, 255)}, {"green", rgb(98, 214, 122)},  {"plan", rgb(176, 180, 188)}, {"now", rgb(255, 98, 66)},
-        {"alarm", rgb(255, 64, 64)},   {"ghost", rgb(210, 216, 230)},
+        {"alarm", rgb(255, 64, 64)},   {"ghost", rgb(210, 216, 230)}, {"limit", rgb(56, 112, 255)},
     };
     for (const auto& n : table)
         if (n.name == name) return n.colour;
@@ -1285,7 +1285,9 @@ void draw_graph(GraphView& view, Context& context, const ImVec2 size) {
         }
     }
 
-    // ---- the warnings: an amber band over their kilometres and their time
+    // ---- the warnings: a blue line from the time each begins to the time it ends (a dispatcher among the
+    // testers, 2026-12-25: «Это линия синего цвета. Начало и конец линии соответствует времени начала и
+    // окончания действия предупреждения»), a pale band behind it where its kilometres are taller than the line
     view.limit_bands.clear();
     view.limit_plates.clear();
     for (std::size_t i = 0; i < view.limits.size(); ++i) {
@@ -1294,15 +1296,13 @@ void draw_graph(GraphView& view, Context& context, const ImVec2 size) {
         const float xa = g.x(limit.begin);
         const float xb = limit.end ? g.x(*limit.end) : g.x1 + 8.0f;
         if (xb < g.x0 || xa > g.x1) continue;
-        const ImU32 col = tone_colour(Tone::warn);
+        const ImU32 col = graph_colour("limit");
         const auto band_at = [&](const float ya, const float yb) {
             const ImRect box{{xa, ya}, {std::max(xb, xa + 2.0f), yb}};
-            list->AddRectFilled(box.Min, box.Max, (col & ~IM_COL32_A_MASK) | (static_cast<ImU32>(chosen ? 130 : 80) << IM_COL32_A_SHIFT));
-            const float width = chosen ? 2.0f : 1.2f;
-            list->AddLine({xa, ya}, {box.Max.x, ya}, col, width);
-            list->AddLine({xa, yb}, {box.Max.x, yb}, col, width);
-            list->AddLine({xa, ya - 3.0f}, {xa, yb + 3.0f}, col, 2.0f);
-            if (limit.end) list->AddLine({box.Max.x, ya - 3.0f}, {box.Max.x, yb + 3.0f}, col, 2.0f);
+            const float y = std::floor((ya + yb) / 2) + 0.5f, half = 2.0f;
+            if (yb - ya > 7.0f) list->AddRectFilled(box.Min, box.Max, (col & ~IM_COL32_A_MASK) | (static_cast<ImU32>(56) << IM_COL32_A_SHIFT));
+            if (chosen) list->AddRectFilled({xa - 1.5f, y - half - 1.5f}, {box.Max.x + 1.5f, y + half + 1.5f}, IM_COL32_WHITE);
+            list->AddRectFilled({xa, y - half}, {box.Max.x, y + half}, col);
             view.limit_bands.emplace_back(i, box);
         };
         if (limit.station.empty()) {
@@ -1584,7 +1584,7 @@ void draw_graph(GraphView& view, Context& context, const ImVec2 size) {
             const ImVec2 a{std::max(on.Min.x, clip_min.x), on.Min.y};
             const ImVec2 p{std::floor(a.x + 3.0f), std::floor(a.y - 20.0f)};
             const ImRect box = clear_of({p, {p.x + w, p.y + 18.0f}}, {a.x, on.Max.y});
-            boxed(box, view.limits[i].text, tone_colour(Tone::warn), 3.0f, view.selected == "limit:" + std::to_string(i));
+            boxed(box, view.limits[i].text, graph_colour("limit"), 3.0f, view.selected == "limit:" + std::to_string(i));
             view.limit_plates.emplace_back(i, box);
             sign_boxes.push_back({box, view.signs.size() + i});
         }
@@ -1977,13 +1977,11 @@ void legend_symbol_at(ImDrawList* list, const LegendItem& item, const float x, c
         list->AddLine({x + 1, cy - 7}, {x + 1, cy + 7}, window_dash, 2.0f);
         list->AddLine({x + 34, cy - 7}, {x + 34, cy + 7}, window_dash, 2.0f);
     } else if (k == "limit") {
-        const ImU32 amber = tone_colour(Tone::warn);
-        list->AddRectFilled({x + 2, y + 15}, {x1 - 1, y + 20}, (amber & ~IM_COL32_A_MASK) | (static_cast<ImU32>(80) << IM_COL32_A_SHIFT));
-        list->AddLine({x + 2, y + 15}, {x1 - 1, y + 15}, amber, 1.2f);
-        list->AddLine({x + 2, y + 20}, {x1 - 1, y + 20}, amber, 1.2f);
-        list->AddRectFilled({x + 2, y + 1}, {x + 26, y + 13}, diagram::mix(amber, bg, 0.84f), 3.0f);
-        list->AddRect({x + 2, y + 1}, {x + 26, y + 13}, amber, 3.0f);
-        text_centred(list, faces.small_bold, {x + 14.0f, y + 7.0f}, diagram::mix(amber, IM_COL32_WHITE, 0.6f), "40");
+        const ImU32 blue = graph_colour("limit");
+        list->AddRectFilled({x + 2, y + 16}, {x1 - 1, y + 20}, blue);
+        list->AddRectFilled({x + 2, y + 1}, {x + 26, y + 13}, diagram::mix(blue, bg, 0.84f), 3.0f);
+        list->AddRect({x + 2, y + 1}, {x + 26, y + 13}, blue, 3.0f);
+        text_centred(list, faces.small_bold, {x + 14.0f, y + 7.0f}, diagram::mix(blue, IM_COL32_WHITE, 0.6f), "40");
     } else if (k == "ticks") {
         list->AddLine({x, cy}, {x1, cy}, axis_colour);
         for (int i = 0; i <= 10; ++i) {

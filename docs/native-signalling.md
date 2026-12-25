@@ -332,9 +332,9 @@ station's topology:
   dispatcher among the testers, 2026-12-13: a ДСП's console does not show
   them). A stretch block by block is the ДНЦ's view. Per track of each
   adjacent stretch the console has its cells (the same dispatcher): the
-  stretch control lamp (occupied or free), two direction lamps (the
-  block's direction: yellow when the station receives, green when it
-  sends; both flashing during a change), the «Смена направления» and «Дача согласия»
+  stretch's control lamp, an arrow (free: green when the station sends,
+  yellow when it receives; red with a train on the track; flashing during
+  a change), over the track on the diagram too, the «Смена направления» and «Дача согласия»
   buttons, drawn under the diagram (screen 01).
 - **Made, then corrected:** the layout is computed (the order of tracks
   across, of switches along, compacted to a grid); the author or the

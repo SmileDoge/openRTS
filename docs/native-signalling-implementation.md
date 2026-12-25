@@ -1006,22 +1006,27 @@ their side. The screens show them (2026-12-14).
 
 Per track of each adjacent stretch (the same dispatcher, 2026-12-11 and
 2026-12-13), next to the two sections, the console has its cells: the
-stretch control lamp (any block section occupied: red, all free: grey),
-two direction lamps (the arrow of the set direction lit, the other dark:
-yellow when the station is set to receive on that track, green when it is
-set to send; both flashing while the change waits for consent, as the
-dispatcher confirmed), the «Смена направления»
+stretch's control lamp, one arrow a track, pointing the way the track
+runs now: green when it is free and the station is set to send, yellow
+when it is free and the station is set to receive, red with a train on
+any of its block sections whichever way it runs, flashing while the
+direction changes or the change waits for consent (another dispatcher
+among the testers, 2026-12-25; before that the lamp was a circle and the
+direction two more arrows). The same arrow stands on the diagram over the
+track's farther block. Then the «Смена направления»
 button (the ДСП of the station that wants to send and is set to receive
 now) and the «Дача согласия» button (the ДСП of the station that sends
 now, lit while a change waits for it). Where nobody controls that station,
-or the same person does, the consent is given by itself. The order is the same
+or the same person does, the consent is given by itself. The first press
+chooses the command and the button reads «Подтвердить»; a second press,
+«Подтвердить» under the diagram or RMB on it sends it. The order is the same
 on single- and double-track stretches and for turning back: change, then
 consent, then the block signals of the opposing direction go dark and
 those of the set one light (two-way automatic block); refused while the
 track is occupied or a route is set onto it. From the consent to the
 switch-over the change takes 5–7 s (the same dispatcher, 2026-12-15:
 «5-7 секунд»): 6 s by default, a stretch's own time in the route's data;
-the direction lamps keep flashing until the switch-over («Мигают»). The auxiliary change is for a
+the control's arrow keeps flashing until the switch-over («Мигают»). The auxiliary change is for a
 faulty automatic block only (the same dispatcher): while the model has no
 block faults it is not built (`ChangeDirection::auxiliary` stays false);
 the dispatcher describes it when faults are taken up. Screen 01 draws the
@@ -1110,7 +1115,8 @@ route instance's `source`, who asked a route that waits in the queue.
 Level 5: the graph's marks of the ДНЦ (possessions, warnings) and a
 train's marks by hand; a console of an older level is not sent them and
 its graph is without them, the journal's lines about them come to it as
-any other. Level 6 (rules 16): the reason `invitation_no_light`. The
+any other. Level 6 (rules 16): the reasons `invitation_no_light` and
+`sends_already` (an older console gets `not_your_station` for it). The
 server says its own level in `sig_seated` (`level`; a
 server that does not say it is of level 4), and a console offers its
 dispatcher nothing an older server has no words for.
@@ -2053,10 +2059,12 @@ decide; nothing is drawn before his photos of ДУ-61 and ДУ-50 come.
     - **a warning** of a speed restriction («предупреждение») is on the
       same places: from a kilometre and picket to another, the speed, from
       a time to a time or until it is ended («до отмены»), the reason. On
-      the graph it is an amber band over its kilometres and its time, with
-      a plate of its track and speed («I · 40») where it begins on the
-      screen; on a station, along the axis or over the tracks it names. (No
-      sheet has it: the look is ours, and open.) The kilometres are the
+      the graph it is a blue line at its place, from the time it begins to
+      the time it ends (a dispatcher among the testers, 2026-12-25), with
+      a pale band over its kilometres where they are taller than the line
+      and a plate of its track and speed («I · 40») where it begins on the
+      screen; on a station, along the axis or over the tracks it names.
+      The kilometres are the
       line's own, counted along it from its first station, as the
       station's plate says them: not a route's kilometre posts;
     - **putting one.** «„Окна“, предупреждения» in the tools' row opens
@@ -3443,7 +3451,7 @@ shipped).
   they do not fit across (they were drawn over each other), and a cell
   wider than the window scrolls sideways. «Перегоны: свернуть» on the
   toolbar folds them to one line (each stretch's name, each track's
-  name, control lamp and direction, and the words while a change waits),
+  name and control arrow, and the words while a change waits),
   «Перегоны: развернуть» brings them back; the choice is kept in the
   windows' layout file, and a consent asked of the station unfolds them.
   At 1280×720 folded cells leave the diagram the panel.

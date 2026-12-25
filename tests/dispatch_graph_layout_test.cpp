@@ -12,7 +12,12 @@
 // station's tracks, a bar on a folded one's axis), a click on it opens its
 // card; a warning is a band over its kilometres with a plate of its speed;
 // the times a dispatcher types.
+// And the stretches' cells under a station's diagram (dispatch/blocks.hpp,
+// draw_cells), made anew each frame as the desk makes them: each button is
+// clicked by the mouse; and the desk's «Смена направления» there, pressed
+// twice (chosen, then confirmed) by one who is alone on the line.
 
+#include <openrts/dispatch/desk.hpp>
 #include <openrts/dispatch/graph.hpp>
 #include <openrts/dispatch/line_desk.hpp>
 #include <openrts/signalling/graph_marks.hpp>
@@ -27,11 +32,13 @@
 #include <cstdio>
 #include <filesystem>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
 namespace {
 
+namespace diagram = openrts::diagram;
 using namespace openrts::dispatch;
 
 int failures = 0;
@@ -434,6 +441,173 @@ void test_desk_hand() {
     check(hands(dsp) == 2 && dsp.client.marks.back().event == sg::GraphEvent::Kind::departed, "its Enter puts the departure after the arrival");
 }
 
+// The cells in a window at the screen's corner, made anew: `kept` holds the former ones, so no two frames' lie in the same place.
+std::vector<std::string> cells_frame(const std::vector<StretchCells>& cells, std::vector<std::vector<StretchCells>>& kept) {
+    kept.push_back(cells);
+    Context context;
+    ImGui::NewFrame();
+    ImGui::SetNextWindowPos({0.0f, 0.0f});
+    ImGui::SetNextWindowSize({1500.0f, 300.0f});
+    ImGui::Begin("cells", nullptr, ImGuiWindowFlags_NoDecoration);
+    draw_cells(kept.back(), context);
+    ImGui::End();
+    ImGui::Render();
+    return context.actions;
+}
+
+// What a press and a release of the mouse, each in a frame of its own, ask for over the whole window.
+std::multiset<std::string> clicked(const std::vector<StretchCells>& cells) {
+    std::vector<std::vector<StretchCells>> kept;
+    std::multiset<std::string> asked;
+    std::string last;
+    auto& io = ImGui::GetIO();
+    for (float y = 34.0f; y < 34.0f + 28.0f * 4; y += 28.0f)
+        for (float x = 10.0f; x < 1490.0f; x += 40.0f) {
+            io.AddMousePosEvent(x, y);
+            cells_frame(cells, kept);
+            io.AddMouseButtonEvent(0, true);
+            cells_frame(cells, kept);
+            io.AddMouseButtonEvent(0, false);
+            for (const auto& action : cells_frame(cells, kept)) {
+                if (action != last) asked.insert(action);
+                last = action;
+            }
+        }
+    io.AddMousePosEvent(-1.0f, -1.0f);
+    cells_frame(cells, kept);
+    return asked;
+}
+
+void test_cells() {
+    StretchCells left;
+    left.title = "Перегон А — Б";
+    for (const std::string k : {"0", "1"}) left.tracks.push_back({.track = "путь " + k, .change_action = "dir:0:" + k, .consent_action = "consent:0:" + k});
+    left.keys.push_back({.text = "ключ-жезл пути I: в аппарате", .button = "Вставить ключ-жезл", .action = "key:0"});
+    StretchCells right = left;
+    right.title = "Перегон Б — В";
+    right.right = true;
+    for (auto& t : right.tracks) t.change_action[4] = t.consent_action[8] = '1';
+    right.keys.front().action = "key:1";
+    const std::multiset<std::string> all{"dir:0:0", "dir:0:1", "dir:1:0", "dir:1:1", "consent:0:0", "consent:0:1", "consent:1:0", "consent:1:1", "key:0", "key:1"};
+    const auto asked = clicked({left, right});
+    std::string said;
+    for (const auto& a : asked) said += a + " ";
+    check(asked == all, "every button of the cells is clicked, once a button: " + said);
+}
+
+// «Смена направления» in the cells, pressed twice, at a line where nobody sits at the next station.
+// `shared`: the farther blocks by Берёзово are the neighbours', as on a real route's short stretches; its
+// diagram draws them all the same, by its own names.
+void test_direction(const bool shared) {
+    auto loaded = sim::load_line(std::filesystem::path(OPENRTS_SOURCE_DIR) / "arm" / "demo" / "sim-line.json5");
+    if (!loaded.ok()) return;
+    const std::string of = shared ? ", a neighbour's block" : "";
+    if (shared) {
+        auto line = std::make_shared<sim::Line>(*loaded.line);
+        auto infra = std::make_shared<sg::Infrastructure>(*line->infra);
+        const auto here = infra->station("Берёзово");
+        int given = 0;
+        for (std::size_t i = 0; i < infra->sections.size(); ++i) {
+            auto& s = infra->sections[i];
+            if (s.station != here || s.stretch == sg::StretchId::none || !s.name.ends_with("-2")) continue;
+            const auto& stretch = infra->at(s.stretch);
+            const auto other = stretch.a == here ? stretch.b : stretch.a;
+            std::erase(infra->stations[static_cast<std::size_t>(here)].sections, static_cast<sg::SectionId>(i));
+            infra->stations[static_cast<std::size_t>(other)].sections.push_back(static_cast<sg::SectionId>(i));
+            s.also.push_back(s.key);
+            s.station = other;
+            s.name = "соседний-" + std::to_string(++given);
+            s.key = infra->at(other).name + ":" + s.name;
+        }
+        infra->finish();
+        check(given == 4, "four farther blocks are the neighbours' now (" + std::to_string(given) + ")");
+        line->infra = infra;
+        loaded.line = line;
+    }
+    auto scenario = loaded.line->scenario;
+    scenario.trains.clear();
+    sim::Simulator simulator(loaded.line, scenario);
+    const auto& in = simulator.infra();
+    const auto station = in.station("Берёзово");
+    sim::LocalSession session(simulator, sg::Role::dsp, station);
+    Client client(session);
+    Desk desk(client, station, loaded.line->stations[static_cast<std::size_t>(station)].layout);
+    Fonts fonts;
+    fonts.ui = ImGui::GetIO().Fonts->Fonts[0]; // the program always has one (load_fonts)
+    const auto draw = [&](const int frames) {
+        for (int i = 0; i < frames; ++i) {
+            client.pump();
+            desk.update();
+            ImGui::NewFrame();
+            desk.draw(fonts, 0.0);
+            ImGui::Render();
+        }
+    };
+    draw(2);
+    // A track this station is set to receive on.
+    const auto receiving = [&]() -> StretchTrack* {
+        for (auto& c : desk.console.cells)
+            for (auto& t : c.tracks)
+                if (t.receiving) return &t;
+        return nullptr;
+    };
+    auto* track = receiving();
+    check(track != nullptr, "the station receives on a track of its stretches");
+    if (!track) return;
+    const std::string choose = track->change_action;
+    check(choose.starts_with("desk.dir:") && !track->confirm_change, "not pressed yet: " + choose);
+    const auto same = [&]() -> const StretchTrack* {
+        for (const auto& c : desk.console.cells)
+            for (const auto& t : c.tracks)
+                if (t.consent_action == "desk.consent:" + choose.substr(9) + ":1") return &t;
+        return nullptr;
+    };
+    desk.perform(choose);
+    draw(2);
+    const auto* pressed = same();
+    check(pressed && pressed->confirm_change && pressed->change_action == "desk.confirm", "pressed once, the button confirms");
+    check(pressed && pressed->pending.empty(), "and nothing is sent yet");
+    int others = 0;
+    for (const auto& c : desk.console.cells)
+        for (const auto& t : c.tracks) others += t.confirm_change || t.confirm_consent ? 1 : 0;
+    check(others == 1, "that button alone");
+    desk.perform("desk.confirm");
+    draw(2);
+    session.on_step(simulator.step());
+    draw(2);
+    const auto* sent = same();
+    check(sent && !sent->confirm_change && sent->pending == "changing", "confirmed: nobody sits at the next station, the direction changes: " + (sent ? sent->pending : std::string("no track")));
+    for (int i = 0; i < 400 && same() && same()->receiving; ++i) {
+        session.on_step(simulator.step());
+        draw(1);
+    }
+    check(same() && !same()->receiving && same()->pending.empty(), "the station sends on it now");
+    check(same() && !same()->can_change && !same()->can_consent, "and both buttons are grey: the other station changes it back");
+    // Every arrow of the diagram runs as its track does (testers 2026-12-25: two arrows at each other).
+    int arrows = 0, wrong = 0;
+    for (const auto& p : desk.console.layout->pieces) {
+        if (p.stretch_dir == 0) continue;
+        const auto id = in.section("Берёзово:" + p.section);
+        if (id == sg::SectionId::none) continue;
+        ++arrows;
+        const auto& s = in.at(id);
+        wrong += p.stretch_dir != client.state().stretches[static_cast<std::size_t>(s.stretch)][s.stretch_track].dir ? 1 : 0;
+    }
+    // The control over each track, one a track: green the way the station sends, yellow where it receives.
+    int sends = 0;
+    for (const auto& [block, control] : desk.console.state.stretch_controls) {
+        const auto lamp = diagram::control_colour(control, true);
+        sends += control.receiving ? 0 : 1;
+        check(!control.busy && !control.changing && lamp == diagram::colour(control.receiving ? "lamp_yellow" : "lamp_green"), "the control over " + block + of);
+    }
+    check(desk.console.state.stretch_controls.size() == 4 && sends == 3, "four controls, three of them green now (" + std::to_string(sends) + ")" + of);
+    diagram::StretchControl control{+1, true, true, false};
+    check(diagram::control_colour(control, true) == diagram::colour("lamp_red"), "a train on the track: red, whichever way it runs");
+    control.changing = true;
+    check(diagram::control_colour(control, false) == diagram::colour("lamp_off"), "the direction changing: it flashes");
+    check(arrows == 8 && wrong == 0, std::to_string(wrong) + " of " + std::to_string(arrows) + " arrows run the other way" + of);
+}
+
 } // namespace
 
 int main() {
@@ -548,6 +722,9 @@ int main() {
     test_typed_times();
     test_desk();
     test_desk_hand();
+    test_cells();
+    test_direction(false);
+    test_direction(true);
 
     ImGui::DestroyContext();
     if (failures) {

@@ -273,6 +273,23 @@ void LiveState::set_route(const RouteDef& route) {
     routes.push_back({route.shunting, route.path});
 }
 
+ImU32 control_colour(const StretchControl& control, const bool lit) {
+    if (control.changing && !lit) return named("lamp_off");
+    return named(control.busy ? "lamp_red" : control.receiving ? "lamp_yellow" : "lamp_green");
+}
+
+void draw_control_arrow(ImDrawList* list, const ImVec2 centre, const float length, const int dir, const ImU32 colour) {
+    const auto d = static_cast<float>(dir >= 0 ? 1 : -1);
+    const float half = length / 2, head = std::min(11.0f, length * 0.42f), wing = 6.0f, stem = 2.4f;
+    const float neck = centre.x + d * (half - head);
+    const ImVec2 points[] = {{centre.x - d * half, centre.y - stem}, {neck, centre.y - stem}, {neck, centre.y - wing},
+                             {centre.x + d * half, centre.y},        {neck, centre.y + wing}, {neck, centre.y + stem},
+                             {centre.x - d * half, centre.y + stem}};
+    list->AddRectFilled({std::min(points[0].x, neck), centre.y - stem}, {std::max(points[0].x, neck), centre.y + stem}, colour);
+    list->AddTriangleFilled(points[2], points[3], points[4], colour);
+    list->AddPolyline(points, 7, IM_COL32(150, 156, 166, 255), ImDrawFlags_Closed, 1.0f);
+}
+
 Fonts add_fonts() {
     auto& io = ImGui::GetIO();
     // With every arrow and the mathematical operators (≥, ≈, −) the fonts have.
@@ -649,6 +666,7 @@ Geometry draw(ImDrawList* list, const ImRect& rect, const Layout& layout, const 
         drawn.push_back(std::move(d));
     }
     std::stable_sort(drawn.begin(), drawn.end(), [](const Drawn& a, const Drawn& b) { return a.order < b.order; });
+    std::vector<ImVec2> controls; // where the stretches' control lamps stand
     for (const auto& d : drawn) {
         const auto& piece = *d.piece;
         if (options.stretch_arrows && piece.stretch_dir != 0) {
@@ -668,6 +686,13 @@ Geometry draw(ImDrawList* list, const ImRect& rect, const Layout& layout, const 
             const ImVec2 base = tip - u * hl;
             list->AddLine(s0, base, acol, LW * 0.62f);
             triangle(list, tip, {base.x - u.y * hw, base.y + u.x * hw}, {base.x + u.y * hw, base.y - u.x * hw}, acol);
+            // The track's control lamp over its farther block: the nearer one has the entry signal's name there.
+            if (const auto control = st.stretch_controls.find(piece.section); control != st.stretch_controls.end()) {
+                const ImVec2 at{(A.x + B.x) / 2, (A.y + B.y) / 2 - std::max(U * 0.5f, LW * 3.4f)};
+                const ImU32 lamp = nodata_all ? named("nodata") : control_colour(control->second, options.still || std::fmod(options.time, 1.0) < 0.6);
+                draw_control_arrow(list, at, std::max(26.0f, U * 1.1f), control->second.dir, lamp);
+                controls.push_back(at);
+            }
             continue;
         }
         const double l = distance(piece.a, piece.b);
@@ -952,6 +977,8 @@ Geometry draw(ImDrawList* list, const ImRect& rect, const Layout& layout, const 
         const ImVec2 pa = G(m.at);
         const float yy = pa.y - LW / 2 - U * 0.42f;
         const float k = std::max(5.0f, U * 0.24f);
+        // The control lamp there says the direction already.
+        if (std::any_of(controls.begin(), controls.end(), [&](const ImVec2 c) { return std::abs(c.x - pa.x) < U * 3.0f && std::abs(c.y - yy) < U; })) continue;
         triangle(list, {pa.x - k * d, yy - k * 0.8f}, {pa.x + k * d, yy}, {pa.x - k * d, yy + k * 0.8f}, colr);
     }
 

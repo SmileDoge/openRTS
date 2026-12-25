@@ -233,9 +233,46 @@ Desk::Desk(Client& client, const sg::StationId station, const diagram::Layout& l
         const auto id = client.infra().signal(key(g.name));
         if (id != sg::SignalId::none) g.lenses = sg::lenses_shown(client.infra(), id);
     }
+    const auto& in = client.infra();
+    const auto stub_of = [&](const std::string& name) {
+        Stub s;
+        s.name = name;
+        s.section = in.section(key(name));
+        if (s.section != sg::SectionId::none) {
+            s.stretch = in.at(s.section).stretch;
+            s.track = in.at(s.section).stretch_track;
+        }
+        return s;
+    };
+    for (const auto& p : layout_.pieces) {
+        if (p.stretch_dir == 0 || std::any_of(stubs_.begin(), stubs_.end(), [&](const Stub& s) { return s.name == p.section; })) continue;
+        auto stub = stub_of(p.section);
+        // "Ч-2" of a stretch with one block: the track its nearer arrow, "Ч-1", stands on.
+        if (const auto dash = p.section.rfind('-'); stub.stretch == sg::StretchId::none && dash != std::string::npos) {
+            const auto nearer = stub_of(p.section.substr(0, dash) + "-1");
+            stub.stretch = nearer.stretch;
+            stub.track = nearer.track;
+        }
+        stubs_.push_back(std::move(stub));
+    }
+    for (auto& s : stubs_) {
+        const auto dash = s.name.rfind('-');
+        const auto base = s.name.substr(0, dash);
+        s.farther = dash == std::string::npos || std::none_of(stubs_.begin(), stubs_.end(), [&](const Stub& o) {
+            return o.name.size() == s.name.size() && o.name.starts_with(base + "-") && o.name > s.name;
+        });
+    }
     console.live = true;
     console.yscale = 1.22f;
     console.station_tabs = {{trf("Station %s", client.infra().at(station).name.c_str()), "station"}};
+}
+
+const std::string* Desk::drawn_as(const sg::SectionId section) const {
+    const auto& info = client_.infra().at(section);
+    if (info.station == station_) return layout_.section_middle(info.name) ? &info.name : nullptr;
+    for (const auto& s : stubs_)
+        if (s.section == section) return &s.name;
+    return nullptr;
 }
 
 std::string Desk::key(const std::string_view name) const {
@@ -908,14 +945,29 @@ void Desk::build_state() {
             const float total = static_cast<float>(client_.hello().settings.release_train);
             live.release[info.name] = diagram::Release{countdown(s.release_at, now), std::clamp(static_cast<float>(s.release_at - now) / total, 0.0f, 1.0f)};
         }
-        // A stretch's track by the station: its arrow the way it runs now.
-        if (info.stretch != sg::StretchId::none) {
-            const int dir = st.stretches[ix(info.stretch)][info.stretch_track].dir;
-            for (auto& p : layout_.pieces)
-                if (p.stretch_dir != 0 && p.section == info.name) p.stretch_dir = dir;
-            for (auto& p : layout_.tracks)
-                if (p.stretch_dir != 0 && p.section == info.name) p.stretch_dir = dir;
+    }
+    // The stretches' tracks by the station: every arrow the way its track runs now, red under a train
+    // (testers 2026-12-25: turned round, the farther arrow of a short stretch stayed as it was).
+    for (const auto& stub : stubs_) {
+        if (stub.section != sg::SectionId::none) {
+            const auto occupancy = st.sections[ix(stub.section)].occupancy;
+            if (occupancy == sg::Occupancy::occupied) live.occupied.insert(stub.name);
+            else if (occupancy == sg::Occupancy::unknown) live.nodata.insert(stub.name);
         }
+        if (stub.stretch == sg::StretchId::none) continue;
+        const auto& track = st.stretches[ix(stub.stretch)][stub.track];
+        const int dir = track.dir;
+        if (stub.farther) {
+            const auto& stretch = in.at(stub.stretch);
+            const auto& blocks = stretch.tracks[stub.track].sections;
+            live.stretch_controls[stub.name] = {dir, (dir > 0 ? stretch.a : stretch.b) != station_,
+                                                std::any_of(blocks.begin(), blocks.end(), [&](const sg::SectionId s) { return st.sections[ix(s)].occupancy != sg::Occupancy::free; }),
+                                                track.changing_until != 0 || track.asked != 0};
+        }
+        for (auto& p : layout_.pieces)
+            if (p.stretch_dir != 0 && p.section == stub.name) p.stretch_dir = dir;
+        for (auto& p : layout_.tracks)
+            if (p.stretch_dir != 0 && p.section == stub.name) p.stretch_dir = dir;
     }
     const auto side = [&](const sg::StretchId id, const char* name) {
         if (id == sg::StretchId::none) return;
@@ -983,11 +1035,11 @@ void Desk::build_state() {
     }
     for (const auto& t : st.trains) {
         for (const auto id : t.sections) {
-            const auto& info = in.at(id);
-            if (info.station != station_ || !layout_.section_middle(info.name)) continue;
+            const auto* drawn = drawn_as(id);
+            if (!drawn) continue;
             diagram::TrainTag tag;
             tag.number = t.number;
-            tag.section = info.name;
+            tag.section = *drawn;
             tag.dir = t.dir;
             tag.kind = static_cast<diagram::TrainKind>(std::min<int>(t.kind, 4));
             tag.selected = selected_ && selected_->kind == diagram::PickKind::train && selected_->key == t.number;
@@ -1713,6 +1765,16 @@ void Desk::build(const double time) {
             const std::string ids = std::to_string(ix(id)) + ":" + std::to_string(k);
             row.change_action = "desk.dir:" + ids;
             row.consent_action = "desk.consent:" + ids + ":1";
+            row.can_change = row.receiving && row.pending.empty();
+            row.can_consent = row.pending == "consent";
+            if (pending_.command) {
+                const auto* change = std::get_if<sg::ChangeDirection>(&*pending_.command);
+                const auto* consent = std::get_if<sg::GiveConsent>(&*pending_.command);
+                row.confirm_change = change && change->stretch == id && change->track == k;
+                row.confirm_consent = consent && consent->on && consent->stretch == id && consent->track == k;
+                if (row.confirm_change) row.change_action = "desk.confirm";
+                if (row.confirm_consent) row.consent_action = "desk.confirm";
+            }
             c.tracks.push_back(std::move(row));
             // The track's key-staff, where a move out past this station's entry signal of the track needs one.
             sg::SignalId entry = sg::SignalId::none;

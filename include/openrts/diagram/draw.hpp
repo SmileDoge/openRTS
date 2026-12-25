@@ -95,6 +95,16 @@ struct Pick {
     friend bool operator==(const Pick&, const Pick&) = default;
 };
 
+// The control lamp of a stretch's track, an arrow over it (a dispatcher among the testers, 2026-12-25):
+// green while it is free and runs from the station, yellow while it runs to it, red with a train on it
+// whichever way it runs, flashing while the direction changes.
+struct StretchControl {
+    int dir = +1; // on the diagram
+    bool receiving = true;
+    bool busy = false;
+    bool changing = false;
+};
+
 struct LiveState {
     std::map<std::string, SwitchState, std::less<>> switches; // missing: plus, or as its route sets it
     std::map<std::string, SignalState, std::less<>> signals;
@@ -108,6 +118,7 @@ struct LiveState {
     std::map<std::string, Release, std::less<>> release;
     // A stretch's track's direction now ("left"/"right" -> "I"/"II" -> +1/-1).
     std::map<std::string, std::map<std::string, int, std::less<>>, std::less<>> stretch_dir;
+    std::map<std::string, StretchControl, std::less<>> stretch_controls; // by the block it stands over
     std::vector<Pick> selected;
     std::set<std::string, std::less<>> candidate_signals;
     std::set<std::string, std::less<>> candidate_tracks; // sections of possible route ends
@@ -116,6 +127,10 @@ struct LiveState {
     // Sets the switches of a route (as the interlocking reports them).
     void set_route(const RouteDef& route);
 };
+
+// The control's colour now (`lit`: the flashing's phase), and its arrow round `centre`, `length` px long.
+[[nodiscard]] ImU32 control_colour(const StretchControl& control, bool lit);
+void draw_control_arrow(ImDrawList* list, ImVec2 centre, float length, int dir, ImU32 colour);
 
 enum class Style : std::uint8_t { arm, relay };
 

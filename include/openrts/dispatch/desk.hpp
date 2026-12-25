@@ -179,6 +179,18 @@ private:
     Client& client_;
     signalling::StationId station_;
     diagram::Layout layout_; // its own copy: the stretches' arrows follow their direction
+    // The arrows past the station's borders: the block each is drawn for, by its name on this diagram.
+    // On a short stretch the farther one is the neighbour's block and has another name there; a stretch
+    // of one block has none for it, and its arrow still follows the stretch's direction.
+    struct Stub {
+        std::string name;
+        signalling::SectionId section = signalling::SectionId::none;
+        signalling::StretchId stretch = signalling::StretchId::none;
+        std::uint8_t track = 0;
+        bool farther = false; // the last block drawn past this border: the track's control stands over it
+    };
+    std::vector<Stub> stubs_;
+    [[nodiscard]] const std::string* drawn_as(signalling::SectionId section) const; // its name on this diagram; none: not drawn
     Directive directive_ = Directive::train_route;
     Pending pending_;
     std::vector<Sent> sent_;

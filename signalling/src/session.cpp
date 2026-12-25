@@ -58,10 +58,13 @@ void for_level(const int level, Changes& changes) {
 void for_level(const int level, std::vector<Reason>& reasons) {
     if (level >= 6) return;
     // "This is not possible here": the nearest an older console can say.
-    for (auto& r : reasons)
+    for (auto& r : reasons) {
+        // What was said before there was a word for it: not your station (the other one's command).
+        if (r.code == ReasonCode::sends_already) r = Reason{ReasonCode::not_your_station, r.by, r.by, -1, false};
         if ((level < 2 && r.code == ReasonCode::invitation_wrong_track) || (level < 3 && r.code == ReasonCode::invitation_no_block) ||
             (level < 6 && r.code == ReasonCode::invitation_no_light))
             r = Reason{ReasonCode::not_built, {}, {}, -1, false};
+    }
 }
 
 bool for_level(const int level, const GraphMark& mark) noexcept {

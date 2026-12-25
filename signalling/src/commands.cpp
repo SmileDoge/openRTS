@@ -1258,6 +1258,12 @@ Reply World::Impl::handle(const Command& command) {
                                                [&](const auto&) { return controls(command.actor, station); }},
                                     command.body);
     if (!allowed && !own && command.actor.role == Role::dnc) return refuse({reason(ReasonCode::not_your_section, ref(station))});
+    // The direction is asked by the station that is to send: the one that sends now is told whom to ask.
+    if (const auto* d = std::get_if<ChangeDirection>(&command.body); !allowed && d && station != StationId::none) {
+        const auto& stretch = in.at(d->stretch);
+        if (controls(command.actor, station == stretch.a ? stretch.b : stretch.a))
+            return refuse({reason(ReasonCode::sends_already, ref(d->stretch, d->track), ref(station))});
+    }
     if (!allowed) return refuse({reason(ReasonCode::not_your_station, station == StationId::none ? ObjectRef{} : ref(station),
                                         station == StationId::none ? ObjectRef{} : ref(station))});
 

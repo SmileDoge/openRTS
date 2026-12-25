@@ -1085,6 +1085,11 @@ void test_wrong_track_reception(const std::shared_ptr<const sim::Line>& line) {
     check(reply.outcome == Outcome::done, "Берёзово turns track II: " + rig.why(reply));
     rig.run(70);
     check(rig.st().stretches[ix(stretch)][track].dir == +1, "track II runs to Липовая");
+    // It sends now: the one to turn it back is the other end, and the refusal says so.
+    reply = rig.command(ChangeDirection{stretch, track});
+    check(reply.outcome == Outcome::refused && reply.reasons.size() == 1 && reply.reasons.front().code == ReasonCode::sends_already &&
+              reply.reasons.front().by == ref(rig.in().station("Липовая")),
+          "asked by the station that sends: refused, Липовая changes it: " + rig.why(reply));
     rig.run(30);
     check(reception() == nullptr, "nothing comes by track II yet: no reception at НД");
     reply = rig.command(rig.route("НII", "Пр-II-1"));

@@ -1254,6 +1254,9 @@ void test_old_console(const std::shared_ptr<const sim::Line>& line) {
         for_level(5, light);
         check(light[0].code == ReasonCode::not_built && light[1].code == ReasonCode::invitation_no_block,
               "a console of level 5 gets rules 16's reason as one it knows, and keeps what it knows");
+        std::vector<Reason> sends{Reason{ReasonCode::sends_already, ref(StretchId{0}, 1), ref(StationId{2}), -1, false}};
+        for_level(5, sends);
+        check(sends[0].code == ReasonCode::not_your_station && sends[0].subject == ref(StationId{2}), "and «not your station» for a direction asked by the station that sends");
         for_level(console_level, today);
         check(today[0].code == ReasonCode::invitation_no_light && console_level == 6, "this program's console gets it as it is");
         check(wire::join_level(wire::join_text(2)) == 2 && wire::join_level(wire::join_text()) == console_level && state_level == 4,

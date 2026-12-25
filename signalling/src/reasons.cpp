@@ -155,6 +155,7 @@ std::string describe(const Reason& r, const Infrastructure& in, const State* st)
                    "by the exit signal or by a written permission",
                    s.c_str());
     case ReasonCode::invitation_no_light: return trf("signal %s has no invitation light", s.c_str());
+    case ReasonCode::sends_already: return trf("you send on this track already; its direction is changed by station %s, when it is to send", b.c_str());
     }
     return {};
 }
