@@ -211,6 +211,56 @@ struct Thumbnail {
     bool fresh = true; // false: its file may have changed since, a new one is being made
 };
 
+// A car's picture from its side for the consist editor's catalogue
+// (Bridge::consist_car_picture): made in the background, kept in the
+// user's data folder.
+struct CarPicture {
+    enum class State : std::uint8_t { waiting, ready, failed } state = State::waiting;
+    ImTextureID texture{};
+    std::uint32_t width = 0, height = 0; // ready: the picture's size, px
+};
+
+// The consist editor's pictures of its train (docs/consist-editor.md, "The
+// 3D view"): the cars' own models on a track in a studio's light, drawn by
+// the viewer (viewer/src/consist_studio.hpp). Asked for each frame a
+// picture is shown.
+struct ConsistScene;
+struct ConsistViewAsk {
+    // side: the train from its side, flat (ConsistStrip: `start` metres at
+    // the left edge, `scale` pixels a metre). studio: round a point of it.
+    enum class Kind : std::uint8_t { side, studio } kind = Kind::side;
+    const ConsistScene* scene = nullptr; // the train, as of this call
+    int width = 0, height = 0;           // the picture, px
+    float start = 0.0f, scale = 8.0f;
+    // side: the rails' foot this many px above the picture's bottom edge
+    // (0: the usual part of its height, consist_side_ground).
+    float ground = 0.0f;
+    // studio: the eye turns round the point `target` metres behind the
+    // head's front end, `target_height` above the rails, `distance` away.
+    float yaw = 0.7f, pitch = 0.22f, distance = 30.0f;
+    float target = 0.0f, target_height = 2.0f;
+    // The cars marked on the ground (the chosen ones).
+    std::span<const std::size_t> chosen;
+    // The pointer in the picture, px from its top left (negative: not over
+    // it): the answer names the car under it.
+    float pointer_x = -1.0f, pointer_y = -1.0f;
+    // The editor's own colours (its theme's), display RGB: the window's
+    // background the studio's backdrop is made from, the mark's.
+    float background[3] = {0.09f, 0.10f, 0.12f};
+    float accent[3] = {0.26f, 0.59f, 0.98f};
+};
+struct ConsistViewShown {
+    ImTextureID texture{}; // null: no picture here
+    int loading = 0;       // models still on the way
+    int car_under = -1;    // the car under the pointer
+    // The card's memory the pictures and their models hold, bytes; the
+    // last frame's time on the processor, ms; that of the last frame a
+    // picture was drawn anew in, and how many such frames there were.
+    std::uint64_t memory = 0;
+    float draw_ms = 0.0f, redraw_ms = 0.0f;
+    std::uint64_t redraws = 0;
+};
+
 struct Bridge {
     std::function<std::string()> state; // the game's state, a JSON object
     std::function<std::string(int lines, int level, const std::string& filter)> log_tail;
@@ -261,6 +311,15 @@ struct Bridge {
     // unless `through`; and those outlined, the active one the last.
     std::function<std::optional<std::pair<std::size_t, float>>(float x, float y, bool through)> consist_car_at;
     std::function<void(const std::vector<std::size_t>& cars)> mark_consist;
+    // The consist editor's pictures of its train (ConsistViewAsk), and all
+    // of them let go with their models (its window closed).
+    std::function<ConsistViewShown(const ConsistViewAsk& ask)> consist_view;
+    // Lets the pictures and the models loaded for them go (the window
+    // closed); the card's memory they still hold, bytes.
+    std::function<std::uint64_t()> consist_views_close;
+    // A car's picture for its card in the catalogue, asked for again each
+    // frame the card is shown (TRAINS/TRAINSET/<folder>/<name>.eng or .wag).
+    std::function<CarPicture(const std::string& folder, const std::string& name, bool engine)> consist_car_picture;
     // The script mods' status and debugger: one JSON5 request, its answer
     // (GameMods::command, docs/mods-api.md §1.14); `may_change` false:
     // status and breakpoints only.

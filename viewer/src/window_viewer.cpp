@@ -5,6 +5,8 @@
 #include "editor_brush_decal.hpp"
 #include "editor_overlay_decal.hpp"
 #include "editor_thumbnails.hpp"
+#include "consist_pictures.hpp"
+#include "consist_studio.hpp"
 #include "file_dialog.hpp"
 
 #include <glm/gtc/matrix_transform.hpp>
@@ -5300,6 +5302,9 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
     // camera as its last frame drew it.
     std::unique_ptr<EditorPick> editor_pick;
     std::unique_ptr<EditorThumbnails> editor_thumbnails;
+    // The consist editor's pictures of its train (docs/consist-editor.md, "The 3D view").
+    std::unique_ptr<ConsistStudio> consist_studio;
+    std::unique_ptr<ConsistPictures> consist_pictures;
     // The terrain tools' brush over the picture (3.3), by the main pass's depth.
     std::unique_ptr<BrushDecal> brush_decal;
     std::optional<BrushDecalShape> brush_shape; // this frame's
@@ -5350,6 +5355,8 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         editor_host = editor.get();
         editor_pick = std::make_unique<EditorPick>(device);
         editor_thumbnails = std::make_unique<EditorThumbnails>(device);
+        consist_studio = std::make_unique<ConsistStudio>(device);
+        consist_pictures = std::make_unique<ConsistPictures>(device);
         brush_decal = std::make_unique<BrushDecal>(device);
         overlay_decal = std::make_unique<OverlayDecal>(device);
         // The world stands till Play.
@@ -5448,6 +5455,14 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                 },
             .consist_car_at = [&](const float x, const float y, const bool through) { return scene.editor_consist_car_at(x, y, through); },
             .mark_consist = [&](const std::vector<std::size_t>& cars) { scene.editor_mark_consist(cars); },
+            .consist_view = [&](const editor::ConsistViewAsk& ask) { return consist_studio->view(ask, scene.shared_vfs()); },
+            .consist_views_close =
+                    [&] {
+                        consist_studio->close();
+                        consist_pictures->close();
+                        return consist_studio->memory() + consist_pictures->memory();
+                    },
+            .consist_car_picture = [&](const std::string& folder, const std::string& name, const bool engine) { return consist_pictures->get(folder, name, engine); },
             .mods = [&](const std::string& request, const bool may_change) { return game_mods.command(request, may_change); },
 #ifdef _WIN32
             .pick_folder =
@@ -6140,6 +6155,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         if (editor_pick) {
             editor_pick->poll();
             if (editor_thumbnails) editor_thumbnails->poll(loading.done ? scene.shared_vfs() : nullptr);
+            if (consist_pictures) consist_pictures->poll(loading.done ? scene.shared_vfs() : nullptr, user_data_directory() / "consist_pictures");
             if (editor_pick->wanted() && (!cameras_swapped || !loading.done)) editor_pick->fail_waiting();
         }
         const auto editor_windows = [&](const bool follow_panel, const bool time_of_day_applies) {
@@ -6170,6 +6186,9 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                 .route_content = loading.done ? scene.editor_route_content() : nullptr,
             };
             overlay.build(scene, camera, renderer, clock, time_of_day_applies, panel, editor.get(), &game);
+            // The consist editor's pictures asked for by its windows: drawn
+            // now, before the windows are.
+            if (consist_studio) consist_studio->draw();
             // What the editor asked: play, pause, stop (docs/editor.md, 1.7).
             const auto commands = editor->take_commands();
             if (commands.quit) glfwSetWindowShouldClose(window.get(), GLFW_TRUE);

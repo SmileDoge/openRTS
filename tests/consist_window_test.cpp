@@ -438,11 +438,11 @@ int main(int argc, char** argv) {
         check(names(model) == "vl c gon_e a" && chosen(model) == "2", "Alt+Right: " + names(model) + ", " + chosen(model));
 
         // A car dragged from the list into the table.
-        auto* stock = window_named("##stock_list");
-        check(stock != nullptr, "the list of cars");
+        auto* stock = window_named("##stock_cards");
+        check(stock != nullptr, "the catalogue's cards");
         const int second = 2; // vl, a, b
-        const auto from = find(ui, stock, stock ? ImHashStr("##car", 0, ImHashData(&second, sizeof second, stock->ID)) : 0, stock ? stock->InnerRect.Min.x + 80.0f : 0.0f);
-        check(from.has_value(), "a car in the list");
+        const auto from = find(ui, stock, stock ? ImHashStr("##card", 0, ImHashData(&second, sizeof second, stock->ID)) : 0, stock ? stock->InnerRect.Min.x + 40.0f : 0.0f);
+        check(from.has_value(), "a car's card");
         if (from) {
             ui.drag(*from, row_at[1]);
             check(names(model) == "vl b c gon_e a", "dropped on the second row: before that car: " + names(model));

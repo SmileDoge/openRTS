@@ -429,6 +429,9 @@ public:
         : content_(std::move(content)), asset_(std::move(asset)), path_(asset_->source_path) {}
 
     [[nodiscard]] std::string_view title() const override { return "Shape model"; }
+    // The game's files for the editor's windows that need no route (its
+    // consist editor: docs/consist-editor.md, "Without a route").
+    [[nodiscard]] std::shared_ptr<const core::Vfs> shared_vfs() const override { return content_.vfs(); }
 
     [[nodiscard]] std::string attach(const SceneGpu& gpu, ViewerCamera& camera) override {
         frame_vertices(camera, asset_->model);

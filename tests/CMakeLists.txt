@@ -1285,6 +1285,25 @@ if(TARGET openrts_editor)
     target_link_libraries(openrts_consist_window_test PRIVATE openrts_editor openrts_ui openrts_formats openrts_text openrts_core)
     target_include_directories(openrts_consist_window_test PRIVATE ${PROJECT_SOURCE_DIR}/editor/src)
     add_test(NAME openrts.consist_window COMMAND openrts_consist_window_test)
+    # Its train as the pictures place it (docs/consist-editor.md, "The 3D
+    # view"): places, turns, lengths, the side picture's window; no window.
+    add_executable(openrts_consist_scene_test consist_scene_test.cpp)
+    openrts_configure_target(openrts_consist_scene_test)
+    target_link_libraries(openrts_consist_scene_test PRIVATE openrts_editor openrts_formats openrts_text openrts_core)
+    add_test(NAME openrts.consist_scene COMMAND openrts_consist_scene_test)
+    # The consist editor's catalogue of cars (docs/consist-editor.md): the
+    # sections from the cars' files, the search, the cache file, with no window.
+    add_executable(openrts_consist_catalog_test consist_catalog_test.cpp)
+    openrts_configure_target(openrts_consist_catalog_test)
+    target_link_libraries(openrts_consist_catalog_test PRIVATE openrts_editor openrts_formats openrts_text openrts_core)
+    add_test(NAME openrts.consist_catalog COMMAND openrts_consist_catalog_test)
+    # Its train's picture and catalogue in its window, in an ImGui of the
+    # test's own with no graphics: clicks, drags, the wheel, a card taken.
+    add_executable(openrts_consist_views_test consist_views_test.cpp)
+    openrts_configure_target(openrts_consist_views_test)
+    target_link_libraries(openrts_consist_views_test PRIVATE openrts_editor openrts_ui openrts_formats openrts_text openrts_core)
+    target_include_directories(openrts_consist_views_test PRIVATE ${PROJECT_SOURCE_DIR}/editor/src)
+    add_test(NAME openrts.consist_views COMMAND openrts_consist_views_test)
     # Its live world (docs/editor.md 3.1): steps, undo, paste, lights.
     add_executable(openrts_editor_world_test editor_world_test.cpp)
     openrts_configure_target(openrts_editor_world_test)
@@ -1346,6 +1365,28 @@ add_executable(openrts_moving_cars_test moving_cars_test.cpp)
 openrts_configure_target(openrts_moving_cars_test)
 target_link_libraries(openrts_moving_cars_test PRIVATE openrts_renderer)
 add_test(NAME openrts.moving_cars COMMAND openrts_moving_cars_test)
+
+# A picture of models from their side (the consist editor's cards of cars,
+# docs/consist-editor.md): made with no card.
+add_executable(openrts_side_picture_test side_picture_test.cpp)
+openrts_configure_target(openrts_side_picture_test)
+target_link_libraries(openrts_side_picture_test PRIVATE openrts_assets openrts_formats openrts_core)
+add_test(NAME openrts.side_picture COMMAND openrts_side_picture_test)
+
+# The consist editor's cards' pictures (viewer/src/consist_pictures.hpp):
+# their folder held under its size; with the test installation, pictures of
+# a sample of its cars made, kept as files and read back.
+if(TARGET openrts_viewer_core AND TARGET openrts_editor)
+    add_executable(openrts_consist_pictures_test consist_pictures_test.cpp)
+    openrts_configure_target(openrts_consist_pictures_test)
+    openrts_copy_wgpu_runtime(openrts_consist_pictures_test)
+    target_link_libraries(openrts_consist_pictures_test PRIVATE openrts_viewer_core)
+    add_test(NAME openrts.consist_pictures COMMAND openrts_consist_pictures_test)
+    if(OPENRTS_TEST_ROOT)
+        add_test(NAME openrts.content.consist_pictures
+                 COMMAND openrts_consist_pictures_test "${OPENRTS_TEST_ROOT}" "${CMAKE_BINARY_DIR}/consist_pictures_scratch")
+    endif()
+endif()
 
 # openRTS's own model (docs/editor.md, 2.2): the .orc container, the MSTS
 # shape importer, the import cache.

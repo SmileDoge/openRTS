@@ -172,20 +172,28 @@ by a tooltip; long text wraps, the tables scroll.
 - **The bar:** "New", "Open…", "Save", "Save as…", "Show on the track",
   "Take off the track"; the consist's name; a mark when it has unsaved
   changes.
-- **Left, "Cars":** a search field; "Locomotives", "Wagons" and
-  "Pictures" ticks; the list (the car's picture, name, folder); "Add to
-  the end", "Put before the chosen". A double click adds to the end, a
-  drag puts the car where it is let go. The chosen car's length, mass and
-  kind under the list.
+- **Left, "Cars":** the catalogue ("The catalogue" below): a search
+  field (what it looks in is said in it); the sections, one of them on;
+  the cars as cards (a picture from the side, the file's name, the name
+  for people or the kind, the length); how many of the cars are shown,
+  at the right end of the title's row; "Add to the end", "Put before
+  the chosen". A double click adds to the end, a drag puts the car
+  where it is let go (the train's picture: that joint; the table:
+  before that row's car; the train on the track). The chosen car's
+  length, mass and kind under the cards.
 - **Right, the settings:** the whole consist's (the speed limit; under
   "More" its name for other programs and the durability) and those of the
   chosen cars (a cold locomotive, the handbrake, chocks; under "More" the
   brake shoes; the cargo); where the chosen cars differ, "—".
-- **Middle, top, "The consist from the side":** every car a box to scale
-  by its length, locomotives in another colour, a turned car with an
-  arrow, a car with a problem outlined in red. A click chooses a car, a
-  drag moves it. It scrolls sideways when the consist is longer than the
-  window.
+- **Middle, top, "The consist from the side":** the train's picture
+  ("The 3D view"): every car its own model, to scale, on the rails; a
+  turned car stands turned, with a wedge by its number; a car with a
+  problem has its number in red; a car whose model is not there is an
+  even shape of its length. A click chooses a car (Shift and Ctrl as in
+  the table), a drag moves it, the other chosen cars with it when it is
+  one of them; the right button gives the cars' menu; the wheel zooms.
+  Under the picture the whole train small, the part shown framed. "Whole
+  train" and "Studio" stand at the right end of the title's row.
 - **Middle, the table:** №, the car, its folder, length, mass, "Turned",
   its cargo and its settings in a few words (these columns are there when
   some car has any), the problem. Shift and Ctrl choose several cars.
@@ -233,15 +241,57 @@ by a tooltip; long text wraps, the tables scroll.
 - **Stage 2:** a click on a car in the Edit picture (the Select tool)
   chooses it in the window, Shift and Ctrl as in the table; what stands
   before the train, the ground too, takes the click. The chosen cars are
-  outlined, the active one brighter. A car dragged from the window's list
-  or from "Assets" is put before the car under the cursor, over its rear
-  half behind it.
+  outlined, the active one brighter. A car dragged from the window's
+  cards or from "Assets" is put before the car under the cursor, over its
+  rear half behind it.
 - **Later (stage 4):** the marks of couplers, bogies, wheelsets and attach
   points over the chosen car (`WideLineRenderer`, ImGuizmo), as the lamps'
   gizmo is now.
-- A view with no route at all (a studio: a floor, a track, an even light)
-  is *proposed* for stage 4, as a small built route shipped with openRTS,
-  not as a second renderer.
+- **The train's picture and the Studio** (built: "Built: the train's
+  pictures and the catalogue"): the consist with no route at all: the
+  cars' own models on a straight track, a soft light, their shadow on
+  the floor. The window's strip is this picture from the side; the
+  "Studio" window is the same train seen round, a car close up. It is
+  the game's `ModelRenderer` with models of its own: not a second
+  renderer and not a built route. The route's weather and light are
+  seen with "Show on the track".
+- **Without a route:** the pictures and the catalogue need only the
+  game's files. The editor started on a shape (`openrts_viewer --window
+  --shape <a shape> --editor`) has them, so the Consist window works
+  there in full. A route is still needed for: `--editor` by itself (it
+  is the map editor's start and asks which route), the start menu (no
+  item for the consist editor), "Show on the track" and Play. Left to
+  do: an empty scene and a start of its own.
+
+## The catalogue
+
+- Every car there is (`TRAINS/TRAINSET/<folder>/<name>.eng` or `.wag`)
+  is a card: its picture from the side, its file's name, under it the
+  name its file gives for people (else its kind) and its length.
+- **Sections from the data:** an engine by its `Type` (electric, diesel,
+  steam), a wagon by its (`Carriage`: passenger, `Freight`: freight);
+  what says neither (a tender, an engine's own wagon part) is "Other".
+  "Recent": the cars taken lately, the latest first (24 of them, kept in
+  `consist_recent.txt` of the user's data folder).
+- **The search:** words; a card stays when each word is in its file's
+  name, its folder or its name for people, whatever the case.
+- **The files are read in the background**; the cards are there from the
+  start with their names. What was read is kept in
+  `consist_catalogue.txt` of the user's data folder with each file's
+  size and time: the next start reads only the files that changed.
+- **The pictures** are made in the background, only for the cards in
+  view, on the processor (`assets::side_picture`: the car's model
+  standing as in the train's picture), and kept as PNG files in
+  `consist_pictures/` of the user's data folder, named by a hash of the
+  files they are made from: a changed car gets a new picture. The folder
+  is held under 192 MB (cleaned down to 144 MB, the longest unused
+  first); on the card at most 220 pictures (30 MB).
+- Only the cards in view cost anything (a clipper), however many there
+  are.
+- A card dragged is the car's path (`OPENRTS_STOCK`, the payload a car
+  dragged from "Assets" has): the train's picture takes it at a joint,
+  the table before the row's car, the train on the track before or
+  behind the car under the cursor.
 
 ## The checks
 
@@ -442,6 +492,19 @@ The editor's server (`editor.md`, "MCP") gains, with stage 1:
 - `consist_save`: `{ path }` (refused under the installation).
 - `consist_show`: on the track or off it.
 
+With the train's pictures and the catalogue:
+
+- `consist_view`: the pictures' state (the side picture's scale and
+  place, the Studio's eye, the models still loading, the card's memory
+  held, the processor's time of a frame and of the last one a picture
+  was drawn anew in) and what sets them: `{ whole, scale, start, car,
+  studio, studio_whole, yaw, pitch, distance, target, target_height }`.
+- `consist_catalog`: the catalogue's state (the cars, how many are read,
+  each section's count, the first cards found, the cars taken lately,
+  the pictures of the cards in view) and `{ section, search, choose }`.
+- `consist_catalog_take`: `{ card }`, a card among those found taken
+  into the end of the consist as a double click on it does.
+
 ## Later
 
 - Trains made of consists and the timetable's train numbers
@@ -466,6 +529,24 @@ The editor's server (`editor.md`, "MCP") gains, with stage 1:
 - `ui/src/text_consist.cpp`: the Russian.
 - `tests/consist_document_test.cpp`, `tests/consist_editor_test.cpp`,
   `tests/consist_window_test.cpp`.
+- The train's pictures: `include/openrts/editor/consist_scene.hpp`,
+  `editor/src/consist_scene.cpp` (the cars' places, the strip's zoom),
+  `editor/src/consist_views.cpp`, `consist_views.hpp` (the strip and the
+  Studio window, `consist_view`), `viewer/src/consist_studio.cpp`,
+  `consist_studio.hpp` (the drawing), `viewer/src/consist_look.cpp`,
+  `consist_look.hpp` (how a car stands), `Bridge::consist_view`,
+  `consist_views_close` in `include/openrts/editor/host.hpp`.
+- The catalogue: `include/openrts/editor/consist_catalog.hpp`,
+  `editor/src/consist_catalog.cpp` (the cards, sections, search, cache,
+  the cars taken lately), `editor/src/consist_catalog_view.cpp`,
+  `consist_catalog_view.hpp` (the pane, `consist_catalog`),
+  `viewer/src/consist_pictures.cpp`, `consist_pictures.hpp` (the cards'
+  pictures), `include/openrts/assets/side_picture.hpp`,
+  `assets/src/side_picture.cpp` (a model's picture made on the
+  processor), `Bridge::consist_car_picture`.
+- `tests/consist_scene_test.cpp`, `tests/consist_catalog_test.cpp`,
+  `tests/side_picture_test.cpp`, `tests/consist_pictures_test.cpp`,
+  `tests/consist_views_test.cpp`.
 
 ## Checks (for the whole plan)
 
@@ -607,3 +688,147 @@ into PNG files with no graphics card (`tests/imgui_picture.hpp`).
   long consist is seen to blink;
 - the cars' pictures are made one after another in the background, a
   locomotive with large textures a second or two.
+
+## Built: the train's pictures and the catalogue (2026-12-25)
+
+**What there is.** In the Consist window the train is its cars' own
+models: the strip "The consist from the side" is a picture of the
+consist to scale, on the rails, in a soft light with its shadow on the
+floor. A click chooses a car (with Ctrl one more, with Shift a run, as
+in the table), a drag moves it (the joint it will go to is marked; near
+an edge the train runs under the dragged car; dragged by one of several
+chosen cars, they go there together), the right button on a car gives
+the cars' menu, the wheel zooms about the pointer (with Shift, or
+sideways: along the train), a drag of the floor or with the right
+button moves the picture. A turned
+car stands turned and has a wedge by its number; a car with a problem
+has its number in red; a car whose model is not there is an even shape
+of its length, hatched. By itself a car is as large whatever the train:
+about 110 m across the picture (a car never smaller than readable), a
+short train in its middle, so the picture is as tall with one car as
+with seventy and nothing under it moves as cars come. "Whole train" fits
+a long one whole, "Closer" goes back; the wheel of a short one goes
+between its size by itself and the closest. Under the picture the
+whole train is drawn small with the part shown framed: the frame is
+dragged, a press elsewhere brings it there. The picture's two buttons,
+and before them a line on what the mouse does in it (while models are
+on their way: how many), stand at the right end of the row of its
+title: the picture keeps no room over the cars for them.
+
+"Studio" (the button beside "Whole train", or a double click on a car)
+opens the same train in a window of its own, the first time as a tab
+beside the World's, over the Consist window: the left button turns
+the eye round the point looked at, the right or the middle one moves it
+along the train and up, the wheel comes closer; "Whole train" and "To
+the chosen car" place the eye; a click chooses a car, a double click
+goes to it. The chosen cars have a glow on the floor beside them.
+
+On the left the cars are cards ("The catalogue"): the sections, the
+search, the cars taken lately; a card is dragged onto the train's
+picture, to the joint it is let go at, into the table or onto the train
+on the track.
+
+**The look.** The pictures, the Studio and the catalogue are in the
+editor's look (`include/openrts/ui/look.hpp`; docs/editor.md, "The
+editor's look"): `look::button` with the look's icons,
+`look::search_field`, `look::empty_state`, the colours of
+`look::colour`, every size through `look::px()` or the font's, so they
+grow with the interface's scale. The sections are chips (a
+`look::button` lower than a button and round at its ends; the one that
+is on in the accent). A card is made as `look::picture_card` is, with a
+car's sides: its picture on a darker stage across its top, the car's
+file name in bold (a locomotive's in the accent's text colour, as in
+the table), a dim line under it; the chosen card has the accent's rim.
+What stands in a title's row (the picture's buttons and its line, the
+catalogue's count) goes to a row of its own where the row has no room
+for it, and the line is left out first.
+
+**How it is drawn.** `viewer::ConsistStudio`: the game's `ModelRenderer`
+and `ModelLibrary`, instances of their own, so the game's frame and its
+passes are as they were. The cars are placed by `editor::consist_scene`
+(no window needed: the lengths, the turns, the joints) and stood as the
+game stands a car (`consist_look.cpp`: lifted onto the rails by its
+wheels, pantographs down, doors shut, the hoses joined inside the train
+and hanging at its free ends). Two lights stand by the eye: the key
+lights the side looked at; another, behind and above, casts the shadow
+on the floor (a depth map of the train, blurred); a third map from above
+darkens the floor under the cars. The side picture is flat (an eye
+without perspective a little above the rails: a pixel is a place along
+the train); the Studio's eye is a lens. The models load in the
+background, four at a time; until a car's model is in, an even shape of
+its length stands there with a wave over it. A picture is drawn again
+only when something in it changed.
+
+**Memory.** A picture standing still holds only itself: the frame it is
+drawn in (HDR, the smoothing's samples, the depth) is let go two seconds
+after its last drawing and made again for the next. A model no car of
+the train has any more is let go 20 s later (an undo within that time
+finds it still there). The pictures of a window behind another's tab
+are let go after 8 s; closing the window lets everything go at once (the
+log says how much).
+
+**The files published anew.** The watcher looks the installation over
+every three minutes and publishes the files as a new generation whether
+anything changed or not. The pictures, the cards and the catalogue take
+a new generation of the same files as "look again by each file's size
+and time": only a changed car is read, loaded or drawn again; nothing
+flickers and nothing is dropped. A picture ImGui was given is released
+two frames after it is let go (a frame's windows are drawn after they
+are built).
+
+**Measured** (the test installation: 9905 cars; RTX 4070 Ti SUPER,
+1920×1080, MSAA 4x; Vulkan, and Direct3D 12 where said):
+- The 71-car freight consist (855 m): every model in 2.3 s after it is
+  opened (the part in view sooner, the rest as even shapes meanwhile).
+  The card's memory: 127 MB with the side picture (5.5 MB more while it
+  is being drawn), 139 MB with the Studio open too (169 MB while both
+  are being drawn).
+- The processor's time of a frame a picture is drawn anew in: the whole
+  train from the side 0.71 ms, the default zoom 0.55 ms, the Studio with
+  the whole train in it 0.65 ms; a frame with nothing changed 0.09 ms.
+  The editor's frame while both pictures are drawn anew without a pause:
+  33.3 ms on average and 35 ms at worst, the editor held at 30 frames a
+  second.
+- Let go: another consist opened: 145 MB falls to 29 MB once the
+  freight's models go (20 s after they were last drawn); the window
+  behind another's tab: everything in 8 s.
+- The catalogue: the first reading of 9905 car files 14.5 s in the
+  background; from its file the next time 0.4 s. A search of 6000 cards
+  (the test) under a millisecond.
+- A card's picture: 320 ms on a loading thread (the slowest of the
+  sample 1170 ms), read back from its file in 2 ms; a file is 35.5 KB on
+  average.
+- Both backends, the validation's messages counted: none (Vulkan: the
+  snapshot runs at 1920×1080, 1280×720 and 2560×1440; Direct3D 12: the
+  run at 1920×1080).
+
+**Tests:** `openrts.consist_scene` (the cars' places, turns and lengths
+against the model's totals; the strip's zoom and joints),
+`openrts.side_picture` (a model's picture made on the processor),
+`openrts.consist_catalog` (the sections, the search, the cache, the
+files set again, the cars taken lately, a dragged car's path),
+`openrts.consist_pictures` (the folder's cleaning, a car that is not
+there), `openrts.content.consist_pictures` (a sample of the test
+installation's cars drawn, then read back from the folder),
+`openrts.consist_window` (a card dragged into the table and onto the
+train on the track), `openrts.consist_views` (the window in an ImGui of
+the test's own, no graphics: a click in the picture with Ctrl and Shift,
+a car and the chosen cars dragged, each one step of the undo, the cars'
+menu, the wheel about the car under the mouse, "Whole train", the
+picture as tall whatever the cars, a card double clicked and dragged
+onto the picture, all undone byte for byte).
+
+**Not done:**
+- the models do not shade themselves (the floor's shadow is the
+  studio's own; the game's shadow pass belongs to its frame);
+- a car's own tail parts and bulk loads (`oRTSCargo_*`) are not drawn;
+- the cars of an electric or diesel train are in "Electric" and
+  "Diesel": the files give only the engine's type;
+- a changed texture is seen in the pictures when the window is opened
+  again (a changed car file or shape: at once);
+- the window lists the cars again at every new generation of the files
+  (every three minutes); the catalogue keeps its cards through it;
+- the pictures' renderer is made when a train is first shown (and again
+  after the window was behind another's tab): one frame of about a
+  quarter of a second;
+- no start without a route yet ("The 3D view").

@@ -12,6 +12,10 @@ add_library(openrts_editor STATIC
     src/start_screen.cpp
     src/undo.cpp
     src/consist.cpp
+    src/consist_scene.cpp
+    src/consist_catalog.cpp
+    src/consist_catalog_view.cpp
+    src/consist_views.cpp
     src/consist_window.cpp
     src/consist_settings.cpp
     src/world.cpp

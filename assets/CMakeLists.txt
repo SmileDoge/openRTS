@@ -5,6 +5,7 @@ add_library(openrts_assets STATIC
     src/gltf_import.cpp
     src/height_field.cpp
     src/thumbnail.cpp
+    src/side_picture.cpp
     src/model.cpp
     src/model_loader.cpp
     src/msts_shape_import.cpp

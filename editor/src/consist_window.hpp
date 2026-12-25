@@ -1,14 +1,18 @@
 #pragma once
 
 // The consist editor's window and MCP tools (docs/consist-editor.md, stages
-// 1 and 2): the cars one can take with a search and their pictures, the
-// consist from the side (its cars to scale), its table, the totals and the
-// problems; the consist's settings and those of the chosen cars
+// 1 and 2): the cars one can take as the catalogue's cards
+// (consist_catalog_view.hpp), the train from its side with its cars' own
+// models and the Studio window (consist_views.hpp), its table, the totals
+// and the problems; the consist's settings and those of the chosen cars
 // (consist_settings.cpp); opening, a new one, another inserted, saving;
 // "Show on the track" (the game puts the consist down beside the Edit
 // camera: Bridge::show_consist), its cars chosen by a click there and cars
 // dropped onto it. consist.hpp holds what is worked out; the host
 // (host.cpp) runs it.
+
+#include "consist_catalog_view.hpp"
+#include "consist_views.hpp"
 
 #include <openrts/editor/consist.hpp>
 #include <openrts/editor/host.hpp>
@@ -32,8 +36,8 @@ struct Project;
 
 namespace openrts::editor {
 
-// A car dragged from the consist window's list or the Assets window: its
-// path TRAINS/TRAINSET/<folder>/<name>.eng or .wag.
+// A car dragged from the consist window's catalogue or the Assets window:
+// its path TRAINS/TRAINSET/<folder>/<name>.eng or .wag.
 inline constexpr const char* stock_payload = "OPENRTS_STOCK";
 // The last item dragged as one, when `path` is a car's (else nothing).
 void stock_drag_source(const std::string& path);
@@ -85,7 +89,6 @@ private:
     // window (its path) let go on a place of the consist.
     void take_stock_drop(std::size_t at);
     void choose_click(std::size_t index);
-    [[nodiscard]] Thumbnail stock_picture(const StockItem& item);
     // The settings (consist_settings.cpp).
     void settings_pane(float height);
     void consist_settings();
@@ -127,6 +130,10 @@ private:
 
     ConsistFrame frame_;
     ConsistModel model_;
+    // The train's pictures: its side in this window, the Studio window.
+    ConsistViews views_;
+    // The cars to take: the search, the sections, the cards.
+    ConsistCatalogView catalog_;
     bool window_open_ = false;
     // The cars and the consists there are (listed once per generation of
     // the game's files).
@@ -135,13 +142,6 @@ private:
     const core::Vfs* listed_vfs_ = nullptr;
     std::uint64_t listed_generation_ = ~std::uint64_t{0};
     std::map<std::string, ConsistCarInfo> stock_infos_;
-    char search_[128]{};
-    bool show_engines_ = true, show_wagons_ = true;
-    std::vector<const StockItem*> found_;
-    std::string found_key_;
-    int stock_choice_ = -1;
-    bool pictures_ = true;
-    int reads_left_ = 0; // cars' files the list may read yet this frame
     // The models of a car's folder (the last asked for).
     std::string shapes_folder_;
     std::uint64_t shapes_generation_ = ~std::uint64_t{0};

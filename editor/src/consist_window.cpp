@@ -16,7 +16,7 @@
 #include <cfloat>
 #include <cstdio>
 #include <cstring>
-#include <set>
+#include <span>
 #include <utility>
 
 namespace openrts::editor {
@@ -29,9 +29,6 @@ namespace look = ui::look;
 namespace {
 
 constexpr const char* window_id = "###editor_consist";
-constexpr const char* car_payload = "OPENRTS_CONSIST_CAR";
-constexpr float unread_length = 14.0f; // m: a car whose file is not read, in the side view
-constexpr std::size_t most_shown = 5000;
 
 // The editor's palette (include/openrts/ui/look.hpp).
 const ImVec4 error_colour = look::colour::bad;
@@ -109,10 +106,6 @@ std::string settings_text(const formats::ConsistEntry& entry) {
     return text;
 }
 
-std::string stock_path(const StockItem& item) {
-    return "TRAINS/TRAINSET/" + item.folder + "/" + item.name + (item.engine ? ".eng" : ".wag");
-}
-
 std::string file_name_of(const std::string& path) {
     const auto slash = path.find_last_of('/');
     return slash == std::string::npos ? path : path.substr(slash + 1);
@@ -135,8 +128,6 @@ void ConsistWindow::update(const ConsistFrame& frame) {
     consists_ = list_consists(*frame.vfs);
     stock_infos_.clear();
     shapes_generation_ = ~std::uint64_t{0};
-    found_key_.clear();
-    stock_choice_ = -1;
     consist_choice_ = -1;
 }
 
@@ -252,17 +243,6 @@ void ConsistWindow::take_stock_drop(const std::size_t at) {
     ImGui::EndDragDropTarget();
 }
 
-// A car's picture, made by the game in the background as the Assets
-// window's; waiting while its file is not read yet.
-Thumbnail ConsistWindow::stock_picture(const StockItem& item) {
-    if (!frame_.bridge || !frame_.bridge->thumbnail || !frame_.vfs) return {.state = Thumbnail::State::failed};
-    const auto known = stock_infos_.find(item.folder + "/" + item.name + (item.engine ? ".eng" : ".wag"));
-    if (known == stock_infos_.end() && reads_left_-- <= 0) return {};
-    const auto& info = known == stock_infos_.end() ? stock_info(item) : known->second;
-    if (!info.shape_there) return {.state = Thumbnail::State::failed};
-    return frame_.bridge->thumbnail("TRAINS/TRAINSET/" + item.folder + "/" + info.shape);
-}
-
 void ConsistWindow::ask(const Ask what, std::string argument) {
     asked_ = what;
     asked_argument_ = std::move(argument);
@@ -313,71 +293,15 @@ void ConsistWindow::toolbar() {
 void ConsistWindow::stock_pane(const float height) {
     ImGui::BeginChild("##stock", {0.0f, height});
     look::section(tr("Cars to take"));
-    search_field("##stock_search", tr("Search (a name or a folder)"), search_, sizeof search_);
-    ImGui::Checkbox(tr("Locomotives"), &show_engines_);
-    look::same_line_for_box(tr("Wagons"));
-    ImGui::Checkbox(tr("Wagons"), &show_wagons_);
-    look::same_line_for_box(tr("Pictures"));
-    ImGui::Checkbox(tr("Pictures"), &pictures_);
-    const auto key = std::string(search_) + (show_engines_ ? "|e" : "|") + (show_wagons_ ? "w|" : "|") + std::to_string(listed_generation_);
-    if (key != found_key_) {
-        found_key_ = key;
-        found_ = find_stock(stock_, search_, show_engines_, show_wagons_, most_shown);
-        stock_choice_ = -1;
-    }
-    if (!frame_.vfs) ui::wrapped_hint(tr("The game's files are not read yet."));
-    else if (found_.size() >= most_shown) ui::wrapped_hint(trf("The first %zu shown: narrow the search.", most_shown).c_str());
-    else ui::wrapped_hint(trf("Found: %zu of %zu", found_.size(), stock_.size()).c_str());
+    // The catalogue (consist_catalog_view.hpp): the search, the sections,
+    // the cards; under it the chosen car and the buttons.
     const float line = ImGui::GetTextLineHeightWithSpacing();
     const float below = stock_below_ > 0.0f ? stock_below_ : line * 2.0f + ImGui::GetFrameHeightWithSpacing(); // as tall as it was last drawn
-    const float list_height = (std::max)(ImGui::GetContentRegionAvail().y - below, line * 4.0f);
-    std::optional<StockItem> add_now;
-    if (ImGui::BeginChild("##stock_list", {0.0f, list_height}, ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar)) {
-        // A row: the car's picture, its name over its folder; the folder
-        // beside the name without pictures.
-        const float em = ImGui::GetFontSize();
-        const float side = pictures_ ? em * 3.4f : 0.0f;
-        const float row = pictures_ ? side : ImGui::GetTextLineHeight();
-        const float pad = em * 0.4f;
-        reads_left_ = 2;
-        ImGuiListClipper clipper;
-        clipper.Begin(static_cast<int>(found_.size()), row + ImGui::GetStyle().ItemSpacing.y);
-        while (clipper.Step()) {
-            for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
-                const auto& item = *found_[static_cast<std::size_t>(i)];
-                ImGui::PushID(i);
-                const std::string folder = pictures_ ? item.folder : "(" + item.folder + ")";
-                const float name_width = ImGui::CalcTextSize(item.name.c_str()).x, folder_width = ImGui::CalcTextSize(folder.c_str()).x;
-                const float width = pictures_ ? side + pad + (std::max)(name_width, folder_width) : name_width + em + folder_width;
-                const auto at = ImGui::GetCursorScreenPos();
-                if (ImGui::Selectable("##car", i == stock_choice_, ImGuiSelectableFlags_AllowDoubleClick,
-                                      {(std::max)(width, ImGui::GetContentRegionAvail().x), row})) {
-                    stock_choice_ = i;
-                    if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) add_now = item;
-                }
-                stock_drag_source(stock_path(item));
-                auto* draw = ImGui::GetWindowDrawList();
-                const ImU32 name_colour = item.engine ? ImGui::GetColorU32(engine_colour) : ImGui::GetColorU32(ImGuiCol_Text);
-                const ImU32 dim = ImGui::GetColorU32(ImGuiCol_TextDisabled);
-                if (pictures_) {
-                    const auto picture = stock_picture(item);
-                    const ImVec2 corner{at.x + side, at.y + side};
-                    if (picture.state == Thumbnail::State::ready) draw->AddImageRounded(picture.texture, at, corner, {0.0f, 0.0f}, {1.0f, 1.0f}, IM_COL32_WHITE, look::px(4.0f));
-                    else draw->AddRectFilled({at.x + 2.0f, at.y + 2.0f}, {corner.x - 2.0f, corner.y - 2.0f}, IM_COL32(255, 255, 255, picture.state == Thumbnail::State::waiting ? 18 : 8), look::px(4.0f));
-                    const float top = at.y + (side - em * 2.3f) * 0.5f;
-                    draw->AddText({at.x + side + pad, top}, name_colour, item.name.c_str());
-                    draw->AddText({at.x + side + pad, top + em * 1.25f}, dim, folder.c_str());
-                } else {
-                    draw->AddText(at, name_colour, item.name.c_str());
-                    draw->AddText({at.x + name_width + em, at.y}, dim, folder.c_str());
-                }
-                ImGui::PopID();
-            }
-        }
-    }
-    ImGui::EndChild();
+    const auto picked = catalog_.pane({.vfs = frame_.vfs, .held = frame_.held, .stock = &stock_, .listed = listed_generation_, .bridge = frame_.bridge, .user_data = frame_.user_data},
+                                      below);
     const float under_list = ImGui::GetCursorPosY();
-    const StockItem* chosen = stock_choice_ >= 0 && static_cast<std::size_t>(stock_choice_) < found_.size() ? found_[static_cast<std::size_t>(stock_choice_)] : nullptr;
+    std::optional<StockItem> add_now = picked.add;
+    const StockItem* chosen = picked.chosen ? &*picked.chosen : nullptr;
     if (chosen) {
         const auto& info = stock_info(*chosen);
         std::string text = chosen->name + " (" + chosen->folder + "): ";
@@ -397,83 +321,61 @@ void ConsistWindow::stock_pane(const float height) {
     if (before && chosen && model_.open()) {
         const auto error = model_.add(model_.chosen(), *chosen);
         if (!error.empty()) say(error, true);
+        else catalog_.took(*chosen);
     } else if (add_now && model_.open()) {
         const auto error = model_.add(model_.cars().size(), *add_now);
         if (!error.empty()) say(error, true);
+        else catalog_.took(*add_now);
     }
     ImGui::EndChild();
 }
 
 void ConsistWindow::side_view(const float height) {
-    const auto& cars = model_.cars();
-    const auto& infos = model_.infos();
-    const auto& issues = model_.issues();
-    std::set<std::size_t> errors, warnings;
-    for (const auto& issue : issues) {
+    // The cars a problem names: marked in the picture.
+    std::vector<std::size_t> wrong, doubtful;
+    for (const auto& issue : model_.issues()) {
         if (issue.car == ConsistIssue::whole) continue;
-        (issue.warning ? warnings : errors).insert(issue.car);
+        (issue.warning ? doubtful : wrong).push_back(issue.car);
     }
-    ImGui::BeginChild("##side", {0.0f, height}, ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar);
-    double total = 0.0;
-    for (std::size_t i = 0; i < cars.size(); ++i) total += i < infos.size() && infos[i].read() && infos[i].length > 1.0f ? infos[i].length : unread_length;
-    const float em = ImGui::GetFontSize();
-    const float width = ImGui::GetContentRegionAvail().x;
-    // The whole consist in the width when its cars stay readable, else to
-    // scroll sideways.
-    const float scale = std::clamp(total > 0.0 ? width / static_cast<float>(total) : 1.0f, em * 0.16f, em * 0.8f);
-    const float box = (std::max)(em * 1.9f, height - em * 2.4f);
-    auto* draw = ImGui::GetWindowDrawList();
-    std::optional<std::pair<std::size_t, std::size_t>> moved;
-    const auto shown = model_.revision();
-    for (std::size_t i = 0; i < cars.size() && model_.revision() == shown; ++i) {
-        const bool read = i < infos.size() && infos[i].read() && infos[i].length > 1.0f;
-        const float length = read ? infos[i].length : unread_length;
-        const float w = (std::max)(length * scale - 2.0f, em * 0.5f);
-        ImGui::PushID(static_cast<int>(i));
-        if (i > 0) ImGui::SameLine(0.0f, 2.0f);
-        if (ImGui::InvisibleButton("##car", {w, box})) choose_click(i);
-        const auto a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
-        const bool chosen = model_.is_chosen(i);
-        const ImU32 fill = !read ? IM_COL32(110, 70, 70, 255) : cars[i].engine ? IM_COL32(52, 96, 150, 255) : IM_COL32(88, 96, 104, 255);
-        draw->AddRectFilled(a, b, ImGui::IsItemHovered() ? IM_COL32(120, 132, 150, 255) : fill, 3.0f);
-        // The car's own front end: a wedge (a turned car's looks to the tail).
-        const float tip = (std::min)(em * 0.45f, w * 0.4f);
-        const float mid = (a.y + b.y) * 0.5f;
-        if (cars[i].flipped) draw->AddTriangleFilled({b.x - 1.0f, mid}, {b.x - 1.0f - tip, mid - tip}, {b.x - 1.0f - tip, mid + tip}, IM_COL32(255, 210, 120, 255));
-        else draw->AddTriangleFilled({a.x + 1.0f, mid}, {a.x + 1.0f + tip, mid - tip}, {a.x + 1.0f + tip, mid + tip}, IM_COL32(210, 220, 230, 255));
-        const std::string number = std::to_string(i + 1);
-        const auto size = ImGui::CalcTextSize(number.c_str());
-        if (size.x + tip * 2.0f + 6.0f < w) draw->AddText({(a.x + b.x - size.x) * 0.5f, a.y + 2.0f}, IM_COL32(235, 235, 235, 255), number.c_str());
-        if (errors.contains(i)) draw->AddRect(a, b, ImGui::GetColorU32(error_colour), 3.0f, 0, 2.0f);
-        else if (warnings.contains(i)) draw->AddLine({b.x + 1.0f, a.y}, {b.x + 1.0f, b.y}, ImGui::GetColorU32(warning_colour), 3.0f);
-        // A load: a bar along the roof.
-        if (!model_.document().settings(i).freight.empty()) draw->AddRectFilled({a.x + 3.0f, a.y - 3.0f}, {b.x - 3.0f, a.y}, IM_COL32(214, 170, 96, 255));
-        if (chosen) draw->AddRect({a.x - 1.0f, a.y - 1.0f}, {b.x + 1.0f, b.y + 1.0f}, i == model_.chosen() ? IM_COL32(255, 235, 90, 255) : IM_COL32(255, 235, 90, 150), 3.0f, 0, 2.5f);
-        if (ImGui::BeginDragDropSource()) {
-            ImGui::SetDragDropPayload(car_payload, &i, sizeof i);
-            const auto count = model_.selection().size();
-            ImGui::TextUnformatted((chosen && count > 1 ? trf("Chosen cars: %zu: drop them on the car whose place they take", count)
-                                                        : trf("Car %zu: drop it on the car whose place it takes", i + 1))
-                                       .c_str());
-            ImGui::EndDragDropSource();
-        }
-        // A car of the lists: before this one, on its right half behind it.
-        take_stock_drop(ImGui::GetIO().MousePos.x > (a.x + b.x) * 0.5f ? i + 1 : i);
-        car_context_menu(i);
-        if (ImGui::BeginDragDropTarget()) {
-            if (const auto* payload = ImGui::AcceptDragDropPayload(car_payload); payload && payload->DataSize == sizeof(std::size_t)) {
-                std::size_t from = 0;
-                std::memcpy(&from, payload->Data, sizeof from);
-                moved = std::pair{from, i};
+    // The train's picture (consist_views.hpp): its cars' own models. What
+    // was done in it is taken once it is drawn.
+    const auto did = views_.side(model_, frame_.bridge, height,
+                                 model_.cars().empty() ? std::span<const std::size_t>{} : std::span<const std::size_t>{model_.selection()}, wrong, doubtful);
+    if (did.clicked) model_.choose(*did.clicked, did.range ? ConsistChoose::range : did.toggle ? ConsistChoose::toggle : ConsistChoose::replace);
+    if (did.moved) {
+        const auto [from, joint] = *did.moved;
+        if (model_.is_chosen(from) && model_.selection().size() > 1) {
+            // The chosen cars as one to that joint: before the first car not
+            // chosen at or behind it, else behind the last one ahead of it.
+            std::optional<std::size_t> ahead, behind;
+            for (std::size_t i = 0; i < model_.cars().size(); ++i) {
+                if (model_.is_chosen(i)) continue;
+                if (i < joint) ahead = i;
+                else if (!behind) behind = i;
             }
-            ImGui::EndDragDropTarget();
+            if (behind && model_.chosen() > *behind) done(model_.move_chosen(*behind));
+            else if (ahead && model_.chosen() < *ahead) done(model_.move_chosen(*ahead));
+        } else if (joint != from && joint != from + 1) {
+            // Let go at a joint (the car it goes before): the place it takes.
+            done(model_.move(from, joint > from ? joint - 1 : joint));
         }
-        ImGui::PopID();
     }
-    if (cars.empty()) ui::wrapped_hint(tr("No cars yet: add one from the list on the left."));
-    ImGui::EndChild();
-    take_stock_drop(cars.size());
-    if (moved) done(model_.is_chosen(moved->first) ? model_.move_chosen(moved->second) : model_.move(moved->first, moved->second));
+    // A car of the catalogue or the Assets window let go on the train: put
+    // at that joint.
+    if (did.dropped && model_.open()) {
+        const auto error = model_.add(did.dropped->second, did.dropped->first);
+        done(error);
+        if (error.empty()) catalog_.took(did.dropped->first);
+    }
+    // The right button on a car: chosen unless it is, the menu.
+    if (did.context) {
+        if (!model_.is_chosen(*did.context)) model_.choose(*did.context);
+        ImGui::OpenPopup("##train_car_menu");
+    }
+    if (ImGui::BeginPopup("##train_car_menu")) {
+        cars_menu();
+        ImGui::EndPopup();
+    }
 }
 
 void ConsistWindow::cars_table(const float height) {
@@ -797,9 +699,18 @@ void ConsistWindow::draw_window() {
         finish_editing();
         if (on_track_) (void)show_on_track(false);
         mark_on_track();
+        views_.end_frame(frame_.bridge, true);
         return;
     }
     draw_open_window();
+    // The Studio window beside this one; the pictures let go once neither
+    // is shown.
+    if (window_open_ && model_.open()) {
+        const auto did = views_.studio_window(model_, frame_.bridge,
+                                              model_.cars().empty() ? std::span<const std::size_t>{} : std::span<const std::size_t>{model_.selection()});
+        if (did.clicked) model_.choose(*did.clicked, did.range ? ConsistChoose::range : did.toggle ? ConsistChoose::toggle : ConsistChoose::replace);
+    }
+    views_.end_frame(frame_.bridge, !window_open_ || !model_.open());
     finish_editing();
     // The train on the track follows the consist, its window's tab in front
     // or not (a car dropped from the Assets window beside it).
@@ -856,8 +767,11 @@ void ConsistWindow::draw_open_window() {
 
         const float em = ImGui::GetFontSize();
         const float height = (std::max)(ImGui::GetContentRegionAvail().y - ImGui::GetStyle().CellPadding.y * 2.0f - 1.0f, em * 17.0f);
+        // The cars' cards two in a row where the window is wide enough for
+        // them beside the rest.
+        const float cards = ImGui::GetContentRegionAvail().x >= em * 88.0f ? ConsistCatalogView::width_for(2) : (std::max)(em * 16.0f, ConsistCatalogView::width_for(1));
         if (ImGui::BeginTable("##consist_panes3", 3, ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV, {0.0f, height})) {
-            ImGui::TableSetupColumn("##stock", ImGuiTableColumnFlags_WidthFixed, em * 18.0f);
+            ImGui::TableSetupColumn("##stock", ImGuiTableColumnFlags_WidthFixed, cards);
             ImGui::TableSetupColumn("##consist", ImGuiTableColumnFlags_WidthStretch);
             ImGui::TableSetupColumn("##settings", ImGuiTableColumnFlags_WidthFixed, em * 20.0f);
             ImGui::TableNextRow();
@@ -866,8 +780,7 @@ void ConsistWindow::draw_open_window() {
             ImGui::TableNextColumn();
             ImGui::BeginChild("##consist", {0.0f, height});
             look::section(tr("The consist from the side: its head on the left"), look::Icon::train);
-            const float side = em * 4.6f;
-            side_view(side);
+            side_view(ConsistViews::side_height(height));
             // Under the table: the buttons, the totals and as many lines as
             // there are problems, up to four.
             const auto problems = model_.cars().empty() ? std::size_t{0} : model_.issues().size();
@@ -1253,6 +1166,8 @@ std::string ConsistWindow::edit_by(const json5::Value& args) {
 void ConsistWindow::add_tools(mcp::Endpoint& endpoint) {
     using mcp::object_schema;
     using mcp::typed_schema;
+    views_.add_tools(endpoint, model_);
+    catalog_.add_tools(endpoint);
     // The lists the tools need, made when first asked for.
     const auto listed = [this] {
         if (!frame_.vfs || (listed_vfs_ == frame_.vfs && listed_generation_ == frame_.vfs->generation())) return;
