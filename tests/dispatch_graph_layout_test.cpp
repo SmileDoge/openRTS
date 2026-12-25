@@ -35,6 +35,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -701,6 +702,87 @@ void test_station_zoom() {
     draw();
 }
 
+// A click on the station's ground takes the choice off; the view dragged by
+// the ground, or a click on another object, does not.
+void test_ground_click() {
+    auto loaded = sim::load_line(std::filesystem::path(OPENRTS_SOURCE_DIR) / "arm" / "demo" / "sim-line.json5");
+    if (!loaded.ok()) return;
+    auto scenario = loaded.line->scenario;
+    scenario.trains.clear();
+    sim::Simulator simulator(loaded.line, scenario);
+    const auto station = simulator.infra().station("Берёзово");
+    sim::LocalSession session(simulator, sg::Role::dsp, station);
+    Client client(session);
+    Desk desk(client, station, loaded.line->stations[static_cast<std::size_t>(station)].layout);
+    Fonts fonts;
+    fonts.ui = ImGui::GetIO().Fonts->Fonts[0];
+    auto& io = ImGui::GetIO();
+    const auto draw = [&] {
+        client.pump();
+        desk.update();
+        ImGui::NewFrame();
+        desk.draw(fonts, 0.0);
+        ImGui::Render();
+    };
+    draw();
+    // Not docked here, the windows lie on one another: the station's in front and large, as a console has it.
+    for (auto* window : ImGui::GetCurrentContext()->Windows) {
+        if (!std::string_view(window->Name).ends_with("###station")) continue;
+        ImGui::SetWindowPos(window, {0.0f, 0.0f});
+        ImGui::SetWindowSize(window, {1600.0f, 900.0f});
+        ImGui::FocusWindow(window);
+        break;
+    }
+    for (int i = 0; i < 3; ++i) draw();
+    const auto& boxes = desk.console.geometry.signal_boxes;
+    check(!boxes.empty(), "the station has signals to click");
+    if (boxes.empty()) return;
+    // The ground: a place of the diagram with nothing under the mouse, as the diagram lies now (a hint above it moves it).
+    const auto ground = [&]() -> ImVec2 {
+        const ImRect rect = desk.console.diagram_rect;
+        for (float y = rect.Min.y + 6.0f; y < rect.Max.y - 6.0f; y += 12.0f)
+            for (float x = rect.Min.x + 40.0f; x < rect.Max.x - 60.0f; x += 40.0f) {
+                io.AddMousePosEvent(std::floor(x), std::floor(y));
+                draw();
+                draw();
+                if (desk.console.diagram_hovered && !desk.console.interaction.hovered) return {std::floor(x), std::floor(y)};
+            }
+        check(false, "the station has an empty place");
+        return rect.Min;
+    };
+    const auto button = [&](const ImVec2 from, const ImVec2 to) {
+        io.AddMousePosEvent(from.x, from.y);
+        draw();
+        io.AddMouseButtonEvent(0, true);
+        draw();
+        draw();
+        io.AddMousePosEvent(to.x, to.y);
+        draw();
+        io.AddMouseButtonEvent(0, false);
+        draw();
+        draw();
+    };
+    const auto signal = [&] {
+        const auto& b = desk.console.geometry.signal_boxes.begin()->second;
+        const ImVec2 at{std::floor(b.GetCenter().x), std::floor(b.GetCenter().y)};
+        button(at, at);
+    };
+    signal();
+    check(desk.selected() && desk.selected()->kind == diagram::PickKind::signal, "a signal is chosen by a click");
+    const bool begun = desk.escapable();
+    const ImVec2 from = ground();
+    button(from, {from.x + 30.0f, from.y + 10.0f});
+    check(desk.selected().has_value(), "the view dragged by the ground: the choice stays");
+    const ImVec2 empty = ground();
+    button(empty, empty);
+    check(!desk.selected(), "a click on the ground: nothing is chosen");
+    check(desk.escapable() == begun, "a click on the ground: a command begun is not dropped");
+    signal();
+    check(desk.selected().has_value(), "and a signal is chosen again");
+    io.AddMousePosEvent(-1.0f, -1.0f);
+    draw();
+}
+
 } // namespace
 
 int main() {
@@ -817,6 +899,7 @@ int main() {
     test_desk_hand();
     test_cells();
     test_station_zoom();
+    test_ground_click();
     test_direction(false);
     test_direction(true);
 

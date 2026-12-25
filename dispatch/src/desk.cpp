@@ -2124,6 +2124,7 @@ void Desk::draw(const Fonts& fonts, const double time, const bool bar) {
     // The mouse on the diagram.
     const auto& in = console.interaction;
     if (in.clicked) click(*in.clicked);
+    else if (console.ground_clicked) selected_.reset(); // a command begun stays: Esc drops it
     if (in.middle_clicked) {
         selected_ = *in.middle_clicked;
         menu_for_ = *in.middle_clicked;

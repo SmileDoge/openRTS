@@ -76,6 +76,7 @@ void station_window(Console& console, const Fonts& fonts, const double time, con
     register_console_settings();
     console.interaction = {};
     console.diagram_hovered = false;
+    console.ground_clicked = false;
     if (console.station_tabs.empty() || !console.layout) return;
     const ImGuiWindowFlags flags = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
     if (!ImGui::Begin(station_tab_name(console.station_tabs.front()).c_str(), nullptr, flags)) {
@@ -276,6 +277,7 @@ void station_window(Console& console, const Fonts& fonts, const double time, con
         }
         if (console.panning >= 0) {
             if (!ImGui::IsMouseDown(console.panning)) {
+                console.ground_clicked = console.panning == ImGuiMouseButton_Left && io.MouseDragMaxDistanceSqr[ImGuiMouseButton_Left] < 9.0f;
                 console.panning = -1;
             } else if (ImGui::IsMouseDragging(console.panning, 3.0f)) {
                 ImGui::SetScrollX(ImGui::GetScrollX() - io.MouseDelta.x);

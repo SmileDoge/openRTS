@@ -141,6 +141,7 @@ struct Console {
     int panning = -1;
     bool right_confirms = false;
     bool diagram_hovered = false;     // the mouse is over the diagram (a right click there confirms a command)
+    bool ground_clicked = false;      // the left button let go on the diagram's ground, the view not dragged: nothing is chosen
     std::vector<std::string> actions; // the controls' actions asked for this frame
     // The console in work (desk.hpp), not a picture of the plan: the queue's
     // buttons ask ("queue.cancel:<row>", "queue.auto:<row>") and change nothing themselves.

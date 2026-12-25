@@ -1645,7 +1645,9 @@ because retrofitting it means finding every place that assumed one screen:
    directive on the command bar by the left button (a train route is the
    bar's default and needs none, a shunting route its «Маневровый»
    directive, as the dispatcher confirmed), its object(s) by the
-   left button, the right button to confirm; Esc drops it. The right
+   left button, the right button to confirm; Esc drops it. A left click on
+   the diagram's empty ground takes the choice of an object off (2026-12-25),
+   not a command begun. The right
    button only confirms («Правая кнопка только для подтверждения!!!», the
    same dispatcher, 2026-12-14). An object's menu opens by the middle button
    (the wheel pressed) over a signal, a switch, a track or a stretch; an
