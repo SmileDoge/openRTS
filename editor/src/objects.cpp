@@ -2,8 +2,6 @@
 
 #include "field_ui.hpp"
 
-#include <openrts/assets/content_resolver.hpp>
-#include <openrts/assets/model_loader.hpp>
 #include <openrts/assets/route_content.hpp>
 #include <openrts/assets/world_scene.hpp>
 #include <openrts/core/json5.hpp>
@@ -124,9 +122,7 @@ struct ObjectsEditor::Gesture {
 };
 
 ObjectsEditor::ObjectsEditor() = default;
-ObjectsEditor::~ObjectsEditor() {
-    if (texture_worker_.joinable()) texture_worker_.join();
-}
+ObjectsEditor::~ObjectsEditor() = default;
 
 void ObjectsEditor::update(const ObjectsFrame& frame) {
     frame_ = frame;
@@ -949,18 +945,19 @@ bool ObjectsEditor::escape() {
 }
 
 void ObjectsEditor::shortcuts(const bool picture) {
-    if (!world_.active()) return;
     const auto& io = ImGui::GetIO();
     if (io.WantTextInput) return;
     const auto global = ImGuiInputFlags_RouteGlobal;
-    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_S, global)) {
-        std::string error;
-        if (!save(error)) std::fprintf(stderr, "%s\n", error.c_str());
-    }
+    // With no route of the project shown too: files moved in Assets.
     if (!world_.stepping()) {
         if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Z, global)) world_.undo().undo();
         if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Y, global) || ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z, global))
             world_.undo().redo();
+    }
+    if (!world_.active()) return;
+    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_S, global)) {
+        std::string error;
+        if (!save(error)) std::fprintf(stderr, "%s\n", error.c_str());
     }
     if (frame_.tab != Tab::edit || world_.stepping()) return;
     // The rest where the objects are: the picture or the Hierarchy.
@@ -1177,109 +1174,6 @@ void ObjectsEditor::add_tools(mcp::Endpoint& endpoint) {
                                                                        {"offset", mcp::number_value(static_cast<double>(offset))},
                                                                        {"objects", mcp::array_value(std::move(list))}}),
                                                     {.strict = true})));
-            },
-    });
-    endpoint.add_tool({
-        .name = "asset_used_by",
-        .title = "Where a file is used",
-        .description = "Where a model or a texture is used in the open project's live world (docs/editor.md 2.3), every scene read "
-                       "for it. file: a file name or path (a .s, .gltf, .glb; an .ace, .dds, .png, .jpg, .tga, .bmp), matched by "
-                       "its name. A model: the objects whose Model places it (their keys for object_read). A texture: the "
-                       "placed MSTS models (.s) whose images name it, each with how many objects place it (read in the "
-                       "background, a few seconds on a big route).",
-        .input_schema = object_schema({{"file", typed_schema("string", "The file's name or path.")},
-                                       {"limit", typed_schema("integer", "How many objects or models at most (1..1000, default 200).")}},
-                                      {"file"}),
-        .call =
-            [this](const json5::Value& args, const mcp::Reply& reply) {
-                if (!world_.active()) return reply(mcp::text_result(why_.empty() ? "the live world is off" : why_, true));
-                const auto* file = args.find("file");
-                if (!file || !file->is_string() || file->string.empty()) return reply(mcp::text_result("file: a file name or path", true));
-                const auto base = [](const std::string& path) {
-                    const auto cut = path.find_last_of("/\\");
-                    return core::fold_case(cut == std::string::npos ? path : path.substr(cut + 1));
-                };
-                const auto name = base(file->string);
-                const auto dot = name.rfind('.');
-                const auto extension = dot == std::string::npos ? std::string{} : name.substr(dot);
-                const bool model = extension == ".s" || extension == ".gltf" || extension == ".glb";
-                const bool texture = extension == ".ace" || extension == ".dds" || extension == ".png" || extension == ".jpg"
-                                  || extension == ".jpeg" || extension == ".tga" || extension == ".bmp";
-                if (!model && !texture) return reply(mcp::text_result("not a model's or a texture's file: " + file->string, true));
-                const auto limit = static_cast<std::size_t>(std::clamp(number_of(args.find("limit"), 200.0), 1.0, 1000.0));
-                std::vector<json5::Value> objects;
-                std::map<std::string, std::size_t> placed; // a texture's: each model's path, how many place it
-                std::size_t matched = 0, unread = 0;
-                for (const auto& key : world_.scenes()) {
-                    auto* s = world_.scene(key);
-                    if (!s) {
-                        ++unread;
-                        continue;
-                    }
-                    for (const auto* o : s->ordered()) {
-                        const auto* m = o->get<scene::Model>();
-                        if (!m || m->file.path.empty()) continue;
-                        if (texture) {
-                            ++placed[m->file.path];
-                            continue;
-                        }
-                        if (base(m->file.path) != name) continue;
-                        ++matched;
-                        if (objects.size() >= limit) continue;
-                        objects.push_back(mcp::object_value({{"key", key_value(World::key_of(key, *o))},
-                                                             {"label", mcp::string_value(World::label(*o))},
-                                                             {"model", mcp::string_value(m->file.path)}}));
-                    }
-                }
-                if (model) {
-                    return reply(mcp::text_result(json5::write(mcp::object_value({{"objects_matched", mcp::number_value(static_cast<double>(matched))},
-                                                                                   {"scenes_unread", mcp::number_value(static_cast<double>(unread))},
-                                                                                   {"objects", mcp::array_value(std::move(objects))}}),
-                                                               {.strict = true})));
-                }
-                // A texture: the models' images, read off the main thread.
-                const auto vfs = frame_.bridge && frame_.bridge->vfs ? frame_.bridge->vfs() : nullptr;
-                const auto* content = world_.content();
-                if (!vfs || !content) return reply(mcp::text_result("the game has no files yet", true));
-                if (texture_search_.load()) return reply(mcp::text_result("a texture's search runs already", true));
-                texture_search_ = true;
-                if (texture_worker_.joinable()) texture_worker_.join();
-                std::string route(content->route().filename());
-                texture_worker_ = std::thread([this, vfs, route, placed = std::move(placed), name, base, limit, unread, reply] {
-                    const assets::ContentResolver resolver(vfs);
-                    const assets::AssetContext context{.route_name = route};
-                    std::vector<json5::Value> models;
-                    std::size_t matched_models = 0, unread_models = 0, checked = 0;
-                    for (const auto& [path, count] : placed) {
-                        if (!core::fold_case(path).ends_with(".s")) continue;
-                        ++checked;
-                        const auto resolved = resolver.resolve(assets::AssetKind::shape, path, context);
-                        if (!resolved.found()) {
-                            ++unread_models;
-                            continue;
-                        }
-                        const auto loaded = assets::load_msts_shape(*vfs, *resolved.resolved_path);
-                        if (!loaded.model.error.empty()) {
-                            ++unread_models;
-                            continue;
-                        }
-                        const bool uses = std::any_of(loaded.model.images.begin(), loaded.model.images.end(),
-                                                      [&](const std::string& image) { return base(image) == name; });
-                        if (!uses) continue;
-                        ++matched_models;
-                        if (models.size() < limit)
-                            models.push_back(mcp::object_value({{"model", mcp::string_value(path)},
-                                                                {"path", mcp::string_value(resolved.resolved_path->str())},
-                                                                {"objects", mcp::number_value(static_cast<double>(count))}}));
-                    }
-                    texture_search_ = false;
-                    reply(mcp::text_result(json5::write(mcp::object_value({{"models_matched", mcp::number_value(static_cast<double>(matched_models))},
-                                                                           {"models_checked", mcp::number_value(static_cast<double>(checked))},
-                                                                           {"models_unread", mcp::number_value(static_cast<double>(unread_models))},
-                                                                           {"scenes_unread", mcp::number_value(static_cast<double>(unread))},
-                                                                           {"models", mcp::array_value(std::move(models))}}),
-                                                        {.strict = true})));
-                });
             },
     });
     endpoint.add_tool({
@@ -1505,15 +1399,18 @@ void ObjectsEditor::add_tools(mcp::Endpoint& endpoint) {
         .changes = true,
         .call =
             [this](const json5::Value& args, const mcp::Reply& reply) {
-                if (!world_.active()) return reply(mcp::text_result("the live world is off", true));
-                if (world_.stepping()) return reply(mcp::text_result("a gesture is under way in the editor: try again", true));
                 const auto* action = args.find("action");
                 const std::string what = action && action->is_string() ? action->string : std::string();
+                // Files moved are taken back with the live world off too.
+                if (!world_.active() && what != "undo" && what != "redo") return reply(mcp::text_result("the live world is off", true));
+                if (world_.stepping()) return reply(mcp::text_result("a gesture is under way in the editor: try again", true));
                 auto& undo = world_.undo();
                 if (what == "undo") {
-                    if (!undo.undo()) return reply(mcp::text_result("nothing to undo", true));
+                    if (!undo.can_undo()) return reply(mcp::text_result("nothing to undo", true));
+                    if (!undo.undo()) return reply(mcp::text_result("the step could not be undone, nothing was changed: the Assets window's lines say why", true));
                 } else if (what == "redo") {
-                    if (!undo.redo()) return reply(mcp::text_result("nothing to redo", true));
+                    if (!undo.can_redo()) return reply(mcp::text_result("nothing to redo", true));
+                    if (!undo.redo()) return reply(mcp::text_result("the step could not be done again, nothing was changed: the Assets window's lines say why", true));
                 } else if (what == "save") {
                     std::string error;
                     if (!save(error)) return reply(mcp::text_result("not saved: " + error, true));

@@ -616,6 +616,45 @@ void World::follow_track_edits() {
     }
 }
 
+void World::rename_files(const std::function<std::optional<std::string>(const SceneKey&, project::LookIn, const std::string&, std::uint64_t)>& name,
+                         const std::function<std::string(const std::string&)>& file) {
+    auto& impl = *impl_;
+    // The models' lamps are kept by the name their models are placed by.
+    std::map<std::string, std::string> models; // folded: before, after
+    bool track = false;
+    for (auto& [key, loaded] : impl.scenes) {
+        if (!loaded.scene) continue;
+        const auto renamed = project::rename_in_scene(*loaded.scene, [&](const project::LookIn look, const std::string& text, const std::uint64_t object) {
+            auto now = name(key, look, text, object);
+            if (now && look == project::LookIn::shapes) models[core::fold_case(text)] = core::fold_case(*now);
+            return now;
+        });
+        if (renamed.empty()) continue;
+        impl.pending.insert(key);
+        if (key.track) track = true;
+    }
+    if (impl.project) {
+        const auto route = "ROUTES/" + impl.project->id + "/";
+        for (auto& [_, entry] : impl.lamps)
+            if (entry.source && core::fold_case(entry.source->shape).starts_with(core::fold_case(route)))
+                entry.source->shape = route + file(entry.source->shape.substr(route.size()));
+    }
+    std::map<std::string, Impl::ModelLamps> lamps;
+    std::map<std::string, std::set<ObjectKey>> parents;
+    for (const auto& [before, after] : models) {
+        if (auto it = impl.lamps.find(before); it != impl.lamps.end()) lamps.insert_or_assign(after, std::move(it->second)), impl.lamps.erase(it);
+        if (auto it = impl.lamp_parents.find(before); it != impl.lamp_parents.end()) parents[after].merge(it->second), impl.lamp_parents.erase(it);
+    }
+    for (auto& [key, entry] : lamps) {
+        // Changed and not saved: the game shows them under the new name too.
+        if (entry.source && entry.lights != entry.saved && impl.lamp_sink) impl.lamp_sink(entry.source->shape, entry.lights);
+        impl.lamps.insert_or_assign(key, std::move(entry));
+    }
+    for (auto& [key, objects] : parents) impl.lamp_parents[key].merge(objects);
+    if (track) ++track_revision_;
+    ++revision_;
+}
+
 void World::set_lamps(std::function<std::optional<LampSource>(const std::string& model_file)> source,
                       std::function<void(const std::string& shape, const std::vector<formats::ShapeLight>& lights)> sink) {
     impl_->lamp_source = std::move(source);
@@ -1523,7 +1562,7 @@ void World::flush() {
     // The track scene placed before any tile shows again: the tiles' track
     // is its.
     ensure_track();
-    if (!impl.content || impl.pending.empty()) return;
+    if (!impl.content || impl.pending.empty() || held_) return;
     auto pending = std::move(impl.pending);
     impl.pending.clear();
     // The track scene's own objects: the tiles they are in, or were.

@@ -97,6 +97,16 @@ public:
     };
     [[nodiscard]] SourceView source(const std::string& relative) const;
     [[nodiscard]] std::optional<project::BuildReport> last_report() const;
+    // Grows with every build that ended; the files the last one knows to
+    // have been moved outside the editor.
+    [[nodiscard]] std::uint64_t builds() const noexcept { return builds_; }
+    [[nodiscard]] std::vector<project::MovedOutside> moved_outside() const;
+    // They are not spoken of again; false while a build runs, or build.db
+    // cannot be written.
+    bool forget_moved(const std::vector<std::string>& files);
+    // Grows when a file of Content or Terrain changes, or project.json5 is
+    // written here (the references are read again).
+    [[nodiscard]] std::uint64_t files_version() const noexcept { return files_version_.load(); }
     [[nodiscard]] std::filesystem::path output() const;
 
     // Files dropped: copied into `folder` (inside the project), or by kind
@@ -105,12 +115,17 @@ public:
     // A name taken while copying: the question shown (draw_dialogs).
     void draw_dialogs();
 
+    // Files of Content moved with their references (project/move.hpp):
+    // project.json5 read again, the references too.
+    void files_moved();
+    // A line for `log`.
+    void say(std::string line);
+
     std::vector<std::string> recent; // project folders, the latest first
     std::vector<std::string> log;    // what the project's work said, translated (the Assets window shows the last lines)
 
 private:
     void watch();
-    void say(std::string line);
 
     std::filesystem::path installation_;
     std::string version_;
@@ -139,6 +154,8 @@ private:
     std::optional<Converted> converted_;
     bool converted_now_ = false;
     std::atomic<std::size_t> done_{0}, total_{0};
+    std::atomic<std::uint64_t> files_version_{1};
+    std::uint64_t builds_ = 0;
     mutable std::mutex mutex_;
     std::optional<project::BuildReport> report_, finished_;
     std::map<std::string, project::SourceState> states_;

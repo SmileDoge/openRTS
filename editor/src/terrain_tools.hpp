@@ -212,6 +212,11 @@ public:
     [[nodiscard]] static std::size_t tile_memory();
 
     [[nodiscard]] TerrainTiles& tiles() noexcept { return tiles_; }
+    // Files of the project moved (docs/editor.md, "Moving assets"): the
+    // materials and textures of the tiles in memory and of the brush under
+    // their new names, a tile that was saved staying so (its file was
+    // rewritten the same way). `name` gets the tile's file (null: the brush).
+    void rename_files(const std::function<std::optional<std::string>(const TerrainKey* tile, project::LookIn look, const std::string& text)>& name);
     [[nodiscard]] BrushSettings& brush() noexcept { return brush_; }
     bool keep_objects = true;
     // "Add ground": the new ground's height where no ground is beside it (a

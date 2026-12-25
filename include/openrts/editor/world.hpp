@@ -31,6 +31,7 @@
 #include <openrts/editor/undo.hpp>
 #include <openrts/formats/route_world.hpp>
 #include <openrts/project/project.hpp>
+#include <openrts/project/references.hpp>
 #include <openrts/scene/scene.hpp>
 
 namespace openrts::assets {
@@ -236,6 +237,17 @@ public:
     // Every object of the scenes the chosen ones are in.
     void choose_all();
 
+    // Files of the project moved (docs/editor.md, "Moving assets"): the
+    // names in the scenes read already given anew, a scene that was saved
+    // staying so (its file was rewritten the same way). `name`: the scene's
+    // file, where a name is looked for, as it is written, its object's id;
+    // `file`: a file of Content's new name.
+    void rename_files(const std::function<std::optional<std::string>(const SceneKey& scene, project::LookIn look, const std::string& text, std::uint64_t object)>& name,
+                      const std::function<std::string(const std::string& file)>& file);
+    // The game keeps what it shows (flush does nothing) while the files
+    // moved are built: it would not find them yet.
+    void hold(const bool held) noexcept { held_ = held; }
+
     // Once a frame: the changed tiles' placements to the game.
     void flush();
     [[nodiscard]] std::vector<PlacementChange> take_changes();
@@ -260,6 +272,7 @@ public:
 
 private:
     bool track_changed_ = false;
+    bool held_ = false;
     std::uint64_t track_revision_ = 1;
     // The track scene read and placed once (its tiles then pending).
     void ensure_track();

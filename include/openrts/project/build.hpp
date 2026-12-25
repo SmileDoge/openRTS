@@ -107,10 +107,20 @@ struct SourceState {
     std::vector<std::string> outputs;
 };
 
+// A source of Content that is gone, and the files with the same bytes that
+// appeared since: it was moved or renamed outside the editor (to one of
+// them). Known by the fingerprints in Library/build.db.
+struct MovedOutside {
+    std::string from;
+    std::vector<std::string> to; // several: nobody knows which
+    bool operator==(const MovedOutside&) const = default;
+};
+
 struct BuildReport {
     std::filesystem::path output;
     std::vector<SourceState> sources;
     std::vector<std::string> deleted; // outputs whose source is gone
+    std::vector<MovedOutside> moved;  // every one known, till it is forgotten or back
     std::size_t built = 0, skipped = 0, failed = 0;
     core::Hash128 hash{}; // of every source's key
     std::string error;    // the build could not run
@@ -118,6 +128,10 @@ struct BuildReport {
 };
 
 [[nodiscard]] BuildReport build_project(const Project& project, const BuildOptions& options);
+
+// The sources gone that are no longer to be looked for (BuildReport::moved).
+// Not while a build runs. False: build.db cannot be written.
+bool forget_gone(const Project& project, const std::vector<std::string>& sources);
 
 // What a project's track is built with (above): GLOBAL's tsection.dat (the
 // installation's, else the one two folders above `output`) with Content's

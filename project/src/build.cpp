@@ -80,11 +80,21 @@ struct Entry {
     core::Hash128 key{};
     std::vector<std::string> outputs;
     std::string error;
+    core::Hash128 content{};  // of the file's bytes; zero: not known (or it is empty)
+    std::uint32_t since = 0;  // the build that saw it first; 0: before that was kept
 };
+// A source that is no longer there, to know its file again under another
+// name (moved_outside).
+struct Gone {
+    core::Hash128 content{};
+    std::uint32_t since = 0, until = 0; // the builds it was there
+};
+constexpr std::size_t most_gone = 5000; // the latest kept
 struct Database {
     std::string output;
     std::uint32_t build = 0;
     std::map<std::string, Entry> entries;
+    std::map<std::string, Gone> gone;
 };
 
 Database load_database(const fs::path& file) {
@@ -109,9 +119,22 @@ Database load_database(const fs::path& file) {
             if (const auto* outputs = item.find("outputs"))
                 for (const auto& o : outputs->items) e.outputs.push_back(o.string);
             if (const auto* error = item.find("error")) e.error = error->string;
+            if (const auto* content = item.find("content")) e.content = parse_hex(content->string).value_or(core::Hash128{});
+            if (const auto* since = item.find("since")) e.since = static_cast<std::uint32_t>(since->number);
             db.entries[source->string] = std::move(e);
         }
     }
+    if (const auto* files = v.find("gone"); files && files->is_array())
+        for (const auto& item : files->items) {
+            const auto* source = item.find("source");
+            const auto* content = item.find("content");
+            const auto parsed = content ? parse_hex(content->string) : std::nullopt;
+            if (!source || !parsed) continue;
+            Gone g{.content = *parsed};
+            if (const auto* since = item.find("since")) g.since = static_cast<std::uint32_t>(since->number);
+            if (const auto* until = item.find("until")) g.until = static_cast<std::uint32_t>(until->number);
+            db.gone[source->string] = g;
+        }
     return db;
 }
 
@@ -124,11 +147,52 @@ std::string database_text(const Database& db) {
         for (std::size_t i = 0; i < e.outputs.size(); ++i) out << (i ? ", " : "") << json5::quote(e.outputs[i]);
         out << "]";
         if (!e.error.empty()) out << ", error: " << json5::quote(e.error);
+        if (e.content != core::Hash128{}) out << ", content: \"" << hex(e.content) << "\"";
+        if (e.since != 0) out << ", since: " << e.since;
         out << " },\n";
     }
-    out << "  ],\n}\n";
+    out << "  ],\n";
+    if (!db.gone.empty()) {
+        out << "  // Sources no longer there: known again under another name.\n  gone: [\n";
+        for (const auto& [source, g] : db.gone)
+            out << "    { source: " << json5::quote(source) << ", content: \"" << hex(g.content) << "\", since: " << g.since << ", until: " << g.until << " },\n";
+        out << "  ],\n";
+    }
+    out << "}\n";
     return out.str();
 }
+
+// The sources that went and are there again under another name, seen since
+// (their bytes the same). A file that was there all along is not one.
+std::vector<MovedOutside> moved_outside(const Database& db) {
+    std::map<core::Hash128, std::vector<const std::pair<const std::string, Entry>*>> there;
+    if (db.gone.empty()) return {};
+    for (const auto& entry : db.entries)
+        if (entry.second.content != core::Hash128{}) there[entry.second.content].push_back(&entry);
+    std::vector<MovedOutside> out;
+    for (const auto& [source, g] : db.gone) {
+        const auto same = there.find(g.content);
+        if (same == there.end()) continue;
+        MovedOutside moved{.from = source};
+        for (const auto* entry : same->second)
+            if (entry->second.since > g.since && lower(utf8(from_utf8(entry->first).extension())) == lower(utf8(from_utf8(source).extension())))
+                moved.to.push_back(entry->first);
+        if (!moved.to.empty()) out.push_back(std::move(moved));
+    }
+    return out;
+}
+
+} // namespace
+
+bool forget_gone(const Project& project, const std::vector<std::string>& sources) {
+    const auto file = project.library() / "build.db";
+    auto db = load_database(file);
+    std::size_t n = 0;
+    for (const auto& s : sources) n += db.gone.erase(s);
+    return n == 0 || write_file_atomically(file, database_text(db));
+}
+
+namespace {
 
 // A world tile's place from its file name, w-012345+014567.w (x then z).
 std::optional<std::pair<std::int32_t, std::int32_t>> world_tile(const std::string& name) {
@@ -192,6 +256,7 @@ struct Job {
 struct Result {
     SourceState state;
     core::Hash128 key{};
+    core::Hash128 content{}; // of the file's bytes
 };
 
 } // namespace
@@ -456,8 +521,10 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
 
     const auto db_file = project.library() / "build.db";
     auto db = load_database(db_file);
-    // Another output folder: nothing of the last build is there.
-    if (db.output != utf8(report.output)) db.entries.clear();
+    // Another output folder: nothing of the last build is there (the
+    // sources are known as before).
+    if (db.output != utf8(report.output))
+        for (auto& [_, entry] : db.entries) entry.key = {}, entry.outputs.clear(), entry.error.clear();
     db.output = utf8(report.output);
 
     // The track built of the track scene: Content's .tdb and tsection.dat
@@ -538,7 +605,9 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
         }
         core::HashBuilder key;
         key.add(std::uint64_t{static_cast<std::uint64_t>(job.rule)}).add(std::uint64_t{options.salt});
-        key.add(core::hash128(*bytes));
+        const auto content_hash = core::hash128(*bytes);
+        if (!bytes->empty()) r.content = content_hash;
+        key.add(content_hash);
         ImportSettings settings;
         if (const auto s = settings_text.find(lower(job.source)); s != settings_text.end()) {
             std::string error;
@@ -866,13 +935,26 @@ BuildReport build_project(const Project& project, const BuildOptions& options) {
         } else {
             ++report.built;
         }
+        e.content = r.content;
+        e.since = db.build + 1;
+        if (const auto old = db.entries.find(r.state.source); old != db.entries.end()) e.since = old->second.since;
         db.entries[r.state.source] = std::move(e);
         report.sources.push_back(r.state);
     }
     for (auto it = db.entries.begin(); it != db.entries.end();) {
-        if (!present.contains(it->first)) it = db.entries.erase(it);
-        else ++it;
+        if (present.contains(it->first)) {
+            ++it;
+            continue;
+        }
+        // Content's alone: a scene or a terrain tile is found by its name.
+        if (it->second.content != core::Hash128{} && !it->first.starts_with("Scenes/") && !it->first.starts_with("Terrain/"))
+            db.gone[it->first] = {.content = it->second.content, .since = it->second.since, .until = db.build + 1};
+        it = db.entries.erase(it);
     }
+    for (const auto& source : present) db.gone.erase(source);
+    while (db.gone.size() > most_gone)
+        db.gone.erase(std::min_element(db.gone.begin(), db.gone.end(), [](const auto& a, const auto& b) { return a.second.until < b.second.until; }));
+    report.moved = moved_outside(db);
     for (const auto& [source, entry] : db.entries)
         for (const auto& o : entry.outputs) kept_outputs.insert(o);
     for (const auto& o : old_outputs) {

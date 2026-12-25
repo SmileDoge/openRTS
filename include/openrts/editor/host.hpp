@@ -205,6 +205,7 @@ struct Thumbnail {
     // ready: the same picture as a PNG (size x size), for MCP.
     std::shared_ptr<const std::string> png;
     std::uint32_t size = 0;
+    bool fresh = true; // false: its file may have changed since, a new one is being made
 };
 
 struct Bridge {

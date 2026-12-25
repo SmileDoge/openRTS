@@ -1,6 +1,8 @@
 #include <openrts/editor/host.hpp>
 
 #include "assets_window.hpp"
+#include "asset_links.hpp"
+#include "asset_move.hpp"
 #include "objects.hpp"
 #include "overlay_tools.hpp"
 #include "consist_window.hpp"
@@ -212,6 +214,9 @@ struct Host::Impl {
     bool mcp_open = false;
     bool help_open = false;
     AssetsBrowser assets;
+    AssetLinks links; // who uses which file
+    AssetMoves moves; // files moved with the references to them
+    std::uint64_t moves_seen = 0;
     ProjectWork project;
     // File > New / Open project.
     bool new_open = false, open_open = false, convert_open = false;
@@ -253,7 +258,7 @@ struct Host::Impl {
     void answer_pictures() {
         for (auto it = pictures_waiting.begin(); it != pictures_waiting.end();) {
             const auto shown = bridge.thumbnail ? bridge.thumbnail(it->path) : Thumbnail{.state = Thumbnail::State::failed};
-            if (shown.state == Thumbnail::State::waiting && ++it->frames < 1800) {
+            if ((shown.state == Thumbnail::State::waiting || !shown.fresh) && ++it->frames < 1800) {
                 ++it;
                 continue;
             }
@@ -321,6 +326,10 @@ struct Host::Impl {
                     assets.previews = bool_of(a->find("on"), assets.previews);
                     assets.preview_width = static_cast<float>(number_of(a->find("width"), assets.preview_width));
                 }
+                if (const auto* a = v.find("assets_view"); a && a->is_object()) {
+                    assets.tiles.on = bool_of(a->find("tiles"), assets.tiles.on);
+                    assets.tiles.size = std::clamp(static_cast<float>(number_of(a->find("size"), assets.tiles.size)), TileView::least, TileView::most);
+                }
                 if (const auto* r = v.find("recent_projects"); r && r->is_array())
                     for (const auto& item : r->items)
                         if (item.is_string()) project.recent.push_back(item.string);
@@ -355,6 +364,7 @@ struct Host::Impl {
             << ", read_only: " << (mcp.read_only ? "true" : "false") << "},\n"
             << "  assets_open: " << (assets_open ? "true" : "false") << ",\n"
             << "  assets_preview: {on: " << (assets.previews ? "true" : "false") << ", width: " << json5::number(assets.preview_width, true) << "},\n"
+            << "  assets_view: {tiles: " << (assets.tiles.on ? "true" : "false") << ", size: " << json5::number(assets.tiles.size, true) << "},\n"
             << "  mcp_open: " << (mcp_open ? "true" : "false") << ",\n"
             << "  terrain: " << json5::write(terrain.settings_json(), {.strict = false}) << ",\n"
             << "  track: " << json5::write(track.settings_json(), {.strict = false}) << ",\n"
@@ -823,6 +833,52 @@ struct Host::Impl {
                 },
         });
         objects.add_tools(*endpoint);
+        links.add_tools(*endpoint);
+        moves.add_tools(*endpoint);
+        endpoint->add_tool({
+            .name = "assets_view",
+            .title = "The Assets window",
+            .description = "Shows a file or a folder of the open project in the Assets window (opened, its project tab in front): the "
+                           "file chosen, its picture, where it is used and what it needs beside the list. view: the list as a table or "
+                           "as tiles with pictures, tile_size theirs. For the person to look at, or before a snapshot with windows.",
+            .input_schema = object_schema({{"file", typed_schema("string", "A file in Content to choose (\"SHAPES/box.s\").")},
+                                           {"folder", typed_schema("string", "A folder of Content to open (\"\": Content itself).")},
+                                           {"game_folder", typed_schema("string", "A folder of the game's files instead (\"GLOBAL/SHAPES\").")},
+                                           {"search", typed_schema("string", "Files of the whole project by a part of the name (\"\": none).")},
+                                           {"view", enum_schema({"table", "tiles"}, "How the files are listed.")},
+                                           {"tile_size", typed_schema("number", "A tile's side, 96..256 pixels.")}}),
+            .changes = false,
+            .call =
+                [this](const json5::Value& args, const mcp::Reply& reply) {
+                    if (!project.project()) return reply(mcp::text_result("no project is open (File > Open project)", true));
+                    assets_open = true;
+                    wanted_window = assets_window;
+                    std::error_code ec;
+                    if (const auto* folder = args.find("folder"); folder && folder->is_string()) {
+                        const auto place = project::source_file(*project.project(), folder->string);
+                        if (!folder->string.empty() && !std::filesystem::is_directory(place, ec)) return reply(mcp::text_result("no such folder: " + folder->string, true));
+                        assets.source_folder = folder->string;
+                        assets.show_sources = true;
+                    }
+                    if (const auto* file = args.find("file"); file && file->is_string() && !file->string.empty()) {
+                        if (!std::filesystem::is_regular_file(project::source_file(*project.project(), file->string), ec))
+                            return reply(mcp::text_result("no such file: " + file->string, true));
+                        assets.reveal_source = file->string;
+                    }
+                    if (const auto* folder = args.find("game_folder"); folder && folder->is_string()) {
+                        const auto path = core::VirtualPath::parse(folder->string);
+                        if (!path) return reply(mcp::text_result("not a path: " + folder->string, true));
+                        assets.folder = *path;
+                        assets.show_game = true;
+                    }
+                    if (const auto* search = args.find("search"); search && search->is_string())
+                        std::snprintf(assets.source_filter, sizeof assets.source_filter, "%s", search->string.c_str());
+                    if (const auto* view = args.find("view"); view && view->is_string()) assets.tiles.on = view->string == "tiles";
+                    if (const auto* size = args.find("tile_size"); size && size->is_number())
+                        assets.tiles.size = std::clamp(static_cast<float>(size->number), TileView::least, TileView::most);
+                    reply(mcp::text_result("shown with the next frames"));
+                },
+        });
         terrain.add_tools(*endpoint);
         track.add_tools(*endpoint);
         track_objects.add_tools(*endpoint);
@@ -1851,6 +1907,21 @@ Host::Host(Options options) : impl_(std::make_unique<Impl>()) {
         if (impl->project.building()) impl->build_after_save = true;
         else impl->project.build();
     });
+    impl_->assets.show_moved = [impl = impl_.get()] { impl->moves.show_offers(); };
+    impl_->assets.move = [impl = impl_.get()](const std::string& path, const bool folder) { impl->moves.ask(path, folder); };
+    // "Where it is used": to the object, chosen and in the view.
+    impl_->assets.show_object = [impl = impl_.get()](const std::string& scene, const std::uint64_t object) {
+        const auto key = AssetLinks::scene_of(scene);
+        auto& world = impl->objects.world();
+        if (!key || !world.active() || !world.find({*key, object})) {
+            impl->project.log.push_back(tr("The object is not shown: open the project's route (the button over the Edit picture)."));
+            return;
+        }
+        const ObjectKey chosen{*key, object};
+        world.choose({&chosen, 1});
+        impl->wanted_tab = Tab::edit;
+        impl->objects.focus();
+    };
     ui::set_dock_class(impl_->dock_class);
     impl_->apply_mcp();
 }
@@ -1965,6 +2036,22 @@ void Host::end_frame(const core::Vfs* vfs) {
         impl.build_after_save = false;
         impl.project.build();
     }
+    impl.links.update({.work = &impl.project,
+                       .world = &impl.objects.world(),
+                       .ground = &impl.terrain.tiles(),
+                       .vfs = impl.bridge.vfs ? impl.bridge.vfs() : nullptr});
+    impl.moves.update({.work = &impl.project,
+                       .world = &impl.objects.world(),
+                       .terrain = &impl.terrain,
+                       .track = &impl.track,
+                       .links = &impl.links,
+                       .vfs = impl.bridge.vfs ? impl.bridge.vfs() : nullptr});
+    impl.moves.draw();
+    if (impl.moves_seen != impl.moves.version()) {
+        impl.moves_seen = impl.moves.version();
+        impl.assets.sources.clear(); // listed again
+        impl.assets.reveal_source = impl.moves.take_shown();
+    }
     if (impl.maximized) return;
     impl.objects.draw_windows();
     // The Ground window beside the Inspector the first time it shows.
@@ -2020,7 +2107,11 @@ void Host::end_frame(const core::Vfs* vfs) {
             self->consist.open_from_game(path);
             self->wanted_window = "###editor_consist";
         };
+        impl.assets.links = impl.links.links();
+        impl.assets.moved_outside = impl.moves.offers().size();
+        impl.assets.links_wanted = false;
         draw_assets_window(title.c_str(), &impl.assets_open, impl.assets, vfs, &impl.project);
+        if (impl.assets.links_wanted) impl.links.want();
     }
     if (impl.mcp_open) impl.mcp_panel();
     if (impl.help_open) impl.help_panel();

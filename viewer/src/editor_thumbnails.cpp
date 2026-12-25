@@ -47,8 +47,12 @@ const std::vector<std::uint8_t>* level0(const formats::AceRgbaImage& image, std:
 EditorThumbnails::EditorThumbnails(WGPUDevice device) : device_(device) {}
 
 EditorThumbnails::~EditorThumbnails() {
-    if (job_.valid()) job_.wait();
+    for (auto& job : jobs_) job.made.wait();
     for (auto& [_, entry] : entries_) drop(entry);
+}
+
+bool EditorThumbnails::being_made(const std::string& path) const {
+    return std::any_of(jobs_.begin(), jobs_.end(), [&](const Job& job) { return job.path == path; });
 }
 
 bool EditorThumbnails::pictured(const std::string& path) {
@@ -65,15 +69,13 @@ void EditorThumbnails::drop(Entry& entry) {
 }
 
 editor::Thumbnail EditorThumbnails::get(const std::string& path) {
+    // Not among those kept: a folder shown as tiles asks for all of its files.
+    if (!pictured(path)) return {.state = editor::Thumbnail::State::failed, .error = tr("no picture of this kind of file")};
     auto& entry = entries_[path];
     entry.asked = frame_;
-    if (entry.shown.state == editor::Thumbnail::State::waiting && !entry.queued && job_path_ != path) {
-        if (!pictured(path)) {
-            entry.shown = {.state = editor::Thumbnail::State::failed, .error = tr("no picture of this kind of file")};
-        } else {
-            entry.queued = true;
-        }
-    }
+    entry.shown.fresh = entry.generation == generation_;
+    const bool wanted = entry.shown.state == editor::Thumbnail::State::waiting || !entry.shown.fresh;
+    if (wanted && !entry.queued && !being_made(path)) entry.queued = true;
     return entry.shown;
 }
 
@@ -158,67 +160,74 @@ void EditorThumbnails::poll(std::shared_ptr<const core::Vfs> vfs) {
             ++it;
         }
     }
-    // Other files (a route opened, a build's hot reload): made again.
-    const auto generation = vfs ? vfs->generation() : 0;
-    if (vfs != vfs_ || generation != generation_) {
-        if (job_.valid()) job_.wait();
-        job_ = {};
-        job_path_.clear();
+    // Another route's files: all of them go. The same with files changed (a
+    // build's hot reload): each stays till it is made again (get()).
+    if (vfs != vfs_) {
         for (auto& [_, entry] : entries_) drop(entry);
         entries_.clear();
         vfs_ = std::move(vfs);
-        generation_ = generation;
+    }
+    generation_ = vfs_ ? vfs_->generation() : 0;
+    // The finished ones onto the card.
+    for (auto it = jobs_.begin(); it != jobs_.end();) {
+        if (it->made.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+            ++it;
+            continue;
+        }
+        auto made = it->made.get();
+        const auto job = std::move(*it);
+        it = jobs_.erase(it);
+        if (job.vfs != vfs_) continue; // of the route before
+        auto& entry = entries_[job.path];
+        drop(entry);
+        entry.generation = job.generation;
+        if (made.pixels.size() != std::size_t{size} * size * 4) {
+            entry.shown = {.state = editor::Thumbnail::State::failed, .error = made.error};
+            continue;
+        }
+        auto uploaded = renderer::upload_rgba8_texture(device_, {.width = size, .height = size, .pixels = &made.pixels}, "editor-thumbnail");
+        if (!uploaded.ok()) {
+            entry.shown = {.state = editor::Thumbnail::State::failed, .error = uploaded.error};
+            continue;
+        }
+        entry.texture = std::move(uploaded.texture);
+        entry.view = wgpuTextureCreateView(entry.texture.get(), nullptr);
+        entry.shown = {.state = editor::Thumbnail::State::ready,
+                       .texture = static_cast<ImTextureID>(reinterpret_cast<std::uintptr_t>(entry.view)),
+                       .png = std::make_shared<const std::string>(std::move(made.png)),
+                       .size = size};
     }
     if (!vfs_) return;
-    // A finished one onto the card.
-    if (job_.valid() && job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-        auto made = job_.get();
-        auto& entry = entries_[job_path_];
-        job_path_.clear();
-        if (made.pixels.size() == std::size_t{size} * size * 4) {
-            auto uploaded = renderer::upload_rgba8_texture(device_, {.width = size, .height = size, .pixels = &made.pixels}, "editor-thumbnail");
-            if (uploaded.ok()) {
-                drop(entry);
-                entry.texture = std::move(uploaded.texture);
-                entry.view = wgpuTextureCreateView(entry.texture.get(), nullptr);
-                entry.shown = {.state = editor::Thumbnail::State::ready,
-                               .texture = static_cast<ImTextureID>(reinterpret_cast<std::uintptr_t>(entry.view)),
-                               .png = std::make_shared<const std::string>(std::move(made.png)),
-                               .size = size};
-            } else {
-                entry.shown = {.state = editor::Thumbnail::State::failed, .error = uploaded.error};
-            }
-        } else {
-            entry.shown = {.state = editor::Thumbnail::State::failed, .error = made.error};
-        }
-    }
-    // The next: the one asked for most lately; those not asked for in a
-    // second given up (asked again, queued again).
-    if (!job_.valid()) {
-        std::string next;
-        std::uint64_t latest = 0;
+    // The next ones: with nothing to show yet before those made again, the
+    // asked for most lately before others; those not asked for in a second
+    // given up (asked again, queued again).
+    while (jobs_.size() < at_once) {
+        const std::string* next = nullptr;
+        std::pair<bool, std::uint64_t> best;
         for (auto& [path, entry] : entries_) {
             if (!entry.queued) continue;
             if (entry.asked + 60 < frame_) {
                 entry.queued = false;
                 continue;
             }
-            if (next.empty() || entry.asked > latest) {
-                next = path;
-                latest = entry.asked;
+            const std::pair now{entry.shown.state == editor::Thumbnail::State::waiting, entry.asked};
+            if (!next || now > best) {
+                next = &path;
+                best = now;
             }
         }
-        if (!next.empty()) {
-            entries_[next].queued = false;
-            job_path_ = next;
-            job_ = std::async(std::launch::async, [vfs = vfs_, next] { const core::LoadSlot load_slot; return make(*vfs, next); });
-        }
+        if (!next) break;
+        entries_[*next].queued = false;
+        jobs_.push_back({.path = *next, .vfs = vfs_, .generation = generation_, .made = std::async(std::launch::async, [vfs = vfs_, path = *next] {
+                             const core::LoadSlot load_slot;
+                             return make(*vfs, path);
+                         })});
     }
     // At most `kept`: the longest not asked for go.
     if (entries_.size() > kept) {
         std::vector<std::pair<std::uint64_t, std::string>> by_age;
         for (const auto& [path, entry] : entries_)
-            if (path != job_path_) by_age.emplace_back(entry.asked, path);
+            if (!being_made(path)) by_age.emplace_back(entry.asked, path);
         std::sort(by_age.begin(), by_age.end());
         for (std::size_t i = 0; i < by_age.size() && entries_.size() > kept; ++i) {
             auto it = entries_.find(by_age[i].second);

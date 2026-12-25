@@ -1242,6 +1242,19 @@ if(TARGET openrts_editor)
     target_link_libraries(openrts_editor_track_test PRIVATE openrts_editor openrts_track openrts_project openrts_assets openrts_formats openrts_scene openrts_core)
     target_include_directories(openrts_editor_track_test PRIVATE ${PROJECT_SOURCE_DIR}/editor/src)
     add_test(NAME openrts.editor_track COMMAND openrts_editor_track_test)
+    # Its moves of files (docs/editor.md, "Moving assets"): shown first, over
+    # scenes not saved, one step of the undo.
+    add_executable(openrts_editor_asset_move_test editor_asset_move_test.cpp)
+    openrts_configure_target(openrts_editor_asset_move_test)
+    target_link_libraries(openrts_editor_asset_move_test PRIVATE openrts_editor openrts_project openrts_assets openrts_scene openrts_text openrts_core)
+    target_include_directories(openrts_editor_asset_move_test PRIVATE ${PROJECT_SOURCE_DIR}/editor/src)
+    add_test(NAME openrts.editor_asset_move COMMAND openrts_editor_asset_move_test)
+    # The Assets window's tiles, ImGui without a window.
+    add_executable(openrts_editor_asset_tiles_test editor_asset_tiles_test.cpp)
+    openrts_configure_target(openrts_editor_asset_tiles_test)
+    target_link_libraries(openrts_editor_asset_tiles_test PRIVATE openrts_editor)
+    target_include_directories(openrts_editor_asset_tiles_test PRIVATE ${PROJECT_SOURCE_DIR}/editor/src)
+    add_test(NAME openrts.editor_asset_tiles COMMAND openrts_editor_asset_tiles_test)
     # Its map overlays (docs/editor.md 3.4): images, map tiles, their cache.
     add_executable(openrts_editor_overlay_test editor_overlay_test.cpp)
     openrts_configure_target(openrts_editor_overlay_test)
@@ -1311,6 +1324,17 @@ add_executable(openrts_project_build_test project_build_test.cpp)
 openrts_configure_target(openrts_project_build_test)
 target_link_libraries(openrts_project_build_test PRIVATE openrts_project)
 add_test(NAME openrts.project_build COMMAND openrts_project_build_test)
+# Which files use which (docs/editor.md, "Asset references").
+add_executable(openrts_project_references_test project_references_test.cpp)
+openrts_configure_target(openrts_project_references_test)
+target_link_libraries(openrts_project_references_test PRIVATE openrts_project openrts_track openrts_scene)
+add_test(NAME openrts.project_references COMMAND openrts_project_references_test)
+
+# Moving files with the references to them (docs/editor.md, "Moving assets").
+add_executable(openrts_project_move_test project_move_test.cpp)
+openrts_configure_target(openrts_project_move_test)
+target_link_libraries(openrts_project_move_test PRIVATE openrts_project openrts_scene openrts_text)
+add_test(NAME openrts.project_move COMMAND openrts_project_move_test)
 if(OPENRTS_TEST_ROOT)
     add_test(NAME openrts.content.project_build COMMAND openrts_project_build_test "${OPENRTS_TEST_ROOT}")
 endif()

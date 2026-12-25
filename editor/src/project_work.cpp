@@ -1,5 +1,7 @@
 #include "project_work.hpp"
 
+#include <openrts/project/move.hpp>
+
 #include <openrts/route_convert/route_convert.hpp>
 #include <openrts/core/json5.hpp>
 #include <openrts/core/virtual_path.hpp>
@@ -167,7 +169,12 @@ void ProjectWork::say(std::string line) {
 bool ProjectWork::open(const fs::path& folder, std::string& error) {
     auto loaded = project::load_project(folder, error);
     if (!loaded) return false;
+    // A move of files a killed program left half done, put back first.
+    const auto recovered = project::recover_move(*loaded);
+    if (!recovered.empty()) loaded = project::load_project(folder, error);
+    if (!loaded) return false;
     close();
+    if (!recovered.empty()) say(recovered);
     project_ = std::move(*loaded);
     const auto text = utf8(folder);
     recent.erase(std::remove(recent.begin(), recent.end(), text), recent.end());
@@ -210,7 +217,15 @@ bool ProjectWork::set_new_ground(const project::NewGround& ground, std::string& 
     changed.new_ground = ground;
     if (!project::save_project(changed, error)) return false;
     project_->new_ground = ground;
+    ++files_version_;
     return true;
+}
+
+void ProjectWork::files_moved() {
+    if (!project_) return;
+    std::string error;
+    if (const auto now = project::load_project(project_->root, error)) project_->new_ground = now->new_ground;
+    ++files_version_;
 }
 
 bool ProjectWork::set_start_tile(const std::int32_t tile_x, const std::int32_t tile_z, std::string& error) {
@@ -251,6 +266,7 @@ void ProjectWork::watch() {
     watcher_ = core::detail::DirectoryWatcher::create(
         content,
         [this](const core::detail::WatchEvent& event) {
+            ++files_version_;
             const std::lock_guard lock(mutex_);
             if (event.overflow) {
                 changed_.insert({}); // everything
@@ -273,6 +289,7 @@ void ProjectWork::watch() {
     terrain_watcher_ = core::detail::DirectoryWatcher::create(
         project_->terrain(),
         [this](const core::detail::WatchEvent& event) {
+            ++files_version_;
             const std::lock_guard lock(mutex_);
             if (event.overflow) {
                 changed_.insert({});
@@ -458,6 +475,7 @@ void ProjectWork::update() {
         if (finished->error.empty())
             say(trf("build: %zu built, %zu unchanged, %zu failed, %zu deleted", finished->built, finished->skipped, finished->failed,
                     finished->deleted.size()));
+        ++builds_;
         const std::lock_guard lock(mutex_);
         report_ = std::move(finished);
         next = std::exchange(pending_, {});
@@ -516,6 +534,20 @@ ProjectWork::SourceView ProjectWork::source(const std::string& relative) const {
 std::optional<project::BuildReport> ProjectWork::last_report() const {
     const std::lock_guard lock(mutex_);
     return report_;
+}
+
+std::vector<project::MovedOutside> ProjectWork::moved_outside() const {
+    const std::lock_guard lock(mutex_);
+    return report_ ? report_->moved : std::vector<project::MovedOutside>{};
+}
+
+bool ProjectWork::forget_moved(const std::vector<std::string>& files) {
+    if (!project_ || running_ || !project::forget_gone(*project_, files)) return false;
+    ++builds_;
+    const std::lock_guard lock(mutex_);
+    if (report_)
+        std::erase_if(report_->moved, [&](const project::MovedOutside& m) { return std::find(files.begin(), files.end(), m.from) != files.end(); });
+    return true;
 }
 
 fs::path ProjectWork::output() const { return project_ ? project_->output_for(installation_) : fs::path{}; }

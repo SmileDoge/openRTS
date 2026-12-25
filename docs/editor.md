@@ -887,9 +887,10 @@ Built 2026-12-09 as shared lamps, a prefab's (the user's choice): see
   and materials" edits those. A lamp cannot be copied, grouped or given another parent.
 - **Thumbnails** (`assets/thumbnail.*`, on the processor): a model's
   nearest level seen from the front right and above, twice supersampled,
-  its textures on, lit; an image fitted. Made one at a time on a worker
-  thread (`viewer/editor_thumbnails.*`), the latest asked first, 256 px,
-  at most 192 kept, made again when the files change. "Assets" shows the
+  its textures on, lit; an image fitted. Three at a time are made
+  on worker threads (`viewer/editor_thumbnails.*`), the latest asked first,
+  256 px, at most 320 kept; after a build each stays till it is made
+  again. "Assets" shows the
   chosen file's picture at its right in both tabs ("Pictures" turns it
   off), its width set by dragging the bar between; a picture also shows
   over a model or an image the mouse is on. A built route's `x.glb.orc`
@@ -3241,6 +3242,148 @@ F12 inspector's PBR material (`inspector.md`).
   kept; a package there and back; importing a package that needs a
   missing one says which.
 
+### Asset references (built 2026-12-25)
+
+**What is read** (`project/references.hpp`, no ImGui). A reference is a
+file's name inside another file; each is looked for where the game looks
+for it, in any case and with either slash.
+
+| File | Its references | Looked for in |
+|---|---|---|
+| `.scene.json5` | the model; the track piece; a forest's texture; a post's digits; the route's environments | `SHAPES`, `GLOBAL/SHAPES`, then from `Content`; from `Content`; `TEXTURES`, `GLOBAL/TEXTURES`; `ENVFILES` |
+| `.material.json5` | the maps (`base_color`, `orm`, `normal`, ...) | beside the file |
+| `.terrain.json5` | the layers' materials; the patches' textures | from `Content`; `TERRTEX` |
+| `.trackpiece.json5` | the model | as a scene's |
+| `.gltf`, `.glb` | the buffers' and images' `uri` | beside the file |
+| `.openrts`, `.rml`, `.rcss` | a screen's document, script, font; pictures and styles | beside the file |
+| `project.json5` | the new tiles' ground | from `Content`; `TERRTEX` |
+| MSTS: `.s`, `.w`, `.t`, `.trk`, `.env`, `.sms`, `.ws`, `.dat`, `.haz`, `.sd`, `.ref` | the files they name | as the game looks for them |
+
+- MSTS files and Luau scripts are only read: their references show, and
+  are never rewritten. So are the `.w` and `.trk` blocks a scene keeps as
+  they were (`other`).
+- **Tied by the name:** not written as a reference, counted all the same:
+  `x.s` has `x.sd`, `x.s.openrts`, `x.s.material.json5`; an image its
+  `.material.json5` and its variants in `SNOW`, `NIGHT`, `AUTUMN` and the
+  other folders; any file its `.import.json5`.
+- Scenes and ground not saved yet are taken as the editor holds them.
+- Read on a thread of its own; the second time only the files that changed
+  (by size and time).
+
+**"Where it is used" and "What it needs"** are at the right of the project
+tab of "Assets", under the chosen file's picture (the "Picture and links"
+tick).
+- A click on a file opens its folder and chooses it; a GLOBAL file opens in
+  the "The game's files" tab.
+- A click on a scene's object chooses it and brings the Edit camera to it;
+  the project's route has to be open.
+- What is neither in the project nor in the game is red.
+
+**MCP:** `asset_used_by`, `asset_needs`.
+
+**Test** `openrts.project_references`: references in every kind of file,
+names with blanks, Cyrillic letters, another case and the other slash; names
+written into a file with every other byte in its place; every asset field of
+the scenes' components known to this list.
+
+**Gaps:** a `.s`'s image names not in Latin letters do not read (nor does
+the game read them), "Assets" says so; overlays (`Overlays/`) are
+not looked into; in scripts only names written whole are seen.
+
+### Moving assets (built 2026-12-25)
+
+**"Rename or move..."** is in the menu of a file and of a folder in the
+project tab of "Assets" (or F2). The window takes the new path and lists
+the whole change under it at once:
+- the files that go;
+- the references rewritten, by file, each "was -> will be";
+- the references of MSTS files that will lose it: those files are not
+  changed;
+- warnings, and the files that did not read.
+
+Nothing is written before the "Move" button. When the project's files
+changed meanwhile, the new list is shown and it is decided again.
+
+**What goes with a file** is what belongs to it by its name: `x.s` takes
+its `.sd`, `.openrts` and material; an image its material and its seasons'
+variants; a `.gltf` going to another folder its `.bin` when that is beside
+it and nobody else's. A material shared by two images stays, and that is
+said.
+
+**How the new reference is written:** from the folder it was counted from,
+with the slash it had; `../` only when nothing else leads there. The name
+alone changes, every other byte of the file stays (comments, order,
+blanks).
+
+**So that nobody's work is lost** (`project/move.hpp`):
+1. First everything is worked out: each file whole, before and after.
+2. Copies "before" and "after" and the list of steps are written into
+   `Library/move/`.
+3. The files are replaced and renamed. Any failure puts back all that had
+   changed by then.
+4. The program closed in the middle of it: when the project is opened the
+   files are put back as they were, with a line about it in "Assets". A
+   file edited between the two stays as edited, and is named.
+
+Nothing is written outside the project.
+
+**Undo** is one step of Ctrl+Z: each file not changed since comes back byte
+for byte, in the others the names alone go back. Scenes and ground not
+saved are renamed in memory: a saved scene stays saved, one not saved stays
+so. When it cannot be undone (another program holds a file) the step stays
+on the undo's list.
+
+The game shows the new models once the route is built; the build starts by
+itself after a move.
+
+**A file moved in Explorer.** The build keeps each source's fingerprint
+(xxh3, `Library/build.db`). When a source is gone and a file with the same
+bytes appeared in another place, "Files moved outside the editor: N" and
+the "Fix the references..." button show over the list in "Assets".
+- By itself it changes nothing: the window says where each file's
+  references would lead, with the whole list of changes, as a move's.
+- Several files the same: the person chooses, nothing is ticked before.
+- A file that lay there beside the one gone is not taken for it.
+- "Do not offer these again" forgets them. A file back in its place: the
+  offer goes.
+- The fix is one step of the undo too; the files stay where they were put.
+
+**MCP:** `asset_move` (without `apply` only the list of what changes;
+`dialog` opens the window for the person to decide), `assets_moved_outside`
+(the files moved in Explorer and their references), `assets_view` (shows a
+file or a folder in "Assets"); undone with `objects_history`.
+
+**Tests** `openrts.project_move`, `openrts.editor_asset_move`: a file, a
+folder, an image, a `.gltf` moved; the undo byte for byte; a failure in the
+middle; the program closed after every step of a move, and of putting it
+back; a file another program holds; a scene and ground not saved; a file moved by hand, and two the same.
+
+**Gaps:** files in the ground's trash (`Trash/`) are not rewritten; files
+the game finds by their name and place (`.trk`, `.tdb`, `.w`, `.t`, `.dat`)
+move with a warning; edits in the game's "Model" window not written yet
+when the file moves are written under its old name.
+
+### Tiles (built 2026-12-25)
+
+The "Tiles" tick in "Assets" shows the files as pictures with the name
+under each; a slider beside it sets their size (96-256). In both tabs, the
+project's and the game's files. The view and the size are remembered
+(written when the editor closes, like its other settings).
+- The tiles fill the window's width; a long name goes on to more lines,
+  broken after "_", "-" or a blank where it can be, its row as high as its
+  longest name. Another folder or search starts at its top, in the table
+  too.
+- A texture lies on a light ground, so that a see-through one is seen.
+- A file with no picture is a sheet with the letters of its kind (`PDF`,
+  `MATERIAL`), a folder a folder. A `.sd` beside its model takes no tile of
+  its own; it is in the table, in a search, and when something is wrong
+  with it. A build's error and "not built yet" are a line under the
+  name.
+- The menu, a model dragged onto the map and the double click into a folder
+  are the table's.
+- Pictures are made for the tiles in sight alone, 288 at once at most; the
+  project's files have theirs while its route is open.
+
 ## Stage 7: geodata (plan, 2026-12-20; relief from elevation data built 2026-12-21)
 
 Already there before (3.3, 3.4): PNG16/RAW16 heightmaps placed by the
@@ -3527,10 +3670,13 @@ by stage 3 (when the tools edit):
 - stage 2: finding assets, "where used", importing and importing again,
   building the route, converting. Built (2026-12-09): `assets_find` (the
   project's sources with their build state, or the game's files under a
-  folder), `asset_used_by` (a model: the objects placing it; a texture:
-  the placed `.s` naming it, read in the background), `asset_reimport`,
-  `build_route`, `route_convert`, `asset_picture`; (2026-12-25)
-  `pack_route` (the built route to `<id>.zip`);
+  folder), `asset_used_by` (every file of the project naming it, with the
+  field, the line and the scene's object; 2026-12-25, in place of the
+  search over objects and `.s` alone), `asset_needs` (what a file needs and
+  where each name leads), `asset_move` (a move with the references
+  rewritten), `assets_moved_outside` (files moved in Explorer),
+  `assets_view` (what the "Assets" window shows), `asset_reimport`, `build_route`, `route_convert`,
+  `asset_picture`; (2026-12-25) `pack_route` (the built route to `<id>.zip`);
 - stage 3:
   - objects: the tree (by pages), reading an object, creating one from an
     asset at a point, fields, components, deleting, duplicating, the
