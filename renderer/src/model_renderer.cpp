@@ -989,6 +989,20 @@ WGPUBufferUsage ray_input() {
     return WGPUBufferUsage_None;
 }
 
+// A shared page's buffer, whole and zero from the start. wgpu clears a
+// buffer's untouched ranges when it is first drawn from, in that frame's
+// commands, and what a loading thread writes to the page while the frame is
+// being sent runs before them: the clear wiped it, and those models stayed
+// unseen for good (an editor's picture of a consist without its tank wagons,
+// 2026-12-26; tests/model_pages_test.cpp). A buffer mapped when it is made has
+// no untouched ranges.
+WGPUBuffer whole_buffer(const WGPUDevice device, WGPUBufferDescriptor descriptor) {
+    descriptor.mappedAtCreation = true;
+    const auto buffer = wgpuDeviceCreateBuffer(device, &descriptor);
+    if (buffer) wgpuBufferUnmap(buffer);
+    return buffer;
+}
+
 struct GeometryPage {
     static constexpr std::uint64_t vertex_capacity = 1u << 20; // vertices (40 MB of GpuVertex)
     static constexpr std::uint64_t index_capacity = 1u << 22;  // indices (16 MB)
@@ -1054,7 +1068,7 @@ struct ModelPools {
             || index_count > GeometryPage::index_capacity) {
             return std::nullopt;
         }
-        const std::lock_guard lock(mutex);
+        std::unique_lock lock(mutex);
         const auto fit = [&](GeometryPage& page) -> std::optional<GeometryRange> {
             const auto v = page.vertex_ranges.allocate(vertex_count);
             if (!v) return std::nullopt;
@@ -1065,23 +1079,31 @@ struct ModelPools {
             }
             return GeometryRange{&page, *v, vertex_count, *i, index_count};
         };
-        std::optional<GeometryRange> range;
-        for (auto& page : geometry_pages) {
-            if ((range = fit(*page))) break;
-        }
+        const auto fit_any = [&]() -> std::optional<GeometryRange> {
+            for (auto& page : geometry_pages)
+                if (auto range = fit(*page)) return range;
+            return std::nullopt;
+        };
+        auto range = fit_any();
         if (!range) {
+            // Made with the pages let go: the frame does not wait for it.
+            lock.unlock();
             auto page = std::make_unique<GeometryPage>();
             WGPUBufferDescriptor vertex_descriptor{.usage = WGPUBufferUsage_Vertex | WGPUBufferUsage_CopyDst | ray_input(),
                                                    .size = GeometryPage::vertex_capacity * stride};
             vertex_descriptor.label = {.data = "model vertices (shared)", .length = WGPU_STRLEN};
-            page->vertices = wgpuDeviceCreateBuffer(device, &vertex_descriptor);
+            page->vertices = whole_buffer(device, vertex_descriptor);
             WGPUBufferDescriptor index_descriptor{.usage = WGPUBufferUsage_Index | WGPUBufferUsage_CopyDst | ray_input(),
                                                   .size = GeometryPage::index_capacity * sizeof(std::uint32_t)};
             index_descriptor.label = {.data = "model indices (shared)", .length = WGPU_STRLEN};
-            page->indices = wgpuDeviceCreateBuffer(device, &index_descriptor);
+            page->indices = whole_buffer(device, index_descriptor);
             if (!page->vertices || !page->indices) return std::nullopt;
-            geometry_pages.push_back(std::move(page));
-            range = fit(*geometry_pages.back());
+            lock.lock();
+            // Another thread's page may have come meanwhile.
+            if (!(range = fit_any())) {
+                geometry_pages.push_back(std::move(page));
+                range = fit(*geometry_pages.back());
+            }
             if (!range) return std::nullopt;
         }
         if (const auto queue = wgpuDeviceGetQueue(device)) {
@@ -1107,24 +1129,26 @@ struct ModelPools {
     // `count` MaterialUniforms (`bytes`) in a page, written now.
     [[nodiscard]] std::optional<MaterialRange> place_materials(const void* bytes, const std::uint32_t count, const std::uint64_t stride) {
         if (!enabled || count == 0 || count > material_slots) return std::nullopt;
-        const std::lock_guard lock(mutex);
-        std::optional<MaterialRange> range;
-        for (auto& page : material_pages) {
-            if (const auto at = page->ranges.allocate(count)) {
-                range = MaterialRange{page.get(), static_cast<std::uint32_t>(*at), count};
-                break;
-            }
-        }
+        std::unique_lock lock(mutex);
+        const auto fit_any = [&]() -> std::optional<MaterialRange> {
+            for (auto& page : material_pages)
+                if (const auto at = page->ranges.allocate(count)) return MaterialRange{page.get(), static_cast<std::uint32_t>(*at), count};
+            return std::nullopt;
+        };
+        auto range = fit_any();
         if (!range) {
+            lock.unlock(); // as a geometry page
             auto page = std::make_unique<MaterialPage>(material_slots);
             WGPUBufferDescriptor descriptor{.usage = WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst, .size = material_slots * stride};
             descriptor.label = {.data = "model materials (shared)", .length = WGPU_STRLEN};
-            page->buffer = wgpuDeviceCreateBuffer(device, &descriptor);
+            page->buffer = whole_buffer(device, descriptor);
             if (!page->buffer) return std::nullopt;
-            const auto at = page->ranges.allocate(count);
-            if (!at) return std::nullopt;
-            range = MaterialRange{page.get(), static_cast<std::uint32_t>(*at), count};
-            material_pages.push_back(std::move(page));
+            lock.lock();
+            if (!(range = fit_any())) {
+                material_pages.push_back(std::move(page));
+                range = fit_any();
+            }
+            if (!range) return std::nullopt;
         }
         if (const auto queue = wgpuDeviceGetQueue(device)) {
             wgpuQueueWriteBuffer(queue, range->page->buffer, std::uint64_t{range->base} * stride, bytes, std::uint64_t{count} * stride);

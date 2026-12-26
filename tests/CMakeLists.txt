@@ -407,6 +407,13 @@ if(OPENRTS_ENABLE_WGPU)
     openrts_copy_wgpu_runtime(openrts_plain_shader_test)
     add_test(NAME openrts.plain_shader COMMAND openrts_plain_shader_test)
 
+    # Models made on the loading threads while their shared pages are first drawn from: none lost.
+    add_executable(openrts_model_pages_test model_pages_test.cpp)
+    openrts_configure_target(openrts_model_pages_test)
+    target_link_libraries(openrts_model_pages_test PRIVATE openrts_renderer)
+    openrts_copy_wgpu_runtime(openrts_model_pages_test)
+    add_test(NAME openrts.model_pages COMMAND openrts_model_pages_test)
+
     # Lights whose texture gives none (a route board's black letters) laid over, lamps added.
     add_executable(openrts_glow_paint_test glow_paint_test.cpp)
     openrts_configure_target(openrts_glow_paint_test)
@@ -1298,6 +1305,12 @@ target_link_libraries(openrts_ray_hit_test PRIVATE openrts_renderer)
 # The surface a ray meets on the GPU, once a graphics API (skipped without ray queries).
 add_test(NAME openrts.ray_hit.vulkan COMMAND openrts_ray_hit_test vulkan)
 add_test(NAME openrts.ray_hit.dx12 COMMAND openrts_ray_hit_test dx12)
+# The rays' tables filled by the loading threads while they are first read from: nothing lost.
+add_executable(openrts_ray_tables_test ray_tables_test.cpp)
+openrts_configure_target(openrts_ray_tables_test)
+openrts_copy_wgpu_runtime(openrts_ray_tables_test)
+target_link_libraries(openrts_ray_tables_test PRIVATE openrts_renderer)
+add_test(NAME openrts.ray_tables COMMAND openrts_ray_tables_test)
 
 add_executable(openrts_opacity_micromap_test opacity_micromap_test.cpp)
 openrts_configure_target(openrts_opacity_micromap_test)

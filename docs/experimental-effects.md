@@ -902,6 +902,19 @@ Then (2026-11-02):
     Frames unchanged (within 5 of 255, the cars on the roads apart).
     `OPENRTS_SHARED_MODEL_BUFFERS=0` gives every model its own as before
     (a check).
+  - **Models lost from a new page** (2026-12-26): wgpu clears what was never
+    written of a buffer when it is first drawn from, in that frame's commands.
+    What a loading thread wrote to the page while that frame was being sent
+    ran before the clear, which wiped it: the models were there, drawn, and
+    not seen till they were loaded again (an editor's picture of a consist
+    without its tank wagons, once in ten starts; the game's own pages could
+    lose theirs the same way). A page's buffers are now made mapped, so they
+    are whole and zero from the start; the page is made with the others let
+    go, so a frame does not wait for it. `openrts.model_pages` draws from new
+    pages while four threads fill them: without this up to 1452 of 3218
+    models were not seen, with it none of 15245. The rays' tables (UVs,
+    normals, materials, cut-out masks) are filled the same way and are made
+    whole when they are created (`openrts.ray_tables`).
 - **What `finish` was** (2026-11-07): the stage is now four, `end` (the
   main pass ended), `post` (the depth copy for ReShade, the HDR tone pass
   and the panel), `encode` (`wgpuCommandEncoderFinish`) and `join` (waiting

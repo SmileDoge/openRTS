@@ -178,7 +178,7 @@ void RayScene::ensure_cut_outs(const WGPUDevice device) {
     if (mask_texture_ || !device) return;
     const WGPUTextureDescriptor texture{
         .label = {.data = "ray cut-out masks", .length = WGPU_STRLEN},
-        .usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst,
+        .usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst | WGPUTextureUsage_CopySrc,
         .dimension = WGPUTextureDimension_2D,
         .size = {.width = mask_size, .height = mask_size, .depthOrArrayLayers = max_masks},
         .format = WGPUTextureFormat_R8Unorm,
@@ -212,9 +212,30 @@ void RayScene::ensure_cut_outs(const WGPUDevice device) {
                                          .usage = WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst,
                                          .size = static_cast<std::uint64_t>(max_materials) * 16};
     material_buffer_ = wgpuDeviceCreateBuffer(device, &materials);
+    const auto queue = wgpuDeviceGetQueue(device);
+    // Whole and zero before anything is put in them: else wgpu clears what
+    // was never written at the first traced frame, over what the loading
+    // threads wrote while it was being sent (as a model page's buffers,
+    // whole_buffer in model_renderer.cpp; tests/ray_tables_test.cpp). A
+    // layer read from is cleared whole.
+    const auto encoder = wgpuDeviceCreateCommandEncoder(device, nullptr);
+    for (const auto buffer : {uv_buffer_, table_buffer_, normal_buffer_, material_buffer_})
+        if (buffer) wgpuCommandEncoderClearBuffer(encoder, buffer, 0, WGPU_WHOLE_SIZE);
+    const WGPUBufferDescriptor corner{.usage = WGPUBufferUsage_CopyDst, .size = 256ull * max_masks};
+    const auto corners = wgpuDeviceCreateBuffer(device, &corner);
+    if (mask_texture_ && corners) {
+        const WGPUTexelCopyTextureInfo from{.texture = mask_texture_};
+        const WGPUTexelCopyBufferInfo to{.layout = {.bytesPerRow = 256, .rowsPerImage = 1}, .buffer = corners};
+        const WGPUExtent3D extent{.width = 1, .height = 1, .depthOrArrayLayers = max_masks};
+        wgpuCommandEncoderCopyTextureToBuffer(encoder, &from, &to, &extent);
+    }
+    const auto commands = wgpuCommandEncoderFinish(encoder, nullptr);
+    wgpuCommandEncoderRelease(encoder);
+    wgpuQueueSubmit(queue, 1, &commands);
+    wgpuCommandBufferRelease(commands);
+    if (corners) wgpuBufferRelease(corners);
     // Entry 0: opaque, its surface not known (what has no entry of its own).
     const std::uint32_t opaque[entry_words] = {0u, opaque_layer, 0u, 0u, none, none, 0u, 0u};
-    const auto queue = wgpuDeviceGetQueue(device);
     if (table_buffer_) wgpuQueueWriteBuffer(queue, table_buffer_, 0, opaque, sizeof(opaque));
     wgpuQueueRelease(queue);
     (void)entry_ranges_.take(1);
