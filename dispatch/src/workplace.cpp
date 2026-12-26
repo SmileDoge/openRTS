@@ -633,7 +633,9 @@ struct Workplace::Impl {
         const bool known = client && (simulator || client->mirror.valid);
         if (known && !(simulator && paused)) {
             bells_ringing = dispatch::calls_now(client->voice);
-            bells_ringing.approach = approach_watch.step(infra(), &state(), role == sg::Role::dsp ? station : sg::StationId::none, time);
+            const auto coming = approach_watch.step(infra(), &state(), role == sg::Role::dsp ? station : sg::StationId::none, time);
+            bells_ringing.approach = coming.approach;
+            bells_ringing.home = coming.home;
         }
         if (options.sound) options.sound->play(bells_ringing, sound);
     }

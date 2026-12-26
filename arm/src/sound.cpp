@@ -76,7 +76,8 @@ DeviceSound::DeviceSound(const bool wanted, const bool device) : wanted_(wanted)
     options.max_held_voices = 16;
     engine_ = std::make_unique<audio::AudioEngine>(options);
     if (!engine_->ok()) return;
-    clips_ = {clip_of(dispatch::Bell::approach), clip_of(dispatch::Bell::neighbour), clip_of(dispatch::Bell::dnc), clip_of(dispatch::Bell::circular)};
+    clips_ = {clip_of(dispatch::Bell::approach), clip_of(dispatch::Bell::neighbour), clip_of(dispatch::Bell::dnc), clip_of(dispatch::Bell::circular),
+              clip_of(dispatch::Bell::home)};
 }
 
 DeviceSound::~DeviceSound() = default;
@@ -96,22 +97,28 @@ std::string DeviceSound::note() const {
 
 void DeviceSound::play(const dispatch::Bells& bells, const dispatch::SoundSettings& settings) {
     if (!device()) return;
-    // The approach bell: one burst for a train that has come, played to its end.
+    // The approach's two bells: one burst for a train that has come, played to its end.
     const bool heard = settings.on && settings.volume > 0.0f;
-    if (voices_[0] != 0 && (!heard || !engine_->playing(voices_[0]))) {
-        if (!heard) engine_->stop(voices_[0]);
-        voices_[0] = 0;
-    }
-    if (bells.approach && heard) {
-        // Another train while the bell of the one before still rings: its bell from the start.
-        if (voices_[0] != 0) engine_->stop(voices_[0]);
-        voices_[0] = engine_->play(clips_[0], audio::VoicePlayback::once, audio::VoiceSpace::flat);
-    }
-    if (voices_[0] != 0) engine_->set(voices_[0], settings.volume, 1.0f, {});
+    const auto once = [&](const dispatch::Bell bell, const bool came) {
+        const auto b = static_cast<std::size_t>(bell);
+        if (voices_[b] != 0 && (!heard || !engine_->playing(voices_[b]))) {
+            if (!heard) engine_->stop(voices_[b]);
+            voices_[b] = 0;
+        }
+        if (came && heard) {
+            // Another train while the bell of the one before still rings: its bell from the start.
+            if (voices_[b] != 0) engine_->stop(voices_[b]);
+            voices_[b] = engine_->play(clips_[b], audio::VoicePlayback::once, audio::VoiceSpace::flat);
+        }
+        if (voices_[b] != 0) engine_->set(voices_[b], settings.volume, 1.0f, {});
+    };
+    once(dispatch::Bell::approach, bells.approach);
+    once(dispatch::Bell::home, bells.home);
     // The selector's calls: each rings while it is there.
-    const bool ring[dispatch::bell_count] = {false, bells.neighbour, bells.dnc, bells.circular};
-    for (std::size_t i = 1; i < dispatch::bell_count; ++i) {
-        const bool want = settings.on && settings.volume > 0.0f && ring[i];
+    for (const auto& [bell, ring] : {std::pair{dispatch::Bell::neighbour, bells.neighbour}, std::pair{dispatch::Bell::dnc, bells.dnc},
+                                     std::pair{dispatch::Bell::circular, bells.circular}}) {
+        const auto i = static_cast<std::size_t>(bell);
+        const bool want = heard && ring;
         if (want && voices_[i] == 0) voices_[i] = engine_->play(clips_[i], audio::VoicePlayback::loop, audio::VoiceSpace::flat);
         if (!want && voices_[i] != 0) {
             engine_->stop(voices_[i]);

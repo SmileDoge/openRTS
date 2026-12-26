@@ -787,9 +787,10 @@ endif()
 # selector's calls ring, what they sound like, the setting's text.
 if(TARGET openrts_dispatch)
     # ... and the АРМ's player of them (arm/src/sound.cpp), mixed without a device.
-    add_executable(openrts_signalling_sound_test signalling_sound_test.cpp "${PROJECT_SOURCE_DIR}/arm/src/sound.cpp")
+    add_executable(openrts_signalling_sound_test signalling_sound_test.cpp "${PROJECT_SOURCE_DIR}/arm/src/sound.cpp"
+        "${PROJECT_SOURCE_DIR}/viewer/src/console_bell.cpp")
     openrts_configure_target(openrts_signalling_sound_test)
-    target_include_directories(openrts_signalling_sound_test PRIVATE "${PROJECT_SOURCE_DIR}/arm/src")
+    target_include_directories(openrts_signalling_sound_test PRIVATE "${PROJECT_SOURCE_DIR}/arm/src" "${PROJECT_SOURCE_DIR}/viewer/src")
     target_link_libraries(openrts_signalling_sound_test PRIVATE openrts_dispatch openrts_signalling_sim openrts_audio openrts_text)
     target_compile_definitions(openrts_signalling_sound_test PRIVATE OPENRTS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
     add_test(NAME openrts.signalling_sound COMMAND openrts_signalling_sound_test)

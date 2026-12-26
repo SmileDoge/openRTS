@@ -1796,7 +1796,7 @@ because retrofitting it means finding every place that assumed one screen:
     disabled, reconnecting.
 
 **The bells** (built 2026-12-18; testers: «the АРМ is silent»). The
-program rings three bells (`dispatch/sounds.hpp`: when each rings and
+program rings five bells (`dispatch/sounds.hpp`: when each rings and
 what it sounds like; `arm/src/sound.cpp`: the device, through
 `openrts_audio`, which is miniaudio and nothing of the renderer):
 
@@ -1808,6 +1808,11 @@ what it sounds like; `arm/src/sound.cpp`: the device, through
   on the same section has its own bell; a train already there when the
   console sits has none. A ДНЦ's console and another station's ДСП
   hear none. An electric bell with a hammer;
+- *the bell at the signal in front* (2026-12-26, asked by the testers on
+  2026-12-09): that train has passed the signal in front of the entry signal
+  and is on the section right before it. Another sound: three short, lower
+  rings, once for a train too. An approach of one section has this one
+  alone;
 - *a neighbour's call* on the selector: while the call rings and is not
   answered. A telephone's two gongs, a second of ringing and a pause;
 - *the ДНЦ's call* of one station: the same while it rings. The

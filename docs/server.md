@@ -671,9 +671,13 @@ openRTS itself is the console (the user's choice, 2026-11-09):
     ahead of it is the one that was second. The same train at the same
     section rings once in 2 minutes (a train standing at a signal, its
     place jittering across it).
-  - The bell is made by the console (`viewer/src/console_bell.cpp`, an
+  - There are two sounds (2026-12-26, asked by the testers on 2026-12-09):
+    a train on its way to the signal in front of the home signal is one ring
+    of half a second; past it, on its way to the home signal, three short,
+    lower rings. The console makes them (`viewer/src/console_bell.cpp`, an
     electric bell's hammer some 22 times a second); a mod's
-    `SOUND/OPENRTS/CONSOLE/approach_bell.wav` replaces it. The console's
+    `SOUND/OPENRTS/CONSOLE/approach_bell.wav` and `approach_bell_home.wav`
+    replace them. The console's
     "Log and commands" has it on or off (off by default since 2026-12-11,
     remembered; the notices below stay on).
     Over the wire: `openrts_console_approach` `0x45DC` (`docs/net.md`).

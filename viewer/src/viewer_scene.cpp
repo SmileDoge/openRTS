@@ -3237,19 +3237,24 @@ public:
         // content's SOUND/OPENRTS/CONSOLE/approach_bell.wav (a mod's) when
         // there, else console_bell.cpp's.
         if (net_ && net_->console()) {
-            bool ring = false;
-            for (const auto& a : net_->take_approaches()) ring = console_panel_.approach(a) || ring;
-            if (ring && audio_) {
-                if (!approach_bell_) {
-                    const auto path = core::VirtualPath::parse("SOUND/OPENRTS/CONSOLE/approach_bell.wav");
-                    if (path && assets::exists(*content_.vfs(), *path)) approach_bell_ = audio::SoundBank(content_.vfs()).get(*path);
-                    if (!approach_bell_) approach_bell_ = make_approach_bell();
+            // Two bells: on the way to the signal in front of the home
+            // signal, and past it (testers 2026-12-09), each once a frame.
+            bool far_bell = false, home_bell = false;
+            for (const auto& a : net_->take_approaches())
+                if (console_panel_.approach(a)) (a.section == 1 ? home_bell : far_bell) = true;
+            const auto ring = [&](std::shared_ptr<const audio::AudioClip>& clip, const char* file, const auto& make) {
+                if (!clip) {
+                    const auto path = core::VirtualPath::parse(file);
+                    if (path && assets::exists(*content_.vfs(), *path)) clip = audio::SoundBank(content_.vfs()).get(*path);
+                    if (!clip) clip = make();
                 }
                 // Its volume given: a voice starts silent until set (the
                 // САВПЭ's announcements were played at 0 so, 2026-12-20).
-                if (const auto bell = audio_->play(approach_bell_, audio::VoicePlayback::once, audio::VoiceSpace::flat))
+                if (const auto bell = audio_->play(clip, audio::VoicePlayback::once, audio::VoiceSpace::flat))
                     audio_->set(bell, 1.0f, 1.0f, glm::vec3(0.0f));
-            }
+            };
+            if (far_bell && audio_) ring(approach_bell_, "SOUND/OPENRTS/CONSOLE/approach_bell.wav", [] { return make_approach_bell(); });
+            if (home_bell && audio_) ring(home_bell_, "SOUND/OPENRTS/CONSOLE/approach_bell_home.wav", [] { return make_home_bell(); });
             // The radio calls the chat heard: notices too, a click on one
             // the map to the caller's train.
             for (const auto& c : chat_.take_calls())
@@ -5173,6 +5178,7 @@ private:
     std::vector<ExhaustSource> exhausts_;  // this frame's nozzles, for each in turn
     std::unique_ptr<audio::SoundBank> weather_bank_;
     mutable std::shared_ptr<const audio::AudioClip> approach_bell_; // the console's (make_approach_bell)
+    mutable std::shared_ptr<const audio::AudioClip> home_bell_;     // ... past the signal in front of the home signal (make_home_bell)
     WeatherSound weather_out_; // rain_ex / snow_ex
     WeatherSound weather_in_;  // rain_in / snow_in (openRTS)
     // The world's extras the viewer panel turns on and off (remembered).
