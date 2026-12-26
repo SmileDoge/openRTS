@@ -718,6 +718,9 @@ ServerSession::~ServerSession() {
     if (game_ && route_ && game_->industry().changes() != industry_saved_) (void)save_industry(*game_, *route_);
     // Protocol v2's goodbye, a moment to go out before the sockets shut.
     if (game_ && game_->farewell() > 0) std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    // Before the game: each takes its hook off it as it goes.
+    signalling_route_.reset();
+    signalling_.reset();
     game_.reset();
     if (dump_) dump_->stop("server stopped");
     if (tcp_) tcp_->stop();
