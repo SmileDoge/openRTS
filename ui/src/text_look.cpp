@@ -66,8 +66,8 @@ constexpr TextPair texts[] = {
     {"The left button works the ground; the brushes are in the Ground window", "Левая кнопка правит землю; кисти в окне «Земля»"},
     {"The pieces and the settings are in the Track window", "Части и настройки в окне «Путь»"},
     {"A click on the track places what the Track objects window has chosen", "Щелчок по пути ставит выбранное в окне «Объекты пути»"},
-    {"The left button plants, sets a row's points and draws roads: the Fill window",
-     "Левая кнопка сажает, ставит точки ряда и ведёт дороги: окно «Наполнение»"},
+    {"The left button plants, lays rows, roads and platforms: the Fill window",
+     "Левая кнопка сажает, ведёт ряды, дороги и платформы: окно «Наполнение»"},
     {"Camera speed x%.2f", "Скорость камеры x%.2f"},
     {"Not saved: %s", "Не сохранено: %s"},
     // The status bar.

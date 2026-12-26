@@ -119,7 +119,7 @@ constexpr const char* tool_hints[] = {
     "The left button works the ground; the brushes are in the Ground window",
     "The pieces and the settings are in the Track window",
     "A click on the track places what the Track objects window has chosen",
-    "The left button plants, sets a row's points and draws roads: the Fill window",
+    "The left button plants, lays rows, roads and platforms: the Fill window",
 };
 // The tools built so far: Select .. Scale, Ground (3.3), Track laying
 // (stage 4, part 2), Track objects (stage 5, part 2), Fill (stage 8).
@@ -311,7 +311,7 @@ struct Host::Impl {
     std::mutex jobs_mutex;
     std::deque<std::function<void()>> jobs;
     Bridge bridge;
-    Bridge standing; // the same, a road over the ground its surface
+    Bridge standing; // the same, a road or a platform over the ground its surface
     // MCP's asset_picture: answered when the file's picture is made.
     struct PictureWait {
         std::string path;
@@ -1069,9 +1069,9 @@ struct Host::Impl {
                            "add_tiles (a grid of the empty squares in the picture, a click makes ground), remove_tiles (a click "
                            "removes the tile under it) or geodata (a click loads the tile's relief from elevation data); "
                            "terrain_add_tiles, terrain_remove_tile and terrain_geodata work without it. fill_mode (with fill): the Fill "
-                           "window's mode, brush, row or road.",
+                           "window's mode, brush, row, road or platform.",
             .input_schema = object_schema({{"tool", enum_schema({"select", "move", "rotate", "scale", "terrain", "track", "track_objects", "fill"}, "The tool.")},
-                                           {"fill_mode", enum_schema({"brush", "row", "road"}, "The Fill window's mode.")},
+                                           {"fill_mode", enum_schema({"brush", "row", "road", "platform"}, "The Fill window's mode.")},
                                            {"terrain_mode", enum_schema({"brushes", "add_tiles", "remove_tiles", "geodata"}, "The Ground window's mode.")}},
                                           {"tool"}),
             .changes = true,
@@ -2107,7 +2107,7 @@ struct Host::Impl {
     // Edits of the open project not in its files yet.
     [[nodiscard]] bool unsaved_edits() {
         return !objects.world().unsaved().empty() || !objects.world().unsaved_models().empty() || terrain.unsaved() > 0 || fill.unsaved() > 0 || cars.unsaved()
-               || fill.roads().busy();
+               || fill.drawing();
     }
 
     // --- The autosave (autosave.hpp): what close_dialog() names, part by part
@@ -2569,6 +2569,18 @@ struct Host::Impl {
         tool = chosen;
     }
 
+    // A platform of the track built, or its window opened (the Track objects
+    // window's button).
+    void build_platform(const ObjectKey& key) {
+        if (const auto error = fill.platforms().make(key); !error.empty()) {
+            look::toast(look::Icon::error, error.c_str(), look::Tone::bad);
+            return;
+        }
+        fill.set_mode(FillMode::platform);
+        fill.open_window();
+        choose_tool(Tool::fill);
+    }
+
     // The ground, the track and what the brush plants are the map's: such a
     // tool taken closes the open prefab, a prefab opened puts the tool down.
     bool prefab_was_open = false;
@@ -2950,6 +2962,7 @@ struct Host::Impl {
         if (const auto tiles = terrain.unsaved(); tiles > 0) ImGui::BulletText("%s", trf("the ground: tiles %zu", tiles).c_str());
         if (const auto tiles = fill.unsaved(); tiles > 0) ImGui::BulletText("%s", trf("the trees: tiles %zu", tiles).c_str());
         if (fill.roads().busy()) ImGui::BulletText("%s", tr("the road being drawn"));
+        if (fill.platforms().busy()) ImGui::BulletText("%s", tr("the platform being placed"));
         if (ask_ends && consist.unsaved()) ImGui::BulletText("%s", trf("the consist \"%s\"", consist.model().document().name().c_str()).c_str());
         if (const auto model = unsaved_model(); ask_ends && !model.empty()) ImGui::BulletText("%s", trf("the material of %s", model.c_str()).c_str());
         if (const auto files = cars.data().unsaved_files().size(); files > 0) ImGui::BulletText("%s", trf("the cars' data: files %zu", files).c_str());
@@ -3297,7 +3310,8 @@ void Host::begin_frame(const FrameState& state) {
                                    return impl.project.set_track_limits(limits, error);
                                },
                                .installation = impl.project.installation(),
-                               .output = impl.project.project() ? impl.project.output() : std::filesystem::path()});
+                               .output = impl.project.project() ? impl.project.output() : std::filesystem::path(),
+                               .build_platform = [&impl](const ObjectKey& key) { impl.build_platform(key); }});
     impl.fill.update({.frame = &impl.frame,
                       .bridge = &impl.bridge,
                       .project = impl.project.project() ? &*impl.project.project() : nullptr,
@@ -3683,7 +3697,7 @@ UndoStack* Host::shared_undo() noexcept {
 
 void Host::set_bridge(Bridge bridge) {
     impl_->bridge = std::move(bridge);
-    // What things are put on: a road over the ground too. (The tools that
+    // What things are put on: a road or a platform over the ground too. (The tools that
     // work the ground itself have `bridge`.)
     auto& stand = impl_->standing = impl_->bridge;
     if (impl_->bridge.ground_under)

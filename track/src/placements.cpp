@@ -68,6 +68,7 @@ const TrackPart* TrackParts::line_part(const scene::ObjectId object, const Track
 TrackParts track_parts(const scene::Scene& scene, const PieceSource& pieces) {
     TrackParts out;
     std::map<Tile, std::set<std::uint32_t>> used;
+    const PlatformScene platforms(scene, pieces);
     const auto add = [&](const scene::Object& object, TrackPart part, const std::optional<std::uint32_t> preferred) {
         const auto tile = tile_of(part.position);
         part.object = object.id();
@@ -101,6 +102,19 @@ TrackParts track_parts(const scene::Scene& scene, const PieceSource& pieces) {
                               : object->get<TrackLevelCrossing>() ? TrackPart::Kind::level_crossing
                                                                   : TrackPart::Kind::attached;
             add(*object, {.kind = kind, .position = at}, preferred);
+            continue;
+        }
+        if (const auto* body = object->get<TrackPlatformBody>()) {
+            if (object->parent() || !object->active_in_hierarchy()) continue;
+            auto line = std::make_shared<const PlatformLine>(*object, platforms);
+            if (!line->ok()) continue;
+            const auto count = platform_piece_count(line->length());
+            for (std::size_t i = 0; i < count; ++i)
+                add(*object, {.kind = TrackPart::Kind::platform, .index = i, .position = platform_piece_origin(*line, i)}, std::nullopt);
+            const auto things = platform_things(*body, *line);
+            for (std::size_t i = 0; i < things.size(); ++i)
+                add(*object, {.kind = TrackPart::Kind::platform_thing, .index = i, .position = things[i].position}, std::nullopt);
+            out.platforms.emplace(object->id(), std::move(line));
             continue;
         }
         if (const auto* line = object->get<TrackCatenary>()) {
@@ -187,6 +201,7 @@ void TrackPlacer::clear() {
     lines_.clear();
     catenaries_.clear();
     roads_.clear();
+    platforms_.clear();
 }
 
 TrackPlacer::Result TrackPlacer::place(const scene::Scene& scene, const PieceSource& pieces) {
@@ -432,6 +447,35 @@ TrackPlacer::Result TrackPlacer::place(const scene::Scene& scene, const PieceSou
             emit(part, std::move(p));
             break;
         }
+        case TrackPart::Kind::platform:
+        case TrackPart::Kind::platform_thing: {
+            const auto* body = object->get<TrackPlatformBody>();
+            const auto line = result.parts.platforms.find(object->id());
+            if (!body || line == result.parts.platforms.end()) break;
+            auto& kept = platforms_[object->id()];
+            if (kept.shapes.empty() || kept.line != line->second->key() || !(kept.fields == *body)) {
+                kept.line = line->second->key();
+                kept.fields = *body;
+                kept.shapes.clear();
+                const PlatformShape shape(*body, line->second);
+                for (std::size_t k = 0; k < shape.pieces(); ++k) kept.shapes.push_back(std::make_shared<const formats::StructureShape>(shape.piece(k)));
+                kept.things = platform_things(*body, *line->second);
+            }
+            formats::WorldObjectPlacement p;
+            p.kind = formats::WorldObjectKind::static_object;
+            if (part.kind == TrackPart::Kind::platform) {
+                if (part.index >= kept.shapes.size() || kept.shapes[part.index]->parts.empty()) break;
+                p.structure = kept.shapes[part.index];
+            } else {
+                if (part.index >= kept.things.size()) break;
+                const auto& thing = kept.things[part.index];
+                p.shape_file = path_of(body->things[thing.thing].model.path);
+                const glm::quat q(glm::angleAxis(thing.heading, glm::dvec3(0.0, 1.0, 0.0)));
+                p.rotation = {-q.x, -q.y, -q.z, q.w};
+            }
+            emit(part, std::move(p));
+            break;
+        }
         case TrackPart::Kind::run:
         case TrackPart::Kind::link:
         case TrackPart::Kind::crossover_piece: {
@@ -472,6 +516,7 @@ TrackPlacer::Result TrackPlacer::place(const scene::Scene& scene, const PieceSou
     std::erase_if(lines_, [&](const auto& c) { return !present_lines.contains(c.first); });
     std::erase_if(catenaries_, [&](const auto& c) { return !present_catenaries.contains(c.first); });
     std::erase_if(roads_, [&](const auto& c) { return !present_roads.contains(c.first); });
+    std::erase_if(platforms_, [&](const auto& c) { return !result.parts.platforms.contains(c.first); });
     return result;
 }
 

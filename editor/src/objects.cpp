@@ -11,6 +11,8 @@
 #include <openrts/scene/prefab.hpp>
 #include <openrts/scene/scene_file.hpp>
 #include <openrts/track/catenary.hpp>
+#include <openrts/track/platform_body.hpp>
+#include <openrts/track/road.hpp>
 #include <openrts/ui/game_view.hpp>
 #include <openrts/ui/layout.hpp>
 #include <openrts/ui/look.hpp>
@@ -97,6 +99,7 @@ constexpr std::pair<std::string_view, look::Icon> component_icons[] = {
     {"MstsSpeedPost", look::Icon::speed_post},
     {"TrackLevelCrossing", look::Icon::crossing},
     {"MstsLevelCrossing", look::Icon::crossing},
+    {"TrackPlatformBody", look::Icon::pin},
     {"TrackPlatform", look::Icon::pin},
     {"TrackRoad", look::Icon::road},
     {"TrackSiding", look::Icon::pin},
@@ -1334,6 +1337,8 @@ std::vector<ObjectMark> ObjectsEditor::marks() {
                 continue;
             }
             if (track::is_catenary_object(*object)) continue; // shown along its wires (CatenaryTools::draw_chosen)
+            // Along its edges, the same (FillTools::draw_in_picture).
+            if (track::is_road_object(*object) || object->get<track::TrackPlatformBody>()) continue;
             if (const auto pose = world_.route_pose(k)) {
                 ObjectMark mark;
                 mark.pose = *pose;

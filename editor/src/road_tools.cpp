@@ -3,6 +3,7 @@
 #include "fill_tools.hpp"
 #include "fill_ui.hpp"
 #include "material_library.hpp"
+#include "platform_tools.hpp"
 #include "scatter.hpp"
 #include "terrain_tools.hpp"
 #include "track_object_common.hpp"
@@ -213,7 +214,21 @@ void RoadTools::update(const FillFrame& frame, const bool on) {
     if (!on && draft_) (void)finish();
     if (!on) grab_.reset();
     if (draft_ && draft_->stale) lay_draft(false);
+    if (world_->stepping()) return;
+    // The platforms that stood before (the project opened, a step undone):
+    // where, to know when they move.
+    std::shared_ptr<Memory> memory;
+    for (const auto& bed : beds())
+        if (!memory_->contains(bed.id)) {
+            if (!memory) memory = std::make_shared<Memory>(*memory_);
+            auto kept = std::make_shared<Kept>();
+            kept->key = bed.key();
+            memory->emplace(bed.id, std::move(kept));
+        }
+    if (memory) memory_ = std::move(memory);
 }
+
+std::vector<PlatformBed> RoadTools::beds() { return platforms_ ? platforms_->beds() : std::vector<PlatformBed>{}; }
 
 const std::map<scene::ObjectId, RoadTools::Shown>& RoadTools::roads() {
     const auto revision = world_ ? world_->track_revision() : 0;
@@ -240,9 +255,9 @@ const std::map<scene::ObjectId, RoadTools::Shown>& RoadTools::roads() {
 }
 
 std::optional<double> RoadTools::surface_at(const double x, const double z) {
-    std::optional<double> best;
     auto* s = track_scene();
-    if (!s) return best;
+    if (!s) return std::nullopt;
+    std::optional<double> best = platforms_ ? platforms_->surface_at(x, z) : std::nullopt;
     (void)roads();
     for (auto& [id, road] : roads_) {
         if (!road.line.ok()) continue;
@@ -275,8 +290,8 @@ void RoadTools::raise_to_surface(SurfaceHit& at) {
 }
 
 void RoadTools::raise_to_surface(SurfaceHit& under, const EditCamera& camera) {
-    if (!camera.valid || !track_scene() || roads().empty()) return;
-    // Back along the ray from the ground, while a road may still be over it.
+    if (!camera.valid || !track_scene() || (roads().empty() && beds().empty())) return;
+    // Back along the ray from the ground, while a road or a platform may still be over it.
     constexpr double highest = 6.0;
     const auto eye = route_metres(camera.origin) + glm::dvec3(camera.eye);
     const auto ground = route_metres(under.place);
@@ -413,7 +428,7 @@ void RoadTools::lay_draft(const bool now) {
     RoadGroundWork work(terrain());
     if (const auto it = memory_->find(object->id()); it != memory_->end()) work.take_away(it->second->samples);
     lay_road(*object, *s, tracks(), work.reader());
-    const auto made = ground_to_road(*object, *s, tracks(), work.reader());
+    const auto made = ground_to_road(*object, *s, tracks(), work.reader(), beds());
     (void)work.put(made);
     ground.try_ground(work.samples());
     figures_ = figures(*object, made);
@@ -422,18 +437,38 @@ void RoadTools::lay_draft(const bool now) {
     took_ = laid_at_ - began;
 }
 
-// The step's end: the roads it changed laid, and those over or beside what
-// it changed; the ground of those gone as it was before them.
+void RoadTools::try_platform(const std::optional<scene::ObjectId> platform) {
+    auto* s = track_scene();
+    if (!s || !frame_ || !frame_->terrain) return;
+    auto& ground = *frame_->terrain;
+    ground.drop_ground();
+    if (!platform) return;
+    const auto all = beds();
+    RoadGroundWork work(terrain());
+    if (const auto it = memory_->find(*platform); it != memory_->end()) work.take_away(it->second->samples);
+    for (const auto& bed : all)
+        if (bed.id == *platform) (void)work.put(ground_to_platform(bed, all, *s, tracks(), work.reader()));
+    ground.try_ground(work.samples());
+}
+
+// The step's end: the roads and the platforms it changed laid, and those
+// over or beside what it changed; the ground of those gone as it was
+// before them.
 void RoadTools::follow() {
     auto* s = track_scene();
     if (!s || !frame_ || !frame_->terrain) return;
     std::set<scene::ObjectId> laid, gone;
+    std::set<scene::ObjectId> stood, left; // the platforms: laid, gone
     bool rails = false;
     for (const auto& [key, state] : world_->open_step()) {
         if (!key.scene.track) continue;
         const auto* object = s->find(key.id);
         const bool was = state.find("TrackRoad") != std::string::npos;
-        if (object && track::is_road_object(*object)) {
+        if (object && track::is_platform_body(*object)) {
+            stood.insert(key.id);
+        } else if (state.find("TrackPlatformBody") != std::string::npos) {
+            left.insert(key.id);
+        } else if (object && track::is_road_object(*object)) {
             bool same = false;
             if (was) {
                 scene::Scene scratch;
@@ -456,11 +491,22 @@ void RoadTools::follow() {
     }
     auto& ground = *frame_->terrain;
     ground.drop_ground();
-    if (laid.empty() && gone.empty() && !rails) return;
+    if (laid.empty() && gone.empty() && stood.empty() && left.empty() && !rails) return;
     std::vector<scene::Object*> all;
     for (auto* object : s->ordered())
         if (track::is_road_object(*object)) all.push_back(object);
-    if (all.empty() && gone.empty()) return;
+    // The platforms that stand otherwise than they did.
+    const auto beds_now = beds();
+    std::set<scene::ObjectId> standing;
+    for (const auto& bed : beds_now) {
+        const auto it = memory_->find(bed.id);
+        const bool same = it != memory_->end() && it->second->key == bed.key();
+        if (!same && (stood.contains(bed.id) || (rails && it != memory_->end()))) standing.insert(bed.id);
+    }
+    // Those on no track now stand nowhere.
+    for (const auto id : stood)
+        if (std::none_of(beds_now.begin(), beds_now.end(), [&](const PlatformBed& bed) { return bed.id == id; })) left.insert(id);
+    stood = std::move(standing);
 
     // Those that now meet something else, and those that lie by another's height.
     for (bool more_of_them = true; more_of_them;) {
@@ -474,7 +520,7 @@ void RoadTools::follow() {
             more_of_them = true;
         }
     }
-    if (laid.empty() && gone.empty()) return;
+    if (laid.empty() && gone.empty() && stood.empty() && left.empty()) return;
 
     // Who joins whom, then the others' roads before those that join them.
     std::vector<scene::Object*> order;
@@ -499,7 +545,7 @@ void RoadTools::follow() {
     RoadGroundWork work(terrain());
     auto memory = std::make_shared<Memory>(*memory_);
     std::vector<std::pair<std::uint64_t, scene::ObjectId>> were;
-    for (const auto* of : {&laid, &gone})
+    for (const auto* of : {&laid, &gone, &stood, &left})
         for (const auto id : *of)
             if (const auto it = memory->find(id); it != memory->end()) were.emplace_back(it->second->serial, id);
     std::sort(were.rbegin(), were.rend());
@@ -510,7 +556,7 @@ void RoadTools::follow() {
     const scene::Transform route;
     for (auto* object : order) {
         lay_road(*object, *s, tracks(), work.reader());
-        const auto made = ground_to_road(*object, *s, tracks(), work.reader());
+        const auto made = ground_to_road(*object, *s, tracks(), work.reader(), beds_now);
         auto kept = std::make_shared<Kept>();
         kept->serial = ++serial_;
         kept->samples = work.put(made);
@@ -529,7 +575,27 @@ void RoadTools::follow() {
         }
         (void)field_.clear_along(points, fields.width * 0.5 + fields.shoulder + 0.5);
     }
-    road_changed();
+    for (const auto& bed : beds_now) {
+        if (!stood.contains(bed.id)) continue;
+        auto kept = std::make_shared<Kept>();
+        kept->serial = ++serial_;
+        kept->key = bed.key();
+        kept->samples = work.put(ground_to_platform(bed, beds_now, *s, tracks(), work.reader()));
+        memory->insert_or_assign(bed.id, std::move(kept));
+        // As wide as it is there.
+        const int parts = (std::max)(1, static_cast<int>(std::ceil((bed.last - bed.first) / 5.0)));
+        for (int i = 0; i < parts; ++i) {
+            std::array<RoutePoint, 2> points;
+            double wide = 0.0;
+            for (int k = 0; k < 2; ++k) {
+                const auto place = bed.line->at(bed.first + (bed.last - bed.first) * (i + k) / parts);
+                points[static_cast<std::size_t>(k)] = {place.edge.x + place.back.x * place.width * 0.5, place.edge.z + place.back.y * place.width * 0.5};
+                wide = (std::max)(wide, place.width);
+            }
+            (void)field_.clear_along(points, wide * 0.5 + 0.5);
+        }
+    }
+    if (!laid.empty() || !gone.empty()) road_changed();
     ground.try_ground(work.samples());
     (void)ground.keep_ground([this](const ObjectKey& key, const RoutePoint&) { return !world_->why_fixed(key).empty(); });
     const std::shared_ptr<const Memory> was = memory_, now = std::move(memory);
@@ -828,6 +894,15 @@ void RoadTools::draw_road(ImDrawList* list, const Shown& road, const ImU32 colou
             if (p && before) list->AddLine(*before, *p, colour, width);
             before = p;
         }
+    }
+}
+
+void RoadTools::draw_chosen(const ImVec2 pos, const ImVec2 size) {
+    if (!frame_ || !track_scene()) return;
+    const auto held = on_ ? chosen() : std::nullopt;
+    for (const auto& key : world_->choice()) {
+        if (!key.scene.track || (held && *held == key)) continue;
+        if (const auto it = roads().find(key.id); it != roads_.end()) draw_road(ImGui::GetWindowDrawList(), it->second, colour_road, 2.0f, pos, size);
     }
 }
 

@@ -4337,7 +4337,7 @@ Still planned:
   (OSM's geometry is too rough for it).
 - **Test:** an OSM guide lies on the ground where the overlay shows it.
 
-## Stage 8: filling the route (plan, 2026-12-20; the brush, rows and the track's aids built 2026-12-25, roads 2026-12-26)
+## Stage 8: filling the route (plan, 2026-12-20; the brush, rows and the track's aids built 2026-12-25, roads and platforms 2026-12-26)
 
 - Forest and grass brushes (on `vegetation.md`). Built: the scatter brush
   (part 1). Grass, and a renderer of the forest's own, wait.
@@ -4346,7 +4346,7 @@ Still planned:
   Built: rows along the track and along a line of straight legs (part
   2); the random turn and scale are the brush's, a row has none yet.
 - Generators: catenary from the track's data; platforms; fences; roads
-  as splines. Built: roads (part 4).
+  as splines. Built: roads (part 4), platforms (part 5).
 - Snapping to vertices and to other objects (now: the ground, grid
   steps, the track).
 
@@ -4677,6 +4677,79 @@ beside, a curve between straights; players' suggestion, 2026-12-22):**
   files the same to the byte, points, ends, two roads made one, the
   track moved under it, side roads, trees, the built route, MCP).
 
+**Built 2026-12-26, part 5 (platforms):**
+
+- **Where:** the Fill tool's fourth mode, "Platform"; the tool taken with
+  a platform chosen opens in it. The window has the station and the
+  platform's name, the height over the rails (200, 550 or 1100 mm), the
+  width, "An island, to the track beside" and the surface (asphalt,
+  paving, slabs). Under "More": the models along it, the railing, the
+  yellow line and the tactile paving, a wall or posts under the edge, a
+  ramp, stairs or a wall at each end, any other height, its own distance
+  from the track, a material of the project's own.
+- **Placing:** a click on the track where it begins, a click where it
+  ends. From the first metre the picture shows the platform itself on its
+  own ground, along the track between the two, on the side the mouse is
+  on; its length keeps to whole metres. Enter ends it, Esc drops it.
+- **Changing:** a click on a platform chooses it; its ends and its back
+  are dragged by their handles, the settings in the window are the chosen
+  one's. "To the other side of the track", Tab does the same; the gizmo,
+  the Inspector, copying and deleting work as on any object on the track.
+- **One object, one step.** A platform is one object on the track: its
+  `TrackAttachment`, `TrackPlatform` (the name and the station, what the
+  activities and the timetables know) and `TrackPlatformBody` (what is
+  built, `track/platform_body.hpp`). Its ground is changed in the same
+  step of the undo. A platform of the track that has nothing built (a
+  converted route's) has the button "Build this platform" in the Track
+  objects tool: along its stretch, on the side the other tracks leave
+  free.
+- **Its edge** goes along the track as the trains do, over the joints and
+  through the switches, measured in the plane of the canted rails: 1.920
+  m from the axis for a platform over 200 mm high, 1.745 m for a low one,
+  36/R m more on a curve of the radius R (GOST 9238; the same numbers in
+  the TSI INF, 4.2.9.3). The track moved, raised or bent: the platform
+  goes with it by itself, its ground in the same step.
+- **An island** takes its far edge from the track beside, so its width is
+  what the two tracks leave. A new platform wider than the room up to the
+  next track becomes one by itself. "A platform for the other track too"
+  puts a `TrackPlatform` with the next name on the other track, abreast of
+  the first.
+- **The ground** under it and a step behind it is flat, 0.375 m under the
+  rail heads; slopes, what is remembered of the ground before it, the
+  tracks and the roads beside are as with the roads (part 4). Roads and
+  platforms do not bury or undercut each other.
+- **Things along it:** a model from the Assets window, its step, where the
+  first one stands, how far from the edge, its turn. None are put there
+  unasked. A prefab does not go there: a row of objects (part 2) does, it
+  stands on the platform's surface. So does everything put down with the
+  mouse, "onto the ground" or by MCP without `y`; the driver on foot
+  walks on it, up its ramps and stairs too.
+- **Drawn** as the roads are (`track/src/platform_shape.cpp`): the coping,
+  the yellow line, the tactile strip, the wall or the posts with their
+  beams, the railing, in pieces of some 100 m, three levels of detail.
+- **"Problems":** a platform on no track, one the track ends before, an
+  edge inside the clearance of its own track or of another, one standing
+  on a track or at a switch, an island with no track beside, one narrower
+  than 1.5 m, shorter than a metre.
+- **Not yet:** `TrackPlatform` lives on one node of the track's database:
+  the built route's activities know a platform over a switch up to the
+  switch only (the platform itself is built whole). No canopies: they are
+  models the author places.
+- **MCP:** `platform_list` (`id`), `platform_place` (from, to, the
+  settings, `preview`), `platform_finish` (`keep`), `platform_set`
+  (settings, name, station, length, side, `first`, `last`, `second`).
+  `platform_place` with `preview` needs `set_tool` `fill` with
+  `fill_mode` `platform`.
+- **Files:** `track/src/platform_body.cpp`, `platform_shape.cpp`,
+  `platform_check.cpp`; `editor/src/platform_lay.cpp` (its ground),
+  `editor/src/platform_tools.cpp` (the tool, the window, MCP).
+- **Checks:** `openrts.platform` (the edge by the clearance on a straight,
+  a curve, a cant, over joints and switches, the island, the mesh with no
+  gaps, the things, "Problems"), `openrts.editor_platform` (in a project:
+  placed, dropped, undone and done again with the project's files the
+  same to the byte, dragged, the track moved, an island, one of the track
+  built, roads beside, trees, the built route, MCP).
+
 ## The acceptance test: a whole route (plan, 2026-12-20)
 
 openRTS has a route editor of its own once this goes through with no
@@ -4881,7 +4954,8 @@ by stage 3 (when the tools edit):
   (2026-12-25): `scatter_state`, `scatter_stroke`, `scatter_preview`
   (part 1); `row_place` (part 2); `track_measure`, `track_beside`,
   `track_curve_between` (part 3); `road_draw`, `road_finish`, `road_set`,
-  `road_list` (2026-12-26, part 4).
+  `road_list` (2026-12-26, part 4); `platform_list`, `platform_place`,
+  `platform_finish`, `platform_set` (2026-12-26, part 5).
 - cars (`car-editor.md`). Built (2026-12-25): `car_data`,
   `car_data_set`, `car_data_reset`, `car_data_save`; `car_open`,
   `car_tree`, `car_view`, `car_place`.
@@ -5017,6 +5091,8 @@ splines.
   between straights (stage 8, part 3). `track/src/road*.cpp`,
   `editor/src/road_lay.cpp`, `editor/src/road_tools.cpp`,
   `renderer/src/structure_*.cpp`: roads (stage 8, part 4).
+  `track/src/platform_*.cpp`, `editor/src/platform_lay.cpp`,
+  `editor/src/platform_tools.cpp`: platforms (stage 8, part 5).
 - `project/src/autosave.cpp`, `project/src/file_lock.cpp` and
   `editor/src/autosave.cpp`: the autosave (2.6).
 - New modules: `scene/`, `editor/`, `mcp/`, `track/`,

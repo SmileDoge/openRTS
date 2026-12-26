@@ -25,6 +25,8 @@
 // - The roads' (road.hpp): a track crossed too sharply or with no level
 //   crossing's object, a road along a track where its trains go, one
 //   steeper than asked.
+// - The platforms' (platform_body.hpp): an edge or another track inside the
+//   clearance, a platform on a switch, past the track's end, or on none.
 // The build's notes (track/build.hpp: pieces left out, track items put
 // again or lost), the train paths with no way (project/train_paths.hpp)
 // and the terrain's holes no model covers are the editor's (it has the
@@ -79,8 +81,9 @@ enum class TrackIssueKind : std::uint8_t {
     trains,        // the project's consists and cars' data: cars that are nowhere (the build's, the editor's list)
     catenary,      // a contact line's: no rails, a mast too near a track, a span too long
     road,          // a road's: its crossings, on a track, too steep (road_check.cpp)
+    platform,      // a platform's: its edge, a track in its way, a switch, no track (platform_check.cpp)
 };
-inline constexpr std::size_t track_issue_kind_count = 16;
+inline constexpr std::size_t track_issue_kind_count = 17;
 // Two converted objects' joints apart up to this are the MSTS sections'
 // imprecision (a warning), past it a break (an error).
 inline constexpr double msts_joint_gap = 0.2; // m
@@ -117,5 +120,7 @@ struct TrackCheck {
 [[nodiscard]] TrackCheck check_track(const scene::Scene& scene, const PieceSource& pieces, const TrackLimits& limits);
 // The roads' issues alone (check_track has them).
 [[nodiscard]] std::vector<TrackIssue> check_roads(const scene::Scene& scene, const PieceSource& pieces);
+// The platforms' (platform_body.hpp).
+[[nodiscard]] std::vector<TrackIssue> check_platforms(const scene::Scene& scene, const PieceSource& pieces);
 
 } // namespace openrts::track

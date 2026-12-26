@@ -18,7 +18,8 @@
 // of contact line (catenary.hpp) is pieces of a few spans, a model made for
 // each (a Gantry with a formats::CatenaryShape), and, with a model of its
 // own, its masts, a static each. A road (road.hpp) is pieces of some 100 m,
-// a mesh each (a Static with a formats::StructureShape).
+// a mesh each (a Static with a formats::StructureShape); so is a platform
+// with a body (platform_body.hpp), its lamps and benches statics of theirs.
 
 #include <cstdint>
 #include <map>
@@ -36,6 +37,7 @@
 #include <openrts/track/alignment.hpp>
 #include <openrts/track/catenary.hpp>
 #include <openrts/track/network.hpp>
+#include <openrts/track/platform_body.hpp>
 #include <openrts/track/road.hpp>
 
 namespace openrts::track {
@@ -57,8 +59,10 @@ struct TrackPart {
     // signal, speed_post, level_crossing: an object on the track with its
     // items; attached: a model on the track the game only shows (a picket).
     // catenary: a few spans of a contact line; mast: one mast of its model.
+    // platform: some 100 m of it; platform_thing: a model on it.
     enum class Kind : std::uint8_t {
-        piece, curve, run, link, crossover_piece, piece_path, signal, speed_post, attached, level_crossing, catenary, mast, road
+        piece, curve, run, link, crossover_piece, piece_path, signal, speed_post, attached, level_crossing, catenary, mast, road,
+        platform, platform_thing
     } kind = Kind::piece;
     std::size_t index = 0;       // a run's, a link's, a path's, a piece's of a contact line, its mast's, or (crossover << 2 | piece)
     std::int32_t tile_x = 0, tile_z = 0;
@@ -77,6 +81,7 @@ struct TrackParts {
     // A line's part (kind and index).
     [[nodiscard]] const TrackPart* line_part(scene::ObjectId object, TrackPart::Kind kind, std::size_t index) const;
     std::map<scene::ObjectId, std::size_t> by_object; // its first part's index
+    std::map<scene::ObjectId, std::shared_ptr<const PlatformLine>> platforms; // those with a body on a track
 };
 [[nodiscard]] TrackParts track_parts(const scene::Scene& scene, const PieceSource& pieces);
 
@@ -126,6 +131,13 @@ private:
         std::vector<std::shared_ptr<const formats::StructureShape>> shapes;
     };
     std::map<scene::ObjectId, RoadPieces> roads_;
+    struct PlatformPieces {
+        std::uint64_t line = 0; // PlatformLine::key
+        PlatformFields fields;
+        std::vector<std::shared_ptr<const formats::StructureShape>> shapes;
+        std::vector<PlatformThingPlace> things;
+    };
+    std::map<scene::ObjectId, PlatformPieces> platforms_;
 };
 
 } // namespace openrts::track

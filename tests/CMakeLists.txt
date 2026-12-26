@@ -1553,6 +1553,12 @@ if(TARGET openrts_editor)
     target_link_libraries(openrts_editor_road_test PRIVATE openrts_editor openrts_track openrts_project openrts_simulation openrts_assets openrts_formats openrts_scene openrts_core)
     target_include_directories(openrts_editor_road_test PRIVATE ${PROJECT_SOURCE_DIR}/editor/src)
     add_test(NAME openrts.editor_road COMMAND openrts_editor_road_test)
+    # Its platforms (docs/editor.md, "Platforms"): placed along the track, their ground, following it, undone, built.
+    add_executable(openrts_editor_platform_test editor_platform_test.cpp)
+    openrts_configure_target(openrts_editor_platform_test)
+    target_link_libraries(openrts_editor_platform_test PRIVATE openrts_editor openrts_track openrts_project openrts_simulation openrts_assets openrts_formats openrts_scene openrts_core)
+    target_include_directories(openrts_editor_platform_test PRIVATE ${PROJECT_SOURCE_DIR}/editor/src)
+    add_test(NAME openrts.editor_platform COMMAND openrts_editor_platform_test)
     # The Track tool's aids (docs/editor.md, "Track tools"): the ruler, a track beside, a curve between straights.
     add_executable(openrts_editor_track_aids_test editor_track_aids_test.cpp)
     openrts_configure_target(openrts_editor_track_aids_test)
@@ -1631,6 +1637,14 @@ openrts_configure_target(openrts_road_test)
 openrts_copy_wgpu_runtime(openrts_road_test)
 target_link_libraries(openrts_road_test PRIVATE openrts_renderer openrts_track openrts_assets openrts_scene)
 add_test(NAME openrts.road COMMAND openrts_road_test)
+
+# Platforms (track/platform_body.hpp): the edge by the clearance, islands,
+# the mesh, the models on it, the issues.
+add_executable(openrts_platform_test platform_test.cpp)
+openrts_configure_target(openrts_platform_test)
+openrts_copy_wgpu_runtime(openrts_platform_test)
+target_link_libraries(openrts_platform_test PRIVATE openrts_renderer openrts_track openrts_assets openrts_scene)
+add_test(NAME openrts.platform COMMAND openrts_platform_test)
 add_executable(openrts_track_build_test track_build_test.cpp)
 openrts_configure_target(openrts_track_build_test)
 target_link_libraries(openrts_track_build_test PRIVATE openrts_track openrts_simulation openrts_formats)

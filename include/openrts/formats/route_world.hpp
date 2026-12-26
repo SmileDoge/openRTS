@@ -144,7 +144,11 @@ enum class StructureStuff : std::uint8_t {
     asphalt, slabs, gravel, dirt, // a road's own surface
     shoulder,                     // beside it, and its slopes
     paint,                        // white lines
-    concrete, planks              // a level crossing's deck, walls
+    concrete, planks,             // a level crossing's deck
+    platform_asphalt, platform_slabs, paving, // a platform's top
+    edging,                       // its coping, its steps
+    yellow, tactile,              // the line and the strip along its edge
+    wall, steel                   // under it, its railing
 };
 struct StructureVertex {
     std::array<float, 3> position{};

@@ -7,6 +7,7 @@
 // ground's samples in, the road's fields and the samples' new heights out
 // (RoadTools writes them as a step's part).
 
+#include <openrts/editor/platform_lay.hpp>
 #include <openrts/editor/terrain_edit.hpp>
 #include <openrts/editor/track_ground.hpp>
 #include <openrts/scene/scene.hpp>
@@ -43,16 +44,18 @@ void lay_road(scene::Object& road, const scene::Scene& scene, const track::Track
 // line, its width...; not its material or its marking).
 [[nodiscard]] bool road_lies_otherwise(const track::RoadFields& before, const track::RoadFields& after);
 
-// The ground brought to a laid road; `ground` as it is without it.
-[[nodiscard]] TrackGround ground_to_road(const scene::Object& road, const scene::Scene& scene, const track::TrackPathIndex& tracks, const SampleReader& ground);
+// The ground brought to a laid road; `ground` as it is without it. The
+// scene's platforms are left as they stand.
+[[nodiscard]] TrackGround ground_to_road(const scene::Object& road, const scene::Scene& scene, const track::TrackPathIndex& tracks, const SampleReader& ground,
+                                         std::span<const PlatformBed> platforms = {});
 
-// A sample a road changed: its height before and after.
+// A sample a road (a platform) changed: its height before and after.
 struct RoadGroundSample {
     std::int64_t column = 0, row = 0;
     float before = 0.0f, after = 0.0f;
 };
 
-// The ground while roads are laid on it: the terrain's samples under those
+// The ground while roads and platforms are laid on it: the terrain's samples under those
 // given here.
 class RoadGroundWork {
 public:

@@ -590,7 +590,7 @@ void model_tests() {
     for (const auto& draw : model.draws) indices += draw.index_count;
     check(indices == piece.indices.size(), "every triangle drawn");
     // The surfaces: no plain grey, no seam, each with its maps.
-    for (int i = 0; i <= static_cast<int>(Stuff::planks); ++i) {
+    for (int i = 0; i <= static_cast<int>(Stuff::steel); ++i) {
         const auto stuff = static_cast<Stuff>(i);
         const auto picture = renderer::surface_colour(stuff, false);
         const auto& image = *picture.image;
@@ -610,7 +610,8 @@ void model_tests() {
             }
         const double n = static_cast<double>(image.width) * image.height, mean = sum / n, spread = std::sqrt((std::max)(square / n - mean * mean, 0.0));
         check(mean > 45.0 && mean < 225.0 && spread > 3.0, picture.name + ": mean " + text(mean) + ", spread " + text(spread));
-        const bool jointed = stuff == Stuff::slabs || stuff == Stuff::concrete || stuff == Stuff::planks; // a joint lies on its edge
+        const bool jointed = stuff == Stuff::slabs || stuff == Stuff::concrete || stuff == Stuff::planks || stuff == Stuff::platform_slabs || stuff == Stuff::paving
+            || stuff == Stuff::tactile || stuff == Stuff::edging || stuff == Stuff::wall; // a joint lies on its edge
         const double most = *std::max_element(inside.begin(), inside.end());
         if (!jointed) check(seam < most * 1.15, picture.name + ": a seam of " + text(seam) + " against " + text(most));
         const auto patch = renderer::surface_material(stuff);

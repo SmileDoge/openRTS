@@ -9,6 +9,7 @@
 #include <openrts/scene/components.hpp>
 #include <openrts/scene/scene.hpp>
 #include <openrts/track/chainage.hpp>
+#include <openrts/track/platform_body.hpp>
 #include <openrts/ui/layout.hpp>
 #include <openrts/ui/text.hpp>
 
@@ -252,6 +253,11 @@ void TrackObjectTools::span_chosen_ui(const ObjectKey& key, scene::Object& objec
     }
     const auto* platform = object.get<track::TrackPlatform>();
     const auto* siding = object.get<track::TrackSiding>();
+    if (platform && frame_.build_platform
+        && ui::wrapped_button(track::is_platform_body(object) ? tr("Change how it is built") : tr("Build this platform"))) {
+        frame_.build_platform(key);
+        return;
+    }
     const auto first = platform ? platform->first_item : siding->first_item;
     const auto last = platform ? platform->last_item : siding->last_item;
     const auto number = [](const std::optional<std::uint32_t>& n) { return n ? std::to_string(*n) : std::string(tr("(the build gives one)")); };

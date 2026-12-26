@@ -9,9 +9,12 @@
 // Whatever changes a road (this tool, the gizmo, the Inspector, a paste) or
 // what lies under it (the track, another road): at the step's end
 // (World::set_before_commit) it is laid again - its crossings, its heights,
-// its ground - within the same step.
+// its ground - within the same step. The ground under the platforms
+// (platform_tools.hpp) is laid with the roads': one memory of what was
+// there before both.
 
 #include <openrts/core/json5.hpp>
+#include <openrts/editor/platform_lay.hpp>
 #include <openrts/editor/road_lay.hpp>
 #include <openrts/editor/world.hpp>
 #include <openrts/mcp/endpoint.hpp>
@@ -38,6 +41,7 @@ struct FillFrame;
 struct SurfaceHit;
 struct EditCamera;
 class ScatterField;
+class PlatformTools;
 
 // What a person sets of a road: track::RoadFields without its line and what
 // is worked out.
@@ -55,6 +59,8 @@ public:
 
     void update(const FillFrame& frame, bool on); // `on`: the tool is this one's
     void draw_in_picture(ImVec2 pos, ImVec2 size, bool hovered, const std::optional<glm::dvec3>& cursor);
+    // The chosen ones' outlines, whatever tool is on (but the one with its handles).
+    void draw_chosen(ImVec2 pos, ImVec2 size);
     // A material dragged from the Materials window over a road in the
     // picture (true: it is this road's, not a model's).
     bool take_material(ImVec2 pos, ImVec2 size, const std::optional<glm::dvec3>& cursor);
@@ -93,10 +99,17 @@ public:
     std::string remove_point(const ObjectKey& key, std::size_t point);
 
     [[nodiscard]] std::optional<ObjectKey> chosen();
-    // The surface of the road there, if one is there (the route's metres).
+    // The platforms its ground and its surface are with.
+    void set_platforms(PlatformTools* platforms) noexcept { platforms_ = platforms; }
+    // The ground as it will be under a platform being changed; none: as it is.
+    void try_platform(std::optional<scene::ObjectId> platform);
+    // The track's paths, made again when it changes.
+    [[nodiscard]] const track::TrackPathIndex& tracks();
+
+    // The surface of the road or the platform there, if one is there (the route's metres).
     [[nodiscard]] std::optional<double> surface_at(double x, double z);
-    // What things are put on: the ground, or a road over it (`under` from
-    // the Edit picture's `camera`).
+    // What things are put on: the ground, or a road or a platform over it
+    // (`under` from the Edit picture's `camera`).
     void raise_to_surface(SurfaceHit& at);
     void raise_to_surface(SurfaceHit& under, const EditCamera& camera);
     // A level crossing's object where the road crosses the track (one for
@@ -139,6 +152,7 @@ private:
     };
     struct Kept {
         std::uint64_t serial = 0;
+        std::uint64_t key = 0; // a platform's: PlatformBed::key, where it stood then
         std::vector<RoadGroundSample> samples;
     };
     using Memory = std::map<scene::ObjectId, std::shared_ptr<const Kept>>;
@@ -149,12 +163,12 @@ private:
     };
 
     [[nodiscard]] scene::Scene* track_scene();
-    [[nodiscard]] const track::TrackPathIndex& tracks();
     [[nodiscard]] SampleReader terrain() const;
     void road_changed();
     void attach();
     void follow(); // the step's end
     void lay_draft(bool now);
+    [[nodiscard]] std::vector<PlatformBed> beds();
     void put_points();
     [[nodiscard]] Figures figures(const scene::Object& road, const TrackGround& ground) const;
     [[nodiscard]] const std::map<scene::ObjectId, Shown>& roads();
@@ -167,6 +181,7 @@ private:
     [[nodiscard]] core::json5::Value describe(const ObjectKey& key, bool details);
 
     ScatterField& field_;
+    PlatformTools* platforms_ = nullptr;
     const FillFrame* frame_ = nullptr;
     World* world_ = nullptr;
     const void* route_ = nullptr;

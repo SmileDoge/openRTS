@@ -61,6 +61,9 @@ struct TrackFrame {
     // The installation and the built route (the build's check reads
     // GLOBAL's tsection.dat there).
     std::filesystem::path installation, output;
+    // A platform of the track built, or what is built of it changed: the
+    // Fill window's "Platform" with it.
+    std::function<void(const ObjectKey&)> build_platform;
 };
 
 enum class TrackMode : std::uint8_t {

@@ -28,6 +28,9 @@ const Look& look_of(const Stuff stuff) {
         {"asphalt", {4.0f, 4.0f}, 1024, true}, {"slabs", {3.5f, 6.0f}, 1024, true},   {"gravel", {3.0f, 3.0f}, 1024, true},
         {"dirt", {4.0f, 4.0f}, 1024, true},    {"shoulder", {3.0f, 3.0f}, 1024, true}, {"paint", {2.0f, 2.0f}, 512, false},
         {"concrete", {3.0f, 3.0f}, 512, false}, {"planks", {3.0f, 1.6f}, 512, false},
+        {"platform-asphalt", {4.0f, 4.0f}, 1024, true}, {"platform-slabs", {3.0f, 6.0f}, 1024, true}, {"paving", {2.0f, 2.0f}, 1024, true},
+        {"edging", {3.0f, 3.0f}, 1024, false}, {"yellow", {2.0f, 2.0f}, 512, false}, {"tactile", {2.0f, 2.0f}, 1024, false},
+        {"wall", {6.0f, 6.0f}, 1024, true}, {"steel", {1.0f, 1.0f}, 256, false},
     };
     const auto i = static_cast<std::size_t>(stuff);
     return looks[i < std::size(looks) ? i : 0];
@@ -162,12 +165,12 @@ Texel concrete_face(const float u, const float v, const std::uint32_t seed, cons
     return t;
 }
 
-// Four slabs of 1.75 x 3 m: two across, two along.
-Texel slabs(const float u, const float v) {
+// Four slabs: two across, `wide` m each, two along, 3 m.
+Texel slabs(const float u, const float v, const float wide) {
     const float x = u * 2.0f, y = v * 2.0f;
     const int ix = static_cast<int>(x) % 2, iy = static_cast<int>(y) % 2;
     const auto h = cell_hash(ix, iy, 21u);
-    const float fx = (x - std::floor(x)) * 1.75f, fy = (y - std::floor(y)) * 3.0f; // m in the slab
+    const float fx = (x - std::floor(x)) * wide, fy = (y - std::floor(y)) * 3.0f; // m in the slab
     auto t = concrete_face(u, v, 22u, 5);
     const float tone = 1.0f + 0.10f * (unit(h) - 0.5f);
     t.r *= tone, t.g *= tone, t.b *= tone * (1.0f - 0.02f * unit(scrambled(h)));
@@ -178,7 +181,7 @@ Texel slabs(const float u, const float v) {
     const float shade = 1.0f + 0.025f * rib * (1.0f - worn);
     t.r *= shade, t.g *= shade, t.b *= shade;
     // The joints: from the slab's edges, broken here and there.
-    const float edge = (std::min)({fx, 1.75f - fx, fy, 3.0f - fy});
+    const float edge = (std::min)({fx, wide - fx, fy, 3.0f - fy});
     const float broken = 0.010f + 0.022f * stepped(0.55f, 0.85f, cloud(u, v, 24, 40, 3, 24u));
     const float joint = 1.0f - stepped(broken, broken + 0.012f, edge);
     const float soil = 0.24f + 0.10f * noise(u, v, 200, 200, 25u);
@@ -307,16 +310,149 @@ Texel planks(const float u, const float v) {
     return t;
 }
 
+// Paving stones 0.2 x 0.1 m in a running bond, of three greys.
+Texel paving(const float u, const float v) {
+    constexpr int rows = 20, columns = 10; // 2 m
+    const float y = v * static_cast<float>(rows);
+    const int row = static_cast<int>(y) % rows;
+    const float x = u * static_cast<float>(columns) + (row % 2 ? 0.5f : 0.0f);
+    const int column = wrapped(static_cast<int>(std::floor(x)), columns);
+    const auto h = cell_hash(column, row, 201u);
+    const float fx = (x - std::floor(x)) * 0.2f, fy = (y - std::floor(y)) * 0.1f; // m in the stone
+    const float edge = (std::min)({fx, 0.2f - fx, fy, 0.1f - fy});
+    const float pick = unit(h), tone = pick < 0.22f ? 0.43f : pick < 0.80f ? 0.50f : 0.56f;
+    const float grain = noise(u, v, 460, 460, 202u) - 0.5f, sand = unit(scrambled(stones(u, v, 420, 420, 203u).which)) - 0.5f;
+    const float broad = cloud(u, v, 4, 4, 4, 204u) - 0.5f;
+    Texel t;
+    grey(t, tone + 0.03f * (unit(scrambled(h ^ 7u)) - 0.5f) + 0.05f * grain + 0.05f * sand + 0.05f * broad, 1.01f, 0.965f);
+    // Some have sunk or lean a little; their edges are rounded.
+    const float lean = 0.0020f * ((unit(scrambled(h ^ 1u)) - 0.5f) * (fx / 0.1f - 1.0f) + (unit(scrambled(h ^ 2u)) - 0.5f) * (fy / 0.05f - 1.0f));
+    const float joint = 1.0f - stepped(0.0016f, 0.0060f, edge);
+    t.height = 0.0025f * (unit(scrambled(h ^ 3u)) - 0.5f) + lean + 0.0006f * sand - 0.0060f * joint;
+    const float soil = 0.30f + 0.08f * noise(u, v, 300, 300, 205u);
+    tint(t, soil * 1.06f, soil, soil * 0.84f, stepped(0.35f, 0.9f, joint) * 0.9f);
+    const float green = joint * stepped(0.60f, 0.75f, cloud(u, v, 9, 9, 3, 206u));
+    tint(t, 0.27f, 0.31f, 0.17f, green * 0.6f);
+    t.roughness = mixed(0.88f, 1.0f, joint);
+    t.open = 1.0f - 0.40f * joint;
+    return t;
+}
+
+// The coping's stones: 1 m each along (v), a rounded edge towards the track
+// (u 0), chipped there by the years.
+Texel edging(const float u, const float v) {
+    auto t = concrete_face(u, v, 211u, 5);
+    const float y = v * 3.0f;
+    const int stone = static_cast<int>(y) % 3;
+    const auto h = cell_hash(stone, 1, 212u);
+    const float along = y - std::floor(y), edge = (std::min)(along, 1.0f - along);
+    const float tone = 1.08f + 0.10f * (unit(h) - 0.5f);
+    t.r *= tone, t.g *= tone, t.b *= tone;
+    const float joint = 1.0f - stepped(0.003f, 0.009f, edge);
+    tint(t, 0.27f, 0.25f, 0.21f, joint * 0.9f);
+    t.height -= 0.008f * joint;
+    t.open *= 1.0f - 0.4f * joint;
+    const float across = u * 3.0f; // m from the edge
+    const float chips = (1.0f - stepped(0.0f, 0.05f, across)) * stepped(0.52f, 0.66f, cloud(u, v, 60, 60, 3, 213u));
+    tint(t, 0.44f, 0.42f, 0.38f, chips * 0.8f);
+    t.height -= 0.006f * chips;
+    // Its pebbles where many feet went.
+    const auto grain = stones(u, v, 260, 260, 214u);
+    const float bare = stepped(0.46f, 0.70f, cloud(u, v, 9, 9, 4, 215u)) * (1.0f - stepped(0.2f, 0.45f, grain.near));
+    const float pebble = 0.42f + 0.25f * unit(scrambled(grain.which));
+    tint(t, pebble * 1.02f, pebble, pebble * 0.93f, bare * 0.55f);
+    t.height += 0.0010f * bare;
+    return t;
+}
+
+// Yellow paint as the white of the roads, worn by shoes.
+Texel yellow(const float u, const float v) {
+    auto t = paint(u, v);
+    const float white = stepped(0.42f, 0.80f, t.g);
+    const float shade = 0.94f + 0.12f * (cloud(u, v, 6, 6, 4, 221u) - 0.5f);
+    t.r = mixed(t.r, 0.88f * shade, white), t.g = mixed(t.g, 0.68f * shade, white), t.b = mixed(t.b, 0.13f * shade, white);
+    return t;
+}
+
+// Yellow tiles of 0.5 m with cones 5 mm high for the feet.
+Texel tactile(const float u, const float v) {
+    const float x = u * 4.0f, y = v * 4.0f;
+    const auto h = cell_hash(static_cast<int>(x) % 4, static_cast<int>(y) % 4, 231u);
+    const float fx = (x - std::floor(x)) * 0.5f, fy = (y - std::floor(y)) * 0.5f;
+    const float edge = (std::min)({fx, 0.5f - fx, fy, 0.5f - fy});
+    // Eight cones a side, every other row between the last one's.
+    constexpr float pitch = 0.0625f;
+    const float cx = std::fmod(fx, pitch) - pitch * 0.5f, cy = std::fmod(fy, pitch) - pitch * 0.5f;
+    const float from = std::sqrt(cx * cx + cy * cy);
+    const float cone = 1.0f - stepped(0.008f, 0.018f, from);
+    const float broad = cloud(u, v, 5, 5, 5, 232u) - 0.5f, grain = noise(u, v, 420, 420, 233u) - 0.5f;
+    const float tone = 0.93f + 0.10f * (unit(h) - 0.5f) + 0.16f * broad + 0.06f * grain;
+    Texel t;
+    t.r = 0.80f * tone, t.g = 0.62f * tone, t.b = 0.19f * tone;
+    // Dirt lies between the cones, their tops are rubbed pale.
+    tint(t, 0.40f, 0.35f, 0.25f, (1.0f - cone) * (0.18f + 0.35f * stepped(0.45f, 0.75f, cloud(u, v, 12, 12, 4, 234u))));
+    tint(t, 0.86f, 0.74f, 0.42f, cone * 0.35f);
+    const float joint = 1.0f - stepped(0.002f, 0.006f, edge);
+    tint(t, 0.27f, 0.24f, 0.19f, joint * 0.9f);
+    t.height = 0.005f * cone + 0.0004f * grain - 0.005f * joint;
+    t.roughness = mixed(0.88f, 0.74f, cone);
+    t.open = 1.0f - 0.35f * joint - 0.15f * (1.0f - cone) * (1.0f - stepped(0.018f, 0.028f, from));
+    return t;
+}
+
+// Wall blocks 3 m long (v), their tops at u 0: cast in one piece, stained
+// where the water runs down.
+Texel wall_block(const float u, const float v) {
+    auto t = concrete_face(u, v, 241u, 6);
+    const float y = v * 2.0f;
+    const auto h = cell_hash(static_cast<int>(y) % 2, 2, 242u);
+    const float along = (y - std::floor(y)) * 3.0f, edge = (std::min)(along, 3.0f - along);
+    const float tone = 0.93f + 0.09f * (unit(h) - 0.5f);
+    t.r *= tone, t.g *= tone, t.b *= tone;
+    const float down = u * 6.0f; // m
+    const float streaks = stepped(0.50f, 0.78f, 0.6f * noise(0.0f, v, 1, 70, 243u) + 0.4f * noise(0.0f, v, 1, 190, 244u) + 0.10f * (cloud(u, v, 5, 30, 3, 245u) - 0.5f));
+    tint(t, 0.33f, 0.31f, 0.27f, streaks * 0.40f * (1.0f - 0.5f * stepped(0.2f, 1.6f, down)));
+    // The boards of its mould.
+    const float board = std::fmod(down, 0.25f);
+    const float seam = 1.0f - stepped(0.002f, 0.007f, (std::min)(board, 0.25f - board));
+    t.height += 0.0012f * seam;
+    t.r *= 1.0f - 0.05f * seam, t.g *= 1.0f - 0.05f * seam, t.b *= 1.0f - 0.05f * seam;
+    const float joint = 1.0f - stepped(0.006f, 0.014f, edge);
+    tint(t, 0.17f, 0.16f, 0.14f, joint);
+    t.height -= 0.015f * joint;
+    t.open *= 1.0f - 0.5f * joint;
+    return t;
+}
+
+// Painted pipe, the paint gone in spots.
+Texel steel(const float u, const float v) {
+    const float broad = cloud(u, v, 4, 4, 4, 251u) - 0.5f, spots = stepped(0.68f, 0.78f, cloud(u, v, 14, 14, 4, 252u));
+    Texel t;
+    grey(t, 0.60f + 0.06f * broad, 0.97f, 1.03f);
+    tint(t, 0.40f, 0.25f, 0.16f, spots * 0.8f);
+    t.height = -0.0004f * spots;
+    t.roughness = mixed(0.52f, 0.92f, spots);
+    return t;
+}
+
 Texel texel_of(const Stuff stuff, const float u, const float v) {
     switch (stuff) {
     case Stuff::asphalt: return asphalt(u, v);
-    case Stuff::slabs: return slabs(u, v);
+    case Stuff::slabs: return slabs(u, v, 1.75f);
     case Stuff::gravel: return gravel_of(u, v, 74, 31u, 0.35f);
     case Stuff::dirt: return dirt(u, v);
     case Stuff::shoulder: return gravel_of(u, v, 92, 35u, 0.75f);
     case Stuff::paint: return paint(u, v);
     case Stuff::concrete: return deck_concrete(u, v);
     case Stuff::planks: return planks(u, v);
+    case Stuff::platform_asphalt: return asphalt(u, v);
+    case Stuff::platform_slabs: return slabs(u, v, 1.5f);
+    case Stuff::paving: return paving(u, v);
+    case Stuff::edging: return edging(u, v);
+    case Stuff::yellow: return yellow(u, v);
+    case Stuff::tactile: return tactile(u, v);
+    case Stuff::wall: return wall_block(u, v);
+    case Stuff::steel: return steel(u, v);
     }
     return {};
 }
@@ -387,6 +523,35 @@ Wear wear_of(const Stuff stuff, const float x, const float y) {
         w.g = stepped(0.62f, 0.98f, x + 0.55f * (ragged - 0.5f)) * stepped(0.30f, 0.52f, cloud(x, y, 6, 180, 4, 94u));
         break;
     }
+    case Stuff::platform_asphalt:
+    case Stuff::platform_slabs:
+    case Stuff::paving: {
+        // x: 0 at the edge, 1 at the back. Trodden where people wait and
+        // walk, dust and what the wind brings at the back, patches, stains.
+        w.r = (0.55f + 0.7f * (ragged - 0.5f)) * stepped(0.10f, 0.35f, x) * (1.0f - stepped(0.55f, 0.95f, x));
+        w.g = (std::min)(1.0f, stepped(0.72f, 1.0f, x + 0.35f * (ragged - 0.5f)) * 0.9f + 0.5f * stepped(0.60f, 0.78f, cloud(x, y, 3, 36, 4, 95u)));
+        w.b = 0.9f * stepped(0.66f, 0.70f, cloud(x, y, 3, 30, 3, 96u));
+        if (stuff == Stuff::platform_asphalt) {
+            const auto cells = stones(x + 0.05f * (ragged - 0.5f), y + 0.004f * (broad - 0.5f), 2, 17, 97u);
+            w.b = (std::max)(w.b * 0.7f, 0.75f * (1.0f - stepped(0.004f, 0.014f, cells.next - cells.near)) * stepped(0.50f, 0.58f, broad));
+            for (int k = 0; k < 9; ++k) {
+                const auto h = cell_hash(k, 7, 98u);
+                const float px = 0.30f + 0.60f * unit(h), py = (static_cast<float>(k) + 0.2f + 0.6f * unit(scrambled(h))) / 9.0f;
+                const float hx = 0.08f + 0.14f * unit(scrambled(h ^ 1u)), hy = 0.006f + 0.018f * unit(scrambled(h ^ 2u));
+                if (unit(scrambled(h ^ 3u)) < 0.45f) continue;
+                const float in = (std::min)((hx - std::abs(x - px)) * 4.0f, (hy - std::abs(y - py)) * 64.0f);
+                w.b = (std::max)(w.b, 0.55f * stepped(0.0f, 0.05f, in + 0.03f * (ragged - 0.5f)));
+            }
+        }
+        break;
+    }
+    case Stuff::wall:
+        // x: 0 at its top, 1 at the ground: the brakes' dust all over, soil
+        // splashed up from the ground, moss where it stays damp.
+        w.r = 0.35f + 0.5f * stepped(0.30f, 0.75f, cloud(x, y, 3, 60, 4, 99u));
+        w.g = stepped(0.45f, 1.0f, x + 0.45f * (ragged - 0.5f));
+        w.b = stepped(0.55f, 0.72f, cloud(x, y, 4, 50, 4, 100u)) * stepped(0.35f, 0.9f, x);
+        break;
     default: break;
     }
     w.r = std::clamp(w.r, 0.0f, 1.0f);
@@ -400,6 +565,11 @@ Wear wear_of(const Stuff stuff, const float x, const float y) {
 float snow_of(const Stuff stuff, const float x, const float y) {
     const float ragged = cloud(x, y, 8, 80, 5, 101u);
     if (stuff == Stuff::shoulder) return std::clamp(0.80f + 0.35f * (ragged - 0.35f), 0.0f, 1.0f);
+    // A platform is swept and trodden: thick at the back alone.
+    if (stuff == Stuff::platform_asphalt || stuff == Stuff::platform_slabs || stuff == Stuff::paving)
+        return std::clamp(0.18f + 0.80f * stepped(0.55f, 0.95f, x + 0.3f * (ragged - 0.5f)) + 0.9f * (ragged - 0.45f), 0.0f, 1.0f);
+    // What the wind leaves on a wall, more by the ground.
+    if (stuff == Stuff::wall) return std::clamp(0.9f * stepped(0.70f, 1.0f, x + 0.35f * (ragged - 0.5f)), 0.0f, 1.0f);
     const float sway = 0.015f * (noise(0.5f, y, 1, 9, 83u) - 0.5f);
     return std::clamp(0.92f - 0.75f * ruts(x + sway, 0.060f) + 0.45f * (ragged - 0.45f), 0.0f, 1.0f);
 }
@@ -566,10 +736,27 @@ formats::MaterialPatch surface_material(const Stuff stuff) {
         layer("dust", r, {0.240f, 0.212f, 0.165f}, LayerBlend::mix, 0.97f, 0.55f);
         layer("grass", g, {0.095f, 0.122f, 0.042f}, LayerBlend::mix, 1.0f, 0.85f);
         break;
+    case Stuff::platform_asphalt:
+        layer("trodden", r, {0.80f, 0.79f, 0.78f}, LayerBlend::multiply, 0.80f, 0.70f);
+        layer("dust", g, {0.25f, 0.21f, 0.155f}, LayerBlend::mix, 0.97f, 0.45f);
+        layer("patches", b, {0.044f, 0.044f, 0.047f}, LayerBlend::mix, 0.86f, 0.70f);
+        break;
+    case Stuff::platform_slabs:
+    case Stuff::paving:
+        layer("trodden", r, {0.84f, 0.83f, 0.82f}, LayerBlend::multiply, 0.78f, 0.60f);
+        layer("dust", g, {0.27f, 0.22f, 0.155f}, LayerBlend::mix, 0.97f, 0.42f);
+        layer("stains", b, {0.66f, 0.64f, 0.60f}, LayerBlend::multiply, 0.86f, 0.70f);
+        break;
+    case Stuff::wall:
+        layer("brake dust", r, {0.72f, 0.64f, 0.56f}, LayerBlend::multiply, 0.95f, 0.55f);
+        layer("soil", g, {0.155f, 0.128f, 0.092f}, LayerBlend::mix, 1.0f, 0.60f);
+        layer("moss", b, {0.100f, 0.115f, 0.055f}, LayerBlend::mix, 1.0f, 0.45f);
+        break;
     default: break;
     }
     // (The lines and the decks lie under the asphalt's snow.)
-    patch.snow = look_of(stuff).worn ? map("snow", 1) : formats::MaterialMap{map_name(Stuff::asphalt, "snow"), made_from, 1};
+    const bool of_platform = stuff == Stuff::edging || stuff == Stuff::yellow || stuff == Stuff::tactile || stuff == Stuff::steel;
+    patch.snow = look_of(stuff).worn ? map("snow", 1) : formats::MaterialMap{map_name(of_platform ? Stuff::platform_asphalt : Stuff::asphalt, "snow"), made_from, 1};
     if (look_of(stuff).worn) patch.mask = map("wear", 1);
     return patch;
 }
@@ -585,7 +772,7 @@ std::shared_ptr<const formats::AceDecodeResult> make_surface_map(const MaterialM
     if (!map || !made_map(*map)) return nullptr;
     const auto dot = map->path.find('.');
     const auto name = map->path.substr(0, dot), what = dot == std::string::npos ? std::string() : map->path.substr(dot + 1);
-    for (int i = 0; i <= static_cast<int>(Stuff::planks); ++i) {
+    for (int i = 0; i <= static_cast<int>(Stuff::steel); ++i) {
         const auto stuff = static_cast<Stuff>(i);
         if (name != look_of(stuff).name) continue;
         const std::lock_guard lock(pictures_mutex);

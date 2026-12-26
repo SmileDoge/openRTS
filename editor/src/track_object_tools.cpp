@@ -227,8 +227,12 @@ bool TrackObjectTools::edit_attachments(const std::span<const ObjectKey> keys, c
         auto* a = object ? object->get<track::TrackAttachment>() : nullptr;
         if (!a || !world->why_fixed(key).empty()) continue;
         world->touch(key);
+        const auto side = a->side;
         edit(*a);
         track::follow_track(*object, pieces());
+        // What is built on it goes to the other side with it.
+        if (auto* body = object->get<track::TrackPlatformBody>(); body && a->side != side)
+            body->side = body->side == track::PlatformSide::right ? track::PlatformSide::left : track::PlatformSide::right;
         // A generator: its side its posts', they made again in this step.
         if (auto* g = object->get<track::TrackChainage>()) {
             g->side = a->side;

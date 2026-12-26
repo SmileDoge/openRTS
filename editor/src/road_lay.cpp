@@ -213,7 +213,8 @@ bool road_lies_otherwise(const track::RoadFields& a, const track::RoadFields& b)
         || a.points != b.points || a.levels != b.levels || a.crossings != b.crossings || a.joins != b.joins;
 }
 
-TrackGround ground_to_road(const scene::Object& road, const scene::Scene& scene, const track::TrackPathIndex& tracks, const SampleReader& ground) {
+TrackGround ground_to_road(const scene::Object& road, const scene::Scene& scene, const track::TrackPathIndex& tracks, const SampleReader& ground,
+                           const std::span<const PlatformBed> platforms) {
     const auto* fields = road.get<TrackRoad>();
     if (!fields) return {};
     const RoadLine line(*fields);
@@ -281,7 +282,16 @@ TrackGround ground_to_road(const scene::Object& road, const scene::Scene& scene,
             }
         }
 
-    // What is there already: the tracks, the other roads.
+    // What is there already: the tracks, the platforms, the other roads.
+    {
+        std::vector<PlatformBed> near;
+        for (const auto& bed : platforms) {
+            Box there;
+            there.add(plan_of(bed.line->at(bed.line->length() * 0.5).edge));
+            if (area.meets(there, reach + bed.line->length())) near.push_back(bed);
+        }
+        keep_platforms(lines, near, 0, settings.below);
+    }
     const auto beside = [&](const auto& at, const double length, const double raise, const double kept) {
         std::vector<glm::dvec3> run;
         const auto end_run = [&] {
