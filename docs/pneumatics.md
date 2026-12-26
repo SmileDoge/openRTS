@@ -954,8 +954,9 @@ Topics:
 - short pushes of the handle to I;
 - the train's longitudinal forces.
 
-`openrts-pneumatics run <scenario>` runs one. It reports each measure
-against its expectation and its class, and writes CSV and plots.
+`openrts-pneumatics catalogue` runs them (see "The catalogue of
+references"): each measure against its expectation, tolerance and source.
+`compare` writes the plots.
 
 ### Level 4: old against new
 
@@ -1146,6 +1147,107 @@ What it says:
   3 min) and its rise after 0.15 (≤ 0.03 in 40 s); the 483's softness at
   732's rate; the 292's release by slow charging and its group wave; the
   passenger release to 0.04.
+
+### The catalogue of references (2026-12-25)
+
+Level 3 as one command: the norms, the textbook's figures and the
+testers' remarks, each a run of the new model with its tolerance and its
+source. The test `openrts.pneumatics.catalogue` checks the same and prints
+the whole table.
+
+`openrts-pneumatics catalogue [ids] [--data file] [--realistic]
+[--markdown] [--values file] [--before file] [--threads N]`:
+- ids' beginnings, comma separated (`395.,push.`): only those rows;
+- `--data` takes a device data file ("Device data") over the built-in
+  values: what a number changes is seen without a rebuild; `compare` and
+  `bench` take it too;
+- `--values` writes the figures to a file, `--before` shows such a file's
+  beside: builds before and after a change are compared this way;
+- `--realistic`: the same trains on today's model (it has no stands), its
+  figures only shown;
+- `--markdown`: a table for a document.
+
+What is run:
+- the 395 on the norms' stand: the УР 20 l, the brake pipe 55 l, the main
+  reservoir at 8.0;
+- a locomotive with the valve: its main reservoirs of 1000 l, its brake
+  pipe, a 5 mm leak, an open end cock;
+- trains of synthetic cars: up to 100 loaded, up to 20 passenger, a
+  multiple unit. Their masses, lengths, main reservoirs and distributors
+  are those of the norms' and the remarks' trains.
+
+The rules:
+- **A reference limits nothing.** It never goes into the model: the
+  catalogue only compares.
+- **Known differences** are the list `known_differences()` in
+  `tools/pneumatics/src/catalogue.cpp`: what the model does not come to
+  yet, why, and how far from the tolerance it may stand. Such a row does
+  not fail the test.
+- **The list only shrinks.** The test fails when a reference is missed and
+  not on the list, when a difference grew, and when a row is met and still
+  on the list.
+- An "open" row has no tolerance: the testers have not answered yet, the
+  figure is only shown.
+- Coupling and uncoupling, the auxiliary reservoirs' leak, the 254 and the
+  cab's devices are `openrts.train`'s: not in the catalogue.
+
+Known differences (atm: kgf/cm²):
+
+| What | Reference | Model | Why |
+|---|---|---|---|
+| `395.ii.mr`: II from 0: the УР's time with the main reservoir at 7.5 to that at 9.0 | 0.9–1.1 (testers) | 1.21 | the УР fills from the УК, and that stands higher with a higher main reservoir |
+| `395.stab.smooth`: an overcharge, a 2 mm pipe leak: the pipe's largest change in 1 s | ≤0.02 atm (a norm) | 0.100 | the relay's piston sticks on its friction at rest and jumps |
+| `395.jerk.1`: II, a 1 mm pipe leak: the pipe's largest change in 1 s | ≤0.01 atm (testers) | 0.111 | the relay's piston sticks on its friction at rest and jumps |
+| `395.jerk.2`: II, a 2 mm pipe leak: the pipe's largest change in 1 s | ≤0.01 atm (testers) | 0.107 | the relay's piston sticks on its friction at rest and jumps |
+| `loco.flow.i`: I, the end cock open: 1000 l of the main reservoir from 6.0 to 5.0 | 9–12 s (a norm) | 3.65 | the valve stands right on the main reservoir and the pipe, no engine's air path between them |
+| `loco.flow.ii`: II, the end cock open: 1000 l of the main reservoir from 6.0 to 5.0 | 16–20 s (a norm) | 10.8 | the valve stands right on the main reservoir and the pipe, no engine's air path between them |
+| `loco.leak.iii`: III, a 5 mm pipe leak: the pipe's and the УР's smallest fall in 1 s | ≥0.02 atm (a norm) | -0.017 | the relay's piston sticks on its friction at rest and jumps |
+| `ur.charge`: an engine alone, II from 0: the УР to 4.95 | 30–40 s (a norm) | 19.9 | the controller keeps the УР, not the valve's channels |
+| `hump.lone`: the same: how far under the main reservoir the hump stays | -0.1–0.8 atm (testers) | 3.91 | the hump comes from the feed valve through the УК, and in a train the controller keeps the УК |
+| `hump.zero`: 8 passenger cars, II from 0: the pipe's hump over the charge | 1.2–2.3 atm (textbook) | -0.200 | the hump comes from the feed valve through the УК, and in a train the controller keeps the УК |
+| `hump.ahead`: the same: the pipe's smallest lead over the УР | ≥0 atm (testers) | -0.018 | the hump comes from the feed valve through the УК, and in a train the controller keeps the УК |
+| `hump.step`: 8 passenger cars, II after a step of 0.8: the pipe's hump over the charge | 0.5–1.6 atm (textbook) | 0.032 | the hump comes from the feed valve through the УК, and in a train the controller keeps the УК |
+| `ur.full`: 8 passenger cars, II after a full service: the УР to 4.95 | 8–16 s (testers) | 6.25 | the controller keeps the УР, not the valve's channels |
+| `hump.full`: the same: the pipe's hump over the charge | 0.2–1.3 atm (textbook) | 0.034 | the hump comes from the feed valve through the УК, and in a train the controller keeps the УК |
+| `emu.charge`: a multiple unit of 10 cars, the pipe from 0, II, charging to 4.6: the head to 4.45 | 2–6 s (testers) | 17.9 | the pipe follows the УР, and the controller keeps that |
+| `step.ep`: the ЭПТ on, in II the last car's stop valve opened: the first car's cylinder after 15 s | ≥3 atm (testers) | 0.279 | the valve stands right on the main reservoir and the pipe, no engine's air path between them |
+| `step.first`: 10 passenger cars, a step of 0.3: the share of cars over 0.3 in the cylinder | 1 (a norm) | 0.400 | the tail's pipe falls below the step and comes back: its cars begin to brake and release |
+| `step.first.20`: the same, 20 cars | 1 (a norm) | 0.750 | the tail's pipe falls below the step and comes back: its cars begin to brake and release |
+| `step.empty`: 100 empty, a step of 0.4: the share of cars over 0.3 in the cylinder | 1 (a norm) | 0.990 | the tail's pipe falls below the step and comes back: its cars begin to brake and release |
+| `release.tail`: 100 loaded, a step of 0.7, I to +0.6: the tail begins to release | 17–20 s (testers) | 14.0 | the release reaches the tail sooner than on the testers' trains; the cause is not found |
+| `push.1.100`: I for 1 s, a 100 m pipe: the rise at the head | 1.16–1.74 atm (testers) | 2.29 | the valve stands right on the main reservoir and the pipe, no engine's air path between them |
+| `push.1.150`: I for 1 s, a 150 m pipe: the rise at the head | 0.78–1.16 atm (testers) | 2.14 | the valve stands right on the main reservoir and the pipe, no engine's air path between them |
+| `push.1.200`: I for 1 s, a 200 m pipe: the rise at the head | 0.68–1.02 atm (testers) | 2.13 | the valve stands right on the main reservoir and the pipe, no engine's air path between them |
+| `push.1.400`: I for 1 s, a 400 m pipe: the rise at the head | 0.68–1.02 atm (testers) | 2.13 | the valve stands right on the main reservoir and the pipe, no engine's air path between them |
+| `push.2.200`: I for 2 s, a 200 m pipe: the rise at the head | 1.16–1.74 atm (testers) | 2.17 | the valve stands right on the main reservoir and the pipe, no engine's air path between them |
+| `push.2.300`: I for 2 s, a 300 m pipe: the rise at the head | 0.78–1.16 atm (testers) | 2.14 | the valve stands right on the main reservoir and the pipe, no engine's air path between them |
+| `push.2.400`: I for 2 s, a 400 m pipe: the rise at the head | 0.68–1.02 atm (testers) | 2.14 | the valve stands right on the main reservoir and the pipe, no engine's air path between them |
+| `push.build`: a 400 m pipe: the share of a second's push gained in half of it | ≤0.75 (testers) | 0.942 | the valve stands right on the main reservoir and the pipe, no engine's air path between them |
+| `push.length`: I for 2 s: the rise with 7 passenger cars to the rise with 60 gondolas | ≥1.2 times (testers) | 0.992 | the valve stands right on the main reservoir and the pipe, no engine's air path between them |
+| `push.ep2k`: ЭП2К + 14 passenger cars, I for 2 s from 5.1: the largest pipe pressure | 5.7–6 atm (testers) | 7.95 | the valve stands right on the main reservoir and the pipe, no engine's air path between them |
+| `push.ep2k.ur`: the same: the УР | 5.2–5.45 atm (testers) | 5.60 | the controller keeps the УР, not the valve's channels |
+| `push.ep2k.hold`: the same, I for 5 s: the pipe | 5.7–6.4 atm (testers) | 7.81 | the valve stands right on the main reservoir and the pipe, no engine's air path between them |
+| `push.2te.1`: 2ТЭ116 + 54 gondolas, I after a step of 0.7: the rise in 1 s | 0.85–1.27 atm (testers) | 3.11 | the valve stands right on the main reservoir and the pipe, no engine's air path between them |
+| `push.2te.3`: the same: the pipe at 3 s | 5.3–5.9 atm (today's model) | 7.74 | the valve stands right on the main reservoir and the pipe, no engine's air path between them |
+| `push.2te.6`: the same: the pipe at 6 s | 6–6.65 atm (today's model) | 7.64 | the valve stands right on the main reservoir and the pipe, no engine's air path between them |
+| `push.2te.11`: the same: the pipe at 11 s | 6.7–7.4 atm (today's model) | 7.40 | the valve stands right on the main reservoir and the pipe, no engine's air path between them |
+| `push.2te.fall`: the same, II from the 6th second: the pipe's fall to 5.6 | 0.35–0.9 atm/s (testers) | never | the valve stands right on the main reservoir and the pipe, no engine's air path between them |
+| `jerk.short`: ВЛ10 + 5 tank cars, condition 6, II: the head pipe's largest change in 1 s | ≤0.01 atm (testers) | 0.038 | the relay's piston sticks on its friction at rest and jumps |
+| `iii.fall.1`: ВЛ10 + 75 tank cars, condition 1, III: the head pipe in a minute | 0.25–0.55 atm (today's model) | 0.140 | in III the controller keeps the УР and the УК, and the relay feeds the leak |
+| `iii.fall.6`: the same, condition 6 | 0.1–0.28 atm (today's model) | -0.004 | in III the controller keeps the УР and the УК, and the relay feeds the leak |
+| `iii.fall.10`: the same, condition 10 | 0–0.08 atm (today's model) | -0.007 | in III the controller keeps the УР and the УК, and the relay feeds the leak |
+| `vi.ur`: VI: the УР from 5.0 to 0.05 | 38–47 s (testers) | 3.45 | the controller keeps the УР, not the valve's channels |
+| `vi.emu`: a multiple unit of 8 cars, VI: the head pipe from 5.0 to 1.0 | ≤3 s (testers) | 4.00 | in VI the controller keeps the УК: the relay opens its exhaust later |
+| `epk.ii`: the ЭПК open, II: the engine's pipe | 2–2.5 atm (testers) | 0.357 | the ЭПК is a 26.5 mm hole and lets out more than the valve feeds |
+| `epk.iii`: the ЭПК open, III: the pipe after 2 min | ≤0.2 atm (testers) | 0.401 | the ЭПК is a 26.5 mm hole, and the relay feeds the pipe in III |
+| `wave.483`: 100 loaded, VI: the emergency wave of 483s | 275–340 m/s (a norm) | 252 | slower than the norm; the cause is not found |
+| `wave.292`: 20 passenger cars, VI: the emergency wave of 292s | 250–340 m/s (a norm) | 222 | slower than the norm; the cause is not found |
+| `cock.front`: 2 sections, the rear one's cock open, II: the front one's pipe | 2.5–3.8 atm (testers) | 1.42 | the open cock lets out more than the 395 feeds |
+| `t07.fall`: the check from the tail (Т07), 2 sections + 60 gondolas, the last cock open 10 s: the head's fall | 0.1–0.25 atm (testers) | 0.029 | the valve stands right on the main reservoir and the pipe, no engine's air path between them |
+| `ep.fill`: 20 cars with the ЭПТ, VЭ: the cylinders to 3.0 | 2.5–4 s (a norm) | 2.40 | the valve ВТ passes more than the norm's |
+| `ep.full`: the same: the cylinders after 10 s | 3.65–3.98 atm (a norm) | 4.13 | the 305 takes the cylinders to the pipe's pressure, as the textbook's does |
+| `ep.hold`: the same, held applying for 400 s: the cylinders | 3.65–3.98 atm (testers) | 4.99 | the 305 takes the cylinders to the pipe's pressure, as the textbook's does |
+| `ep.release.000`: the 305-000: the cylinder from 3.8 to 0.4 | 3.5–5.5 s (a norm) | 9.35 | the textbook's 305-000 releases in 8-10 s, the norm is today's 305s' |
 
 ### Level 5: results that depend on the pneumatics
 

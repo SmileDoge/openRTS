@@ -184,6 +184,15 @@ openrts_configure_target(openrts_pneumatics_292_test)
 target_link_libraries(openrts_pneumatics_292_test PRIVATE openrts_pneumatics)
 add_test(NAME openrts.pneumatics.292 COMMAND openrts_pneumatics_292_test)
 
+# The catalogue of references (docs/pneumatics.md): what openrts-pneumatics
+# catalogue prints, its runs on several threads.
+add_executable(openrts_pneumatics_catalogue_test pneumatics_catalogue_test.cpp
+    ${PROJECT_SOURCE_DIR}/tools/pneumatics/src/catalogue.cpp ${PROJECT_SOURCE_DIR}/tools/pneumatics/src/stock.cpp)
+openrts_configure_target(openrts_pneumatics_catalogue_test)
+target_include_directories(openrts_pneumatics_catalogue_test PRIVATE ${PROJECT_SOURCE_DIR}/tools/pneumatics/src)
+target_link_libraries(openrts_pneumatics_catalogue_test PRIVATE openrts_simulation openrts_formats openrts_pneumatics)
+add_test(NAME openrts.pneumatics.catalogue COMMAND openrts_pneumatics_catalogue_test)
+
 add_executable(openrts_train_test train_test.cpp)
 openrts_configure_target(openrts_train_test)
 target_link_libraries(openrts_train_test PRIVATE openrts_simulation openrts_formats openrts_pneumatics)
