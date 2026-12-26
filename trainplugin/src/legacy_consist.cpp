@@ -702,8 +702,12 @@ public:
                 .ep_on = (out.engine.systems & 2u) != 0,
                 .slow_service = true,
             };
+            // The air of parts' 395 keeps the УР by its own channels.
+            const bool of_parts = inputs.equalising >= 0.0f;
+            if (of_parts) state_.equalising = inputs.equalising;
             const float ur_before = state_.equalising;
             auto valve_out = simulation::step_valve_395(state_, position, in, static_cast<float>(dt));
+            if (of_parts) valve_out.equalising = state_.equalising = ur_before;
             // The 367 shut cuts the valve off its feed too (the main
             // reservoir's line): nothing raises its УР (testers 2026-11-23:
             // the ВЛ10's УР charged in I / II, the 367 shut).
@@ -716,7 +720,12 @@ public:
             // cock (testers: shut, the pipe charged; open, Brakes.dll's own valve
             // vented it).
             const bool connected = controls_.combined != 1 && !controls_.blocked && !controls_.separated;
-            if (connected) demands.equalising = valve_out.equalising;
+            if (connected) {
+                demands.equalising = valve_out.equalising;
+                demands.valve_395 = static_cast<int>(valve_out.handle);
+                demands.valve_395_charging = charging;
+                demands.valve_395_reservoir = state_.equalising;
+            }
             // Its gauge shows that УР all the same: until 2026-11-18 a valve
             // cut off showed the УР the DLL kept for itself (testers: after
             // an emergency, the main reservoir pipe's cock closed, the УР
@@ -856,6 +865,8 @@ private:
             .other_sections_418 = inputs.other_sections_418,
             .ep_fitted = !inputs.definition || (inputs.definition->brakes.system & 2u) != 0,
             .equalising_leak = inputs.equalising_leak,
+            .equalising = inputs.equalising,
+            .epk_seated = inputs.epk_seated,
         };
         const auto numbers = air_->book_numbers ? simulation::CabBrakeNumbers::openrts() : simulation::CabBrakeNumbers::brakes_dll();
         const auto r = simulation::step_cab_brakes(brakes_state_, controls, air, numbers, static_cast<float>(dt));
@@ -866,6 +877,9 @@ private:
         }
         demands.equalising = r.equalising;
         demands.equalising_kept = r.equalising_kept;
+        demands.valve_395 = r.valve_395;
+        demands.valve_395_charging = r.valve_395_charging;
+        demands.valve_395_reservoir = r.valve_395_reservoir;
         demands.sensor418_off = !controls.sensor418;
         // openRTS's САУТ's service braking: the УР taken down to the charging
         // pressure less its reduction, at a service rate (0.3 atm/s), as the
@@ -878,6 +892,7 @@ private:
                 saut_ur_ = (std::max)(saut_ur_ - 0.3f * static_cast<float>(dt), target);
                 if (saut_ur_ < demands.equalising) {
                     demands.equalising = saut_ur_;
+                    demands.valve_395 = -1; // the САУТ's УР, not the handle's
                     brakes_state_.valve.equalising = (std::min)(brakes_state_.valve.equalising, saut_ur_);
                 }
             } else {

@@ -162,6 +162,7 @@ constexpr TextPair texts[] = {
     {"V: ER to the air (choke 8)", "V: УР в атмосферу (дроссель 8)"},
     {"VI: pipe to the air", "VI: ТМ в атмосферу"},
     {"VI: EC to the air", "VI: УК в атмосферу"},
+    {"VI: ER to the air (hole 9)", "VI: УР в атмосферу (отверстие 9)"},
     {"relay's supply valve", "впускной клапан реле"},
     {"relay's exhaust valve", "выпускной клапан реле"},
     {"feed valve", "питательный клапан"},

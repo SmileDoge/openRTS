@@ -241,6 +241,11 @@ struct CabBrakeAir {
     // The УР's own leaks, atm/min at 5 atm (the brakes' condition; Train:
     // EngineInputs::equalising_leak): made up in I and II only.
     float equalising_leak{};
+    // The air of parts: the УР its 395 keeps by its own channels, atm, and
+    // the ЭПК's valve back on its seat (EngineInputs::equalising,
+    // epk_seated). < 0: the devices here keep the УР.
+    float equalising = -1.0f;
+    bool epk_seated = false;
 };
 
 // What the devices keep between steps.
@@ -274,6 +279,11 @@ struct CabBrakeOutput {
     bool braking = false;  // the 395 in a braking position (V, VЭ), for the train's DLL
     bool feed = true;       // the relay may feed the pipe (not in III)
     bool direct = false;    // I: the main reservoir straight into the pipe (ValveOutput::direct)
+    // The 395's handle for the air of parts and its feed valve's setting
+    // (EngineDemands::valve_395); -1: the УР above is the devices' own.
+    int valve_395 = -1;
+    float valve_395_charging{};
+    float valve_395_reservoir{};
     float running = -1.0f;  // I: the УР II's relay would follow now (ValveOutput::running)
     // The ЭПТ: its level (>= 0 while on) and its command to the cars' ЭВР;
     // BrakeSystemsEngaged.

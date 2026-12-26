@@ -346,10 +346,19 @@ Built at stage 4 (2026-12-14).
   - at each engine whose controller works the pipe, the 395 fed from a
     main reservoir of the engine's volume. Between the reservoir and the
     valve and between the valve and the pipe stand the blocking device 367
-    and the pipes (`parts.valve_way`). The controller keeps the УР (and
-    the УК, except in I) at its value every sub-step. The handle is I,
-    III, IV or VI by what the controller asks; II and V work as IV after
-    the controller's УР;
+    and the pipes (`parts.valve_way`). The valve works by itself
+    (2026-12-25): its handle stands where the driver holds it (I, II, III,
+    IV, VА, V, VI), and its channels fill and let down the УР and the УК.
+    The controller hands over the handle, the charging pressure (the feed
+    valve's screw) and the time of an overcharge's removal (the
+    stabiliser's), and takes the УР back from the air for the gauge, the
+    САУТ and the DLLs' devices (`EngineDemands::valve_395`,
+    `EngineInputs::equalising`). The УР is set anew only when something
+    else changed it;
+  - a valve that keeps the УР itself (the 334, a DLL's, the САУТ while it
+    brakes): the controller keeps the УР (and the УК, except in I) at its
+    value every sub-step, and the handle is I, III, IV or VI by what it
+    asks;
   - at every engine with a controller, the ЭПК 150 of parts: tripped, it
     opens its breakaway valve, which shuts by itself with 0.15 MPa left in
     the pipe ("The ЭПК 150" below);
@@ -377,7 +386,8 @@ Built at stage 4 (2026-12-14).
   it is charged again (`Train::emergency_cars`, the brake log).
 - **Save.** The network's whole state is saved, the distributors' pistons
   with it, so a restored game runs on as saved (1e-6 atm apart in the
-  test). A save holds a whole state whenever it comes (2026-12-19).
+  test). The УР of a valve that keeps its own is written apart too
+  (`pa3.valve`). A save holds a whole state whenever it comes (2026-12-19).
   Between a cut, a coupling, a turn or a car's air put anew and the
   next step the network is taken apart, each car's own part of it
   waiting for the network built at that step; a save cannot wait for
@@ -452,7 +462,7 @@ Built 2026-12-14.
   the start of the game and of the server
   (`simulation/pneumatic_devices.hpp`). A train takes them when its air
   is built: a coupling, a cut, a load.
-- **What.** Seven sections, 307 parameters (`pneumatics/src/params.cpp`):
+- **What.** Seven sections, 309 parameters (`pneumatics/src/params.cpp`):
   - `car`: the pipe, the hoses, the joints, ЗР, the cylinder;
   - `parts`: the end cock, the stop valve, the release valve, the
     accelerator, an engine's way to its driver's valve and from it;
@@ -482,9 +492,10 @@ Built 2026-12-14.
   given a number, and says how many values differ from the built-in
   ones. A wrong key changes nothing else.
 - **Not in a file.** The car's length (from the car), the main reservoir
-  (the engine's), the modes (the car menu). In a train the controller
-  keeps the УР, so `valve395.charging` and the feed valve's and
-  stabiliser's numbers act on the stand only.
+  (the engine's), the modes (the car menu). In a train the driver sets
+  the charging pressure, so `valve395.charging` acts on the stand only.
+  `valve395.stabiliser` is the stabiliser's screw at the usual 100 s for
+  0.2; another time from the train's settings turns it from there.
 
 ### The inspector
 
@@ -731,7 +742,8 @@ Notes:
   to it. The УК's volume (0.5 l) is a guess; the plateau hardly depends
   on it.
 - **Who lets what down.** V and VA let the УР down (choke 8, hole 22),
-  and the УК follows through Г. VI empties the УК (Ат2) and the pipe.
+  and the УК follows through Г. VI empties the УК (Ат2), the pipe and the
+  УР itself (recesses УР3 and УР4, hole 9 and channel 16, [К] p. 103).
 - **Files.** The 395's numbers are `DriverValve395Def`'s defaults; a file
   may override them ("Device data").
 
@@ -800,6 +812,7 @@ The classes are those of "Parameters and their origin":
 | V: choke 8 | 2.3 mm, Cd 0.75 | 1; Cd 5 | [К] p. 102; V: the pipe from 5.0 to 4.0 in 4–5 s, 3508 8.3.28.6 |
 | VI: pipe → air (channel 16, Ат1) | 12 mm | 4, to 5 | the old model's; ПТО-2014: 5.0 → 2.5 in at most 3 s |
 | VI: УК → air, Ат2 | 5 mm | 1 | [К] p. 101 |
+| VI: УР → air (УР3, УР4, hole 9, channel 16 in series) | 2.4 mm, Cd 0.7 | 3 | the way: [К] p. 103; its size by the testers: the УР from 5 to 0 in 40–45 s |
 | The equalising piston (its bush) | 99.85 mm | 1 | 3508 table 8.9 |
 | Its friction, at rest and moving | 10 N | 5 | at most 39 N, 3508 8.3.10; the leak and sensitivity norms; a difference between the two jerks |
 | Its damping | 300 N·s/m | 5 | — |
@@ -856,6 +869,29 @@ second, and the ЭП2К with 14 cars got 7.95 after 2 s in I, not the
   went on the list:
   `push.1.50`, `push.2.100`, `push.2.150`, `push.lead`, `vi.emu`,
   `t07.fall`.
+
+#### The valve in a train wholly of parts (2026-12-25)
+
+Until now only the relay was of parts in a train: the controller took the
+УР along at rates of its own. Now the УР's rates, its warming on lap and
+the pipe's hump in II are the valve's.
+
+| In a train | Reference | Before | After |
+|---|---|---|---|
+| The pipe's hump over the charging pressure in II, 8 passenger cars: from nothing / after a step / after a full service | 1.2–2.3 / 0.5–1.6 / 0.2–1.3 (testers) | −0.6 / −0.1 / −0.1 | 2.2 / 1.0 / 1.2 |
+| The УР to 4.95 in II after a step of 0.8 / after a full service | ≈4 / ≈12 s (testers) | 3.0 / 6.2 s | 4.8 / 10.2 s |
+| VI: the УР from 5.0 to nothing | 40–45 s (testers) | 3.5 s | 43 s |
+| 2ТЭ116 + 54 gondolas, II after 6 s in I: the pipe to 5.6 | 0.4–0.6 atm/s (testers) | never fell | 1.7 atm/s |
+
+- **What went on the list of differences.** While the controller kept the
+  УР, its fitted rate met the row `vi.straight`.
+- **The УР's leak** by the brakes' condition is today's model's (the norm,
+  3508 8.3.28.9: at most 0.1 in 3 min).
+- **Today's model has not changed.** The controllers keep the УР as
+  before until the air tells them it keeps it itself.
+- **The electric brake's vent, the combined valve, a DLL's vent** with the
+  handle elsewhere than VI open the engine's pipe through a stop valve's
+  hole (25 mm): the model has no device of its own for them.
 
 #### The ЭПК 150 (2026-12-25)
 
@@ -1324,16 +1360,9 @@ Known differences (atm: kgf/cm²):
 | What | Reference | Model | Why |
 |---|---|---|---|
 | `395.ii.mr`: II from 0: the УР's time with the main reservoir at 7.5 to that at 9.0 | 0.9–1.1 (testers) | 1.21 | the УР fills from the УК, and that stands higher with a higher main reservoir |
-| `ur.charge`: an engine alone, II from 0: the УР to 4.95 | 30–40 s (a norm) | 19.9 | the controller keeps the УР, not the valve's channels |
-| `hump.lone`: the same: how far under the main reservoir the hump stays | -0.1–0.8 atm (testers) | 4.03 | the hump comes from the feed valve through the УК, and in a train the controller keeps the УК |
-| `hump.zero`: 8 passenger cars, II from 0: the pipe's hump over the charge | 1.2–2.3 atm (textbook) | -0.571 | the hump comes from the feed valve through the УК, and in a train the controller keeps the УК |
-| `hump.ahead`: the same: the pipe's smallest lead over the УР | ≥0 atm (testers) | -0.514 | the hump comes from the feed valve through the УК, and in a train the controller keeps the УК |
-| `hump.step`: 8 passenger cars, II after a step of 0.8: the pipe's hump over the charge | 0.5–1.6 atm (textbook) | -0.111 | the hump comes from the feed valve through the УК, and in a train the controller keeps the УК |
-| `ur.full`: 8 passenger cars, II after a full service: the УР to 4.95 | 8–16 s (testers) | 6.25 | the controller keeps the УР, not the valve's channels |
-| `hump.full`: the same: the pipe's hump over the charge | 0.2–1.3 atm (textbook) | -0.102 | the hump comes from the feed valve through the УК, and in a train the controller keeps the УК |
-| `emu.charge`: a multiple unit of 10 cars, the pipe from 0, II, charging to 4.6: the head to 4.45 | 2–6 s (testers) | 20.2 | the pipe follows the УР, and the controller keeps that |
-| `step.first.20`: the same, 20 cars | 1 (a norm) | 0.750 | the tail's pipe falls below the step and comes back: its cars begin to brake and release |
-| `release.tail`: 100 loaded, a step of 0.7, I to +0.6: the tail begins to release | 17–20 s (testers) | 16.1 | the release reaches the tail sooner than on the testers' trains; the cause is not found |
+| `emu.charge`: a multiple unit of 10 cars, the pipe from 0, II, charging to 4.6: the head to 4.45 | 2–6 s (testers) | 11.3 | by the norm's throughput II passes that much air no sooner |
+| `step.first.20`: the same, 20 cars | 1 (a norm) | 0.800 | the tail's pipe falls below the step and comes back: its cars begin to brake and release |
+| `release.tail`: 100 loaded, a step of 0.7, I to +0.6: the tail begins to release | 17–20 s (testers) | 15.6 | the release reaches the tail sooner than on the testers' trains; the cause is not found |
 | `push.1.50`: I for 1 s, a 50 m pipe: the rise at the head | 2.2–3.3 atm (testers) | 1.86 | the testers' reckoning takes the feed as constant, and it falls as the pipe nears the main reservoir |
 | `push.1.100`: I for 1 s, a 100 m pipe: the rise at the head | 1.16–1.74 atm (testers) | 1.16 | the testers' reckoning takes the feed as constant, and it falls as the pipe nears the main reservoir |
 | `push.2.100`: I for 2 s, a 100 m pipe: the rise at the head | 2.2–3.3 atm (testers) | 1.73 | the testers' reckoning takes the feed as constant, and it falls as the pipe nears the main reservoir |
@@ -1341,23 +1370,17 @@ Known differences (atm: kgf/cm²):
 | `push.2.400`: I for 2 s, a 400 m pipe: the rise at the head | 0.68–1.02 atm (testers) | 1.08 | the long pipe's friction holds its head up, the testers' reckoning has none |
 | `push.build`: a 400 m pipe: the share of a second's push gained in half of it | ≤0.75 (testers) | 0.831 | the wave lifts the head at once, then the pipe's friction holds it |
 | `push.length`: I for 2 s: the rise with 7 passenger cars to the rise with 60 gondolas | ≥1.2 times (testers) | 1.10 | the short train's tail sends the wave back within a second, but it adds less |
-| `push.ep2k`: ЭП2К + 14 passenger cars, I for 2 s from 5.1: the largest pipe pressure | 5.7–6 atm (testers) | 6.51 | the way is by the 395's norms; the ЭП2К's is asked |
-| `push.ep2k.ur`: the same: the УР | 5.2–5.45 atm (testers) | 5.60 | the controller keeps the УР, not the valve's channels |
+| `push.ep2k`: ЭП2К + 14 passenger cars, I for 2 s from 5.1: the largest pipe pressure | 5.7–6 atm (testers) | 6.50 | the way is by the 395's norms; the ЭП2К's is asked |
 | `push.ep2k.hold`: the same, I for 5 s: the pipe | 5.7–6.4 atm (testers) | 6.87 | the same |
-| `push.2te.1`: 2ТЭ116 + 54 gondolas, I after a step of 0.7: the rise in 1 s | 0.85–1.27 atm (testers) | 1.30 | as at the reckoned 400 m |
-| `push.2te.3`: the same: the pipe at 3 s | 5.3–5.9 atm (today's model) | 6.14 | the feed falls as the pipe nears the main reservoir; today's model feeds nearly evenly |
-| `push.2te.11`: the same: the pipe at 11 s | 6.7–7.4 atm (today's model) | 6.52 | the same |
-| `push.2te.fall`: the same, II from the 6th second: the pipe's fall to 5.6 | 0.35–0.9 atm/s (testers) | never | without I the head loses its push at once, and the relay opens its exhaust |
-| `push.lead`: the same, I until the УР is 7.0: the pipe's lead over the УР | 0–0.7 atm (testers) | -0.721 | the long train takes all the way lets through: the УР gets ahead of the pipe |
-| `iii.fall.1`: ВЛ10 + 75 tank cars, condition 1, III: the head pipe in a minute | 0.25–0.55 atm (today's model) | 0.085 | in III the controller keeps the УР and the УК, and the relay feeds the leak |
-| `iii.fall.6`: the same, condition 6 | 0.1–0.28 atm (today's model) | 0.009 | in III the controller keeps the УР and the УК, and the relay feeds the leak |
-| `iii.fall.10`: the same, condition 10 | 0–0.08 atm (today's model) | -0.021 | in III the controller keeps the УР and the УК, and the relay feeds the leak |
-| `vi.ur`: VI: the УР from 5.0 to 0.05 | 38–47 s (testers) | 3.45 | the controller keeps the УР, not the valve's channels |
-| `vi.emu`: a multiple unit of 8 cars, VI: the head pipe from 5.0 to 1.0 | ≤3 s (testers) | 4.35 | in VI the controller keeps the УК: the relay opens its exhaust later |
+| `push.2te.3`: the same: the pipe at 3 s | 5.3–5.9 atm (today's model) | 6.20 | the feed falls as the pipe nears the main reservoir; today's model feeds nearly evenly |
+| `push.2te.11`: the same: the pipe at 11 s | 6.7–7.4 atm (today's model) | 6.51 | the same |
+| `push.2te.fall`: the same, II from the 6th second: the pipe's fall to 5.6 | 0.35–0.9 atm/s (testers) | 1.67 | without I the head loses its push at once, and the relay opens its exhaust |
+| `push.lead`: the same, I until the УР is 7.0: the pipe's lead over the УР | 0–0.7 atm (testers) | -0.205 | the long train takes all the way lets through: the УР gets ahead of the pipe |
+| `vi.straight`: VI: the УР's time to 2.5 to that to 0.05 | 0.4–0.6 (testers) | 0.216 | a hole empties the УР: the lower its pressure, the slower |
 | `epk.ii`: the ЭПК open, II: the engine's pipe | 2–2.5 atm (testers) | 1.64 | by the book the breakaway valve holds the pipe at about its 1.5 |
-| `epk.iii`: the ЭПК open, III: the pipe after 2 min | ≤0.2 atm (testers) | 1.64 | by the book the breakaway valve shuts at 1.5, then 0.8 mm vents |
-| `wave.483`: 100 loaded, VI: the emergency wave of 483s | 275–340 m/s (a norm) | 252 | slower than the norm; the cause is not found |
-| `wave.292`: 20 passenger cars, VI: the emergency wave of 292s | 250–340 m/s (a norm) | 222 | slower than the norm; the cause is not found |
+| `epk.iii`: the ЭПК open, III: the pipe after 2 min | ≤0.2 atm (testers) | 1.41 | by the book the breakaway valve shuts at 1.5, then 0.8 mm vents |
+| `wave.483`: 100 loaded, VI: the emergency wave of 483s | 275–340 m/s (a norm) | 254 | slower than the norm; the cause is not found |
+| `wave.292`: 20 passenger cars, VI: the emergency wave of 292s | 250–340 m/s (a norm) | 227 | slower than the norm; the cause is not found |
 | `cock.front`: 2 sections, the rear one's cock open, II: the front one's pipe | 2.5–3.8 atm (testers) | 0.768 | the open cock lets out more than the 395 feeds at the norm's throughput |
 | `t07.fall`: the check from the tail (Т07), 2 sections + 60 gondolas, the last cock open 10 s: the head's fall | 0.1–0.25 atm (testers) | 0.305 | the way from the valve to the pipe takes its share; where the gauge stands is asked |
 | `ep.fill`: 20 cars with the ЭПТ, VЭ: the cylinders to 3.0 | 2.5–4 s (a norm) | 2.40 | the valve ВТ passes more than the norm's |

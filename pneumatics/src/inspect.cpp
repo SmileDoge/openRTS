@@ -57,6 +57,7 @@ constexpr const char* slow_service = "VA: ER to the air (hole 22)";
 constexpr const char* service = "V: ER to the air (choke 8)";
 constexpr const char* emergency_pipe = "VI: pipe to the air";
 constexpr const char* emergency_chamber = "VI: EC to the air";
+constexpr const char* emergency_reservoir = "VI: ER to the air (hole 9)";
 constexpr const char* supply = "relay's supply valve";
 constexpr const char* relay_exhaust = "relay's exhaust valve";
 constexpr const char* feed_port = "feed valve";
@@ -134,7 +135,7 @@ constexpr const char* names[] = {
     valve_29_port, hole_32, valve_10, holes_25, cuff_lip, hole_21, hole_40, hole_41, exhaust, brake_valve, brake_ports, stem_hole,
     extra_channel, hole_44,
     reservoir, chamber, feed, stabiliser, bleed, lap, relay, feed_valve, stabiliser_valve, hole_g, release_pipe, release_chamber,
-    running_chamber, running_stabiliser, lap_chamber, lap_check, slow_service, service, emergency_pipe, emergency_chamber, supply,
+    running_chamber, running_stabiliser, lap_chamber, lap_check, slow_service, service, emergency_pipe, emergency_chamber, emergency_reservoir, supply,
     relay_exhaust, feed_port, stabiliser_port, stabiliser_hole, way_main, way_pipe, way_inlet, way_outlet,
     chamber_40, holes_node, cutoff_node, service_node, extra_way, vent_node, emergency_node, plug_out, recess_node, piston_292, main_spool,
     accelerator_piston, breakaway, holes_5_ring, holes_5_band, hole_6, hole_22, hole_9, recess_11, vent_recess, hole_15, extra_vent,
@@ -167,7 +168,8 @@ void name_parts(const DriverValve395& v, NamedParts& out) {
                       {hole_g, v.hole_g}, {running_stabiliser, v.running_stabiliser}, {stabiliser_port, v.stabiliser_port},
                       {stabiliser_hole, v.stabiliser_hole}, {release_pipe, v.release_pipe}, {release_chamber, v.release_chamber},
                       {lap_chamber, v.lap_chamber}, {lap_check, v.lap_check}, {slow_service, v.slow_service}, {service, v.service},
-                      {emergency_pipe, v.emergency_pipe}, {emergency_chamber, v.emergency_chamber}});
+                      {emergency_pipe, v.emergency_pipe}, {emergency_chamber, v.emergency_chamber},
+                      {emergency_reservoir, v.emergency_reservoir}});
 }
 
 void name_parts(const ValveWay& w, NamedParts& out) {

@@ -48,6 +48,7 @@ struct DriverValve395Def {
     OrificeDef service = OrificeDef::bore(2.3 * millimetre, 0.75);          // V: УР -> air (choke 8)
     OrificeDef emergency_pipe = OrificeDef::bore(12.0 * millimetre, 0.7);   // VI: brake pipe -> air (channel 16, Ат1)
     OrificeDef emergency_chamber = OrificeDef::bore(5.0 * millimetre, 0.7); // VI: УК -> air (Ат2)
+    OrificeDef emergency_reservoir = OrificeDef::bore(2.4 * millimetre, 0.7); // VI: УР -> air (УР3, УР4, hole 9, channel 16)
 
     // The relay: the equalising piston, УК over it, the brake pipe under it.
     // Its stem stands on the hollow supply valve and closes its bore. Down,
@@ -113,7 +114,7 @@ struct DriverValve395 {
     SelectorId handle{};
     // Its holes, channels and valves (an inspector's names: inspect.cpp).
     LinkId hole_g{}, release_pipe{}, release_chamber{}, running_chamber{}, running_stabiliser{}, lap_chamber{}, lap_check{};
-    LinkId slow_service{}, service{}, emergency_pipe{}, emergency_chamber{};
+    LinkId slow_service{}, service{}, emergency_pipe{}, emergency_chamber{}, emergency_reservoir{};
     LinkId supply{}, exhaust{}, feed_port{}, stabiliser_port{}, stabiliser_hole{};
 };
 
@@ -126,6 +127,14 @@ DriverValve395 add_driver_valve_395(Network& net, NodeId main, NodeId pipe, Node
 inline void set_handle(Network& net, const DriverValve395& valve, const Handle395 position) {
     net.set_position(valve.handle, static_cast<std::uint32_t>(position));
 }
+// Its two screws turned: the feed valve to another charging pressure
+// (kgf/cm²), the stabiliser to another pressure in C1 (kgf/cm²). The owner
+// sets them again after set_state.
+void set_charging(Network& net, const DriverValve395& valve, const DriverValve395Def& def, double charging);
+void set_stabiliser(Network& net, const DriverValve395& valve, const DriverValve395Def& def, double setting);
+// C1's pressure (kgf/cm²) that takes an overcharge off `pace` times as fast
+// as `def`'s own: C2 passes that much more.
+[[nodiscard]] double stabiliser_setting(const DriverValve395Def& def, double pace);
 
 // The locomotive's way for the air to the driver's valve and from it: the
 // blocking device 367 (or the double traction and combined cocks) and the

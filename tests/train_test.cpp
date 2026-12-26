@@ -2535,7 +2535,7 @@ void test_physical_air(const Stock& stock) {
         r.driver->brake = Handle::lap;
         r.run(15.0);
         const float least = least_wagon(r);
-        if (least <= 0.25f) {
+        if (least <= 0.8f) {
             for (std::size_t i = 0; i < r.train.cars().size(); ++i) {
                 const auto& car = r.train.cars()[i];
                 std::cerr << "    car " << i << ": pipe " << car.pipe << ", ЗР " << car.auxiliary << ", ТЦ " << car.cylinder << '\n';
@@ -2547,7 +2547,7 @@ void test_physical_air(const Stock& stock) {
         r.run(240.0);
         const float most = most_wagon(r);
         std::cerr << "  physical air, 292/305: a 0.5 step: cylinders at least " << least << ", I then II: at most " << most << '\n';
-        check(least > 0.25f, "physical, 292/305: a 0.5 step brakes every car");
+        check(least > 0.8f, "physical, 292/305: a 0.5 step brakes every car");
         {
             const auto car = r.train.inspect_air(r.train.cars().size() - 1);
             check(car && car->distributor_parts && !car->old_distributor, "physical, 292/305: the inspector shows the car's 292 of parts");
@@ -2572,6 +2572,59 @@ void test_physical_air(const Stock& stock) {
         check(least_wagon(r) > 2.0f, "physical, 292/305: VI applies every car within 10 s");
         check(fired.size() + 1 >= r.train.cars().size() - 1, "physical, 292/305: the cars' accelerators fire down the train");
     }
+}
+
+// The 395 of parts in a train keeps its УР itself (docs/pneumatics.md, "In
+// the train"): V and the warming after it, its feed valve turned, a УР put
+// there from outside, the air's models switched, VI.
+void test_physical_valve(const Stock& stock) {
+    using Handle = simulation::DriverHandles::BrakeHandle;
+    simulation::TrainSettings settings;
+    settings.brake_model = simulation::BrakeModel::realistic;
+    settings.physical_air = true;
+    Run r(stock, settings, 1000.0, 3);
+    const auto& ur = r.driver->equalising;
+    const auto until = [&](const auto& done, const double limit) {
+        for (double t = 0.0; t < limit; t += simulation::train_step) {
+            r.run(simulation::train_step);
+            if (done()) return t + simulation::train_step;
+        }
+        return -1.0;
+    };
+    const float charge = r.driver->charging_pressure;
+    r.run(60.0);
+    check(near(ur, charge, 0.06), "physical, 395: II holds the УР at the charging pressure (" + std::to_string(ur) + ")");
+    r.driver->brake = Handle::service;
+    const float from = ur;
+    const double v = until([&] { return ur <= from - 1.0f; }, 20.0);
+    check(v >= 4.0 && v <= 6.0, "physical, 395: V takes the УР down 1.0 in 4-6 s (" + std::to_string(v) + ")");
+    r.driver->brake = Handle::lap_feed;
+    const float lapped = ur;
+    r.run(60.0);
+    std::cerr << "  physical air, 395: V 1.0 in " << v << " s, on IV the УР " << ur - lapped << " up in a minute, pipe " << r.train.cars().front().pipe
+              << '\n';
+    check(ur > lapped + 0.02f && ur < lapped + 0.35f, "physical, 395: the УР warms back on lap");
+    check(near(r.train.cars().front().pipe, ur, 0.2), "physical, 395: the relay holds the pipe at the УР");
+    r.driver->charging_pressure = charge + 0.4f;
+    r.driver->brake = Handle::running;
+    r.run(60.0);
+    check(near(ur, charge + 0.4, 0.06), "physical, 395: II charges to the pressure its feed valve is turned to (" + std::to_string(ur) + ")");
+    r.driver->equalising = 4.4f;
+    r.driver->brake = Handle::lap_feed;
+    r.run(1.0);
+    check(near(ur, 4.4, 0.1), "physical, 395: a УР set from outside is the valve's (" + std::to_string(ur) + ")");
+    r.run(30.0);
+    check(near(r.train.cars().front().pipe, 4.4, 0.2), "physical, 395: the pipe follows it (" + std::to_string(r.train.cars().front().pipe) + ")");
+    for (const bool parts : {false, true}) {
+        const float before = ur;
+        r.train.set_physical_air(parts);
+        r.run(0.5);
+        check(near(ur, before, 0.03), "physical, 395: the УР goes over to the other air model and back");
+    }
+    r.driver->brake = Handle::emergency;
+    const double vi = until([&] { return ur <= 0.05f; }, 90.0);
+    std::cerr << "  physical air, 395: VI takes the УР from 4.4 to 0.05 in " << vi << " s\n";
+    check(vi > 10.0, "physical, 395: VI empties the УР slower than the pipe");
 }
 
 void test_auto_mode() {
@@ -4080,6 +4133,7 @@ int main() {
     test_ept_emergency();
     test_realistic_air(stock);
     test_physical_air(stock);
+    test_physical_valve(stock);
     test_device_data(stock);
     test_auto_mode();
     test_brake_condition(stock);

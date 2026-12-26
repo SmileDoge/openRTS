@@ -255,6 +255,8 @@ void valve395_params(List& l, DriverValve395Def& d) {
     l.orifice("service", d.service, P, "V: choke 8, [К] p. 102", C, "V: the pipe from 5.0 to 4.0 in 4-5 s, 3508 8.3.28.6");
     l.orifice("emergency_pipe", d.emergency_pipe, O, "VI: channel 16 (Ат1); ПТО-2014: 5.0 to 2.5 in at most 3 s");
     l.orifice("emergency_chamber", d.emergency_chamber, P, "VI: Ат2, [К] p. 101");
+    l.orifice("emergency_reservoir", d.emergency_reservoir, Origin::tester,
+              "VI: УР3, УР4, hole 9 (4 mm) and channel 16 in series, [К] p. 103; testers: the УР from 5 to 0 in 40-45 s");
     l.number("piston", d.piston, unit::millimetre, P, "the equalising piston's bush, 3508 table 8.9");
     l.number("piston_static_friction", d.piston_static_friction, unit::newton, C, "at most 39 N, 3508 8.3.10, and the leak norms; above the sliding one it jerks");
     l.number("piston_sliding_friction", d.piston_sliding_friction, unit::newton, C, "at most 39 N, 3508 8.3.10, and the leak norms");

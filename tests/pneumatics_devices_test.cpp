@@ -282,6 +282,36 @@ void test_emergency() {
     check(half > 0.0 && half <= 3.0, "395: VI lets the brake pipe from 5.0 to 2.5 in at most 3 s (ПТО-2014)");
 }
 
+// VI's УР, through УР3, УР4 and hole 9 (testers: from 5 to nothing in 40-45
+// s: printed). Its two screws: the feed valve turned, the stabiliser faster
+// and slower.
+void test_reservoir_and_screws() {
+    {
+        Stand s = charged();
+        set_handle(s.net, s.valve, Handle395::emergency);
+        const double half = s.until([&] { return s.ur() <= 2.5; }, 120.0);
+        const double t = s.until([&] { return s.ur() <= 0.05; }, 120.0);
+        std::cerr << "  395 VI: УР 5.0 -> 2.5 in " << half << " s, -> 0.05 in " << half + t << " s (testers: 40-45, a straight line)" << std::endl;
+        check(half > 0.0 && t > 0.0, "395: VI empties the УР");
+    }
+    const DriverValve395Def def;
+    {
+        Stand s = charged(def);
+        set_charging(s.net, s.valve, def, 5.5);
+        s.run(60.0);
+        check(std::abs(s.ur() - 5.5) < 0.05 && std::abs(s.tm() - s.ur()) < 0.2, "395: the feed valve turned to 5.5 charges to it");
+    }
+    double own = 0.0;
+    for (const double pace : {1.0, 0.5, 2.0}) {
+        Stand s(6.0, 6.0, Handle395::running, def);
+        set_stabiliser(s.net, s.valve, def, stabiliser_setting(def, pace));
+        const double t = s.until([&] { return s.ur() <= 5.8; }, 600.0);
+        if (pace == 1.0) own = t;
+        std::cerr << "  395 stabiliser at a pace of " << pace << ": УР 6.0 -> 5.8 in " << t << " s" << std::endl;
+        check(t > 0.0 && std::abs(t * pace / own - 1.0) < 0.1, "395: the stabiliser's screw sets the overcharge's pace");
+    }
+}
+
 } // namespace
 
 int main() {
@@ -295,6 +325,7 @@ int main() {
     test_epk();
     test_lap();
     test_emergency();
+    test_reservoir_and_screws();
     if (failures) {
         std::cerr << failures << " pneumatics device checks failed" << std::endl;
         return 1;

@@ -217,6 +217,11 @@ void Network::set_springs(const PistonId piston, std::vector<Spring> springs) {
     wake();
 }
 
+void Network::set_preload(const PistonId piston, const double preload) {
+    pistons_.at(piston).def.preload = preload;
+    wake();
+}
+
 SelectorId Network::add_selector(const std::uint32_t positions, const std::uint32_t position) {
     if (positions == 0) throw std::invalid_argument("pneumatics: a selector without positions");
     selectors_.push_back({.positions = positions, .position = (std::min)(position, positions - 1)});

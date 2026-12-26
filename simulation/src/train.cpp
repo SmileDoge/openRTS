@@ -453,6 +453,7 @@ void KeyboardController::restore(const StateReader& in, const std::string_view p
     in.get(p + "handles", h.throttle, h.reverser, h.brake, h.independent, h.charging_pressure, h.equalising, h.ep_brake, h.sanding,
            h.ep_target);
     in.get(p + "compressor", compressor_);
+    shown_ = h.equalising;
 }
 
 KeyboardController::KeyboardController(std::shared_ptr<DriverHandles> handles, const bool master)
@@ -523,6 +524,10 @@ void KeyboardController::step(const double dt, const EngineInputs& inputs, Engin
     if (!master_) return;
     // The brake valve 395 (driver_valve.hpp), its УР and ЭПТ demand kept in
     // the shared handles.
+    // The air of parts' valve keeps the УР by its own channels, the handle's
+    // position its demand: the УР here is only shown.
+    const bool of_parts = inputs.equalising >= 0.0f;
+    if (of_parts && handles_->equalising == shown_) handles_->equalising = inputs.equalising;
     ValveState state{handles_->equalising, handles_->ep_target};
     const ValveInputs valve{
         .pipe = inputs.train_pipe,
@@ -533,8 +538,9 @@ void KeyboardController::step(const double dt, const EngineInputs& inputs, Engin
         .ep_on = handles.ep_brake,
         .equalising_leak = inputs.equalising_leak,
     };
-    const auto out = step_valve_395(state, static_cast<ValvePosition>(brake), valve, static_cast<float>(dt));
-    handles_->equalising = state.equalising;
+    auto out = step_valve_395(state, static_cast<ValvePosition>(brake), valve, static_cast<float>(dt));
+    if (of_parts) out.equalising = state.equalising = handles_->equalising;
+    handles_->equalising = shown_ = state.equalising;
     handles_->ep_target = state.ep_target;
     demands.train_pipe_rate = out.pipe_rate;
     demands.equalising = out.equalising;
@@ -543,6 +549,9 @@ void KeyboardController::step(const double dt, const EngineInputs& inputs, Engin
     demands.pipe_feed = out.feed;
     demands.pipe_direct = out.direct;
     demands.pipe_running = out.running;
+    demands.valve_395 = static_cast<int>(out.handle);
+    demands.valve_395_charging = handles.charging_pressure;
+    demands.valve_395_reservoir = state.equalising;
     demands.systems = out.systems;
     if (out.ep_value >= 0.0f) {
         demands.ep_value = out.ep_value;
@@ -1701,6 +1710,8 @@ void Train::step() {
             .independent = car.independent,
             .valve_feed = car.valve_feed,
             .equalising_leak = realistic_air ? equalising_leak(brake_condition_) : 0.0f,
+            .equalising = realistic_air && settings_.physical_air ? impl.physical.equalising(i) : -1.0f,
+            .epk_seated = realistic_air && settings_.physical_air && impl.physical.epk_seated(i),
             .distributor_channel = car.distributor_channel,
             .distributor_discharge = car.distributor_discharge,
             .ep_chamber = realistic_air && (car.definition->brakes.system & 2) && is_evr305(distributor_kind(*car.definition))
@@ -1948,6 +1959,7 @@ void Train::step() {
         air.has_controller = &has;
         air.joined.resize(n > 0 ? n - 1 : 0);
         air.auto_mode = settings_.freight_auto_mode;
+        air.equalising_leak = equalising_leak(brake_condition_);
         for (std::size_t i = 0; i + 1 < n; ++i) {
             air.joined[i] = !(cars_[i].pipe_ends & (pipe_hose_rear | pipe_cock_rear))
                 && !(cars_[i + 1].pipe_ends & (pipe_hose_front | pipe_cock_front));

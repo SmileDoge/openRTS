@@ -200,6 +200,9 @@ public:
     // A piston's extra springs set anew (a mode switch a hand turns at the
     // car; the owner sets them again after set_state).
     void set_springs(PistonId piston, std::vector<Spring> springs);
+    // Its preload at x = 0 set anew (a regulating screw turned; the owner
+    // sets it again after set_state).
+    void set_preload(PistonId piston, double preload);
     // A handle or a cock with `positions` positions.
     SelectorId add_selector(std::uint32_t positions, std::uint32_t position = 0);
     // An orifice whose opening comes from the selector's position.
