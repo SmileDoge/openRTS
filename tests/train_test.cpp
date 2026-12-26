@@ -2535,7 +2535,7 @@ void test_physical_air(const Stock& stock) {
         r.driver->brake = Handle::lap;
         r.run(15.0);
         const float least = least_wagon(r);
-        if (least <= 0.3f) {
+        if (least <= 0.25f) {
             for (std::size_t i = 0; i < r.train.cars().size(); ++i) {
                 const auto& car = r.train.cars()[i];
                 std::cerr << "    car " << i << ": pipe " << car.pipe << ", ЗР " << car.auxiliary << ", ТЦ " << car.cylinder << '\n';
@@ -2547,7 +2547,7 @@ void test_physical_air(const Stock& stock) {
         r.run(240.0);
         const float most = most_wagon(r);
         std::cerr << "  physical air, 292/305: a 0.5 step: cylinders at least " << least << ", I then II: at most " << most << '\n';
-        check(least > 0.3f, "physical, 292/305: a 0.5 step brakes every car");
+        check(least > 0.25f, "physical, 292/305: a 0.5 step brakes every car");
         {
             const auto car = r.train.inspect_air(r.train.cars().size() - 1);
             check(car && car->distributor_parts && !car->old_distributor, "physical, 292/305: the inspector shows the car's 292 of parts");

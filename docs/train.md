@@ -1893,7 +1893,9 @@ The other two choices take the air after the valve from the model:
   10 s, and with it the pipe. The vent's sound (130) plays while there is
   air in the pipe; the ЭПТ's demand goes as in an emergency. Until then
   the ЭПК vented the pipe as VI does, the valve's feed cut off: 0
-  whatever the handle (RTS's air still so).
+  whatever the handle (RTS's air still so). Under the pneumatics of parts
+  the ЭПК is a device of its own: its breakaway valve shuts by itself at
+  1.5 ([pneumatics.md](pneumatics.md)).
 - **openRTS's valve over Brakes.dll** (`own_valve`, experimental): for an
   engine whose AuxLibraries run MaDaDev's Brakes.dll, its parameters say
   where its valve is (`BR_395ID1`, the cab control), its УР gauge

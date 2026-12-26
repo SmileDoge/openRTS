@@ -66,7 +66,7 @@ struct DriverValve395Def {
     double supply_seat = 18.0 * millimetre; // a chamfer of 45°
     double supply_tail = 13.0 * millimetre; // the valve's stem in its cuff: the main reservoir's air does not press there
     double supply_port = 10.1 * millimetre; // ≈80 mm²
-    double supply_cd = 0.9; // calibrated: the throughput of ПТО-2014
+    double supply_cd = 0.62; // a sharp-edged opening's
     double supply_stroke = 2.5 * millimetre; // the piston down from the middle
     double exhaust_port = 9.0 * millimetre;  // the hollow valve's bore
     double exhaust_seat = 9.0 * millimetre;
@@ -126,5 +126,26 @@ DriverValve395 add_driver_valve_395(Network& net, NodeId main, NodeId pipe, Node
 inline void set_handle(Network& net, const DriverValve395& valve, const Handle395 position) {
     net.set_position(valve.handle, static_cast<std::uint32_t>(position));
 }
+
+// The locomotive's way for the air to the driver's valve and from it: the
+// blocking device 367 (or the double traction and combined cocks) and the
+// pipes of 1" and 1 1/4" ([К] pp. 117-118, figs. 19, 21, 25). The device's
+// channel is so narrow that the recorder's tape shows no overcharge of the
+// brake pipe in I ([К] p. 118). The valve passes what this way lets by: the
+// rules' times of 1000 l from 6.0 to 5.0 with the end cock open, 9-12 s in I
+// and 16-20 s in II, are the valve's and the way's together. Either side one
+// orifice, the pipe's air between it and the valve.
+struct ValveWayDef {
+    OrificeDef inlet = OrificeDef::bore(11.8 * millimetre, 0.7);  // the main reservoirs' side, the signaller's valve 16 on it too
+    OrificeDef outlet = OrificeDef::bore(17.5 * millimetre, 0.7); // the brake pipe's side: a 5 mm leak lowers the pipe by 0.15 at most
+    double inlet_volume = 2.0 * litre, outlet_volume = 2.0 * litre;
+};
+struct ValveWay {
+    NodeId main{}, pipe{}; // at the valve
+    LinkId inlet{}, outlet{};
+};
+// Between the main reservoir and the brake pipe's tee, both at the
+// pressures they stand at; the valve goes between `main` and `pipe`.
+ValveWay add_valve_way(Network& net, NodeId main, NodeId pipe, const ValveWayDef& def);
 
 } // namespace openrts::pneumatics

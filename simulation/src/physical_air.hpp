@@ -11,8 +11,9 @@
 //  - a freight car's ВР 483 with its ЗР and cylinder of parts (its load and
 //    release modes as the car menu sets them);
 //  - at each engine whose controller works the pipe, the 395 from its main
-//    reservoir, the relay after the УР the controller keeps (I, III, IV, VI
-//    by what it asks), the ЭПК's exhaust beside it;
+//    reservoir through the engine's own pipes, the relay after the УР the
+//    controller keeps (I, III, IV, VI by what it asks), the ЭПК's breakaway
+//    valve beside it;
 //  - every other car's distributor (an engine's, a 292, a 305, a script, the
 //    auto mode) as in the realistic air (distributor.hpp), on the pipe at
 //    its tee: the air it takes from the pipe or gives back goes in and out

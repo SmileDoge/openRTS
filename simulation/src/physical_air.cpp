@@ -4,6 +4,7 @@
 #include <openrts/pneumatics/distributor_292.hpp>
 #include <openrts/pneumatics/distributor_483.hpp>
 #include <openrts/pneumatics/driver_valve_395.hpp>
+#include <openrts/pneumatics/epk_150.hpp>
 #include <openrts/pneumatics/evr_305.hpp>
 #include <openrts/pneumatics/inspect.hpp>
 #include <openrts/pneumatics/network.hpp>
@@ -129,7 +130,7 @@ pn::LoadMode483 load_mode(const CarState& car) {
 
 pn::Handle395 handle_for(const EngineDemands& d) {
     if (d.emergency) return pn::Handle395::emergency;
-    if (d.pipe_direct && !d.epk_vent) return pn::Handle395::release;
+    if (d.pipe_direct) return pn::Handle395::release;
     if (!d.pipe_feed) return pn::Handle395::lap;
     return pn::Handle395::lap_feed;
 }
@@ -161,9 +162,10 @@ struct PhysicalAir::Built {
         bool valve = false;
         pn::NodeId main{};
         double main_volume{};
+        pn::ValveWay way; // from the main reservoir to the valve, from it to the pipe
         pn::DriverValve395 valve395;
         bool epk_fitted = false;
-        pn::LinkId epk{};
+        pn::Epk150 epk;
         float main_set{}; // atm the main reservoir was set to this step
         const formats::WagonDefinition* definition = nullptr;
         // The car and what of its description the network was built from:
@@ -302,11 +304,12 @@ void PhysicalAir::build(const std::vector<CarState>& cars, const AirInputs& inpu
             c.main_volume = main_reservoir_volume(*car.definition->engine);
             c.main = net.add_volume(c.main_volume, absolute(car.main_reservoir));
             const auto& d = (*inputs.demands)[i];
-            c.valve395 = pn::add_driver_valve_395(net, c.main, c.parts.tee(), b->air, devices.valve395, absolute(d.equalising), handle_for(d));
+            c.way = pn::add_valve_way(net, c.main, c.parts.tee(), devices.parts.valve_way);
+            c.valve395 = pn::add_driver_valve_395(net, c.way.main, c.way.pipe, b->air, devices.valve395, absolute(d.equalising), handle_for(d));
         }
         if (controlled(i, car, inputs)) {
             c.epk_fitted = true;
-            c.epk = net.add_orifice(c.parts.tee(), b->air, devices.parts.epk_exhaust, 0.0);
+            c.epk = pn::add_epk_150(net, c.parts.tee(), b->air, devices.epk150);
         }
         c.end = net.mark();
         c.makeup = (c.parts_483 ? 1u : 0u) | (c.parts_292 ? 2u : 0u) | (c.has_305 ? 4u : 0u) | (c.valve ? 8u : 0u) | (c.epk_fitted ? 16u : 0u) |
@@ -408,7 +411,7 @@ void PhysicalAir::step(std::vector<CarState>& cars, const AirInputs& inputs, con
         }
     }
     for (std::size_t i = 0; i < n; ++i) {
-        if (b.cars[i].epk_fitted) net.set_opening(b.cars[i].epk, demands[i].epk_vent ? 1.0 : 0.0);
+        if (b.cars[i].epk_fitted) pn::set_tripped(net, b.cars[i].epk, demands[i].epk_vent);
     }
     for (std::size_t i = 0; i + 1 < n; ++i) {
         net.set_opening(b.joints[i], inputs.joined[i] ? 1.0 : 0.0);
@@ -431,7 +434,7 @@ void PhysicalAir::step(std::vector<CarState>& cars, const AirInputs& inputs, con
             if (!c.valve) continue;
             const auto& d = demands[i];
             net.set_pressure(c.valve395.reservoir, absolute(d.equalising));
-            if (!(d.pipe_direct && !d.epk_vent)) net.set_pressure(c.valve395.chamber, absolute(d.equalising));
+            if (!d.pipe_direct) net.set_pressure(c.valve395.chamber, absolute(d.equalising));
         }
         net.advance(h);
         for (std::size_t i = 0; i < n; ++i) {
@@ -771,8 +774,10 @@ std::optional<AirInspection> PhysicalAir::inspect(const std::vector<CarState>& c
     if (c.valve) {
         out.driver_valve = true;
         chamber(pn::part::main_reservoir, c.main);
+        pn::name_parts(c.way, parts);
         pn::name_parts(c.valve395, parts);
     }
+    if (c.epk_fitted) pn::name_parts(c.epk, parts);
     for (const auto& [name, node] : parts.chambers) chamber(name, node);
     if (i > 0) chamber(pn::part::pipe_ahead, b.cars[i - 1].parts.pipe.cells.back(), 0, true);
     if (i + 1 < n) chamber(pn::part::pipe_behind, b.cars[i + 1].parts.pipe.cells.front(), 0, true);
@@ -811,7 +816,6 @@ std::optional<AirInspection> PhysicalAir::inspect(const std::vector<CarState>& c
     // The end cocks open to the air: the train's ends, or a cock left open.
     if (i == 0 || net.opening(c.front_vent) > 0.0) link(pn::part::front_end, c.front_vent);
     if (i + 1 == n || net.opening(c.back_vent) > 0.0) link(pn::part::back_end, c.back_vent);
-    if (c.epk_fitted) link(pn::part::epk, c.epk);
     if (c.has_accelerator) link(pn::part::accelerator, c.accelerator);
     for (const auto& [name, id] : parts.links) link(name, id);
     if (c.parts_483) link(pn::part::release_valve, c.release);

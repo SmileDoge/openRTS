@@ -12,6 +12,7 @@
 #include <string>
 
 #include <openrts/pneumatics/driver_valve_395.hpp>
+#include <openrts/pneumatics/epk_150.hpp>
 #include <openrts/pneumatics/network.hpp>
 #include <openrts/pneumatics/units.hpp>
 
@@ -39,13 +40,15 @@ struct Stand {
     double time = 0.0;
     std::uint32_t most = 0;
 
-    // main_volume 0: the main reservoir held at its pressure.
+    // main_volume 0: the main reservoir held at its pressure. `way`: the
+    // valve on a locomotive's pipes (ValveWay), not on the stand's.
     explicit Stand(const double ur, const double pipe_pressure, const Handle395 position, const DriverValve395Def& def = {},
-                   const double main_pressure = 8.5, const double main_volume = 0.0) {
+                   const double main_pressure = 8.5, const double main_volume = 0.0, const bool way = false) {
         main = main_volume > 0.0 ? net.add_volume(main_volume, from_kgf(main_pressure)) : net.add_atmosphere(from_kgf(main_pressure));
         air = net.add_atmosphere();
         pipe = net.add_volume(55.0 * litre, from_kgf(pipe_pressure));
-        valve = add_driver_valve_395(net, main, pipe, air, def, from_kgf(ur), position);
+        const auto pipes = way ? add_valve_way(net, main, pipe, ValveWayDef{}) : ValveWay{.main = main, .pipe = pipe};
+        valve = add_driver_valve_395(net, pipes.main, pipes.pipe, air, def, from_kgf(ur), position);
     }
     void run(const double seconds, const std::function<void()>& each = {}) {
         const auto ticks = static_cast<int>(std::lround(seconds / tick));
@@ -210,16 +213,46 @@ void test_steady_feed() {
     }
 }
 
-// The valve's throughput (ПТО-2014): II, the brake pipe open through its
-// end cock; a 1000 l main reservoir falls from 6.0 to 5.0 in 9-12 s.
+// The throughput of the valve and the locomotive's pipes (ПТО-2014, app. 5,
+// 7 and 8): the brake pipe open through its end cock, a 1000 l main
+// reservoir falls from 6.0 to 5.0 in 9-12 s in I and in 16-20 s in II.
 void test_throughput() {
-    Stand s(5.0, 5.0, Handle395::running, {}, 6.02, 1000.0 * litre);
-    s.run(30.0); // settles (the main reservoir with it)
-    s.net.add_orifice(s.pipe, s.air, OrificeDef::bore(33.0 * millimetre, 0.7), 1.0);
-    s.until([&] { return s.gr() <= 6.0; }, 30.0);
-    const double t = s.until([&] { return s.gr() <= 5.0; }, 60.0);
-    std::cerr << "  395 throughput (ПТО-2014): main reservoir 1000 l 6.0 -> 5.0 in " << t << " s (norm 9-12), brake pipe " << s.tm() << std::endl;
-    check(t >= 9.0 && t <= 12.0, "395: the throughput, 1000 l from 6.0 to 5.0 in 9-12 s (ПТО-2014)");
+    for (const auto position : {Handle395::release, Handle395::running}) {
+        const bool release = position == Handle395::release;
+        Stand s(5.0, 5.0, Handle395::running, {}, 6.5, 1000.0 * litre, true);
+        s.run(10.0);
+        set_handle(s.net, s.valve, position);
+        s.net.add_orifice(s.pipe, s.air, OrificeDef::bore(33.0 * millimetre, 0.7), 1.0);
+        s.until([&] { return s.gr() <= 6.0; }, 60.0);
+        const double t = s.until([&] { return s.gr() <= 5.0; }, 60.0);
+        std::cerr << "  395 throughput (ПТО-2014), " << (release ? "I" : "II") << ": main reservoir 1000 l 6.0 -> 5.0 in " << t << " s (norm "
+                  << (release ? "9-12" : "16-20") << "), brake pipe " << s.tm() << std::endl;
+        check(release ? t >= 9.0 && t <= 12.0 : t >= 16.0 && t <= 20.0,
+              release ? "395: the throughput in I, 1000 l from 6.0 to 5.0 in 9-12 s (ПТО-2014)"
+                      : "395: the throughput in II, 1000 l from 6.0 to 5.0 in 16-20 s (ПТО-2014)");
+    }
+}
+
+// The ЭПК's breakaway valve on the driver's valve's stand ([К] pp. 306-307):
+// shut, a fast charge lifts nothing; tripped in III, it lets the brake pipe
+// out and seats at 0.15 +0.05 -0.02 MPa.
+void test_epk() {
+    Stand s(0.0, 0.0, Handle395::release);
+    const auto epk = add_epk_150(s.net, s.pipe, s.air, Epk150Def{});
+    double lift = 0.0;
+    s.run(5.0, [&] { lift = (std::max)(lift, s.net.piston_position(epk.breakaway)); });
+    check(lift == 0.0 && s.tm() > 5.0, "ЭПК: a fast charge of the pipe does not lift its breakaway valve");
+    set_handle(s.net, s.valve, Handle395::lap);
+    s.run(2.0);
+    const double from = s.tm();
+    set_tripped(s.net, epk, true);
+    s.run(0.5);
+    const double open = s.net.piston_position(epk.breakaway);
+    const double t = s.until([&] { return s.net.piston_position(epk.breakaway) <= 0.0; }, 30.0);
+    const double seats = s.tm();
+    std::cerr << "  ЭПК 150 tripped in III: brake pipe " << from << ", the valve " << open * 1000.0 << " mm up, seats after " << 0.5 + t << " s at "
+              << seats << " (norm 1.3-2.0)" << std::endl;
+    check(open > 0.0 && t > 0.0 && seats >= 1.3 && seats <= 2.0, "ЭПК: tripped, its breakaway valve seats at 0.13-0.20 MPa");
 }
 
 // III: the leak is not fed; the УР goes down with the brake pipe through
@@ -259,6 +292,7 @@ int main() {
     test_leak();
     test_steady_feed();
     test_throughput();
+    test_epk();
     test_lap();
     test_emergency();
     if (failures) {

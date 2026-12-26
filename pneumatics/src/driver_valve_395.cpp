@@ -97,4 +97,13 @@ DriverValve395 add_driver_valve_395(Network& net, const NodeId main, const NodeI
     return v;
 }
 
+ValveWay add_valve_way(Network& net, const NodeId main, const NodeId pipe, const ValveWayDef& def) {
+    ValveWay way;
+    way.main = net.add_volume(def.inlet_volume, net.pressure(main));
+    way.pipe = net.add_volume(def.outlet_volume, net.pressure(pipe));
+    way.inlet = net.add_orifice(main, way.main, def.inlet, 1.0);
+    way.outlet = net.add_orifice(way.pipe, pipe, def.outlet, 1.0);
+    return way;
+}
+
 } // namespace openrts::pneumatics

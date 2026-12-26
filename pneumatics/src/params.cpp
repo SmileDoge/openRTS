@@ -69,8 +69,11 @@ void parts_params(List& l, CarPartsDef& d) {
     l.orifice("end_cock", d.end_cock, O, "the old model's");
     l.orifice("stop_valve", d.stop_valve, O, "the old model's");
     l.orifice("release_valve", d.release_valve, O, "the old model's");
-    l.orifice("epk_exhaust", d.epk_exhaust, O, "the old model's");
     l.orifice("accelerator", d.accelerator, O, "the old model's");
+    l.orifice("valve_way.inlet", d.valve_way.inlet, C, "with the outlet: 1000 l from 6.0 to 5.0 in 9-12 s in I, 16-20 s in II, the CIS rules; the signaller's valve is on it, [К] p. 117");
+    l.orifice("valve_way.outlet", d.valve_way.outlet, C, "with the inlet; a 5 mm leak lowers the pipe by 0.015 MPa at most, the CIS rules; the 367M's channel is narrow, [К] p. 118");
+    l.number("valve_way.inlet_volume", d.valve_way.inlet_volume, unit::litre, C, "about 4 m of a 1\" pipe");
+    l.number("valve_way.outlet_volume", d.valve_way.outlet_volume, unit::litre, C, "about 2 m of a 1 1/4\" pipe");
 }
 
 void vr483_params(List& l, Distributor483Def& d) {
@@ -261,7 +264,7 @@ void valve395_params(List& l, DriverValve395Def& d) {
     l.number("supply_seat", d.supply_seat, unit::millimetre, P, "18 mm, 3508 table 8.9; [К] fig. 80");
     l.number("supply_tail", d.supply_tail, unit::millimetre, T, "measured on [К] fig. 80: 12.4-13.6 mm");
     l.number("supply_port", d.supply_port, unit::millimetre, T, "about 80 mm², [К] p. 98");
-    l.number("supply_cd", d.supply_cd, unit::none, C, "the throughput, ПТО-2014");
+    l.number("supply_cd", d.supply_cd, unit::none, C, "a sharp-edged opening's; with the way, the CIS rules' throughput");
     l.number("supply_stroke", d.supply_stroke, unit::millimetre, P, "2.01-3.03 mm, 3508 table 8.9");
     l.number("exhaust_port", d.exhaust_port, unit::millimetre, T, "the hollow valve's bore, measured on [К] fig. 80");
     l.number("exhaust_seat", d.exhaust_seat, unit::millimetre, T, "the same bore");
@@ -284,6 +287,20 @@ void valve395_params(List& l, DriverValve395Def& d) {
     l.number("stabiliser_stroke", d.stabiliser_stroke, unit::millimetre, P, "0.8 mm, at least 0.5, 3508 table 8.9");
     l.orifice("stabiliser_hole", d.stabiliser_hole, P, "С2, [К] p. 98");
     l.number("stabiliser_volume", d.stabiliser_volume, unit::litre, C, "-");
+}
+
+void epk150_params(List& l, Epk150Def& d) {
+    l.number("piston", d.piston, unit::millimetre, T, "measured on [К] fig. 190");
+    l.number("stroke", d.stroke, unit::millimetre, P, "6-9 mm, [К] p. 307");
+    l.number("closing", d.closing, unit::kgf, P, "0.15 +0.05 -0.02 MPa, [К] pp. 230, 307");
+    l.number("spring_rate", d.spring_rate, unit::newton_per_metre, T, "spring 4 by its wire, diameter and turns on [К] fig. 190");
+    l.number("friction", d.friction, unit::newton, C, "the cuff's");
+    l.number("damping", d.damping, unit::damping, C, "-");
+    l.number("chamber", d.chamber, unit::litre, C, "over the piston, by [К] fig. 190");
+    l.orifice("hole", d.hole, P, "М, 0.8 ± 0.05 mm, [К] p. 307");
+    l.orifice("valve", d.valve, C, "valve 7: wide against hole М");
+    l.number("seat", d.seat, unit::millimetre, T, "measured on [К] fig. 190");
+    l.number("port", d.port, unit::millimetre, T, "the channel, the seat round its nut and the outlet in series, measured on [К] fig. 190");
 }
 
 } // namespace
@@ -314,6 +331,10 @@ std::vector<Param> parameters(DeviceSet& set) {
     {
         List l(out, "valve395");
         valve395_params(l, set.valve395);
+    }
+    {
+        List l(out, "epk150");
+        epk150_params(l, set.epk150);
     }
     return out;
 }
