@@ -90,19 +90,24 @@ pn::Plug292 plug_of(const DistributorPlug plug) {
 
 // The 305's valves by the line (the realistic air's step_ep_chamber):
 // not wired, the valves let go; the 395's command; or a DLL's target the
-// РК (`working`, atm) is kept at, within a band.
+// РК (`working`, atm) is kept at, within a band. The РК goes no higher than
+// a full service's cylinder, as in the realistic air (testers: the ЭПТ held
+// applying never takes the cylinders to the pipe's charge): there the brake
+// valve lets go and the lap valve holds it.
 pn::Evr305Command ep_command_of(const CarState& car, const float working) {
     if (!(car.definition->brakes.system & 2)) return pn::Evr305Command::release;
+    const float full = distributor_full_cylinder(distributor_kind(*car.definition), effective_load(car.distributor.load, car.definition->mass));
     switch (car.ep_command) {
-    case EpCommand::apply: return pn::Evr305Command::brake;
+    case EpCommand::apply: return working < full ? pn::Evr305Command::brake : pn::Evr305Command::lap;
     case EpCommand::hold: return pn::Evr305Command::lap;
     case EpCommand::release: return pn::Evr305Command::release;
     default: break;
     }
     if (car.ep < 0.0f) return pn::Evr305Command::release;
     constexpr float band = 0.03f; // atm
-    if (working < car.ep - band) return pn::Evr305Command::brake;
-    if (working > car.ep + band) return pn::Evr305Command::release;
+    const float target = (std::min)(car.ep, full);
+    if (working < target - band) return pn::Evr305Command::brake;
+    if (working > target + band) return pn::Evr305Command::release;
     return pn::Evr305Command::lap;
 }
 

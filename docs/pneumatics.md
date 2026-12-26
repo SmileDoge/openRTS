@@ -341,7 +341,10 @@ Built at stage 4 (2026-12-14).
   - the 305's command mirrors the old model's ЭПТ: no ЭПТ wired or the
     line off releases; the engine's apply, hold and release are the
     brake valve and the lap valve both on, the lap valve alone, both off;
-    a target pressure keeps РК within 0.03 atm of it. The old model's
+    a target pressure keeps РК within 0.03 atm of it. РК goes no higher
+    than the car's full service (3.8; `distributor_full_cylinder`), as in
+    today's model: however long the braking is held, the cylinder stands
+    at 3.8 (until 2026-12-25 4.9 after 400 s). The old model's
     scatter of the cars' ЭПТ filling scales the brake valve's area;
   - at each engine whose controller works the pipe, the 395 fed from a
     main reservoir of the engine's volume. Between the reservoir and the
@@ -1383,9 +1386,6 @@ Known differences (atm: kgf/cm²):
 | `wave.292`: 20 passenger cars, VI: the emergency wave of 292s | 250–340 m/s (a norm) | 227 | slower than the norm; the cause is not found |
 | `cock.front`: 2 sections, the rear one's cock open, II: the front one's pipe | 2.5–3.8 atm (testers) | 0.768 | the open cock lets out more than the 395 feeds at the norm's throughput |
 | `t07.fall`: the check from the tail (Т07), 2 sections + 60 gondolas, the last cock open 10 s: the head's fall | 0.1–0.25 atm (testers) | 0.305 | the way from the valve to the pipe takes its share; where the gauge stands is asked |
-| `ep.fill`: 20 cars with the ЭПТ, VЭ: the cylinders to 3.0 | 2.5–4 s (a norm) | 2.40 | the valve ВТ passes more than the norm's |
-| `ep.full`: the same: the cylinders after 10 s | 3.65–3.98 atm (a norm) | 4.11 | the 305 takes the cylinders to the pipe's pressure, as the textbook's does |
-| `ep.hold`: the same, held applying for 400 s: the cylinders | 3.65–3.98 atm (testers) | 4.85 | the 305 takes the cylinders to the pipe's pressure, as the textbook's does |
 | `ep.release.000`: the 305-000: the cylinder from 3.8 to 0.4 | 3.5–5.5 s (a norm) | 9.35 | the textbook's 305-000 releases in 8-10 s, the norm is today's 305s' |
 
 ### Level 5: results that depend on the pneumatics
