@@ -128,6 +128,12 @@ public:
     [[nodiscard]] std::uint16_t port() const;
     // Each open connection's traffic since it opened (the window's players).
     [[nodiscard]] std::vector<ConnectionTraffic> traffic() const;
+    // What went out and came in by kind of package and message since the
+    // start or the last reset_kinds() (KindTraffic), as the console's
+    // `packets counts` prints it: a line a kind, the largest first, with
+    // what it is a second and of the whole.
+    [[nodiscard]] std::string kinds_report() const;
+    void reset_kinds();
     // The script mods' host (null: no --mod given).
     [[nodiscard]] mods::ModHost* mods() noexcept;
     // A mod reloaded between ticks (docs/mods-api.md §9.3; the console's
@@ -181,6 +187,8 @@ private:
     double status_steps_ms_ = 0.0;
     double status_longest_ms_ = 0.0;
     std::size_t status_steps_ = 0;
+    double kinds_began_ = 0.0; // `now` when the kinds' counts began (reset_kinds)
+    std::uint64_t kinds_base_out_ = 0, kinds_base_in_ = 0; // the sockets' bytes then (TcpStats)
     // The journal's status line (players, steps, traffic, memory).
     void log_status(double now);
     // The industry's statistics: their changes when last written, and when.

@@ -851,6 +851,18 @@ std::string ServerSession::command(const std::string_view line, bool& quit) {
     const auto first = words.empty() ? std::string{} : core::fold_case(words[0]);
     if (first == "mods" || first == "mod") return mods_command(words);
     if (first == "spawn") return spawn_points_->command(words);
+    // What the sending and the receiving are made of (KindTraffic).
+    if (first == "packets" && words.size() >= 2 && core::fold_case(words[1]) == "counts") {
+        const bool reset = words.size() == 3 && core::fold_case(words[2]) == "reset";
+        if (words.size() > 3 || (words.size() == 3 && !reset)) return "usage: packets counts [reset]";
+        auto answer = kinds_report();
+        if (reset) {
+            reset_kinds();
+            answer += '\n';
+            answer += tr("counted anew from now");
+        }
+        return answer;
+    }
 #ifdef OPENRTS_SERVER_SIGNALLING
     if (first == "signalling" && signalling_) return signalling_->command(words);
     if (first == "signalling" && signalling_route_) return signalling_route_->command(words);
@@ -883,6 +895,9 @@ std::string ServerSession::command(const std::string_view line, bool& quit) {
                      "  spawn <point> place <industry>|any  cars only for one place (its number: destination)\n"
                      "  spawn <point> name <text> | move <node> <offset> <forward|back>\n"
                      "  spawn limit <trains>           the most trains of all the points together");
+        answer += '\n';
+        answer += tr("  packets counts [reset]         what went out and came in by kind of package: how many, bytes, a second, its share\n"
+                     "                                 (reset: counted anew from now)");
     }
     return answer;
 }
@@ -893,6 +908,71 @@ std::uint16_t ServerSession::port() const {
 
 std::vector<ConnectionTraffic> ServerSession::traffic() const {
     return tcp_->traffic();
+}
+
+std::string ServerSession::kinds_report() const {
+    const auto kinds = tcp_->kinds();
+    const double seconds = std::max(1.0, now_ - kinds_began_);
+    std::size_t connected = 0;
+    for (const auto& user : game_->users()) connected += user.connected ? 1 : 0;
+    std::string out;
+    for (const bool incoming : {false, true}) {
+        std::uint64_t bytes = 0, count = 0;
+        for (const auto& k : kinds) {
+            if ((k.way == KindTraffic::Way::in_tcp || k.way == KindTraffic::Way::in_udp) != incoming) continue;
+            bytes += k.bytes;
+            count += k.count;
+        }
+        if (!out.empty()) out += '\n';
+        const double kb = static_cast<double>(bytes) / 1024.0;
+        const auto packages = static_cast<unsigned long long>(count);
+        const double rate = static_cast<double>(count) / seconds;
+        const double each = connected ? kb / seconds / static_cast<double>(connected) : 0.0;
+        out += incoming ? trf("received in %.0f s: %.1f KB (%.2f KB/s), %llu packages (%.0f a second); connected now: %zu (%.2f KB/s each)", seconds, kb,
+                              kb / seconds, packages, rate, connected, each)
+                        : trf("sent in %.0f s: %.1f KB (%.2f KB/s), %llu packages (%.0f a second); connected now: %zu (%.2f KB/s each)", seconds, kb,
+                              kb / seconds, packages, rate, connected, each);
+        // The kinds of this way, TCP and UDP together, the largest first.
+        std::vector<const KindTraffic*> rows;
+        for (const auto& k : kinds)
+            if ((k.way == KindTraffic::Way::in_tcp || k.way == KindTraffic::Way::in_udp) == incoming) rows.push_back(&k);
+        std::stable_sort(rows.begin(), rows.end(), [](const KindTraffic* a, const KindTraffic* b) { return a->bytes > b->bytes; });
+        for (const auto* k : rows) {
+            const bool udp = k->way == KindTraffic::Way::out_udp || k->way == KindTraffic::Way::in_udp;
+            char kind[64];
+            if (k->message && k->kind == KindTraffic::other) {
+                std::snprintf(kind, sizeof kind, "v2 ?");
+            } else if (k->message) {
+                const auto name = net::v2::message_name(k->kind);
+                std::snprintf(kind, sizeof kind, "v2 %-4u %.*s", static_cast<unsigned>(k->kind), static_cast<int>(name.size()), name.data());
+            } else {
+                const auto name = net::package_name(static_cast<std::uint16_t>(k->kind));
+                std::snprintf(kind, sizeof kind, "0x%04X  %.*s", static_cast<unsigned>(k->kind), static_cast<int>(name.size()), name.data());
+            }
+            out += '\n';
+            out += trf("  %s %-36s %9llu %8.1f/s %10.1f KB %8.2f KB/s %5.1f %% %6.0f B each", udp ? "UDP" : "TCP", kind,
+                       static_cast<unsigned long long>(k->count), static_cast<double>(k->count) / seconds, static_cast<double>(k->bytes) / 1024.0,
+                       static_cast<double>(k->bytes) / 1024.0 / seconds, bytes ? 100.0 * static_cast<double>(k->bytes) / static_cast<double>(bytes) : 0.0,
+                       k->count ? static_cast<double>(k->bytes) / static_cast<double>(k->count) : 0.0);
+        }
+    }
+    // What the sockets took meanwhile: less than the kinds' sum by what a
+    // newer package took the place of in a slow connection's queue.
+    const auto net = tcp_->stats();
+    const double wire_out = static_cast<double>(net.bytes_out - kinds_base_out_) / 1024.0;
+    const double wire_in = static_cast<double>(net.bytes_in - kinds_base_in_) / 1024.0;
+    out += '\n';
+    out += trf("through the sockets in that time: out %.1f KB (%.2f KB/s), in %.1f KB (%.2f KB/s)", wire_out, wire_out / seconds, wire_in,
+               wire_in / seconds);
+    return out;
+}
+
+void ServerSession::reset_kinds() {
+    tcp_->reset_kinds();
+    kinds_began_ = now_;
+    const auto net = tcp_->stats();
+    kinds_base_out_ = net.bytes_out;
+    kinds_base_in_ = net.bytes_in;
 }
 
 } // namespace openrts::server

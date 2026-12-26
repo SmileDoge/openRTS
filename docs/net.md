@@ -1318,6 +1318,8 @@ skipped, so a newer peer's additions do not break an older one.
 | 35 | world_objects (server, revision 3) | the world's objects of the mods (`mods-api.md` §1.12): a JSON5 text the mods' host packs, not fields |
 | 36 | train_sound (either way, revision 4) | 1 train, 2 its structure version, 3 a car each: 1 car, 2 slot (absent 3), 3 the eight values (32 bytes, f32 little-endian), 4 travelled (f32), 5 volume (f32, absent 1) |
 | 37 | player_place (either way, revision 4) | 1 user (the server's; the client's own: absent), 2 train (absent: in no train), 3 car (its index in the train), 4 x, 5 y, 6 z (f32: the eye in the car's shape space, m), 7 heading (f32, rad about the car's up axis, 0 its front) |
+| 38 | junctions (server, revision 5) | 1 the switches' indexes (packed varints: the TDB node less one, as `0x460A` has it), 2 their branches (packed), 3 their locks (packed; absent: none locked) |
+| 39 | player_at (server, revision 5) | 1 user, 2 his place: the 40 bytes of the relayed `0x462D` after the user (the train he is in, the camera's tile, place and view) |
 | 40 | car_destinations (server, revision 5) | 1 all of it (what was told before forgotten), 2 a place each, with 1: 1 its number, 2 name, 3 its tracks, 4 purpose, 3 a car each: 1 car (its WagonId), 2 action (0 nowhere, 1 to be loaded, 2 to be unloaded), 3 by hand, 4 the place's number |
 
 The revision is 5 (4 from 2026-12-20, 3 from 2026-12-18, 2 from 2026-12-14, 1 before). The hello offers a range;
@@ -1335,10 +1337,12 @@ below). Revision 5 (2026-12-25): a console's
 consist put by its cars (`0x45F3`, `server.md`) carries each car's loads
 after its notes, and only to a server of revision 5 (an older one drops a
 place with anything after them, so it gets the place as before, without
-the loads); and the server tells where the cars go to be loaded and
+the loads); the server tells where the cars go to be loaded and
 unloaded (`car_destinations`, `cargo.md`, "Destinations"): all of it
 after the world, then the cars that changed, a second apart at most often. Only the
-server sends it; from a client it is left.
+server sends it; from a client it is left. And the server
+packs two things it says again and again (`junctions`, `player_at`: "What
+the server sends" below; an older peer gets the packages as before).
 Refusals:
 other, revision, not a hello, bad nick, nick busy, not admitted, full, wrong
 password, consoles off, not a dispatcher, broken. Goodbyes: other, kicked,
@@ -1687,6 +1691,95 @@ the old rules kicked them as silent or as flooding, often both.
   older openRTS on either side: the world place alone, as before; the
   smooth place needs the new server and both games new.
 
+**What the server sends** (2026-12-25; revision 5 for its first two
+items). The packet dumps of the event of 2026-12-19 by kind
+(`tools/mp-capture/mp_dump.py`; the busiest 10 minutes, up to 42
+connections, 1 124 KB a second out, 19 300 packages a second): players'
+places (`0x462D`) 24 % (134 bytes each, 84 of them the name), the trains'
+fast motion by UDP (`0x45EE`) 20 %, sound values (`0x463D`) 17 %, trains'
+places (`0x4603`) 8 %, the switches told round and round (`0x460A`) 8 %
+(6 200 a second, 98 % of them the bytes of the round before), the
+engineers' cabs (`0x45F6`) 8 %, the consoles' state 5 %, the voice 6 %,
+cars' views 1.3 % (84 % of them the periodic whole, unchanged). The same
+bytes as the last package of its key: 13 % of everything sent. What was
+said again unchanged goes out less since (`ServerOptions::lean_sending`,
+on; the console's `lean on|off`: off sends all of it as before, so one
+build measures both):
+
+- *The switches' round in one message* (`junctions`, 38; revision 5): the
+  40 switches of a quarter of a second in some 125 bytes, not 40 packages
+  of 17; the client's connection hands them on as the `0x460A` packages
+  they stand for (`receive()`), so the game, the bots and the console take
+  them as before. A route with fewer than 40 switches has each once a round
+  (before: the same ones again to make 40). An older peer: the packages.
+- *A player's place without his name* (`player_at`, 39; revision 5): the
+  server sends another player's place whole (`0x462D`, with the name) the
+  first time it tells a player of him since that player logged in, then
+  the place's 40 bytes alone; the client's connection puts back the name
+  it has and hands it on as `0x462D` (one whose name it never had is
+  dropped). An older peer: whole each time.
+- *The place of a standing train the server steps* (`0x4603`, with each
+  car's): to openRTS's players every 15 s while it stands where they have
+  it (before: every 1.5 s, the same bytes; with the trains standing, most
+  of what the server sent). A moving train's place, one that changed and
+  the one it stopped at go as before (every 1.5 s, a TRAFFIC train's every
+  0.5 s), and so does a standing train's for 8 s after it changed: openRTS
+  draws a train by its fast motion for 2 s after the last of it and leaves
+  the places told meanwhile, so the one told at the stop alone could leave
+  the train drawn some metres off until the next (2026-12-26). A TRAFFIC
+  train made another kind, or given, on its way ends its motion as every
+  stop does (`0x45EE` with speed 0): nobody's train is not told again, and
+  openRTS drew it on. RTS's players, and everyone when the fast positions
+  are off: as before.
+- *The whole looks of a train the server runs* (each car's lights and pipe
+  ends, its pantographs and engine): every 30 s, each train in its own
+  turn (before: every 5 s). A change goes at once as before, the world
+  carries them, an ask is answered from the server's keeping. When the
+  train's cars change, or the server takes the train to run from a player
+  (the others have its looks and doors as he last told them), they go whole
+  at once, then every 5 s for 8 s, then seldom.
+
+Left as it is: the engineer's cab (`helper_cab`, 2.6 KB each, up to 20 a
+second: its gauges and timers change all the time, so it repeats nothing;
+a smaller cab is a change of the helpers' stream itself), the consoles'
+state, the fast motion and the sound values (they change while a train
+moves; who gets them is interest management, `net-protocol-v2.md`).
+
+The console's `packets counts [reset]` (`TcpServer::kinds()`,
+`KindTraffic`) tells what went out and came in by kind since the start or
+the last reset: how many, a second, the bytes, their share, bytes each;
+TCP and UDP apart; an RTS package by its id (in a protocol v2 envelope
+too), a protocol v2 message of its own by its type (the types this openRTS
+does not know as one, `v2 ?`: a client may send any number).
+
+Measured with the bots on Kuban (2026-12-26, nothing else running;
+`openrts-bots --camera --check`, TCP only; 64 players, 24 trains, the
+console's `packets counts` over a minute, "before" being `lean off` in the
+same build, each in a run of its own, the same minute of it). S1: 16 trains the server runs, a driving bot in each, 8
+TRAFFIC trains under way and 48 more cameras, each watching a train. S2: 24
+TRAFFIC trains under way and 64 cameras:
+
+| KB/s | S1 before | S1 after | S2 before | S2 after |
+|---|---:|---:|---:|---:|
+| trains' places (`0x4603`) | 502.1 | 196.4 | 897.1 | 772.1 |
+| players' places (`0x462D`, `player_at`, `player_place`) | 217.5 | 75.8 | 760.2 | 252.2 |
+| switches told again (`0x460A`, `junctions`) | 154.4 | 27.6 | 155.8 | 28.1 |
+| engineers' cabs (`0x45F6`, `0x45E5`) | 357.3 | 329.6 | 0.0 | 0.0 |
+| cars' looks (`0x45E8`, `0x463C`, doors, lights) | 105.0 | 17.1 | 0.0 | 0.0 |
+| fast motion (`0x45EE`) | 56.3 | 57.2 | 228.5 | 229.2 |
+| sounds (`train_sound`, `0x463D`, triggers) | 38.1 | 38.7 | 0.0 | 0.0 |
+| the rest | 1.6 | 1.6 | 1.6 | 1.6 |
+| **all** | **1432.1** | **744.0** | **2043.3** | **1283.2** |
+| to a player | 22.4 | 11.6 | 31.9 | 20.1 |
+| packages a second | 19362 | 5740 | 22275 | 12633 |
+
+The four kinds lean sending touches, together: S1 979 → 317 KB a second, S2
+1 813 → 1 052; the cabs, the fast motion and the sounds it leaves alone. The
+bots' check lost nothing in any run. What is left in S2 is mostly the
+places of the moving TRAFFIC trains (`0x4603` every 0.5 s with each car's
+place, some 590 bytes, to players who have the train's motion 10 times a
+second as well): 772 of the 1 283 KB a second.
+
 **TLS on the port.** A connection that starts with `16 03` (a TLS hello:
 https, a scanner) is no player: the server tells "looks like https, not
 openRTS" once in 10 minutes with how many came, no connected and closed
@@ -1729,10 +1822,28 @@ Headless players over the real protocol and sockets
   TCP loses nothing, so a bad link shows as delays, jitter and stalls.
 - `openrts-bots --server <host:port> [--count 16] [--prefix bot]
   [--seconds 60] [--delay <ms>] [--jitter <ms>] [--rate <bytes a second>]
-  [--protocol auto|1|2] [--drive [--hand <ms>]]`: the bots against a
-  server, a line a second; with `--delay`, `--jitter` or `--rate`, through a
-  link of its own. 32 bots through 40 ms ± 20 ms on Kuban: all in the world
-  in about 8 s, a round trip of 110 ms.
+  [--protocol auto|1|2] [--drive [--hand <ms>]] [--camera --route <the
+  route's folder>] [--check]`: the bots against a server, a line a second;
+  with `--delay`, `--jitter` or `--rate`, through a link of its own. 32
+  bots through 40 ms ± 20 ms on Kuban: all in the world in about 8 s, a
+  round trip of 110 ms.
+- Cameras (`BotOptions::camera`, `--camera --route <folder>`, 2026-12-25):
+  each bot says where its camera is as the game does (`0x462D` four times
+  a second while it moves, every 5 s anyway; riding, its place in the car
+  too): a driving bot rides its train, the others watch a train each, the
+  trains shared out in turn. As the game, it asks for a train's look when
+  the train comes within 2.9 km after being 3 km off. The places come from
+  the track database of the route's folder (`BotOptions::place`). Without
+  cameras the bots get no relays that go by distance and send no places:
+  no measure of what a game costs.
+- The check (`BotOptions::check`, `--check`; `BotSwarm::check()`): every
+  bot keeps each train's place and its cars' looks as they come. At the
+  end they are compared with the world a player joining then is given (a
+  bot of the check's own, twice, 2 s apart): a train's place (a standing
+  one's exactly, a moving one's within what it runs in 2 s) and each look
+  the server keeps, byte for byte, for the trains within the bot's
+  camera's range. Lost is what is off both times with the bot's own
+  unchanged; the exit code 1 then.
 - Engineers (`BotOptions::drive`, `--drive`, step 3): a bot given a train
   the server runs (the `helper` note "at its controls", user 0) sits at its
   controls as the game's client does: `helper_input` watch for its first
@@ -1822,6 +1933,41 @@ Headless players over the real protocol and sockets
   values arriving once the link moves; a stalled client dropped by the
   server closed within seconds and its queue freed; TLS bytes on the port:
   one note, no player.
+- `openrts.net_v2` `compact()`, `openrts.server` `compact_messages()`,
+  `over_tcp(2)` (2026-12-25, revision 5): `junctions` and `player_at`
+  there and back (40 switches under a quarter of their packages' bytes, a
+  locked one, lists of different lengths refused; a place in 44 bytes, a
+  short one refused); the switches told again to a player of revision 5 in
+  one message and to one of revision 4 as packages, each once a round;
+  another player's first place whole, the next without his name, whole
+  again after a new login, whole each time to revision 4; lean sending off:
+  40 packages a round and whole places as before. Over the loopback: a
+  second player's places reach the game one after another with his name,
+  the switches as `0x460A` packages, and the server's count by kind
+  (`TcpServer::kinds()`) shows one whole place, the rest as `player_at`,
+  the switches as `junctions`.
+- `openrts.server` `standing_places()`, `changes_at_once()` (2026-12-26):
+  a standing train's place to openRTS's player every 15 s and to RTS's
+  every 1.5 s, to both every 1.5 s with lean sending or the fast positions
+  off, the place it stopped at at once. Trains that stood 40 s are cut,
+  coupled, given to a player's openRTS, driven on by him, taken back by the
+  server, taken off and put elsewhere, put anew and given at once, stopped
+  on their way by being made another kind: a second after each (five after
+  the last) what a player was told since he joined is what one joining then
+  is given: every train, its kind, its cars, its place, its cars' looks.
+  The player there takes what he is told as the game does: a train goes by
+  its fast motion for 2 s after the last of it. Run by hand as well
+  (2026-12-26, Kuban, 16 trains made by `generate` that stood for minutes):
+  the bots' `--check` 1.5–6 s after each of 15 changes from the console, the
+  points where trains appear among them, lost nothing; a watching openRTS
+  drew a cut, a coupling, chocks, a train off the track and back within a
+  frame or two. With the build of 2026-12-23 (revision 4): its openRTS and
+  bots on this server, this openRTS and bots on its server, its bots and
+  these by protocol 1: all came in and stayed, and the checks lost nothing
+  (protocol 1 has none). The same server for 8 hours of the game's time (a check outside the tests: 12
+  trains, 10 players, a train put, taken off, cut, coupled or a player in
+  anew every 20 s): its memory and what it sends an hour are the same from
+  the second hour to the eighth.
 - `openrts.net_v2` `player_place()`, `openrts.server`
   `network_steadiness()`, `proxy_protocol()` (2026-12-21): a player's
   place in his car there and back, off a train in 2 bytes, a place not

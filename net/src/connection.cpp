@@ -435,6 +435,7 @@ void RtsConnection::start_threads(const std::uintptr_t socket) {
     }
     tcp_heard_ms_ = steady_ms();
     pong_heard_ms_ = steady_ms();
+    player_names_.clear();
     ping_at_ms_ = steady_ms() - ping_period_ms; // the first at once
     ping_sequence_ = 0;
     writer_ = std::thread([this] { write_loop(); });
@@ -453,8 +454,47 @@ void RtsConnection::read_loop_v2() {
             case MessageType::legacy: {
                 const auto legacy = v2::decode_legacy(frame->body);
                 if (!legacy) return false;
+                // Another player's place with his name: the name kept for
+                // the places that come without it (PlayerAt).
+                if (legacy->id == id(Package::player_pos) && legacy->body.size() > 4 + v2::player_at_bytes) {
+                    std::uint32_t user = 0;
+                    std::memcpy(&user, legacy->body.data(), 4);
+                    const auto name = legacy->body.subspan(4 + v2::player_at_bytes);
+                    player_names_[user].assign(name.begin(), name.end());
+                }
                 std::lock_guard lock(queue_mutex_);
                 queue_.push_back({legacy->id, Bytes(legacy->body.begin(), legacy->body.end())});
+                break;
+            }
+            case MessageType::junctions: {
+                // The switches told again, several in one (revision 5):
+                // handed on as the package each stands for.
+                const auto told = v2::decode_junctions(frame->body);
+                if (!told) break;
+                std::lock_guard lock(queue_mutex_);
+                for (const auto& j : told->junctions) {
+                    WireWriter w;
+                    w.u32(j.index);
+                    w.u32(j.branch);
+                    w.u8(j.lock);
+                    queue_.push_back({id(Package::junction), w.take()});
+                }
+                break;
+            }
+            case MessageType::player_at: {
+                // Another player's place without his name (revision 5):
+                // handed on as the package it stands for, the name as his
+                // last whole one had it.
+                const auto at = v2::decode_player_at(frame->body);
+                if (!at) break;
+                const auto name = player_names_.find(at->user);
+                if (name == player_names_.end()) break;
+                WireWriter w;
+                w.u32(at->user);
+                w.bytes(ByteView(at->place.data(), at->place.size()));
+                w.bytes(name->second);
+                std::lock_guard lock(queue_mutex_);
+                queue_.push_back({id(Package::player_pos), w.take()});
                 break;
             }
             case MessageType::ping:

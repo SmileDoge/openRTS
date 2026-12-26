@@ -36,6 +36,8 @@ std::string_view message_name(const std::uint32_t type) noexcept {
     case MessageType::world_objects: return "world_objects";
     case MessageType::train_sound: return "train_sound";
     case MessageType::player_place: return "player_place";
+    case MessageType::junctions: return "junctions";
+    case MessageType::player_at: return "player_at";
     case MessageType::car_destinations: return "car_destinations";
     }
     return {};
@@ -974,6 +976,80 @@ std::optional<CarDestinations> decode_car_destinations(const ByteView body) {
         default: break;
         }
     }
+    return done(r, std::move(m));
+}
+
+// Junctions: 1 their indexes (packed), 2 their branches (packed), 3 their
+// locks (packed; absent: none locked).
+Bytes encode(const Junctions& m) {
+    Writer w;
+    std::vector<std::uint64_t> indexes, branches, locks;
+    indexes.reserve(m.junctions.size());
+    branches.reserve(m.junctions.size());
+    bool locked = false;
+    for (const auto& j : m.junctions) {
+        indexes.push_back(j.index);
+        branches.push_back(j.branch);
+        locks.push_back(j.lock);
+        locked = locked || j.lock != 0;
+    }
+    if (!indexes.empty()) {
+        w.uints(1, indexes);
+        w.uints(2, branches);
+        if (locked) w.uints(3, locks);
+    }
+    return w.take();
+}
+
+std::optional<Junctions> decode_junctions(const ByteView body) {
+    std::vector<std::uint64_t> indexes, branches, locks;
+    Reader r(body);
+    while (r.next()) {
+        switch (r.field()) {
+        case 1: indexes = r.uints(); break;
+        case 2: branches = r.uints(); break;
+        case 3: locks = r.uints(); break;
+        default: break;
+        }
+    }
+    if (!r.ok() || indexes.size() != branches.size() || (!locks.empty() && locks.size() != indexes.size())) return std::nullopt;
+    Junctions m;
+    m.junctions.reserve(indexes.size());
+    for (std::size_t i = 0; i < indexes.size(); ++i) {
+        if (indexes[i] > 0xFFFFFFFFull || branches[i] > 0xFFFFFFFFull || (!locks.empty() && locks[i] > 0xFFull)) return std::nullopt;
+        m.junctions.push_back({.index = static_cast<std::uint32_t>(indexes[i]),
+                               .branch = static_cast<std::uint32_t>(branches[i]),
+                               .lock = static_cast<std::uint8_t>(locks.empty() ? 0 : locks[i])});
+    }
+    return m;
+}
+
+// PlayerAt: 1 user, 2 his place (player_at_bytes bytes, as in player_pos).
+Bytes encode(const PlayerAt& m) {
+    Writer w;
+    w.uint_if(1, m.user);
+    w.bytes(2, ByteView(m.place.data(), m.place.size()));
+    return w.take();
+}
+
+std::optional<PlayerAt> decode_player_at(const ByteView body) {
+    PlayerAt m;
+    bool placed = false;
+    Reader r(body);
+    while (r.next()) {
+        switch (r.field()) {
+        case 1: m.user = static_cast<std::uint32_t>(r.uint()); break;
+        case 2: {
+            const auto place = r.bytes();
+            if (place.size() != m.place.size()) return std::nullopt;
+            std::copy(place.begin(), place.end(), m.place.begin());
+            placed = true;
+            break;
+        }
+        default: break;
+        }
+    }
+    if (!placed) return std::nullopt;
     return done(r, std::move(m));
 }
 

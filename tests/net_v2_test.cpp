@@ -535,6 +535,42 @@ void player_place() {
     check(!decode_player_place(encode(broken)), "player_place: a place not finite: not read");
 }
 
+// Revision 5 (2026-12-25): the switches told again several in one, another
+// player's place without his name; there and back, and how small.
+void compact() {
+    check(compact_revision == 5 && message_name(static_cast<std::uint32_t>(MessageType::junctions)) == "junctions" &&
+              message_name(static_cast<std::uint32_t>(MessageType::player_at)) == "player_at",
+          "revision 5, junctions and player_at");
+    Junctions told;
+    for (std::uint32_t k = 0; k < 40; ++k) told.junctions.push_back({.index = 2900 + k, .branch = k % 3});
+    const auto bytes = encode(told);
+    const auto back = decode_junctions(bytes);
+    check(back && back->junctions == told.junctions, "junctions: there and back");
+    // 40 packages took 15 bytes each (17 in an envelope).
+    check(bytes.size() < 40 * 15 / 4, "junctions: 40 in " + std::to_string(bytes.size()) + " bytes");
+    told.junctions[7].lock = 1;
+    const auto locked = decode_junctions(encode(told));
+    check(locked && locked->junctions == told.junctions && locked->junctions[7].lock == 1 && locked->junctions[8].lock == 0,
+          "junctions: a locked one among them");
+    const auto none = decode_junctions(encode(Junctions{}));
+    check(none && none->junctions.empty(), "junctions: none");
+    // Lists not as long as each other: not read.
+    Writer uneven;
+    uneven.uints(1, std::vector<std::uint64_t>{1, 2, 3});
+    uneven.uints(2, std::vector<std::uint64_t>{0, 1});
+    check(!decode_junctions(uneven.take()), "junctions: three switches, two branches: not read");
+    PlayerAt at{.user = 9};
+    for (std::size_t i = 0; i < at.place.size(); ++i) at.place[i] = static_cast<std::uint8_t>(200 + i);
+    const auto place = encode(at);
+    const auto there = decode_player_at(place);
+    check(there && there->user == 9 && there->place == at.place, "player_at: there and back");
+    check(place.size() <= 44, "player_at: in " + std::to_string(place.size()) + " bytes (134 with the name)");
+    Writer cut;
+    cut.uint(1, 9);
+    cut.bytes(2, ByteView(at.place.data(), 39));
+    check(!decode_player_at(cut.take()) && !decode_player_at(Bytes{}), "player_at: a short place, or none: not read");
+}
+
 int main() {
     varints();
     fields();
@@ -548,6 +584,7 @@ int main() {
     train_sound();
     player_place();
     car_destinations();
+    compact();
     if (failures == 0) std::cout << "net v2 tests passed\n";
     return failures == 0 ? 0 : 1;
 }

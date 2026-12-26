@@ -100,6 +100,15 @@ struct ServerOptions {
     // (openrts_train_motion), relayed to the others, who draw them a fifth
     // of a second behind instead of 1.75 s. Off: positions as RTS's alone.
     bool fast_positions = true;
+    // Lean sending (2026-12-25, net.md, "What the server sends"): what the
+    // server said again though nothing changed goes out less: the switches'
+    // round and the walkers' places packed for protocol v2's revision 5
+    // (v2::Junctions, v2::PlayerAt), the place of a train it steps that
+    // stands where it was told to openRTS's players every 15 s, not every
+    // 1.5 s, and the whole looks of the trains it runs every 30 s, not every
+    // 5 s; what changed goes at once, and as before for 8 s after. Off: all
+    // of it as before (the console's "lean on|off").
+    bool lean_sending = true;
     // Experimental (2026-11-28): the fast positions by UDP between this
     // server and its openRTS players (net/datagram.hpp), TCP while UDP does
     // not get through. Off: by TCP as all else.
@@ -902,6 +911,10 @@ public:
     // players are told at once.
     void set_fast_positions(bool on);
     [[nodiscard]] bool fast_positions() const noexcept { return options_.fast_positions; }
+    // Lean sending on or off (ServerOptions::lean_sending), from the next
+    // thing sent.
+    void set_lean_sending(bool on) noexcept { options_.lean_sending = on; }
+    [[nodiscard]] bool lean_sending() const noexcept { return options_.lean_sending; }
     // The fast positions by UDP on or off (ServerOptions::udp_positions).
     void set_udp_positions(bool on);
     [[nodiscard]] bool udp_positions() const noexcept { return options_.udp_positions; }

@@ -158,6 +158,7 @@ constexpr const char* help_text =
     "  kick <nick>                    drop a player\n"
     "  admit on|off                   take new players or not\n"
     "  fastpos on|off                 openRTS players send their trains' motion 10 times a second, or as RTS every 1.5 s\n"
+    "  lean on|off                    the server's sending without what repeats unchanged (on from the start); off: as before 2026-12-25\n"
     "  serverruns on|off              the server runs the trains it gives openRTS players (experimental), or their clients\n"
     "  physair on|off                 the trains the server runs: the pneumatics of parts (not ready, for checks), or the realistic air\n"
     "  derail on|off                  cars of the trains the server runs come off the rails (on by default), or never\n"
@@ -287,6 +288,7 @@ constexpr const char* help_text_ru =
     "  kick <nick>                    отключить игрока\n"
     "  admit on|off                   принимать новых игроков или нет\n"
     "  fastpos on|off                 игроки openRTS шлют движение своих поездов 10 раз в секунду или, как в RTS, раз в 1,5 с\n"
+    "  lean on|off                    отправка сервера без повторов неизменного (включена с запуска); off — как до 2026-12-25\n"
     "  serverruns on|off              поезда, которые сервер выдаёт игрокам openRTS, ведёт сервер (экспериментально)\n"
     "                                 или их клиенты\n"
     "  physair on|off                 поезда, которые ведёт сервер: пневматика из деталей (не готова, для проверки)\n"
@@ -2436,6 +2438,12 @@ static std::string run_command_unchecked(GameServer& server, ServerRoute& route,
         if (w != "on" && w != "off") return std::string("usage: fastpos on|off (now ") + (server.fast_positions() ? "on" : "off") + ")";
         server.set_fast_positions(w == "on");
         return w == "on" ? tr("fast positions on") : tr("fast positions off");
+    }
+    if (command == "lean") {
+        const auto w = lower(arg(1));
+        if (w != "on" && w != "off") return std::string("usage: lean on|off (now ") + (server.lean_sending() ? "on" : "off") + ")";
+        server.set_lean_sending(w == "on");
+        return w == "on" ? tr("lean sending on") : tr("lean sending off");
     }
     if (command == "chat") {
         if (words.size() < 2) return "usage: chat <text>";

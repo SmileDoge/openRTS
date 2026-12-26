@@ -335,7 +335,13 @@ user's PC).
    loads a placement kept), and the server loads the cars as from a consist
    of its own (`cargo.md`, "Loaded from the start"). Sent only to a server
    of revision 5: an older one takes nothing after the notes and would drop
-   the place.
+   the place. And what the server said again and again unchanged goes out
+   less (`net.md`, "What the server sends", from the event's dumps by
+   kind): the switches' round in one message (`junctions`, 38) and another
+   player's place without his name (`player_at`, 39) to a peer of revision
+   5; the place of a standing train the server steps every 15 s, the whole
+   looks of the trains it runs every 30 s, for every openRTS player. Who
+   gets the trains' detail (interest management) stays put off, below.
 3. All motion on the server: the driver's client sends its hands, moves
    them at once and draws its own train smoothly from the server's state;
    couplings, contacts, nobody's cars and handovers on the server (6–8). It

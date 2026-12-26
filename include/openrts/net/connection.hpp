@@ -10,6 +10,7 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 #include <openrts/net/v2/clock.hpp>
@@ -231,6 +232,10 @@ private:
     // Revision 3: the server's clock (under queue_mutex_), the last world.
     v2::ServerClock clock_;
     std::optional<WorldTaken> world_;
+    // Revision 5: each player's name as his last whole player_pos had it
+    // (the bytes after his place), put back into the places that come without it
+    // (v2::PlayerAt); the reader's own.
+    std::unordered_map<std::uint32_t, Bytes> player_names_;
 };
 
 // Splits "host:port"; the port defaults to 800 (RTS's).

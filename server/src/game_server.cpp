@@ -101,6 +101,24 @@ constexpr double owner_back_reach = 300.0;
 // The fast motion of a train the server runs: 10 times a second, as an
 // openRTS player sends his own by TCP (net_session.cpp).
 constexpr double motion_every = 0.1;
+// What the server said again though nothing changed, less often
+// (2026-12-25, its sending by kind measured; ServerOptions::lean_sending,
+// off: all as before): the place of a train it
+// steps that stands where it last said goes to openRTS's players again
+// every standing_place_every, not every 1.5 s (RTS's players get it as
+// before); the whole looks of a train it runs (each car's lights and pipe
+// ends, its pantographs and engine) go again every own_whole_every, not
+// every 5 s: they went on each change, come with the world and with a
+// train's look asked for, and are sent whole at once when its cars change.
+constexpr double standing_place_every = 15.0;
+constexpr double own_whole_every = 30.0;
+// Less often only what has been the same for this long (2026-12-26): after
+// a change (it stopped, was put elsewhere, its cars changed, the server
+// took it to run) its place and its looks go on as before, every 1.5 s and
+// 5 s. The first after a change may have been for nothing: openRTS draws
+// a train by its fast motion for 2 s more, so the place told at a stop
+// alone would leave it drawn wrong until the next.
+constexpr double told_as_before_for = 8.0;
 // rts_server.exe lowers a standing train's state: "Включен" 480 s after it
 // stopped, "Холодный" 1 200 s after (0x40DCDC, live capture 2026-11-05).
 constexpr double warm_after = 480.0;
@@ -299,6 +317,9 @@ struct GameServer::User {
     // asked for again within look_ask_every of that: answered once it is up.
     std::map<std::uint32_t, double> looks_given;
     std::set<std::uint32_t> looks_owed;
+    // Revision 5: the players whose place he had with their name since he
+    // logged in; their places go to him without it after (v2::PlayerAt).
+    std::set<std::uint32_t> names_told;
     // A helper (docs/server.md, "Helpers"): the train he asked to help on,
     // its engineer not yet answering, or the train he helps on and whose it
     // was then (the help ends when it is another's).
@@ -417,6 +438,13 @@ struct GameServer::Train {
     std::unique_ptr<trainplugin::LegacyDriver> dlls;
     double next_pos = 0.0;    // the server's clock: its next train_pos
     double next_motion = 0.0; // and its next fast motion (a train it runs)
+    // Its place as openRTS's players last had it by train_pos, and when (a
+    // standing train's unchanged place goes every standing_place_every).
+    std::optional<net::TrainPos> place_sent;
+    double place_sent_at = -1.0e9;
+    // When its place last changed; when its cars did, or the server took it
+    // to run: both told as before for a while after (told_as_before_for).
+    double place_changed_at = -1.0e9, looks_changed_at = -1.0e9;
     // Its cabs the server's helpers are in (helper_input watch, the
     // engineer of a train the server runs too): until when (the server's
     // clock); the cab's and the libraries' sound triggers since the cab was
@@ -2251,6 +2279,16 @@ net::Bytes pos_package(const net::SnapshotTrain& t) {
     return framed(P(Package::train_pos), net::encode_train_pos(t.id, *t.pos));
 }
 
+// A standing train's place the one last sent: the same node and way, its
+// end and each car within 5 mm (its cars settle by less than they are drawn).
+bool same_place(const net::TrainPos& a, const net::TrainPos& b) {
+    if (a.node != b.node || a.direction != b.direction || a.cars.size() != b.cars.size() || std::abs(a.offset - b.offset) > 0.005f) return false;
+    for (std::size_t i = 0; i < a.cars.size(); ++i) {
+        if (std::abs(a.cars[i].offset - b.cars[i].offset) > 0.005) return false;
+    }
+    return true;
+}
+
 } // namespace
 
 // ---- the transport's events ------------------------------------------------------
@@ -2383,6 +2421,7 @@ void GameServer::login(const ConnectionId connection, const std::string& address
     user->round_trip_ms = -1.0;
     // Another program may log in under the name: it says hello again.
     user->openrts = false;
+    user->names_told.clear();
     impl.by_connection[connection] = user->id;
 
     if (ask.v2) {
@@ -2877,6 +2916,10 @@ void GameServer::publish_structures() {
         t.structure_hash = hash;
         impl.published[tid] = t.version;
         t.looks = {}; // its cars' looks by index: of other cars now
+        // A train the server runs: each car's whole look again at once (its
+        // players lay its cars out anew; own_whole_every is long to wait).
+        t.next_view_whole = t.next_looks_whole = 0.0;
+        t.looks_changed_at = impl.now;
         net::v2::TrainStructure s{.train = static_cast<net::v2::TrainId>(tid), .version = t.version};
         s.cars.reserve(t.record.cars.size());
         for (const auto& car : t.record.cars) s.cars.push_back({static_cast<net::v2::CarId>(car.lasting), car.uid, car.flipped()});
@@ -2889,6 +2932,12 @@ void GameServer::publish_structures() {
         }
         to_v2(net::v2::MessageType::train_gone,
               net::v2::encode(net::v2::TrainGone{.train = static_cast<net::v2::TrainId>(it->first), .version = it->second}));
+        // Nobody's asks for its looks are kept any longer: a session of
+        // hours with trains put and taken off would only gather them.
+        for (auto& [uid, user] : impl.users) {
+            user.looks_given.erase(it->first);
+            user.looks_owed.erase(it->first);
+        }
         it = impl.published.erase(it);
     }
 }
@@ -3854,7 +3903,21 @@ void GameServer::handle_package(const ConnectionId connection, const std::uint16
         w.bytes(body.subspan(4, 40));
         for (std::size_t i = 0; i < 42; ++i) w.u16(i < user->nick.size() ? static_cast<std::uint16_t>(user->nick[i]) : 0);
         w.end();
-        to_playing(w.take(), user->id);
+        const auto whole = w.take();
+        // Revision 5: one who had his place with the name once gets it
+        // without (v2::PlayerAt; the event of 2026-12-19: a quarter of the
+        // server's sending was these places, 84 of their 134 bytes the name).
+        net::v2::PlayerAt at{.user = user->id};
+        std::copy_n(body.begin() + 4, at.place.size(), at.place.begin());
+        const auto bare = net::v2::encode(at);
+        for (auto& [uid, other] : impl.users) {
+            if (uid == user->id || !other.playing || !other.connection) continue;
+            if (options_.lean_sending && other.v2 && other.revision >= net::v2::compact_revision && !other.names_told.insert(user->id).second) {
+                transport_.send_message(other.connection, static_cast<std::uint32_t>(net::v2::MessageType::player_at), bare);
+            } else {
+                transport_.send(other.connection, whole);
+            }
+        }
         return;
     }
     case P(Package::state_request): {
@@ -4541,11 +4604,29 @@ void GameServer::tick(const double now) {
         // seconds, not only when it logs in again (testers 2026-11-21: the
         // dispatcher's map ran a train down the wrong track till he logged
         // in again). 40 every 0.25 s: 3000 junctions in under 20 s.
+        // Revision 5: the 40 in one message (v2::Junctions), not a package
+        // each (the event of 2026-12-19: 6 200 of them a second to 42
+        // players, 8 % of the server's sending). A route with fewer than 40:
+        // each once a round (until 2026-12-25 the same ones again to make 40).
         if (!first) {
             const auto all = impl.junction_states();
-            for (std::size_t k = 0; k < 40 && !all.empty(); ++k) {
+            net::v2::Junctions told;
+            std::vector<net::Bytes> packages;
+            const bool lean = options_.lean_sending;
+            for (std::size_t k = 0; k < 40 && (lean ? k < all.size() : !all.empty()); ++k) {
                 if (impl.junction_resync >= all.size()) impl.junction_resync = 0;
-                to_playing(junction_package(all[impl.junction_resync++]));
+                const auto& j = all[impl.junction_resync++];
+                told.junctions.push_back({.index = j.index, .branch = j.branch, .lock = j.lock});
+                packages.push_back(junction_package(j));
+            }
+            const auto message = net::v2::encode(told);
+            for (auto& [_, user] : impl.users) {
+                if (!user.playing || !user.connection || packages.empty()) continue;
+                if (lean && user.v2 && user.revision >= net::v2::compact_revision) {
+                    transport_.send_message(user.connection, static_cast<std::uint32_t>(net::v2::MessageType::junctions), message);
+                } else {
+                    for (const auto& one : packages) transport_.send(user.connection, one);
+                }
             }
         }
     }
@@ -5163,6 +5244,13 @@ bool GameServer::run_by_server(const std::uint32_t id, const bool server, std::s
     t->run.train->set_asleep(false);
     t->by_server = true;
     t->next_pos = impl.now;
+    // The others have it as its player's openRTS last told it; what an
+    // earlier run here sent of it says nothing now: its place, its cars'
+    // looks and doors told anew at once.
+    t->place_sent.reset();
+    t->next_view_whole = t->next_looks_whole = 0.0;
+    t->looks_changed_at = impl.now;
+    t->doors_sent.clear();
     impl.note(t->dlls ? trf("train %u: run by the server, its DLLs in the host here", static_cast<unsigned>(id))
                       : trf("train %u: run by the server, no DLLs", static_cast<unsigned>(id)));
     return true;
@@ -5834,8 +5922,27 @@ void GameServer::step_own_trains(const double dt) {
         if (impl.now >= t->next_pos || (was_moving && !moving)) {
             t->next_pos = impl.now + (t->traffic_driven() && moving ? 0.5 : 1.5);
             const auto bytes = pos_package(t->record);
-            for (auto& [uid, user] : impl.users)
-                if (user.playing && user.connection) transport_.send(user.connection, bytes);
+            // A standing train's place that is where openRTS's players have
+            // it goes to them only every standing_place_every (until
+            // 2026-12-25 every 1.5 s, the same bytes again: most of what the
+            // server sent with its trains standing). A moving train's, one
+            // that changed and the one it stopped at go as before, and for
+            // told_as_before_for after; so do all of them to RTS's players,
+            // and to everyone without the fast positions.
+            const bool stopped = was_moving && !moving;
+            const bool changed = moving || !t->place_sent || !same_place(*pos, *t->place_sent);
+            if (stopped || changed) t->place_changed_at = impl.now;
+            const bool open = !options_.lean_sending || impl.now < t->place_changed_at + told_as_before_for ||
+                              impl.now >= t->place_sent_at + standing_place_every;
+            if (open) {
+                t->place_sent_at = impl.now;
+                t->place_sent = *pos;
+            }
+            for (auto& [uid, user] : impl.users) {
+                if (!user.playing || !user.connection) continue;
+                if (!open && user.openrts && options_.fast_positions) continue;
+                transport_.send(user.connection, bytes);
+            }
         }
     }
     // A coupling's items that took their time (JointTimer): the end cock
@@ -5945,13 +6052,20 @@ void GameServer::send_own_cabs() {
 // openRTS sends it (NetSession's send_sound, send_view, the helpers' F5):
 // every exterior trigger (sound_trigger, slot 3), the sounds' values every
 // 0.2 s when they changed, each car's lights and pipe ends on a change (at
-// most 4 times a second) and whole every 5 s, and to its helpers its cars'
-// air and forces every 0.5 s (openrts_helper_cars).
+// most 4 times a second) and whole every own_whole_every (an owner's openRTS
+// every 5 s: the server keeps his cars' looks by them) and at once when its
+// cars change, and to its helpers its cars' air and forces every 0.5 s
+// (openrts_helper_cars).
 void GameServer::send_own_looks() {
     auto& impl = *impl_;
     const auto to_playing = [&](const net::Bytes& bytes, const bool views_only) {
         for (const auto& [_, user] : impl.users)
             if (user.playing && user.connection && (!views_only || user.views())) transport_.send(user.connection, bytes);
+    };
+    // Until its cars' whole looks go again.
+    const auto whole_every = [&](const std::uint32_t id, const Train& t) {
+        if (!options_.lean_sending || impl.now < t.looks_changed_at + told_as_before_for) return 5.0;
+        return own_whole_every + static_cast<double>(id % 8);
     };
     // The lights' world: the night by the clock (RTS's is_night by its sun;
     // 6:00 to 20:00 the day here), the weather.
@@ -6015,10 +6129,10 @@ void GameServer::send_own_looks() {
         }
         // 1c. Each car's pantographs as its DLL raises them and a diesel's
         // engine running, as an owner's openRTS sends them (car_state, on a
-        // change and whole every 5 s; 2026-11-30: they stood down).
+        // change and whole every own_whole_every; 2026-11-30: they stood down).
         if (consist) {
             const bool whole = impl.now >= t.next_looks_whole;
-            if (whole) t.next_looks_whole = impl.now + 5.0;
+            if (whole) t.next_looks_whole = impl.now + whole_every(id, t);
             t.looks_sent.resize(n, {0xFF, false});
             for (std::size_t car = 0; car < n; ++car) {
                 const auto* out = consist->output(car);
@@ -6069,7 +6183,8 @@ void GameServer::send_own_looks() {
         bool whole = false;
         if (impl.now >= t.next_view_whole) {
             whole = true;
-            t.next_view_whole = impl.now + 5.0;
+            // Each train's in its own turn (not every train's cars at one tick).
+            t.next_view_whole = impl.now + whole_every(id, t);
         }
         if (whole || impl.now >= t.next_view) {
             t.next_view = impl.now + 0.25;
@@ -6746,6 +6861,26 @@ void GameServer::drive_traffic() {
                     if (const auto pos = net::position_of(*t.run.train)) t.record.pos = *pos;
                     t.record.stands = true;
                     t.stood_at = impl.now;
+                    // As every stop, its motion's last word first
+                    // (2026-12-26): openRTS draws the train on by the
+                    // motion for 2 s and leaves the place below, and nobody
+                    // tells a standing train's place again when it is
+                    // nobody's now.
+                    if (options_.fast_positions && t.record.pos) {
+                        net::OpenrtsMotion m;
+                        m.train = id;
+                        // A millisecond after what it may have sent in this
+                        // step of the game's clock: the same time again
+                        // would be left as a repeat.
+                        m.sent_ms = static_cast<std::uint32_t>(static_cast<std::uint64_t>(std::llround(impl.run_clock * 1000.0) + 1) & 0xFFFFFFFFull);
+                        m.node = t.record.pos->node;
+                        m.offset = t.record.pos->offset;
+                        m.direction = t.record.pos->direction;
+                        m.server_us = steady_us();
+                        const auto stop = framed(P(Package::openrts_train_motion), net::encode_openrts_motion(m));
+                        for (auto& [_, user] : impl.users)
+                            if (user.playing && user.connection && user.openrts) transport_.send(user.connection, stop);
+                    }
                     const auto bytes = pos_package(t.record);
                     for (auto& [_, user] : impl.users)
                         if (user.playing && user.connection) transport_.send(user.connection, bytes);

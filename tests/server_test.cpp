@@ -3208,6 +3208,502 @@ void transport_steadiness() {
     client.close();
 }
 
+// Revision 5 (2026-12-25): what the server says again and again made
+// smaller for those who agreed on it: the switches told round and round
+// several in one message, another player's place without his name once he
+// was told it; a player of revision 4 gets the packages as before.
+void compact_messages() {
+    namespace v2 = net::v2;
+    using v2::MessageType;
+    auto network = switch_track();
+    Recorder rec;
+    server::ServerOptions options;
+    options.route_id = "testroute";
+    options.description = server::game_description("TestRoute", 1);
+    options.counts = {20, 0, 1, 2};
+    options.protocol = 2;
+    server::GameServer game(rec, options, *network, nullptr);
+    double now = 0.0;
+    game.tick(now);
+    const auto type = [](const MessageType m) { return static_cast<std::uint32_t>(m); };
+    // An openRTS player without a train, in play, of the newest revision he says.
+    const auto join = [&](const server::ConnectionId c, const std::string& nick, const std::uint32_t newest) {
+        game.connected(c, "127.0.0.1:" + std::to_string(c));
+        game.received_message(c, type(MessageType::hello), v2::encode(v2::Hello{.newest = newest, .program = "test", .nick = nick}));
+        game.received(c, P(Package::openrts_hello), net::encode_openrts_hello(net::openrts_player_features));
+        game.received(c, P(Package::snapshot), {});
+        rec.out[c].clear();
+        rec.messages[c].clear();
+    };
+    const auto of_type = [&](const server::ConnectionId c, const MessageType m) {
+        std::vector<v2::Message> got;
+        for (auto& message : rec.messages[c])
+            if (message.type == static_cast<std::uint32_t>(m)) got.push_back(std::move(message));
+        rec.messages[c].clear();
+        return got;
+    };
+    join(1, "Ann", v2::revision);
+    join(2, "Bob", v2::revision);
+    join(3, "Old", 4);
+    std::map<std::string, server::UserSummary> users;
+    for (const auto& u : game.users()) users[u.nick] = u;
+    check(users["Ann"].playing && users["Ann"].revision == v2::revision && users["Old"].playing && users["Old"].revision == 4,
+          "compact: Ann and Bob of revision 5, Old of 4, in play");
+    // The switches told again: the track's one switch, once a round.
+    game.tick(now += 0.3);
+    rec.out.clear();
+    rec.messages.clear();
+    game.tick(now += 0.3);
+    {
+        const auto got = of_type(1, MessageType::junctions);
+        const auto told = got.size() == 1 ? v2::decode_junctions(got[0].body) : std::nullopt;
+        check(told && told->junctions.size() == 1 && told->junctions[0].index == 19 && !has(take(rec, 1), P(Package::junction)),
+              "compact: the switches told again to revision 5 in one message, no package");
+        const auto old = take(rec, 3);
+        std::size_t packages = 0;
+        for (const auto& g : old) packages += g.id == P(Package::junction) ? 1 : 0;
+        check(packages == 1 && of_type(3, MessageType::junctions).empty(), "compact: to revision 4 as a package, once a round");
+    }
+    // Another player's place: whole the first time, without the name after.
+    const auto place = [](const float x) {
+        net::PlayerPosition p;
+        p.train = 0;
+        p.tile_x = -3;
+        p.tile_z = 7;
+        p.x = x;
+        p.y = 2.0f;
+        p.z = 50.0f;
+        return net::encode_player_pos(p);
+    };
+    rec.out.clear();
+    rec.messages.clear();
+    game.received(2, P(Package::player_pos), place(10.0f));
+    {
+        const auto ann = take(rec, 1);
+        const auto other = ann.size() == 1 && ann[0].id == P(Package::player_pos) ? net::decode_other_player(ann[0].body) : std::nullopt;
+        check(other && other->user == users["Bob"].id && other->nick == u"Bob" && other->x == 10.0f && of_type(1, MessageType::player_at).empty(),
+              "compact: Bob's first place to Ann whole, with his name");
+        check(has(take(rec, 3), P(Package::player_pos)) && rec.out[2].empty(), "compact: and to Old; not back to Bob");
+    }
+    const auto second = place(11.5f);
+    game.received(2, P(Package::player_pos), second);
+    {
+        const auto got = of_type(1, MessageType::player_at);
+        const auto at = got.size() == 1 ? v2::decode_player_at(got[0].body) : std::nullopt;
+        check(at && at->user == users["Bob"].id && std::equal(at->place.begin(), at->place.end(), second.begin() + 4) && take(rec, 1).empty(),
+              "compact: his next place to Ann without the name (" + std::to_string(got.empty() ? 0 : got[0].body.size()) + " bytes)");
+        const auto old = take(rec, 3);
+        const auto other = old.size() == 1 && old[0].id == P(Package::player_pos) ? net::decode_other_player(old[0].body) : std::nullopt;
+        check(other && other->nick == u"Bob" && other->x == 11.5f && of_type(3, MessageType::player_at).empty(),
+              "compact: to Old whole each time");
+    }
+    // Ann logs in again: his place whole once more.
+    game.closed(1);
+    join(4, "Ann", v2::revision);
+    game.received(2, P(Package::player_pos), place(12.0f));
+    {
+        const auto ann = take(rec, 4);
+        const auto other = ann.size() == 1 && ann[0].id == P(Package::player_pos) ? net::decode_other_player(ann[0].body) : std::nullopt;
+        check(other && other->nick == u"Bob" && other->x == 12.0f && of_type(4, MessageType::player_at).empty(),
+              "compact: Ann in again: Bob's place whole again");
+        game.received(2, P(Package::player_pos), place(12.5f));
+        check(of_type(4, MessageType::player_at).size() == 1 && take(rec, 4).empty(), "compact: then without the name");
+    }
+    // Lean sending off (the console's "lean off"): all of it as before.
+    check(game.lean_sending(), "compact: lean sending on from the start");
+    game.set_lean_sending(false);
+    game.received(2, P(Package::player_pos), place(13.0f));
+    {
+        const auto ann = take(rec, 4);
+        const auto other = ann.size() == 1 && ann[0].id == P(Package::player_pos) ? net::decode_other_player(ann[0].body) : std::nullopt;
+        check(other && other->nick == u"Bob" && other->x == 13.0f && of_type(4, MessageType::player_at).empty(),
+              "compact: lean sending off: Bob's place to Ann whole");
+    }
+    rec.out.clear();
+    rec.messages.clear();
+    game.tick(now += 0.3);
+    {
+        std::size_t packages = 0;
+        for (const auto& g : take(rec, 4)) packages += g.id == P(Package::junction) ? 1 : 0;
+        check(packages == 40 && of_type(4, MessageType::junctions).empty(),
+              "compact: lean sending off: the switches a package each, 40 a round as before (" + std::to_string(packages) + ")");
+    }
+    game.set_lean_sending(true);
+    game.received(2, P(Package::player_pos), place(13.5f));
+    check(of_type(4, MessageType::player_at).size() == 1 && take(rec, 4).empty(), "compact: lean sending on again: without the name");
+}
+
+// Lean sending, the trains' part (2026-12-25): the place of a train the
+// server steps that stands where it last said goes to openRTS's players
+// every 15 s, not every 1.5 s. RTS's players get it as before, and so does
+// everyone with lean sending off or without the fast positions; the place
+// it stopped at goes to all at once.
+void standing_places() {
+    auto network = switch_track();
+    const auto car = car_definition();
+    Recorder rec;
+    server::ServerOptions options;
+    options.route_id = "testroute";
+    server::GameServer game(rec, options, *network, nullptr);
+    std::string error;
+    double now = 0.0;
+    game.tick(now);
+    const auto run = [&](const double seconds) {
+        for (double t = 0.0; t < seconds; t += 0.05) game.tick(now += 0.05);
+    };
+    // Train 1 is the server's (TRAFFIC, not told to go yet); train 2 is
+    // Carl's, who plays RTS (no hello); Alice plays openRTS and watches.
+    check(game.add_train(new_train(car, 1, 45.0, 101), error) == 1u, "standing: train 1: " + error);
+    check(game.set_kind(1, 2, error), "standing: train 1 made TRAFFIC: " + error);
+    check(game.add_train(new_train(car, 2, 80.0, 102), error) == 2u, "standing: train 2: " + error);
+    game.connected(1, "127.0.0.1:1");
+    game.received(1, P(Package::login), login(u"Alice"));
+    take_reply(rec, 1);
+    game.received(1, P(Package::openrts_hello), net::encode_openrts_hello());
+    game.received(1, P(Package::snapshot), {});
+    game.connected(2, "127.0.0.1:2");
+    game.received(2, P(Package::login), login(u"Carl"));
+    take_reply(rec, 2);
+    check(game.assign(2, "Carl", error), "standing: train 2 to Carl: " + error);
+    game.received(2, P(Package::snapshot), {});
+    // Train 1's places a player was sent since the last look, and the last.
+    struct Places {
+        std::size_t count = 0;
+        net::Bytes last;
+    };
+    const auto places = [&](const server::ConnectionId c) {
+        Places out;
+        for (const auto& g : take(rec, c)) {
+            if (g.id != P(Package::train_pos)) continue;
+            if (const auto pos = net::decode_train_pos(g.body); pos && pos->train == 1) {
+                ++out.count;
+                out.last = g.body;
+            }
+        }
+        return out;
+    };
+    // Two of them the same place (a standing train's cars settle by less
+    // than 5 mm, which is not sent again).
+    const auto same = [](const Places& a, const Places& b) {
+        const auto pa = net::decode_train_pos(a.last);
+        const auto pb = net::decode_train_pos(b.last);
+        return pa && pb && pa->pos.node == pb->pos.node && pa->pos.direction == pb->pos.direction &&
+               std::abs(pa->pos.offset - pb->pos.offset) < 0.006f && std::abs(pa->pos.speed) < 0.02f && std::abs(pb->pos.speed) < 0.02f;
+    };
+    const auto counts = [](const Places& alice, const Places& carl) {
+        return " (" + std::to_string(alice.count) + " to the openRTS player, " + std::to_string(carl.count) + " to RTS's)";
+    };
+    run(12.0); // as before while it is new, then seldom
+    (void)places(1);
+    (void)places(2);
+    check(game.lean_sending(), "standing: lean sending on from the start");
+    run(34.0);
+    auto alice = places(1);
+    auto carl = places(2);
+    check(alice.count >= 2 && alice.count <= 3, "standing: a standing train's place to an openRTS player every 15 s" + counts(alice, carl));
+    check(carl.count >= 20 && carl.count <= 24, "standing: to RTS's player every 1.5 s as before" + counts(alice, carl));
+    check(same(alice, carl), "standing: the same place to both");
+    // Lean sending off: every 1.5 s to both.
+    game.set_lean_sending(false);
+    run(6.0);
+    alice = places(1);
+    carl = places(2);
+    check(alice.count >= 3 && alice.count == carl.count, "standing: lean sending off: every 1.5 s to both" + counts(alice, carl));
+    game.set_lean_sending(true);
+    // Without the fast positions the places are all an openRTS player has
+    // of the train: as before.
+    game.set_fast_positions(false);
+    run(6.0);
+    alice = places(1);
+    carl = places(2);
+    check(alice.count >= 3 && alice.count == carl.count, "standing: without the fast positions every 1.5 s to both" + counts(alice, carl));
+    game.set_fast_positions(true);
+    run(3.0);
+    (void)places(1);
+    (void)places(2);
+    // It goes and is stopped: every place while it moves, the one it
+    // stopped at, then the long wait again.
+    check(game.traffic_go(1, true, error), "standing: told to go: " + error);
+    run(4.0);
+    alice = places(1);
+    carl = places(2);
+    check(alice.count >= 4 && alice.count + 1 >= carl.count, "standing: a moving train's every place to both" + counts(alice, carl));
+    check(game.traffic_go(1, false, error), "standing: stopped: " + error);
+    run(25.0);
+    float speed = 1.0f;
+    for (const auto& t : game.trains())
+        if (t.id == 1) speed = t.speed;
+    alice = places(1);
+    carl = places(2);
+    check(std::abs(speed) < 0.01f && same(alice, carl) && alice.count < carl.count,
+          "standing: the place it stopped at reached the openRTS player, then the wait" + counts(alice, carl));
+}
+
+// Lean sending costs nobody what he sees (2026-12-26): trains that stood
+// long enough to be told seldom are cut, coupled, given, driven, taken
+// back, put elsewhere, stopped on the way and put anew; soon after each what
+// Ann was told since she joined is what one joining then is given: every
+// train, its kind, its cars, its place and its cars' looks.
+void changes_at_once() {
+    namespace v2 = net::v2;
+    using v2::MessageType;
+    auto network = simulation::straight_test_track(4000.0);
+    const auto car = car_definition();
+    Recorder rec;
+    server::ServerOptions options;
+    options.route_id = "testroute";
+    options.description = server::game_description("TestRoute", 1);
+    options.protocol = 2;
+    options.silence_limit = 1.0e9; // these players send no pings
+    server::GameServer game(rec, options, *network, nullptr);
+    // No route's files: the server runs trains with content only.
+    core::Vfs vfs;
+    game.set_content(&vfs, {}, nullptr);
+    std::string error;
+    double now = 0.0;
+    game.tick(now);
+    const auto join = [&](const server::ConnectionId c, const std::string& nick) {
+        game.connected(c, "127.0.0.1:" + std::to_string(c));
+        game.received_message(c, static_cast<std::uint32_t>(MessageType::hello), v2::encode(v2::Hello{.program = "test", .nick = nick}));
+        game.received(c, P(Package::openrts_hello), net::encode_openrts_hello(net::openrts_player_features));
+        rec.out[c].clear();
+        rec.messages[c].clear();
+        game.received(c, P(Package::snapshot), {});
+    };
+    struct Seen {
+        std::uint16_t kind{};
+        std::size_t cars{};
+        std::optional<net::TrainPos> pos;
+        double pos_at = -1.0; // when it was last told
+        double fast_at = -1.0e9; // its fast motion's last
+        std::map<std::uint32_t, net::OpenrtsCarView> views;
+        std::map<std::uint32_t, double> views_at;
+    };
+    using World = std::map<std::uint32_t, Seen>;
+    // One package of the game into what is known of the trains; the trains
+    // whose cars changed (the game asks for their looks again).
+    const auto hear = [&](World& w, const std::uint16_t id, const net::ByteView body) {
+        std::vector<std::uint32_t> ask;
+        switch (id) {
+        case P(Package::train_add):
+            if (const auto t = net::decode_train_add(body)) {
+                w[t->id] = {.kind = t->kind, .cars = t->cars.size()};
+                ask.push_back(t->id);
+            }
+            break;
+        case P(Package::train_info):
+            if (const auto i = net::decode_train_info(body); i && w.contains(i->train)) w[i->train].kind = i->kind;
+            break;
+        case P(Package::train_pos):
+        case P(Package::train_pos_forced):
+            // As the game: another car count is left (NetSession::position).
+            // The game draws a train by its fast motion for 2 s after the
+            // last of it, and leaves the places told meanwhile.
+            if (const auto p = net::decode_train_pos(body); p && w.contains(p->train) && p->pos.cars.size() == w[p->train].cars) {
+                auto& t = w[p->train];
+                t.pos_at = now;
+                if (now - t.fast_at >= 2.0) t.pos = p->pos;
+            }
+            break;
+        case P(Package::openrts_train_motion):
+            if (const auto m = net::decode_openrts_motion(body); m && w.contains(m->train) && w[m->train].pos) {
+                auto& t = w[m->train];
+                t.fast_at = now;
+                t.pos->node = m->node;
+                t.pos->offset = m->offset;
+                t.pos->direction = m->direction;
+                t.pos->speed = m->speed;
+            }
+            break;
+        case P(Package::train_remove):
+            if (const auto r = net::decode_train_remove(body)) w.erase(r->train);
+            break;
+        case P(Package::uncouple):
+            if (const auto u = net::decode_uncouple(body); u && w.contains(u->train)) {
+                auto& t = w[u->train];
+                const auto part = static_cast<std::size_t>(u->side == 0 ? t.cars - u->car : u->car);
+                t.cars -= part;
+                t.views.clear();
+                w[u->part] = {.kind = t.kind, .cars = part};
+                ask = {u->train, u->part};
+            }
+            break;
+        case P(Package::couple):
+            if (const auto c = net::decode_couple(body); c && w.contains(c->a) && w.contains(c->b)) {
+                w[c->a].cars += w[c->b].cars;
+                w[c->a].views.clear();
+                w.erase(c->b);
+                ask = {c->a};
+            }
+            break;
+        case P(Package::openrts_car_view):
+            if (const auto v = net::decode_openrts_car_view(body); v && w.contains(v->train)) {
+                w[v->train].views[v->car] = *v;
+                w[v->train].views_at[v->car] = now;
+            }
+            break;
+        default: break;
+        }
+        return ask;
+    };
+    const auto read_world = [&](const server::ConnectionId c) {
+        World w;
+        for (const auto& message : rec.messages[c]) {
+            if (message.type != static_cast<std::uint32_t>(MessageType::world)) continue;
+            const auto world = v2::decode_world(message.body);
+            if (!world) continue;
+            net::WireWriter packed;
+            for (const auto& p : world->packages) packed.frame(p.id, p.body);
+            for (const auto& t : net::read_snapshot(packed.take()).snapshot.trains) w[t.id] = {.kind = t.kind, .cars = t.cars.size(), .pos = t.pos, .pos_at = now};
+            for (const auto& l : world->looks) (void)hear(w, l.id, l.body);
+        }
+        rec.out[c].clear();
+        rec.messages[c].clear();
+        return w;
+    };
+    join(1, "Ann");
+    World ann = read_world(1);
+    const auto run = [&](const double seconds) {
+        for (double t = 0.0; t < seconds - 1e-6; t += 0.05) {
+            game.tick(now += 0.05);
+            for (const auto& g : take(rec, 1))
+                for (const auto train : hear(ann, g.id, g.body)) game.received(1, P(Package::state_request), net::encode_state_request(2, train));
+        }
+    };
+    server::ConnectionId newcomer = 100;
+    const auto same_as_joiner = [&](const std::string& what) {
+        join(++newcomer, "New" + std::to_string(newcomer));
+        const auto truth = read_world(newcomer);
+        game.closed(newcomer);
+        check(truth.size() == game.trains().size() && !truth.empty(), "changes: " + what + ": the joiner's world has the server's trains");
+        for (const auto& [id, _] : ann) check(truth.contains(id), "changes: " + what + ": Ann has train " + std::to_string(id) + ", which is no more");
+        for (const auto& [id, want] : truth) {
+            const auto it = ann.find(id);
+            const auto named = "changes: " + what + ": train " + std::to_string(id);
+            if (it == ann.end()) {
+                check(false, named + ": Ann has it not");
+                continue;
+            }
+            const auto& have = it->second;
+            check(have.kind == want.kind && have.cars == want.cars, named + ": its kind and cars (" + std::to_string(have.kind) + ", " +
+                                                                        std::to_string(have.cars) + "; " + std::to_string(want.kind) + ", " +
+                                                                        std::to_string(want.cars) + ")");
+            check(have.pos && want.pos && have.pos->node == want.pos->node && have.pos->direction == want.pos->direction &&
+                      std::abs(have.pos->offset - want.pos->offset) < 0.006f,
+                  named + ": its place (" + (have.pos ? std::to_string(have.pos->offset) : "none") + ", " +
+                      (want.pos ? std::to_string(want.pos->offset) : "none") + ")");
+            check(have.pos && std::abs(have.pos->speed) < 0.01f, named + ": Ann has it standing (all of them stand)");
+            for (const auto& [n, view] : want.views) {
+                const auto mine = have.views.find(n);
+                check(mine != have.views.end() && mine->second.lights == view.lights && mine->second.pipe_ends == view.pipe_ends,
+                      named + ": the look of car " + std::to_string(n) + (mine == have.views.end() ? " never came" : " is another"));
+            }
+        }
+    };
+    // Train `s` the server runs, `n` nobody's, `b` Bob's own openRTS's.
+    const auto s = game.add_train(new_train(car, 1, 500.0, 101), error);
+    const auto n = game.add_train(new_train(car, 1, 1000.0, 102), error);
+    const auto b = game.add_train(new_train(car, 1, 1500.0, 103), error);
+    check(s && n && b && game.run_by_server(*s, true, error), "changes: the trains, the server's run: " + error);
+    if (!s || !n || !b) return;
+    join(2, "Bob");
+    check(game.assign(*b, "Bob", error), "changes: Bob's train: " + error);
+    run(2.0);
+    same_as_joiner("put on the track");
+    check(ann[*s].views.size() == 2, "changes: the look of the train the server runs came by itself");
+    run(40.0);
+    check(now - ann[*s].pos_at > 1.6, "changes: its standing place is told seldom by now (" + std::to_string(now - ann[*s].pos_at) + " s ago)");
+    same_as_joiner("stood 40 s");
+
+    // Cut, then coupled, by the dispatcher.
+    check(game.cut(*s, 1, error), "changes: cut: " + error);
+    run(1.0);
+    std::uint32_t part = 0;
+    for (const auto& t : game.trains())
+        if (t.id != *s && t.id != *n && t.id != *b) part = t.id;
+    check(part != 0 && ann[*s].views.size() == 1 && ann[part].views.size() == 1, "changes: cut: both parts' looks within a second");
+    same_as_joiner("cut");
+    run(40.0);
+    check(game.couple(*s, part, error), "changes: coupled: " + error);
+    run(1.0);
+    check(ann[*s].views.size() == 2, "changes: coupled: the look of the whole train within a second");
+    same_as_joiner("coupled");
+    run(40.0);
+
+    // Given to Bob to run on his own openRTS, driven 60 m on by him, its
+    // hoses as he left them; then taken from him and run by the server.
+    const auto ends_here = ann[*s].views[0].pipe_ends;
+    check(game.run_by_server(*s, false, error) && game.assign(*s, "Bob", error), "changes: given to Bob's openRTS: " + error);
+    run(1.0);
+    same_as_joiner("given");
+    if (auto driven = ann[*s].pos) {
+        driven->offset += 60.0f;
+        for (auto& c : driven->cars) c.offset += 60.0;
+        game.received(2, P(Package::train_pos), net::encode_train_pos(*s, *driven));
+        game.received(2, P(Package::train_stands), net::encode_train_id(*s));
+    }
+    for (const std::uint32_t c : {0u, 1u})
+        game.received(2, P(Package::openrts_car_view), net::encode_openrts_car_view({.train = *s, .car = c, .whole = true, .pipe_ends = std::uint8_t{0x3C}}));
+    run(1.0);
+    check(ann[*s].views[0].pipe_ends == std::uint8_t{0x3C}, "changes: Bob's word on its hoses with Ann");
+    same_as_joiner("driven by Bob");
+    run(40.0);
+    check(game.unassign(*s, error) && game.run_by_server(*s, true, error), "changes: taken from Bob, run by the server: " + error);
+    const double taken = now;
+    run(1.0);
+    check(ann[*s].views_at[0] > taken && ann[*s].views_at[1] > taken && ann[*s].views[0].pipe_ends == ends_here,
+          "changes: taken back: its cars' looks from the server at once, not Bob's");
+    check(ann[*s].pos_at > taken, "changes: taken back: its place told at once");
+    same_as_joiner("taken back");
+    run(40.0);
+
+    // Off the track and put elsewhere; another put anew, as the points
+    // where trains appear do, and given at once.
+    check(game.remove_train(*n, error), "changes: taken off: " + error);
+    auto elsewhere = new_train(car, 1, 2000.0, 102);
+    const auto again = game.add_train(std::move(elsewhere), error);
+    const auto fresh = game.add_train(new_train(car, 1, 2500.0, 2001), error);
+    check(again && fresh && game.run_by_server(*fresh, true, error) && game.assign(*fresh, "Bob", error), "changes: put elsewhere, a new one: " + error);
+    if (!again || !fresh) return;
+    run(1.0);
+    check(ann[*fresh].views.size() == 2, "changes: the new train's look within a second");
+    same_as_joiner("put elsewhere, a new one put and given");
+    run(40.0);
+
+    // A TRAFFIC train stopped on its way by being made another: the game
+    // draws a train by its fast motion for 2 s after the last of it and
+    // leaves the places told meanwhile, so its motion's stop, or a place
+    // told later, is what puts it where it stands.
+    for (const bool to_server : {true, false}) {
+        const auto what = std::string(to_server ? "run by the server" : "made nobody's") + " on its way";
+        check(game.set_kind(*again, 2, error) && game.traffic_go(*again, true, error), "changes: TRAFFIC: " + error);
+        run(12.0);
+        float speed = 0.0f;
+        for (const auto& t : game.trains())
+            if (t.id == *again) speed = t.speed;
+        check(std::abs(speed) > 1.0f, "changes: TRAFFIC goes (" + std::to_string(speed) + " m/s)");
+        if (to_server) {
+            game.traffic_go(*again, false, error);
+            check(game.set_kind(*again, 1, error), "changes: " + what + ": " + error);
+            game.tick(now += 0.05);
+            check(game.run_by_server(*again, true, error), "changes: " + what + ": " + error);
+        } else {
+            check(game.set_kind(*again, 0, error), "changes: " + what + ": " + error);
+        }
+        const double stopped = now;
+        run(1.0);
+        same_as_joiner(what);
+        run(4.0);
+        if (to_server)
+            check(ann[*again].pos_at > stopped + 2.1, "changes: " + what + ": its place told once more after the motion (" +
+                                                          std::to_string(ann[*again].pos_at - stopped) + " s)");
+        same_as_joiner(what + ", 5 s");
+        if (to_server) check(game.run_by_server(*again, false, error), "changes: nobody's again: " + error);
+        run(40.0);
+    }
+    same_as_joiner("at the end");
+}
+
 // Over TCP with openRTS's own client: the reply, the assignment, the world;
 // by the protocol the server speaks (1: RTS's, the client falls back to
 // it; 2: openRTS's v2, its train structures and pings as well).
@@ -3320,6 +3816,68 @@ void over_tcp(const int protocol) {
             const auto clock = client.server_clock();
             check(clock.ready && std::llabs(clock.offset_us) <= 5'000 && clock.error_us <= 5'000,
                   "the server's clock within 5 ms on this computer (" + std::to_string(clock.offset_us) + " µs)" + by);
+            // Revision 5: the switches told again come several in one
+            // message and another player's place without his name; the
+            // connection hands both on as the packages they stand for.
+            net::RtsConnection walker;
+            walker.set_program("openRTS test");
+            const auto in = walker.connect(address, u"Walker", 5000);
+            check(in.ok() && walker.revision() >= net::v2::compact_revision, "a second player logs in" + by + ": " + in.error);
+            walker.send(P(Package::openrts_hello), net::encode_openrts_hello(net::openrts_player_features));
+            walker.send(P(Package::snapshot), {});
+            const auto at = [](const float x) {
+                net::PlayerPosition p;
+                p.tile_x = 4;
+                p.tile_z = -2;
+                p.x = x;
+                p.y = 1.5f;
+                p.z = 30.0f;
+                return net::encode_player_pos(p);
+            };
+            std::vector<net::OtherPlayer> places;
+            bool junction = false;
+            double sent = -1.0;
+            int sends = 0;
+            const auto began = std::chrono::steady_clock::now();
+            while ((places.size() < 3 || !junction) && std::chrono::steady_clock::now() - began < std::chrono::seconds(8)) {
+                const double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+                // Walker's camera moves: a place every 0.3 s, once he is in.
+                (void)walker.receive();
+                if (t - sent >= 0.3) {
+                    sent = t;
+                    walker.send(P(Package::player_pos), at(100.0f + static_cast<float>(sends++)));
+                }
+                for (const auto& package : client.receive()) {
+                    if (package.id == P(Package::junction)) {
+                        const auto j = net::decode_junction(package.body);
+                        junction = junction || (j && j->node() == 20);
+                    }
+                    if (package.id != P(Package::player_pos)) continue;
+                    if (const auto other = net::decode_other_player(package.body)) places.push_back(*other);
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+            bool named = places.size() >= 3, moved = places.size() >= 3;
+            for (std::size_t i = 0; i < places.size(); ++i) {
+                named = named && places[i].nick == u"Walker" && places[i].tile_x == 4 && places[i].tile_z == -2 && places[i].z == 30.0f;
+                moved = moved && (i == 0 || places[i].x > places[i - 1].x);
+            }
+            check(named && moved, "the other player's places come one after another, each with his name" + by + " (" + std::to_string(places.size()) + ")");
+            check(junction, "the switches told again reach the game as junction packages" + by);
+            // What went out by kind (TcpServer::kinds): the places after the
+            // first as player_at, the switches told again as junctions.
+            std::uint64_t bare = 0, packed = 0, whole = 0, single = 0;
+            for (const auto& k : tcp.kinds()) {
+                if (k.way != server::KindTraffic::Way::out_tcp) continue;
+                if (k.message && k.kind == static_cast<std::uint32_t>(net::v2::MessageType::player_at)) bare = k.count;
+                if (k.message && k.kind == static_cast<std::uint32_t>(net::v2::MessageType::junctions)) packed = k.count;
+                if (!k.message && k.kind == P(Package::player_pos)) whole = k.count;
+                if (!k.message && k.kind == P(Package::junction)) single = k.count;
+            }
+            check(whole >= 1 && whole <= 2 && bare >= 2 && packed >= 1 && single <= 2,
+                  "the server sent one whole place, the rest without the name, the switches in messages" + by + " (" + std::to_string(whole) + ", " +
+                      std::to_string(bare) + ", " + std::to_string(packed) + ", " + std::to_string(single) + ")");
+            walker.close();
         }
     }
     client.close();
@@ -8378,6 +8936,9 @@ int main(int argc, char** argv) {
     world_for_joiners();
     network_steadiness();
     structure_asks();
+    compact_messages();
+    standing_places();
+    changes_at_once();
     over_tcp(1);
     over_tcp(2);
     transport_steadiness();
