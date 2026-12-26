@@ -20,6 +20,7 @@
 #include <array>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace openrts::dispatch {
@@ -31,6 +32,9 @@ namespace openrts::dispatch {
 [[nodiscard]] std::string line_journal_name();
 [[nodiscard]] std::string graph_window_name();
 [[nodiscard]] std::string selector_window_name();
+// Trains' numbers in their order: by value ("998" before "2001"), then by
+// what follows the digits; one without digits after them all.
+[[nodiscard]] bool train_number_before(std::string_view a, std::string_view b);
 
 class LineDesk {
 public:

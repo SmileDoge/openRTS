@@ -1121,6 +1121,14 @@ int main(int argc, char** argv) {
     (void)argv;
 #endif
 
+    // «Поезда на участке»: the trains by number, as numbers.
+    {
+        std::vector<std::string> numbers{"2402", "998", "6651", "", "2001", "хоз.", "0035", "2402а", "35"};
+        std::stable_sort(numbers.begin(), numbers.end(), [](const auto& a, const auto& b) { return train_number_before(a, b); });
+        check(numbers == std::vector<std::string>{"0035", "35", "998", "2001", "2402", "2402а", "6651", "", "хоз."}, "the trains' numbers in order");
+        check(!train_number_before("2402", "2402") && !train_number_before("", ""), "a number is not before itself");
+    }
+
     // 27 stations, «все станции по окну», in a window of a laptop's height: they do not all fit at
     // the least gap, so the graph scrolls (and says so) rather than squeezing them.
     {

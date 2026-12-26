@@ -123,6 +123,22 @@ diagram::TrainKind kind_of(const std::uint8_t kind) { return static_cast<diagram
 
 std::string line_window_name(const Client& client) { return trf("Line %s", client.hello().line.c_str()) + "###line"; }
 std::string line_alerts_name() { return std::string(tr("Requests and alarms")) + "###line_alerts"; }
+bool train_number_before(const std::string_view a, const std::string_view b) {
+    const auto split = [](const std::string_view s) {
+        std::size_t n = 0;
+        while (n < s.size() && s[n] >= '0' && s[n] <= '9') ++n;
+        std::size_t zeros = 0;
+        while (zeros + 1 < n && s[zeros] == '0') ++zeros;
+        return std::pair{s.substr(zeros, n - zeros), s.substr(n)};
+    };
+    const auto [na, ra] = split(a);
+    const auto [nb, rb] = split(b);
+    if (na.empty() != nb.empty()) return !na.empty();
+    if (na.size() != nb.size()) return na.size() < nb.size();
+    if (na != nb) return na < nb;
+    return ra < rb;
+}
+
 std::string line_trains_name() { return std::string(tr("Trains on the line")) + "###line_trains"; }
 std::string line_journal_name() { return std::string(tr("The line's journal")) + "###line_journal"; }
 std::string graph_window_name() { return std::string(tr("Train graph (ГИД)")) + "###graph"; }
@@ -524,13 +540,26 @@ void LineDesk::draw(const Fonts& fonts, const double time, const bool bar) {
     // The trains, then the stretches.
     if (panels().line_trains) {
         if (begin_panel((trf("Trains on the line (%d)", valid ? static_cast<int>(st.trains.size()) : 0) + "###line_trains").c_str(), panels().line_trains)) {
-            if (valid && ImGui::BeginTable("##trains", 3, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY, {0.0f, std::max(80.0f, ImGui::GetContentRegionAvail().y * 0.6f)})) {
+            if (valid && ImGui::BeginTable("##trains", 3, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Sortable, {0.0f, std::max(80.0f, ImGui::GetContentRegionAvail().y * 0.6f)})) {
                 ImGui::TableSetupScrollFreeze(0, 1);
-                ImGui::TableSetupColumn(tr("Train"), ImGuiTableColumnFlags_WidthFixed, 96.0f);
-                ImGui::TableSetupColumn(tr("Where it is now"), ImGuiTableColumnFlags_WidthStretch);
+                ImGui::TableSetupColumn(tr("Train"), ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_DefaultSort, 96.0f);
+                ImGui::TableSetupColumn(tr("Where it is now"), ImGuiTableColumnFlags_WidthStretch | ImGuiTableColumnFlags_NoSort);
                 ImGui::TableSetupColumn(tr("State (a train's)"), ImGuiTableColumnFlags_WidthFixed, 110.0f);
                 ImGui::TableHeadersRow();
-                for (const auto& t : st.trains) {
+                // By number (testers, 2026-12-05), or as the header clicked: the other way, by what they do.
+                std::vector<const sg::TrainMark*> listed;
+                listed.reserve(st.trains.size());
+                for (const auto& t : st.trains) listed.push_back(&t);
+                if (const auto* specs = ImGui::TableGetSortSpecs(); specs && specs->SpecsCount > 0) {
+                    const bool by_state = specs->Specs[0].ColumnIndex == 2;
+                    const bool down = specs->Specs[0].SortDirection == ImGuiSortDirection_Descending;
+                    std::stable_sort(listed.begin(), listed.end(), [&](const auto* a, const auto* b) {
+                        if (by_state && a->standing != b->standing) return down ? a->standing : b->standing;
+                        return down && !by_state ? train_number_before(b->number, a->number) : train_number_before(a->number, b->number);
+                    });
+                }
+                for (const auto* listed_train : listed) {
+                    const auto& t = *listed_train;
                     ImGui::TableNextRow(ImGuiTableRowFlags_None, 26.0f);
                     ImGui::TableNextColumn();
                     ImGui::PushID(t.number.c_str());

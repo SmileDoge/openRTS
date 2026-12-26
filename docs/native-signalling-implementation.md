@@ -5538,6 +5538,12 @@ The console keeps what is closed with the windows' layout
 (`dispatch::Panels`, `begin_panel`, `closable_legend`). A script:
 `panel:<trains, journal, protocol or legend>:<0 or 1>`.
 
+**Trains by number** (2026-12-26; the testers had asked for it on the game's
+own console). «Поезда на участке» goes by number, as numbers: 998 before
+2001 (`train_number_before`). A click on the «Поезд» header turns the order
+round, one on «Состояние» puts those running and those standing together.
+The console keeps the order with the windows' layout.
+
 **Not built yet** (the simulator says so where it matters): the queue's
 «Выше / Ниже / Держать», a
 station handed back by its ДСП, orders and forms to drivers (the types
