@@ -334,6 +334,52 @@ std::string Inspector::save_models(const InspectorWorld& world) {
     return {};
 }
 
+std::vector<editor::ModelEdit> Inspector::edits(const InspectorWorld& world) const {
+    std::vector<editor::ModelEdit> out;
+    std::string mod = trim(mod_);
+    if (mod.empty()) mod = default_mod;
+    const auto add = [&](const core::VirtualPath& shape, const bool material, std::string bytes) {
+        const auto file = material ? renderer::shape_material_path(shape) : renderer::shape_override_path(shape);
+        out.push_back({.shape = shape.str(), .material = material, .file = world.root / "MODS_OPENRTS" / from_utf8(mod) / from_utf8(file.str()), .bytes = std::move(bytes)});
+    };
+    const auto material = [&](const core::VirtualPath& shape, const formats::ShapeMaterialFile& data) {
+        add(shape, true, data.empty() ? std::string() : formats::write_shape_material(data));
+    };
+    const auto look = [&](const core::VirtualPath& shape, const formats::ShapeOverride& data) {
+        add(shape, false, data.empty() ? std::string() : formats::write_shape_override(data));
+    };
+    if (material_dirty_ && material_path_) material(*material_path_, material_);
+    if (look_dirty_ && edited_path_) look(*edited_path_, edited_);
+    for (const auto& [shape, data] : materials_left_) material(shape, data);
+    for (const auto& [shape, data] : looks_left_) look(shape, data);
+    return out;
+}
+
+bool Inspector::put_back(const InspectorWorld& world, const editor::ModelEdit& edit) {
+    const auto shape = core::VirtualPath::parse(edit.shape);
+    if (!shape) return false;
+    for (const auto& now : edits(world))
+        if (now.material == edit.material && core::fold_case(now.shape) == core::fold_case(edit.shape)) return false;
+    if (edit.material) {
+        formats::ShapeMaterialFile data;
+        if (!edit.bytes.empty()) data = formats::parse_shape_material(edit.bytes, renderer::shape_material_path(*shape).str());
+        if (!data.ok()) return false;
+        // Left as another shape's edits are when the next one is chosen.
+        if (material_shape_ == shape->key()) material_shape_.clear();
+        renderer::hold_shape_material(*shape, data);
+        if (world.library) world.library->notify_changes({renderer::shape_material_path(*shape)});
+        materials_left_.emplace_back(*shape, std::move(data));
+    } else {
+        formats::ShapeOverride data;
+        if (!edit.bytes.empty()) data = formats::parse_shape_override(edit.bytes);
+        if (edited_shape_ == shape->key()) edited_shape_.clear();
+        renderer::hold_shape_override(*shape, data);
+        if (world.library) world.library->notify_changes({renderer::shape_override_path(*shape)});
+        looks_left_.emplace_back(*shape, std::move(data));
+    }
+    return true;
+}
+
 formats::ShapeOverride& Inspector::edited(const InspectorWorld& world, const core::VirtualPath& shape) {
     if (edited_shape_ != shape.key()) {
         if (look_dirty_ && edited_path_ && !edited_shape_.empty()) looks_left_.emplace_back(*edited_path_, std::move(edited_));

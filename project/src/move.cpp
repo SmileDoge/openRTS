@@ -26,6 +26,7 @@
 #include <openrts/assets/model_import.hpp>
 #include <openrts/core/json5.hpp>
 #include <openrts/project/build.hpp>
+#include <openrts/project/file_lock.hpp>
 #include <openrts/ui/text.hpp>
 
 namespace openrts::project {
@@ -196,59 +197,18 @@ bool remove_file(const fs::path& file) {
 
 fs::path journal_folder(const Project& project) { return project.library() / "move"; }
 
-// One program at a time moves a project's files. The file is held open by
-// the system and let go with the program, however that ends: one left on
-// the disk holds nobody.
+// One program at a time moves a project's files.
 class MoveLock {
 public:
-    explicit MoveLock(const Project& project) : file_(project.library() / "move.lock") {
-        std::error_code ec;
-        fs::create_directories(project.library(), ec);
-        // Another program (an indexer) may look into it for a moment.
-        for (int attempt = 0; attempt < 10; ++attempt) {
-            if (attempt > 0) std::this_thread::sleep_for(std::chrono::milliseconds(30));
-#ifdef _WIN32
-            handle_ = CreateFileW(file_.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
-            if (handle_ != INVALID_HANDLE_VALUE) return;
-            busy_ = GetLastError() == ERROR_SHARING_VIOLATION;
-#else
-            handle_ = open(file_.c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0644);
-            if (handle_ < 0) continue;
-            if (flock(handle_, LOCK_EX | LOCK_NB) == 0) return;
-            busy_ = true;
-            close(handle_);
-            handle_ = -1;
-#endif
-        }
-    }
-    ~MoveLock() {
-#ifdef _WIN32
-        if (handle_ != INVALID_HANDLE_VALUE) CloseHandle(handle_);
-#else
-        if (handle_ >= 0) close(handle_);
-#endif
-    }
-    MoveLock(const MoveLock&) = delete;
-    MoveLock& operator=(const MoveLock&) = delete;
-
-#ifdef _WIN32
-    [[nodiscard]] bool held() const { return handle_ != INVALID_HANDLE_VALUE; }
-#else
-    [[nodiscard]] bool held() const { return handle_ >= 0; }
-#endif
+    explicit MoveLock(const Project& project) : lock_(project.library() / "move.lock") {}
+    [[nodiscard]] bool held() const { return lock_.held(); }
     // Why it is not, translated.
     [[nodiscard]] std::string why() const {
-        return busy_ ? std::string(tr("another editor is moving files of this project now: try again when it ends")) : trf("%s cannot be written", utf8(file_).c_str());
+        return lock_.busy() ? std::string(tr("another editor is moving files of this project now: try again when it ends")) : trf("%s cannot be written", utf8(lock_.file()).c_str());
     }
 
 private:
-    fs::path file_;
-    bool busy_ = false;
-#ifdef _WIN32
-    HANDLE handle_ = INVALID_HANDLE_VALUE;
-#else
-    int handle_ = -1;
-#endif
+    FileLock lock_;
 };
 
 // Whether the files' places on the disk are where their names say. A folder

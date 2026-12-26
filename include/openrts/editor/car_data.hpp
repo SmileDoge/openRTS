@@ -16,6 +16,7 @@
 #include <openrts/core/vfs.hpp>
 #include <openrts/editor/consist.hpp>
 #include <openrts/editor/undo.hpp>
+#include <openrts/editor/unsaved.hpp>
 #include <openrts/formats/car_companion.hpp>
 #include <openrts/formats/rolling_stock.hpp>
 #include <openrts/reflect/reflect.hpp>
@@ -175,6 +176,12 @@ public:
     // Every changed companion into the project (one that says nothing over
     // the files is taken away); "" done.
     std::string save();
+    // What save() would write, for the autosave ("car", by the companion's
+    // path in the game's files), and one of them as its file
+    // (editor/unsaved.hpp); a copy's put back, not saved ("" done).
+    void unsaved_parts(std::vector<UnsavedPart>& out) const;
+    [[nodiscard]] project::AutosaveStore::Make unsaved_files(const UnsavedPart& part) const;
+    std::string restore(const project::AutosaveCopy& copy);
     // The project's companion of a car (empty: no project).
     [[nodiscard]] std::filesystem::path companion_file(const StockItem& item) const;
 

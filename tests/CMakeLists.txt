@@ -1375,6 +1375,11 @@ if(TARGET openrts_editor)
     openrts_configure_target(openrts_editor_unsaved_test)
     target_link_libraries(openrts_editor_unsaved_test PRIVATE openrts_editor openrts_mcp openrts_project openrts_assets openrts_ui openrts_core)
     add_test(NAME openrts.editor_unsaved COMMAND openrts_editor_unsaved_test)
+    # Its copy: made, put back after the editor was killed (editor/src/autosave.hpp).
+    add_executable(openrts_editor_autosave_test editor_autosave_test.cpp)
+    openrts_configure_target(openrts_editor_autosave_test)
+    target_link_libraries(openrts_editor_autosave_test PRIVATE openrts_editor openrts_mcp openrts_project openrts_assets openrts_ui openrts_core)
+    add_test(NAME openrts.editor_autosave COMMAND openrts_editor_autosave_test)
     # The consist editor's model (docs/consist-editor.md, stages 1, 2): edits as
     # steps of the undo, the totals, the checks, saving.
     add_executable(openrts_consist_editor_test consist_editor_test.cpp)
@@ -1683,6 +1688,11 @@ add_executable(openrts_project_move_test project_move_test.cpp)
 openrts_configure_target(openrts_project_move_test)
 target_link_libraries(openrts_project_move_test PRIVATE openrts_project openrts_track openrts_scene openrts_text)
 add_test(NAME openrts.project_move COMMAND openrts_project_move_test)
+# The copies of what is not saved (docs/editor.md, "Autosave").
+add_executable(openrts_project_autosave_test project_autosave_test.cpp)
+openrts_configure_target(openrts_project_autosave_test)
+target_link_libraries(openrts_project_autosave_test PRIVATE openrts_project openrts_core)
+add_test(NAME openrts.project_autosave COMMAND openrts_project_autosave_test)
 if(OPENRTS_TEST_ROOT)
     add_test(NAME openrts.content.project_build COMMAND openrts_project_build_test "${OPENRTS_TEST_ROOT}")
 endif()

@@ -1,5 +1,7 @@
 #include "scatter.hpp"
 
+#include "slow_copy.hpp"
+
 #include <openrts/assets/route_content.hpp>
 #include <openrts/assets/world_scene.hpp>
 #include <openrts/core/core.hpp>
@@ -229,6 +231,7 @@ struct ScatterField::Tile {
     std::unordered_map<std::string, std::uint16_t> models;       // a model's name (case folded) -> its index
     std::uint32_t next_id = 1;
     bool changed = false; // since it was read or saved
+    std::uint64_t version = 0; // another whenever it holds something else
     bool file = false;    // the project has its source
     std::string error;    // its source does not read: left as it is
 
@@ -241,6 +244,20 @@ struct ScatterField::Tile {
         data.instances.push_back(instance);
         bucket(instance.x, instance.z).push_back(instance.id);
         next_id = (std::max)(next_id, instance.id + 1);
+    }
+    // A source's instances in place of those it has.
+    void take(assets::ScatterTile parsed, const TileKey& key) {
+        parsed.tile_x = key.first;
+        parsed.tile_z = key.second;
+        const auto instances = std::exchange(parsed.instances, {});
+        data = std::move(parsed);
+        index.clear();
+        buckets.clear();
+        models.clear();
+        for (std::size_t m = 0; m < data.models.size(); ++m) models.emplace(core::fold_case(data.models[m]), static_cast<std::uint16_t>(m));
+        data.instances.reserve(instances.size());
+        index.reserve(instances.size());
+        for (const auto& instance : instances) insert(instance);
     }
     bool erase(const std::uint32_t id, assets::ScatterInstance* was = nullptr) {
         const auto found = index.find(id);
@@ -418,15 +435,7 @@ void ScatterField::load(const TileKey& key, Tile& tile) {
         tile.error = parsed.error;
         return;
     }
-    parsed.tile_x = key.first;
-    parsed.tile_z = key.second;
-    auto instances = std::move(parsed.instances);
-    parsed.instances.clear();
-    tile.data = std::move(parsed);
-    for (std::size_t m = 0; m < tile.data.models.size(); ++m) tile.models.emplace(core::fold_case(tile.data.models[m]), static_cast<std::uint16_t>(m));
-    tile.data.instances.reserve(instances.size());
-    tile.index.reserve(instances.size());
-    for (const auto& instance : instances) tile.insert(instance);
+    tile.take(std::move(parsed), key);
     // What the game shows of it (the built route's) made this.
     const auto before = changes_.size();
     retarget(key, built_placements(content_.get(), key), placements_of(tile.data));
@@ -509,6 +518,7 @@ void ScatterField::rename_files(
         const auto references = project::scatter_references({}, data).references;
         const auto were = data.models;
         if (project::rename_in_scatter(data, project::names_by_place(references, names(key, references))) == 0) continue;
+        tile->version = ++versions_;
         tile->models.clear();
         for (std::size_t m = 0; m < data.models.size(); ++m) tile->models.emplace(core::fold_case(data.models[m]), static_cast<std::uint16_t>(m));
         for (const auto& instance : data.instances)
@@ -545,6 +555,70 @@ bool ScatterField::save(std::string& error) {
         tile->changed = false;
         if (stroke_) stroke_->saved.insert(key);
     }
+    return true;
+}
+
+// The autosave (docs/editor.md, "Autosave")
+
+namespace {
+
+const std::string scatter_kind = "scatter";
+
+} // namespace
+
+void ScatterField::unsaved_parts(std::vector<UnsavedPart>& out) const {
+    if (folder_.empty()) return;
+    for (const auto& key : unsaved_tiles())
+        out.push_back({.unit = {scatter_kind, assets::scatter_tile_name(key.first, key.second)}, .version = tiles_.at(key)->version});
+}
+
+project::AutosaveStore::Make ScatterField::unsaved_files(const UnsavedPart& part, const Until until) {
+    const auto key = assets::parse_scatter_tile_name(part.unit.name);
+    const auto it = key ? tiles_.find(*key) : tiles_.end();
+    if (it == tiles_.end()) return {};
+    const auto& tile = *it->second;
+    const auto path = "Scatter/" + part.unit.name;
+    if (tile.data.instances.empty()) return [path] { return std::vector<project::AutosaveFile>{{.path = path, .removed = true}}; };
+    // (Another tile's with the same number there is none.)
+    if (!slow_copy_ || slow_copy_->first != tile.version)
+        slow_copy_.emplace(tile.version, assets::ScatterTile{.tile_x = tile.data.tile_x, .tile_z = tile.data.tile_z, .models = tile.data.models});
+    if (!copy_more(slow_copy_->second.instances, tile.data.instances, until)) return {};
+    return [path, whole = std::make_shared<const assets::ScatterTile>(std::exchange(slow_copy_, std::nullopt)->second)] {
+        return std::vector<project::AutosaveFile>{{.path = path, .bytes = assets::scatter_tile_text(*whole)}};
+    };
+}
+
+bool ScatterField::restore(const project::AutosaveCopy& copy, std::string& error) {
+    std::vector<std::pair<TileKey, assets::ScatterTile>> all;
+    for (const auto& part : copy.parts) {
+        if (part.unit.kind != scatter_kind || part.files.empty()) continue;
+        const auto key = assets::parse_scatter_tile_name(part.unit.name);
+        if (!key) continue;
+        assets::ScatterTile parsed;
+        if (!part.files.front().removed) parsed = assets::parse_scatter_tile(part.files.front().bytes, part.unit.name);
+        if (!parsed.ok()) {
+            error = parsed.error;
+            return false;
+        }
+        all.emplace_back(*key, std::move(parsed));
+    }
+    if (!all.empty() && !world_) {
+        error = tr("no route is shown");
+        return false;
+    }
+    for (auto& [key, parsed] : all) {
+        auto* tile = find(key, true);
+        if (!tile || !tile->error.empty()) continue; // its file is not to be written over
+        const auto before = placements_of(tile->data);
+        tile->take(std::move(parsed), key);
+        tile->changed = true;
+        tile->version = ++versions_;
+        retarget(key, before, placements_of(tile->data));
+    }
+    // (World::restore made the game's tiles anew: those saved here too.)
+    if (world_)
+        for (const auto& [key, tile] : tiles_) world_->touch_tile(key.first, key.second);
+    send();
     return true;
 }
 
@@ -748,6 +822,7 @@ void ScatterField::apply(const Patch& patch, const bool undo) {
         for (const auto& instance : undo ? part.added : part.removed) remove(key, *tile, instance.id);
         for (const auto& instance : undo ? part.removed : part.added) add(key, *tile, instance);
         tile->changed = true;
+        tile->version = ++versions_;
         if (world_) world_->touch_tile(key.first, key.second);
     }
     send();
@@ -765,7 +840,7 @@ ScatterResult ScatterField::end(const std::string& name) {
     }
     const auto patch = std::make_shared<const Patch>(std::move(stroke->patch));
     for (const auto& [key, _] : patch->tiles) {
-        if (auto* tile = find(key, false)) tile->changed = true;
+        if (auto* tile = find(key, false)) tile->changed = true, tile->version = ++versions_;
         // The tile the game reads when it comes near again.
         if (world_) world_->touch_tile(key.first, key.second);
     }
@@ -900,6 +975,7 @@ void ScatterField::ground_changed(const RouteArea& area) {
                     }
             if (moved) {
                 tile->changed = true;
+                tile->version = ++versions_;
                 // Made again for the game when the ground is left alone (settle).
                 unsettled_.insert(key);
                 quiet_frames_ = 0;

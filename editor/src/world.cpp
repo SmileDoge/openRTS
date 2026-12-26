@@ -3,6 +3,7 @@
 #include <openrts/assets/route_content.hpp>
 #include <openrts/assets/scatter.hpp>
 #include <openrts/assets/world_scene.hpp>
+#include <openrts/core/hash.hpp>
 #include <openrts/core/json5.hpp>
 #include <openrts/core/virtual_path.hpp>
 #include <openrts/formats/shape_override.hpp>
@@ -33,7 +34,9 @@
 #include <iterator>
 #include <limits>
 #include <numeric>
+#include <stdexcept>
 #include <system_error>
+#include <unordered_map>
 
 namespace openrts::editor {
 
@@ -126,6 +129,7 @@ struct World::Impl {
         // UiD → object, for the streamer's instances (made when asked).
         std::map<std::uint32_t, scene::ObjectId> uids;
         bool uids_valid = false;
+        std::uint64_t version = 0; // another with every change (unsaved_parts)
         bool missing = false; // a prefab's: it has no file
         bool undone = false;  // and it was made here (make_prefab's undo)
     };
@@ -336,6 +340,25 @@ struct World::Impl {
     std::pair<std::int32_t, std::int32_t> view{};
     std::uint64_t saves = 0;
 
+    // The scenes' texts for the copy being made (autosave), object by object.
+    struct CopyText {
+        using Text = std::shared_ptr<const std::string>;
+        std::unordered_map<scene::ObjectId, Text> objects; // those not changed since theirs was made
+        // The walk through the hierarchy, of this version of the scene.
+        std::optional<std::uint64_t> version;
+        std::size_t root = 0;               // the next one
+        std::vector<scene::ObjectId> under; // the walked ones' children, the next one last
+        std::vector<Text> order;            // as the file has them
+    };
+    std::map<SceneKey, CopyText> copy_texts;
+    std::uint64_t versions = 0;
+    bool restating = false; // apply_states() says itself what it changes
+    void stale(const ObjectKey& key) {
+        if (const auto it = copy_texts.find(key.scene); it != copy_texts.end()) it->second.objects.erase(key.id);
+    }
+    // Scenes read from a copy in place of their files (restore()).
+    std::map<SceneKey, std::string> restored;
+
     [[nodiscard]] const OpenPrefab* opened(const SceneKey& key) const {
         const auto it = std::find_if(open.begin(), open.end(), [&](const OpenPrefab& o) { return o.scene == key; });
         return it == open.end() ? nullptr : &*it;
@@ -517,6 +540,7 @@ void World::detach() {
     impl.open.clear();
     impl.prefabs_edited.clear();
     impl.looked_for_copies.clear();
+    impl.copy_texts.clear();
     choice_.clear();
     moved_.clear();
     ++revision_;
@@ -557,7 +581,8 @@ scene::Scene* World::scene(const SceneKey& key) {
     if (const auto it = impl.scenes.find(key); it != impl.scenes.end()) return it->second.scene.get();
     auto& loaded = impl.scenes[key];
     const auto file = file_of(key);
-    const auto read = project::read_file_text(file);
+    const auto restored = impl.restored.find(key);
+    const auto read = restored != impl.restored.end() ? project::FileText{.text = restored->second, .there = true} : project::read_file_text(file);
     if (read.unreadable()) {
         // Never an empty scene in its place: that would be saved over it.
         loaded.error = trf("%s is there but cannot be read: does another program hold it? Nothing is written over it. Open the project again.",
@@ -842,6 +867,8 @@ void World::rename_files(const std::function<std::vector<std::optional<std::stri
         });
         if (renamed.empty()) continue;
         impl.pending.insert(key);
+        impl.copy_texts.erase(key);
+        loaded.version = ++impl.versions;
         if (key.track) track = true;
     }
     std::set<std::string> went; // the models whose files did
@@ -1127,6 +1154,9 @@ void World::changed(const SceneKey& scene_key) {
     }
     if (auto it = impl.scenes.find(scene_key); it != impl.scenes.end()) {
         it->second.dirty = true;
+        it->second.version = ++impl.versions;
+        // In a step what changes was touched (commit()); else nobody says what did.
+        if (impl.before.empty() && !impl.restating) impl.copy_texts.erase(scene_key);
         it->second.uids_valid = false;
         // A prefab made object by object: there is one now.
         if (it->second.missing && !it->second.undone && it->second.scene && it->second.scene->size() > 0) it->second.missing = false;
@@ -1193,6 +1223,7 @@ bool World::commit(const std::string& name) {
         scene::Object* one[]{object};
         fix_links(key.scene, one);
     }
+    for (const auto& [key, _] : impl.before) impl.stale(key);
     auto places = places_before();
     std::vector<std::pair<ObjectKey, std::string>> before = std::move(impl.before), after;
     impl.before.clear();
@@ -1333,6 +1364,9 @@ World::Places World::places_now(const std::vector<std::pair<ObjectKey, std::stri
 // was among its parent's.
 void World::apply_states(const std::vector<std::pair<ObjectKey, std::string>>& states, const Places& places) {
     auto& impl = *impl_;
+    impl.restating = true;
+    const Impl::Raised restating{impl.restating};
+    for (const auto& [key, _] : states) impl.stale(key);
     std::vector<std::pair<ObjectKey, json5::Value>> present;
     std::vector<ObjectKey> absent;
     for (const auto& [key, text] : states) {
@@ -2247,6 +2281,206 @@ bool World::save(std::string& error) {
     });
     ++revision_;
     return ok;
+}
+
+// The autosave (docs/editor.md, "Autosave")
+
+namespace {
+
+const std::string scene_kind = "scene", lamps_kind = "lamps";
+
+std::string in_project(const project::Project& project, const fs::path& file) {
+    const auto text = file.lexically_relative(project.root).generic_u8string();
+    return {text.begin(), text.end()};
+}
+
+} // namespace
+
+std::optional<UnsavedPart> World::unsaved_scene(const SceneKey& key) const {
+    const auto& impl = *impl_;
+    const auto it = impl.scenes.find(key);
+    if (!impl.project || it == impl.scenes.end() || !it->second.dirty || !it->second.scene) return std::nullopt;
+    const auto file = file_of(key);
+    if (file.empty()) return std::nullopt;
+    if (key.prefab) {
+        const auto own = impl.prefab_numbers.find(scene::prefab_key(prefab_path(key)));
+        if (own == impl.prefab_numbers.end() || own->second != key.prefab) return std::nullopt;
+    }
+    if (it->second.missing && !it->second.undone) return std::nullopt;
+    return UnsavedPart{.unit = {scene_kind, in_project(*impl.project, file)}, .version = it->second.version};
+}
+
+void World::unsaved_parts(std::vector<UnsavedPart>& out) const {
+    const auto& impl = *impl_;
+    if (!impl.project) return;
+    for (const auto& [key, loaded] : impl.scenes)
+        if (loaded.dirty)
+            if (auto part = unsaved_scene(key)) out.push_back(std::move(*part));
+    for (const auto& [model, entry] : impl.lamps) {
+        if (!entry.source || entry.lights == entry.saved || !impl.editable(entry)) continue;
+        formats::ShapeOverride lights;
+        lights.lights = entry.lights;
+        json5::Value note, name;
+        name.kind = json5::Kind::string;
+        name.string = model;
+        note.kind = json5::Kind::object;
+        note.members.emplace_back("model", std::move(name));
+        out.push_back({.unit = {lamps_kind, "Content/" + entry.source->shape.substr(("ROUTES/" + impl.project->id + "/").size()) + ".openrts"},
+                       .version = core::hash64(formats::write_shape_override(lights)),
+                       .note = std::move(note)});
+    }
+}
+
+project::AutosaveStore::Make World::unsaved_files(const UnsavedPart& part, const Until until) {
+    auto& impl = *impl_;
+    if (!impl.project) return {};
+    if (part.unit.kind == lamps_kind) {
+        const auto* model = part.note.find("model");
+        const auto entry = impl.lamps.find(model ? model->string : std::string());
+        if (entry == impl.lamps.end()) return {};
+        // What else its file holds stays, as save() keeps it.
+        return [path = part.unit.name, file = impl.project->root / fs::path(std::u8string(part.unit.name.begin(), part.unit.name.end())), lights = entry->second.lights] {
+            const auto read = project::read_file_text(file);
+            if (read.unreadable()) throw std::runtime_error(trf("%s: cannot be read", path.c_str()));
+            formats::ShapeOverride over;
+            if (read.text) over = formats::parse_shape_override(*read.text);
+            over.lights = lights;
+            return std::vector<project::AutosaveFile>{{.path = path, .bytes = formats::write_shape_override(over)}};
+        };
+    }
+    const auto key = scene_named(part.unit.name);
+    const auto it = key ? impl.scenes.find(*key) : impl.scenes.end();
+    if (it == impl.scenes.end() || !it->second.scene) return {};
+    if (it->second.missing) return [path = part.unit.name] { return std::vector<project::AutosaveFile>{{.path = path, .removed = true}}; };
+    auto& text = impl.copy_texts[*key];
+    if (text.version != it->second.version) {
+        text.version = it->second.version;
+        text.root = 0;
+        text.under.clear();
+        text.order.clear();
+        // (Grown on the way they would take a frame's time at once.)
+        text.objects.reserve(it->second.scene->size());
+        text.order.reserve(it->second.scene->size());
+    }
+    // As save_scene(): Scene::ordered() without the derived ones.
+    const auto roots = it->second.scene->roots();
+    while (!text.under.empty() || text.root < roots.size()) {
+        const scene::Object* object = nullptr;
+        if (text.under.empty()) {
+            object = roots[text.root++];
+        } else {
+            object = it->second.scene->find(text.under.back());
+            text.under.pop_back();
+        }
+        if (!object) continue; // (never: another version)
+        const auto children = object->children();
+        for (auto child = children.rbegin(); child != children.rend(); ++child) text.under.push_back((*child)->id());
+        if (!scene::derived(*object)) {
+            auto& made = text.objects[object->id()];
+            if (!made) made = std::make_shared<const std::string>(scene::scene_text_object(*object));
+            text.order.push_back(made);
+        }
+        if (std::chrono::steady_clock::now() >= until && (!text.under.empty() || text.root < roots.size())) return {};
+    }
+    // Its texts served this copy only, the next one makes them afresh; and
+    // they go on the thread that is through with them.
+    auto whole = std::make_shared<const Impl::CopyText>(std::move(text));
+    impl.copy_texts.erase(*key);
+    return [path = part.unit.name, whole = std::move(whole)] {
+        std::string bytes = scene::scene_text_head();
+        std::size_t size = bytes.size() + 16;
+        for (const auto& object : whole->order) size += object->size();
+        bytes.reserve(size);
+        for (const auto& object : whole->order) bytes += *object;
+        bytes += scene::scene_text_foot();
+        return std::vector<project::AutosaveFile>{{.path = path, .bytes = std::move(bytes)}};
+    };
+}
+
+std::vector<std::vector<project::AutosaveUnit>> World::unsaved_ties() const {
+    std::vector<std::vector<project::AutosaveUnit>> out;
+    for (const auto& scenes : impl_->ties) {
+        std::vector<project::AutosaveUnit> tie;
+        for (const auto& key : scenes)
+            if (const auto part = unsaved_scene(key)) tie.push_back(part->unit);
+        if (tie.size() > 1) out.push_back(std::move(tie));
+    }
+    return out;
+}
+
+std::optional<SceneKey> World::scene_named(const std::string& file) {
+    constexpr std::string_view tiles = "Scenes/tiles/", content = "Content/";
+    if (file == "Scenes/route.scene.json5") return SceneKey::route_scene();
+    if (file == "Scenes/track.scene.json5") return SceneKey::track_scene();
+    if (file.starts_with(tiles)) {
+        const auto tile = assets::parse_tile_scene_name(file.substr(tiles.size()));
+        return tile ? std::optional(SceneKey::tile(tile->first, tile->second)) : std::nullopt;
+    }
+    if (file.starts_with(content) && scene::prefab_file(file.substr(content.size()))) return prefab_scene(file.substr(content.size()));
+    return std::nullopt;
+}
+
+bool World::restore(const project::AutosaveCopy& copy, std::string& error) {
+    auto& impl = *impl_;
+    if (!impl.content || !impl.project) {
+        error = tr("no route is shown");
+        return false;
+    }
+    if (stepping() || !unsaved().empty() || !unsaved_models().empty()) {
+        error = tr("there are newer changes not saved: save them or undo them first");
+        return false;
+    }
+    // As the project is opened, with the copy's scenes in place of the files'.
+    const auto project = *impl.project;
+    const auto content = impl.content;
+    std::string why;
+    if (!attach(project, content, why)) {
+        error = why;
+        return false;
+    }
+    std::map<project::AutosaveUnit, SceneKey> keys;
+    std::vector<SceneKey> undone;
+    for (const auto& part : copy.parts) {
+        if (part.unit.kind != scene_kind || part.files.empty()) continue;
+        const auto key = scene_named(part.unit.name);
+        if (!key) continue;
+        keys.emplace(part.unit, *key);
+        if (part.files.front().removed) undone.push_back(*key);
+        else impl.restored.emplace(*key, part.files.front().bytes);
+    }
+    for (const auto& key : undone) {
+        // A prefab whose making was undone: its file goes at the next save.
+        auto& loaded = impl.scenes[key];
+        loaded.scene = std::make_unique<scene::Scene>();
+        loaded.missing = loaded.undone = true;
+    }
+    for (const auto& [unit, key] : keys) {
+        if (scene(key)) continue;
+        error = load_error(key);
+        impl.restored.clear();
+        (void)attach(project, content, why);
+        return false;
+    }
+    for (const auto& [_, key] : keys) {
+        if (key.prefab) impl.prefabs_edited.insert(key.prefab);
+        changed(key);
+    }
+    impl.restored.clear();
+    for (const auto& tie : copy.ties) {
+        std::set<SceneKey> scenes;
+        for (const auto& unit : tie)
+            if (const auto it = keys.find(unit); it != keys.end()) scenes.insert(it->second);
+        if (scenes.size() > 1) impl.ties.insert(std::move(scenes));
+    }
+    read_copies_near();
+    for (const auto& part : copy.parts) {
+        const auto* model = part.unit.kind == lamps_kind ? part.note.find("model") : nullptr;
+        if (!model || part.files.empty()) continue;
+        if (impl.lamps_of(model->string)) set_model_lights(model->string, formats::parse_shape_override(part.files.front().bytes).lights.value_or(std::vector<formats::ShapeLight>{}));
+        else std::fprintf(stderr, "%s\n", trf("Autosave: the lamps of %s are not put back, the game does not have the model", model->string.c_str()).c_str());
+    }
+    ++revision_;
+    return true;
 }
 
 // Prefabs (docs/scene.md, "Prefabs")

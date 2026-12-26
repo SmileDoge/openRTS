@@ -4137,6 +4137,8 @@ private:
 
     [[nodiscard]] std::string editor_unsaved_model() const override { return inspector_.unsaved_model(); }
     std::string editor_save_model() override { return inspector_.save_models(inspector_world()); }
+    [[nodiscard]] std::vector<editor::ModelEdit> editor_model_edits() const override { return inspector_.edits(inspector_world()); }
+    bool editor_put_model_back(const editor::ModelEdit& edit) override { return inspector_.put_back(inspector_world(), edit); }
 
     [[nodiscard]] std::optional<std::pair<glm::vec3, glm::vec3>> editor_model_box(const EditorObjectId& id) const override {
         if (!streamer_ || !library_) return std::nullopt;

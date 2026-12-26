@@ -30,6 +30,7 @@
 #include <glm/gtc/quaternion.hpp>
 
 #include <openrts/editor/undo.hpp>
+#include <openrts/editor/unsaved.hpp>
 #include <openrts/formats/route_world.hpp>
 #include <openrts/project/project.hpp>
 #include <openrts/project/references.hpp>
@@ -375,12 +376,30 @@ public:
     // The scene's file in the project.
     [[nodiscard]] std::filesystem::path file_of(const SceneKey& key) const;
 
+    // What save() would write, for the autosave (editor/unsaved.hpp): the
+    // changed scenes ("scene", by their files in the project) and models'
+    // lamps ("lamps").
+    void unsaved_parts(std::vector<UnsavedPart>& out) const;
+    // One of them as its files, made when they are asked for; null: its text
+    // is not whole yet, call again. An object's text is kept till the object
+    // changes, so only what was edited is made anew. Not while stepping().
+    [[nodiscard]] project::AutosaveStore::Make unsaved_files(const UnsavedPart& part, Until until);
+    // Those save() has in both files or in neither.
+    [[nodiscard]] std::vector<std::vector<project::AutosaveUnit>> unsaved_ties() const;
+    // The scenes and the lamps of a copy put back as they were then, not
+    // saved; the project's files stay as they are. Before anything is edited:
+    // refused with changes not saved. False with `error`: as the files have it.
+    bool restore(const project::AutosaveCopy& copy, std::string& error);
+
 private:
     bool track_changed_ = false;
     bool held_ = false;
     std::uint64_t track_revision_ = 1;
     // The track scene read and placed once (its tiles then pending).
     void ensure_track();
+    // A scene as save() writes it: its unit; none: save() leaves it.
+    [[nodiscard]] std::optional<UnsavedPart> unsaved_scene(const SceneKey& key) const;
+    [[nodiscard]] std::optional<SceneKey> scene_named(const std::string& file);
     struct Impl;
     std::unique_ptr<Impl> impl_;
     std::vector<ObjectKey> choice_;

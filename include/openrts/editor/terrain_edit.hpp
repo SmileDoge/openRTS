@@ -181,9 +181,22 @@ public:
     // first. An undone made tile's sources deleted.
     bool save(const std::filesystem::path& folder, std::string& error, const std::filesystem::path& msts_tiles = {},
               const std::filesystem::path& project = {});
+    // The files a save takes away with a tile there is no ground of any
+    // longer (a cleared one's MSTS files in `msts_tiles` too).
+    [[nodiscard]] std::vector<std::filesystem::path> files_going(const TerrainKey& key, const std::filesystem::path& folder,
+                                                                 const std::filesystem::path& msts_tiles) const;
     // The trash's item a save here made for the tile: forgotten (put back
-    // or deleted from the Ground window).
+    // or deleted from the Ground window); its folder; one another run of the
+    // editor made.
     void forget_trashed(const TerrainKey& key) { trashed_.erase(key); }
+    [[nodiscard]] std::filesystem::path trashed(const TerrainKey& key) const;
+    void remember_trashed(const TerrainKey& key, std::filesystem::path folder) { trashed_[key] = std::move(folder); }
+    // Waits for its files to come back from the trash (put_back()).
+    [[nodiscard]] bool to_come_back(const TerrainKey& key) const;
+    // Another number whenever this tile holds something else (0: not in
+    // memory); names given anew in it, nothing else changed: renamed().
+    [[nodiscard]] std::uint64_t version(const TerrainKey& key) const;
+    void renamed(const TerrainKey& key);
     // Everything forgotten (asked again), the trash's items too; a tile not
     // changed forgotten (its files changed elsewhere).
     void clear();
@@ -204,8 +217,9 @@ private:
         bool cleared = false;  // the files there a removed tile's
         bool put_back = false; // a removed tile put back: its files back from the trash
         std::uint64_t state = 0, saved = 0; // what it holds; what its files do
+        std::uint64_t version = 0;          // version()
     };
-    std::uint64_t states_ = 0;
+    std::uint64_t states_ = 0, versions_ = 0;
     Entry& entry(const TerrainKey& key); // made with a number of its own
     std::map<TerrainKey, Entry> tiles_;
     std::uint64_t edits_ = 0;

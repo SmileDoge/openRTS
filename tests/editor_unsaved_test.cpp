@@ -35,6 +35,8 @@
 
 #include <glm/vec3.hpp>
 
+#include "editor_host.hpp"
+
 using namespace openrts;
 namespace fs = std::filesystem;
 
@@ -52,120 +54,15 @@ void check(const bool condition, const std::string& text) {
     return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
 }
 
-constexpr const char* token = "unsaved-test";
+constexpr const char* token = tests::Editor::token;
 
-struct Editor {
-    core::Vfs vfs;
-    std::shared_ptr<assets::RouteContent> content;
-    editor::Bridge bridge;
-    std::unique_ptr<editor::Host> host;
-    std::uint16_t port = 0;
-    std::int32_t camera_tile = 0;
-    ImVec2 display{1600.0f, 900.0f};
-    std::function<void()> amid; // between the dock space and the windows
-    editor::Commands asked; // the last ones with something in them
-
-    void step(const int frames = 1) {
-        for (int i = 0; i < frames; ++i) {
-            auto& io = ImGui::GetIO();
-            io.DisplaySize = display;
-            io.DeltaTime = 1.0f / 60.0f;
-            ImGui::NewFrame();
-            editor::FrameState state;
-            state.route_content = content;
-            state.route = "a route";
-            state.edit_camera.valid = true;
-            state.edit_camera.origin.tile_x = camera_tile;
-            state.edit_camera.eye = {12.0f, 30.0f, -7.0f};
-            host->begin_frame(state);
-            host->poll();
-            if (amid) amid();
-            host->end_frame(&vfs);
-            ImGui::Render();
-            auto commands = host->take_commands();
-            if (commands.quit || !commands.restart_route.empty()) asked = std::move(commands);
-        }
-    }
-    // A tool's answer; the frames go on meanwhile.
-    [[nodiscard]] std::string call(const std::string& tool, const std::string& arguments) {
-        mcp::HttpRequest request{.method = "POST", .target = "/mcp", .headers = {{"Authorization", std::string("Bearer ") + token},
-                                                                                 {"Content-Type", "application/json"},
-                                                                                 {"Accept", "application/json, text/event-stream"}}};
-        request.body = R"({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":")" + tool + R"(","arguments":)" + arguments + "}}";
-        auto answer = std::async(std::launch::async, [this, request] {
-            mcp::HttpResponse response;
-            std::string error;
-            return mcp::http_exchange(port, request, response, error) ? response.body : "no answer: " + error;
-        });
-        while (answer.wait_for(std::chrono::milliseconds(1)) != std::future_status::ready) step();
-        return answer.get();
-    }
-    void made(const std::string& tool, const std::string& arguments) {
-        const auto said = call(tool, arguments);
-        check(said.find("\"isError\": false") != std::string::npos,
-              tool + ": " + said.substr(0, 400));
-    }
-    void key(const ImGuiKey key) {
-        ImGui::GetIO().AddKeyEvent(key, true);
-        step(2);
-        ImGui::GetIO().AddKeyEvent(key, false);
-        step(2);
-    }
-    // The id's item pressed, as from the keyboard.
-    void press(const ImGuiID id) {
-        ImGui::ActivateItemByID(id);
-        step(3);
-    }
-    // File > a menu's entry, and what is in it.
-    void file_menu(const char* entry, const std::string& in = {}) { menu("File", entry, in); }
-    void menu(const char* top, const char* entry, const std::string& in = {}) {
-        const auto* bar = ImGui::FindWindowByName("##MainMenuBar");
-        check(bar != nullptr, "the menu bar");
-        if (!bar) return;
-        press(ImHashStr(ui::tr(top), 0, ImHashStr("##MenuBar", 0, bar->ID)));
-        const auto* menu = ImGui::FindWindowByName("###Menu_00");
-        check(menu && menu->WasActive, std::string(top) + " opens");
-        if (!menu) return;
-        press(ImHashStr(entry, 0, menu->ID));
-        if (in.empty()) return;
-        const auto* inner = ImGui::FindWindowByName("###Menu_01");
-        check(inner && inner->WasActive, std::string(entry) + " opens");
-        if (inner) press(ImHashStr(in.c_str(), 0, inner->ID));
-    }
-    [[nodiscard]] static ImGuiWindow* dialog(const char* name) {
-        auto* window = ImGui::FindWindowByName(name);
-        return window && window->WasActive ? window : nullptr;
-    }
-    // A dialog's button by its English name.
-    void button(const char* name, const char* english) {
-        const auto* window = dialog(name);
-        check(window != nullptr, std::string(name) + " is up for " + english);
-        if (window) press(ImHashStr(ui::tr(english), 0, window->ID));
-    }
-    [[nodiscard]] bool asks() const { return dialog("###close_editor") != nullptr; }
-    // editor_state with no spaces and no quotes: id:Unsaved_a,...
-    [[nodiscard]] std::string state() {
-        std::string text;
-        for (const char c : call("editor_state", "{}"))
-            if (c != ' ' && c != '"' && c != '\\') text += c;
-        return text;
-    }
+struct Editor : tests::Editor {
+    Editor() { check = ::check; }
     [[nodiscard]] std::string open_id() {
         const auto now = state();
         for (const char* id : {"Unsaved_a", "Unsaved_b", "Unsaved_c"})
             if (now.find(std::string("project:{id:") + id) != std::string::npos) return id;
         return "";
-    }
-    // Till the build the opening (or a save) began has ended and the live
-    // world is on.
-    void settle(const bool world = true) {
-        for (int i = 0; i < 1000; ++i) {
-            step();
-            const auto now = i % 20 == 19 ? state() : std::string();
-            if (now.find("building:false") != std::string::npos && (!world || now.find("objects:{active:true") != std::string::npos)) return;
-            std::this_thread::sleep_for(std::chrono::milliseconds(2));
-        }
-        check(false, "the editor settles: " + state().substr(0, 1500));
     }
 };
 
@@ -194,6 +91,7 @@ int main() {
         return std::string(text.begin(), text.end());
     };
 
+    tests::overwrite_freed_imgui();
     ImGui::CreateContext();
     auto& io = ImGui::GetIO();
     io.IniFilename = nullptr;
@@ -495,9 +393,13 @@ int main() {
         recent(a);
         e.settle();
         place("Before_new");
+        // (The window resized while the consist's place in it is made: the
+        // editor fell on a place of the dock gone by then, 2026-12-26.)
+        e.resizing = true;
         e.made("consist_open", R"({"new":"Mine"})");
         e.made("consist_edit", R"({"name":"Mine too"})");
         e.step(10); // its window comes up, and takes the keys
+        e.resizing = false;
         e.file_menu(ui::tr("New project..."));
         check(Editor::dialog("###new_project") != nullptr, "New's dialog");
         if (Editor::dialog("###new_project")) {

@@ -391,7 +391,8 @@ took one click takes two; the keys, the commands and MCP's names stay.
   window) are no project's: another project leaves them as they are, only
   the editor's end asks about them. A material changed and not saved is
   kept while another model is chosen. A recent project that is not there
-  any more: the Open dialog says so.
+  any more: the Open dialog says so. An editor that did not end by itself
+  asks when its project is opened again (2.6).
 - **A tool and its window go together:** choosing Terrain, Track
   objects or Fill opens its window, another tool closes it (Terrain's
   stays while a height map is set up there; the Track window stays). The
@@ -605,7 +606,7 @@ length and cut step from the model's description.
   Trains/         the project's consists and its cars' data, in folders as the game's TRAINS ("The project's consists and cars", below)
   Terrain/        stage 3        Overlays/  the editor's only
   Trash/          removed tiles' files (3.3), not built
-  Library/        the import cache and build.db (can be deleted; in .gitignore)
+  Library/        the import cache, build.db and the autosave (2.6) (can be deleted; in .gitignore)
 ```
 
 **Import settings:** `<file>.import.json5` beside a source, only where they
@@ -945,6 +946,71 @@ not place) are kept as text (`MstsWorldFile`, `MstsObject.other`), the
 parser reading the same objects as before; `--with-mods` converts the route
 as the VFS shows it; "File → Convert an RTS route..." in the editor
 converts in the background, then opens and builds the project.
+
+### 2.6 Autosave (built 2026-12-26)
+
+An editor that did not end by itself (it fell, was killed, the power went)
+loses two minutes of work at most, not everything since the last save.
+
+- **What is copied.** All that the question about what is not saved asks
+  about (`Host::Impl::close_dialog`): the scenes (the track with them), an
+  open prefab, models' lamps, the ground, the planting, the cars' data, the
+  consist and the looks changed in the Model window. Each part as the files
+  its own save would write, byte for byte, by the same writers
+  (`World::unsaved_files`, `TerrainTools`, `ScatterField`, `CarDataModel`):
+  a scene's text is made object by object by the code `save_scene` uses
+  (`scene::scene_text_object`).
+- **Where.** `Library/Autosave/<one a run>/` in the project: `Library/` is
+  neither built, packed, listed among the assets, watched nor given to git.
+  Nothing of it is ever written over the project's own files. With no project
+  open there is no copy.
+- **When.** Two minutes after the first change that is in no copy yet; only
+  what changed since the last copy is written again. Not in the middle of a
+  gesture (a drag, a brush's stroke, a height map being set up): right after
+  it. Files moved in the Assets window rewrite the project's scenes, so a new
+  copy is made at once.
+- **Whole or none.** A copy's files have names of their own, each flushed to
+  the disk under a temporary name and then renamed; `copy.json5`, written last
+  the same way, names them with their sizes and hashes. Till it is there the
+  copy before it stands. Reading checks every size and hash.
+- **The frame does not wait.** It gives a copy a thirtieth of its time (1 to
+  8 ms): the objects' texts and the tiles' samples are taken piece by piece;
+  those already taken stay good till their object changes, so work going on
+  does not start the copy over. Joining, the PNGs, the hashes and the disk are
+  a thread's of their own. On the largest project here (931 MB,
+  a track scene of 17.5 MB) a copy after edits of every kind is whole some
+  20 s after it began and takes 1.6 to 2.5 ms of its longest frame (measured
+  2026-12-26, 30 frames/s).
+- **The question.** The project's route shown again, "Changes of 14:32 were
+  not saved" lists what there is.
+  - "Put them back": they are edits not saved, as before the end; the
+    project's files stay as they are till the person saves. There are no steps
+    to undo in them. What cannot be put back stays in the copy, the log says
+    what.
+  - "Open what was saved" (Esc too): the project as its files have it. The
+    copy stays till the next one is made, and is asked about again the next
+    time: a slip of the hand loses nothing.
+  - A part whose files were saved after the copy is left as it is; the
+    question says how many.
+- **When it goes.** Everything saved, or closed "without saving": no copy is
+  left. An editor that ends with nobody asked (the video card is lost) makes a
+  last one.
+- **Two editors on one project** have a copy each and hold it by a lock the
+  system takes back when the program dies (`project::FileLock`, the one moving
+  assets uses): neither offers nor deletes the other's. Their saves are as
+  before: the last one wins.
+- A damaged copy, one not whole or another version's never stops a project
+  from opening: a line in the log. Another version's is not touched.
+- MCP: `editor_state` tells of the last copy and of one that waits
+  (`autosave`), `project_recover` answers the question.
+
+**Checks:** `openrts.project_autosave` (a copy damaged in every way, two at
+once, one saved since, the build and the archive with one there),
+`openrts.editor_autosave` (edits of every kind, the project as a killed editor
+left it, put back and saved: the same bytes as without the end; the other
+answers, closing, the video card lost). The same live on that
+project: the process killed, the project's 16776 files untouched, "Put them
+back", saved: the same bytes as in the copy.
 
 ## Stage 3: objects and terrain together
 
@@ -4775,7 +4841,7 @@ by stage 3 (when the tools edit):
   `assets_view` (what the "Assets" window shows), `asset_reimport`,
   `build_route`, `route_convert`, `asset_picture`; (2026-12-25)
   `pack_route` (the built route to `<id>.zip`), `project_new` (an empty
-  project, opened), `materials_list`, `material_read`, `material_edit`,
+  project, opened), `project_recover` (2.6), `materials_list`, `material_read`, `material_edit`,
   `material_apply`, `material_drop` (3.1), `asset_import`,
   `asset_import_settings` (2.3);
 - stage 3:
@@ -4951,6 +5017,8 @@ splines.
   between straights (stage 8, part 3). `track/src/road*.cpp`,
   `editor/src/road_lay.cpp`, `editor/src/road_tools.cpp`,
   `renderer/src/structure_*.cpp`: roads (stage 8, part 4).
+- `project/src/autosave.cpp`, `project/src/file_lock.cpp` and
+  `editor/src/autosave.cpp`: the autosave (2.6).
 - New modules: `scene/`, `editor/`, `mcp/`, `track/`,
   `tools/route-convert/`, `tools/build/`. `assets/` grows: the container,
   the model, the importers, `RouteContent`.

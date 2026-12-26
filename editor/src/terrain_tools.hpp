@@ -11,6 +11,7 @@
 #include <openrts/editor/dem.hpp>
 #include <openrts/editor/host.hpp>
 #include <openrts/editor/terrain_edit.hpp>
+#include <openrts/editor/unsaved.hpp>
 #include <openrts/editor/world.hpp>
 #include <openrts/mcp/endpoint.hpp>
 
@@ -117,6 +118,12 @@ public:
     [[nodiscard]] std::size_t unsaved() const;
     // The changed tiles' sources written into the project's Terrain folder.
     bool save(std::string& error);
+    // What save() would write, for the autosave ("terrain", by the tile), and
+    // a tile of it as its files (editor/unsaved.hpp); a copy's tiles put back
+    // as they were, not saved. Not while stroking() or previewing().
+    void unsaved_parts(std::vector<UnsavedPart>& out) const;
+    [[nodiscard]] project::AutosaveStore::Make unsaved_files(const UnsavedPart& part, Until until);
+    bool restore(const project::AutosaveCopy& copy, std::string& error);
     // For the status bar ("" nothing to say).
     [[nodiscard]] std::string status() const;
 
@@ -260,6 +267,13 @@ private:
     std::shared_ptr<const core::Vfs> msts_vfs_;
     std::unique_ptr<assets::HeightField> msts_field_;
     std::vector<TerrainUpdate> updates_;
+    // The tile unsaved_files() is copying.
+    struct SlowCopy {
+        TerrainKey key;
+        std::uint64_t version = 0;
+        std::shared_ptr<assets::TerrainTile> tile;
+    };
+    std::optional<SlowCopy> slow_copy_;
     bool has_mouse_ = false;
     bool window_open_ = false;
     Tool last_tool_ = Tool::select;

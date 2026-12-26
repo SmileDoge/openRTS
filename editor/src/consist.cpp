@@ -439,6 +439,13 @@ std::string ConsistModel::open_bytes(const std::string_view bytes, std::string f
     return {};
 }
 
+std::string ConsistModel::restore(const std::string_view bytes, const std::filesystem::path& file, std::string from) {
+    if (auto error = open_bytes(bytes, std::move(from)); !error.empty()) return error;
+    file_ = file;
+    saved_ = {};
+    return {};
+}
+
 std::string ConsistModel::open_file(const std::filesystem::path& file) {
     std::ifstream input(file, std::ios::binary);
     if (!input) return trf("%s cannot be opened", core::path_text(file).c_str());

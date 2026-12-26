@@ -1,6 +1,7 @@
 #include <openrts/editor/car_data.hpp>
 
 #include <openrts/core/core.hpp>
+#include <openrts/core/hash.hpp>
 #include <openrts/editor/car_tree.hpp>
 #include <openrts/project/build.hpp>
 #include <openrts/simulation/car_data.hpp>
@@ -915,6 +916,54 @@ std::string CarDataModel::save() {
         ++revision_;
     }
     return first;
+}
+
+namespace {
+
+const std::string car_kind = "car";
+
+} // namespace
+
+void CarDataModel::unsaved_parts(std::vector<UnsavedPart>& out) const {
+    for (const auto& [key, kept] : kept_)
+        if (!(kept->now == kept->saved)) out.push_back({.unit = {car_kind, kept->path}, .version = core::hash64(kept->now.bytes())});
+}
+
+project::AutosaveStore::Make CarDataModel::unsaved_files(const UnsavedPart& part) const {
+    const auto path = core::VirtualPath::parse(part.unit.name);
+    const auto it = path ? kept_.find(path->key()) : kept_.end();
+    if (it == kept_.end()) return {};
+    const auto& kept = *it->second;
+    project::AutosaveFile file{.path = in_project(kept.file)};
+    if (kept.now.same_words(content_companion(kept.path))) file.removed = true;
+    else file.bytes = kept.now.bytes();
+    return [file] { return std::vector<project::AutosaveFile>{file}; };
+}
+
+std::string CarDataModel::restore(const project::AutosaveCopy& copy) {
+    std::vector<std::unique_ptr<Kept>> all;
+    for (const auto& part : copy.parts) {
+        if (part.unit.kind != car_kind || part.files.empty()) continue;
+        const auto& file = part.files.front();
+        auto kept = std::make_unique<Kept>(Kept{.path = part.unit.name, .file = project_ / core::utf8_path(file.path), .saved = content_companion(part.unit.name)});
+        kept->now = kept->saved;
+        std::string why;
+        if (!file.removed) {
+            auto now = formats::CarCompanion::parse(file.bytes, why);
+            if (!now) return trf("%s: %s", part.unit.name.c_str(), why.c_str());
+            kept->now = std::move(*now);
+        }
+        if (why = refused(kept->file); !why.empty()) return why;
+        all.push_back(std::move(kept));
+    }
+    for (auto& kept : all) {
+        const auto path = core::VirtualPath::parse(kept->path);
+        if (!path) continue;
+        if (const auto it = kept_.find(path->key()); it != kept_.end()) it->second->now = std::move(kept->now);
+        else kept_[path->key()] = std::move(kept);
+    }
+    if (!all.empty()) ++revision_;
+    return {};
 }
 
 std::map<std::string, std::string> CarDataModel::companions() const {

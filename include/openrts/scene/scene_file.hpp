@@ -51,6 +51,12 @@ struct LoadResult {
 [[nodiscard]] LoadResult scene_from_json5(const core::json5::Value& tree, const Registry& registry);
 
 [[nodiscard]] std::string save_scene(const Scene& scene, const SaveOptions& options = {});
+// The same JSON5 in its parts, for one who makes it a little at a time: the
+// head, each object's in Scene::ordered()'s order ("" for one that is not
+// written), the foot.
+[[nodiscard]] std::string scene_text_head(const SaveOptions& options = {});
+[[nodiscard]] std::string scene_text_object(const Object& object);
+[[nodiscard]] std::string scene_text_foot(const SaveOptions& options = {});
 [[nodiscard]] LoadResult load_scene(std::string_view text, const Registry& registry);
 
 // One object as the file holds it (its id, name, parent, active, its

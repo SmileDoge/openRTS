@@ -346,12 +346,14 @@ std::uint64_t TerrainTiles::state(const std::int32_t tile_x, const std::int32_t 
 
 std::uint64_t TerrainTiles::new_state(const std::int32_t tile_x, const std::int32_t tile_z) {
     auto& e = entry({tile_x, tile_z});
+    e.version = ++versions_;
     return e.state = ++states_;
 }
 
 void TerrainTiles::set_state(const std::int32_t tile_x, const std::int32_t tile_z, const std::uint64_t state) {
     auto& e = entry({tile_x, tile_z});
     ++edits_;
+    e.version = ++versions_;
     e.state = state;
     e.changed = state != e.saved;
 }
@@ -366,6 +368,7 @@ void TerrainTiles::put(std::shared_ptr<assets::TerrainTile> tile, const bool ove
     auto& entry = this->entry({tile->tile_x, tile->tile_z});
     entry.tile = std::move(tile);
     entry.changed = true;
+    entry.version = ++versions_;
     ++edits_;
     entry.cleared = over_removed;
     entry.put_back = false;
@@ -376,6 +379,7 @@ void TerrainTiles::put_back(std::shared_ptr<assets::TerrainTile> tile) {
     auto& entry = this->entry({tile->tile_x, tile->tile_z});
     entry.tile = std::move(tile);
     entry.changed = true;
+    entry.version = ++versions_;
     ++edits_;
     entry.cleared = false;
     entry.put_back = true;
@@ -385,6 +389,7 @@ void TerrainTiles::remove(const std::int32_t tile_x, const std::int32_t tile_z, 
     auto& entry = this->entry({tile_x, tile_z});
     entry.tile.reset();
     entry.changed = true;
+    entry.version = ++versions_;
     ++edits_;
     entry.cleared = cleared;
     entry.put_back = false;
@@ -408,7 +413,46 @@ std::optional<bool> TerrainTiles::held(const std::int32_t tile_x, const std::int
 
 void TerrainTiles::mark_changed(const std::int32_t tile_x, const std::int32_t tile_z, const bool changed) {
     ++edits_;
-    if (const auto it = tiles_.find({tile_x, tile_z}); it != tiles_.end()) it->second.changed = changed;
+    if (const auto it = tiles_.find({tile_x, tile_z}); it != tiles_.end()) it->second.changed = changed, it->second.version = ++versions_;
+}
+
+std::uint64_t TerrainTiles::version(const TerrainKey& key) const {
+    const auto it = tiles_.find(key);
+    return it == tiles_.end() ? 0 : it->second.version;
+}
+
+void TerrainTiles::renamed(const TerrainKey& key) {
+    if (const auto it = tiles_.find(key); it != tiles_.end()) it->second.version = ++versions_;
+}
+
+fs::path TerrainTiles::trashed(const TerrainKey& key) const {
+    const auto it = trashed_.find(key);
+    return it == trashed_.end() ? fs::path() : it->second;
+}
+
+bool TerrainTiles::to_come_back(const TerrainKey& key) const {
+    const auto it = tiles_.find(key);
+    return it != tiles_.end() && it->second.put_back;
+}
+
+std::vector<fs::path> TerrainTiles::files_going(const TerrainKey& key, const fs::path& folder, const fs::path& msts_tiles) const {
+    const auto name = key_name(key);
+    std::vector<fs::path> out;
+    std::error_code ec;
+    for (const auto& file : {name + ".terrain.json5", name + image_suffixes[0], name + image_suffixes[1], name + image_suffixes[2],
+                             name + image_suffixes[3], name + image_suffixes[4]}) {
+        const auto path = folder / core::utf8_path(file);
+        if (fs::is_regular_file(path, ec)) out.push_back(path);
+    }
+    const auto it = tiles_.find(key);
+    if (msts_tiles.empty() || it == tiles_.end() || !it->second.cleared) return out;
+    const auto stem = core::fold_case(formats::terrain_tile_name(key.first, key.second));
+    for (const auto& file : fs::directory_iterator(msts_tiles, ec)) {
+        if (!file.is_regular_file(ec)) continue;
+        const auto lower = core::fold_case(core::path_text(file.path().filename()));
+        if (lower == stem + ".t" || (lower.starts_with(stem + "_") && lower.ends_with(".raw"))) out.push_back(file.path());
+    }
+    return out;
 }
 
 bool TerrainTiles::is_changed(const std::int32_t tile_x, const std::int32_t tile_z) const {
@@ -441,29 +485,11 @@ bool TerrainTiles::save(const fs::path& folder, std::string& error, const fs::pa
             continue;
         }
         std::error_code ec;
-        // Its sources there now.
-        const auto sources_there = [&] {
-            std::vector<fs::path> out;
-            for (const auto& file : {name + ".terrain.json5", name + image_suffixes[0], name + image_suffixes[1], name + image_suffixes[2],
-                                     name + image_suffixes[3], name + image_suffixes[4]}) {
-                const auto path = folder / core::utf8_path(file);
-                if (fs::is_regular_file(path, ec)) out.push_back(path);
-            }
-            return out;
-        };
         if (entry.cleared) {
             // A tile the Remove tool took away: its files (its sources, its
             // MSTS ones in the project, else the build would carry them into
             // the route and the ground would come back) moved to the trash.
-            auto files = sources_there();
-            if (!msts_tiles.empty()) {
-                const auto stem = core::fold_case(formats::terrain_tile_name(key.first, key.second));
-                for (const auto& file : fs::directory_iterator(msts_tiles, ec)) {
-                    if (!file.is_regular_file(ec)) continue;
-                    const auto lower = core::fold_case(core::path_text(file.path().filename()));
-                    if (lower == stem + ".t" || (lower.starts_with(stem + "_") && lower.ends_with(".raw"))) files.push_back(file.path());
-                }
-            }
+            const auto files = files_going(key, folder, msts_tiles);
             if (!files.empty() && !project.empty()) {
                 std::vector<std::string> relative;
                 for (const auto& file : files) {
@@ -484,7 +510,7 @@ bool TerrainTiles::save(const fs::path& folder, std::string& error, const fs::pa
         }
         if (!entry.tile) {
             // An undone made tile: its sources deleted.
-            for (const auto& file : sources_there()) fs::remove(file, ec);
+            for (const auto& file : files_going(key, folder, {})) fs::remove(file, ec);
             entry.changed = false;
             entry.saved = entry.state;
             continue;

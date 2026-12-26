@@ -1,6 +1,7 @@
 #include <openrts/editor/host.hpp>
 
 #include "asset_import.hpp"
+#include "autosave.hpp"
 #include "assets_window.hpp"
 #include "car_editor.hpp"
 #include "asset_links.hpp"
@@ -20,6 +21,8 @@
 #include "start_screen.hpp"
 
 #include <openrts/assets/route_content.hpp>
+#include <openrts/core/core.hpp>
+#include <openrts/core/hash.hpp>
 #include <openrts/core/installation.hpp>
 #include <openrts/core/json5.hpp>
 #include <openrts/mcp/http_server.hpp>
@@ -256,6 +259,7 @@ struct Host::Impl {
     AssetMoves moves; // files moved with the references to them
     std::uint64_t moves_seen = 0;
     ProjectWork project;
+    std::unique_ptr<Autosave> autosave; // what is not saved, copied beside the project's files
     // File > New / Open project.
     bool new_open = false, open_open = false, convert_open = false;
     bool converted_popup = false;
@@ -614,6 +618,25 @@ struct Host::Impl {
                     const auto* rebuild = arguments.find("rebuild");
                     project.build({}, rebuild && rebuild->is_boolean() && rebuild->boolean);
                     reply(mcp::text_result("the build started"));
+                },
+        });
+        endpoint->add_tool({
+            .name = "project_recover",
+            .title = "Answer about a copy of unsaved edits",
+            .description = "When the project was opened and a copy of edits not saved is there (editor_state's autosave.waiting: the "
+                           "editor did not end by itself, docs/editor.md, Autosave), the user is asked whether to put them back; this "
+                           "answers instead. answer: put_back (they are edits not saved again, the project's files as they were till "
+                           "a save; refused while something newer is not saved) or open_saved (the project as it was saved; the copy "
+                           "stays till the next one is made). Ask the user first.",
+            .input_schema = object_schema({{"answer", enum_schema({"put_back", "open_saved"}, "What to do with the copy.")}}, {"answer"}),
+            .changes = true,
+            .call =
+                [this](const json5::Value& args, const mcp::Reply& reply) {
+                    const auto* answer = args.find("answer");
+                    const auto text = answer && answer->is_string() ? answer->string : std::string{};
+                    if (text != "put_back" && text != "open_saved") return reply(mcp::text_result("answer: put_back or open_saved", true));
+                    if (const auto error = autosave->answer(text == "put_back"); !error.empty()) return reply(mcp::text_result(error, true));
+                    reply(mcp::text_result("done"));
                 },
         });
         endpoint->add_tool({
@@ -1371,6 +1394,28 @@ struct Host::Impl {
             mcp::set_member(brush, "trash_items", number(static_cast<double>(ground.trash().size())));
             mcp::set_member(state, "terrain", std::move(brush));
         }
+        if (project.project()) {
+            const auto& last = autosave->last();
+            auto kept = mcp::object_value({
+                {"time", number(static_cast<double>(last.time))},
+                {"parts", number(static_cast<double>(last.parts))},
+                {"files_written", number(static_cast<double>(last.files))},
+                {"bytes_written", number(static_cast<double>(last.bytes))},
+                {"slowest_frame_ms", number(last.slowest_ms)},
+                {"copies", number(static_cast<double>(last.copies))},
+                {"settled", mcp::boolean_value(autosave->settled())},
+                {"error", mcp::string_value(last.error)},
+            });
+            if (const auto* waiting = autosave->waiting()) {
+                std::vector<json5::Value> parts, newer;
+                for (const auto& part : waiting->parts) parts.push_back(mcp::string_value(part.unit.kind + " " + part.unit.name));
+                for (const auto& unit : waiting->newer) newer.push_back(mcp::string_value(unit.kind + " " + unit.name));
+                mcp::set_member(kept, "waiting", mcp::object_value({{"time", number(static_cast<double>(waiting->time))},
+                                                                    {"parts", mcp::array_value(std::move(parts))},
+                                                                    {"saved_later", mcp::array_value(std::move(newer))}}));
+            }
+            mcp::set_member(state, "autosave", std::move(kept));
+        }
         if (bridge.state) {
             const auto game = json5::parse(bridge.state());
             if (game.ok()) mcp::set_member(state, "game", *game.value);
@@ -1527,8 +1572,19 @@ struct Host::Impl {
         room_scale = scale;
         strip_low *= grown;
         strip_high *= grown;
+        // The centre and what it stands in, up to the root. Not by the root's
+        // own CentralNode: a window taken out of the dock (the strip's, when
+        // the consist's window comes up under it) merges two places into one
+        // and frees the centre's, and the root names it till the dock space
+        // is next drawn.
         std::vector<ImGuiDockNode*> path;
-        for (auto* node = ImGui::DockBuilderGetCentralNode(dock_id); node; node = node->ParentNode) path.push_back(node);
+        const auto to_centre = [&](const auto& self, ImGuiDockNode* node) -> bool {
+            if (!node) return false;
+            const bool here = node->IsLeafNode() ? node->IsCentralNode() : self(self, node->ChildNodes[0]) || self(self, node->ChildNodes[1]);
+            if (here) path.push_back(node);
+            return here;
+        };
+        to_centre(to_centre, ImGui::DockBuilderGetNode(dock_id));
         ImVec2 room = size;
         for (std::size_t i = path.size(); i-- > 1;) {
             auto* split = path[i];
@@ -2052,6 +2108,85 @@ struct Host::Impl {
     [[nodiscard]] bool unsaved_edits() {
         return !objects.world().unsaved().empty() || !objects.world().unsaved_models().empty() || terrain.unsaved() > 0 || fill.unsaved() > 0 || cars.unsaved()
                || fill.roads().busy();
+    }
+
+    // --- The autosave (autosave.hpp): what close_dialog() names, part by part
+
+    [[nodiscard]] AutosaveFrame autosave_frame() {
+        return {.project = project.project() ? &*project.project() : nullptr,
+                .live = objects.active() && !frame.session && !frame.loading,
+                .busy = objects.world().stepping() || terrain.stroking() || terrain.previewing() || fill.field().stroking()};
+    }
+    void unsaved_parts(std::vector<UnsavedPart>& out) {
+        objects.world().unsaved_parts(out);
+        terrain.unsaved_parts(out);
+        fill.field().unsaved_parts(out);
+        cars.data().unsaved_parts(out);
+        if (consist.unsaved()) {
+            const auto& document = consist.model().document();
+            auto note = mcp::object_value({{"from", mcp::string_value(consist.model().from())}});
+            out.push_back({.unit = {"consist", document.name()}, .version = core::hash64(document.bytes()), .note = std::move(note)});
+        }
+        if (bridge.model_edits)
+            for (const auto& edit : bridge.model_edits())
+                out.push_back({.unit = {edit.material ? "material" : "model", edit.shape}, .version = core::hash64(edit.bytes)});
+    }
+    [[nodiscard]] project::AutosaveStore::Make unsaved_files(const UnsavedPart& part, const Until until) {
+        const auto one = [](project::AutosaveFile file) -> project::AutosaveStore::Make {
+            return [file = std::move(file)] { return std::vector<project::AutosaveFile>{file}; };
+        };
+        const auto& kind = part.unit.kind;
+        if (kind == "terrain") return terrain.unsaved_files(part, until);
+        if (kind == "scatter") return fill.field().unsaved_files(part, until);
+        if (kind == "car") return cars.data().unsaved_files(part);
+        if (kind == "consist") {
+            // Its file: in the project, elsewhere, or none yet.
+            const auto& model = consist.model();
+            std::string path = utf8_path(model.file());
+            if (path_inside(model.file(), project.project()->root)) {
+                const auto inside = model.file().lexically_relative(project.project()->root).generic_u8string();
+                path.assign(inside.begin(), inside.end());
+            }
+            return one({.path = std::move(path), .bytes = model.document().bytes()});
+        }
+        if (kind == "model" || kind == "material") {
+            for (auto& edit : bridge.model_edits())
+                if (edit.shape == part.unit.name && edit.material == (kind == "material"))
+                    return one({.path = utf8_path(edit.file), .bytes = edit.bytes, .removed = edit.bytes.empty()});
+            return {};
+        }
+        return objects.world().unsaved_files(part, until);
+    }
+    // A copy put back as edits not saved: the project's files stay as they
+    // are till the person saves. "" done (`whole`: all of it), else why not.
+    [[nodiscard]] std::string put_back(const project::AutosaveCopy& copy, bool& whole) {
+        if (unsaved_edits()) return tr("there are newer changes not saved: save them or undo them first");
+        std::string error;
+        if (!objects.world().restore(copy, error)) return error;
+        const auto left = [&](const std::string& what) {
+            whole = false;
+            project.say(trf("Autosave: left in the copy: %s", what.c_str()));
+        };
+        if (!terrain.restore(copy, error)) left(error);
+        if (!fill.field().restore(copy, error)) left(error);
+        if (const auto why = cars.data().restore(copy); !why.empty()) left(why);
+        for (const auto& part : copy.parts) {
+            if (part.files.empty()) continue;
+            const auto& file = part.files.front();
+            const auto& kind = part.unit.kind;
+            if (kind == "consist") {
+                // (One of another project's time is being made: it is not put away for this.)
+                const auto* from = part.note.find("from");
+                const auto place = file.path.empty() ? std::filesystem::path() : project.project()->root / core::utf8_path(file.path);
+                const auto why = consist.unsaved() ? std::string(tr("another one is open and not saved"))
+                                                   : consist.restore(file.bytes, place, from && from->is_string() ? from->string : std::string());
+                if (!why.empty()) left(trf("the consist \"%s\"", part.unit.name.c_str()) + ": " + why);
+            } else if (kind == "model" || kind == "material") {
+                if (!bridge.put_model_back || !bridge.put_model_back({.shape = part.unit.name, .material = kind == "material", .bytes = file.bytes}))
+                    left(trf("the material of %s", part.unit.name.c_str()));
+            }
+        }
+        return {};
     }
 
     // Whether the open project's built route is there to be shown.
@@ -2841,6 +2976,8 @@ struct Host::Impl {
                 ImGui::CloseCurrentPopup();
             }
         }
+        // Let go: the copy of it too.
+        if (choice == look::DialogChoice::other) autosave->let_go();
         if (close && closing) close_confirmed = commands.quit = true;
         if (close || back) ImGui::CloseCurrentPopup();
         look::end_dialog();
@@ -3028,6 +3165,13 @@ Host::Host(Options options) : impl_(std::make_unique<Impl>()) {
     impl_->project.set_version(impl_->options.version);
     impl_->project.set_game_files([impl = impl_.get()] { return impl->bridge.vfs ? impl->bridge.vfs() : nullptr; });
     if (!impl_->options.project.empty()) impl_->open_project(Impl::utf8_path(impl_->options.project));
+    impl_->autosave = std::make_unique<Autosave>(
+        Autosave::Work{.parts = [impl = impl_.get()](std::vector<UnsavedPart>& out) { impl->unsaved_parts(out); },
+                       .files = [impl = impl_.get()](const UnsavedPart& part, const Until until) { return impl->unsaved_files(part, until); },
+                       .ties = [impl = impl_.get()] { return impl->objects.world().unsaved_ties(); },
+                       .restore = [impl = impl_.get()](const project::AutosaveCopy& copy, bool& whole) { return impl->put_back(copy, whole); },
+                       .say = [impl = impl_.get()](const std::string& line) { impl->project.say(line); }},
+        impl_->options.version, impl_->options.autosave_seconds);
     impl_->play.want(impl_->options.play);
     impl_->dock_class = ImHashStr("openrts_editor");
     // Saved scenes built (a build under way: once it ends).
@@ -3075,6 +3219,9 @@ Host::Host(Options options) : impl_(std::make_unique<Impl>()) {
 
 Host::~Host() {
     impl_->server.stop();
+    // (The project as it is now; close_dialog() has had its answer.)
+    impl_->autosave->update(impl_->autosave_frame());
+    impl_->autosave->finish(impl_->autosave_frame().busy);
     impl_->save_settings();
     ui::set_dock_class(0);
     ui::clear_game_view();
@@ -3237,6 +3384,7 @@ void Host::end_frame(const core::Vfs* vfs) {
         impl.moves_seen = impl.moves.version();
         impl.assets.sources.clear(); // listed again
         impl.assets.reveal_source = impl.moves.take_shown();
+        impl.autosave->hurry(); // the project's files are newer than the copy now
     }
     impl.follow_work();
     // The cars' data first: what the windows show of a car is the project's.
@@ -3270,6 +3418,9 @@ void Host::end_frame(const core::Vfs* vfs) {
                          .loading = impl.frame.loading,
                          .session = impl.frame.session,
                          .stop = [&impl] { impl.commands.stop = true; }});
+    // What is not saved, as it is after all of them.
+    impl.autosave->update(impl.autosave_frame());
+    impl.autosave->draw(!impl.ask_close && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup));
     // After it: its consist may be the one to play with (a route opened
     // again for "Try it").
     impl.play.update(impl.play_frame(), impl.commands);

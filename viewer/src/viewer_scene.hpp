@@ -21,6 +21,7 @@
 
 #include <openrts/audio/audio_engine.hpp>
 #include <openrts/core/vfs.hpp>
+#include <openrts/editor/unsaved.hpp>
 #include <openrts/formats/activity.hpp>
 #include <openrts/formats/route_world.hpp>
 #include <openrts/mods/objects.hpp>
@@ -576,6 +577,9 @@ public:
     // its buttons do ("" done, else why not).
     [[nodiscard]] virtual std::string editor_unsaved_model() const { return {}; }
     virtual std::string editor_save_model() { return {}; }
+    // The same, one by one, for the editor's autosave; one put back, not saved.
+    [[nodiscard]] virtual std::vector<editor::ModelEdit> editor_model_edits() const { return {}; }
+    virtual bool editor_put_model_back(const editor::ModelEdit&) { return false; }
     // The start's loading, as the last update left it.
     [[nodiscard]] virtual SceneLoading loading() const { return {}; }
     // For the Discord profile, asked about once a second; none: nothing shown.

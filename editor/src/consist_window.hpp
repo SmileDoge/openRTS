@@ -101,6 +101,11 @@ public:
     // Changes not saved (a new consist with no cars yet has none).
     // Into its own file; one with none yet: "Save as" is opened, false.
     bool save();
+    // The autosave's (ConsistModel::restore), its window open.
+    std::string restore(std::string_view bytes, const std::filesystem::path& file, std::string from) {
+        window_open_ = true;
+        return model_.restore(bytes, file, std::move(from));
+    }
     [[nodiscard]] bool unsaved() const { return model_.unsaved() && !(model_.from().empty() && model_.cars().empty()); }
     // The state for MCP, a JSON object.
     [[nodiscard]] std::string state_json();

@@ -1603,6 +1603,23 @@ constexpr TextPair texts[] = {
     {"and %zu more", "и ещё %zu"},
     {"The object is not shown: open the project's route (the button over the Edit picture).",
      "Объект не показать: откройте маршрут проекта (кнопка над картинкой «Мир»)."},
+    // The autosave: the question when a project is opened, the log's lines.
+    {"Changes of %s were not saved", "Остались несохранённые правки от %s"},
+    {"Put them back", "Вернуть"},
+    {"Open what was saved", "Открыть сохранённое"},
+    {"models' looks: files %zu", "вид моделей: файлов %zu"},
+    {"Saved later, left as they are: %zu", "Сохранено позже, останется как есть: %zu"},
+    {"there are newer changes not saved: save them or undo them first", "есть более новые несохранённые правки: сначала сохраните или отмените их"},
+    {"no copy waits for an answer", "копии, о которой надо решить, нет"},
+    {"Autosave: no copy was made: %s", "Автосохранение: копия не записана: %s"},
+    {"Autosave: the changes of %s are put back, not saved yet", "Автосохранение: правки от %s возвращены, они ещё не сохранены"},
+    {"Autosave: left in the copy: %s", "Автосохранение: осталось в копии: %s"},
+    {"another one is open and not saved", "открыт другой, несохранённый"},
+    {"Autosave: the lamps of %s are not put back, the game does not have the model", "Автосохранение: лампы %s не возвращены, этой модели в игре нет"},
+    {"Autosave: the copy in %s is damaged or not whole, the project opens as it was saved",
+     "Автосохранение: копия в %s повреждена или неполна, проект открыт как был сохранён"},
+    {"Autosave: the copy in %s is of another version of openRTS and is left alone", "Автосохранение: копия в %s от другой версии openRTS, она не тронута"},
+    {"Autosave: all of the copy of %s was saved since", "Автосохранение: всё из копии от %s уже сохранено"},
 };
 
 } // namespace

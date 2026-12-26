@@ -203,6 +203,9 @@ public:
     // By RTS's lookup (a name) or a virtual path, from the game's files.
     std::string open_game(std::string_view name);
     std::string open_bytes(std::string_view bytes, std::string from);
+    // A copy of one not saved then (the autosave): as open_bytes, but still
+    // not saved, into `file` when it had one.
+    std::string restore(std::string_view bytes, const std::filesystem::path& file, std::string from);
     void close();
     [[nodiscard]] bool open() const noexcept { return document_.ok(); }
 

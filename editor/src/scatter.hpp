@@ -37,6 +37,7 @@
 
 #include <openrts/assets/scatter.hpp>
 #include <openrts/editor/terrain_edit.hpp>
+#include <openrts/editor/unsaved.hpp>
 #include <openrts/editor/world.hpp>
 #include <openrts/project/references.hpp>
 #include <openrts/track/network.hpp>
@@ -197,6 +198,13 @@ public:
     // The changed tiles' sources written (an emptied tile's deleted).
     bool save(std::string& error);
 
+    // What save() would write, for the autosave ("scatter", by the tile), and
+    // a tile of it as its file (editor/unsaved.hpp); a copy's tiles put back
+    // as they were, not saved. Not while stroking().
+    void unsaved_parts(std::vector<UnsavedPart>& out) const;
+    [[nodiscard]] project::AutosaveStore::Make unsaved_files(const UnsavedPart& part, Until until);
+    bool restore(const project::AutosaveCopy& copy, std::string& error);
+
     // A tile's placements for the game (World::set_tile_extras).
     void placements(std::int32_t tile_x, std::int32_t tile_z, std::vector<formats::WorldObjectPlacement>& out);
 
@@ -230,6 +238,9 @@ private:
     std::map<TileKey, std::size_t> sources_; // the project's sources not read yet: their rows
     bool sources_listed_ = false;
     std::unique_ptr<Stroke> stroke_;
+    // The tile unsaved_files() is copying.
+    std::optional<std::pair<std::uint64_t, assets::ScatterTile>> slow_copy_;
+    std::uint64_t versions_ = 0;
     std::vector<PlacementChange> changes_;
     std::set<TileKey> unsettled_; // moved with the ground, not made again for the game yet
     int quiet_frames_ = 0;

@@ -1,6 +1,7 @@
 #include "terrain_tools.hpp"
 
 #include "field_ui.hpp"
+#include "slow_copy.hpp"
 #include "terrain_geodata.hpp"
 
 #include <openrts/assets/height_field.hpp>
@@ -349,6 +350,145 @@ bool TerrainTools::save(std::string& error) {
     trash_.reset();
     usual_ground_.reset();
     return ok;
+}
+
+// The autosave (docs/editor.md, "Autosave")
+
+namespace {
+
+const std::string terrain_kind = "terrain";
+
+std::string tile_name(const TerrainKey& key) { return std::to_string(key.first) + "_" + std::to_string(key.second); }
+
+// All of a tile but its samples and its cells (a few numbers and names).
+assets::TerrainTile without_samples(const assets::TerrainTile& tile) {
+    // Every member named: a new one is not forgotten here.
+    const auto& [tile_x, tile_z, floor, step, heights, holes, layers, weights, water, patch_shaders, patches_per_side, patches, min_max] = tile;
+    (void)heights, (void)holes, (void)weights, (void)min_max;
+    assets::TerrainTile out;
+    out.tile_x = tile_x;
+    out.tile_z = tile_z;
+    out.floor = floor;
+    out.step = step;
+    out.layers = layers;
+    out.water = water;
+    out.patch_shaders = patch_shaders;
+    out.patches_per_side = patches_per_side;
+    out.patches = patches;
+    return out;
+}
+
+json5::Value yes() {
+    json5::Value value;
+    value.kind = json5::Kind::boolean;
+    value.boolean = true;
+    return value;
+}
+
+} // namespace
+
+void TerrainTools::unsaved_parts(std::vector<UnsavedPart>& out) const {
+    if (!frame_.project) return;
+    for (const auto& key : tiles_.unsaved()) {
+        if (tiles_.files_kept(key.first, key.second)) continue; // save() does not write over them either
+        UnsavedPart part{.unit = {terrain_kind, tile_name(key)}, .version = tiles_.version(key)};
+        if (const bool cleared = tiles_.files_removed(key.first, key.second), back = tiles_.to_come_back(key); cleared || back) {
+            part.note.kind = json5::Kind::object;
+            part.note.members.emplace_back(cleared ? "cleared" : "put_back", yes());
+            if (const auto trash = tiles_.trashed(key); !trash.empty())
+                part.note.members.emplace_back("trash", mcp::string_value(core::path_text(trash.filename())));
+        }
+        out.push_back(std::move(part));
+    }
+}
+
+project::AutosaveStore::Make TerrainTools::unsaved_files(const UnsavedPart& part, const Until until) {
+    const auto parsed = assets::terrain_tile_of(part.unit.name + ".terrain.json5");
+    if (!frame_.project || !parsed) return {};
+    const TerrainKey key = *parsed;
+    const auto* tile = tiles_.loaded(key.first, key.second);
+    if (!tile) {
+        // Its files as they are there now.
+        std::vector<project::AutosaveFile> files;
+        for (const auto& file : tiles_.files_going(key, frame_.project->terrain(), msts_tiles_folder())) {
+            const auto path = file.lexically_relative(frame_.project->root).generic_u8string();
+            files.push_back({.path = {path.begin(), path.end()}, .removed = true});
+        }
+        return [files = std::move(files)] { return files; };
+    }
+    const auto version = tiles_.version(key);
+    if (!slow_copy_ || slow_copy_->key != key || slow_copy_->version != version)
+        slow_copy_ = SlowCopy{key, version, std::make_shared<assets::TerrainTile>(without_samples(*tile))};
+    auto& copy = *slow_copy_->tile;
+    if (!copy_more(copy.heights, tile->heights, until) || !copy_more(copy.weights[0], tile->weights[0], until)
+        || !copy_more(copy.weights[1], tile->weights[1], until) || !copy_more(copy.holes, tile->holes, until))
+        return {};
+    return [whole = std::shared_ptr<const assets::TerrainTile>(std::exchange(slow_copy_, std::nullopt)->tile), name = part.unit.name] {
+        auto sources = assets::terrain_tile_sources(*whole);
+        std::vector<project::AutosaveFile> files{{.path = "Terrain/" + name + ".terrain.json5", .bytes = std::move(sources.description)}};
+        for (auto& [file, bytes] : sources.files) files.push_back({.path = "Terrain/" + file, .bytes = std::move(bytes)});
+        return files;
+    };
+}
+
+bool TerrainTools::restore(const project::AutosaveCopy& copy, std::string& error) {
+    struct Put {
+        TerrainKey key;
+        std::shared_ptr<assets::TerrainTile> tile; // null: no ground there
+        bool cleared = false, back = false;
+        std::string trash;
+    };
+    std::vector<Put> all;
+    for (const auto& part : copy.parts) {
+        if (part.unit.kind != terrain_kind) continue;
+        const auto name = part.unit.name + ".terrain.json5";
+        const auto key = assets::terrain_tile_of(name);
+        if (!key) continue;
+        const auto said = [&](const char* what) {
+            const auto* value = part.note.find(what);
+            return value && value->is_boolean() && value->boolean;
+        };
+        const auto* trash = part.note.find("trash");
+        Put put{.key = *key, .cleared = said("cleared"), .back = said("put_back"), .trash = trash && trash->is_string() ? trash->string : std::string()};
+        const auto file = [&](const std::string_view beside) -> const std::string* {
+            for (const auto& one : part.files)
+                if (!one.removed && one.path == "Terrain/" + std::string(beside)) return &one.bytes;
+            return nullptr;
+        };
+        if (const auto* description = file(name)) {
+            auto imported = assets::import_terrain_tile(*description, name, [&](const std::string_view beside) {
+                const auto* bytes = file(beside);
+                return bytes ? std::optional(*bytes) : std::nullopt;
+            });
+            if (!imported.ok()) {
+                error = trf("Terrain/%s: %s", name.c_str(), imported.error.c_str());
+                return false;
+            }
+            put.tile = std::make_shared<assets::TerrainTile>(std::move(imported.tile));
+            put.tile->tile_x = key->first;
+            put.tile->tile_z = key->second;
+            assets::update_terrain_min_max(*put.tile);
+        }
+        all.push_back(std::move(put));
+    }
+    for (auto& put : all) {
+        const auto [x, z] = put.key;
+        // The files there now: what a later undo of an edit may come back to is not them.
+        (void)tiles_.shared(x, z);
+        if (tiles_.files_kept(x, z)) continue;
+        if (put.back && !put.trash.empty()) tiles_.remember_trashed(put.key, frame_.project->trash() / core::utf8_path(put.trash));
+        const bool ground = put.tile != nullptr;
+        if (!ground) tiles_.remove(x, z, put.cleared);
+        else if (put.back) tiles_.put_back(std::move(put.tile));
+        else tiles_.put(std::move(put.tile), put.cleared);
+        (void)tiles_.new_state(x, z);
+        push_change({.tile = put.key, .whole = ground, .removed = !ground});
+    }
+    if (all.empty()) return true;
+    files_ground_.clear();
+    contents_seen_.reset();
+    usual_ground_.reset();
+    return true;
 }
 
 void TerrainTools::apply_patches(const std::vector<std::string>& patches) {
@@ -1023,6 +1163,7 @@ void TerrainTools::rename_files(
         if (!tile) continue;
         const auto references = project::ground_references({}, *tile).references;
         project::rename_in_ground(*tile, project::names_by_place(references, names(&key, references)));
+        tiles_.renamed(key);
     }
     if (auto& material = brush_.layer.material; !material.empty()) {
         const auto now = names(nullptr, {{.text = material, .look = project::LookIn::content, .what = "new_ground.material"}});

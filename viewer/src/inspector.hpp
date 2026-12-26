@@ -20,6 +20,7 @@
 #include <glm/vec3.hpp>
 
 #include <openrts/core/vfs.hpp>
+#include <openrts/editor/unsaved.hpp>
 #include <openrts/formats/route_world.hpp>
 #include <openrts/formats/material.hpp>
 #include <openrts/formats/rolling_stock.hpp>
@@ -134,6 +135,11 @@ public:
     // why not).
     [[nodiscard]] std::string unsaved_model() const;
     std::string save_models(const InspectorWorld& world);
+    // The same, each shape's file as it would be written, for the editor's
+    // autosave; one put back, not saved (false: newer changes of that shape
+    // are here, or it does not read).
+    [[nodiscard]] std::vector<editor::ModelEdit> edits(const InspectorWorld& world) const;
+    bool put_back(const InspectorWorld& world, const editor::ModelEdit& edit);
     // The world object's lamp the lamps' editor holds on (to set it by day,
     // paused too): its tile, UiD and lamp.
     struct HeldLamp {

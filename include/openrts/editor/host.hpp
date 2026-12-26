@@ -386,6 +386,10 @@ struct Bridge {
     // buttons do ("" done, else why not).
     std::function<std::string()> unsaved_model;
     std::function<std::string()> save_model;
+    // The same changes one by one, for the autosave, and one put back, not
+    // saved (false: that shape has newer ones, or the game cannot read it).
+    std::function<std::vector<ModelEdit>()> model_edits;
+    std::function<bool(const ModelEdit&)> put_model_back;
     // The consist editor's "Show on the track" (docs/consist-editor.md): the
     // .con at `file` put down as a standing, sleeping train on the track
     // nearest the Edit camera, the camera moved to its side; put down again
@@ -458,6 +462,9 @@ struct Options {
     // Play once the route is loaded (--editor-play): "path <id>" (a train
     // path of the track scene), "place ..." (play_start.hpp) or "as_is".
     std::string play;
+    // How long a change not saved waits for its copy at most
+    // (docs/editor.md, "Autosave"); no setting: the tests' only.
+    double autosave_seconds = 120.0;
 };
 
 class Host {

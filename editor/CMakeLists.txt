@@ -4,6 +4,7 @@
 # viewer runs it with --editor (editor::Host).
 add_library(openrts_editor STATIC
     src/host.cpp
+    src/autosave.cpp
     src/asset_links.cpp
     src/asset_move.cpp
     src/asset_tiles.cpp
