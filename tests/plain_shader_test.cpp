@@ -4,6 +4,9 @@
 // among lamps, by both, pixel by pixel. And who takes it: not a primitive
 // with a map of openRTS's, a script mod's colour or a portal, not the glass
 // in the rain, none under a debug view.
+#include "crash_stack.hpp"
+#include "graphics_device.hpp"
+
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -388,8 +391,9 @@ Difference compare(const std::vector<glm::vec4>& a, const std::vector<glm::vec4>
 
 } // namespace
 
-int main() {
-    auto context = renderer::create_headless_wgpu_device();
+int main(int argc, char** argv) {
+    tests::say_where_it_falls();
+    auto context = tests::graphics_device(argc, argv);
     if (!context.ok()) {
         std::cout << "no WebGPU device (" << context.error << "): skipped\n";
         return 0;

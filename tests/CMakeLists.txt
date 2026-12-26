@@ -1,3 +1,15 @@
+# A test that falls on the build server and nowhere else: debug information in
+# its program and in `library`, a PDB beside it, for the stack its crash report
+# prints (crash_stack.hpp). /Z7: in the objects, as sccache wants; the code
+# stays the same.
+function(openrts_test_with_pdb test library)
+    if(MSVC)
+        target_compile_options(${test} PRIVATE /Z7)
+        target_compile_options(${library} PRIVATE /Z7)
+        target_link_options(${test} PRIVATE /DEBUG /OPT:REF /OPT:ICF)
+    endif()
+endfunction()
+
 add_executable(openrts_core_smoke core_smoke.cpp)
 openrts_configure_target(openrts_core_smoke)
 openrts_copy_wgpu_runtime(openrts_core_smoke)
@@ -438,6 +450,12 @@ if(OPENRTS_ENABLE_WGPU)
     openrts_copy_wgpu_runtime(openrts_model_pages_test)
     add_test(NAME openrts.model_pages COMMAND openrts_model_pages_test)
 
+    # They fell on the build server's software Direct3D 12 and not on this
+    # system's (2026-12-26).
+    foreach(test IN ITEMS openrts_ground_order_test openrts_plain_shader_test openrts_model_pages_test)
+        openrts_test_with_pdb(${test} openrts_renderer)
+    endforeach()
+
     # Lights whose texture gives none (a route board's black letters) laid over, lamps added.
     add_executable(openrts_glow_paint_test glow_paint_test.cpp)
     openrts_configure_target(openrts_glow_paint_test)
@@ -729,15 +747,8 @@ if(TARGET openrts_diagram AND TARGET openrts_signalling_derive)
     target_link_libraries(openrts_diagram_builder_test PRIVATE openrts_diagram openrts_signalling_derive openrts_simulation openrts_formats
                                                                openrts_core openrts_text)
     add_test(NAME openrts.diagram_builder COMMAND openrts_diagram_builder_test)
-    if(MSVC)
-        # CI's runner crashed in this test and nowhere else (2026-12-21): debug
-        # information in its program and the diagram's library, a PDB beside it,
-        # for the stack its crash report prints. /Z7: in the objects, as sccache
-        # wants; the code stays the same.
-        target_compile_options(openrts_diagram_builder_test PRIVATE /Z7)
-        target_compile_options(openrts_diagram PRIVATE /Z7)
-        target_link_options(openrts_diagram_builder_test PRIVATE /DEBUG /OPT:REF /OPT:ICF)
-    endif()
+    # CI's runner crashed in this test and nowhere else (2026-12-21).
+    openrts_test_with_pdb(openrts_diagram_builder_test openrts_diagram)
     if(OPENRTS_TEST_ROOT)
         add_test(NAME openrts.content.diagram_builder COMMAND openrts_diagram_builder_test "${OPENRTS_TEST_ROOT}")
     endif()

@@ -5,6 +5,9 @@
 // "Models lost from a new page"): the model stayed unseen, with no shadow, till it was
 // loaded again (the consist editor's side picture without its tank cars,
 // 2026-12-26). Without a video card it is skipped.
+#include "crash_stack.hpp"
+#include "graphics_device.hpp"
+
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -188,8 +191,9 @@ private:
 
 } // namespace
 
-int main() {
-    auto context = renderer::create_headless_wgpu_device();
+int main(int argc, char** argv) {
+    tests::say_where_it_falls();
+    auto context = tests::graphics_device(argc, argv);
     if (!context.ok()) {
         std::cout << "no WebGPU device (" << context.error << "): skipped\n";
         return 0;

@@ -3,6 +3,9 @@
 // leaves the picture it leaves drawn before them: solid models before,
 // behind and in the ground's own plane, roads that write no depth
 // (z_buf_mode 3) on it, cut-outs over and under the roads, glass.
+#include "crash_stack.hpp"
+#include "graphics_device.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -299,8 +302,9 @@ std::size_t different(const std::vector<glm::vec4>& a, const std::vector<glm::ve
 
 } // namespace
 
-int main() {
-    auto context = renderer::create_headless_wgpu_device();
+int main(int argc, char** argv) {
+    tests::say_where_it_falls();
+    auto context = tests::graphics_device(argc, argv);
     if (!context.ok()) {
         std::cout << "no WebGPU device (" << context.error << "): skipped\n";
         return 0;

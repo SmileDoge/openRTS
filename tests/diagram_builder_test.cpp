@@ -20,6 +20,8 @@
 // Титаровка, the platforms); on Chernyshevsk no place with tracks and no
 // switch taken for a station («Снятая К/С Лопухи»).
 
+#include "crash_stack.hpp"
+
 #include <openrts/core/installation.hpp>
 #include <openrts/core/vfs.hpp>
 #include <openrts/core/virtual_path.hpp>
@@ -34,15 +36,6 @@
 #include <cmath>
 #include <cstdio>
 
-#if defined(_WIN32)
-#define NOMINMAX
-#define WIN32_LEAN_AND_MEAN
-#include <windows.h>
-#include <dbghelp.h>
-#pragma comment(lib, "dbghelp.lib")
-#undef far
-#undef near
-#endif
 #include <optional>
 #include <string>
 #include <tuple>
@@ -1489,63 +1482,10 @@ void content(const std::string& root) {
 
 } // namespace
 
-#if defined(_WIN32)
-LONG WINAPI report_crash(EXCEPTION_POINTERS* e) {
-    const auto base = reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
-    const auto at = reinterpret_cast<std::uintptr_t>(e->ExceptionRecord->ExceptionAddress);
-    std::fprintf(stderr, "CRASH 0x%08lX at +0x%llX after check %d: %s\n", static_cast<unsigned long>(e->ExceptionRecord->ExceptionCode),
-                 static_cast<unsigned long long>(at - base), checks_done, last_check.c_str());
-    // What it touched, the registers and the code there, for a disassembler.
-    const auto* record = e->ExceptionRecord;
-    if (record->NumberParameters >= 2)
-        std::fprintf(stderr, "  access %llu at 0x%llX\n", static_cast<unsigned long long>(record->ExceptionInformation[0]),
-                     static_cast<unsigned long long>(record->ExceptionInformation[1]));
-    const CONTEXT& r = *e->ContextRecord;
-    std::fprintf(stderr, "  rax %llX rbx %llX rcx %llX rdx %llX rsi %llX rdi %llX rbp %llX rsp %llX\n", r.Rax, r.Rbx, r.Rcx, r.Rdx, r.Rsi,
-                 r.Rdi, r.Rbp, r.Rsp);
-    std::fprintf(stderr, "  r8 %llX r9 %llX r10 %llX r11 %llX r12 %llX r13 %llX r14 %llX r15 %llX\n", r.R8, r.R9, r.R10, r.R11, r.R12,
-                 r.R13, r.R14, r.R15);
-    std::fprintf(stderr, "  code at rip-64:");
-    for (int i = -64; i < 32; ++i) std::fprintf(stderr, "%s%02X", i == 0 ? " | " : " ", static_cast<const unsigned char*>(record->ExceptionAddress)[i]);
-    std::fprintf(stderr, "\n");
-    // Its stack, by the PDB beside the program (tests/CMakeLists.txt gives this test one).
-    const HANDLE process = GetCurrentProcess();
-    SymSetOptions(SYMOPT_LOAD_LINES | SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS);
-    if (SymInitialize(process, nullptr, TRUE)) {
-        CONTEXT context = *e->ContextRecord;
-        STACKFRAME64 frame{};
-        frame.AddrPC.Offset = context.Rip;
-        frame.AddrFrame.Offset = context.Rbp;
-        frame.AddrStack.Offset = context.Rsp;
-        frame.AddrPC.Mode = frame.AddrFrame.Mode = frame.AddrStack.Mode = AddrModeFlat;
-        for (int i = 0; i < 32 && StackWalk64(IMAGE_FILE_MACHINE_AMD64, process, GetCurrentThread(), &frame, &context, nullptr,
-                                              SymFunctionTableAccess64, SymGetModuleBase64, nullptr); ++i) {
-            alignas(SYMBOL_INFO) char buffer[sizeof(SYMBOL_INFO) + 512] = {};
-            auto* symbol = reinterpret_cast<SYMBOL_INFO*>(buffer);
-            symbol->SizeOfStruct = sizeof(SYMBOL_INFO);
-            symbol->MaxNameLen = 511;
-            DWORD64 into = 0;
-            DWORD column = 0;
-            IMAGEHLP_LINE64 line{};
-            line.SizeOfStruct = sizeof(line);
-            const bool named = SymFromAddr(process, frame.AddrPC.Offset, &into, symbol);
-            const bool lined = SymGetLineFromAddr64(process, frame.AddrPC.Offset, &column, &line);
-            std::fprintf(stderr, "  #%d %s+0x%llX %s:%lu\n", i, named ? symbol->Name : "?", static_cast<unsigned long long>(into),
-                         lined ? line.FileName : "?", lined ? static_cast<unsigned long>(line.LineNumber) : 0ul);
-        }
-    }
-    std::fflush(stderr);
-    return EXCEPTION_CONTINUE_SEARCH;
-}
-#endif
-
 int main(const int argc, char** argv) {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
-#if defined(_WIN32)
-    ULONG guarantee = 64 * 1024; // room for the report after a stack overflow
-    SetThreadStackGuarantee(&guarantee);
-    SetUnhandledExceptionFilter(report_crash);
-#endif
+    tests::crash_note = [] { return " after check " + std::to_string(checks_done) + ": " + last_check; };
+    tests::say_where_it_falls();
     ui::set_ui_language(ui::UiLanguage::russian);
     synthetic();
     if (argc > 1) content(argv[1]);
