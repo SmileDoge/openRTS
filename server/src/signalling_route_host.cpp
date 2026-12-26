@@ -450,6 +450,60 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
         return origin.empty() ? trf("server: %s", what.c_str()) : origin + " (" + what + ")";
     }
 
+    // Locked and not given up: a train on one runs it to its end.
+    [[nodiscard]] static bool stands(const sg::RouteInstance& inst) {
+        return inst.phase == sg::Phase::locked_preliminary || inst.phase == sg::Phase::locked_full || inst.phase == sg::Phase::throwing ||
+               inst.phase == sg::Phase::open || inst.phase == sg::Phase::closed_by_train;
+    }
+
+    [[nodiscard]] std::vector<std::pair<std::uint32_t, std::uint32_t>> standing_ahead(const simulation::TrackLocation& from) const override {
+        std::vector<std::pair<std::uint32_t, std::uint32_t>> out;
+        const auto& in = infra();
+        const auto& st = state();
+        const auto pieces = line->binding.pieces.find(from.node);
+        if (pieces == line->binding.pieces.end()) return out;
+        const auto span = std::find_if(pieces->second.begin(), pieces->second.end(),
+                                       [&](const sg::RouteBinding::Span& s) { return from.offset >= s.from && from.offset <= s.to; });
+        if (span == pieces->second.end()) return out;
+        auto edge = span->edge;
+        const std::int8_t dir = span->forward == from.forward ? std::int8_t{+1} : std::int8_t{-1};
+        // Along a route from its edge `at` on: its switches as it holds them; the edge left at.
+        const auto follow = [&](const sg::Route& r, const std::size_t at) {
+            for (std::size_t i = at; i + 1 < r.path.size(); ++i) {
+                const auto sw = in.nodes[in.far_node(r.path[i], dir)].sw;
+                if (sw == sg::SwitchId::none || !points[ix(sw)].bound()) continue;
+                const auto& def = in.at(sw);
+                const bool minus = r.path[i] == def.minus || r.path[i + 1] == def.minus;
+                out.emplace_back(points[ix(sw)].junction, minus ? points[ix(sw)].minus : points[ix(sw)].plus);
+            }
+            return r.path.back();
+        };
+        for (const auto& inst : st.routes) {
+            const auto& r = in.at(inst.route);
+            if (!stands(inst) || r.dir != dir) continue;
+            const auto at = std::find(r.path.begin(), r.path.end(), edge);
+            if (at == r.path.end()) continue;
+            edge = follow(r, static_cast<std::size_t>(at - r.path.begin()));
+            break;
+        }
+        // On from signal to signal, over plain joints between them, while routes stand.
+        for (std::size_t n = 0; n < in.edges.size(); ++n) {
+            const auto node = in.far_node(edge, dir);
+            if (const auto sig = in.signal_at(node, dir); sig != sg::SignalId::none) {
+                const auto* inst = st.from_signal(in, sig);
+                if (inst && stands(*inst) && !in.at(inst->route).path.empty()) {
+                    edge = follow(in.at(inst->route), 0);
+                    continue;
+                }
+            }
+            if (in.nodes[node].sw != sg::SwitchId::none) break;
+            const auto next = in.out(node, dir)[0];
+            if (next == sg::no_edge) break;
+            edge = next;
+        }
+        return out;
+    }
+
     // What the interlocking would be asked for the way, and what it would answer now.
     struct Looked {
         Answer answer;
@@ -466,7 +520,10 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
         spans.reserve(leg.spans.size());
         for (const auto& s : leg.spans) spans.push_back({s.node, s.from, s.to});
         const bool shunting = kind == GameServer::RouteKind::shunting;
-        l.way = sg::way_over(in, line->binding, spans, shunting ? sg::RouteKind::shunting : sg::RouteKind::train, from_signal);
+        std::vector<sg::RouteId> standing;
+        for (const auto& inst : st.routes)
+            if (stands(inst)) standing.push_back(inst.route);
+        l.way = sg::way_over(in, line->binding, spans, shunting ? sg::RouteKind::shunting : sg::RouteKind::train, from_signal, standing);
         const auto& w = l.way;
         l.ask.assign(w.steps.size(), 0);
         if (!w.on_line()) {
@@ -490,7 +547,7 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
             if (count > 6) others += trf(" and %zu more", count - 6);
             const auto station = s.station != sg::StationId::none ? in.at(s.station).name : std::string();
             if (!shunting) {
-                const auto other = sg::way_over(in, line->binding, spans, sg::RouteKind::shunting, from_signal);
+                const auto other = sg::way_over(in, line->binding, spans, sg::RouteKind::shunting, from_signal, standing);
                 a.as_shunting = other.on_line() && !other.broken && other.no_route == sg::SignalId::none;
             }
             if (count == 0)
@@ -501,7 +558,9 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
                 a.text = trf("the interlocking has no route from signal %s (%s) along this way; from it: %s", s.name.c_str(), station.c_str(), others.c_str());
             return l;
         }
-        for (const auto& step : w.steps) (step.route != sg::RouteId::none ? a.routes : a.switches) += 1;
+        for (const auto& step : w.steps)
+            if (step.route == sg::RouteId::none) ++a.switches;
+            else if (step.route != w.under) ++a.routes;
         if (kind == GameServer::RouteKind::invitation && a.routes != 0) {
             a.text = tr("a reception by the invitation signal is a responsible command of the interlocking: it is given at a dispatcher's console");
             return l;
@@ -513,6 +572,7 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
             if (step.route != sg::RouteId::none) {
                 const auto& r = in.at(step.route);
                 names += (names.empty() ? "" : ", ") + r.name;
+                if (step.route == w.under) continue; // the train is on it
                 // Standing from this signal already (a train before this one took the same way, a
                 // dispatcher set it, this way asked it before): shared, not asked again.
                 if (const auto* other = st.from_signal(in, r.start); other && other->route == step.route) continue;
@@ -559,8 +619,8 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
         a.ok = true;
         a.block = 0;
         a.waits = !waiting.empty();
-        if (a.routes == 0 && a.switches == 0) a.text = tr("the interlocking: no signal and no switch on the way");
-        else if (a.routes == 0) a.text = trf("the interlocking: no route on the way, %zu switches thrown by themselves (not locked)", a.switches);
+        if (names.empty() && a.switches == 0) a.text = tr("the interlocking: no signal and no switch on the way");
+        else if (names.empty()) a.text = trf("the interlocking: no route on the way, %zu switches thrown by themselves (not locked)", a.switches);
         else if (a.switches == 0) a.text = trf("the interlocking: %s", names.c_str());
         else a.text = trf("the interlocking: %s; %zu switches outside the routes thrown by themselves (not locked)", names.c_str(), a.switches);
         if (a.waits) a.text += trf("; waits in the queue (%s)", waiting.c_str());

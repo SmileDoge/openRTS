@@ -3033,6 +3033,11 @@ decision).
     asked by its own number (`SetRoute::route`: a way may be the second
     of the several between the same two ends). A way that ends inside a
     route asks the whole route;
+  - a way asked for a train that is already past the signal of a route
+    set for it begins with the rest of that route (2026-12-26): it is
+    kept, and the signals along it start no other. Before, the first
+    shunting signal of the throat made the whole way a shunting one, and
+    the exit signal onto the stretch opened with the lunar white alone;
   - a switch no route covers (before the first signal, past the last
     route) is thrown by itself (`ThrowSwitch`): set, not locked, as a
     move with no route is in life;
@@ -3049,7 +3054,11 @@ decision).
   mods' `track.route`, and the `.rtsdb` segments (`segment`). A segment
   is laid by its own branches (`lay_route_along`), the interlocking
   throws them; the route database names no kind, so a segment whose way
-  the table has as shunting routes only is asked as a shunting order.
+  the table has as shunting routes only is asked as a shunting order. Its
+  shortest way to the segment may not be the one set ahead of the train:
+  refused for that, it is laid along the routes that stand
+  (`RouteSystem::standing_ahead`), if they pass the segment's own
+  switches the same way.
   `junction <node> <branch>` (the console's, the map's, a mod's) asks
   the interlocking for its switch: refused with the reason where a
   route holds it, its section is occupied or it is blocked; else thrown

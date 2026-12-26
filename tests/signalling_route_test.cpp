@@ -1202,6 +1202,49 @@ void test_way() {
     check(error.empty() && got && got->route == in.route("А:Н-3П"), "way: the command's text keeps the route's number: " + error);
 }
 
+// A way that begins inside a route set for its train, past the route's signal (testers' question of
+// 2026-12-26, Краснодар-1 — Краснодар-2: a way drawn on for a train in the throat was a shunting one,
+// and the exit signal onto the stretch opened with the lunar white alone).
+void test_way_inside_a_route() {
+    auto l = double_track(true, true); // М1 stands between Н and the throat
+    const auto built = sg::build_route(l.m.t, l.m.rs);
+    check(built.ok(), "way in a route: the line builds: " + built.error);
+    if (!built.ok()) return;
+    const auto& in = *built.infra;
+    const auto tdb = [&](const std::uint32_t piece) { return l.m.t.pieces[piece].tdb; };
+    using Spans = std::vector<sg::WaySpan>;
+    const auto reception = in.route("А:Н-3П");
+    check(reception != sg::RouteId::none, "way in a route: Н → 3П is in the table");
+    if (reception == sg::RouteId::none) return;
+    // The head past Н and short of М1, on through track 3 onto the stretch.
+    const Spans on{{tdb(l.p_in), 2050, 2300}, {tdb(l.p_13), 0, 200}, {tdb(l.p_3), 0, 1010}, {tdb(l.p_56), 0, 200}, {tdb(l.p_out), 0, 2000}};
+    const auto bare = sg::way_over(in, built.binding, on, sg::RouteKind::train, false);
+    check(bare.no_route == in.signal("А:М1") && bare.under == sg::RouteId::none, "way in a route: with no route set, the train stands before a shunting signal");
+    const std::vector<sg::RouteId> standing{reception};
+    const auto w = sg::way_over(in, built.binding, on, sg::RouteKind::train, false, standing);
+    check(w.under == reception && w.no_route == sg::SignalId::none && !w.broken && w.steps.size() == 2 && w.steps[0].route == reception &&
+              w.steps[1].route != sg::RouteId::none && in.at(w.steps[1].route).start == in.signal("А:Н3") &&
+              in.at(w.steps[1].route).cls == sg::RouteClass::departure,
+          "way in a route: the rest of the reception, then the departure from Н3 as a train");
+    // Its end inside the same route: that route alone, no switch thrown by itself.
+    const Spans within{{tdb(l.p_in), 2050, 2300}, {tdb(l.p_13), 0, 200}, {tdb(l.p_3), 0, 500}};
+    const auto part = sg::way_over(in, built.binding, within, sg::RouteKind::train, false, standing);
+    check(part.under == reception && part.steps.size() == 1 && part.no_route == sg::SignalId::none, "way in a route: its end on the route's track is that route alone");
+    // Another way than the route's: the route is not the way's.
+    const Spans aside{{tdb(l.p_in), 2050, 2300}, {tdb(l.p_13), 0, 200}, {tdb(l.p_i), 0, 800}};
+    check(sg::way_over(in, built.binding, aside, sg::RouteKind::train, false, standing).under == sg::RouteId::none, "way in a route: a way that leaves the route is not inside it");
+    // Before its signal, and the other way along the same track: not inside it either.
+    const Spans before{{tdb(l.p_in), 1500, 2300}, {tdb(l.p_13), 0, 200}, {tdb(l.p_3), 0, 900}};
+    const auto whole = sg::way_over(in, built.binding, before, sg::RouteKind::train, false, standing);
+    check(whole.under == sg::RouteId::none && whole.steps.size() == 1 && whole.steps[0].route == reception, "way in a route: before Н it is the reception itself, asked as ever");
+    const Spans back{{tdb(l.p_3), 500, 0}, {tdb(l.p_13), 200, 0}};
+    check(sg::way_over(in, built.binding, back, sg::RouteKind::train, false, standing).under == sg::RouteId::none, "way in a route: run the other way it is not in it");
+    // A way from a signal is no train's: it keeps to the signal's own routes.
+    const Spans from{{tdb(l.p_in), 2000, 2300}, {tdb(l.p_13), 0, 200}, {tdb(l.p_3), 0, 900}};
+    const auto free = sg::way_over(in, built.binding, from, sg::RouteKind::train, true, standing);
+    check(free.under == sg::RouteId::none && free.steps.size() == 1 && free.steps[0].route == reception, "way in a route: a way from the signal is not under the train");
+}
+
 void test_occupancy() {
     auto l = double_track(false, false);
     const auto built = sg::build_route(l.m.t, l.m.rs);
@@ -2697,6 +2740,7 @@ int main(int argc, char** argv) {
     test_world();
     test_occupancy();
     test_way();
+    test_way_inside_a_route();
     test_text();
     test_white_lenses();
     if (argc > 1) content(core::utf8_path(argv[1]));

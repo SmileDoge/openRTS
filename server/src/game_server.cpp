@@ -8694,6 +8694,7 @@ bool GameServer::set_route(const std::uint32_t train, const std::vector<std::vec
 bool GameServer::hold_leg(const std::uint32_t train, const simulation::RouteLeg& leg, const bool from_rear, std::string& result,
                           const bool shunting, const bool invitation) {
     auto& impl = *impl_;
+    impl.way_as_shunting = false;
     impl.requests.erase(train); // set_requested_route keeps its own after
     // By the invitation signal: no signal of the way without the light for it, whoever asks.
     if (invitation)
@@ -10656,7 +10657,37 @@ bool GameServer::lay_route_along(const std::uint32_t train, const simulation::Tr
         result = trf("the route could not be laid: %s", built.error.c_str());
         return false;
     }
-    if (!hold_leg(train, built.legs[0], rear_first, result)) {
+    // Refused where a route stands ahead of the train already, by another way through the station (the
+    // shortest one is not the one set): along the routes that stand, if that passes the segment's
+    // own junctions the same way.
+    const auto along_standing = [&] {
+        if (!impl.route_system) return false;
+        auto kept = plan;
+        for (const auto& [node, branch] : impl.route_system->standing_ahead(plan.start)) kept.points[0].branches.try_emplace(node, branch);
+        if (kept.points[0].branches.size() == plan.points[0].branches.size()) return false;
+        const auto other = simulation::build_route(impl.network, kept);
+        if (!other.ok() || other.legs.size() != 1 || other.legs[0].length() <= 0.5) return false;
+        const auto passes = [](const simulation::RouteLeg& leg, const std::uint32_t node, const std::uint32_t branch) {
+            return std::any_of(leg.junctions.begin(), leg.junctions.end(),
+                               [&](const simulation::RouteJunction& j) { return j.junction == node && j.branch == branch; });
+        };
+        for (const auto& [node, branch] : branches)
+            if (passes(built.legs[0], node, branch) && !passes(other.legs[0], node, branch)) return false;
+        std::string why;
+        if (!hold_leg(train, other.legs[0], rear_first, why)) return false;
+        result = why;
+        return true;
+    };
+    bool laid = hold_leg(train, built.legs[0], rear_first, result);
+    if (!laid) {
+        const bool as_shunting = impl.way_as_shunting, busy = impl.route_busy;
+        laid = along_standing();
+        if (!laid) {
+            impl.way_as_shunting = as_shunting;
+            impl.route_busy = busy;
+        }
+    }
+    if (!laid) {
         // A segment names no kind: a way the table has as shunting routes only is a shunting order.
         if (!impl.way_as_shunting) return false;
         if (!hold_leg(train, built.legs[0], rear_first, result, true)) return false;

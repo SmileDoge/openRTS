@@ -790,10 +790,24 @@ void run(const std::filesystem::path& root) {
             if (game.set_kind(id, 2, error) && game.traffic_go(id, true, error)) {
                 const auto* now_inst = standing();
                 const auto first_section = now_inst ? in.at(now_inst->route).sections.front() : r.sections.front();
+                const auto running = now_inst ? now_inst->id : sg::RouteInstanceId::none;
+                const auto running_route = now_inst ? now_inst->route : pick.route; // now_inst goes with the state's next step
+                bool again = false;
                 for (int n = 0; n < 12000 && !released; ++n) {
                     rig.step();
                     const auto& now = host->world().state();
                     if (!entered && now.sections[ix(first_section)].occupancy == sg::Occupancy::occupied) entered = true;
+                    if (entered && !again) {
+                        // In the throat, past the signal: the way asked again is the rest of the route it
+                        // runs, a train's still, whatever shunting signals stand along it.
+                        again = true;
+                        const bool kept = game.set_route(id, {stop_items}, result);
+                        check(kept && result.find("the interlocking: " + in.at(running_route).name) != std::string::npos,
+                              "a route asked for a train that runs one goes on along it: " + result);
+                        rig.run(1.0);
+                        const auto* same = host->world().state().from_signal(in, pick.signal);
+                        check(same && same->id == running, "and the route under it is not given up");
+                    }
                     if (entered && now.from_signal(in, pick.signal) == nullptr) released = true;
                 }
                 check(entered && released, "the train runs in by the server's route and the interlocking releases it behind the train");

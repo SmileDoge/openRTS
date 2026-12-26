@@ -21,7 +21,7 @@ bool starts_routes(const Infrastructure& in, const SignalId id) {
 } // namespace
 
 Way way_over(const Infrastructure& in, const RouteBinding& binding, const std::span<const WaySpan> spans, const RouteKind kind,
-             const bool from_signal) {
+             const bool from_signal, const std::span<const RouteId> standing) {
     Way w;
     std::vector<double> cover; // metres of each edge under the way
     double start_into = 0.0;   // how far into its first edge the way begins
@@ -87,6 +87,24 @@ Way way_over(const Infrastructure& in, const RouteBinding& binding, const std::s
         return whole != RouteId::none ? whole : part;
     };
     std::size_t inside = 0; // the joints before this one lie in a route taken already
+    // A train past the signal of a route set for it: the rest of that route.
+    if (!from_signal) {
+        std::size_t longest = 0;
+        for (const auto id : standing) {
+            const auto& r = in.at(id);
+            if (r.dir != w.dirs[0]) continue;
+            const auto at = static_cast<std::size_t>(std::find(r.path.begin(), r.path.end(), w.edges[0]) - r.path.begin());
+            std::size_t k = 0;
+            while (at + k < r.path.size() && k < n && r.path[at + k] == w.edges[k]) ++k;
+            if (k <= longest || (at + k < r.path.size() && k < n)) continue; // the way leaves it
+            w.under = id;
+            longest = k;
+        }
+        if (w.under != RouteId::none) {
+            w.steps.push_back({w.under, SwitchId::none, false});
+            inside = longest - 1;
+        }
+    }
     // A way from a signal that begins just past the signal's joint.
     if (from_signal && start_into <= at_joint_m && !(n > 1 && cover.front() <= at_joint_m)) {
         if (const auto sig = in.signal_at(near_node(0), w.dirs[0]); starts_routes(in, sig)) {

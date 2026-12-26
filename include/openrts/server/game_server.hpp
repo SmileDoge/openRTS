@@ -998,6 +998,9 @@ public:
         };
         // `way`: the train's id, or a route without a train's. `from_signal`: it begins at a signal.
         [[nodiscard]] virtual Answer look_way(std::uint32_t way, const simulation::RouteLeg& leg, RouteKind kind, bool from_signal) const = 0;
+        // The switches ahead of a place as the routes standing there hold them (junction, branch), in
+        // their order: the route the place lies in, then those set on from its end.
+        [[nodiscard]] virtual std::vector<std::pair<std::uint32_t, std::uint32_t>> standing_ahead(const simulation::TrackLocation& from) const = 0;
         // Asked; what the way's earlier asking set and this one does not keep is cancelled.
         virtual Answer set_way(std::uint32_t way, const simulation::RouteLeg& leg, RouteKind kind, bool from_signal) = 0;
         // Given up: its routes not yet run are cancelled the interlocking's way (with its time delays).
