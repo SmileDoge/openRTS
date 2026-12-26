@@ -2524,11 +2524,8 @@ void test_physical_air(const Stock& stock) {
     {
         // Passenger cars with the ЭПТ: a 292 and a 305 of parts. A 0.5 step
         // brakes every car, I then II releases them, VI fires their
-        // accelerators; the inspector names their parts. (A 0.32 step brakes
-        // only the first two: further back the pipe falls slower than the
-        // ЗР flows back through holes 5 and 6, the 292's softness. The
-        // stand's norm for 0.3 is 0.4 ± 0.1 in the cylinder, Крылов p. 307:
-        // open, docs/pneumatics.md.)
+        // accelerators; the inspector names their parts. (A step of 0.3 along
+        // a train is the catalogue's step.first, docs/pneumatics.md.)
         const Stock ep(true);
         Run r(ep, settings, 1000.0);
         r.driver->charging_pressure = 5.2f;

@@ -57,11 +57,16 @@ struct PistonFace {
 // `preload` + `rate`·(from − x) (a diaphragm held between two springs).
 // With a preload its seat (x = from) is a stop the piston rests on until
 // the force pressing into the spring passes the preload.
+// `load`: the air's part of the preload (a valve the air holds on the seat
+// the piston lifts it from): each area × its node's pressure, added to
+// `preload`, never under 0 together. The pressures are absolute: with an
+// atmosphere's node among them and the areas' sum 0 they count as gauge.
 struct Spring {
     double rate = 0.0;    // N/m
     double preload = 0.0; // N once engaged
     double from = 0.0;    // m
     bool below = false;
+    std::vector<PistonFace> load = {};
 };
 struct PistonDef {
     std::vector<PistonFace> faces;
@@ -321,6 +326,9 @@ private:
         double travel = 0.0;              // its stroke shares moved this tick
         std::vector<std::uint32_t> bound; // its bindings
         std::vector<LinkId> valves;       // the orifices it opens
+        // The springs' own preloads where the air loads one (Spring::load;
+        // empty: none is loaded). def.springs then have the air's part in.
+        std::vector<double> own;
     };
     struct Binding {
         NodeId node = 0;
@@ -343,6 +351,8 @@ private:
     };
 
     void rebuild();
+    void take_springs(Piston& piston) const;
+    void press_springs(Piston& piston) const;
     void move_pistons(double dt);
     void drive_openings();
     void line_friction();

@@ -143,7 +143,9 @@ first set:
   atmosphere.
 - **Piston / diaphragm.** A moving element:
   - areas facing chambers (each a variable volume or a fixed one);
-  - a spring with a rate and a preload;
+  - springs with a rate and a preload, each with the place it starts to
+    act at. The spring of a valve the piston lifts off its seat carries
+    that valve's air too;
   - static and sliding friction;
   - stops;
   - viscous damping;
@@ -446,7 +448,7 @@ Built 2026-12-14.
   the start of the game and of the server
   (`simulation/pneumatic_devices.hpp`). A train takes them when its air
   is built: a coupling, a cut, a load.
-- **What.** Six sections, 288 parameters (`pneumatics/src/params.cpp`):
+- **What.** Six sections, 290 parameters (`pneumatics/src/params.cpp`):
   - `car`: the pipe, the hoses, the joints, ЗР, the cylinder;
   - `parts`: the end cock, the stop valve, the release valve, the ЭПК,
     the accelerator;
@@ -691,20 +693,22 @@ Pressures are in kgf/cm².
 
 | Check | Reference | Class | Result |
 |---|---|---|---|
-| II from 0: the УР to the charging pressure | 30–40 s, [К] pp. 304–305 | 2 | 35.8 s |
-| II from 0: the brake pipe while the УР charges | diagram, [К] p. 108: 7.6–7.7 from 6 s to 34 s, back at 39 s (read off) | 2 | 7.54 / 7.45 / 7.62 at 6 / 20 / 34 s, back at 38.9 s |
+| II from 0: the УР to the charging pressure | 30–40 s, [К] pp. 304–305 | 2 | 34.5 s |
+| II from 0: the brake pipe while the УР charges | diagram, [К] p. 108: 7.6–7.7 from 6 s to 34 s, back at 39 s (read off) | 2 | 7.76 / 7.76 / 7.76 at 6 / 20 / 34 s, back at 37.2 s |
 | I from 0 | ≈30 s, not slower than II | 3 | 30.9 s |
-| V: the УР down 1.0 | 4–6 s, [К] pp. 102, 305 | 2 | 4.8 s |
+| V: the УР down 1.0 | 4–6 s, [К] pp. 102, 305 | 2 | 4.5 s |
 | IV after V: the УР warms back | +0.2–0.3 after a full service, [К] pp. 102–103 | 2 | +0.21 in 60 s after −1.0 |
 | VA: the УР down 0.5 | 15–20 s, [К] pp. 103, 305 | 2 | 18.5 s |
+| VA: how far the УР fell when the pipe began to | at most 0.2, 3508 8.3.28.8 | 1 | 0.03 |
 | II: an overcharge 6.0 → 5.8 | 80–120 s, [К] pp. 305, 337 | 2 | 83.8 s |
-| II: from 6.3, 5.7 → 5.5 | 80–120 s, ПТО-2014 | 1 | 97.1 s |
-| II, IV: a 2 mm leak | at most 0.15 off, [К] pp. 304–305 | 2 | 0.06 |
-| II: a 5 mm leak | at most 0.15 off, ПТО-2014 | 1 | 0.06 |
-| Throughput: 1000 l from 6.0 to 5.0, the pipe open | 9–12 s, ПТО-2014 | 1 | 10.7 s |
+| II: from 6.3, 5.7 → 5.5 | 80–120 s, ПТО-2014 | 1 | 97.0 s |
+| II, IV: a 2 mm leak | at most 0.15 off, [К] pp. 304–305 | 2 | 0.13 |
+| II: a 5 mm leak | at most 0.15 off, ПТО-2014 | 1 | 0.13 |
+| II: a 1 and a 2 mm leak, the pipe's largest change in 1 s | no jerks (testers 2026-12-20); 0.01 is our number | 3 | 0.002 |
+| Throughput: 1000 l from 6.0 to 5.0, the pipe open | 9–12 s, ПТО-2014 | 1 | 10.1 s |
 | III with a 1 mm leak | not fed; the УР follows the pipe down, [К] pp. 100, 102 | 2 | pipe 4.47, УР 4.50 after 60 s |
-| VI: the first second | at least 0.8 (the distributors' emergency rate), [К] pp. 132, 154 | 2 | 2.0 |
-| VI: 5.0 → 2.5 | at most 3 s, ПТО-2014 | 1 | 1.35 s |
+| VI: the first second | at least 0.8 (the distributors' emergency rate), [К] pp. 132, 154 | 2 | 2.1 |
+| VI: 5.0 → 2.5 | at most 3 s, ПТО-2014 | 1 | 1.25 s |
 
 The whole device test runs in 0.07 s.
 
@@ -726,6 +730,49 @@ Notes:
 - **Files.** The 395's numbers are `DriverValve395Def`'s defaults; a file
   may override them ("Device data").
 
+#### The relay without jerks (2026-12-25)
+
+Testers (2026-12-20): the real piston is much more sensitive and holds
+the pressure steadily, not in jumps. Ours stood until the pipe was 0.026
+off the УР, jumped, and stopped with the valve open, and the pipe
+overshot the УР by 0.02. With 5 cars in II this repeated every 13–14 s.
+
+- **The cause.** The static dry friction (20 N) was above the sliding one
+  (15 N), and an invented soft spring (2000 N/m) held the piston. A piston
+  with such a pair of numbers cannot stop at a small opening: it breaks
+  loose and slides past. The feed valve's diaphragm did the same (1.0 and
+  0.75 N), and its jerks went through the УК to the relay.
+- **What was done.** The invented centring spring and lap are gone. The
+  piston stands between two real seats:
+  - down, it lifts the supply valve off its seat, against its spring and
+    the main reservoir's air under it;
+  - up, it lifts its stem off the hollow valve, against the brake pipe's
+    air on its bore.
+
+  The sizes and the spring are 3508/р's (tables 8.9 and 8.10), the tail
+  and the bore are measured on [К] fig. 80. One friction, at rest and
+  moving: 10 N, a guess. The norms hold it from above: 39 N in an oiled
+  bush (3508 8.3.10), 30 N by the 2 mm leak (0.15), 25 N by the
+  pipe's even fall in III, and with the engine's air way 15 N by the
+  5 mm leak (0.15).
+- **What had to follow.** The relay now holds the pipe under the УК by its
+  insensitivity, so the plateau of 7.6–7.7 on [К]'s diagram needs the feed
+  valve's port at 2.2 mm (it was 2). V's choke has Cd 0.75 (it was 0.7):
+  the norm is the pipe's, and that lags the УР. The travels of the feed
+  valve's and the stabiliser's diaphragms are 3508/р's 0.8 mm, no longer
+  guesses.
+- **What came of it.** On the stand, at leaks of 1 and 2 mm, the pipe
+  changes by at most 0.002 in a second (up to 0.11 before). In a train
+  (ВЛ10's two sections and 5 tank cars, condition 6, II) the piston
+  stands at a small opening, and the pipe at the engine moves by 0.003 in
+  a minute.
+- **What follows.** To open the supply valve the pipe must be under the
+  УР. While the train takes air, the pipe at the valve stands
+  0.10–0.14 under the УР. The norm at a 2 mm leak is 0.15. Testers
+  are asked whether the real valve does so.
+- **III.** It still feeds no 1 mm leak: the pipe and the УР go down
+  together.
+
 #### The 395's parameters
 
 The classes are those of "Parameters and their origin":
@@ -745,19 +792,20 @@ The classes are those of "Parameters and their origin":
 | III: hole 9, channel К | 4 mm, 3 mm | 1 | [К] p. 101 |
 | III: the check valve's cracking | 0.005 | 5 | III feeds no leak |
 | VA: hole 22 | 0.75 mm, Cd 0.85 | 1; Cd 5 | [К] p. 103, countersunk to 1.5 mm; VA 15–20 s |
-| V: choke 8 | 2.3 mm, Cd 0.7 | 1 | [К] p. 102; V 4–6 s |
+| V: choke 8 | 2.3 mm, Cd 0.75 | 1; Cd 5 | [К] p. 102; V: the pipe from 5.0 to 4.0 in 4–5 s, 3508 8.3.28.6 |
 | VI: pipe → air (channel 16, Ат1) | 12 mm | 4, to 5 | the old model's; ПТО-2014: 5.0 → 2.5 in at most 3 s |
 | VI: УК → air, Ат2 | 5 mm | 1 | [К] p. 101 |
-| The equalising piston | 100 mm | 5 | no drawing found; a search snippet says 100 mm |
-| Its friction, static / sliding | 20 / 15 N | 5 | it must move at 40 N on the stand, [К] p. 305; the leak norms |
-| Its damping; centring spring | 300 N·s/m; 2000 N/m | 5 | — |
-| Supply valve | port 10.1 mm (≈80 mm²), Cd 0.9 | 2; Cd 5 | [К] p. 98; the throughput, ПТО-2014 |
-| Exhaust valve (Ат3) | 8 mm | 5 | the pipe following the УР in V |
-| The valves' lap; stroke | 0.2 mm; ±3 mm | 5 | — |
-| Feed valve's diaphragm | 78 mm | 1 | [К] p. 98 |
+| The equalising piston (its bush) | 99.85 mm | 1 | 3508 table 8.9 |
+| Its friction, at rest and moving | 10 N | 5 | at most 39 N, 3508 8.3.10; the leak and sensitivity norms; a difference between the two jerks |
+| Its damping | 300 N·s/m | 5 | — |
+| Supply valve: its spring | 111.8 N on the seat, 5.32 N/mm | 1 | 3508 table 8.10: 40 mm free, 19 mm under 111.8 ± 11.2 N |
+| Supply valve: its seat; its tail in the cuff | 18 mm, a 45° chamfer; 13 mm | 1; 2 | 3508 table 8.9; [К] fig. 80: 12.4–13.6 mm |
+| Supply valve: its port; its lift | 10.1 mm (≈80 mm²), Cd 0.9; 2.5 mm | 2, Cd 5; 1 | [К] p. 98; the throughput, ПТО-2014; 3508 table 8.9: 2.01–3.03 mm |
+| Exhaust valve (Ат3): its bore; its lift | 9 mm; 5.3 mm | 2; 1 | [К] fig. 80; 3508 table 8.9: 4.5–6.09 mm |
+| Feed valve's diaphragm; its travel | 78 mm; 0.8 mm | 1 | [К] p. 98; 3508 table 8.9 |
 | Its setting | 5.0 | the train's charging pressure | [К] p. 342; ПТО-2014 |
-| Its spring; its port | 30 kN/m; 2 mm | 5 | sensitivity 0.005 MPa, [К] p. 100; the plateau's height |
-| Stabiliser's diaphragm | 55 mm | 1 | [К] p. 98 |
+| Its spring; its port; its friction | 30 kN/m; 2.2 mm; 1 N, at rest and moving | 5 | sensitivity 0.005 MPa, [К] p. 100; the plateau's height |
+| Stabiliser's diaphragm; its travel | 55 mm; 0.8 mm | 1 | [К] p. 98; 3508 table 8.9 |
 | C2 | 0.45 mm, Cd 0.7 | 1 | [К] p. 98 |
 | C1's pressure | 0.9 | 5 | the overcharge norms |
 
@@ -1095,7 +1143,7 @@ Pressures in MPa. ✓ inside the norm, ✗ outside it, — not measured yet.
 | 395, II: УР 0 → 0.49 | 30–40 s | 3508 | 35.8 s | ✓ |
 | 395, I: 0 → 0.49 | 20–30 s | 3508 | 30.9 s (the УР) | edge |
 | 395, stabiliser: 0.59 → 0.57 after 0.63 | 80–120 s | 3508; GOST | 83.8 s (6.0 → 5.8 kgf) | ✓ |
-| 395, a 2 mm leak in II, IV | falls ≤ 0.015 | 3508 | 0.006 | ✓ |
+| 395, a 2 mm leak in II, IV | falls ≤ 0.015 | 3508 | 0.012 | ✓ |
 | 395, IV after a step of 0.05 | ± 0.01 for 3 min | 3508 | the УР warms +0.021 in 60 s after 0.10 | — |
 | 395, the pipe after 0.15 and IV | rises ≤ 0.03 in 40 s | 3508; СНГ | — | — |
 | 483, full service: empty / medium / loaded | 0.14–0.18 / 0.30–0.34 / 0.40–0.45 (GOST 0.29–0.33 / 0.39–0.44) | 732 16.3 | 0.166 / 0.305 / 0.424 | ✓ |
@@ -1196,25 +1244,19 @@ Known differences (atm: kgf/cm²):
 | What | Reference | Model | Why |
 |---|---|---|---|
 | `395.ii.mr`: II from 0: the УР's time with the main reservoir at 7.5 to that at 9.0 | 0.9–1.1 (testers) | 1.21 | the УР fills from the УК, and that stands higher with a higher main reservoir |
-| `395.stab.smooth`: an overcharge, a 2 mm pipe leak: the pipe's largest change in 1 s | ≤0.02 atm (a norm) | 0.100 | the relay's piston sticks on its friction at rest and jumps |
-| `395.jerk.1`: II, a 1 mm pipe leak: the pipe's largest change in 1 s | ≤0.01 atm (testers) | 0.111 | the relay's piston sticks on its friction at rest and jumps |
-| `395.jerk.2`: II, a 2 mm pipe leak: the pipe's largest change in 1 s | ≤0.01 atm (testers) | 0.107 | the relay's piston sticks on its friction at rest and jumps |
 | `loco.flow.i`: I, the end cock open: 1000 l of the main reservoir from 6.0 to 5.0 | 9–12 s (a norm) | 3.65 | the valve stands right on the main reservoir and the pipe, no engine's air path between them |
 | `loco.flow.ii`: II, the end cock open: 1000 l of the main reservoir from 6.0 to 5.0 | 16–20 s (a norm) | 10.8 | the valve stands right on the main reservoir and the pipe, no engine's air path between them |
-| `loco.leak.iii`: III, a 5 mm pipe leak: the pipe's and the УР's smallest fall in 1 s | ≥0.02 atm (a norm) | -0.017 | the relay's piston sticks on its friction at rest and jumps |
 | `ur.charge`: an engine alone, II from 0: the УР to 4.95 | 30–40 s (a norm) | 19.9 | the controller keeps the УР, not the valve's channels |
-| `hump.lone`: the same: how far under the main reservoir the hump stays | -0.1–0.8 atm (testers) | 3.91 | the hump comes from the feed valve through the УК, and in a train the controller keeps the УК |
-| `hump.zero`: 8 passenger cars, II from 0: the pipe's hump over the charge | 1.2–2.3 atm (textbook) | -0.200 | the hump comes from the feed valve through the УК, and in a train the controller keeps the УК |
-| `hump.ahead`: the same: the pipe's smallest lead over the УР | ≥0 atm (testers) | -0.018 | the hump comes from the feed valve through the УК, and in a train the controller keeps the УК |
-| `hump.step`: 8 passenger cars, II after a step of 0.8: the pipe's hump over the charge | 0.5–1.6 atm (textbook) | 0.032 | the hump comes from the feed valve through the УК, and in a train the controller keeps the УК |
+| `hump.lone`: the same: how far under the main reservoir the hump stays | -0.1–0.8 atm (testers) | 4.03 | the hump comes from the feed valve through the УК, and in a train the controller keeps the УК |
+| `hump.zero`: 8 passenger cars, II from 0: the pipe's hump over the charge | 1.2–2.3 atm (textbook) | -0.313 | the hump comes from the feed valve through the УК, and in a train the controller keeps the УК |
+| `hump.ahead`: the same: the pipe's smallest lead over the УР | ≥0 atm (testers) | -0.257 | the hump comes from the feed valve through the УК, and in a train the controller keeps the УК |
+| `hump.step`: 8 passenger cars, II after a step of 0.8: the pipe's hump over the charge | 0.5–1.6 atm (textbook) | -0.099 | the hump comes from the feed valve through the УК, and in a train the controller keeps the УК |
 | `ur.full`: 8 passenger cars, II after a full service: the УР to 4.95 | 8–16 s (testers) | 6.25 | the controller keeps the УР, not the valve's channels |
-| `hump.full`: the same: the pipe's hump over the charge | 0.2–1.3 atm (textbook) | 0.034 | the hump comes from the feed valve through the УК, and in a train the controller keeps the УК |
-| `emu.charge`: a multiple unit of 10 cars, the pipe from 0, II, charging to 4.6: the head to 4.45 | 2–6 s (testers) | 17.9 | the pipe follows the УР, and the controller keeps that |
-| `step.ep`: the ЭПТ on, in II the last car's stop valve opened: the first car's cylinder after 15 s | ≥3 atm (testers) | 0.279 | the valve stands right on the main reservoir and the pipe, no engine's air path between them |
-| `step.first`: 10 passenger cars, a step of 0.3: the share of cars over 0.3 in the cylinder | 1 (a norm) | 0.400 | the tail's pipe falls below the step and comes back: its cars begin to brake and release |
-| `step.first.20`: the same, 20 cars | 1 (a norm) | 0.750 | the tail's pipe falls below the step and comes back: its cars begin to brake and release |
-| `step.empty`: 100 empty, a step of 0.4: the share of cars over 0.3 in the cylinder | 1 (a norm) | 0.990 | the tail's pipe falls below the step and comes back: its cars begin to brake and release |
-| `release.tail`: 100 loaded, a step of 0.7, I to +0.6: the tail begins to release | 17–20 s (testers) | 14.0 | the release reaches the tail sooner than on the testers' trains; the cause is not found |
+| `hump.full`: the same: the pipe's hump over the charge | 0.2–1.3 atm (textbook) | -0.088 | the hump comes from the feed valve through the УК, and in a train the controller keeps the УК |
+| `emu.charge`: a multiple unit of 10 cars, the pipe from 0, II, charging to 4.6: the head to 4.45 | 2–6 s (testers) | 18.4 | the pipe follows the УР, and the controller keeps that |
+| `step.ep`: the ЭПТ on, in II the last car's stop valve opened: the first car's cylinder after 15 s | ≥3 atm (testers) | 0.286 | the valve stands right on the main reservoir and the pipe, no engine's air path between them |
+| `step.first.20`: the same, 20 cars | 1 (a norm) | 0.800 | the tail's pipe falls below the step and comes back: its cars begin to brake and release |
+| `release.tail`: 100 loaded, a step of 0.7, I to +0.6: the tail begins to release | 17–20 s (testers) | 14.3 | the release reaches the tail sooner than on the testers' trains; the cause is not found |
 | `push.1.100`: I for 1 s, a 100 m pipe: the rise at the head | 1.16–1.74 atm (testers) | 2.29 | the valve stands right on the main reservoir and the pipe, no engine's air path between them |
 | `push.1.150`: I for 1 s, a 150 m pipe: the rise at the head | 0.78–1.16 atm (testers) | 2.14 | the valve stands right on the main reservoir and the pipe, no engine's air path between them |
 | `push.1.200`: I for 1 s, a 200 m pipe: the rise at the head | 0.68–1.02 atm (testers) | 2.13 | the valve stands right on the main reservoir and the pipe, no engine's air path between them |
@@ -1227,26 +1269,23 @@ Known differences (atm: kgf/cm²):
 | `push.ep2k`: ЭП2К + 14 passenger cars, I for 2 s from 5.1: the largest pipe pressure | 5.7–6 atm (testers) | 7.95 | the valve stands right on the main reservoir and the pipe, no engine's air path between them |
 | `push.ep2k.ur`: the same: the УР | 5.2–5.45 atm (testers) | 5.60 | the controller keeps the УР, not the valve's channels |
 | `push.ep2k.hold`: the same, I for 5 s: the pipe | 5.7–6.4 atm (testers) | 7.81 | the valve stands right on the main reservoir and the pipe, no engine's air path between them |
-| `push.2te.1`: 2ТЭ116 + 54 gondolas, I after a step of 0.7: the rise in 1 s | 0.85–1.27 atm (testers) | 3.11 | the valve stands right on the main reservoir and the pipe, no engine's air path between them |
-| `push.2te.3`: the same: the pipe at 3 s | 5.3–5.9 atm (today's model) | 7.74 | the valve stands right on the main reservoir and the pipe, no engine's air path between them |
-| `push.2te.6`: the same: the pipe at 6 s | 6–6.65 atm (today's model) | 7.64 | the valve stands right on the main reservoir and the pipe, no engine's air path between them |
-| `push.2te.11`: the same: the pipe at 11 s | 6.7–7.4 atm (today's model) | 7.40 | the valve stands right on the main reservoir and the pipe, no engine's air path between them |
+| `push.2te.1`: 2ТЭ116 + 54 gondolas, I after a step of 0.7: the rise in 1 s | 0.85–1.27 atm (testers) | 3.28 | the valve stands right on the main reservoir and the pipe, no engine's air path between them |
+| `push.2te.3`: the same: the pipe at 3 s | 5.3–5.9 atm (today's model) | 7.80 | the valve stands right on the main reservoir and the pipe, no engine's air path between them |
+| `push.2te.6`: the same: the pipe at 6 s | 6–6.65 atm (today's model) | 7.70 | the valve stands right on the main reservoir and the pipe, no engine's air path between them |
+| `push.2te.11`: the same: the pipe at 11 s | 6.7–7.4 atm (today's model) | 7.46 | the valve stands right on the main reservoir and the pipe, no engine's air path between them |
 | `push.2te.fall`: the same, II from the 6th second: the pipe's fall to 5.6 | 0.35–0.9 atm/s (testers) | never | the valve stands right on the main reservoir and the pipe, no engine's air path between them |
-| `jerk.short`: ВЛ10 + 5 tank cars, condition 6, II: the head pipe's largest change in 1 s | ≤0.01 atm (testers) | 0.038 | the relay's piston sticks on its friction at rest and jumps |
-| `iii.fall.1`: ВЛ10 + 75 tank cars, condition 1, III: the head pipe in a minute | 0.25–0.55 atm (today's model) | 0.140 | in III the controller keeps the УР and the УК, and the relay feeds the leak |
-| `iii.fall.6`: the same, condition 6 | 0.1–0.28 atm (today's model) | -0.004 | in III the controller keeps the УР and the УК, and the relay feeds the leak |
-| `iii.fall.10`: the same, condition 10 | 0–0.08 atm (today's model) | -0.007 | in III the controller keeps the УР and the УК, and the relay feeds the leak |
+| `iii.fall.1`: ВЛ10 + 75 tank cars, condition 1, III: the head pipe in a minute | 0.25–0.55 atm (today's model) | 0.087 | in III the controller keeps the УР and the УК, and the relay feeds the leak |
+| `iii.fall.6`: the same, condition 6 | 0.1–0.28 atm (today's model) | 0.010 | in III the controller keeps the УР and the УК, and the relay feeds the leak |
+| `iii.fall.10`: the same, condition 10 | 0–0.08 atm (today's model) | -0.021 | in III the controller keeps the УР and the УК, and the relay feeds the leak |
 | `vi.ur`: VI: the УР from 5.0 to 0.05 | 38–47 s (testers) | 3.45 | the controller keeps the УР, not the valve's channels |
-| `vi.emu`: a multiple unit of 8 cars, VI: the head pipe from 5.0 to 1.0 | ≤3 s (testers) | 4.00 | in VI the controller keeps the УК: the relay opens its exhaust later |
 | `epk.ii`: the ЭПК open, II: the engine's pipe | 2–2.5 atm (testers) | 0.357 | the ЭПК is a 26.5 mm hole and lets out more than the valve feeds |
 | `epk.iii`: the ЭПК open, III: the pipe after 2 min | ≤0.2 atm (testers) | 0.401 | the ЭПК is a 26.5 mm hole, and the relay feeds the pipe in III |
 | `wave.483`: 100 loaded, VI: the emergency wave of 483s | 275–340 m/s (a norm) | 252 | slower than the norm; the cause is not found |
 | `wave.292`: 20 passenger cars, VI: the emergency wave of 292s | 250–340 m/s (a norm) | 222 | slower than the norm; the cause is not found |
 | `cock.front`: 2 sections, the rear one's cock open, II: the front one's pipe | 2.5–3.8 atm (testers) | 1.42 | the open cock lets out more than the 395 feeds |
-| `t07.fall`: the check from the tail (Т07), 2 sections + 60 gondolas, the last cock open 10 s: the head's fall | 0.1–0.25 atm (testers) | 0.029 | the valve stands right on the main reservoir and the pipe, no engine's air path between them |
 | `ep.fill`: 20 cars with the ЭПТ, VЭ: the cylinders to 3.0 | 2.5–4 s (a norm) | 2.40 | the valve ВТ passes more than the norm's |
-| `ep.full`: the same: the cylinders after 10 s | 3.65–3.98 atm (a norm) | 4.13 | the 305 takes the cylinders to the pipe's pressure, as the textbook's does |
-| `ep.hold`: the same, held applying for 400 s: the cylinders | 3.65–3.98 atm (testers) | 4.99 | the 305 takes the cylinders to the pipe's pressure, as the textbook's does |
+| `ep.full`: the same: the cylinders after 10 s | 3.65–3.98 atm (a norm) | 4.11 | the 305 takes the cylinders to the pipe's pressure, as the textbook's does |
+| `ep.hold`: the same, held applying for 400 s: the cylinders | 3.65–3.98 atm (testers) | 4.86 | the 305 takes the cylinders to the pipe's pressure, as the textbook's does |
 | `ep.release.000`: the 305-000: the cylinder from 3.8 to 0.4 | 3.5–5.5 s (a norm) | 9.35 | the textbook's 305-000 releases in 8-10 s, the norm is today's 305s' |
 
 ### Level 5: results that depend on the pneumatics
@@ -1346,26 +1385,9 @@ models.
 
 ## Open questions
 
-- **The 395's equalising piston sticks** (a tester's note 2026-12-20: the
-  real piston is much more sensitive and holds the set pressure steadily,
-  not in jumps).
-  - `--relay-watch` shows it in a train: the piston stands until the pipe
-    is 0.026 off the УР, jumps, and sticks again with the supply valve
-    open, so the pipe overshoots the УР by 0.02 before it shuts. With 5
-    cars in II this repeats every 13–14 s.
-  - The cause:
-    - its dry friction (20 N static, 15 N sliding, a guess) is over the
-      19 N under which 3508/р item 8.1.10 has a ringed piston move
-      "evenly, without sticking";
-    - the double valve gives no force back while open.
-  - At 3 N the pipe holds within 0.002–0.009 of the УР and IV's 2 mm
-    leak takes 0.010 off, not 0.060. But III then feeds a 1 mm leak: the
-    УК, let down through hole 9 and the check valve, stays above the pipe
-    by more than the piston's band.
-  - To do at stage 5: the friction by 3508, the supply valve's spring and
-    the air on its seat, and III's path. 3508's table 8.9 also gives the
-    piston, 99.5 mm in a 99.85 mm bush with a lapped metal ring, lifting
-    4.5–6 mm (ours ±3 mm).
+- **How far the pipe stands under the УР in II while the train takes
+  air.** By the real valve's forces about 0.1 ("The relay without
+  jerks"). Testers are asked.
 - The data format: JSON5 for the device data (decided 2026-12-14); the
   scenarios as the catalogue, JSON5 too.
 - The convergence criteria (1 % of arrival time, 0.01 kgf/cm²): to agree

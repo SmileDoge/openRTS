@@ -45,25 +45,32 @@ struct DriverValve395Def {
     double lap_cracking = 0.005 * technical_atmosphere;
     double lap_band = 500.0;
     OrificeDef slow_service = OrificeDef::bore(0.75 * millimetre, 0.85);    // VA: УР -> air (hole 22, countersunk to 1.5 mm)
-    OrificeDef service = OrificeDef::bore(2.3 * millimetre, 0.7);           // V: УР -> air (choke 8)
+    OrificeDef service = OrificeDef::bore(2.3 * millimetre, 0.75);          // V: УР -> air (choke 8)
     OrificeDef emergency_pipe = OrificeDef::bore(12.0 * millimetre, 0.7);   // VI: brake pipe -> air (channel 16, Ат1)
     OrificeDef emergency_chamber = OrificeDef::bore(5.0 * millimetre, 0.7); // VI: УК -> air (Ат2)
 
-    // The relay: the equalising piston, УК over it, the brake pipe under it;
-    // down it opens the supply valve (main reservoir -> brake pipe), up its
-    // hollow stem leaves the exhaust valve (brake pipe -> air, Ат3).
-    double piston = 0.1; // m
-    double piston_static_friction = 20.0;  // N
-    double piston_sliding_friction = 15.0; // N
+    // The relay: the equalising piston, УК over it, the brake pipe under it.
+    // Its stem stands on the hollow supply valve and closes its bore. Down,
+    // it lifts that valve off its seat (main reservoir -> brake pipe)
+    // against the valve's spring and the main reservoir's air under it; up,
+    // the stem leaves the bore (brake pipe -> air, Ат3), held on it by the
+    // brake pipe's air until then. Nothing else centres it: between the two
+    // forces it stands, the valve's insensitivity (0.15-0.2 kgf/cm² by the
+    // norms).
+    double piston = 99.85 * millimetre;
+    double piston_static_friction = 10.0;  // N; above the sliding one the piston sticks and jerks
+    double piston_sliding_friction = 10.0; // N
     double piston_damping = 300.0;         // N·s/m
-    double piston_spring = 2000.0;         // N/m, centring
+    double supply_spring = 111.8;          // N, the supply valve's spring on its seat
+    double supply_spring_rate = 5320.0;    // N/m
+    double supply_seat = 18.0 * millimetre; // a chamfer of 45°
+    double supply_tail = 13.0 * millimetre; // the valve's stem in its cuff: the main reservoir's air does not press there
     double supply_port = 10.1 * millimetre; // ≈80 mm²
-    double supply_seat = 12.0 * millimetre;
     double supply_cd = 0.9; // calibrated: the throughput of ПТО-2014
-    double exhaust_port = 8.0 * millimetre;
-    double exhaust_seat = 10.0 * millimetre;
-    double lap_gap = 0.2 * millimetre; // either valve's
-    double stroke = 3.0 * millimetre;  // either way
+    double supply_stroke = 2.5 * millimetre; // the piston down from the middle
+    double exhaust_port = 9.0 * millimetre;  // the hollow valve's bore
+    double exhaust_seat = 9.0 * millimetre;
+    double exhaust_stroke = 5.3 * millimetre; // the piston up from the middle
 
     // The feed valve (редуктор): a diaphragm under the УР's pressure against
     // its spring opens a poppet from the main reservoir into its chamber,
@@ -73,9 +80,9 @@ struct DriverValve395Def {
     double feed_spring = 30000.0; // N/m
     double feed_friction = 1.0;   // N
     double feed_damping = 100.0;  // N·s/m
-    double feed_port = 2.0 * millimetre;
-    double feed_seat = 3.0 * millimetre;
-    double feed_stroke = 1.0 * millimetre;
+    double feed_port = 2.2 * millimetre;
+    double feed_seat = 3.3 * millimetre;
+    double feed_stroke = 0.8 * millimetre;
     double feed_volume = 0.1 * litre;
 
     // The stabiliser: a diaphragm holds its chamber C1 at its setting
@@ -87,7 +94,7 @@ struct DriverValve395Def {
     double stabiliser_damping = 100.0;  // N·s/m
     double stabiliser_port = 1.0 * millimetre;
     double stabiliser_seat = 1.5 * millimetre;
-    double stabiliser_stroke = 0.5 * millimetre;
+    double stabiliser_stroke = 0.8 * millimetre;
     OrificeDef stabiliser_hole = OrificeDef::bore(0.45 * millimetre, 0.7); // C2
     double stabiliser_volume = 0.05 * litre;
 };

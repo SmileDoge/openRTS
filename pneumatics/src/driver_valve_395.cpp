@@ -1,5 +1,6 @@
 #include <openrts/pneumatics/driver_valve_395.hpp>
 
+#include <numbers>
 #include <vector>
 
 namespace openrts::pneumatics {
@@ -43,17 +44,23 @@ DriverValve395 add_driver_valve_395(Network& net, const NodeId main, const NodeI
     // The relay.
     {
         const double area = circle_area(def.piston);
+        const double seat = circle_area(def.supply_seat), tail = circle_area(def.supply_tail), bore = circle_area(def.exhaust_seat);
         PistonDef piston;
         piston.faces = {{v.chamber, area}, {pipe, -area}};
-        piston.spring_rate = def.piston_spring;
+        // Down: the supply valve off its seat, against its spring and the
+        // main reservoir's air under it, the brake pipe's over it. Up: the
+        // stem off the hollow valve's bore, the air there the atmosphere's.
+        piston.springs = {{.rate = def.supply_spring_rate, .preload = def.supply_spring, .load = {{main, seat - tail}, {pipe, -seat}, {air, tail}}},
+                          {.below = true, .load = {{pipe, bore}, {air, -bore}}}};
         piston.static_friction = def.piston_static_friction;
         piston.sliding_friction = def.piston_sliding_friction;
         piston.damping = def.piston_damping;
-        piston.min = -def.stroke;
-        piston.max = def.stroke;
+        piston.min = -def.exhaust_stroke;
+        piston.max = def.supply_stroke;
         v.relay = net.add_piston(piston);
-        v.supply = net.add_poppet(main, pipe, def.supply_port, def.supply_seat, v.relay, def.lap_gap, 1.0, def.supply_cd);
-        v.exhaust = net.add_poppet(pipe, air, def.exhaust_port, def.exhaust_seat, v.relay, def.lap_gap, -1.0);
+        // The lift over a chamfer of 45° opens its sine's share.
+        v.supply = net.add_poppet(main, pipe, def.supply_port, def.supply_seat * std::numbers::sqrt2 / 2.0, v.relay, 0.0, 1.0, def.supply_cd);
+        v.exhaust = net.add_poppet(pipe, air, def.exhaust_port, def.exhaust_seat, v.relay, 0.0, -1.0);
     }
     // The feed valve: the УР's pressure closes it, its spring opens it.
     {
@@ -62,8 +69,10 @@ DriverValve395 add_driver_valve_395(Network& net, const NodeId main, const NodeI
         diaphragm.faces = {{v.reservoir, -area}, {air, area}};
         diaphragm.spring_rate = def.feed_spring;
         diaphragm.preload = -area * def.charging * technical_atmosphere;
+        // The same moving and at rest: less moving, it opened in jerks and
+        // УК, the relay and the brake pipe with it.
         diaphragm.static_friction = def.feed_friction;
-        diaphragm.sliding_friction = 0.75 * def.feed_friction;
+        diaphragm.sliding_friction = def.feed_friction;
         diaphragm.damping = def.feed_damping;
         diaphragm.min = 0.0;
         diaphragm.max = def.feed_stroke;

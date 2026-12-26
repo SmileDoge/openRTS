@@ -165,6 +165,7 @@ PistonId Network::add_piston(const PistonDef& def, const double position) {
     Piston piston;
     piston.def = def;
     piston.x = std::clamp(position, def.min, def.max);
+    take_springs(piston);
     pistons_.push_back(std::move(piston));
     wake();
     return static_cast<PistonId>(pistons_.size() - 1);
@@ -210,7 +211,9 @@ void Network::add_contact(const PistonId pusher, const PistonId pushed, const do
 }
 
 void Network::set_springs(const PistonId piston, std::vector<Spring> springs) {
-    pistons_.at(piston).def.springs = std::move(springs);
+    auto& p = pistons_.at(piston);
+    p.def.springs = std::move(springs);
+    take_springs(p);
     wake();
 }
 
@@ -506,8 +509,33 @@ double spring_rate(const PistonDef& def, const double x) {
 
 } // namespace
 
+// The springs' own preloads kept where the air loads one of them.
+void Network::take_springs(Piston& piston) const {
+    const auto& springs = piston.def.springs;
+    bool loaded = false;
+    for (const auto& spring : springs) {
+        for (const auto& face : spring.load)
+            if (face.node >= nodes_.size()) throw std::invalid_argument("pneumatics: a spring's load on no node");
+        loaded = loaded || !spring.load.empty();
+    }
+    piston.own.clear();
+    if (loaded)
+        for (const auto& spring : springs) piston.own.push_back(spring.preload);
+}
+
+// Their preloads with the air's part at the pressures now.
+void Network::press_springs(Piston& piston) const {
+    for (std::size_t k = 0; k < piston.own.size(); ++k) {
+        auto& spring = piston.def.springs[k];
+        double preload = piston.own[k];
+        for (const auto& face : spring.load) preload += face.area * node_pressure(nodes_[face.node]);
+        spring.preload = (std::max)(preload, 0.0);
+    }
+}
+
 PistonForces Network::piston_forces(const PistonId id) const {
-    const auto& piston = pistons_.at(id);
+    auto piston = pistons_.at(id);
+    press_springs(piston);
     const auto& def = piston.def;
     PistonForces out;
     for (const auto& face : def.faces) out.air += face.area * node_pressure(nodes_[face.node]);
@@ -561,6 +589,7 @@ void Network::move_pistons(const double dt) {
     for (std::size_t index = 0; index < pistons_.size(); ++index) {
         auto& piston = pistons_[index];
         const auto& def = piston.def;
+        if (!piston.own.empty()) press_springs(piston);
         piston.from = piston.x;
         double raw = -spring_force(def, piston.x);
         for (const auto& face : def.faces) raw += face.area * node_pressure(nodes_[face.node]);

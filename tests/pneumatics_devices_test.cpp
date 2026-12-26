@@ -136,7 +136,7 @@ void test_service() {
         std::cerr << "  395 V: УР " << start << " -> -1.0 in " << t << " s (norm 4-6), brake pipe " << lag << " over it then; on IV the УР rises "
                   << s.ur() - lapped << " in 60 s ([К]: +0.2-0.3 after a full service), brake pipe " << s.tm() - s.ur() << " over it" << std::endl;
         check(t >= 4.0 && t <= 6.0, "395: V lets the УР down 1.0 in 4-6 s");
-        check(std::abs(s.tm() - s.ur()) < 0.1, "395: IV holds the brake pipe at the УР");
+        check(s.tm() - s.ur() < 0.1 && s.tm() - s.ur() >= -0.15, "395: IV holds the brake pipe at the УР within the norm's 0.15");
     }
     {
         Stand s = charged();
@@ -166,7 +166,8 @@ void test_stabiliser() {
 }
 
 // A 2 mm leak from the brake pipe in II and in IV: it falls at most 0.15
-// kgf/cm² ([К] pp. 304-305, norm).
+// kgf/cm² ([К] pp. 304-305, norm). On the locomotive a 5 mm one in II, by
+// its gauge: where the pipe settles.
 void test_leak() {
     for (const auto position : {Handle395::running, Handle395::lap_feed}) {
         Stand s = charged();
@@ -183,8 +184,30 @@ void test_leak() {
     s.net.add_orifice(s.pipe, s.air, OrificeDef::bore(5.0 * millimetre, 0.7), 1.0);
     double lowest = s.tm();
     s.run(60.0, [&] { lowest = (std::min)(lowest, s.tm()); });
-    std::cerr << "  395 II with a 5 mm leak (ПТО-2014): brake pipe falls " << 5.0 - lowest << " at most (norm 0.15)" << std::endl;
-    check(5.0 - lowest <= 0.15, "395: a 5 mm leak in II takes at most 0.15 off the brake pipe (ПТО-2014)");
+    std::cerr << "  395 II with a 5 mm leak (ПТО-2014): brake pipe falls " << 5.0 - s.tm() << " (norm 0.15), " << 5.0 - lowest << " at most" << std::endl;
+    check(5.0 - s.tm() <= 0.15 && 5.0 - lowest <= 0.2, "395: a 5 mm leak in II takes at most 0.15 off the brake pipe (ПТО-2014)");
+}
+
+// The relay feeds a steady leak without jerks: the brake pipe's change in a
+// second over two minutes (it stuck and slipped by 0.05, its friction at
+// rest over the sliding one).
+void test_steady_feed() {
+    for (const double hole : {1.0, 2.0}) {
+        Stand s = charged();
+        s.net.add_orifice(s.pipe, s.air, OrificeDef::bore(hole * millimetre, 0.7), 1.0);
+        s.run(60.0);
+        double low = s.tm(), high = low, most = 0.0;
+        for (int second = 0; second < 120; ++second) {
+            const double from = s.tm();
+            s.run(1.0);
+            most = (std::max)(most, std::abs(s.tm() - from));
+            low = (std::min)(low, s.tm());
+            high = (std::max)(high, s.tm());
+        }
+        std::cerr << "  395 II with a " << hole << " mm leak, two minutes: brake pipe " << low << ".." << high << ", " << most << " a second at most"
+                  << std::endl;
+        check(most <= 0.01, "395: II feeds a steady leak without jerks");
+    }
 }
 
 // The valve's throughput (ПТО-2014): II, the brake pipe open through its
@@ -234,6 +257,7 @@ int main() {
     test_service();
     test_stabiliser();
     test_leak();
+    test_steady_feed();
     test_throughput();
     test_lap();
     test_emergency();
