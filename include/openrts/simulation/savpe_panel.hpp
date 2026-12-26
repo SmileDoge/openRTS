@@ -44,6 +44,26 @@ struct SavpeControls {
 };
 [[nodiscard]] SavpeControls savpe_controls(const std::vector<formats::EngineParameter>& parameters);
 
+// An informer without a screen or keys of its own (docs/savpe.md): the same
+// AuxLibrary with USAVP_MODE and none of the САВПЭ's (the ЭП2Д's). Its train
+// number is the one entered on the КЛУБ, as the train's own screen shows it.
+[[nodiscard]] bool savpe_informer(const std::vector<formats::EngineParameter>& parameters);
+
+// The number of such a train: which one entered on the КЛУБ is taken, once
+// each time another is entered.
+class InformerNumber {
+public:
+    // Each frame: the КЛУБ's number (0: none), the timetable's it goes by
+    // now (0: none). Something to take: the number just entered.
+    [[nodiscard]] std::optional<std::uint32_t> step(std::uint32_t entered, std::uint32_t going_by) noexcept;
+    // Another train.
+    void reset() noexcept { *this = {}; }
+
+private:
+    bool looked_ = false;
+    std::uint32_t last_ = 0; // the number entered last, 0 none yet
+};
+
 enum class SavpeKey : std::uint8_t { go, f1, f2, limit, extra, mode, test, pause, minus, digit };
 
 // What the screen shows of the train, each frame.

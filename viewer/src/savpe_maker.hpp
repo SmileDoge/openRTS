@@ -98,6 +98,7 @@ public:
         bool has_device = true;     // openRTS's САВПЭ runs on the train
         std::string voices;         // the train's voices (SavpeVoice::train_voices), empty: not told
         bool passenger = false;     // coaches behind a locomotive: its timetable, whatever its cab has
+        bool informer = false;      // an informer without a screen: its number is the КЛУБ's
     };
     void toggle() noexcept { open_ = !open_; }
     void set_open(bool open) noexcept { open_ = open; }

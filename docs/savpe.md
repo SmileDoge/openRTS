@@ -462,8 +462,29 @@ start, arrival, departure, the terminus, a stop passed without standing, a
 stop without a voice, the way by km, the zone to the next stop;
 `reckoning_checks`: the count off its path, a place beside taken or left;
 `fitted_checks`: a САВПЭ by its «Сеть» or screen, none for the ПМУ or
-`USAVP_MODE` alone; `itp_checks`: its `Usavp.dll` kept for an ИТП or a
-route board).
+`USAVP_MODE` alone, an informer without a screen and the number it takes;
+`itp_checks`: its `Usavp.dll` kept for an ИТП or a route board).
+
+### An informer without a screen of its own
+
+(2026-12-26, testers.) The ЭП2Д has no САВПЭ screen with keys: the train's
+number is entered on the КЛУБ, and the train's own screen (the УПУ) only
+shows it. openRTS knows such an informer by the `.eng`: `Usavp.dll` with
+`USAVP_MODE` and none of the САВПЭ's «Сеть», screen and keys
+(`simulation::savpe_informer`, `LegacyConsist::has_informer`). It is silent
+till a train's number is entered on openRTS's КЛУБ (the key of the train's
+data, «Р» on the ЭП2Д, «Л» on the ЭД9М; the driver's number, «Ввод», the
+train's number, «Ввод») under which this route has a
+saved САВПЭ timetable (stage 4). It then takes that timetable and announces
+the stops with the voices of its `Usavp.sms`, without ПУСК: the welcome and
+the departures by the standing, as a САВПЭ without that key. No timetable of
+that number: silent, and the log says so. A number is taken once, as it is
+entered (`InformerNumber`): the other cab's empty КЛУБ changes nothing, and a
+loaded game goes by its own timetable till another number is entered. A
+timetable can be made on this train too ("Train", "Make a САВПЭ
+timetable..."), and is taken at once. openRTS writes nothing on the train's
+screen. With `Brakes.dll`'s КЛУБ (the КЛУБ setting) openRTS does not see the
+number; a timetable made there still works.
 
 ### A train's own recordings
 
@@ -740,8 +761,8 @@ can choose it again.
   by (`savpe_train=` in its `[engineer]` part); loading it takes that
   timetable again from the file. A save without it, or of a network game,
   takes none.
-- **Taken back** by its number on the "поезд" page: the stops matched by
-  name in order (km within 1); the path's stops not in it are passed, its
+- **Taken back** by its number on the "поезд" page (an informer without a
+  screen: by the number on the КЛУБ): the stops matched by name in order (km within 1); the path's stops not in it are passed, its
   stops not on the path are told in the log.
 
 `openrts-path-check <root> <route> x [path...] --savpe` prints the maker's

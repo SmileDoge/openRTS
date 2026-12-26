@@ -506,6 +506,8 @@ bool SavpeTimetableWindow::draw(const Now& now) {
         else if (now.passenger)
             ImGui::TextWrapped("%s", tr("No timetable: make one in the Train window («Passenger train's timetable...»). The path's stops "
                                         "below, without times."));
+        else if (now.informer)
+            ImGui::TextWrapped("%s", tr("The informer is silent: enter the number of a train with a saved timetable on the КЛУБ (the train's data: the driver's number, then the train's)."));
         else
             ImGui::TextWrapped("%s", tr("No timetable: enter the train's number on the САВПЭ's keys (Ф1), or make one in the Train window "
                                         "(«Make a САВПЭ timetable...»). The path's stops below, without times."));

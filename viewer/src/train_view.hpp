@@ -2318,6 +2318,14 @@ private:
     // driven train, from the cab's switches (their states' edges), drawn
     // over the unloaded Usavp.dll's (cab_state).
     void update_savpe_panel(float elapsed);
+    // A cab whose informer has no screen of its own (LegacyConsist::
+    // has_informer): the timetable taken by the number entered on the КЛУБ;
+    // without one it says nothing.
+    void update_informer();
+    [[nodiscard]] std::size_t informer_car() const; // the cab it is in: the driven one
+    bool informer_ = false;             // the driven cab has one
+    std::uint64_t informer_train_ = 0;  // the train informer_number_ is of
+    simulation::InformerNumber informer_number_;
     std::optional<simulation::SavpePanel> savpe_panel_;
     simulation::SavpeControls savpe_controls_;
     std::size_t savpe_car_ = SIZE_MAX;

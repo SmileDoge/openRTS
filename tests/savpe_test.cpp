@@ -1210,6 +1210,35 @@ void fitted_checks() {
     formats::AuxLibraryDefinition mode = usavp;
     mode.parameters = {{"USAVP_MODE", 1.0f, {}}};
     check(!LegacyConsist::is_savpe_library(mode), "ЭП2Д: Usavp.dll with USAVP_MODE alone: no САВПЭ");
+    formats::EngineDefinition ep2d;
+    ep2d.aux_libraries.push_back(mode);
+    check(LegacyConsist::is_informer_library(mode) && LegacyConsist::has_informer(ep2d) && !LegacyConsist::has_savpe(ep2d),
+          "... but an informer without a screen of its own");
+    check(!LegacyConsist::has_informer(er9p_106) && !LegacyConsist::has_informer(er9p_195), "neither ЭР9П has one: a САВПЭ, a ПМУ");
+    formats::AuxLibraryDefinition both = usavp;
+    both.parameters.push_back({"USAVP_MODE", 1.0f, {}});
+    check(!LegacyConsist::is_informer_library(both), "a САВПЭ with its screen and USAVP_MODE is a САВПЭ");
+    formats::AuxLibraryDefinition no_mode = mode;
+    no_mode.parameters = {{"usavp_mode", 0.0f, {}}};
+    check(!LegacyConsist::is_informer_library(no_mode), "USAVP_MODE 0: none");
+    formats::AuxLibraryDefinition elsewhere = mode;
+    elsewhere.module = "../mdd_Libraries/Brakes/Brakes.dll";
+    check(!LegacyConsist::is_informer_library(elsewhere), "another library's USAVP_MODE: none");
+    // Its train's number, from the КЛУБ.
+    {
+        simulation::InformerNumber n;
+        check(!n.step(0, 0), "no number entered: nothing taken");
+        check(n.step(6651, 0) == 6651u, "a number entered: taken");
+        check(!n.step(6651, 0) && !n.step(6651, 6651), "... once, with a timetable or without");
+        check(!n.step(0, 6651), "the other cab's КЛУБ, no number in it: the train goes on by its timetable");
+        check(!n.step(6651, 6651), "... and the first cab's again: the same number, not a new one");
+        check(n.step(6652, 6651) == 6652u, "another number: another timetable");
+        n.reset();
+        check(!n.step(6700, 6651) && !n.step(6700, 6651), "a saved game: its own timetable stays, the КЛУБ's number was there before");
+        check(n.step(6701, 6651) == 6701u, "... till another is entered");
+        n.reset();
+        check(n.step(6651, 0) == 6651u, "a number in the КЛУБ from the start and no timetable: taken");
+    }
     formats::AuxLibraryDefinition screen = usavp;
     screen.parameters = {{"usavp_disp", 499.0f, {}}};
     check(LegacyConsist::is_savpe_library(screen), "its screen alone (any case) is a САВПЭ");

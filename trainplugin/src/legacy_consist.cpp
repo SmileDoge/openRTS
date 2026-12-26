@@ -3823,6 +3823,15 @@ bool LegacyConsist::has_savpe(const formats::EngineDefinition& engine) {
     return std::any_of(engine.aux_libraries.begin(), engine.aux_libraries.end(), [](const auto& library) { return is_savpe_library(library); });
 }
 
+bool LegacyConsist::is_informer_library(const formats::AuxLibraryDefinition& library) {
+    return is_savpe_module(library.module) && simulation::savpe_informer(library.parameters);
+}
+
+bool LegacyConsist::has_informer(const formats::EngineDefinition& engine) {
+    return !has_savpe(engine) &&
+           std::any_of(engine.aux_libraries.begin(), engine.aux_libraries.end(), [](const auto& library) { return is_informer_library(library); });
+}
+
 bool LegacyConsist::savpe_runs_other_devices(const formats::EngineDefinition& engine) {
     for (const auto& library : engine.aux_libraries) {
         if (!is_savpe_library(library)) continue;

@@ -545,6 +545,12 @@ public:
     [[nodiscard]] static bool is_savpe_library(const formats::AuxLibraryDefinition& library);
     // The engine has a САВПЭ (a library of it is_savpe_library).
     [[nodiscard]] static bool has_savpe(const formats::EngineDefinition& engine);
+    // The library is an informer without a screen of its own (that module,
+    // simulation::savpe_informer): silent till its train's number, entered on
+    // the КЛУБ, has a timetable.
+    [[nodiscard]] static bool is_informer_library(const formats::AuxLibraryDefinition& library);
+    // The engine has one, and no САВПЭ.
+    [[nodiscard]] static bool has_informer(const formats::EngineDefinition& engine);
     // The engine's САВПЭ Usavp.dll (is_savpe_library) also runs other devices:
     // a key not of the САВПЭ's (USAVP_*), as the ИТП's ITP_* (the screen and
     // keys of the route indicator, ЭД4М, ЭД9М) or the roller route board's

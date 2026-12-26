@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <utility>
 
 namespace openrts::simulation {
 
@@ -78,6 +79,23 @@ SavpeControls savpe_controls(const std::vector<formats::EngineParameter>& parame
         else if (name.size() == 2 && name[0] >= '0' && name[0] <= '9' && name[1] == 'B') c.digits[static_cast<std::size_t>(name[0] - '0')] = id;
     }
     return c;
+}
+
+bool savpe_informer(const std::vector<formats::EngineParameter>& parameters) {
+    if (savpe_controls(parameters).any()) return false;
+    return std::any_of(parameters.begin(), parameters.end(),
+                       [](const auto& p) { return upper_ascii(p.name) == "USAVP_MODE" && std::lround(p.value) != 0; });
+}
+
+std::optional<std::uint32_t> InformerNumber::step(const std::uint32_t entered, const std::uint32_t going_by) noexcept {
+    const bool first = !std::exchange(looked_, true);
+    // None entered (the other cab's КЛУБ, one just switched on): the train
+    // goes on by what it had.
+    if (entered == 0 || entered == last_) return std::nullopt;
+    last_ = entered;
+    // A saved game's: its timetable is taken with it, whatever the КЛУБ has.
+    if (entered == going_by || (first && going_by != 0)) return std::nullopt;
+    return entered;
 }
 
 std::u16string savpe_screen_text(const std::string_view utf8) {

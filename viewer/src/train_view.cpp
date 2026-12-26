@@ -2714,14 +2714,17 @@ void TrainView::attach_legacy() {
     // cabs (LegacyConsist::has_savpe): the Usavp.dll runs as installed,
     // openRTS's САВПЭ is off (testers 2026-12-24).
     if (legacy_ && legacy_->driver() && own_savpe_ == 1) {
-        bool usavp = false, fitted = false;
+        bool usavp = false, fitted = false, informer = false;
         for (const auto& car : unit.cars)
             if (car.definition && car.definition->engine)
                 for (const auto& library : car.definition->engine->aux_libraries) {
                     usavp = usavp || trainplugin::LegacyConsist::is_savpe_module(library.module);
                     fitted = fitted || trainplugin::LegacyConsist::is_savpe_library(library);
+                    informer = informer || trainplugin::LegacyConsist::is_informer_library(library);
                 }
-        if (usavp && !fitted) std::cerr << tr("САВПЭ: the train has none (no «Сеть» nor screen of it in its cabs): its Usavp.dll runs as installed, openRTS's САВПЭ says nothing") << std::endl;
+        if (informer && !fitted)
+            std::cerr << tr("САВПЭ: the train's informer has no screen of its own: it speaks by the САВПЭ timetable saved under the train's number entered on the КЛУБ") << std::endl;
+        else if (usavp && !fitted) std::cerr << tr("САВПЭ: the train has none (no «Сеть» nor screen of it in its cabs): its Usavp.dll runs as installed, openRTS's САВПЭ says nothing") << std::endl;
     }
     attach_native();
 }
@@ -15332,6 +15335,7 @@ void TrainView::update_savpe(const float elapsed, audio::AudioEngine* sound) {
         savpe_.reset();
     };
     update_savpe_panel(elapsed);
+    update_informer();
     // Its keys' beep: the last press cuts the one before (the script's HaltPlayback).
     if (sound) {
         if (savpe_beep_voice_ && !sound->playing(savpe_beep_voice_)) {
@@ -15371,7 +15375,7 @@ void TrainView::update_savpe(const float elapsed, audio::AudioEngine* sound) {
     // too (testers 2026-12-25: the САВПЭ is the electric trains').
     const bool device = own_savpe_ == 1 && (!legacy_ || legacy_->savpe_stubbed() || legacy_->savpe_beside());
     const bool coaches = hauled_passenger();
-    if (!device && !coaches) return off();
+    if (!device && !coaches && !informer_) return off();
     auto& unit = units_.front();
     // The car with the САВПЭ (its Usavp.dll naming the САВПЭ's «Сеть» or
     // screen, LegacyConsist::is_savpe_library) and its script: its voice is
@@ -15379,11 +15383,13 @@ void TrainView::update_savpe(const float elapsed, audio::AudioEngine* sound) {
     // and keys (update_savpe_panel); without them, the first such car. None:
     // nothing said (testers 2026-12-24: a cab without a САВПЭ, whose
     // Usavp.dll runs other devices alone, gave the welcome at the start).
-    const auto script_of = [](const auto& car) {
+    const auto script_of = [](const auto& car, const bool informer = false) {
         std::optional<core::VirtualPath> out;
         if (!car.definition || !car.definition->engine) return out;
         for (const auto& library : car.definition->engine->aux_libraries) {
-            if (library.sound.empty() || !trainplugin::LegacyConsist::is_savpe_library(library)) continue;
+            if (library.sound.empty() || !(informer ? trainplugin::LegacyConsist::is_informer_library(library)
+                                                    : trainplugin::LegacyConsist::is_savpe_library(library)))
+                continue;
             if (const auto folder = core::VirtualPath::parse("TRAINS/TRAINSET/" + car.folder))
                 if (const auto path = folder->resolve(library.sound)) out = *path;
             break;
@@ -15397,6 +15403,10 @@ void TrainView::update_savpe(const float elapsed, audio::AudioEngine* sound) {
     } else {
         for (std::size_t i = 0; i < unit.cars.size() && !script; ++i) script = script_of(unit.cars[i]);
     }
+    // An informer without a screen speaks by a timetable alone, taken by the
+    // КЛУБ's number (update_informer) or made; till then its stops only.
+    if (!script && informer_ && savpe_timetable_)
+        if (const auto car = informer_car(); car < unit.cars.size()) script = script_of(unit.cars[car], true);
     const auto id = unit.train->id();
     const auto* route = dispatcher_->route(id);
     // Put on a path, the train has it as its route for the САВПЭ alone.
@@ -15433,7 +15443,7 @@ void TrainView::update_savpe(const float elapsed, audio::AudioEngine* sound) {
         savpe_no_route_told_ = id;
         std::cout << tr("САВПЭ: the train has no path (an activity, a timetable or a path it was put on): no stops to announce") << '\n';
     }
-    if ((!script && !coaches) || !route) return off();
+    if ((!script && !coaches && !informer_) || !route) return off();
     const SavpeVoice::Setup setup{.train = id,
                                   .route = route,
                                   .script = script.value_or(core::VirtualPath{}),
@@ -15456,6 +15466,10 @@ void TrainView::update_savpe(const float elapsed, audio::AudioEngine* sound) {
         savpe_->set_keyed(keyed);
         std::string log;
         savpe_->make(setup, *network_, *vfs_, log);
+        // An informer with no timetable yet: its stops alone, nothing said.
+        if (informer_ && savpe_->silent())
+            log = trf("САВПЭ: the informer waits for the train's number on the КЛУБ (the train's data: the driver's number, then the train's), %zu stops on its path",
+                      savpe_->all_stops().size());
         if (!log.empty()) std::cout << log << '\n';
         std::vector<int> were;
         if (before) {
@@ -15615,6 +15629,7 @@ SavpeTimetableWindow::Now TrainView::savpe_window_now() {
         now.keyed = savpe_controls_.go >= 0 || savpe_controls_.go_desk >= 0;
         now.powered = savpe_panel_->powered();
     }
+    now.informer = informer_;
     if (!savpe_) return now;
     now.voices = savpe_->train_voices();
     now.started = savpe_->device().started();
@@ -15797,6 +15812,34 @@ void TrainView::update_savpe_panel(const float elapsed) {
     if (const auto number = panel.take_entered_train()) take_savpe_train(*number);
 }
 
+std::size_t TrainView::informer_car() const {
+    if (legacy_) return legacy_->player();
+    // Without the DLLs: the first cab with one.
+    if (units_.empty()) return SIZE_MAX;
+    const auto& cars = units_.front().cars;
+    for (std::size_t i = 0; i < cars.size(); ++i)
+        if (cars[i].definition && cars[i].definition->engine && trainplugin::LegacyConsist::has_informer(*cars[i].definition->engine)) return i;
+    return SIZE_MAX;
+}
+
+void TrainView::update_informer() {
+    informer_ = false;
+    if (own_savpe_ != 1 || helping_ || units_.empty() || units_.front().role != Role::driven || savpe_panel_) return;
+    const auto& unit = units_.front();
+    const auto car = informer_car();
+    if (car >= unit.cars.size()) return;
+    const auto* definition = unit.cars[car].definition;
+    if (!definition || !definition->engine || !trainplugin::LegacyConsist::has_informer(*definition->engine)) return;
+    informer_ = true;
+    if (const auto id = unit.train->id(); id != informer_train_) {
+        informer_train_ = id;
+        informer_number_.reset();
+    }
+    const auto* klub = legacy_ ? legacy_->klub_state(car) : nullptr;
+    if (const auto number = informer_number_.step(klub ? klub->train_number : 0u, savpe_timetable_ ? savpe_timetable_->number : 0u))
+        take_savpe_train(*number);
+}
+
 std::filesystem::path TrainView::savpe_timetables_file() const {
     // UTF-8 as it is (a route's folder may be named in Cyrillic).
     return user_data_directory() / "savpe" / utf8_path(std::string(route_.filename()) + ".txt");
@@ -15813,7 +15856,9 @@ void TrainView::take_savpe_train(const std::uint32_t number) {
             savpe_timetable_.reset();
             ++savpe_timetable_version_;
         }
-        std::cout << trf("САВПЭ: no timetable of train %u on this route: the path's stops, no times", number) << '\n';
+        std::cout << (informer_ ? trf("САВПЭ: no timetable of train %u on this route: the informer says nothing", number)
+                                : trf("САВПЭ: no timetable of train %u on this route: the path's stops, no times", number))
+                  << '\n';
         return;
     }
     savpe_timetable_ = *found;
@@ -17273,6 +17318,15 @@ void TrainView::draw_panel() {
             else if (ImGui::Button(tr("Passenger train's timetable..."))) open_savpe_maker();
             if (savpe_ && ImGui::Button(savpe_window_.is_open() ? tr("Hide the timetable (Ctrl+F11)") : tr("Show the timetable (Ctrl+F11)")))
                 toggle_savpe_timetable();
+        }
+        // An informer without a screen, no timetable taken yet.
+        if (savpe_ && savpe_->silent() && informer_ && !coaches) {
+            ImGui::SeparatorText("САВПЭ");
+            ImGui::TextWrapped("%s", tr("The informer is silent: enter the number of a train with a saved timetable on the КЛУБ (the train's data: the driver's number, then the train's)."));
+            if (network_game_)
+                ImGui::TextWrapped("%s", tr("A САВПЭ timetable is made in single player; here it is taken by the train's number."));
+            else if (ImGui::Button(tr("Make a САВПЭ timetable...")))
+                open_savpe_maker();
         }
         // openRTS's САВПЭ's timetable (docs/savpe.md, stage 4): made here, taken at once.
         if (savpe_ && !savpe_->silent()) {
