@@ -1357,9 +1357,13 @@ public:
             terrain_->update_water(clock.elapsed, camera.eye());
         }
         if (sky_simulation_) {
+            // openRTS's own sun: its colours steady in both (RTS's formula
+            // would tint them), its height by a place on the map.
+            const bool own = environment_ == &builtin_environment();
+            const auto row = own ? renderer::rts::own_sky_row(camera_position.tile_z) : camera_position.tile_z;
             // The physically based path lights by the sun's steady colours
             // (rts_sky.cpp: RTS's leap about with the time of day).
-            sky_state_ = sky_simulation_->update(clock.time_of_day_exact, clock.elapsed, camera_position.tile_z, clock.season, experimental_);
+            sky_state_ = sky_simulation_->update(clock.time_of_day_exact, clock.elapsed, row, clock.season, experimental_ || own);
         }
         // A thunderstorm: the game's (or the server's) with the rain.
         // The hello's thunderstorm only from a server that sends no weather.

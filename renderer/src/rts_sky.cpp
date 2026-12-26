@@ -70,6 +70,11 @@ double route_latitude(const std::int32_t tile_z, const double z) {
     return std::asin(sine) * 180.0 / pi;
 }
 
+std::int32_t own_sky_row(const std::int32_t tile_z) {
+    constexpr std::int32_t fifty_north = 14848;
+    return std::abs(route_latitude(tile_z)) < 75.0 ? tile_z : fifty_north;
+}
+
 SatelliteState evaluate_satellite(const formats::SkySatellite& satellite,
                                   const double time_of_day,
                                   const std::int32_t camera_tile_z,

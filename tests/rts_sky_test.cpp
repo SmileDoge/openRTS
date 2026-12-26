@@ -157,6 +157,10 @@ int main() {
               near(static_cast<float>(rts::route_latitude(15540)), 64.42f, 0.01f) &&
               near(static_cast<float>(rts::route_latitude(10000)), -39.59f, 0.01f),
           "the tile row's latitude");
+    // openRTS's own sun: by the route's row on the map, by 50° north off it.
+    check(near(static_cast<float>(rts::route_latitude(rts::own_sky_row(0))), 50.0f, 0.05f) && rts::own_sky_row(40000) == rts::own_sky_row(0)
+              && rts::own_sky_row(14554) == 14554 && rts::own_sky_row(10000) == 10000,
+          "a new route at tile 0 has a sun of 50° north");
     // Uspensk in winter (testers 2026-11-29): RTS's crude latitude put its
     // noon sun 4° under the horizon; the file's day keeps it 10° up.
     const auto uspensk = rts::evaluate_satellite(sun, noon, 15540, rts::Season::winter);

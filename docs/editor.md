@@ -3697,7 +3697,10 @@ under power: that needs the keyboard, which the run did not use.
   edge or at a corner is not made.
 - A route with no ENVFILES had no sun, no sky and no light (grey on
   grey): the game takes openRTS's own environment (sun, moon, native
-  sky; no rain or snow textures) and says so once in the log.
+  sky; no rain or snow textures) and says so once in the log. A new route
+  begins at tile 0, the south pole of MSTS's map, where that sun stayed 10°
+  up all day and the RTS renderer lit the ground teal at 11:00: off the map
+  it goes by 50° north now, its colours steady (2026-12-26).
 - The ground's height was not known on a route without track (objects
   and the first track went to height 0): the editor reads the project's
   tiles itself there.
