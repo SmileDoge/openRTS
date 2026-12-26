@@ -580,3 +580,72 @@ graphics above -3 % at night, -1.6 % in the wood, nothing by day at Uspensk
 (-0.4 %, within the spread). On the RTX 4070 Ti SUPER, the four edits in: -5 % at
 Moskva at night, High, and at Novokuznetsk at night, Low, but +2 % there at
 Medium and nothing by day.
+
+## The RTS path's frame on the processor (2026-12-25)
+
+A flight over Novokuznetsk at night (`--benchmark novokuznetsk-night
+--fly-test 75`, a window of 1280 x 720, the RTS path, no limit; a Ryzen 7
+9800X3D and an RTX 4070 Ti SUPER): the video card drew the frame in 0.62 ms,
+the processor needed 1.38 ms for it. So every change here is the
+processor's, and none of them touches the picture.
+
+- **The draw groups are kept between frames** (`renderer/src/draw_groups.hpp`).
+  A group is a primitive with its pipeline, its binding and its place in the
+  pass; all its instances are one draw. Every frame made the groups anew and
+  sorted them. Now a model remembers what it draws at each distance level
+  and in each pass, its groups keep their numbers and their order, and a
+  frame only counts the instances.
+- **The world's still objects are sent once** (`ModelRenderer::set_still`,
+  `viewer/src/still_objects.cpp`). Their matrices, normals and spheres were
+  worked out and uploaded every frame. Now they stand in the instances'
+  buffer from the moment the tile comes in, and a frame names those in view.
+  Whether an object is in view is asked of four spheres at a time
+  (`renderer/sphere_cull.hpp`), with the same answer to the bit as before.
+  When a tile comes or goes the other tiles' objects are moved to their new
+  places as they are (`renderer/still_runs.hpp`) and only the new tile's are
+  worked out; when the scene's origin moves they are moved with it.
+- **The terrain's patches** keep their spheres and bindings, and neighbours
+  in the index buffer with the same binding are one draw.
+- **Small things asked for every frame**: the monitors' modes (four times a
+  second now), the gamepad (one question instead of four), the light of the
+  air (when the sun or the eye has moved), the glass in front of a signal's
+  lamp and the digits on the speed posts (once an object).
+
+What the frame's stages took on the processor, microseconds (the median of a
+frame, then of four or five runs of ten seconds):
+
+| Stage | before | draw groups | + still objects | all four |
+|---|---|---|---|---|
+| `prepare` | 328 | 136 | 83 | 82 |
+| `cull` | 234 | 229 | 165 | 155 |
+| `encode` | 291 | 295 | 291 | 264 |
+| `backgr` | 80 | 79 | 77 | 40 |
+| `update` | 121 | 120 | 118 | 91 |
+| `submit` | 104 | 104 | 105 | 102 |
+| the rest | 139 | 137 | 131 | 118 |
+| together | 1297 | 1100 | 970 | 852 |
+
+Whether they go in was decided by a series with its rule written down first
+(2026-12-26: both builds in turn, A B B A; six runs of ten seconds a side with
+no limit, eight at the limit of 240, four in a cab at 1920 x 1080; a run during
+which another program took over 5 s of the processor was made again, before any
+number was seen). The medians, before -> all four:
+
+| | no limit | limit 240 | the cab, no limit |
+|---|---|---|---|
+| frames a second | 746 -> 1074 | 240 -> 240 | 646 -> 672 |
+| 1 % low | 513 -> 628 | 220 -> 220 | 355 -> 384 |
+| p99, ms | 1.61 -> 1.27 | 4.43 -> 4.44 | 2.68 -> 2.43 |
+| the processor's work, ms | 1.32 -> 0.89 | 1.36 -> 0.98 | 1.20 -> 0.99 |
+| the video card, ms | 0.62 -> 0.62 | 1.07 -> 1.07 | 1.30 -> 1.24 |
+
+In the cab the video card's work is the longer of the two, so the frame rate
+gains little. With a limit the frame rate is the same and the processor sleeps
+longer. A frame shorter than about a millisecond meets the window itself: it has
+three images, the desktop's compositor holds some of them until the next
+refresh, and now and then a frame waits for one (`wait`).
+
+Three tests hold the parts that must not change: `openrts.draw_groups` (the
+kept groups against a plain sort), `openrts.sphere_cull` (four at a time
+against one by one) and `openrts.still_objects` (tiles coming and going in
+every order, the list brought over against one made from nothing).
