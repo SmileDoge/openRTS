@@ -10,6 +10,7 @@
 #include <openrts/assets/texture.hpp>
 #include <openrts/renderer/benchmark_overrides.hpp>
 #include <openrts/renderer/gpu_pass_timer.hpp>
+#include <openrts/renderer/sphere_cull.hpp>
 #include <openrts/renderer/terrain_renderer.hpp>
 
 #include <openrts/core/profile.hpp>
@@ -19,6 +20,7 @@
 #include <atomic>
 #include <cmath>
 #include <iostream>
+#include <limits>
 #include <optional>
 
 #include <glm/geometric.hpp>
@@ -733,6 +735,13 @@ struct TerrainRenderer::Impl {
         WGPUBuffer vertices = nullptr;
         WGPUBuffer indices = nullptr;
         std::vector<TerrainPatchMesh> patches;
+        // The patches as render() goes through them: their bounding spheres
+        // with the tile at `placed_at`, and each one's material once it is
+        // in (null before), of `bindings_of` (Impl::materials_made).
+        SphereList spheres;
+        glm::vec3 placed_at{0.0f};
+        std::vector<WGPUBindGroup> bindings;
+        std::uint64_t bindings_of = 0;
         WGPUBuffer water = nullptr;
         std::uint32_t water_vertices = 0;
         WGPUBuffer surface_vertices = nullptr; // the openRTS water
@@ -897,6 +906,9 @@ struct TerrainRenderer::Impl {
     std::map<TileKey, bool> failed_tiles;
     std::map<std::string, GpuTexture> textures; // by virtual path key
     std::map<std::pair<std::string, std::string>, WGPUBindGroup> materials;
+    // Grows when they are let go: what holds one of them looks for it again.
+    std::uint64_t materials_made = 1;
+    std::vector<SeenSphere> seen_patches; // render()'s, kept between frames
     // openRTS's grass: the blades near the eye, their buffer, its pipelines
     // ([experimental] as the terrain's; the RTS path draws none).
     detail::GrassField grass;
@@ -995,6 +1007,7 @@ struct TerrainRenderer::Impl {
             if (binding) wgpuBindGroupRelease(binding);
         }
         materials.clear();
+        ++materials_made;
     }
 
     // Returns the texture view once decoded and uploaded; starts decoding on first use.
@@ -2383,23 +2396,66 @@ void TerrainRenderer::render(const WGPURenderPassEncoder pass,
     const auto frustum = Frustum::from_view_projection(view_projection);
     index = 0;
     bool own_tiles = false;
+    WGPUBindGroup bound_material = nullptr;
     for (auto& [key, tile] : impl.tiles) {
         const auto tile_offset = impl.tile_offset(key);
         const auto offset = static_cast<std::uint32_t>(index++ * draw_uniform_stride);
         own_tiles = own_tiles || tile.own;
         if (tile.own) continue;
-        wgpuRenderPassEncoderSetBindGroup(pass, 1, impl.frame_binding, 1, &offset);
-        wgpuRenderPassEncoderSetVertexBuffer(pass, 0, tile.vertices, 0, WGPU_WHOLE_SIZE);
-        wgpuRenderPassEncoderSetIndexBuffer(pass, tile.indices, WGPUIndexFormat_Uint32, 0, WGPU_WHOLE_SIZE);
-        for (const auto& patch : tile.patches) {
-            if (!frustum.intersects_sphere(tile_offset + glm::vec3{patch.center[0], patch.center[1], patch.center[2]}, patch.radius)) continue;
-            const auto material = impl.material(patch);
-            if (!material) continue;
-            wgpuRenderPassEncoderSetBindGroup(pass, 0, material, 0, nullptr);
-            // The patch's ring of further lights (RTS 0x4A2AD4) as the first instance.
-            const auto ring = rings.ring_for(tile_offset + glm::vec3{patch.center[0], patch.center[1], patch.center[2]}, patch.radius);
-            wgpuRenderPassEncoderDrawIndexed(pass, patch.index_count, 1, patch.first_index, 0, ring);
+        const auto patches = tile.patches.size();
+        if (tile.spheres.size() != patches || tile.placed_at != tile_offset) {
+            tile.spheres.resize(patches);
+            for (std::size_t p = 0; p < patches; ++p) {
+                const auto& patch = tile.patches[p];
+                tile.spheres.set(p, tile_offset + glm::vec3{patch.center[0], patch.center[1], patch.center[2]}, patch.radius);
+            }
+            tile.placed_at = tile_offset;
         }
+        if (tile.bindings.size() != patches || tile.bindings_of != impl.materials_made) {
+            tile.bindings.assign(patches, nullptr);
+            tile.bindings_of = impl.materials_made;
+        }
+        cull_spheres(tile.spheres, frustum, impl.eye, std::numeric_limits<float>::infinity(), 0.0f, impl.seen_patches);
+        // Neighbours in the tile's indices with the same material and ring
+        // are one draw, their triangles in the same order.
+        struct {
+            WGPUBindGroup material = nullptr;
+            std::uint32_t ring = 0, first = 0, count = 0;
+        } run;
+        bool tile_bound = false;
+        const auto draw_run = [&] {
+            if (run.count == 0) return;
+            if (!tile_bound) {
+                tile_bound = true;
+                wgpuRenderPassEncoderSetBindGroup(pass, 1, impl.frame_binding, 1, &offset);
+                wgpuRenderPassEncoderSetVertexBuffer(pass, 0, tile.vertices, 0, WGPU_WHOLE_SIZE);
+                wgpuRenderPassEncoderSetIndexBuffer(pass, tile.indices, WGPUIndexFormat_Uint32, 0, WGPU_WHOLE_SIZE);
+            }
+            if (run.material != bound_material) {
+                bound_material = run.material;
+                wgpuRenderPassEncoderSetBindGroup(pass, 0, run.material, 0, nullptr);
+            }
+            wgpuRenderPassEncoderDrawIndexed(pass, run.count, 1, run.first, 0, run.ring);
+        };
+        for (const auto& seen : impl.seen_patches) {
+            const auto p = std::size_t{seen.index};
+            const auto& patch = tile.patches[p];
+            auto& material = tile.bindings[p];
+            if (!material) material = impl.material(patch);
+            if (!material) continue;
+            // The patch's ring of further lights (RTS 0x4A2AD4) as the first instance.
+            const auto ring = rings.ring_for(glm::vec3{tile.spheres.x[p], tile.spheres.y[p], tile.spheres.z[p]}, patch.radius);
+            if (run.count > 0 && material == run.material && ring == run.ring && patch.first_index == run.first + run.count) {
+                run.count += patch.index_count;
+                continue;
+            }
+            draw_run();
+            run.material = material;
+            run.ring = ring;
+            run.first = patch.first_index;
+            run.count = patch.index_count;
+        }
+        draw_run();
     }
 
     // The own tiles by CDLOD: a draw a node's part under one MSTS patch (its
