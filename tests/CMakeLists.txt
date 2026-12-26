@@ -88,6 +88,21 @@ openrts_copy_wgpu_runtime(openrts_frustum_test)
 target_link_libraries(openrts_frustum_test PRIVATE openrts_renderer)
 add_test(NAME openrts.frustum COMMAND openrts_frustum_test)
 
+# The spheres tested four at a time (renderer/sphere_cull.hpp) against the plain tests.
+add_executable(openrts_sphere_cull_test sphere_cull_test.cpp)
+openrts_configure_target(openrts_sphere_cull_test)
+openrts_copy_wgpu_runtime(openrts_sphere_cull_test)
+target_link_libraries(openrts_sphere_cull_test PRIVATE openrts_renderer)
+add_test(NAME openrts.sphere_cull COMMAND openrts_sphere_cull_test)
+
+# The route's still objects, tiles coming and going: the list brought over against one made from nothing.
+add_executable(openrts_still_objects_test still_objects_test.cpp)
+openrts_configure_target(openrts_still_objects_test)
+openrts_copy_wgpu_runtime(openrts_still_objects_test)
+target_include_directories(openrts_still_objects_test PRIVATE ${CMAKE_SOURCE_DIR}/viewer/src)
+target_link_libraries(openrts_still_objects_test PRIVATE openrts_viewer_core)
+add_test(NAME openrts.still_objects COMMAND openrts_still_objects_test)
+
 add_executable(openrts_thin_wires_test thin_wires_test.cpp)
 openrts_configure_target(openrts_thin_wires_test)
 openrts_copy_wgpu_runtime(openrts_thin_wires_test)

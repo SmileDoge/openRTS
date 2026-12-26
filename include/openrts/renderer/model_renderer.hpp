@@ -464,6 +464,18 @@ private:
     friend class ModelRenderer;
 };
 
+struct StillRun; // renderer/still_runs.hpp
+
+// A still object of the world (ModelRenderer::set_still): its model, where it
+// stands, and what set_world_object() and set_forest() say of an instance.
+struct StillObject {
+    RenderModel* model = nullptr; // none: not in yet, nothing drawn of it
+    ModelTransform transform{1.0f};
+    std::uint32_t static_flags = 0;
+    bool transfer = false;
+    bool forest = false;
+};
+
 class ModelRenderer {
 public:
     ModelRenderer(WGPUDevice device, WGPUTextureFormat target_format);
@@ -587,6 +599,24 @@ public:
     // Unorm, display-encoded colour), held while the texture is.
     [[nodiscard]] std::shared_ptr<const GpuTexture> wrap_texture(WGPUTextureView view) const;
     void submit(RenderModel& model);
+    // The world's still objects, `count` of them in place of those before:
+    // `kept` of the list there was, moved to where they are now, and in the
+    // places left, one after another, `fresh`. Worked out here and sent to
+    // the card once, not every frame, and drawn by submit_still(). Between
+    // begin_frame() and the frame's first submit. An object's tag
+    // (set_owner()) is its place + 1. A model made again (ModelLibrary's
+    // reload) is seen; one let go must not be submitted.
+    void set_still(std::size_t count, std::span<const StillRun> kept, std::span<const StillObject> fresh);
+    // One of them in place of what it was (its model came in).
+    void set_still(std::size_t index, const StillObject& object);
+    // One of them at another place, turned as it was (the scene's origin
+    // moved): its transform's last column. After those set anew.
+    void move_still(std::size_t index, const glm::vec4& place);
+    // One of them drawn this frame, by its place in the list: at rest, with
+    // nothing of its own (one that has goes by submit()); `shadow_only`: out
+    // of view, as submit_shadow_caster(). What follows about the instance
+    // submitted last (set_owner(), set_material(), ...) is not for it.
+    void submit_still(std::size_t index, bool shadow_only = false);
     // The world object behind the instance submitted last: its StaticFlags
     // (.w) and whether it is a transfer, which decide its RTS object pass
     // (rts::object_pass; Terrain -1, Global 0, a transfer -2).
@@ -710,6 +740,7 @@ public:
     void draw(WGPURenderPassEncoder pass, RenderModel& model, const ModelFrameContext& frame);
 
 private:
+    void work_out_still(std::size_t index, const StillObject& object);
     void submit_posed(RenderModel& model, const ModelTransform& transform, std::span<const NodeAdjustment> adjustments);
 
     struct Impl;

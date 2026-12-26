@@ -126,6 +126,8 @@ public:
     void update(float elapsed, const std::vector<renderer::StreamedInstance>& visible, std::span<const SceneLists::Entry> entries,
                 renderer::ModelLibrary& library, TrainView& trains, const glm::vec3& listener = {}, audio::VoiceSink* sink = nullptr, float gain = 1.0f);
     void stop_sound(audio::VoiceSink& sink);
+    // A crane holds a load now: only then adjustments() has something.
+    [[nodiscard]] bool cranes_work() const noexcept { return !lowering_.empty() || !lifted_.empty(); }
     // A crane's nodes moving to the load it lowers (PickupCraneShapeNodes).
     [[nodiscard]] std::optional<std::vector<renderer::NodeAdjustment>> adjustments(const renderer::StreamedInstance& instance,
                                                                                   renderer::ModelLibrary& library) const;

@@ -106,15 +106,7 @@ struct RouteStreamer::Impl {
     // queued for tiles left behind are dropped at the next poll.
     std::vector<TileKey> desired_tiles;
     bool prune_models = false;
-    // visible_instances() cache and the tiles it was built from: where each
-    // one's instances are in it.
-    struct VisibleTile {
-        TileKey key;
-        std::uint64_t revision{};
-        std::size_t first{};
-        std::size_t count{};
-        [[nodiscard]] bool same(const VisibleTile& other) const { return key == other.key && revision == other.revision; }
-    };
+    // visible_instances() cache and the tiles it was built from.
     mutable std::vector<StreamedInstance> visible;
     mutable std::vector<VisibleTile> visible_tiles;
     mutable bool visible_stale = true; // the tiles around the camera or their instances may be others than its
@@ -548,11 +540,12 @@ void RouteStreamer::apply(const std::span<const StreamedChange> changes) {
             // Moved (or turned): where it stands, in the visible list too.
             *had = *made;
             if (batch) impl.visible_stale = true;
-            if (impl.visible_stale) {
-                state->second.revision = ++impl.tile_revisions; // listed anew, not taken from the last list
-            } else {
+            state->second.revision = ++impl.tile_revisions; // listed anew, not taken from the last list
+            if (!impl.visible_stale) {
                 for (auto& v : impl.visible)
                     if (v.uid == change.uid && v.world_tile_x == key.first && v.world_tile_z == key.second) v = *made;
+                for (auto& tile : impl.visible_tiles)
+                    if (tile.tile_x == key.first && tile.tile_z == key.second) tile.revision = state->second.revision;
             }
             ++impl.visible_revision;
             continue;
@@ -664,14 +657,14 @@ const std::vector<StreamedInstance>& RouteStreamer::visible_instances() const {
     auto& impl = *impl_;
     if (!impl.visible_stale) return impl.visible;
     impl.visible_stale = false;
-    std::vector<Impl::VisibleTile> tiles;
+    std::vector<VisibleTile> tiles;
     std::size_t count = 0;
     for (const auto& [key, state] : impl.tiles) {
         if (!state.desired || !state.loaded) continue;
-        tiles.push_back({.key = key, .revision = state.revision, .first = count, .count = state.instances.size()});
+        tiles.push_back({.tile_x = key.first, .tile_z = key.second, .revision = state.revision, .first = count, .count = state.instances.size()});
         count += state.instances.size();
     }
-    const auto same = [](const Impl::VisibleTile& a, const Impl::VisibleTile& b) { return a.same(b); };
+    const auto same = [](const VisibleTile& a, const VisibleTile& b) { return a.same(b); };
     const bool first_list = impl.visible_generation == 0;
     if (!first_list && std::equal(tiles.begin(), tiles.end(), impl.visible_tiles.begin(), impl.visible_tiles.end(), same)) return impl.visible;
     // A tile listed before and not changed since goes over as it is; each
@@ -685,7 +678,7 @@ const std::vector<StreamedInstance>& RouteStreamer::visible_instances() const {
             visible.insert(visible.end(), std::make_move_iterator(from), std::make_move_iterator(from + static_cast<std::ptrdiff_t>(had->count)));
             continue;
         }
-        for (const auto& instance : impl.tiles.at(tile.key).instances) {
+        for (const auto& instance : impl.tiles.at({tile.tile_x, tile.tile_z}).instances) {
             visible.push_back(instance);
             impl.relocate(visible.back());
         }
@@ -695,6 +688,10 @@ const std::vector<StreamedInstance>& RouteStreamer::visible_instances() const {
     ++impl.visible_generation;
     ++impl.visible_revision;
     return impl.visible;
+}
+
+std::span<const VisibleTile> RouteStreamer::visible_tiles() const noexcept {
+    return impl_->visible_tiles;
 }
 
 std::uint64_t RouteStreamer::visible_generation() const noexcept {

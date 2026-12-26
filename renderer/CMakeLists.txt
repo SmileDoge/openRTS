@@ -19,6 +19,7 @@ add_library(openrts_renderer STATIC
     src/lightning.cpp
     src/depth_export.cpp
     src/frustum.cpp
+    src/sphere_cull.cpp
     src/model_assets.cpp
     src/model_materials.cpp
     src/transfer_shape.cpp

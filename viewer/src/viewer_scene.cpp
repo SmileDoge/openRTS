@@ -107,6 +107,7 @@
 #include "thunder_view.hpp"
 #include "weather_cycle.hpp"
 #include "scene_lists.hpp"
+#include "still_objects.hpp"
 #include "update_parts.hpp"
 
 #include <openrts/ui/weather_controls.hpp>
@@ -557,8 +558,7 @@ public:
         streamer_ = std::make_unique<renderer::RouteStreamer>(content_.vfs(), route_, origin_, draw_distance_now() > 1900.0f ? tile_radius + 1 : tile_radius);
         streamer_->update(origin_);
         library_ = std::make_unique<renderer::ModelLibrary>(gpu.models, content_.vfs(), streamer_->texture_directories());
-        model_cache_.clear();
-        model_cache_generation_ = ~std::uint64_t{0};
+        still_.clear();
         scene_lists_.clear();
 
         sky_renderer_ = std::make_unique<renderer::SkyRenderer>(gpu.device, gpu.target_format);
@@ -1048,8 +1048,7 @@ public:
         train_glows_.reset();
         train_glow_textures_.clear();
         probe_.reset();
-        model_cache_.clear();
-        model_cache_generation_ = ~std::uint64_t{0};
+        still_.clear();
         scene_lists_.clear();
         library_.reset();
         streamer_.reset();
@@ -1863,64 +1862,37 @@ public:
         renderer.set_cover(cover);
         const float caster_range = (std::max)(frame.shadow_range, cover ? precipitation_->cover_range() : 0.0f);
 
-        update_grass_blockers(frame.eye);
         drawn_instances_ = 0;
-        // Which instances are drawn, or only cast a shadow into view: decided
-        // on the workers (the library is only read meanwhile), applied below
-        // in order on this thread.
         const auto& visible = streamer_->visible_instances();
-        picks_.resize(visible.size());
-        // Each instance's model, found once a set of tiles (a model loaded
-        // later is looked for until it is there; a reload keeps its slot).
-        if (model_cache_generation_ != streamer_->visible_generation() || model_cache_.size() != visible.size()) {
-            model_cache_.assign(visible.size(), nullptr);
-            model_cache_generation_ = streamer_->visible_generation();
-            ShapeModels models(*streamer_, *library_);
-            for (std::size_t k = 0; k < visible.size(); ++k) model_cache_[k] = models.find(visible[k]);
-        }
-        const auto decide = [&](const std::size_t from, const std::size_t to) {
-            for (std::size_t k = from; k < to; ++k) {
-                const auto& instance = visible[k];
-                auto* model = model_cache_[k];
-                if (!model) model = model_cache_[k] = library_->find(instance.source_path);
-                picks_[k] = {model, Pick::skip};
-                if (!model) continue;
-                const auto bounds = model->bounds();
-                const auto center = glm::vec3{instance.transform * glm::vec4{bounds.center, 1.0f}};
-                if (culling_ && beyond_draw_distance(center, bounds.radius, frame.eye)) continue;
-                if (culling_ && !frustum.intersects_sphere(center, bounds.radius)) {
-                    // Out of view but near: it may still cast a shadow into it.
-                    if (caster_range > 0.0f && glm::distance(center, frame.eye) - bounds.radius < caster_range)
-                        picks_[k].kind = Pick::shadow;
-                    continue;
-                }
-                picks_[k].kind = Pick::draw;
-            }
-        };
-        constexpr std::size_t chunk = 512;
-        if (frame.pool && visible.size() > chunk) {
-            std::vector<std::function<void()>> tasks;
-            for (std::size_t from = 0; from < visible.size(); from += chunk)
-                tasks.emplace_back([&decide, from, &visible] { decide(from, (std::min)(from + chunk, visible.size())); });
-            frame.pool->start(std::move(tasks));
-            frame.pool->wait();
+        still_.refresh(*streamer_, origin_, *library_, renderer, [this](const renderer::StreamedInstance& instance) {
+            using Kind = formats::WorldObjectKind;
+            return instance.kind == Kind::signal || instance.kind == Kind::level_crossing
+                   || (instance.static_flags & renderer::rts::static_flag_animate) != 0 || (track_ && track_->is_switch(instance));
+        });
+        update_grass_blockers(frame.eye);
+        // Those in view, and with `caster_range` those out of it but near:
+        // they may still cast a shadow into it.
+        if (culling_) {
+            renderer::cull_spheres(still_.spheres(), frustum, frame.eye, draw_distance_now(), caster_range, seen_);
         } else {
-            decide(0, visible.size());
+            seen_.resize(visible.size());
+            for (std::size_t k = 0; k < visible.size(); ++k) seen_[k] = {static_cast<std::uint32_t>(k), true};
         }
-        for (std::size_t k = 0; k < visible.size(); ++k) {
-            const auto& pick = picks_[k];
-            if (pick.kind == Pick::skip) continue;
-            const auto& instance = visible[k];
-            auto* model = pick.model;
-            // Its tag (the instance's place + 1): its lamps carry it (collect_lights).
-            const auto owner = static_cast<std::uint32_t>(k + 1);
-            if (pick.kind == Pick::shadow) {
-                renderer.submit_shadow_caster(*model, instance.transform);
-                renderer.set_world_object(instance.static_flags, instance.kind == formats::WorldObjectKind::transfer);
-                renderer.set_owner(owner);
+        const bool cranes = cargo_ && cargo_->cranes_work();
+        for (const auto [k, in_view] : seen_) {
+            if (!in_view) {
+                renderer.submit_still(k, true);
                 continue;
             }
-
+            auto* model = still_.model(k);
+            if (!model) continue;
+            ++drawn_instances_;
+            // Nearly all are at rest and whole, as the renderer keeps them.
+            if (!still_.special(k) && !cranes) {
+                renderer.submit_still(k);
+                continue;
+            }
+            const auto& instance = visible[k];
             // Switch shapes follow their junction; other shapes stay at rest.
             // Switch blades and crossing gates move: the sun's shadow cache
             // draws them every frame.
@@ -1952,12 +1924,13 @@ public:
                 renderer.submit(*model, instance.transform, at);
                 renderer.set_moving(false);
             } else {
-                renderer.submit(*model, instance.transform);
+                renderer.submit_still(k);
+                continue;
             }
             renderer.set_world_object(instance.static_flags, instance.kind == formats::WorldObjectKind::transfer);
-            renderer.set_owner(owner);
+            // Its tag, as the still objects' (ModelRenderer::set_still).
+            renderer.set_owner(k + 1);
             if (instance.kind == formats::WorldObjectKind::forest) renderer.set_forest(true);
-            ++drawn_instances_;
         }
         // Trains and road traffic move (the sun's shadow cache).
         renderer.set_moving(true);
@@ -3798,9 +3771,9 @@ private:
                 structures_changed_ = std::chrono::steady_clock::now();
             }
         }
-        // The grass's blockers and the models' cache looked for again.
+        // The grass's blockers looked for again (the still objects see the
+        // change themselves, StillObjects::refresh).
         grass_blockers_generation_ = ~std::uint64_t{0};
-        model_cache_generation_ = ~std::uint64_t{0};
     }
 
 #ifdef OPENRTS_HAS_IMGUI
@@ -4567,15 +4540,9 @@ private:
         update_parts().lamps = static_cast<std::uint32_t>(lamps);
     }
     std::size_t scenery_lamps_lit_ = 0;
-    // submit(): each visible instance's model and whether it is drawn.
-    struct Pick {
-        enum Kind : std::uint8_t { skip, draw, shadow };
-        renderer::RenderModel* model = nullptr;
-        Kind kind = skip;
-    };
-    std::vector<Pick> picks_;
-    std::vector<renderer::RenderModel*> model_cache_;
-    std::uint64_t model_cache_generation_ = ~std::uint64_t{0};
+    // submit(): the visible instances as they are drawn, and this frame's in view.
+    StillObjects still_;
+    std::vector<renderer::SeenSphere> seen_;
     // The world's models no loaded tile around has placed for half a minute
     // leave the library (and the card), unless a train or the road traffic
     // uses them: they stayed for the whole run, so the memory grew all along
@@ -4604,13 +4571,9 @@ private:
         for (const auto& path : released) {
             const auto key = path.key();
             if (trains.contains(key) || (roads_ && roads_->holds_shape(key)) || (mod_objects_ && mod_objects_->holds_shape(key))) continue;
-            // The visible tiles may stay the same while a model is released.
-            // Invalidate borrowed pointers before destroying their owner.
-            if (let_go == 0) {
-                model_cache_.clear();
-                picks_.clear();
-                grass_blockers_generation_ = ~std::uint64_t{0};
-            }
+            // The still objects look their models up again before the next
+            // use (StillObjects::refresh: ModelLibrary::changes).
+            if (let_go == 0) grass_blockers_generation_ = ~std::uint64_t{0};
             library_->remove(path);
             ++let_go;
         }
@@ -5316,14 +5279,15 @@ private:
         if (!streamer_ || !library_) return;
         if (!experimental_ || renderer::grass_density() <= 0.0f) return; // no grass grown
         const auto& visible = streamer_->visible_instances();
-        if (model_cache_.size() != visible.size()) return;
-        const auto models = static_cast<std::size_t>(std::count_if(model_cache_.begin(), model_cache_.end(), [](const auto* m) { return m != nullptr; }));
+        const auto found = still_.models();
+        if (found.size() != visible.size()) return;
+        const auto models = static_cast<std::size_t>(std::count_if(found.begin(), found.end(), [](const auto* m) { return m != nullptr; }));
         if (streamer_->visible_generation() == grass_blockers_generation_ && models == grass_blockers_models_) return;
         grass_blockers_generation_ = streamer_->visible_generation();
         grass_blockers_models_ = models;
         auto blockers = std::make_shared<renderer::GrassBlockers>();
         for (std::size_t k = 0; k < visible.size(); ++k) {
-            const auto* model = model_cache_[k];
+            const auto* model = found[k];
             const auto& instance = visible[k];
             if (instance.structure) {
                 // openRTS's own road, platform or fence: the ground it covers.

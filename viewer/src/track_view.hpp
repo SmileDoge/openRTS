@@ -36,6 +36,7 @@ public:
     // Animation frame for a world instance whose shape is a TDB junction's
     // switch: MainRoute at frame 0, the other branch at frame 1.
     [[nodiscard]] std::optional<float> switch_frame(const renderer::StreamedInstance& instance);
+    [[nodiscard]] bool is_switch(const renderer::StreamedInstance& instance) const;
     void draw_overlay() const;
     void set_origin(const formats::RoutePosition& origin);
     // Labels of the junctions within `range` of `eye`: id, set branch, and

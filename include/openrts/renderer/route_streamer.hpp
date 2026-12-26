@@ -49,6 +49,21 @@ struct StreamedChange {
     std::optional<formats::WorldObjectPlacement> placement;
 };
 
+// A tile's instances in RouteStreamer::visible_instances().
+struct VisibleTile {
+    std::int32_t tile_x{};
+    std::int32_t tile_z{};
+    // Another one with every change of them (the tile read, an editor's
+    // change), never one there was before.
+    std::uint64_t revision{};
+    std::size_t first{}; // where they begin in the list
+    std::size_t count{};
+    // The same instances, though maybe elsewhere in the list.
+    [[nodiscard]] bool same(const VisibleTile& other) const noexcept {
+        return tile_x == other.tile_x && tile_z == other.tile_z && revision == other.revision;
+    }
+};
+
 struct RouteStreamerStats {
     std::size_t requested_tiles{};
     std::size_t loaded_tiles{};
@@ -106,6 +121,8 @@ public:
     // only when that set of tiles changes; the reference stays valid until
     // the next update() or poll().
     [[nodiscard]] const std::vector<StreamedInstance>& visible_instances() const;
+    // The tiles that list was built of, one after another.
+    [[nodiscard]] std::span<const VisibleTile> visible_tiles() const noexcept;
     // Grows each time visible_instances() is built again (another set of tiles).
     [[nodiscard]] std::uint64_t visible_generation() const noexcept;
     // Grows with the generation and with each editor's change made in place

@@ -26,11 +26,13 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <iostream>
 #include <map>
 #include <memory>
 #include <optional>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <functional>
 #include <set>
@@ -64,6 +66,7 @@
 #include <glm/packing.hpp>
 #include <glm/vector_relational.hpp>
 
+#include <openrts/renderer/still_runs.hpp>
 #include "catenary_shape.hpp"
 #include "draw_groups.hpp"
 #include "rts_light_shapes.hpp"
@@ -1359,6 +1362,7 @@ struct RenderModel::Impl {
         };
         std::shared_ptr<detail::DrawGroups> groups; // whose numbers these are
         std::uint64_t epoch = 0;
+        std::uint64_t made = 0; // when they were begun, no other model's nor time's: a list kept elsewhere is of it
         std::vector<std::unique_ptr<List>> lists;
         std::unordered_map<GroupOf, std::uint32_t, GroupOfHash> known; // its groups, an override's bindings' too
 
@@ -1381,6 +1385,12 @@ struct RenderModel::Impl {
     mutable DrawLists draw_lists;
     // The frame that holds it already (ModelRenderer::Impl::hold).
     mutable std::uint64_t held_in = 0;
+    // Its number among the models made in this run: another's never, as its
+    // address may be.
+    const std::uint64_t number = [] {
+        static std::atomic<std::uint64_t> made{0};
+        return made.fetch_add(1, std::memory_order_relaxed) + 1;
+    }();
 
     core::VirtualPath source;
     // Made with the experimental path's own data (its materials' maps beside
@@ -1659,6 +1669,13 @@ struct ModelRenderer::Impl {
         // `frame_locals`, or -1 for the model's rest pose; how many.
         std::ptrdiff_t matrices = -1;
         std::size_t matrix_count = 0;
+        // Its place in the instances' buffer: the still objects first, by
+        // their places in set_still()'s list, then the frame's own.
+        std::uint32_t slot = 0;
+        // What it draws (draw_list), as found last, and of which lists.
+        std::uint8_t list_level = 0;
+        const RenderModel::Impl::DrawLists::List* list = nullptr;
+        std::uint64_t list_made = 0;
     };
 
     WGPUDevice device = nullptr;
@@ -1854,7 +1871,63 @@ struct ModelRenderer::Impl {
     }
 
     ModelFrameContext frame{};
-    std::vector<QueuedModel> queue;
+    // The frame's instances, in the order they were submitted: still objects
+    // (submit_still, kept in `still`) and its own (the first own_count).
+    std::vector<QueuedModel*> queue;
+    std::deque<QueuedModel> own; // its entries kept between frames
+    std::size_t own_count = 0;
+    // The one submitted last, for what is said of it after (set_owner()):
+    // none, or a still object, which has all that itself.
+    [[nodiscard]] QueuedModel* last_own() {
+        return queue.empty() || own_count == 0 || queue.back() != &own[own_count - 1] ? nullptr : queue.back();
+    }
+    // The still objects (set_still) and their part of the instances' buffer:
+    // on the card but those of `still_changed`, or all of it to be sent.
+    struct Still {
+        RenderModel* source = nullptr;
+        std::uint64_t number = 0; // RenderModel::Impl::number its data are of
+        QueuedModel queued;
+    };
+    std::vector<Still> still;
+    std::vector<GpuInstance> still_data;
+    std::vector<std::uint8_t> still_rings; // GpuInstance::ring of each
+    std::vector<std::uint32_t> still_drawn;   // this frame
+    std::vector<std::uint32_t> still_changed;
+    // Their other halves (carry_over).
+    std::vector<Still> still_spare;
+    std::vector<GpuInstance> still_data_spare;
+    std::vector<std::uint8_t> still_rings_spare;
+    std::vector<glm::vec4> instance_spheres_spare;
+    bool still_whole = false;
+    bool still_ringed = false; // some of them in a ring but the first
+    // An instance as the shaders take it (its ring apart) and its bounding sphere.
+    [[nodiscard]] static std::pair<GpuInstance, glm::vec4> data_of(const QueuedModel& queued) {
+        const auto& bounds = queued.model->bounds;
+        const auto centre = glm::vec3{queued.transform * glm::vec4{bounds.center, 1.0f}};
+        const float scale = (std::max)({glm::length(glm::vec3{queued.transform[0]}), glm::length(glm::vec3{queued.transform[1]}),
+                                        glm::length(glm::vec3{queued.transform[2]})});
+        // transpose(inverse()) of the 3 x 3 part: the shaders take only
+        // the normal matrix's xyz rows (with w = 1), where it is the same.
+        return {{
+                    .transform = queued.transform,
+                    .normal = glm::mat4{glm::inverseTranspose(glm::mat3{queued.transform})},
+                    .locals = static_cast<std::int32_t>(queued.matrices),
+                    .ring = 0,
+                    .flags = (queued.transfer ? 1 : 0) | (queued.train ? 2 : 0) | (queued.last_pass ? 4 : 0)
+                             | static_cast<std::int32_t>(queued.material << 8),
+                    .portal = queued.portal,
+                },
+                glm::vec4{centre, bounds.radius * scale}};
+    }
+    // The distance level an instance is drawn at (MSTS rule, PROBABLE for
+    // RTS): the first level whose dlevel_selection reaches the camera
+    // distance to the model's centre; beyond all of them the last level.
+    [[nodiscard]] std::uint8_t level_at(const std::vector<float>& distances, const glm::vec3& centre) const {
+        const float distance = glm::distance(centre, frame.camera_position);
+        for (std::size_t i = 0; i < distances.size(); ++i)
+            if (distance <= distances[i]) return static_cast<std::uint8_t>(i);
+        return static_cast<std::uint8_t>(distances.size() - 1);
+    }
     // Generations drawn this frame stay alive until the next begin_frame().
     std::vector<std::shared_ptr<const RenderModel::Impl>> frame_models;
     std::uint64_t frame_stamp = 0; // this frame's, no other renderer's nor another frame's
@@ -2115,8 +2188,27 @@ struct ModelRenderer::Impl {
     }
     // What an instance draws and in which phases (prepare()), by its distance
     // level and what decides its pass, the model's own list for each.
-    [[nodiscard]] const RenderModel::Impl::DrawLists::List& draw_list(const QueuedModel& queued) {
+    [[nodiscard]] const RenderModel::Impl::DrawLists::List& draw_list(QueuedModel& queued) {
         const auto& model = *queued.model;
+        auto& kept = model.draw_lists;
+        if (kept.groups != draw_groups || kept.epoch != draw_groups->epoch()) {
+            kept.forget();
+            kept.groups = draw_groups;
+            kept.epoch = draw_groups->epoch();
+            static std::atomic<std::uint64_t> made{0};
+            kept.made = made.fetch_add(1, std::memory_order_relaxed) + 1;
+        }
+        // A still object's, found in a frame before.
+        if (queued.list && queued.list_made == kept.made && queued.list_level == queued.level) return *queued.list;
+        const auto& list = find_draw_list(queued);
+        queued.list = &list;
+        queued.list_made = kept.made;
+        queued.list_level = queued.level;
+        return list;
+    }
+    [[nodiscard]] const RenderModel::Impl::DrawLists::List& find_draw_list(const QueuedModel& queued) {
+        const auto& model = *queued.model;
+        auto& kept = model.draw_lists;
         const bool rts_path = shading == ShadingPath::rts_compatible;
         // RTS object passes -2..3 (0x408574): transfers (-2), Terrain-flagged
         // objects (-1), Global ones' depthless primitives (0), every model in
@@ -2130,12 +2222,6 @@ struct ModelRenderer::Impl {
         const bool global = rts_path && (queued.static_flags & rts::static_flag_global) != 0; // draws_in_pass reads no other
         const std::uint32_t part = !split_frame ? 0u : queued.train ? 1u : queued.forest ? 2u : 0u;
         const std::uint32_t key = queued.level | (static_cast<std::uint32_t>(object_pass - rts::transfer_pass) << 8) | (global ? 1u << 12 : 0u) | (part << 13);
-        auto& kept = model.draw_lists;
-        if (kept.groups != draw_groups || kept.epoch != draw_groups->epoch()) {
-            kept.forget();
-            kept.groups = draw_groups;
-            kept.epoch = draw_groups->epoch();
-        }
         for (const auto& list : kept.lists)
             if (list->key == key) return *list;
         auto& list = *kept.lists.emplace_back(std::make_unique<RenderModel::Impl::DrawLists::List>());
@@ -3877,6 +3963,8 @@ void ModelRenderer::begin_frame(const ModelFrameContext& frame) {
     impl_->prepared = false;
     impl_->uploaded = false;
     impl_->queue.clear();
+    impl_->own_count = 0;
+    impl_->still_drawn.clear();
     impl_->frame_materials.clear();
     impl_->frame_overrides.clear();
     impl_->frame_unlit.clear();
@@ -3888,25 +3976,108 @@ void ModelRenderer::begin_frame(const ModelFrameContext& frame) {
 void ModelRenderer::submit(RenderModel& model, const ModelTransform& transform) {
     if (!impl_ || !model.impl_) return;
     impl_->hold(model.impl_);
-    // Distance level (MSTS rule, PROBABLE for RTS): the first level whose
-    // dlevel_selection reaches the camera distance to the model's centre;
-    // beyond all of them the last level.
     std::uint8_t level = 0;
     const auto& distances = model.impl_->level_distances;
-    if (distances.size() > 1) {
-        const auto centre = glm::vec3{transform * glm::vec4{model.impl_->bounds.center, 1.0f}};
-        const float distance = glm::distance(centre, impl_->frame.camera_position);
-        level = static_cast<std::uint8_t>(distances.size() - 1);
-        for (std::size_t i = 0; i < distances.size(); ++i) {
-            if (distance <= distances[i]) {
-                level = static_cast<std::uint8_t>(i);
-                break;
-            }
-        }
+    if (distances.size() > 1) level = impl_->level_at(distances, glm::vec3{transform * glm::vec4{model.impl_->bounds.center, 1.0f}});
+    auto& impl = *impl_;
+    if (impl.own_count == impl.own.size()) impl.own.emplace_back();
+    auto& queued = impl.own[impl.own_count];
+    queued = {.model = model.impl_.get(), .transform = transform, .level = level};
+    queued.moving = impl.submit_moving;
+    queued.train = impl.submit_train;
+    queued.slot = static_cast<std::uint32_t>(impl.still.size() + impl.own_count);
+    ++impl.own_count;
+    impl.queue.push_back(&queued);
+}
+
+void ModelRenderer::set_still(const std::size_t count, const std::span<const StillRun> kept, const std::span<const StillObject> fresh) {
+    if (!impl_) return;
+    OPENRTS_ZONE("models: still objects");
+    auto& impl = *impl_;
+    carry_over(impl.still, impl.still_spare, count, kept);
+    carry_over(impl.still_data, impl.still_data_spare, count, kept);
+    carry_over(impl.still_rings, impl.still_rings_spare, count, kept);
+    carry_over(impl.instance_spheres, impl.instance_spheres_spare, count, kept);
+    impl.instance_owners.resize(count);
+    impl.instance_portals.assign(count, 0);
+    for (std::size_t k = 0; k < count; ++k) {
+        const auto owner = static_cast<std::uint32_t>(k + 1);
+        impl.instance_owners[k] = owner;
+        impl.still[k].queued.owner = owner;
+        impl.still[k].queued.slot = static_cast<std::uint32_t>(k);
     }
-    impl_->queue.push_back({.model = model.impl_.get(), .transform = transform, .level = level});
-    impl_->queue.back().moving = impl_->submit_moving;
-    impl_->queue.back().train = impl_->submit_train;
+    impl.still_changed.clear();
+    impl.still_whole = true;
+    std::size_t given = 0;
+    each_gap(count, kept, [&](const std::size_t first, const std::size_t many) {
+        for (std::size_t k = first; k < first + many; ++k, ++given) work_out_still(k, given < fresh.size() ? fresh[given] : StillObject{});
+    });
+}
+
+void ModelRenderer::move_still(const std::size_t index, const glm::vec4& place) {
+    if (!impl_ || index >= impl_->still.size()) return;
+    auto& impl = *impl_;
+    auto& one = impl.still[index];
+    one.queued.transform[3] = place;
+    const auto* model = one.source ? one.source->impl_.get() : nullptr;
+    if (!model || model->number != one.number) return; // none in, or made again: submit_still() works it out anew
+    impl.still_data[index].transform[3] = place;
+    impl.instance_spheres[index] = glm::vec4{glm::vec3{one.queued.transform * glm::vec4{model->bounds.center, 1.0f}}, impl.instance_spheres[index].w};
+    if (!impl.still_whole) impl.still_changed.push_back(static_cast<std::uint32_t>(index));
+}
+
+void ModelRenderer::set_still(const std::size_t index, const StillObject& object) {
+    if (!impl_ || index >= impl_->still.size()) return;
+    work_out_still(index, object);
+    impl_->still_changed.push_back(static_cast<std::uint32_t>(index));
+}
+
+// A still object's data, by its place in the list.
+void ModelRenderer::work_out_still(const std::size_t index, const StillObject& object) {
+    auto& impl = *impl_;
+    auto& one = impl.still[index];
+    one = {};
+    one.source = object.model;
+    const auto* model = object.model ? object.model->impl_.get() : nullptr;
+    auto& queued = one.queued;
+    queued.transform = object.transform;
+    queued.static_flags = object.static_flags;
+    queued.transfer = object.transfer;
+    queued.forest = object.forest;
+    queued.owner = static_cast<std::uint32_t>(index + 1);
+    queued.slot = static_cast<std::uint32_t>(index);
+    impl.still_rings[index] = 0;
+    impl.still_data[index] = {};
+    impl.instance_owners[index] = queued.owner;
+    impl.instance_portals[index] = 0;
+    if (!model) {
+        impl.instance_spheres[index] = glm::vec4{0.0f};
+        return;
+    }
+    one.number = model->number;
+    queued.model = object.model->impl_.get();
+    std::tie(impl.still_data[index], impl.instance_spheres[index]) = Impl::data_of(queued);
+}
+
+void ModelRenderer::submit_still(const std::size_t index, const bool shadow_only) {
+    if (!impl_ || index >= impl_->still.size()) return;
+    auto& impl = *impl_;
+    auto& one = impl.still[index];
+    if (!one.source || !one.source->impl_) return;
+    const auto& model = one.source->impl_;
+    impl.hold(model);
+    if (one.number != model->number) {
+        // Made again (a reload) since: its bounds may be others.
+        const auto& had = one.queued;
+        set_still(index, StillObject{.model = one.source, .transform = had.transform, .static_flags = had.static_flags,
+                                     .transfer = had.transfer, .forest = had.forest});
+    }
+    auto& queued = one.queued;
+    const auto& distances = model->level_distances;
+    queued.level = distances.size() > 1 ? impl.level_at(distances, glm::vec3{impl.instance_spheres[index]}) : std::uint8_t{0};
+    queued.shadow_only = shadow_only;
+    impl.queue.push_back(&queued);
+    impl.still_drawn.push_back(static_cast<std::uint32_t>(index));
 }
 
 void ModelRenderer::set_stochastic_alpha(const bool on, const std::uint32_t frame, const bool except_trains) noexcept {
@@ -3995,8 +4166,8 @@ void ModelRenderer::submit(RenderModel& model, const ModelTransform& transform, 
     const auto first = static_cast<std::ptrdiff_t>(impl_->frame_locals.size());
     append_locals(impl_->frame_locals, local, rig->parents);
     submit(model, transform);
-    impl_->queue.back().matrices = first;
-    impl_->queue.back().matrix_count = local.size();
+    impl_->queue.back()->matrices = first;
+    impl_->queue.back()->matrix_count = local.size();
 }
 
 void ModelRenderer::submit(RenderModel& model, const ModelTransform& transform, const std::span<const NodeAdjustment> adjustments,
@@ -4005,7 +4176,7 @@ void ModelRenderer::submit(RenderModel& model, const ModelTransform& transform, 
     const auto before = impl_->queue.size();
     submit(model, transform, adjustments);
     if (impl_->queue.size() == before) return;
-    auto& queued = impl_->queue.back();
+    auto& queued = *impl_->queue.back();
     queued.last_pass = object_pass == ObjectPass::last;
     if (textures.empty()) return;
     queued.overrides = static_cast<std::uint32_t>(impl_->frame_overrides.size());
@@ -4052,7 +4223,7 @@ void ModelRenderer::submit(RenderModel& model, const ModelTransform& transform,
     const auto before = impl_->queue.size();
     submit_posed(model, transform, adjustments);
     if (impl_->queue.size() != before) {
-        auto& queued = impl_->queue.back();
+        auto& queued = *impl_->queue.back();
         queued.unlit = static_cast<std::uint32_t>(unlit_first);
         queued.unlit_count = static_cast<std::uint32_t>(impl_->frame_unlit.size() - unlit_first);
         queued.hidden = static_cast<std::uint32_t>(hidden_first);
@@ -4082,8 +4253,8 @@ void ModelRenderer::submit_posed(RenderModel& model, const ModelTransform& trans
     const auto first = static_cast<std::ptrdiff_t>(impl_->frame_locals.size());
     append_locals(impl_->frame_locals, local, rig->parents);
     submit(model, transform);
-    impl_->queue.back().matrices = first;
-    impl_->queue.back().matrix_count = local.size();
+    impl_->queue.back()->matrices = first;
+    impl_->queue.back()->matrix_count = local.size();
 }
 
 void ModelRenderer::submit(RenderModel& model) {
@@ -4091,35 +4262,34 @@ void ModelRenderer::submit(RenderModel& model) {
 }
 
 void ModelRenderer::set_world_object(const std::uint32_t static_flags, const bool transfer) {
-    if (!impl_ || impl_->queue.empty()) return;
-    impl_->queue.back().static_flags = static_flags;
-    impl_->queue.back().transfer = transfer;
+    auto* last = impl_ ? impl_->last_own() : nullptr;
+    if (!last) return;
+    last->static_flags = static_flags;
+    last->transfer = transfer;
 }
 
 void ModelRenderer::set_forest(const bool forest) {
-    if (!impl_ || impl_->queue.empty()) return;
-    impl_->queue.back().forest = forest;
+    if (auto* last = impl_ ? impl_->last_own() : nullptr) last->forest = forest;
 }
 
 void ModelRenderer::set_owner(const std::uint32_t owner) {
-    if (!impl_ || impl_->queue.empty()) return;
-    impl_->queue.back().owner = owner;
+    if (auto* last = impl_ ? impl_->last_own() : nullptr) last->owner = owner;
 }
 
 void ModelRenderer::set_material(const glm::vec3& tint, const glm::vec3& emission) {
-    if (!impl_ || impl_->queue.empty() || impl_->frame_materials.size() >= mod_material_slots) return;
+    auto* last = impl_ ? impl_->last_own() : nullptr;
+    if (!last || impl_->frame_materials.size() >= mod_material_slots) return;
     if (tint == glm::vec3{1.0f} && emission == glm::vec3{0.0f}) return;
     const auto fits = [](const glm::vec3& v, const float most) {
         return glm::all(glm::greaterThanEqual(v, glm::vec3{0.0f})) && glm::all(glm::lessThanEqual(v, glm::vec3{most}));
     };
     if (!fits(tint, 16.0f) || !fits(emission, 64.0f)) return;
     impl_->frame_materials.emplace_back(tint, emission);
-    impl_->queue.back().material = static_cast<std::uint32_t>(impl_->frame_materials.size());
+    last->material = static_cast<std::uint32_t>(impl_->frame_materials.size());
 }
 
 void ModelRenderer::set_portal(const std::int32_t code) {
-    if (!impl_ || impl_->queue.empty()) return;
-    impl_->queue.back().portal = code;
+    if (auto* last = impl_ ? impl_->last_own() : nullptr) last->portal = code;
 }
 
 // Builds the frame's primitive list for the active shading path, merges
@@ -4158,8 +4328,8 @@ void ModelRenderer::prepare() {
         scratch.instance.clear();
         scratch.group.clear();
         scratch.table.reset(batches.capacity());
-        for (std::size_t instance = 0; instance < impl_->queue.size(); ++instance) {
-            const auto& queued = impl_->queue[instance];
+        for (const auto* each : impl_->queue) {
+            const auto& queued = *each;
             for (const auto index : queued.model->draws_at(queued.level)) {
                 const auto& draw = queued.model->draws[index];
                 if (impl_->hides(queued, draw)) continue;
@@ -4187,7 +4357,7 @@ void ModelRenderer::prepare() {
                     batches.push_back(head);
                 }
                 ++batches[group].count;
-                scratch.instance.push_back(static_cast<std::uint32_t>(instance));
+                scratch.instance.push_back(queued.slot);
                 scratch.group.push_back(group);
             }
         }
@@ -4282,9 +4452,9 @@ void ModelRenderer::prepare() {
         }
         ordered[phase].push_back({&draw, queued.model, binding, pipeline, impl_->kind_of(queued, pipeline), instance, slot, distance2});
     };
-    for (std::size_t k = 0; k < impl_->queue.size(); ++k) {
-        const auto instance = static_cast<std::uint32_t>(k);
-        const auto& queued = impl_->queue[k];
+    for (auto* each : impl_->queue) {
+        auto& queued = *each;
+        const auto instance = queued.slot;
         if (queued.shadow_only) continue;
         const auto& list = impl_->draw_list(queued);
         // Drawn as its model is: nothing of its own to look at.
@@ -4426,7 +4596,8 @@ void ModelRenderer::prepare() {
         };
         // The cab (RTS pass 3, its needles and displays alive every frame)
         // in the full signature only.
-        for (const auto& queued : impl_->queue) {
+        for (const auto* each : impl_->queue) {
+            const auto& queued = *each;
             if (!queued.moving || queued.last_pass) continue;
             mix(reinterpret_cast<std::uintptr_t>(queued.model));
             mix((static_cast<std::uint64_t>(queued.level) << 1) | (queued.shadow_only ? 1u : 0u));
@@ -4440,7 +4611,8 @@ void ModelRenderer::prepare() {
         }
         // The cab's own, after the rest.
         const auto without_cab = h;
-        for (const auto& queued : impl_->queue) {
+        for (const auto* each : impl_->queue) {
+            const auto& queued = *each;
             if (!queued.moving || !queued.last_pass) continue;
             mix(reinterpret_cast<std::uintptr_t>(queued.model));
             mix_matrix(queued.transform);
@@ -4455,35 +4627,42 @@ void ModelRenderer::prepare() {
         impl_->moving_signature_outside = without_cab;
     }
 
-    const auto count = impl_->queue.size();
+    // The frame's own instances; the still objects' are worked out already
+    // (set_still), but for their rings of further lights, which go by the eye.
+    const auto still = impl_->still.size();
+    const auto count = impl_->own_count;
     auto& instances = impl_->frame_instances;
     instances.resize(count);
-    impl_->instance_spheres.resize(count);
-    impl_->instance_owners.resize(count);
-    impl_->instance_portals.resize(count);
+    impl_->instance_spheres.resize(still + count);
+    impl_->instance_owners.resize(still + count);
+    impl_->instance_portals.resize(still + count);
     const auto& rings = impl_->frame.lighting.light_rings;
+    if (!rings.lights[0].empty()) {
+        for (const auto k : impl_->still_drawn) {
+            // By its bounding sphere (RTS 0x4B042C).
+            const auto& sphere = impl_->instance_spheres[k];
+            const auto ring = static_cast<std::uint8_t>(rings.ring_for(glm::vec3{sphere}, sphere.w));
+            if (ring == impl_->still_rings[k]) continue;
+            impl_->still_rings[k] = ring;
+            impl_->still_data[k].ring = ring;
+            impl_->still_changed.push_back(k);
+            impl_->still_ringed = true;
+        }
+    } else if (impl_->still_ringed) {
+        // No lights: every one in the first ring (LightRings::ring_for).
+        for (std::size_t k = 0; k < still; ++k) impl_->still_rings[k] = 0, impl_->still_data[k].ring = 0;
+        impl_->still_ringed = false;
+        impl_->still_whole = true;
+    }
     const auto fill = [&](const std::size_t from, const std::size_t to) {
         for (std::size_t k = from; k < to; ++k) {
-            const auto& submitted = impl_->queue[k];
-            // Its ring of further lights by its bounding sphere (RTS 0x4B042C).
-            const auto& bounds = submitted.model->bounds;
-            const auto centre = glm::vec3{submitted.transform * glm::vec4{bounds.center, 1.0f}};
-            const float scale = (std::max)({glm::length(glm::vec3{submitted.transform[0]}), glm::length(glm::vec3{submitted.transform[1]}),
-                                            glm::length(glm::vec3{submitted.transform[2]})});
-            // transpose(inverse()) of the 3 x 3 part: the shaders take only
-            // the normal matrix's xyz rows (with w = 1), where it is the same.
-            instances[k] = {
-                .transform = submitted.transform,
-                .normal = glm::mat4{glm::inverseTranspose(glm::mat3{submitted.transform})},
-                .locals = static_cast<std::int32_t>(submitted.matrices),
-                .ring = static_cast<std::int32_t>(rings.ring_for(centre, bounds.radius * scale)),
-                .flags = (submitted.transfer ? 1 : 0) | (submitted.train ? 2 : 0) | (submitted.last_pass ? 4 : 0)
-                         | static_cast<std::int32_t>(submitted.material << 8),
-                .portal = submitted.portal,
-            };
-            impl_->instance_spheres[k] = glm::vec4{centre, bounds.radius * scale};
-            impl_->instance_owners[k] = submitted.owner;
-            impl_->instance_portals[k] = submitted.portal;
+            const auto& submitted = impl_->own[k];
+            auto [data, sphere] = Impl::data_of(submitted);
+            data.ring = static_cast<std::int32_t>(rings.ring_for(glm::vec3{sphere}, sphere.w));
+            instances[k] = data;
+            impl_->instance_spheres[still + k] = sphere;
+            impl_->instance_owners[still + k] = submitted.owner;
+            impl_->instance_portals[still + k] = submitted.portal;
         }
     };
     constexpr std::size_t chunk = 1024;
@@ -4497,9 +4676,11 @@ void ModelRenderer::prepare() {
     }
     part.open("models: uploads");
     impl_->depth_indirect_base = indirect.size();
-    impl_->ensure_capacity(instances.size(), (std::max)(ids.size() + Impl::depth_slots * impl_->depth_id_total, std::size_t{1}),
+    const auto had = impl_->instance_buffer ? impl_->instance_capacity : 0;
+    impl_->ensure_capacity(still + instances.size(), (std::max)(ids.size() + Impl::depth_slots * impl_->depth_id_total, std::size_t{1}),
                            (std::max)(impl_->frame_locals.size(), std::size_t{1}),
                            indirect.size() + Impl::depth_slots * 2 * impl_->depth_batches.size());
+    if (impl_->instance_capacity != had) impl_->still_whole = true; // another buffer
     if (!impl_->frame_binding) return;
     impl_->uploaded = true;
 
@@ -4519,7 +4700,27 @@ void ModelRenderer::prepare() {
     }
     const auto queue = wgpuDeviceGetQueue(impl_->device);
     wgpuQueueWriteBuffer(queue, impl_->frame_buffer, 0, &lighting, sizeof(lighting));
-    if (!instances.empty()) wgpuQueueWriteBuffer(queue, impl_->instance_buffer, 0, instances.data(), instances.size() * sizeof(GpuInstance));
+    const auto write_still = [&](const std::size_t from, const std::size_t to) {
+        wgpuQueueWriteBuffer(queue, impl_->instance_buffer, from * sizeof(GpuInstance), impl_->still_data.data() + from, (to - from) * sizeof(GpuInstance));
+    };
+    auto& changed = impl_->still_changed;
+    if (impl_->still_whole) {
+        if (still > 0) write_still(0, still);
+    } else if (!changed.empty()) {
+        // Near ones together: a write costs as much as some hundred objects.
+        std::sort(changed.begin(), changed.end());
+        constexpr std::uint32_t near_one = 128;
+        std::size_t first = 0;
+        for (std::size_t k = 1; k <= changed.size(); ++k) {
+            if (k < changed.size() && changed[k] - changed[k - 1] <= near_one) continue;
+            write_still(changed[first], std::size_t{changed[k - 1]} + 1);
+            first = k;
+        }
+    }
+    impl_->still_whole = false;
+    changed.clear();
+    if (!instances.empty())
+        wgpuQueueWriteBuffer(queue, impl_->instance_buffer, still * sizeof(GpuInstance), instances.data(), instances.size() * sizeof(GpuInstance));
     if (!ids.empty()) wgpuQueueWriteBuffer(queue, impl_->id_buffer, 0, ids.data(), ids.size() * sizeof(IdEntry));
     if (!indirect.empty() && impl_->indirect_buffer)
         wgpuQueueWriteBuffer(queue, impl_->indirect_buffer, 0, indirect.data(), indirect.size() * sizeof(IndirectDraw));
@@ -4694,7 +4895,8 @@ void ModelRenderer::build_ray_scene() {
     };
     const auto queue_handle = wgpuDeviceGetQueue(impl_->device);
     if (ray_scene_wanted()) {
-        for (const auto& queued : impl_->queue) {
+        for (const auto* each : impl_->queue) {
+            const auto& queued = *each;
             auto& model = *queued.model;
             if (!model.geometry) continue;
             const auto& geometry = *model.geometry;
@@ -5428,7 +5630,7 @@ std::vector<std::uint32_t> ModelRenderer::instance_owners() const {
 void ModelRenderer::submit_shadow_caster(RenderModel& model, const ModelTransform& transform) {
     if (!impl_ || !model.impl_) return;
     submit(model, transform);
-    if (!impl_->queue.empty()) impl_->queue.back().shadow_only = true;
+    if (auto* last = impl_->last_own()) last->shadow_only = true;
 }
 
 void ModelRenderer::set_effects(const WGPUBindGroup effects, const bool ordinary) {

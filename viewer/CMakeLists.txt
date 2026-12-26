@@ -19,6 +19,7 @@ add_library(openrts_viewer_core STATIC
     src/object_bounds.cpp
     src/road_traffic.cpp
     src/scene_lists.cpp
+    src/still_objects.cpp
     src/hang_watch.cpp
     src/benchmark.cpp
     src/benchmark_graph.cpp

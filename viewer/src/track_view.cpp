@@ -186,6 +186,11 @@ void TrackView::draw(const WGPURenderPassEncoder pass, const glm::mat4& view_pro
     lines_->render(pass, view_projection);
 }
 
+bool TrackView::is_switch(const renderer::StreamedInstance& instance) const {
+    return instance.kind == formats::WorldObjectKind::track
+           && network_->junction_for_object(instance.world_tile_x, instance.world_tile_z, instance.uid).has_value();
+}
+
 std::optional<float> TrackView::switch_frame(const renderer::StreamedInstance& instance) {
     if (instance.kind != formats::WorldObjectKind::track) return std::nullopt;
     const auto junction = network_->junction_for_object(instance.world_tile_x, instance.world_tile_z, instance.uid);
