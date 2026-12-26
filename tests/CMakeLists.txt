@@ -1247,6 +1247,12 @@ openrts_copy_wgpu_runtime(openrts_smoke_puffs_test)
 target_link_libraries(openrts_smoke_puffs_test PRIVATE openrts_viewer_core)
 add_test(NAME openrts.smoke_puffs COMMAND openrts_smoke_puffs_test)
 
+# The main pass's draws kept between frames (renderer/src/draw_groups.hpp).
+add_executable(openrts_draw_groups_test draw_groups_test.cpp)
+openrts_configure_target(openrts_draw_groups_test)
+target_include_directories(openrts_draw_groups_test PRIVATE "${PROJECT_SOURCE_DIR}/renderer/src")
+add_test(NAME openrts.draw_groups COMMAND openrts_draw_groups_test)
+
 # Windows' power throttling off for a program, read back from Windows
 # (platform/src/power_throttling.cpp).
 add_executable(openrts_power_throttling_test power_throttling_test.cpp)
