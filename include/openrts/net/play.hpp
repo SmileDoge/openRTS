@@ -894,6 +894,11 @@ struct OpenrtsCarView {
 };
 [[nodiscard]] Bytes encode_openrts_car_view(const OpenrtsCarView& view);
 [[nodiscard]] std::optional<OpenrtsCarView> decode_openrts_car_view(ByteView body);
+// The view of a car turned in its train since it was made (a coupling took
+// its train in the other way round): its pipe ends are by the train's
+// front, so each end's bits change places. One without pipe ends, or not
+// read: as it is.
+[[nodiscard]] Bytes openrts_car_view_turned(ByteView body);
 // 0x45E5 openrts_helper_cars (openRTS's own, 0.53.1): the engineer's train's
 // cars as his simulation has them, for his helpers' F5 (their copy of the
 // train is not simulated: its air stood at nothing, testers 2026-11-29):

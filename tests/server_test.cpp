@@ -2864,8 +2864,9 @@ void protocol_v2() {
 // all the same (the user, 2026-12-18: a resync is answered), once in 2 s a
 // train, one asked sooner once that is up; an older joiner gets the world
 // as before and his ask is answered by the server from what it keeps, its
-// owner not asked, while the looks are whole; once
-// the train's cars change they are not, and its owner is asked again. A
+// owner not asked, while the looks are whole; they are kept by the cars,
+// so a cut or a coupling leaves them whole (until 2026-12-25 they were
+// forgotten then, and its owner asked again). A
 // player's motion goes on with the server's time, its spacing the sender's.
 void world_for_joiners() {
     namespace v2 = net::v2;
@@ -2973,13 +2974,58 @@ void world_for_joiners() {
                   count(got, P(Package::openrts_doors)) == 1 && count(take(rec, 1), P(Package::state_request)) == 0,
               "world: Bob's ask answered by the server from the looks it keeps, Ann not asked");
     }
-    // The train cut: other cars, the looks forgotten, Ann asked again.
+    // The train cut: its cars' looks go with them (kept by the cars'
+    // lasting numbers since 2026-12-25; forgotten before, and Ann asked
+    // again): each part's look answered by the server, Ann not asked.
     check(game.cut(*a, 1, error), "world: Ann's train cut: " + error);
-    game.tick(now += 2.5); // her last ask 2 s ago and more (one each 2 s)
+    std::uint32_t part = 0;
+    for (const auto& t : game.trains())
+        if (t.id != *a) part = t.id;
+    game.tick(now += 2.5); // the last answer to Bob 2 s ago and more (one each 2 s)
+    rec.out[1].clear();
+    rec.out[2].clear();
+    const auto views_of = [&](const std::vector<Got>& got) {
+        std::vector<net::OpenrtsCarView> views;
+        for (const auto& g : got) {
+            if (g.id != P(Package::openrts_car_view)) continue;
+            if (const auto v = net::decode_openrts_car_view(g.body)) views.push_back(*v);
+        }
+        return views;
+    };
+    game.received(2, P(Package::state_request), net::encode_state_request(2, *a));
+    game.received(2, P(Package::state_request), net::encode_state_request(2, part));
+    {
+        const auto got = take(rec, 2);
+        const auto views = views_of(got);
+        check(part != 0 && views.size() == 2 && views[0].train == *a && views[0].car == 0 && views[0].whole &&
+                  views[0].lights == std::vector<std::uint8_t>{1, 0} && views[1].train == part && views[1].car == 0 && views[1].whole &&
+                  views[1].lights == std::vector<std::uint8_t>{0, 0},
+              "world: its cars changed: each part's look from the server, each car's view as kept, at its place now (" +
+                  std::to_string(views.size()) + ")");
+        check(count(got, P(Package::car_state)) == 1 && count(got, P(Package::sound_values)) == 1 && count(got, P(Package::openrts_doors)) == 2 &&
+                  count(take(rec, 1), P(Package::state_request)) == 0,
+              "world: the pantographs, the sound and the doors with their cars; Ann not asked");
+    }
+    // Coupled again: one train's look, both cars' views in their order.
+    check(game.couple(*a, part, error), "world: coupled again: " + error);
+    game.tick(now += 2.5);
     rec.out[1].clear();
     rec.out[2].clear();
     game.received(2, P(Package::state_request), net::encode_state_request(2, *a));
-    check(count(take(rec, 1), P(Package::state_request)) == 1, "world: its cars changed: the looks forgotten, Ann asked");
+    {
+        const auto got = take(rec, 2);
+        const auto views = views_of(got);
+        check(views.size() == 2 && views[0].train == *a && views[0].car == 0 && views[0].lights == std::vector<std::uint8_t>{1, 0} &&
+                  views[1].train == *a && views[1].car == 1 && views[1].lights == std::vector<std::uint8_t>{0, 0},
+              "world: coupled again: both cars' views from the server, in their order (" + std::to_string(views.size()) + ")");
+        const auto doors = [&]() -> std::optional<net::OpenrtsDoors> {
+            for (const auto& g : got)
+                if (g.id == P(Package::openrts_doors)) return net::decode_openrts_doors(g.body);
+            return std::nullopt;
+        }();
+        check(doors && doors->train == *a && doors->groups == std::vector<std::uint8_t>{1, 0} && count(take(rec, 1), P(Package::state_request)) == 0,
+              "world: the doors of both cars in one again; Ann not asked");
+    }
 
     // Ann's motion goes on with the server's time: the first at its
     // arrival, then as far apart as she sent them (a late one does not move
@@ -3206,6 +3252,106 @@ void transport_steadiness() {
                                              std::to_string(others) + ")");
     }
     client.close();
+}
+
+// The looks go with the cars (2026-12-25; docs/net.md, "The looks the server
+// keeps"): two players' trains rear to rear, the second taken in turned;
+// its cars' views are the first train's now, at their new places, their
+// pipe ends the other way round, and the server answers for the whole
+// train without asking anybody.
+void looks_follow_cars() {
+    namespace v2 = net::v2;
+    using v2::MessageType;
+    // A view's pipe ends for the car turned: each end's bits change places.
+    {
+        const net::OpenrtsCarView view{.train = 7, .car = 3, .whole = true, .lights = {1, 0, 1}, .streams = {5, 0}, .pipe_ends = std::uint8_t{0x41}};
+        const auto turned = net::decode_openrts_car_view(net::openrts_car_view_turned(net::encode_openrts_car_view(view)));
+        check(turned && turned->train == 7 && turned->car == 3 && turned->whole && turned->lights == view.lights && turned->streams == view.streams &&
+                  turned->pipe_ends == std::uint8_t{0x82},
+              "looks: a turned car's view: the front hose and cock are the rear ones");
+        net::OpenrtsCarView bare{.train = 7, .car = 3, .lights = {1}};
+        const auto same = net::encode_openrts_car_view(bare);
+        check(net::openrts_car_view_turned(same) == same && net::openrts_car_view_turned(net::Bytes{1, 2, 3}) == net::Bytes{1, 2, 3},
+              "looks: a view without pipe ends, or cut short: as it is");
+    }
+    auto network = switch_track();
+    const auto car = car_definition();
+    Recorder rec;
+    server::ServerOptions options;
+    options.route_id = "testroute";
+    options.description = server::game_description("TestRoute", 1);
+    options.protocol = 2;
+    server::GameServer game(rec, options, *network, nullptr);
+    std::string error;
+    double now = 0.0;
+    game.tick(now);
+    const auto join = [&](const server::ConnectionId c, const std::string& nick) {
+        game.connected(c, "127.0.0.1:" + std::to_string(c));
+        game.received_message(c, static_cast<std::uint32_t>(MessageType::hello), v2::encode(v2::Hello{.program = "test", .nick = nick}));
+        game.received(c, P(Package::openrts_hello), net::encode_openrts_hello(net::openrts_player_features));
+    };
+    // Node 1 is 100 m, the cars 16 m: Ann's train heads along it (its front
+    // at 90 m, its rear at 58 m), Dan's against it (its front at 18 m, its
+    // rear at 50 m): rear to rear, 8 m apart.
+    join(1, "Ann");
+    join(2, "Dan");
+    join(3, "Bob");
+    const auto a = game.add_train(new_train(car, 1, 90.0, 101), error);
+    auto against = new_train(car, 1, 18.0, 102);
+    against.forward = false;
+    const auto b = game.add_train(std::move(against), error);
+    check(a && b && game.assign(*a, "Ann", error) && game.assign(*b, "Dan", error), "looks: Ann's and Dan's trains: " + error);
+    if (!a || !b) return;
+    for (const server::ConnectionId c : {1u, 2u, 3u}) game.received(c, P(Package::snapshot), {});
+    game.tick(now += 0.1);
+    const auto view = [&](const server::ConnectionId from, const std::uint32_t train, const std::uint32_t c, const std::vector<std::uint8_t>& lights,
+                          const std::uint8_t ends) {
+        game.received(from, P(Package::openrts_car_view),
+                      net::encode_openrts_car_view({.train = train, .car = c, .lights = lights, .streams = {}, .pipe_ends = ends}));
+    };
+    view(1, *a, 0, {1, 0}, 0x41); // its front end free: the hose off, the cock shut
+    view(1, *a, 1, {0, 0}, 0x82); // its rear end free
+    view(2, *b, 0, {1, 1}, 0x41);
+    view(2, *b, 1, {0, 1}, 0x82);
+    game.received(2, P(Package::openrts_doors), net::encode_openrts_doors({.train = *b, .groups = {2, 3}}));
+    check(game.couple(*a, *b, error), "looks: Ann's train takes Dan's in, rear to rear: " + error);
+    game.tick(now += 0.1);
+    const auto cars = game.car_numbers(*a);
+    check(cars.size() == 4 && game.car_numbers(*b).empty(), "looks: one train of four cars");
+    rec.out.clear();
+    rec.messages.clear();
+    game.received(3, P(Package::state_request), net::encode_state_request(2, *a));
+    {
+        const auto got = take(rec, 3);
+        std::vector<net::OpenrtsCarView> views;
+        for (const auto& g : got) {
+            if (g.id != P(Package::openrts_car_view)) continue;
+            if (const auto v = net::decode_openrts_car_view(g.body)) views.push_back(*v);
+        }
+        bool placed = views.size() == 4;
+        for (std::size_t i = 0; i < views.size(); ++i) placed = placed && views[i].train == *a && views[i].car == i && views[i].whole;
+        check(placed, "looks: the look of the train asked for: four cars' views from the server, each at its place now (" +
+                          std::to_string(views.size()) + ")");
+        // Dan's cars the other way round: his second car first, each
+        // turned, its pipe ends changed places.
+        check(views.size() == 4 && views[0].lights == std::vector<std::uint8_t>{1, 0} && views[0].pipe_ends == std::uint8_t{0x41} &&
+                  views[1].lights == std::vector<std::uint8_t>{0, 0} && views[1].pipe_ends == std::uint8_t{0x82} &&
+                  views[2].lights == std::vector<std::uint8_t>{0, 1} && views[2].pipe_ends == std::uint8_t{0x41} &&
+                  views[3].lights == std::vector<std::uint8_t>{1, 1} && views[3].pipe_ends == std::uint8_t{0x82},
+              "looks: Ann's cars as they were, Dan's turned: their lights with them, their pipe ends the other way round");
+        const auto doors = [&]() -> std::optional<net::OpenrtsDoors> {
+            for (const auto& g : got)
+                if (g.id == P(Package::openrts_doors)) return net::decode_openrts_doors(g.body);
+            return std::nullopt;
+        }();
+        check(doors && doors->train == *a && doors->groups == std::vector<std::uint8_t>{0, 0, 3, 2}, "looks: the doors with their cars");
+        check(!has(take(rec, 1), P(Package::state_request)), "looks: Ann not asked for her train's look");
+    }
+    // The cars' looks for the mods (car:Get("Doors")) by the car, wherever it is.
+    if (cars.size() == 4) {
+        const auto looks = game.car_looks(*a, cars[3]);
+        check(looks && looks->doors_known && looks->sides_open == 2, "looks: a car's doors by its lasting number after the coupling");
+    }
 }
 
 // Revision 5 (2026-12-25): what the server says again and again made
@@ -8936,6 +9082,7 @@ int main(int argc, char** argv) {
     world_for_joiners();
     network_steadiness();
     structure_asks();
+    looks_follow_cars();
     compact_messages();
     standing_places();
     changes_at_once();

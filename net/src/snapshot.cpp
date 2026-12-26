@@ -1209,6 +1209,26 @@ Bytes encode_openrts_car_view(const OpenrtsCarView& view) {
     return w.take();
 }
 
+Bytes openrts_car_view_turned(const ByteView body) {
+    Bytes out(body.begin(), body.end());
+    WireReader r(body);
+    r.u32();
+    r.u32();
+    r.u8();
+    const auto lights = r.u16();
+    if (!r.ok() || lights > 8192) return out;
+    for (std::size_t byte = 0; byte < (lights + 7u) / 8u && r.ok(); ++byte) r.u8();
+    const auto streams = r.u16();
+    if (!r.ok() || streams > 1024) return out;
+    for (std::size_t k = 0; k < streams && r.ok(); ++k) r.u16();
+    if (!r.ok() || r.remaining() < 1) return out;
+    // The hoses, the charging hoses, the EP cables, the end cocks: a front
+    // bit and the rear one after it each (simulation's pipe_hose_front...).
+    auto& ends = out[body.size() - r.remaining()];
+    ends = static_cast<std::uint8_t>(((ends & 0x55u) << 1) | ((ends & 0xAAu) >> 1));
+    return out;
+}
+
 std::optional<OpenrtsCarView> decode_openrts_car_view(const ByteView body) {
     WireReader r(body);
     OpenrtsCarView v;

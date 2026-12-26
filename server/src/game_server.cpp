@@ -474,17 +474,9 @@ struct GameServer::Train {
     double next_looks_whole = 0.0;
     // Protocol v2 step 2 (docs/net-protocol-v2.md items 4 and 5): its
     // player's motion put on the server's clock as it came (0x45EE
-    // restamped), and its looks as they last went out, kept for those who
-    // come later (keep_look): by car the last whole view (openrts_car_view),
-    // pantographs and engine (car_state), sound values and sound state; an
-    // RTS owner's lights one by one (car_light); the passenger doors. For
-    // its cars as they are: forgotten when they change (publish_structures).
+    // restamped). Its looks as they last went out are kept by its cars
+    // (Impl::car_kept).
     net::v2::SenderClock motion_clock;
-    struct Looks {
-        std::map<std::uint32_t, net::Bytes> views, states, values, sounds;
-        std::map<std::pair<std::uint32_t, std::uint32_t>, net::Bytes> lights;
-        net::Bytes doors;
-    } looks;
     double next_values = 0.0, next_view = 0.0, next_view_whole = 0.0, next_cars = 0.0;
     // A coupling's items that take time, on a train the server runs: an end
     // cock opened for its test shut again (joint_item::cocks_shut), a
@@ -757,6 +749,24 @@ struct GameServer::Impl {
     // train_gone), when the digest went last.
     net::v2::IdCounter<net::v2::CarId> car_numbers;
     std::map<std::uint32_t, std::uint64_t> published;
+    // The looks the server keeps for those who come later (keep_look), by
+    // the car's lasting number (2026-12-25; by the train and the car's place
+    // in it before, forgotten when the train's cars changed): a coupling or
+    // a cut moves cars between trains and their looks go with them, nobody
+    // asked. Of each car as its packages last went: its whole view
+    // (openrts_car_view; whether the car was turned in its train then: its
+    // pipe ends are by the train's front), its pantographs and engine
+    // (car_state), its sound values and sound state, an RTS owner's lights
+    // one by one (car_light, by the light), its byte of the train's
+    // passenger doors. A car no train has any more is forgotten
+    // (publish_structures).
+    struct CarKept {
+        net::Bytes view, state, values, sound;
+        std::map<std::uint32_t, net::Bytes> lights;
+        std::optional<std::uint8_t> doors;
+        bool view_turned = false;
+    };
+    std::map<std::uint64_t, CarKept> car_kept;
     double digest_at = 0.0;
     // Refusals of packages not the sender's to write, told at most once a
     // minute per (user, package): when last.
@@ -2697,26 +2707,40 @@ void GameServer::send_all_structures(const User& user) {
 }
 
 void GameServer::keep_look(Train& t, const std::uint16_t id, const net::ByteView body) {
-    auto& k = t.looks;
+    auto& kept = impl_->car_kept;
     if (id == P(Package::openrts_doors)) {
-        k.doors.assign(body.begin(), body.end());
+        // The train's doors, a byte a car: each car's own.
+        if (const auto doors = net::decode_openrts_doors(body)) {
+            for (std::size_t car = 0; car < doors->groups.size() && car < t.record.cars.size(); ++car) {
+                if (const auto lasting = t.record.cars[car].lasting; lasting != 0) kept[lasting].doors = doors->groups[car];
+            }
+        }
         return;
     }
     net::WireReader r(body);
     r.u32();
     const auto car = r.u32();
     if (!r.ok() || car >= t.record.cars.size()) return;
+    // A car without its number yet (given at the next publish_structures):
+    // kept from then on.
+    const auto lasting = t.record.cars[car].lasting;
+    if (lasting == 0) return;
     const net::Bytes bytes(body.begin(), body.end());
     switch (id) {
-    case P(Package::openrts_car_view): k.views[car] = bytes; break;
-    case P(Package::car_state): k.states[car] = bytes; break;
+    case P(Package::openrts_car_view): {
+        auto& k = kept[lasting];
+        k.view = bytes;
+        k.view_turned = t.record.cars[car].flipped();
+        break;
+    }
+    case P(Package::car_state): kept[lasting].state = bytes; break;
     // The exterior's sound (slot 3), the one another player hears.
     case P(Package::sound_values):
     case P(Package::sound_state):
-        if (r.u16() == 3 && r.ok()) (id == P(Package::sound_values) ? k.values : k.sounds)[car] = bytes;
+        if (r.u16() == 3 && r.ok()) (id == P(Package::sound_values) ? kept[lasting].values : kept[lasting].sound) = bytes;
         break;
     case P(Package::car_light):
-        if (const auto light = r.u32(); r.ok()) k.lights[{car, light}] = bytes;
+        if (const auto light = r.u32(); r.ok()) kept[lasting].lights[light] = bytes;
         break;
     default: break;
     }
@@ -2726,29 +2750,70 @@ bool GameServer::looks_whole(const Train& t) const {
     // A train the server runs makes its looks here; nobody's sends none.
     if (t.by_server || t.owner == 0) return true;
     // An owner's openRTS sends each car's whole view every 5 s; an RTS
-    // owner none (its lights come one by one, never the ones off).
-    return !t.record.cars.empty() && t.looks.views.size() >= t.record.cars.size();
+    // owner none (its lights come one by one, never the ones off). Kept by
+    // the cars: a train that took cars in, or was cut, has them still.
+    if (t.record.cars.empty()) return false;
+    for (const auto& car : t.record.cars) {
+        const auto k = impl_->car_kept.find(car.lasting);
+        if (k == impl_->car_kept.end() || k->second.view.empty()) return false;
+    }
+    return true;
 }
 
 std::vector<std::pair<std::uint16_t, net::Bytes>> GameServer::kept_looks(const Train& t, const User& to) const {
     std::vector<std::pair<std::uint16_t, net::Bytes>> out;
-    const auto& k = t.looks;
+    const auto& cars = t.record.cars;
+    // Each car's, as kept by the car; a package as it last went names the
+    // train and the car's place in it as they were then: as they are now.
+    std::vector<const Impl::CarKept*> kept(cars.size(), nullptr);
+    bool views = false, doors = false;
+    for (std::size_t car = 0; car < cars.size(); ++car) {
+        const auto k = impl_->car_kept.find(cars[car].lasting);
+        if (k == impl_->car_kept.end()) continue;
+        kept[car] = &k->second;
+        views = views || !k->second.view.empty();
+        doors = doors || k->second.doors.has_value();
+    }
+    const auto as_now = [&](net::Bytes body, const std::size_t car) {
+        if (body.size() < 8) return body;
+        for (std::size_t i = 0; i < 4; ++i) {
+            body[i] = static_cast<std::uint8_t>(t.record.id >> (8 * i));
+            body[4 + i] = static_cast<std::uint8_t>(static_cast<std::uint32_t>(car) >> (8 * i));
+        }
+        return body;
+    };
     // As its owner's openRTS answers the ask: pantographs and engine, the
     // view whole, the sound (its state, then the values as they last went).
-    for (const auto& [car, body] : k.states) out.emplace_back(P(Package::car_state), body);
+    for (std::size_t car = 0; car < cars.size(); ++car)
+        if (kept[car] && !kept[car]->state.empty()) out.emplace_back(P(Package::car_state), as_now(kept[car]->state, car));
     if (to.views()) {
-        for (const auto& [car, body] : k.views) {
-            auto whole = body;
+        for (std::size_t car = 0; car < cars.size(); ++car) {
+            if (!kept[car] || kept[car]->view.empty()) continue;
+            // Turned in its train since (taken in the other way round): its
+            // pipe ends by the train's front as it is now.
+            auto whole = as_now(kept[car]->view_turned != cars[car].flipped() ? net::openrts_car_view_turned(kept[car]->view) : kept[car]->view, car);
             if (whole.size() > 8) whole[8] |= 1u; // the periodic whole's flag: all of it, as it is
             out.emplace_back(P(Package::openrts_car_view), std::move(whole));
         }
     }
     // The lights one by one (an RTS owner's), to whom they are the lights.
-    if (!to.views() || k.views.empty())
-        for (const auto& [key, body] : k.lights) out.emplace_back(P(Package::car_light), body);
-    for (const auto& [car, body] : k.sounds) out.emplace_back(P(Package::sound_state), body);
-    for (const auto& [car, body] : k.values) out.emplace_back(P(Package::sound_values), body);
-    if (!k.doors.empty() && (to.openrts || to.console)) out.emplace_back(P(Package::openrts_doors), k.doors);
+    if (!to.views() || !views) {
+        for (std::size_t car = 0; car < cars.size(); ++car) {
+            if (!kept[car]) continue;
+            for (const auto& [light, body] : kept[car]->lights) out.emplace_back(P(Package::car_light), as_now(body, car));
+        }
+    }
+    for (std::size_t car = 0; car < cars.size(); ++car)
+        if (kept[car] && !kept[car]->sound.empty()) out.emplace_back(P(Package::sound_state), as_now(kept[car]->sound, car));
+    for (std::size_t car = 0; car < cars.size(); ++car)
+        if (kept[car] && !kept[car]->values.empty()) out.emplace_back(P(Package::sound_values), as_now(kept[car]->values, car));
+    // Its passenger doors, a byte a car (a car whose doors nobody told: shut).
+    if (doors && (to.openrts || to.console)) {
+        net::OpenrtsDoors all{.train = t.record.id};
+        all.groups.reserve(cars.size());
+        for (const auto* k : kept) all.groups.push_back(k && k->doors ? *k->doors : std::uint8_t{0});
+        out.emplace_back(P(Package::openrts_doors), net::encode_openrts_doors(all));
+    }
     return out;
 }
 
@@ -2905,6 +2970,7 @@ void GameServer::publish_structures() {
             if (user.v2 && user.connection && (user.playing || user.console)) transport_.send_message(user.connection, static_cast<std::uint32_t>(type), body);
         }
     };
+    bool changed = false;
     for (auto& [tid, t] : impl.trains) {
         // A car made where no number was given (none should be): one now.
         for (auto& car : t.record.cars) {
@@ -2915,11 +2981,16 @@ void GameServer::publish_structures() {
         ++t.version;
         t.structure_hash = hash;
         impl.published[tid] = t.version;
-        t.looks = {}; // its cars' looks by index: of other cars now
+        changed = true;
+        // Its cars' looks stay with the cars (Impl::car_kept, by their
+        // lasting numbers; until 2026-12-25 they were kept by the car's place
+        // in the train and forgotten here).
         // A train the server runs: each car's whole look again at once (its
-        // players lay its cars out anew; own_whole_every is long to wait).
+        // players lay its cars out anew; own_whole_every is long to wait),
+        // its doors' ids read again (other cars at those places).
         t.next_view_whole = t.next_looks_whole = 0.0;
         t.looks_changed_at = impl.now;
+        t.door_ids.clear();
         net::v2::TrainStructure s{.train = static_cast<net::v2::TrainId>(tid), .version = t.version};
         s.cars.reserve(t.record.cars.size());
         for (const auto& car : t.record.cars) s.cars.push_back({static_cast<net::v2::CarId>(car.lasting), car.uid, car.flipped()});
@@ -2939,6 +3010,14 @@ void GameServer::publish_structures() {
             user.looks_owed.erase(it->first);
         }
         it = impl.published.erase(it);
+        changed = true;
+    }
+    // The looks kept of cars no train has any more: forgotten.
+    if (changed && !impl.car_kept.empty()) {
+        std::set<std::uint64_t> cars;
+        for (const auto& [tid, t] : impl.trains)
+            for (const auto& car : t.record.cars) cars.insert(car.lasting);
+        std::erase_if(impl.car_kept, [&](const auto& entry) { return !cars.contains(entry.first); });
     }
 }
 
@@ -7323,20 +7402,19 @@ std::optional<GameServer::CarLooks> GameServer::car_looks(const std::uint32_t tr
     while (k < t.record.cars.size() && t.record.cars[k].lasting != car) ++k;
     if (k == t.record.cars.size()) return std::nullopt;
     CarLooks out;
-    if (!t.looks.doors.empty()) {
-        if (const auto doors = net::decode_openrts_doors(t.looks.doors); doors && k < doors->groups.size()) {
-            out.doors_known = true;
-            out.sides_open = doors->groups[k];
-        }
+    const auto kept = impl_->car_kept.find(car);
+    if (kept == impl_->car_kept.end()) return out;
+    if (kept->second.doors) {
+        out.doors_known = true;
+        out.sides_open = *kept->second.doors;
     }
-    if (const auto state = t.looks.states.find(static_cast<std::uint32_t>(k)); state != t.looks.states.end()) {
-        if (const auto look = net::decode_car_state(state->second)) {
+    if (!kept->second.state.empty()) {
+        if (const auto look = net::decode_car_state(kept->second.state)) {
             out.pantographs_known = true;
             out.pantographs = look->pantographs;
         }
     }
-    for (const auto& [key, bytes] : t.looks.lights) {
-        if (key.first != k) continue;
+    for (const auto& [number, bytes] : kept->second.lights) {
         if (const auto light = net::decode_car_light(bytes)) out.lights.emplace_back(light->light, light->lit);
     }
     return out;

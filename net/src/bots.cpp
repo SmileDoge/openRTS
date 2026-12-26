@@ -344,6 +344,15 @@ struct BotSwarm::Bot {
         t.speed = speed;
         ++t.serial;
     }
+    // Its cars changed: what it had of their looks dropped, the look asked
+    // for again.
+    void look_again(const std::uint32_t train) {
+        const auto t = trains.find(train);
+        if (t == trains.end()) return;
+        t->second.looks.clear();
+        connection.send(id(Package::state_request), encode_state_request(2, train));
+        ++looks_asked;
+    }
     // A package of the game: the world to its end, then the trains' places
     // and their cars' looks.
     void take(const std::uint16_t package, const ByteView body) {
@@ -368,6 +377,22 @@ struct BotSwarm::Bot {
             return;
         case id(Package::train_remove):
             if (const auto r = decode_train_remove(body)) trains.erase(r->train);
+            return;
+        // A coupling or a cut: other cars at the cars' places. As the game,
+        // which lays the train out anew and asks for its look (the server
+        // answers from the looks it keeps by the cars).
+        case id(Package::couple):
+            if (const auto c = decode_couple(body)) {
+                trains.erase(c->b);
+                look_again(c->a);
+            }
+            return;
+        case id(Package::uncouple):
+            if (const auto u = decode_uncouple(body)) {
+                trains[u->part];
+                look_again(u->train);
+                look_again(u->part);
+            }
             return;
         case id(Package::train_pos):
         case id(Package::train_pos_forced):

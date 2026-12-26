@@ -253,11 +253,11 @@ user's PC).
      `world` message: the snapshot's packages, every train's structure with
      its version, and the looks it keeps of every train (each car's whole
      view, pantographs and engine, sound, doors; from the owners' packages
-     as they pass and from the trains it runs, forgotten when the cars
-     change). An ask for a look is answered by the server while it keeps the
-     train's looks whole, never by asking the owner; the owner is asked only
-     for what the server lacks (an RTS owner's lights, a player's train
-     whose cars just changed, till each car's view has come again);
+     as they pass and from the trains it runs; kept by the cars since
+     2026-12-25, below). An ask for a look is answered by the server while
+     it keeps the train's looks whole, never by asking the owner; the owner
+     is asked only for what the server lacks (an RTS owner's lights, a car
+     whose view has not come yet);
    - one clock - *done*: the clients estimate the server's clock by the
      pongs (the best of the last 8, eased 0.5 ms a second, no jump; the
      first ping at once and four quick ones); every motion carries the
@@ -283,11 +283,14 @@ user's PC).
      number, route, occupancy: small, to everyone, the consoles too) and
      the detailed replication of the trains near a player (looks, cars'
      motion, sounds), by distance.
-   - *Looks across couplings and cuts*: for now a train whose cars changed
-     has its looks asked from its owner again, whole within 5 s. Later the
-     server keeps each car's looks by its lasting car id (step 3's
-     `CarId`), so a coupling or a cut carries them over at once and nobody
-     is asked.
+   - *Looks across couplings and cuts* - *done 2026-12-25* (`net.md`, "The
+     looks the server keeps"): the server keeps each car's looks by its
+     lasting car id (step 3's `CarId`), so a coupling or a cut carries them
+     over at once and nobody is asked; a car taken in turned has its pipe
+     ends the other way round. Before, a train whose cars changed had its
+     looks asked from its owner again, whole within 5 s. The game still
+     asks for the look of a train it lays out anew (one round trip, the
+     server's answer): the server does not push it unasked.
    - The defaults kept: 2 s between asks to an owner (and between the
      server's answers of one train to one player), four quick pings at the
      start, the drawn delay at most 1 s. The clock is kept the whole

@@ -1553,10 +1553,16 @@ drawing by `OPENRTS_NET_TRACE`:
   slot 3), an RTS owner's lights one by one (`car_light`), the passenger
   doors (`openrts_doors`). From the owner's packages as they pass (after
   the writer's and the stamp's checks) and from the trains the server runs
-  as it sends theirs (`keep_look`); forgotten when the train's cars change
-  (its structure's next version). They are whole for a train the server
-  runs or nobody's, and for a player's once every car's view has come since
-  its cars last changed (every 5 s each car's whole view goes anyway).
+  as it sends theirs (`keep_look`). Kept by the car's lasting number
+  (2026-12-25; by the car's place in its train before, and forgotten when
+  the train's cars changed): a coupling or a cut moves the cars between
+  trains and their looks go with them, served for the train and the place
+  each car has now. A car taken in the other way round has its view's pipe
+  ends changed places (`openrts_car_view_turned`: they are by the train's
+  front); the passenger doors are kept as each car's byte. A car no train
+  has any more is forgotten. They are whole for a train the server runs or
+  nobody's, and for a player's once each of its cars has a view kept (every
+  5 s each car's whole view goes anyway).
 - *The ask for a look* (`state_request` mode 2, as `rts1.exe` and openRTS
   ask when they lay a train out or it comes within 3 km again): answered by
   the server from what it keeps while the looks are whole, the owner not
@@ -1567,6 +1573,10 @@ drawing by `OPENRTS_NET_TRACE`:
   sooner answered once the 2 s are up; else the owner is asked as before
   (an RTS owner always: it sends no views). Before, a train the server runs was
   not answered at all: its looks came with the next whole, within 5 s.
+  After a coupling or a cut the game lays the train out anew and asks for
+  its look: the server answers that too since 2026-12-25 (the cars brought
+  their looks along), the owner not asked; before, the owner was asked, and
+  the lights of the cars taken in were dark until his answer.
 - *The server's clock.* Its steady clock in µs, the one its pongs answer by.
   The client takes every pong as a sample (`net::v2::ServerClock`): the
   ping left at `sent`, the server answered at `answered`, the pong came back
@@ -1881,7 +1891,9 @@ Headless players over the real protocol and sockets
   cameras the bots get no relays that go by distance and send no places:
   no measure of what a game costs.
 - The check (`BotOptions::check`, `--check`; `BotSwarm::check()`): every
-  bot keeps each train's place and its cars' looks as they come. At the
+  bot keeps each train's place and its cars' looks as they come (a
+  coupling or a cut: the train's looks dropped and asked for again, as the
+  game does). At the
   end they are compared with the world a player joining then is given (a
   bot of the check's own, twice, 2 s apart): a train's place (a standing
   one's exactly, a moving one's within what it runs in 2 s) and each look
@@ -1947,8 +1959,11 @@ Headless players over the real protocol and sockets
   pass: with one car's view of two the owner is asked, with both a joiner
   of revision 3 has them in his world (the views whole, pantographs,
   sounds, doors) and his ask for them goes unanswered, an older player's ask
-  is answered by the server, the owner not asked; after a cut the owner is
-  asked again; a player's motion on the server's clock (the first at its
+  is answered by the server, the owner not asked; after a cut each part's
+  look comes from the server, each car's view at its place now, and after
+  they are coupled again both cars' in the one train, the owner never asked
+  (2026-12-25; before, he was asked again); a player's motion on the
+  server's clock (the first at its
   arrival, then as far apart as sent); over the loopback the world as one
   message and the server's clock within 5 ms; the 16 bots through the slow
   link each with the world as one message and the server's clock.
@@ -1977,6 +1992,14 @@ Headless players over the real protocol and sockets
   values arriving once the link moves; a stalled client dropped by the
   server closed within seconds and its queue freed; TLS bytes on the port:
   one note, no player.
+- `openrts.server` `looks_follow_cars()` (2026-12-25): two players'
+  trains rear to rear, the second taken in turned: the look of the one
+  train asked for comes from the server, four whole views at the cars'
+  places now, the first train's as they were, the second's in the other
+  order with their lights and their pipe ends changed places, the doors a
+  byte a car with their cars, the first owner not asked; a car's doors for
+  the mods by its lasting number after the coupling; a view turned there
+  and back by itself (one without pipe ends, or cut short, left as it is).
 - `openrts.net_v2` `compact()`, `openrts.server` `compact_messages()`,
   `over_tcp(2)` (2026-12-25, revision 5): `junctions` and `player_at`
   there and back (40 switches under a quarter of their packages' bytes, a
