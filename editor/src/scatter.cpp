@@ -900,7 +900,7 @@ std::size_t ScatterField::clear_along(const std::span<const RoutePoint> line, co
     if (stroke->removed == 0) return 0;
     const auto patch = std::make_shared<const Patch>(std::move(stroke->patch));
     for (const auto& [key, _] : patch->tiles) {
-        if (auto* tile = find(key, false)) tile->changed = true;
+        if (auto* tile = find(key, false)) tile->changed = true, tile->version = ++versions_;
         world_->touch_tile(key.first, key.second);
     }
     world_->add_to_step([this, patch] { apply(*patch, true); }, [this, patch] { apply(*patch, false); }, patch->bytes());
