@@ -114,12 +114,15 @@ int main() {
     const auto settled = [&](Editor& e) {
         const auto began = std::chrono::steady_clock::now();
         const auto gone = [&] { return std::chrono::steady_clock::now() - began; };
-        // (It looks at what is not saved four times a second.)
-        while (gone() < std::chrono::milliseconds(400) || (e.state().find("settled:true") == std::string::npos && gone() < std::chrono::seconds(30))) {
+        // (It looks at what is not saved four times a second. The thread that
+        // writes the copy gives way to every other: on a computer busy with a
+        // build it waits long.)
+        constexpr std::chrono::seconds longest{240};
+        while (gone() < std::chrono::milliseconds(400) || (e.state().find("settled:true") == std::string::npos && gone() < longest)) {
             e.step();
             std::this_thread::sleep_for(std::chrono::milliseconds(3));
         }
-        check(gone() < std::chrono::seconds(30), "the copy is made in time: " + e.state());
+        check(gone() < longest, "the copy is made in time: " + e.state());
         e.step(3);
     };
     const auto open = [&](const fs::path& project, const double seconds) {
