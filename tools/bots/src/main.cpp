@@ -7,6 +7,7 @@
 //   openrts-bots --server <host:port> [--count 16] [--prefix bot] [--seconds 60]
 //                [--delay <ms>] [--jitter <ms>] [--rate <bytes a second>] [--protocol auto|1|2]
 //                [--drive [--hand <ms>]] [--camera --route <the route's folder>] [--check]
+//                [--listen <port>]
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -30,6 +31,7 @@ constexpr const char* usage =
     "usage: openrts-bots --server <host:port> [--count 16] [--prefix bot] [--seconds 60]\n"
     "                    [--delay <ms>] [--jitter <ms>] [--rate <bytes a second>] [--protocol auto|1|2]\n"
     "                    [--drive [--hand <ms>]] [--camera --route <the route's folder>] [--check]\n"
+    "                    [--listen <port>]\n"
     "  headless players: each logs in as <prefix><n>, comes in without a train, takes the world and keeps reading;\n"
     "  a line a second: logged in, by protocol 2, in the world, gone, failed, the pings, the structures held;\n"
     "  the world as one message (revision 3: how many, from asking to having it, its size) and the server's clock\n"
@@ -42,7 +44,9 @@ constexpr const char* usage =
     "  bot rides its train, the others watch a train each; it asks for a train's look when the train is near again.\n"
     "  The places come from the track database of --route (the route's folder in the installation, its full path).\n"
     "  --check: at the end the bots' trains (their places, their cars' looks) against the world a player joining then\n"
-    "  is given, twice, 2 s apart: lost is what is off both times; the exit code 1 when anything is.\n";
+    "  is given, twice, 2 s apart: lost is what is off both times; the exit code 1 when anything is.\n"
+    "  --listen <port>: the link (slow by --delay/--jitter/--rate, or as it is) listens on 127.0.0.1:<port>, so a game\n"
+    "  joins the server through it (--mp-connect 127.0.0.1:<port>); with --count 0 the link alone, for --seconds.\n";
 
 } // namespace
 
@@ -52,6 +56,7 @@ int main(int argc, char** argv) {
     net::BotOptions bots;
     bots.count = 16;
     double seconds = 60.0;
+    int listen = 0;
     net::LinkProxy::Options link;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
@@ -68,6 +73,7 @@ int main(int argc, char** argv) {
         else if (a == "--delay" && has_value) link.delay_ms = std::atoi(argv[++i]);
         else if (a == "--jitter" && has_value) link.jitter_ms = std::atoi(argv[++i]);
         else if (a == "--rate" && has_value) link.bytes_per_second = static_cast<std::size_t>(std::strtoull(argv[++i], nullptr, 10));
+        else if (a == "--listen" && has_value) listen = std::atoi(argv[++i]);
         else if (a == "--protocol" && has_value) {
             const std::string p = argv[++i];
             bots.protocol = p == "1" ? net::Protocol::rts : p == "2" ? net::Protocol::v2 : net::Protocol::automatic;
@@ -76,7 +82,8 @@ int main(int argc, char** argv) {
             return 2;
         }
     }
-    if (server.empty() || bots.count == 0 || bots.prefix.size() + std::to_string(bots.count).size() > 15) {
+    if (server.empty() || listen < 0 || listen > 65535 || (bots.count == 0 && listen == 0) ||
+        bots.prefix.size() + std::to_string(bots.count).size() > 15) {
         std::fputs(usage, stderr);
         return 2;
     }
@@ -110,8 +117,9 @@ int main(int argc, char** argv) {
     }
     net::LinkProxy proxy;
     bots.address = server;
-    if (link.delay_ms > 0 || link.jitter_ms > 0 || link.bytes_per_second > 0) {
+    if (listen != 0 || link.delay_ms > 0 || link.jitter_ms > 0 || link.bytes_per_second > 0) {
         link.target = server;
+        link.port = static_cast<std::uint16_t>(listen);
         std::string error;
         if (!proxy.start(link, error)) {
             std::fprintf(stderr, "the slow link: %s\n", error.c_str());
@@ -119,6 +127,25 @@ int main(int argc, char** argv) {
         }
         bots.address = "127.0.0.1:" + std::to_string(proxy.port());
         std::printf("a slow link: %d ms, jitter %d ms, %zu bytes a second (0: no cap)\n", link.delay_ms, link.jitter_ms, link.bytes_per_second);
+        if (listen != 0) std::printf("the link listens on 127.0.0.1:%u: a game joins the server through it\n", static_cast<unsigned>(proxy.port()));
+    }
+    // The link alone (--count 0 --listen): a game through it, no bots.
+    if (bots.count == 0) {
+        std::fflush(stdout);
+        const auto opened = std::chrono::steady_clock::now();
+        const auto open_for = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - opened).count(); };
+        double next_line = 0.0;
+        while (open_for() < seconds) {
+            if (open_for() >= next_line) {
+                next_line = open_for() + 5.0;
+                std::printf("%5.1f s: the link: %zu connections, %llu bytes up, %llu down\n", open_for(), proxy.connections(),
+                            static_cast<unsigned long long>(proxy.bytes_up()), static_cast<unsigned long long>(proxy.bytes_down()));
+                std::fflush(stdout);
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+        proxy.stop();
+        return 0;
     }
     std::printf("%zu bots to %s\n", bots.count, server.c_str());
     std::fflush(stdout);

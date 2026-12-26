@@ -1489,6 +1489,48 @@ the server and moved by nobody. In the trains it steps:
   its last player's openRTS's) goes on from it (`own_state_into`: of the
   same cars only) instead of RTS's air from the start.
 
+**The engineer's hands on a slow link** (2026-12-25; what step 3 left
+unmeasured, `net-protocol-v2.md`). The game as the engineer of an ЭД9М the
+server ran on Kuban, through a link of 150 ms ± 50 ms each way (the bots'
+link alone: `openrts-bots --count 0 --listen <port> --delay 150 --jitter
+50`; a round trip of 350 ms), its controller stepped by
+`OPENRTS_MP_HELP_STEPS` and traced by `OPENRTS_MP_HELP_TRACE`, the train's
+drawing by `OPENRTS_NET_TRACE`:
+
+- *The levers.* Before, a switch his hand moved waited for the server's
+  cab: it began to move 0.46 s after the hand (the median;
+  0.55 s at worst), and of two steps pressed 0.1 s apart the
+  second was lost 4 of 6 times (it was worked out from where the
+  server's cab still had the switch). Now the switch of the engineer of a
+  train the server runs is where his hand put it in the same frame
+  (`TrainView::helper_hand_shown`): its node moves there at the .sd's
+  AnimTime, as the DLL host moves it, the next press steps on from there,
+  and the server's cab takes it over once it shows the switch there (or
+  after `helper_hold()`, 1.5 round trips and 0.25 s, within 0.25 to 2 s,
+  and the lever's way: its DLL refused the hand, or something else moved
+  it). Measured on the same link: the lever begins to move
+  34 ms after the hand (100 ms at worst), the
+  server's cab has it there 0.47 s after, the second of two
+  steps 0.1 s apart lost in none of 6 pairs, the lever drawn back towards
+  where it was in no frame. Not predicted: a lever dragged by the
+  mouse (no state to step to), and a helper's hand on another player's
+  train (the answer comes through the engineer's game; how long that takes
+  is not known there). `OPENRTS_MP_HELP_PREDICT=0`: as before.
+- *The train.* His own train is drawn from the server's motion as any
+  train the server runs (`RemoteMotion`, timed positions): behind by the
+  positions' interval and how late they come, 0.52–0.56 s on this link,
+  never more than 1 s. It ran evenly: over a third of a second (10 frames)
+  the metres drawn were within 3–4 cm of the server's speed on
+  average, 20–30 cm at worst, away from the moments the computer,
+  busy with other work, held up the game and the server together for 1.5
+  to 2.3 s. After such a hold-up the lag stood at its limit of 1 s and came
+  back down over about a minute: the positions that waited for the game's
+  long frame count as late (`FastClock::late` is measured at the frame
+  that takes them, not at their arrival), and the train was drawn half a
+  metre back once as the positions came after the hole. Not changed: the
+  lag's limits and how the lateness is measured are as 2026-12-18 left
+  them.
+
 **The world and the clock** (revision 3, 2026-12-18; step 2 of
 `net-protocol-v2.md`, items 4 and 5).
 
@@ -1823,10 +1865,12 @@ Headless players over the real protocol and sockets
 - `openrts-bots --server <host:port> [--count 16] [--prefix bot]
   [--seconds 60] [--delay <ms>] [--jitter <ms>] [--rate <bytes a second>]
   [--protocol auto|1|2] [--drive [--hand <ms>]] [--camera --route <the
-  route's folder>] [--check]`: the bots against a server, a line a second;
-  with `--delay`, `--jitter` or `--rate`, through a link of its own. 32
-  bots through 40 ms ± 20 ms on Kuban: all in the world in about 8 s, a
-  round trip of 110 ms.
+  route's folder>] [--check] [--listen <port>]`: the bots against a
+  server, a line a second; with `--delay`, `--jitter` or `--rate`, through
+  a link of its own. 32 bots through 40 ms ± 20 ms on Kuban: all in the
+  world in about 8 s, a round trip of 110 ms. `--listen <port>`: the link
+  on that port, for a game to connect through (`--mp-connect
+  127.0.0.1:<port>`); with `--count 0` the link alone, a line every 5 s.
 - Cameras (`BotOptions::camera`, `--camera --route <folder>`, 2026-12-25):
   each bot says where its camera is as the game does (`0x462D` four times
   a second while it moves, every 5 s anyway; riding, its place in the car

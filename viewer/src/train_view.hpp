@@ -1021,6 +1021,15 @@ public:
     void helper_set_switch(std::uint32_t id, std::uint32_t state) {
         if (helper_cab_) helper_cab_->set_switch(id, state);
     }
+    // His hand steps switch `id` of the cab he is at up or down (+1 / -1),
+    // as its keys do (tests).
+    void helper_step_switch(std::uint32_t id, int direction) {
+        if (helper_cab_) helper_cab_->click(id, direction, false);
+    }
+    // The round trip to the server, s (0: not known): how long the engineer
+    // of a train the server runs sees his hand's switch where he put it
+    // before the server's cab is taken again (helper_hold).
+    void set_helper_link(float round_trip) noexcept { helper_link_ = round_trip; }
     // The engineer's side: a helper's hand on car `car` of the driven train;
     // what came of it, for the log.
     std::string helper_hand(const HelperHand& hand);
@@ -2105,6 +2114,23 @@ private:
     std::uint64_t helper_own_ = 0;                             // his own driven train before, to drive again after
     std::map<std::size_t, dllhost::CarOutput> helper_outputs_; // the engineer's cabs, by car
     std::map<std::size_t, dllhost::CarOutput> helper_shown_;   // as drawn: switch frames and gauges eased towards them
+    // The hand shown at once (docs/net-protocol-v2.md, step 3; 2026-12-25):
+    // a switch the engineer of a train the server runs moved is where his
+    // hand put it (`state`), its node moving there as the DLL host moves it
+    // (the .sd's AnimTime), from `since` until the server's cab shows it
+    // there or `until` is past (its DLL refused, or something else moved
+    // it): then the server's again. `theirs`: the server's SetState as last
+    // heard, put back when the hand's is given up. By car and switch.
+    struct HelperPredicted {
+        std::uint32_t state{}, theirs{};
+        double since{}, until{};
+    };
+    std::map<std::pair<std::size_t, std::uint32_t>, HelperPredicted> helper_predicted_;
+    float helper_link_ = 0.0f; // set_helper_link
+    [[nodiscard]] bool helper_predicts() const noexcept;
+    [[nodiscard]] float helper_hold() const noexcept;
+    [[nodiscard]] const formats::CabSwitch* helper_switch_spec(std::size_t car, std::uint32_t id) const;
+    void helper_hand_shown(std::size_t car, std::uint32_t id, std::uint32_t state);
     std::unique_ptr<LegacyCab> helper_cab_;                    // the helper's hands on them
     bool helper_enter_pending_ = false;                        // into the engineer's cab once it loads
     std::vector<HelperHand> helper_hands_;

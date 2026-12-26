@@ -2468,6 +2468,32 @@ void NetSession::helper_streams(TrainView& trains, const double t) {
     }
     // The helper: where he is, and what his hands did.
     if (helping_view_ && help_ && trains.helping() != 0) {
+        // How long his hand's answer takes to come (TrainView::helper_hold).
+        trains.set_helper_link(static_cast<float>((std::max)(connection_->round_trip_ms(), 0.0) * 0.001));
+        // OPENRTS_MP_HELP_STEPS=<id>:<1|-1>@<s>,... (automated runs): his
+        // hand steps those switches up or down as their keys do, each at its
+        // time from when he came to the controls; every frame, whatever
+        // comes from the engineer meanwhile (OPENRTS_MP_HELP_SWITCHES waits
+        // for a cab).
+        if (static const auto list = environment("OPENRTS_MP_HELP_STEPS"); list) {
+            static const auto came = std::chrono::steady_clock::now();
+            static std::set<std::size_t> done;
+            const double since = std::chrono::duration<double>(std::chrono::steady_clock::now() - came).count();
+            std::size_t index = 0;
+            for (std::string rest = *list; !rest.empty(); ++index) {
+                unsigned id = 0;
+                int direction = 0;
+                double at = 0.0;
+                if (std::sscanf(rest.c_str(), "%u:%d@%lf", &id, &direction, &at) == 3 && since >= at && !done.contains(index)) {
+                    done.insert(index);
+                    std::cout << "net: test: " << since << " s: the helper's hand steps switch " << id << (direction < 0 ? " down" : " up")
+                              << std::endl;
+                    trains.helper_step_switch(id, direction < 0 ? -1 : 1);
+                }
+                const auto comma = rest.find(',');
+                rest = comma == std::string::npos ? std::string{} : rest.substr(comma + 1);
+            }
+        }
         for (const auto& hand : trains.take_helper_hands()) {
             net::HelperInput input{.train = help_->train, .car = static_cast<std::uint32_t>(hand.car), .id = hand.id, .state = hand.state,
                                    .delta = hand.delta, .release = hand.release};

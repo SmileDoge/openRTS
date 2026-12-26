@@ -427,10 +427,14 @@ user's PC).
      six trains (their DLL hosts starting). The trains stood: the hands
      were on no control. Still on a
      player's computer: a train its player's openRTS runs by choice, an RTS
-     player's, and every train when the server has no content. Not done
-     here: the driver's client moving its controls at once and drawing its
-     own train smoothly from the server's state is the engineer's of
-     v0.71.0, not measured on a slow link (the bots do not draw).
+     player's, and every train when the server has no content. The
+     driver's client moving its controls at once and drawing its own train
+     smoothly from the server's state - *measured and done 2026-12-25*
+     (`net.md`, "The engineer's hands on a slow link"): through 150 ms ±
+     50 ms each way a lever began to move 0.46 s after the hand and
+     quick steps were lost; now it moves in the frame of the hand and is
+     the server's again once its cab shows it there. His train is drawn
+     evenly 0.52–0.56 s behind the server on that link.
 4. The threaded tick: islands on a job system, the phases, sleeping trains,
    one Luau VM per train; one server core for the listen and the dedicated
    server. Mods are one more source of commands: they read the tick's

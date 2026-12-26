@@ -115,6 +115,38 @@ bool door_pick_test() {
     return on;
 }
 
+// OPENRTS_MP_HELP_PREDICT=0 (measuring, docs/net.md, "The engineer's hands
+// on a slow link"): the switch of the engineer of a train the server runs
+// waits for the server's cab, as before 2026-12-25.
+bool helper_prediction_on() {
+    static const bool on = [] {
+        const char* value = std::getenv("OPENRTS_MP_HELP_PREDICT");
+        return !(value && value[0] == '0');
+    }();
+    return on;
+}
+
+// OPENRTS_MP_HELP_TRACE=<id>,<id>... (the same measuring): each hand on a
+// cab another runs as it is put ("net trace hand"), and each frame the
+// switches named, as drawn and as that cab last gave them ("net trace
+// lever").
+const std::vector<std::uint32_t>& helper_traced() {
+    static const std::vector<std::uint32_t> ids = [] {
+        std::vector<std::uint32_t> out;
+        const char* text = std::getenv("OPENRTS_MP_HELP_TRACE");
+        while (text && *text != '\0') {
+            char* end = nullptr;
+            const auto id = std::strtoul(text, &end, 10);
+            if (end == text) break;
+            out.push_back(static_cast<std::uint32_t>(id));
+            if (*end != ',') break;
+            text = end + 1;
+        }
+        return out;
+    }();
+    return ids;
+}
+
 // OPENRTS_PLACEMENT_CHECK set: once the driven train stands, its cars but
 // the second picked and saved as a placement, shown where they stand, and
 // how far each shown car is from the one it came from, logged.
@@ -3101,6 +3133,7 @@ std::string TrainView::help(const std::uint64_t id, const std::size_t seat, cons
     helping_by_server_ = by_server && guest == 0;
     helper_outputs_.clear();
     helper_hands_.clear();
+    helper_predicted_.clear();
     set_engineer(false);
     native_.reset();
     driver_.reset();
@@ -3123,9 +3156,7 @@ std::string TrainView::help(const std::uint64_t id, const std::size_t seat, cons
         }
         helper_hands_.push_back({.kind = HelperHand::Kind::operate, .car = car, .id = switch_id, .state = state});
         // Shown at once: the engineer's answer comes with the next stream.
-        if (const auto it = helper_outputs_.find(car); it != helper_outputs_.end() && switch_id < it->second.switches.size()) {
-            it->second.switches[switch_id].set_state = state;
-        }
+        helper_hand_shown(car, switch_id, state);
     };
     remote.drag = [this](const std::size_t car, const std::uint32_t switch_id, const float delta, const bool release) {
         if (!guest_hands_) return;
@@ -3169,6 +3200,7 @@ void TrainView::stop_helping() {
     helper_cab_.reset();
     helper_outputs_.clear();
     helper_hands_.clear();
+    helper_predicted_.clear();
     helping_ = 0;
     helping_owner_ = helping_by_server_ = false;
     set_engineer(false);
@@ -3202,8 +3234,77 @@ void TrainView::set_helper_output(const std::size_t car, dllhost::CarOutput outp
         for (const auto code : output.aux_sound[k].triggers) aux[k].push_back(code);
         output.aux_sound[k].triggers.clear();
     }
-    // A switch the hands moved stays shown there until the engineer's answer.
-    helper_outputs_[car] = std::move(output);
+    auto& got = helper_outputs_[car];
+    got = std::move(output);
+    // A switch the hand moved (helper_hand_shown) stays shown there until
+    // the answer: the DLLs have it there and its node has arrived (theirs
+    // from here), not sooner than the hand's way there and back takes (a
+    // cab made before the hand came says where the switch was).
+    const auto first = helper_predicted_.lower_bound(std::pair<std::size_t, std::uint32_t>{car, 0u});
+    for (auto it = first; it != helper_predicted_.end() && it->first.first == car;) {
+        const auto id = it->first.second;
+        if (id >= got.switches.size()) {
+            it = helper_predicted_.erase(it);
+            continue;
+        }
+        auto& sw = got.switches[id];
+        auto& hand = it->second;
+        hand.theirs = sw.set_state;
+        if (sw.set_state == hand.state && sw.state == sw.set_state && helper_clock_ - hand.since >= 0.5 * helper_hold()) {
+            it = helper_predicted_.erase(it);
+            continue;
+        }
+        sw.set_state = hand.state;
+        ++it;
+    }
+}
+
+bool TrainView::helper_predicts() const noexcept {
+    return helping_by_server_ && helper_prediction_on();
+}
+
+// A hand's switch is given up after this long without the server's cab
+// showing it there (s): the way there and back, a step of the server and a
+// cab's period, with room for the link's jitter.
+float TrainView::helper_hold() const noexcept {
+    return std::clamp(1.5f * helper_link_ + 0.25f, 0.25f, 2.0f);
+}
+
+const formats::CabSwitch* TrainView::helper_switch_spec(const std::size_t car, const std::uint32_t id) const {
+    const formats::CabDescription* cab = nullptr;
+    if (car == cab_car_ && cab_) cab = &cab_->description();
+    else if (car == engineer_car_ && visit_cab_) cab = &visit_cab_->description();
+    return cab ? cab->find_switch(id) : nullptr;
+}
+
+void TrainView::helper_hand_shown(const std::size_t car, const std::uint32_t id, const std::uint32_t state) {
+    const auto got = helper_outputs_.find(car);
+    if (got == helper_outputs_.end() || id >= got->second.switches.size()) return;
+    auto& sw = got->second.switches[id];
+    // The engineer of a train the server runs (docs/net-protocol-v2.md,
+    // step 3): the switch is where his hand put it at once, its node moving
+    // there as the DLL host moves it, till the server's cab shows it there
+    // or helper_hold() and its way are past (the DLL refused, something
+    // else moved it). A helper of another player's train waits for the
+    // engineer's cab as before: how long that answer takes is not known
+    // here.
+    if (helper_predicts()) {
+        const auto shown = helper_shown_.find(car);
+        const bool drawn = shown != helper_shown_.end() && id < shown->second.switches.size();
+        const float from = drawn ? shown->second.switches[id].current_frame : sw.current_frame;
+        const auto* spec = helper_switch_spec(car, id);
+        const float move = spec && spec->anim_time > 0.0f ? spec->anim_time * std::abs(static_cast<float>(state) - from) : 0.0f;
+        auto [it, added] = helper_predicted_.try_emplace(std::pair<std::size_t, std::uint32_t>{car, id});
+        if (added) it->second.theirs = sw.set_state;
+        it->second.state = state;
+        it->second.since = helper_clock_;
+        it->second.until = helper_clock_ + helper_hold() + move;
+        // The copy drawn too: another press in this frame steps on from here.
+        if (drawn) shown->second.switches[id].set_state = state;
+    }
+    sw.set_state = state;
+    if (!helper_traced().empty())
+        std::cout << "net trace hand: " << helper_clock_ << " car " << car << " switch " << id << " to " << state << std::endl;
 }
 
 std::size_t TrainView::helper_car() const noexcept {
@@ -9476,6 +9577,18 @@ void TrainView::update(const SceneInput& given_input, ViewerCamera& camera, cons
     // its gauges eased towards it here, not jumping (testers 2026-11-21).
     if (helping_) {
         const float k = 1.0f - std::exp(-elapsed * 25.0f);
+        // A hand's switch not answered in its time (helper_hand_shown): the
+        // server's again.
+        for (auto hand = helper_predicted_.begin(); hand != helper_predicted_.end();) {
+            if (helper_clock_ < hand->second.until) {
+                ++hand;
+                continue;
+            }
+            if (const auto theirs = helper_outputs_.find(hand->first.first);
+                theirs != helper_outputs_.end() && hand->first.second < theirs->second.switches.size())
+                theirs->second.switches[hand->first.second].set_state = hand->second.theirs;
+            hand = helper_predicted_.erase(hand);
+        }
         for (const auto& [car, got] : helper_outputs_) {
             auto [it, added] = helper_shown_.try_emplace(car, got);
             auto& shown = it->second;
@@ -9486,6 +9599,19 @@ void TrainView::update(const SceneInput& given_input, ViewerCamera& camera, cons
             if (switches.size() == got.switches.size()) {
                 for (std::size_t i = 0; i < switches.size(); ++i)
                     shown.switches[i].current_frame = switches[i].current_frame + (got.switches[i].current_frame - switches[i].current_frame) * k;
+                // A switch his hand moved: its node on its way there from
+                // where it is drawn, a position in its AnimTime (the DLL
+                // host's rate; at once without one).
+                const auto first = helper_predicted_.lower_bound(std::pair<std::size_t, std::uint32_t>{car, 0u});
+                for (auto hand = first; hand != helper_predicted_.end() && hand->first.first == car; ++hand) {
+                    const auto id = hand->first.second;
+                    if (id >= switches.size()) continue;
+                    const auto* spec = helper_switch_spec(car, id);
+                    const float step = spec && spec->anim_time > 0.0f ? elapsed / spec->anim_time : 1.0e9f;
+                    const float target = static_cast<float>(hand->second.state);
+                    const float before = switches[id].current_frame;
+                    shown.switches[id].current_frame = before < target ? (std::min)(before + step, target) : (std::max)(before - step, target);
+                }
             }
             if (displays.size() == got.displays.size()) {
                 for (std::size_t i = 0; i < displays.size(); ++i)
@@ -9493,8 +9619,24 @@ void TrainView::update(const SceneInput& given_input, ViewerCamera& camera, cons
             }
         }
         std::erase_if(helper_shown_, [&](const auto& entry) { return !helper_outputs_.contains(entry.first); });
+        // OPENRTS_MP_HELP_TRACE: the switches named, as drawn and as the
+        // engineer's cab last gave them.
+        for (const auto id : helper_traced()) {
+            for (const auto& [car, shown] : helper_shown_) {
+                const auto got = helper_outputs_.find(car);
+                if (id >= shown.switches.size() || got == helper_outputs_.end() || id >= got->second.switches.size()) continue;
+                const auto hand = helper_predicted_.find(std::pair<std::size_t, std::uint32_t>{car, id});
+                const bool held = hand != helper_predicted_.end();
+                const auto& theirs = got->second.switches[id];
+                std::cout << "net trace lever: " << helper_clock_ << " car " << car << " switch " << id << " frame "
+                          << shown.switches[id].current_frame << " set " << shown.switches[id].set_state << " theirs frame "
+                          << theirs.current_frame << " set " << (held ? hand->second.theirs : theirs.set_state) << " state " << theirs.state
+                          << (held ? " hand" : "") << std::endl;
+            }
+        }
     } else {
         helper_shown_.clear();
+        helper_predicted_.clear();
     }
     if (helper_cab_) {
         // The keys of the cab he is at (the other section's, walked into).
