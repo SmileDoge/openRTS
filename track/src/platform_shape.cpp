@@ -208,14 +208,7 @@ struct PlatformShape::Impl {
     // A quad of four places, the normal its plane's.
     void face(Builder& out, const Stuff stuff, const int material, const std::array<glm::dvec3, 4>& p, const std::array<glm::dvec2, 4>& uv,
               const std::array<glm::dvec2, 4>& across, const glm::dvec3& towards) const {
-        auto n = glm::cross(p[1] - p[0], p[2] - p[0]) + glm::cross(p[2] - p[0], p[3] - p[0]);
-        const double length = glm::length(n);
-        if (length < 1e-9) return;
-        n /= length;
-        if (glm::dot(n, towards) < 0.0) n = -n;
-        std::array<std::uint32_t, 4> v{};
-        for (std::size_t k = 0; k < 4; ++k) v[k] = out.vertex(p[k], n, uv[k], across[k]);
-        out.quad(stuff, material, v[0], v[1], v[2], v[3]);
+        structure_face(out, stuff, material, p, uv, across, towards);
     }
     // A wall between two places from their tops down to `under` the ground:
     // its picture's "across" is metres down from the top.
@@ -231,15 +224,7 @@ struct PlatformShape::Impl {
 
     // A box: its middle, half its sides; `faces` bit by bit: +x -x +y -y +z -z.
     void box(Builder& out, const Stuff stuff, const glm::dvec3& middle, const glm::dvec3& x, const glm::dvec3& y_, const glm::dvec3& z, const int faces) const {
-        const std::array<std::array<glm::dvec3, 3>, 3> axes{{{x, y_, z}, {y_, z, x}, {z, x, y_}}};
-        for (int k = 0; k < 6; ++k) {
-            if (!(faces >> k & 1)) continue;
-            const auto& [n, u, v] = axes[static_cast<std::size_t>(k / 2)];
-            const auto c = middle + (k % 2 ? -n : n);
-            const double lu = glm::length(u) * 2.0, lv = glm::length(v) * 2.0;
-            face(out, stuff, 0, {c - u - v, c + u - v, c + u + v, c - u + v}, {{{0.0, 0.0}, {lu, 0.0}, {lu, lv}, {0.0, lv}}},
-                 {{{0.1, 0.0}, {0.1, 0.0}, {0.1, 0.0}, {0.1, 0.0}}}, k % 2 ? -n : n);
-        }
+        structure_box(out, stuff, middle, x, y_, z, faces);
     }
 
     // Posts and rails along places on the ground of a run.

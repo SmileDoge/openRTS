@@ -2,6 +2,7 @@
 #include <openrts/track/items.hpp>
 #include <openrts/track/chainage.hpp>
 #include <openrts/track/catenary.hpp>
+#include <openrts/track/fence.hpp>
 #include <openrts/track/platform_body.hpp>
 #include <openrts/track/road.hpp>
 #include <openrts/track/train_paths.hpp>
@@ -128,6 +129,7 @@ void register_track_components(scene::Registry& registry) {
     register_catenary_components(registry);
     register_road_components(registry);
     register_platform_components(registry);
+    register_fence_components(registry);
     register_chainage_components(registry);
 }
 

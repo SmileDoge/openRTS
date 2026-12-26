@@ -117,6 +117,15 @@ TrackParts track_parts(const scene::Scene& scene, const PieceSource& pieces) {
             out.platforms.emplace(object->id(), std::move(line));
             continue;
         }
+        if (is_fence_object(*object)) {
+            if (object->parent() || !object->active_in_hierarchy()) continue;
+            auto line = std::make_shared<const FenceLine>(*object, scene, pieces);
+            if (!line->ok()) continue;
+            for (std::size_t i = 0; i < fence_piece_count(line->length()); ++i)
+                add(*object, {.kind = TrackPart::Kind::fence, .index = i, .position = fence_piece_origin(*line, i)}, std::nullopt);
+            out.fences.emplace(object->id(), std::move(line));
+            continue;
+        }
         if (const auto* line = object->get<TrackCatenary>()) {
             if (object->parent() || !object->active_in_hierarchy()) continue;
             const auto posts = catenary_posts(*object, pieces);
@@ -202,6 +211,7 @@ void TrackPlacer::clear() {
     catenaries_.clear();
     roads_.clear();
     platforms_.clear();
+    fences_.clear();
 }
 
 TrackPlacer::Result TrackPlacer::place(const scene::Scene& scene, const PieceSource& pieces) {
@@ -447,6 +457,26 @@ TrackPlacer::Result TrackPlacer::place(const scene::Scene& scene, const PieceSou
             emit(part, std::move(p));
             break;
         }
+        case TrackPart::Kind::fence: {
+            const auto* fence = object->get<TrackFence>();
+            const auto line = result.parts.fences.find(object->id());
+            if (!fence || line == result.parts.fences.end()) break;
+            auto& kept = fences_[object->id()];
+            if (kept.shapes.empty() || kept.line != line->second->key() || kept.base != t.position.y || !(kept.fields == *fence)) {
+                kept.line = line->second->key();
+                kept.base = t.position.y;
+                kept.fields = *fence;
+                kept.shapes.clear();
+                const FenceShape shape(*fence, line->second);
+                for (std::size_t k = 0; k < shape.pieces(); ++k) kept.shapes.push_back(std::make_shared<const formats::StructureShape>(shape.piece(k)));
+            }
+            if (part.index >= kept.shapes.size() || kept.shapes[part.index]->parts.empty()) break;
+            formats::WorldObjectPlacement p;
+            p.kind = formats::WorldObjectKind::static_object;
+            p.structure = kept.shapes[part.index];
+            emit(part, std::move(p));
+            break;
+        }
         case TrackPart::Kind::platform:
         case TrackPart::Kind::platform_thing: {
             const auto* body = object->get<TrackPlatformBody>();
@@ -517,6 +547,7 @@ TrackPlacer::Result TrackPlacer::place(const scene::Scene& scene, const PieceSou
     std::erase_if(catenaries_, [&](const auto& c) { return !present_catenaries.contains(c.first); });
     std::erase_if(roads_, [&](const auto& c) { return !present_roads.contains(c.first); });
     std::erase_if(platforms_, [&](const auto& c) { return !result.parts.platforms.contains(c.first); });
+    std::erase_if(fences_, [&](const auto& c) { return !result.parts.fences.contains(c.first); });
     return result;
 }
 

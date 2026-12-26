@@ -103,6 +103,7 @@ public:
         contact_lines();
         for (auto& issue : check_roads(scene_, pieces_)) issues_.push_back(std::move(issue));
         for (auto& issue : check_platforms(scene_, pieces_)) issues_.push_back(std::move(issue));
+        for (auto& issue : check_fences(scene_, pieces_)) issues_.push_back(std::move(issue));
         std::stable_sort(issues_.begin(), issues_.end(), [](const TrackIssue& a, const TrackIssue& b) { return a.kind < b.kind; });
         out.issues = std::move(issues_);
         return out;
@@ -553,6 +554,7 @@ const char* track_issue_kind_key(const TrackIssueKind kind) noexcept {
     case TrackIssueKind::catenary: return "catenary";
     case TrackIssueKind::road: return "road";
     case TrackIssueKind::platform: return "platform";
+    case TrackIssueKind::fence: return "fence";
     }
     return "joint";
 }
@@ -576,6 +578,7 @@ const char* track_issue_kind_name(const TrackIssueKind kind) noexcept {
     case TrackIssueKind::catenary: return "Contact lines";
     case TrackIssueKind::road: return "Roads";
     case TrackIssueKind::platform: return "Platforms";
+    case TrackIssueKind::fence: return "Fences";
     }
     return "";
 }

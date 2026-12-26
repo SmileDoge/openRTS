@@ -31,6 +31,8 @@ const Look& look_of(const Stuff stuff) {
         {"platform-asphalt", {4.0f, 4.0f}, 1024, true}, {"platform-slabs", {3.0f, 6.0f}, 1024, true}, {"paving", {2.0f, 2.0f}, 1024, true},
         {"edging", {3.0f, 3.0f}, 1024, false}, {"yellow", {2.0f, 2.0f}, 512, false}, {"tactile", {2.0f, 2.0f}, 1024, false},
         {"wall", {6.0f, 6.0f}, 1024, true}, {"steel", {1.0f, 1.0f}, 256, false},
+        {"fence-panel", {4.0f, 2.5f}, 1024, true}, {"fence-mesh", {1.0f, 1.0f}, 1024, false},
+        {"sheet-green", {3.0f, 3.0f}, 1024, true}, {"sheet-brown", {3.0f, 3.0f}, 1024, true}, {"sheet-grey", {3.0f, 3.0f}, 1024, true},
     };
     const auto i = static_cast<std::size_t>(stuff);
     return looks[i < std::size(looks) ? i : 0];
@@ -118,6 +120,7 @@ struct Texel {
     float height = 0.0f;                // m
     float roughness = 0.9f;
     float open = 1.0f; // the occlusion
+    float alpha = 1.0f;
 };
 void grey(Texel& t, const float value, const float red = 1.0f, const float blue = 1.0f) {
     t.r = value * red;
@@ -435,6 +438,77 @@ Texel steel(const float u, const float v) {
     return t;
 }
 
+// A fence's concrete panel, all of it one picture: a frame round a field of
+// low pyramids, whitewashed once.
+Texel fence_panel(const float u, const float v) {
+    auto t = concrete_face(u, v, 261u, 6);
+    const float x = u * 4.0f, y = v * 2.5f;
+    const float rim = (std::min)({x, 4.0f - x, y, 2.5f - y});
+    constexpr float frame = 0.13f, across = (4.0f - 2.0f * frame) / 9.0f, high = (2.5f - 2.0f * frame) / 5.0f;
+    const float px = (x - frame) / across, py = (y - frame) / high;
+    const float ax = std::abs(px - std::floor(px) - 0.5f) * 2.0f, ay = std::abs(py - std::floor(py) - 0.5f) * 2.0f;
+    const float inside = stepped(frame - 0.012f, frame + 0.012f, rim);
+    // (Each with its four faces: as high as the farther way of the two.)
+    const float peak = 1.0f - (std::max)(ax, ay);
+    t.height += inside * (0.045f * peak - 0.030f);
+    t.open *= mixed(1.0f, 0.72f + 0.28f * stepped(0.0f, 0.25f, peak), inside);
+    // The whitewash, gone where the rain runs.
+    const float streaks = 0.55f * noise(u, 0.0f, 60, 1, 262u) + 0.45f * noise(u, 0.0f, 170, 1, 263u);
+    const float white = stepped(0.36f, 0.66f, cloud(u, v, 7, 5, 5, 264u) + 0.22f * (0.5f - streaks) + 0.08f);
+    tint(t, 0.76f, 0.75f, 0.71f, 0.62f * white);
+    const float runs = stepped(0.62f, 0.84f, streaks + 0.12f * (cloud(u, v, 30, 6, 3, 265u) - 0.5f));
+    tint(t, 0.36f, 0.34f, 0.30f, 0.42f * runs * (1.0f - 0.35f * v));
+    // What the light from above does with its faces, in the colour too: the
+    // renderer that knows no relief shows them by it alone.
+    const float upward = ay > ax ? (py - std::floor(py) < 0.5f ? 0.07f : -0.16f) : -0.05f;
+    const float shade = (1.0f + upward * inside * stepped(0.0f, 0.06f, peak)) * mixed(1.0f, 0.90f + 0.10f * stepped(0.0f, 0.10f, peak), inside);
+    t.r *= shade, t.g *= shade, t.b *= shade;
+    const float edge = 1.0f - stepped(0.0f, 0.02f, rim);
+    t.open *= 1.0f - 0.35f * edge;
+    return t;
+}
+
+// Woven wire, zinc-plated: the picture's rest is not there.
+Texel fence_mesh(const float u, const float v) {
+    constexpr float lines = 14.0f, apart = 0.0505f; // m between two wires side by side
+    Texel t;
+    grey(t, 0.64f + 0.07f * (noise(u, v, 60, 60, 271u) - 0.5f), 0.985f, 1.02f);
+    tint(t, 0.42f, 0.29f, 0.20f, 0.45f * stepped(0.62f, 0.80f, cloud(u, v, 5, 5, 4, 272u)));
+    t.roughness = 0.62f;
+    const auto wire = [&](const float x) {
+        const float in = x * lines - std::floor(x * lines);
+        return (std::min)(in, 1.0f - in) * apart;
+    };
+    const float a = wire(u + v), b = wire(u - v + 1.0f);
+    // (Thicker than the wire is: a real one is lost in the picture ten metres off.)
+    constexpr float half = 0.0028f, soft = 0.0011f;
+    t.alpha = 1.0f - stepped(half - soft * 0.5f, half + soft, (std::min)(a, b));
+    t.height = 0.0016f * (1.0f - stepped(0.0f, half + soft, (std::min)(a, b)));
+    return t;
+}
+
+// Corrugated sheet, a wave of 15 cm: flat, sloped, flat, sloped (the mesh
+// from near by has them itself and takes the flats' places alone).
+Texel sheet(const float u, const float v, const float r, const float g, const float b, const std::uint32_t seed) {
+    const float broad = cloud(u, v, 5, 4, 4, seed) - 0.5f, fine = noise(u, v, 240, 240, seed + 7u) - 0.5f;
+    Texel t;
+    const float tone = 1.0f + 0.10f * broad + 0.03f * fine;
+    t.r = r * tone, t.g = g * tone, t.b = b * tone;
+    const float in = u * 20.0f - std::floor(u * 20.0f);
+    const float out_of = in < 0.25f ? 1.0f : in < 0.5f ? 1.0f - (in - 0.25f) * 4.0f : in < 0.75f ? 0.0f : (in - 0.75f) * 4.0f;
+    t.height = 0.024f * out_of;
+    t.open = 0.80f + 0.20f * stepped(0.0f, 0.6f, out_of);
+    const float shade = in >= 0.25f && in < 0.5f ? 0.90f : in >= 0.75f ? 1.07f : 1.0f;
+    t.r *= shade, t.g *= shade, t.b *= shade;
+    // Faded and scratched here and there.
+    const float faded = stepped(0.56f, 0.78f, cloud(u, v, 24, 3, 4, seed + 13u));
+    tint(t, r * 1.25f + 0.05f, g * 1.25f + 0.05f, b * 1.25f + 0.05f, 0.35f * faded);
+    const float rust = stepped(0.80f, 0.88f, cloud(u, v, 18, 18, 4, seed + 19u));
+    tint(t, 0.34f, 0.20f, 0.12f, 0.6f * rust);
+    t.roughness = mixed(mixed(0.46f, 0.60f, faded), 0.92f, rust);
+    return t;
+}
+
 Texel texel_of(const Stuff stuff, const float u, const float v) {
     switch (stuff) {
     case Stuff::asphalt: return asphalt(u, v);
@@ -453,6 +527,11 @@ Texel texel_of(const Stuff stuff, const float u, const float v) {
     case Stuff::tactile: return tactile(u, v);
     case Stuff::wall: return wall_block(u, v);
     case Stuff::steel: return steel(u, v);
+    case Stuff::fence_panel: return fence_panel(u, v);
+    case Stuff::fence_mesh: return fence_mesh(u, v);
+    case Stuff::sheet_green: return sheet(u, v, 0.13f, 0.31f, 0.24f, 281u);
+    case Stuff::sheet_brown: return sheet(u, v, 0.33f, 0.22f, 0.18f, 282u);
+    case Stuff::sheet_grey: return sheet(u, v, 0.58f, 0.60f, 0.61f, 283u);
     }
     return {};
 }
@@ -545,6 +624,14 @@ Wear wear_of(const Stuff stuff, const float x, const float y) {
         }
         break;
     }
+    case Stuff::sheet_green:
+    case Stuff::sheet_brown:
+    case Stuff::sheet_grey:
+        // Dust, and soil splashed up from the ground.
+        w.r = 0.25f + 0.5f * stepped(0.35f, 0.75f, cloud(x, y, 3, 60, 4, 291u));
+        w.g = stepped(0.70f, 1.0f, x + 0.35f * (ragged - 0.5f));
+        break;
+    case Stuff::fence_panel:
     case Stuff::wall:
         // x: 0 at its top, 1 at the ground: the brakes' dust all over, soil
         // splashed up from the ground, moss where it stays damp.
@@ -569,7 +656,7 @@ float snow_of(const Stuff stuff, const float x, const float y) {
     if (stuff == Stuff::platform_asphalt || stuff == Stuff::platform_slabs || stuff == Stuff::paving)
         return std::clamp(0.18f + 0.80f * stepped(0.55f, 0.95f, x + 0.3f * (ragged - 0.5f)) + 0.9f * (ragged - 0.45f), 0.0f, 1.0f);
     // What the wind leaves on a wall, more by the ground.
-    if (stuff == Stuff::wall) return std::clamp(0.9f * stepped(0.70f, 1.0f, x + 0.35f * (ragged - 0.5f)), 0.0f, 1.0f);
+    if (stuff == Stuff::wall || stuff >= Stuff::fence_panel) return std::clamp(0.9f * stepped(0.70f, 1.0f, x + 0.35f * (ragged - 0.5f)), 0.0f, 1.0f);
     const float sway = 0.015f * (noise(0.5f, y, 1, 9, 83u) - 0.5f);
     return std::clamp(0.92f - 0.75f * ruts(x + sway, 0.060f) + 0.45f * (ragged - 0.45f), 0.0f, 1.0f);
 }
@@ -616,7 +703,7 @@ template <typename F> AceRgbaImage picture_of(const int width, const int height,
 AceRgbaImage colour_picture(const std::vector<Texel>& texels, const int n) {
     return picture_of(n, n, [&](const int x, const int y, std::uint8_t* c) {
         const auto& t = texels[static_cast<std::size_t>(y * n + x)];
-        c[0] = byte(t.r), c[1] = byte(t.g), c[2] = byte(t.b);
+        c[0] = byte(t.r), c[1] = byte(t.g), c[2] = byte(t.b), c[3] = byte(t.alpha);
     });
 }
 
@@ -628,7 +715,7 @@ AceRgbaImage snowy_picture(const std::vector<Texel>& texels, const int n) {
         const float u = (static_cast<float>(x) + 0.5f) / static_cast<float>(n), v = (static_cast<float>(y) + 0.5f) / static_cast<float>(n);
         const float lies = 0.82f * stepped(0.22f, 0.50f, cloud(u, v, 5, 5, 5, 111u) + 0.25f * (1.0f - t.open));
         const float white = 0.88f + 0.06f * (noise(u, v, 200, 200, 112u) - 0.5f);
-        s[0] = byte(mixed(t.r, white * 0.985f, lies)), s[1] = byte(mixed(t.g, white * 0.995f, lies)), s[2] = byte(mixed(t.b, white * 1.02f, lies));
+        s[0] = byte(mixed(t.r, white * 0.985f, lies)), s[1] = byte(mixed(t.g, white * 0.995f, lies)), s[2] = byte(mixed(t.b, white * 1.02f, lies)), s[3] = byte(t.alpha);
     });
 }
 
@@ -747,6 +834,13 @@ formats::MaterialPatch surface_material(const Stuff stuff) {
         layer("dust", g, {0.27f, 0.22f, 0.155f}, LayerBlend::mix, 0.97f, 0.42f);
         layer("stains", b, {0.66f, 0.64f, 0.60f}, LayerBlend::multiply, 0.86f, 0.70f);
         break;
+    case Stuff::sheet_green:
+    case Stuff::sheet_brown:
+    case Stuff::sheet_grey:
+        layer("dust", r, {0.30f, 0.27f, 0.22f}, LayerBlend::mix, 0.90f, 0.20f);
+        layer("soil", g, {0.155f, 0.128f, 0.092f}, LayerBlend::mix, 1.0f, 0.55f);
+        break;
+    case Stuff::fence_panel:
     case Stuff::wall:
         layer("brake dust", r, {0.72f, 0.64f, 0.56f}, LayerBlend::multiply, 0.95f, 0.55f);
         layer("soil", g, {0.155f, 0.128f, 0.092f}, LayerBlend::mix, 1.0f, 0.60f);
@@ -755,7 +849,7 @@ formats::MaterialPatch surface_material(const Stuff stuff) {
     default: break;
     }
     // (The lines and the decks lie under the asphalt's snow.)
-    const bool of_platform = stuff == Stuff::edging || stuff == Stuff::yellow || stuff == Stuff::tactile || stuff == Stuff::steel;
+    const bool of_platform = stuff == Stuff::edging || stuff == Stuff::yellow || stuff == Stuff::tactile || stuff == Stuff::steel || stuff == Stuff::fence_mesh;
     patch.snow = look_of(stuff).worn ? map("snow", 1) : formats::MaterialMap{map_name(of_platform ? Stuff::platform_asphalt : Stuff::asphalt, "snow"), made_from, 1};
     if (look_of(stuff).worn) patch.mask = map("wear", 1);
     return patch;
@@ -772,7 +866,7 @@ std::shared_ptr<const formats::AceDecodeResult> make_surface_map(const MaterialM
     if (!map || !made_map(*map)) return nullptr;
     const auto dot = map->path.find('.');
     const auto name = map->path.substr(0, dot), what = dot == std::string::npos ? std::string() : map->path.substr(dot + 1);
-    for (int i = 0; i <= static_cast<int>(Stuff::steel); ++i) {
+    for (int i = 0; i <= static_cast<int>(Stuff::sheet_grey); ++i) {
         const auto stuff = static_cast<Stuff>(i);
         if (name != look_of(stuff).name) continue;
         const std::lock_guard lock(pictures_mutex);

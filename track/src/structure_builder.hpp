@@ -1,8 +1,9 @@
 #pragma once
 
-// What the meshes of openRTS's own roads and platforms are put together
-// with (road_shape.cpp, platform_shape.cpp). Internal to openrts_track.
+// What the meshes of openRTS's own roads, platforms and fences are put
+// together with (road_shape.cpp, platform_shape.cpp, fence_shape.cpp). Internal to openrts_track.
 
+#include <array>
 #include <cstdint>
 #include <map>
 #include <string>
@@ -88,6 +89,33 @@ private:
     glm::dvec3 origin_;
     std::map<std::pair<int, int>, std::vector<std::uint32_t>> buckets_;
 };
+
+// A quad of four places round it, one normal, its plane's, on the side
+// `towards` is.
+inline void structure_face(Builder& out, const StructureStuff stuff, const int material, const std::array<glm::dvec3, 4>& p, const std::array<glm::dvec2, 4>& uv,
+                           const std::array<glm::dvec2, 4>& across, const glm::dvec3& towards) {
+    auto n = glm::cross(p[1] - p[0], p[2] - p[0]) + glm::cross(p[2] - p[0], p[3] - p[0]);
+    const double length = glm::length(n);
+    if (length < 1e-9) return;
+    n /= length;
+    if (glm::dot(n, towards) < 0.0) n = -n;
+    std::array<std::uint32_t, 4> v{};
+    for (std::size_t k = 0; k < 4; ++k) v[k] = out.vertex(p[k], n, uv[k], across[k]);
+    out.quad(stuff, material, v[0], v[1], v[2], v[3]);
+}
+
+// A box: its middle, half its sides; `faces` bit by bit: +x -x +y -y +z -z.
+inline void structure_box(Builder& out, const StructureStuff stuff, const glm::dvec3& middle, const glm::dvec3& x, const glm::dvec3& y, const glm::dvec3& z, const int faces) {
+    const std::array<std::array<glm::dvec3, 3>, 3> axes{{{x, y, z}, {y, z, x}, {z, x, y}}};
+    for (int k = 0; k < 6; ++k) {
+        if (!(faces >> k & 1)) continue;
+        const auto& [n, u, v] = axes[static_cast<std::size_t>(k / 2)];
+        const auto c = middle + (k % 2 ? -n : n);
+        const double lu = glm::length(u) * 2.0, lv = glm::length(v) * 2.0;
+        structure_face(out, stuff, 0, {c - u - v, c + u - v, c + u + v, c - u + v}, {{{0.0, 0.0}, {lu, 0.0}, {lu, lv}, {0.0, lv}}},
+                       {{{0.1, 0.0}, {0.1, 0.0}, {0.1, 0.0}, {0.1, 0.0}}}, k % 2 ? -n : n);
+    }
+}
 
 // All a shape is made of, as one number.
 [[nodiscard]] inline std::uint64_t shape_hash(const StructureShape& shape) {

@@ -4349,7 +4349,7 @@ Still planned:
   (OSM's geometry is too rough for it).
 - **Test:** an OSM guide lies on the ground where the overlay shows it.
 
-## Stage 8: filling the route (plan, 2026-12-20; the brush, rows and the track's aids built 2026-12-25, roads and platforms 2026-12-26)
+## Stage 8: filling the route (plan, 2026-12-20; the brush, rows and the track's aids built 2026-12-25, roads, platforms and fences 2026-12-26)
 
 - Forest and grass brushes (on `vegetation.md`). Built: the scatter brush
   (part 1). Grass, and a renderer of the forest's own, wait.
@@ -4358,7 +4358,8 @@ Still planned:
   Built: rows along the track and along a line of straight legs (part
   2); the random turn and scale are the brush's, a row has none yet.
 - Generators: catenary from the track's data; platforms; fences; roads
-  as splines. Built: roads (part 4), platforms (part 5).
+  as splines. Built: roads (part 4), platforms (part 5),
+  fences (part 6).
 - Snapping to vertices and to other objects (now: the ground, grid
   steps, the track).
 
@@ -4762,6 +4763,54 @@ beside, a curve between straights; players' suggestion, 2026-12-22):**
   same to the byte, dragged, the track moved, an island, one of the track
   built, roads beside, trees, the built route, MCP).
 
+**Built 2026-12-26, part 6 (fences):**
+
+- **Where:** the Fill tool's fifth mode, "Fence"; the tool taken with a
+  fence chosen opens in it. The window has the kind (concrete panels,
+  corrugated sheets, wire mesh, railing, wall), the height, how far apart
+  the posts are, and "On a slope": in steps or along it. Under "More": the
+  sheets' colour, a material of the project's own.
+- **By points:** a click a point, a double click or Enter ends, Backspace
+  takes the last one back, Esc drops it. An end lands on another fence's
+  end or corner near it (Ctrl: not). **Along the track:** a click beside
+  the track where it begins, that far from the axis it goes, a click where
+  it ends; the track moved, it goes with it by itself.
+- **Changing:** a click on a fence chooses it; its points (its ends along
+  the track) are dragged, a drag between two bends it there, Backspace
+  over a point takes it away. "Add a gate": a click where it is to be; it
+  is dragged along the fence, its width is in the window.
+- **One object, one step:** a `TrackFence` (`track/fence.hpp`), with a
+  `TrackAttachment` when it is along the track.
+- **On the ground:** the posts are evenly apart between two corners, near
+  the step asked for, one on each side of a gate; a concrete panel's
+  plinth, a wall and the posts go under the ground everywhere, in a hollow
+  too. The game has no ground when it places a fence, so the fence keeps
+  the heights along it (`levels`, each metre); any step that changes the
+  ground, a road or a platform under a fence sets it down again in the
+  same step of the undo. It stands on a road and a platform it crosses.
+- **Drawn** as the roads are (`track/src/fence_shape.cpp`), in pieces of
+  some 100 m; the sheets have their real profile from near, painted on the
+  right of the way the line goes, the posts and the rails on the other
+  side. A mesh and a railing are not drawn past 500 m.
+- **"Problems":** a fence nearer the axis of a track than 2.45 m (one up to
+  1.15 m high: than a platform's edge), across a track, across a road with
+  no gate there, on no track.
+- **Not yet:** the gates are openings: their leaves are models the author
+  places. A ready row of models is the "Row" mode (part 2), as before.
+- **MCP:** `fence_list` (`id`), `fence_draw` (`points`, or `from` and `to`
+  beside the track; the settings, `gates`, `preview`), `fence_finish`
+  (`keep`), `fence_set` (the settings, `points`, `gates`, `from_axis`,
+  `first`, `last`). `fence_draw` with `preview` needs `set_tool` `fill`
+  with `fill_mode` `fence`.
+- **Files:** `track/src/fence.cpp`, `fence_shape.cpp`, `fence_check.cpp`;
+  `editor/src/fence_tools.cpp` (the tool, the window, MCP).
+- **Checks:** `openrts.fence` (the posts, the corners, the gates, beside a
+  track in a curve, the mesh of each kind, in steps and along the slope,
+  the scene, "Problems"), `openrts.editor_fence` (in a project: drawn,
+  dropped, undone and done again with the files the same to the byte,
+  points, gates, a hill and a road under it, the track moved, the built
+  route, MCP).
+
 ## The acceptance test: a whole route (plan, 2026-12-20)
 
 openRTS has a route editor of its own once this goes through with no
@@ -4967,7 +5016,8 @@ by stage 3 (when the tools edit):
   (part 1); `row_place` (part 2); `track_measure`, `track_beside`,
   `track_curve_between` (part 3); `road_draw`, `road_finish`, `road_set`,
   `road_list` (2026-12-26, part 4); `platform_list`, `platform_place`,
-  `platform_finish`, `platform_set` (2026-12-26, part 5).
+  `platform_finish`, `platform_set` (2026-12-26, part 5); `fence_list`,
+  `fence_draw`, `fence_finish`, `fence_set` (2026-12-26, part 6).
 - cars (`car-editor.md`). Built (2026-12-25): `car_data`,
   `car_data_set`, `car_data_reset`, `car_data_save`; `car_open`,
   `car_tree`, `car_view`, `car_place`, `car_attach`.
@@ -5105,6 +5155,7 @@ splines.
   `renderer/src/structure_*.cpp`: roads (stage 8, part 4).
   `track/src/platform_*.cpp`, `editor/src/platform_lay.cpp`,
   `editor/src/platform_tools.cpp`: platforms (stage 8, part 5).
+  `track/src/fence*.cpp`, `editor/src/fence_tools.cpp`: fences (part 6).
 - `project/src/autosave.cpp`, `project/src/file_lock.cpp` and
   `editor/src/autosave.cpp`: the autosave (2.6).
 - New modules: `scene/`, `editor/`, `mcp/`, `track/`,

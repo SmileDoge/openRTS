@@ -60,6 +60,8 @@ struct TextPair {
 [[nodiscard]] std::span<const TextPair> road_texts();
 // The map editor's platforms (text_platforms.cpp).
 [[nodiscard]] std::span<const TextPair> platform_texts();
+// The map editor's fences (text_fences.cpp).
+[[nodiscard]] std::span<const TextPair> fence_texts();
 // The import of models: what the importers say of a file (text_import.cpp).
 [[nodiscard]] std::span<const TextPair> import_texts();
 // Its contact lines (text_catenary.cpp).

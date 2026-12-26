@@ -42,6 +42,7 @@ struct SurfaceHit;
 struct EditCamera;
 class ScatterField;
 class PlatformTools;
+class FenceTools;
 
 // What a person sets of a road: track::RoadFields without its line and what
 // is worked out.
@@ -101,6 +102,8 @@ public:
     [[nodiscard]] std::optional<ObjectKey> chosen();
     // The platforms its ground and its surface are with.
     void set_platforms(PlatformTools* platforms) noexcept { platforms_ = platforms; }
+    // The fences, set on the ground after it at the end of a step.
+    void set_fences(FenceTools* fences) noexcept { fences_ = fences; }
     // The ground as it will be under a platform being changed; none: as it is.
     void try_platform(std::optional<scene::ObjectId> platform);
     // The track's paths, made again when it changes.
@@ -182,6 +185,7 @@ private:
 
     ScatterField& field_;
     PlatformTools* platforms_ = nullptr;
+    FenceTools* fences_ = nullptr;
     const FillFrame* frame_ = nullptr;
     World* world_ = nullptr;
     const void* route_ = nullptr;

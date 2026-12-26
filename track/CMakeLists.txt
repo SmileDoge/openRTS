@@ -27,6 +27,9 @@ add_library(openrts_track STATIC
     src/network.cpp
     src/piece.cpp
     src/placements.cpp
+    src/fence.cpp
+    src/fence_check.cpp
+    src/fence_shape.cpp
     src/platform_body.cpp
     src/platform_check.cpp
     src/platform_shape.cpp

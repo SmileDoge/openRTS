@@ -9,7 +9,8 @@
 // - a row of objects along the track or a drawn line (fill_row.hpp): what
 //   it would place shown in the picture till it is placed;
 // - roads (road_tools.hpp);
-// - platforms along the track (platform_tools.hpp).
+// - platforms along the track (platform_tools.hpp);
+// - fences (fence_tools.hpp).
 // Each of them one step of the objects' undo.
 
 #include <openrts/editor/host.hpp>
@@ -31,6 +32,7 @@
 #include <vector>
 
 #include "fill_row.hpp"
+#include "fence_tools.hpp"
 #include "platform_tools.hpp"
 #include "road_tools.hpp"
 #include "scatter.hpp"
@@ -55,7 +57,7 @@ struct FillFrame {
     TrackObjectTools* track_objects = nullptr;
 };
 
-enum class FillMode : std::uint8_t { brush, row, road, platform };
+enum class FillMode : std::uint8_t { brush, row, road, platform, fence };
 
 class FillTools {
 public:
@@ -81,9 +83,9 @@ public:
     [[nodiscard]] BrushMark mark() const;
     [[nodiscard]] std::string status() const;
     // What the mouse does now, over the picture ("": the tool's own words).
-    [[nodiscard]] std::string tool_line() const { return mode_ == FillMode::road ? roads_.status() : mode_ == FillMode::platform ? platforms_.status() : std::string(); }
-    // A road or a platform under way: Esc drops it.
-    [[nodiscard]] bool drawing() const noexcept { return roads_.busy() || platforms_.busy(); }
+    [[nodiscard]] std::string tool_line() const { return mode_ == FillMode::road ? roads_.status() : mode_ == FillMode::platform ? platforms_.status() : mode_ == FillMode::fence ? fences_.status() : std::string(); }
+    // A road, a platform or a fence under way: Esc drops it.
+    [[nodiscard]] bool drawing() const noexcept { return roads_.busy() || platforms_.busy() || fences_.busy(); }
 
     [[nodiscard]] mcp::json5::Value settings_json() const;
     void load_settings(const mcp::json5::Value& value);
@@ -106,9 +108,10 @@ public:
     [[nodiscard]] RowSettings& row() noexcept { return row_; }
     [[nodiscard]] RoadTools& roads() noexcept { return roads_; }
     [[nodiscard]] PlatformTools& platforms() noexcept { return platforms_; }
+    [[nodiscard]] FenceTools& fences() noexcept { return fences_; }
     void set_mode(FillMode mode);
-    void set_mode(std::string_view id); // "brush", "row", "road", "platform"
-    // A material dragged over a road or a platform in the picture is its
+    void set_mode(std::string_view id); // "brush", "row", "road", "platform", "fence"
+    // A material dragged over a road, a platform or a fence in the picture is its
     // (before the Materials window sees it).
     bool take_material(ImVec2 pos, ImVec2 size);
     // A row along the track from the place nearest `from` to that nearest
@@ -142,6 +145,7 @@ private:
     ScatterField field_;
     RoadTools roads_{field_};
     PlatformTools platforms_{roads_};
+    FenceTools fences_{roads_};
     ScatterBrush brush_;
     FillMode mode_ = FillMode::brush;
     bool was_on_ = false; // the tool was this one the last frame

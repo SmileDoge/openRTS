@@ -120,7 +120,7 @@ constexpr const char* tool_hints[] = {
     "The left button works the ground; the brushes are in the Ground window",
     "The pieces and the settings are in the Track window",
     "A click on the track places what the Track objects window has chosen",
-    "The left button plants, lays rows, roads and platforms: the Fill window",
+    "The left button plants, lays rows, roads, platforms, fences: the Fill window",
 };
 // The tools built so far: Select .. Scale, Ground (3.3), Track laying
 // (stage 4, part 2), Track objects (stage 5, part 2), Fill (stage 8).
@@ -1071,9 +1071,9 @@ struct Host::Impl {
                            "add_tiles (a grid of the empty squares in the picture, a click makes ground), remove_tiles (a click "
                            "removes the tile under it) or geodata (a click loads the tile's relief from elevation data); "
                            "terrain_add_tiles, terrain_remove_tile and terrain_geodata work without it. fill_mode (with fill): the Fill "
-                           "window's mode, brush, row, road or platform.",
+                           "window's mode, brush, row, road, platform or fence.",
             .input_schema = object_schema({{"tool", enum_schema({"select", "move", "rotate", "scale", "terrain", "track", "track_objects", "fill"}, "The tool.")},
-                                           {"fill_mode", enum_schema({"brush", "row", "road", "platform"}, "The Fill window's mode.")},
+                                           {"fill_mode", enum_schema({"brush", "row", "road", "platform", "fence"}, "The Fill window's mode.")},
                                            {"terrain_mode", enum_schema({"brushes", "add_tiles", "remove_tiles", "geodata"}, "The Ground window's mode.")}},
                                           {"tool"}),
             .changes = true,
@@ -2965,6 +2965,7 @@ struct Host::Impl {
         if (const auto tiles = fill.unsaved(); tiles > 0) ImGui::BulletText("%s", trf("the trees: tiles %zu", tiles).c_str());
         if (fill.roads().busy()) ImGui::BulletText("%s", tr("the road being drawn"));
         if (fill.platforms().busy()) ImGui::BulletText("%s", tr("the platform being placed"));
+        if (fill.fences().busy()) ImGui::BulletText("%s", tr("the fence being drawn"));
         if (ask_ends && consist.unsaved()) ImGui::BulletText("%s", trf("the consist \"%s\"", consist.model().document().name().c_str()).c_str());
         if (const auto model = unsaved_model(); ask_ends && !model.empty()) ImGui::BulletText("%s", trf("the material of %s", model.c_str()).c_str());
         if (const auto files = cars.data().unsaved_files().size(); files > 0) ImGui::BulletText("%s", trf("the cars' data: files %zu", files).c_str());

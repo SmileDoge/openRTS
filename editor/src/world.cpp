@@ -1249,7 +1249,7 @@ bool World::commit(const std::string& name) {
         refusal_ = std::move(why);
         return false;
     }
-    if (before_commit_ && !following_ && !impl.before.empty()) {
+    if (before_commit_ && !following_ && (!impl.before.empty() || !impl.extras.empty())) {
         following_ = true;
         before_commit_();
         following_ = false;

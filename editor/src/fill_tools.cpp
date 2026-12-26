@@ -135,7 +135,7 @@ constexpr int shown_frames = 240;
 }
 
 constexpr const char* side_keys[] = {"left", "right", "both"};
-constexpr const char* mode_ids[] = {"brush", "row", "road", "platform"};
+constexpr const char* mode_ids[] = {"brush", "row", "road", "platform", "fence"};
 
 // A row's settings from JSON (the settings file, an MCP call): those
 // given, the rest as `base` has them. `offset` is the row's own way's.
@@ -211,9 +211,11 @@ void FillTools::update(const FillFrame& frame) {
     if (on && !std::exchange(was_on_, on)) {
         if (roads_.chosen()) set_mode(FillMode::road);
         else if (platforms_.chosen()) set_mode(FillMode::platform);
+        else if (fences_.chosen()) set_mode(FillMode::fence);
     }
     was_on_ = on;
-    // (The platforms first: the roads ask where they stand.)
+    // (The fences and the platforms first: the roads ask where they stand.)
+    fences_.update(frame_, on && mode_ == FillMode::fence);
     platforms_.update(frame_, on && mode_ == FillMode::platform);
     roads_.update(frame_, on && mode_ == FillMode::road);
 }
@@ -238,7 +240,7 @@ bool FillTools::take_material(const ImVec2 pos, const ImVec2 size) {
     const auto hit = frame_.bridge->ground_under(x, y);
     if (!hit) return false;
     const glm::dvec3 at{hit->place.tile_x * tile_size + hit->place.x, hit->place.y, hit->place.tile_z * tile_size + hit->place.z};
-    return platforms_.take_material(pos, size, at) || roads_.take_material(pos, size, at);
+    return fences_.take_material(pos, size, at) || platforms_.take_material(pos, size, at) || roads_.take_material(pos, size, at);
 }
 
 void FillTools::attach() {
@@ -287,7 +289,7 @@ void FillTools::end_stroke() {
 }
 
 bool FillTools::escape() {
-    if (roads_.escape() || platforms_.escape()) return true;
+    if (roads_.escape() || platforms_.escape() || fences_.escape()) return true;
     if (field_.stroking()) {
         field_.cancel();
         preview_key_.clear();
@@ -322,6 +324,7 @@ void FillTools::draw_in_picture(const ImVec2 pos, const ImVec2 size, const bool 
         ImGui::GetWindowDrawList()->PushClipRect(pos, {pos.x + size.x, pos.y + size.y}, true);
         roads_.draw_chosen(pos, size);
         platforms_.draw_chosen(pos, size);
+        fences_.draw_chosen(pos, size);
         ImGui::GetWindowDrawList()->PopClipRect();
     }
     const bool on = seen && frame_.tool == Tool::fill;
@@ -342,13 +345,16 @@ void FillTools::draw_in_picture(const ImVec2 pos, const ImVec2 size, const bool 
         row_in_picture(pos, size, hovered);
         return;
     }
-    if (mode_ == FillMode::road || mode_ == FillMode::platform) {
+    if (mode_ == FillMode::road || mode_ == FillMode::platform || mode_ == FillMode::fence) {
         if (field_.stroking()) end_stroke();
         std::optional<glm::dvec3> at;
         if (cursor_) at = glm::dvec3{cursor_->tile_x * tile_size + cursor_->x, cursor_->y, cursor_->tile_z * tile_size + cursor_->z};
         if (mode_ == FillMode::road) {
             roads_.draw_in_picture(pos, size, hovered, at);
             has_mouse_ = roads_.has_mouse();
+        } else if (mode_ == FillMode::fence) {
+            fences_.draw_in_picture(pos, size, hovered, at);
+            has_mouse_ = fences_.has_mouse();
         } else {
             platforms_.draw_in_picture(pos, size, hovered, at);
             has_mouse_ = platforms_.has_mouse();
@@ -405,13 +411,17 @@ void FillTools::draw_in_picture(const ImVec2 pos, const ImVec2 size, const bool 
 }
 
 void FillTools::shortcuts(const bool picture) {
-    if (frame_.tool != Tool::fill || (!picture && !roads_.drawing() && !platforms_.drawing()) || ImGui::GetIO().WantTextInput) return;
+    if (frame_.tool != Tool::fill || (!picture && !roads_.drawing() && !platforms_.drawing() && !fences_.drawing()) || ImGui::GetIO().WantTextInput) return;
     if (mode_ == FillMode::road) {
         roads_.shortcuts();
         return;
     }
     if (mode_ == FillMode::platform) {
         platforms_.shortcuts();
+        return;
+    }
+    if (mode_ == FillMode::fence) {
+        fences_.shortcuts();
         return;
     }
     if (mode_ == FillMode::row) {
@@ -493,6 +503,7 @@ json5::Value FillTools::settings_json() const {
     mcp::set_member(value, "row", row_value(row_));
     mcp::set_member(value, "road", roads_.settings_json());
     mcp::set_member(value, "platform", platforms_.settings_json());
+    mcp::set_member(value, "fence", fences_.settings_json());
     mcp::set_member(value, "mode", mcp::string_value(mode_ids[static_cast<std::size_t>(mode_)]));
     mcp::set_member(value, "more", mcp::boolean_value(more_brush_));
     mcp::set_member(value, "row_more", mcp::boolean_value(more_row_));
@@ -505,6 +516,7 @@ void FillTools::load_settings(const json5::Value& value) {
     if (const auto* row = value.find("row"); row && row->is_object()) row_ = row_from(*row, row_);
     if (const auto* road = value.find("road")) roads_.load_settings(*road);
     if (const auto* platform = value.find("platform")) platforms_.load_settings(*platform);
+    if (const auto* fence = value.find("fence")) fences_.load_settings(*fence);
     set_mode(string_of(value.find("mode")));
     more_brush_ = bool_of(value.find("more"), more_brush_);
     more_row_ = bool_of(value.find("row_more"), more_row_);
@@ -938,10 +950,10 @@ void FillTools::draw_window() {
         return;
     }
     if (!tool_on) ui::wrapped_hint(tr("Choose the Fill tool (I) to paint in the picture."));
-    // The brush, a row of objects, a road, a platform.
-    const char* modes[] = {tr("Brush"), tr("Row"), tr("Road"), tr("Platform")};
+    // The brush, a row of objects, a road, a platform, a fence.
+    const char* modes[] = {tr("Brush"), tr("Row"), tr("Road"), tr("Platform"), tr("Fence")};
     int mode = static_cast<int>(mode_);
-    if (choice_buttons(modes, 4, mode)) set_mode(static_cast<FillMode>(mode));
+    if (choice_buttons(modes, 5, mode)) set_mode(static_cast<FillMode>(mode));
     ImGui::Separator();
     if (mode_ == FillMode::road) {
         roads_.draw_ui();
@@ -950,6 +962,11 @@ void FillTools::draw_window() {
     }
     if (mode_ == FillMode::platform) {
         platforms_.draw_ui();
+        ImGui::End();
+        return;
+    }
+    if (mode_ == FillMode::fence) {
+        fences_.draw_ui();
         ImGui::End();
         return;
     }
@@ -996,6 +1013,7 @@ std::function<void()> cancel_what_begins(World& world, TerrainTools& terrain, Fi
         if (!drawing) {
             fill.roads().drop();
             fill.platforms().drop();
+            fill.fences().drop();
             terrain.drop_ground();
         }
         if (!planting) fill.field().cancel();
@@ -1011,6 +1029,7 @@ std::function<void()> cancel_what_begins(World& world, TerrainTools& terrain, Fi
 void FillTools::add_tools(mcp::Endpoint& endpoint) {
     roads_.add_tools(endpoint);
     platforms_.add_tools(endpoint);
+    fences_.add_tools(endpoint);
     using mcp::object_schema;
     using mcp::typed_schema;
     const auto off = [this]() -> std::optional<mcp::ToolResult> {

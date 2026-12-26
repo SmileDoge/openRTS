@@ -3,6 +3,7 @@
 #include "fill_tools.hpp"
 #include "fill_ui.hpp"
 #include "material_library.hpp"
+#include "fence_tools.hpp"
 #include "platform_tools.hpp"
 #include "scatter.hpp"
 #include "terrain_tools.hpp"
@@ -189,7 +190,11 @@ void RoadTools::attach() {
     if (world != world_) {
         if (world_) world_->set_before_commit({});
         world_ = world;
-        if (world_) world_->set_before_commit([this] { follow(); });
+        if (world_)
+            world_->set_before_commit([this] {
+                follow();
+                if (fences_) fences_->follow();
+            });
     }
     const void* route = world_ && world_->active() ? world_->content() : nullptr;
     if (route == route_) return;

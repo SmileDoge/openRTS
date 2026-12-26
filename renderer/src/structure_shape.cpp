@@ -59,6 +59,7 @@ StructureModel build_structure_model(const formats::StructureShape& shape) {
     model.hierarchy.push_back(-1);
     model.filter_names.emplace_back("MipLinear");
     model.shader_names.emplace_back("TexDiff");
+    model.shader_names.emplace_back("BlendATexDiff"); // what one sees through
     model.vertex_states.push_back({.flags = 0, .matrix_index = 0, .light_material_index = -5});
 
     // A vertex is of one primitive, whose picture gives its scale.
@@ -76,7 +77,7 @@ StructureModel build_structure_model(const formats::StructureShape& shape) {
             model.primitive_states.push_back({.flags = 0,
                                               .texture_index = static_cast<std::uint32_t>(primitive),
                                               .texture_count = 1,
-                                              .shader_index = 0,
+                                              .shader_index = part.stuff == formats::StructureStuff::fence_mesh && !part.material ? 1u : 0u,
                                               .vertex_state_index = 0,
                                               .alpha_test_mode = 0,
                                               .z_buffer_mode = 1});

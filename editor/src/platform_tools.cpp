@@ -50,8 +50,6 @@ constexpr ImU32 colour_hover = IM_COL32(255, 255, 255, 150);
 constexpr ImU32 colour_edge = IM_COL32(8, 14, 22, 170);
 constexpr float grab_pixels = 10.0f;
 constexpr float drag_pixels = 4.0f;
-constexpr double way_step = 2.0;       // m
-constexpr double farthest_way = 2000.0; // m each way from where it begins
 constexpr double shortest = 3.0;       // m
 constexpr double railing_from = 0.5;   // m over the heads a platform is railed at
 constexpr double farthest_drawn = 3000.0;
@@ -255,20 +253,6 @@ std::optional<track::TrackPlaceFound> PlatformTools::track_under(const glm::dvec
 
 // ---- A platform under way ------------------------------------------------------
 
-PlatformTools::Way PlatformTools::way_from(const track::TrackSpot& spot, const bool reversed, const bool back) {
-    Way way{spot, reversed, back, {}, {}, {}, {}};
-    const track::PieceSource pieces = world_->track_pieces();
-    const auto put = [&](const bool against, std::vector<glm::dvec3>& points, std::vector<double>& headings) {
-        for (const auto& pose : track::track_poses(*track_scene(), pieces, spot, against, static_cast<std::size_t>(farthest_way / way_step), way_step)) {
-            points.push_back(pose.position);
-            headings.push_back(pose.heading);
-        }
-    };
-    put(reversed, way.onward, way.headings_onward);
-    if (back) put(!reversed, way.behind, way.headings_behind);
-    return way;
-}
-
 std::string PlatformTools::title_of(const scene::Object& object) const {
     const auto* p = object.get<TrackPlatform>();
     if (!p) return tr("Platform");
@@ -299,7 +283,7 @@ bool PlatformTools::begin(const glm::dvec3& place) {
     object->add<TrackPlatformBody>() = next;
     object->name = title_of(*object);
     draft_ = Draft{.key = *key, .made = true, .step = tr("Build a platform")};
-    draft_->way = way_from(track::spot_of(attachment), false, true);
+    draft_->way = TrackWay(*s, world_->track_pieces(), track::spot_of(attachment), false, true);
     const double aside = glm::dot(plan_of(place) - plan_of(found->pose.position), track::right(found->pose.heading));
     draft_->side = aside < 0.0 ? PlatformSide::left : PlatformSide::right;
     world_->hold_step([this] { (void)finish(); });
@@ -333,21 +317,7 @@ void PlatformTools::move_to(const glm::dvec3& place, const bool whole) {
         return;
     }
     // The nearest place of the way, either way from where it begins.
-    double best = std::numeric_limits<double>::infinity(), along = 0.0, aside = 0.0;
-    const auto look = [&](const std::vector<glm::dvec3>& points, const std::vector<double>& headings, const double sign) {
-        for (std::size_t i = 0; i + 1 < points.size(); ++i) {
-            const auto a = plan_of(points[i]), d = plan_of(points[i + 1]) - a;
-            const double long_ = glm::dot(d, d);
-            const double t = long_ > 0.0 ? std::clamp(glm::dot(here - a, d) / long_, 0.0, 1.0) : 0.0;
-            const double away = glm::length(here - (a + d * t));
-            if (away >= best) continue;
-            best = away;
-            along = sign * (static_cast<double>(i) + t) * way_step;
-            aside = glm::dot(here - (a + d * t), track::right(headings[i])) * sign;
-        }
-    };
-    look(draft_->way.onward, draft_->way.headings_onward, 1.0);
-    if (draft_->way.back) look(draft_->way.behind, draft_->way.headings_behind, -1.0);
+    auto [along, aside] = draft_->way.nearest(here);
     if (whole) along = rounded(along, 1.0);
     if (!draft_->way.back) along = (std::max)(along, shortest);
     bool moved = along != draft_->along;
@@ -475,11 +445,11 @@ bool PlatformTools::grab_end(const ObjectKey& key, const bool last) {
     if (!hold(key, last ? Draft::What::last : Draft::What::first, tr("Move a platform's end"))) return false;
     draft_->along = platform->length;
     if (last) {
-        draft_->way = way_from(track::spot_of(*attachment), attachment->reversed, false);
+        draft_->way = TrackWay(*track_scene(), world_->track_pieces(), track::spot_of(*attachment), attachment->reversed, false);
         return true;
     }
     const auto end = track::walk_track(*track_scene(), world_->track_pieces(), track::spot_of(*attachment), attachment->reversed, platform->length);
-    draft_->way = way_from(end.spot, !end.reversed, false);
+    draft_->way = TrackWay(*track_scene(), world_->track_pieces(), end.spot, !end.reversed, false);
     draft_->along = end.walked;
     return true;
 }
@@ -607,10 +577,10 @@ std::optional<ObjectKey> PlatformTools::add_second(const ObjectKey& key, std::st
         return std::nullopt;
     }
     const bool against = std::cos(first->pose.heading - platform.line->at(0.0).heading) < 0.0;
-    const auto way = way_from({first->track, first->path, first->distance}, against, false);
+    const TrackWay way(*track_scene(), world_->track_pieces(), {first->track, first->path, first->distance}, against, false);
     double length = 0.0, best = 3.0;
     for (std::size_t i = 0; i < way.onward.size(); ++i)
-        if (const double away = glm::length(plan_of(way.onward[i]) - plan_of(last->pose.position)); away < best) best = away, length = static_cast<double>(i) * way_step;
+        if (const double away = glm::length(plan_of(way.onward[i]) - plan_of(last->pose.position)); away < best) best = away, length = static_cast<double>(i) * TrackWay::step;
     if (length < shortest) {
         error = tr("No track along the platform's other side.");
         return std::nullopt;

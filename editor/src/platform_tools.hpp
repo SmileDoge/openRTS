@@ -16,6 +16,8 @@
 #include <openrts/track/items.hpp>
 #include <openrts/track/platform_body.hpp>
 
+#include "track_way.hpp"
+
 #include <imgui.h>
 
 #include <chrono>
@@ -98,20 +100,12 @@ public:
     [[nodiscard]] std::optional<ObjectKey> platform_at(const glm::dvec2& place, double reach = 0.0);
 
 private:
-    // The track both ways from a place of it: where the mouse is along it.
-    struct Way {
-        track::TrackSpot spot;
-        bool reversed = false;
-        bool back = true; // it may go the other way too
-        std::vector<glm::dvec3> onward, behind; // each way_step m
-        std::vector<double> headings_onward, headings_behind;
-    };
     struct Draft {
         enum class What : std::uint8_t { draw, first, last, width, set };
         ObjectKey key;
         What what = What::draw;
         bool made = false;
-        Way way;
+        TrackWay way;
         double along = 0.0; // m from the way's place, less than 0 behind it
         track::PlatformSide side = track::PlatformSide::right; // of the way onward
         std::string step;
@@ -128,7 +122,6 @@ private:
     [[nodiscard]] const std::map<scene::ObjectId, Shown>& shown();
     void changed();
     [[nodiscard]] std::optional<track::TrackPlaceFound> track_under(const glm::dvec3& place);
-    [[nodiscard]] Way way_from(const track::TrackSpot& spot, bool reversed, bool back);
     void put_draft(); // the draft into its object
     void lay_draft(bool now);
     void fit_island(scene::Object& object, bool wanted);
