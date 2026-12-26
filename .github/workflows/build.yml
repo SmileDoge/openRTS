@@ -276,9 +276,10 @@ jobs:
       - name: Announce on Discord
         # A version release only, once it is published (the step above
         # succeeded); skipped while the repository has no
-        # DISCORD_WEBHOOK_URL secret. A failed announcement does not fail
-        # the release.
-        if: startsWith(github.ref, 'refs/tags/v')
+        # DISCORD_WEBHOOK_URL secret, or the variable DISCORD_ANNOUNCE is
+        # "off" (a version announced by hand). A failed announcement does
+        # not fail the release.
+        if: startsWith(github.ref, 'refs/tags/v') && vars.DISCORD_ANNOUNCE != 'off'
         continue-on-error: true
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
