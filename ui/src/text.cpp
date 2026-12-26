@@ -670,6 +670,8 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"САВПЭ: ПУСК off the run screen does nothing", "САВПЭ: ПУСК не на рабочем экране ничего не делает"},
         {"САВПЭ: the train is not found on its path and has no coordinate: nothing announced, no way to a stop", "САВПЭ: поезд не найден на своём пути и без координаты — объявлений нет, путь до остановки не считается"},
         {"САВПЭ: the train is on its path again", "САВПЭ: поезд снова на своём пути"},
+        {"САВПЭ: %s: the switches lead to another track's platform, its far end %.0f m on, %.0f m long", "САВПЭ: %s: стрелки ведут к платформе другого пути, до её конца %.0f м, длина %.0f м"},
+        {"САВПЭ: %s: the path's own platform again, its far end %.0f m on", "САВПЭ: %s: снова платформа своего пути, до её конца %.0f м"},
         {"path %s: its junctions are not set by the dispatcher: %s", "путь %s: диспетчер не ставит его стрелки: %s"},
         {"САВПЭ: ПУСК: no train's number entered, no way counted", "САВПЭ: ПУСК: номер поезда не введён, путь не считается"},
         {"САВПЭ: ПУСК: the train's place is not known, no way counted", "САВПЭ: ПУСК: место поезда неизвестно, путь не считается"},

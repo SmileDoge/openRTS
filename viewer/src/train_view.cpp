@@ -15310,6 +15310,7 @@ void TrainView::update_savpe(const float elapsed, audio::AudioEngine* sound) {
         savpe_ = std::make_unique<SavpeVoice>();
         ++savpe_made_;
         savpe_reckoning_.reset();
+        savpe_platforms_wait_ = 0.0f;
         savpe_->set_keyed(keyed);
         std::string log;
         savpe_->make(setup, *network_, *vfs_, log);
@@ -15355,6 +15356,7 @@ void TrainView::update_savpe(const float elapsed, audio::AudioEngine* sound) {
     // a platform 100–150 m from the timetable's track). Not on its path yet:
     // a place within 20 m.
     const double moved = unit.train->speed() * elapsed;
+    const bool on_path = along.has_value();
     if (along) {
         savpe_reckoning_.on_path(*along, moved);
         savpe_beside_wait_ = 0.0f;
@@ -15370,6 +15372,17 @@ void TrainView::update_savpe(const float elapsed, audio::AudioEngine* sound) {
             }
         }
         along = savpe_reckoning_.off_path(moved, beside);
+    }
+    // The platform it is really coming to, on the path or off it: the
+    // switches ahead as they lie (testers 2026-12-26: the way to the path's
+    // platform was shown, the train on another track of the station).
+    savpe_platforms_wait_ -= elapsed;
+    if (along && savpe_platforms_wait_ <= 0.0f) {
+        savpe_platforms_wait_ = 0.5f;
+        std::string log;
+        savpe_->find_platforms(*network_, *unit.train, *along, on_path ? savpe_->front_leads() : savpe_reckoning_.front_leads(), log);
+        if (!log.empty()) std::cout << log << '\n';
+        if (savpe_panel_) savpe_panel_->move_stops(savpe_->device().along(), savpe_->lengths());
     }
     // The coordinate of its leading end (the КЛУБ's, from the DLLs' feed).
     float km = -1.0f;

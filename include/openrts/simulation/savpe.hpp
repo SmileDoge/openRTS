@@ -302,6 +302,19 @@ struct SavpeRecordingFit {
 // (leaving: the stop's approach; arriving: its arrival), the others they had dropped.
 void savpe_apply_recording(std::vector<SavpeStop>& stops, const SavpeTrainRecording& recording, const SavpeRecordingFit& fit);
 
+// A platform ahead of the train as it goes, whatever its path says.
+struct SavpePlatform {
+    std::string station; // SavpeStop::station_name
+    double far{};        // m ahead of the leading end to its far end
+    double length{};     // m, from the beginning of the first in its row; < 0: only one end of it is ahead (the train is at it, or it lies past the reach)
+    std::uint32_t item = 0xFFFFFFFFu; // that end's TDB item
+};
+// The platforms within `reach` m of `from` (the leading end, its direction
+// the train's way), through the switches as they lie (node_ahead), in order.
+// Of a station's platforms in a row (savpe_stops has them as one) each is
+// given: the stop is the one whose far end is nearest the path's.
+[[nodiscard]] std::vector<SavpePlatform> savpe_platforms_ahead(const TrackNetwork& network, const TrackLocation& from, double reach);
+
 // Stage 2: the device (docs/savpe.md). It goes by the train's place on its
 // route all along (the testers' choice for a simulator: no path sensor, no
 // "Пуск" clearing it): the stops are the route's, the place is the train's
@@ -420,6 +433,20 @@ public:
     void set_express(bool express) noexcept { express_ = express; }
     [[nodiscard]] const std::vector<SavpeStop>& left_out() const noexcept { return left_out_; }
 
+    // The platforms where the train is really going (testers 2026-12-26: a
+    // train taken on another track of the station had the way to the path's
+    // platform, ending 200 m on): the stops of leg `leg` ahead of `place`
+    // (the leading end, where `ahead` was looked from) and within
+    // platform_near of it take their station's platform there: its far end
+    // and its length. The path's again when the train's way has none. The
+    // stops whose platform is another one than before.
+    static constexpr double platform_near = 2000.0;  // m to the path's platform
+    static constexpr double platform_aside = 800.0;  // m between its far end and the other's: not farther
+    static constexpr double platform_reach = platform_near + platform_aside; // savpe_platforms_ahead's
+    std::vector<std::size_t> set_platforms(const std::vector<SavpePlatform>& ahead, double place, std::size_t leg);
+    // Stop i's platform (its far end's TDB item) is not its path's.
+    [[nodiscard]] bool other_platform(std::size_t i) const noexcept { return i < platform_.size() && platform_[i] != stops_[i].item; }
+
     // Off the route: metres along from the train's coordinate (km) by the
     // stops' own (between the two around it, or on from the nearest pair).
     [[nodiscard]] std::optional<double> along_by_km(float km) const;
@@ -451,6 +478,8 @@ public:
 private:
     std::vector<SavpeStop> stops_;
     std::vector<double> along_;
+    std::vector<double> path_along_, path_length_; // by the path's own platforms (set_platforms)
+    std::vector<std::uint32_t> platform_;          // the platform each stop has now, SavpeStop::item its path's
     SavpePhrases phrases_;
     std::vector<SavpeStop> left_out_;    // the timetable's stops passed: "кроме" them
     bool express_ = false;
@@ -489,10 +518,11 @@ private:
 // lies farther along: then the train's length past the end that is there.
 // It was the rear's place (testers 2026-12-26, Тимашевская-1: the train went
 // back by its length on the screen, and the last stop was never announced).
-// None: neither end on the leg. `hint`, `span`: RouteLeg::locate's.
+// None: neither end on the leg. `hint`, `span`: RouteLeg::locate's;
+// `front_leads` receives which end it is.
 [[nodiscard]] std::optional<double> savpe_leading_end(const RouteLeg& leg, const std::optional<TrackLocation>& front,
                                                       const std::optional<TrackLocation>& rear, double length, std::size_t hint = 0,
-                                                      std::size_t* span = nullptr);
+                                                      std::size_t* span = nullptr, bool* front_leads = nullptr);
 
 // A place of its route found beside the train (route_crossings): its
 // metres along, how far from the end it was looked for at, which end.

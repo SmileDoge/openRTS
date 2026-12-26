@@ -14,6 +14,7 @@
 #include <openrts/simulation/savpe_timetable.hpp>
 #include <openrts/simulation/timetable.hpp>
 #include <openrts/simulation/track_network.hpp>
+#include <openrts/simulation/track_traveller.hpp>
 
 namespace openrts::simulation {
 
@@ -221,6 +222,16 @@ void savpe_mark_halts(std::vector<SavpeStop>& stops, const std::vector<std::stri
     }
 }
 
+namespace {
+
+// A station's platforms on one track with less than this between them are
+// one stop ("Павловск п. 8А" and "8Б" 13 m on; Богурово's 4 and 4А 90 m:
+// the most on the installed routes; two parks of a station lie over 1300 m
+// apart).
+constexpr double platform_gap = 200.0;
+
+} // namespace
+
 std::vector<SavpeStop> savpe_stops(const TrackNetwork& network, const TrainRoute& route) {
     std::vector<SavpeStop> stops;
     const auto& items = network.database().items;
@@ -246,9 +257,10 @@ std::vector<SavpeStop> savpe_stops(const TrackNetwork& network, const TrainRoute
                 stop.km = milepost.base;
             }
         }
-        // A station's several platforms in a row (the route on one of its
-        // tracks, then the next of the same station): one stop.
-        if (!stops.empty() && stops.back().name == stop.name && stops.back().leg == stop.leg && stop.far - stops.back().far < 400.0) {
+        // A station's several platforms in a row: one stop, from the first
+        // one's beginning to the last one's far end.
+        if (!stops.empty() && stops.back().name == stop.name && stops.back().leg == stop.leg && stop.far - stop.length - stops.back().far < platform_gap) {
+            stop.length = (std::max)(stop.length, stop.far - stops.back().far + stops.back().length);
             stops.back() = stop;
             continue;
         }
@@ -280,6 +292,47 @@ std::vector<SavpeStop> savpe_stops(const TrackNetwork& network, const TrainRoute
         }
     }
     return stops;
+}
+
+std::vector<SavpePlatform> savpe_platforms_ahead(const TrackNetwork& network, const TrackLocation& from, const double reach) {
+    // The way there as a leg of a route: its platforms are found as a path's.
+    TrainRoute way;
+    auto& spans = way.legs.emplace_back().spans;
+    std::set<std::pair<std::uint32_t, bool>> been;
+    auto at = from;
+    for (double start = 0.0; start < reach;) {
+        const auto* node = network.node(at.node);
+        if (!node || !been.emplace(at.node, at.forward).second) break;
+        spans.push_back({.node = at.node, .forward = at.forward, .from = at.offset, .to = at.forward ? node->length : 0.0, .start = start});
+        start += spans.back().length();
+        const auto next = node_ahead(network, at.node, at.forward);
+        const auto* onto = next ? network.node(next->node) : nullptr;
+        if (!onto) break;
+        at = {next->node, next->forward ? 0.0 : onto->length, next->forward};
+    }
+    std::vector<SavpePlatform> out;
+    const auto& items = network.database().items;
+    const auto station = [&](const std::uint32_t item) { return items[item].station.empty() ? items[item].name : items[item].station; };
+    std::set<std::uint32_t> whole; // the platforms with both ends found, by either end's item
+    for (const auto& pass : platform_passes(network, way)) {
+        if (pass.far_item >= items.size() || !whole.insert(pass.far_item).second) continue;
+        whole.insert(items[pass.far_item].linked);
+        SavpePlatform found{.station = station(pass.far_item), .far = pass.far, .length = pass.length, .item = pass.far_item};
+        if (!out.empty() && out.back().station == found.station && found.far - found.length - out.back().far < platform_gap)
+            found.length = (std::max)(found.length, found.far - out.back().far + out.back().length);
+        out.push_back(std::move(found));
+    }
+    for (const auto& span : spans) {
+        const double low = (std::min)(span.from, span.to), high = (std::max)(span.from, span.to);
+        for (const auto& entry : network.node(span.node)->items) {
+            if (entry.offset < low || entry.offset > high || entry.item >= items.size() || whole.contains(entry.item)) continue;
+            if (items[entry.item].kind != formats::TrackItemKind::platform) continue;
+            out.push_back({.station = station(entry.item), .far = span.start + std::abs(entry.offset - span.from), .length = -1.0, .item = entry.item});
+        }
+    }
+    std::erase_if(out, [&](const SavpePlatform& p) { return p.far > reach; });
+    std::stable_sort(out.begin(), out.end(), [](const SavpePlatform& a, const SavpePlatform& b) { return a.far < b.far; });
+    return out;
 }
 
 std::vector<SavpeVoiceLine> savpe_voice_lines(const formats::SoundScript& script) {
@@ -935,6 +988,11 @@ void savpe_apply_recording(std::vector<SavpeStop>& stops, const SavpeTrainRecord
 SavpeDevice::SavpeDevice(std::vector<SavpeStop> stops, std::vector<double> along, SavpePhrases phrases)
     : stops_(std::move(stops)), along_(std::move(along)), phrases_(std::move(phrases)) {
     along_.resize(stops_.size(), 0.0);
+    path_along_ = along_;
+    for (const auto& stop : stops_) {
+        path_length_.push_back(stop.length);
+        platform_.push_back(stop.item);
+    }
     arrived_.assign(stops_.size(), 0);
     departed_.assign(stops_.size(), 0);
     stood_.assign(stops_.size(), 0);
@@ -1110,17 +1168,21 @@ void SavpeDevice::set_power(const bool on) noexcept {
 }
 
 std::optional<double> savpe_leading_end(const RouteLeg& leg, const std::optional<TrackLocation>& front, const std::optional<TrackLocation>& rear,
-                                        const double length, const std::size_t hint, std::size_t* const span) {
+                                        const double length, const std::size_t hint, std::size_t* const span, bool* const front_leads) {
     std::size_t on = hint;
     std::optional<double> at_front, at_rear;
     if (front) at_front = leg.locate(front->node, front->offset, hint, &on);
     if (rear) at_rear = leg.locate(rear->node, rear->offset, hint, at_front ? nullptr : &on);
     if (!at_front && !at_rear) return std::nullopt;
     if (span) *span = on;
-    if (at_front && at_rear) return (std::max)(*at_front, *at_rear);
+    if (at_front && at_rear) {
+        if (front_leads) *front_leads = *at_front >= *at_rear;
+        return (std::max)(*at_front, *at_rear);
+    }
     // The other end is ahead when the train's front points along the leg and
     // it is the front, or against it and it is the rear.
     const bool along = (at_front ? front : rear)->forward == leg.spans[on].forward;
+    if (front_leads) *front_leads = along;
     const double here = at_front ? *at_front : *at_rear;
     return along == at_front.has_value() ? here : here + length;
 }
@@ -1222,9 +1284,42 @@ std::vector<int> SavpeDevice::carry_on(const SavpeDevice& before) {
     }
     if (!were.empty() && were.back() >= 0 && were.back() + 1 == static_cast<int>(before.stops_.size())) {
         foretold_ = before.foretold_;
-        if (before.foretold_at_) foretold_at_ = along_.back() - (before.along_.back() - *before.foretold_at_);
+        if (before.foretold_at_) foretold_at_ = path_along_.back() - (before.path_along_.back() - *before.foretold_at_);
     }
     return were;
+}
+
+std::vector<std::size_t> SavpeDevice::set_platforms(const std::vector<SavpePlatform>& ahead, const double place, const std::size_t leg) {
+    std::vector<std::size_t> changed;
+    for (std::size_t i = 0; i < stops_.size(); ++i) {
+        auto& stop = stops_[i];
+        const double expected = path_along_[i] - place;
+        if (stop.leg != leg || along_[i] < place) continue;
+        const SavpePlatform* found = nullptr;
+        for (const auto& p : ahead) {
+            if (expected > platform_near) break;
+            // One end alone: the platform it is at, known since it came to it.
+            if (p.station != stop.station_name || (p.length < 0.0 && p.item != platform_[i])) continue;
+            const double aside = std::abs(p.far - expected);
+            if (aside <= platform_aside && (!found || aside < std::abs(found->far - expected))) found = &p;
+        }
+        const auto was = platform_[i];
+        // Its head at the platform's very end: that platform still.
+        if ((!found || found->item != was) && along_[i] - place < 5.0) continue;
+        if (!found || (found->item == stop.item && std::abs(found->far - expected) < 1.0)) {
+            along_[i] = path_along_[i];
+            stop.length = path_length_[i];
+            platform_[i] = stop.item;
+        } else {
+            along_[i] = place + found->far;
+            // The same as before: its length was seen from farther off (the
+            // ones before it in its row may be passed by now).
+            if (found->length > stop.length || found->item != was) stop.length = (std::max)(found->length, 0.0);
+            platform_[i] = found->item;
+        }
+        if (platform_[i] != was) changed.push_back(i);
+    }
+    return changed;
 }
 
 std::vector<SavpeAnnouncement> SavpeDevice::go() {

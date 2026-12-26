@@ -43,7 +43,8 @@ gathered; it does not know the train's coordinate.
 `simulation/savpe.hpp`:
 
 - `savpe_stops`: the platforms the route passes, in order, each once (a
-  station's platforms in a row on one track count once): the station's
+  station's platforms in a row on one track, less than 200 m apart, are one
+  stop, from the first one's beginning to the last one's far end): the station's
   name, station or halt (a name with "пл.", "о.п.", "км"), the far end's
   distance and the platform's length, its milepost
   (`simulation/milepost.hpp`); a stop with no post within 5 km (a path's
@@ -247,6 +248,22 @@ its path's track showed no way, no target speed and said nothing):
    the stops' pickets (`SavpeDevice::along_by_km`). The DLLs' (the КЛУБ's)
    where they have one, else the САВПЭ's own, worked out the same way
    (`update_milepost`) for any train.
+
+The stops and their order are the path's; where a near stop's platform is,
+the switches ahead tell (2026-12-26, testers: a train taken on another
+track had the way to the path's platform, ending 200 m farther). Twice a
+second the way ahead of the leading end is walked through the switches as
+they lie, 2.8 km (`savpe_platforms_ahead`): a stop within 2 km of its
+path's platform takes the platform of the same station found there, its far
+end no farther than 800 m from the path's (`SavpeDevice::set_platforms`).
+The way shown, the arrival and the standing at it go by that platform.
+Whichever switches lead to the track does not matter. Till the route is set
+the switches may lie for another track: the way shown is then to that
+one's platform, and changes with them. No platform of that station there:
+the path's. Of two platforms in a row there ("Павловск п. 8А" and "8Б") the
+one whose far end is nearer the path's. A station where the path itself has no platform is not a stop,
+on whatever track the train is taken. The log tells when a stop's platform
+changes.
 The log says when the place is lost and found again.
 
 In the game (`viewer/src/savpe_voice.*`, TrainView): the Train window's

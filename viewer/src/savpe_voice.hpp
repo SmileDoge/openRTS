@@ -134,7 +134,14 @@ public:
     [[nodiscard]] std::optional<double> locate(const simulation::Train& train);
     // The same on one leg, near `head` along it (the dispatcher's place on
     // the route it follows; a leg may pass a track twice).
-    [[nodiscard]] std::optional<double> locate_on(std::size_t leg, double head, const simulation::Train& train) const;
+    [[nodiscard]] std::optional<double> locate_on(std::size_t leg, double head, const simulation::Train& train);
+    // The train's front leads along the route, as locate or locate_on found last.
+    [[nodiscard]] bool front_leads() const noexcept { return front_leads_; }
+    // The platforms ahead of the train, its leading end at `place` metres
+    // along the route, through the switches as they lie: the stops near
+    // take theirs there (simulation::SavpeDevice::set_platforms; twice a
+    // second). `log` gets a line for each stop whose platform changed.
+    void find_platforms(const simulation::TrackNetwork& network, const simulation::Train& train, double place, bool front_leads, std::string& log);
     // Metres along the whole route of a place on one of its legs.
     [[nodiscard]] double along(std::size_t leg, double distance) const noexcept {
         return (leg < leg_start_.size() ? leg_start_[leg] : 0.0) + distance;
@@ -160,7 +167,8 @@ private:
     std::optional<double> place_;
     std::vector<double> leg_start_;
     std::size_t leg_ = 0, span_hint_ = 0; // locate's
-    [[nodiscard]] std::optional<double> leading_end(std::size_t leg, const simulation::Train& train, std::size_t hint, std::size_t* span) const;
+    bool front_leads_ = true;
+    [[nodiscard]] std::optional<double> leading_end(std::size_t leg, const simulation::Train& train, std::size_t hint, std::size_t* span);
     void announce(const std::vector<simulation::SavpeAnnouncement>& said, const core::Vfs& vfs);
     audio::Announcer announcer_; // the files still to say, the one heard
     bool keyed_ = false;

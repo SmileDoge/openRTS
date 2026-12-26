@@ -359,21 +359,41 @@ std::optional<double> SavpeVoice::locate(const simulation::Train& train) {
     return std::nullopt;
 }
 
-std::optional<double> SavpeVoice::locate_on(const std::size_t leg, const double head, const simulation::Train& train) const {
+std::optional<double> SavpeVoice::locate_on(const std::size_t leg, const double head, const simulation::Train& train) {
     if (!route_ || !train.placed() || leg >= route_->legs.size()) return std::nullopt;
     const auto& spans = route_->legs[leg].spans;
     std::size_t hint = 0;
     while (hint + 1 < spans.size() && spans[hint + 1].start <= head) ++hint;
     const auto at = leading_end(leg, train, hint, nullptr);
-    return at ? std::optional(along(leg, *at)) : std::nullopt;
+    if (!at) return std::nullopt;
+    leg_ = leg;
+    span_hint_ = hint;
+    return along(leg, *at);
 }
 
-std::optional<double> SavpeVoice::leading_end(const std::size_t leg, const simulation::Train& train, const std::size_t hint, std::size_t* const span) const {
+void SavpeVoice::find_platforms(const simulation::TrackNetwork& network, const simulation::Train& train, const double place, const bool front_leads,
+                                std::string& log) {
+    const auto end = front_leads ? train.front_end() : train.rear_end();
+    if (!end || !train.placed()) return;
+    const auto ahead = simulation::savpe_platforms_ahead(network, {end->node(), end->offset(), front_leads ? end->forward() : !end->forward()},
+                                                         simulation::SavpeDevice::platform_reach);
+    for (const auto i : device_.set_platforms(ahead, place, leg_)) {
+        const auto& stop = device_.stops()[i];
+        if (!log.empty()) log += '\n';
+        if (device_.other_platform(i))
+            log += ui::trf("САВПЭ: %s: the switches lead to another track's platform, its far end %.0f m on, %.0f m long", stop.name.c_str(),
+                       device_.along()[i] - place, stop.length);
+        else
+            log += ui::trf("САВПЭ: %s: the path's own platform again, its far end %.0f m on", stop.name.c_str(), device_.along()[i] - place);
+    }
+}
+
+std::optional<double> SavpeVoice::leading_end(const std::size_t leg, const simulation::Train& train, const std::size_t hint, std::size_t* const span) {
     const auto place = [](const std::optional<simulation::TrackTraveller>& end) {
         return end ? std::optional(simulation::TrackLocation{end->node(), end->offset(), end->forward()}) : std::nullopt;
     };
     const auto& l = route_->legs[leg];
-    const auto at = simulation::savpe_leading_end(l, place(train.front_end()), place(train.rear_end()), train.length(), hint, span);
+    const auto at = simulation::savpe_leading_end(l, place(train.front_end()), place(train.rear_end()), train.length(), hint, span, &front_leads_);
     // Past a reverse point: at it till the train goes back (the next leg's
     // metres are on from there).
     return at && leg + 1 < route_->legs.size() ? std::optional((std::min)(*at, l.length())) : at;

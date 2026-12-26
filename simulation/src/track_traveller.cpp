@@ -249,6 +249,21 @@ bool next_vector_node(const TrackNetwork& network, const std::uint32_t node, con
     return true;
 }
 
+std::optional<NodeStep> node_ahead(const TrackNetwork& network, const std::uint32_t node, const bool forward) {
+    NodeStep step;
+    auto stop = MoveStop::completed;
+    const auto arrival = follow(network, node, forward ? 1 : 0,
+                                [&](const std::uint32_t junction, const bool facing, const std::uint32_t branch) {
+                                    step.junctions.push_back({.junction = junction, .facing = facing, .branch = branch});
+                                    return true;
+                                },
+                                stop);
+    if (!arrival) return std::nullopt;
+    step.node = arrival->node;
+    step.forward = arrival->forward;
+    return step;
+}
+
 LookAhead look_ahead(const TrackNetwork& network, std::uint32_t node, double offset, bool forward,
                      const double max_distance, const std::function<bool(const formats::TrackItem&)>& filter,
                      const std::size_t max_items) {

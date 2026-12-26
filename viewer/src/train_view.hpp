@@ -2277,6 +2277,7 @@ private:
     // Off its path's track: its place counted on, found beside it (update_savpe).
     simulation::SavpeReckoning savpe_reckoning_;
     float savpe_beside_wait_ = 0.0f; // s till a place beside it is looked for again
+    float savpe_platforms_wait_ = 0.0f; // s till the platforms ahead are (SavpeVoice::find_platforms)
     simulation::MilepostState savpe_milepost_; // the САВПЭ's own picket coordinate (without the DLLs')
     std::uint64_t savpe_milepost_train_{};     // the train it is for
     // The route of the path the driven train was put on (place_on_path):

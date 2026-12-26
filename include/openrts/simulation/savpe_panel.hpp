@@ -109,6 +109,13 @@ public:
     // behind it. `were`: which of its stops till now each one is, -1 none.
     void change_stops(std::vector<double> along, std::vector<double> lengths, std::vector<double> arrival,
                       std::vector<double> departure, const std::vector<int>& were);
+    // The same stops, their platforms where the train really goes
+    // (SavpeDevice::set_platforms): the count goes on.
+    void move_stops(const std::vector<double>& along, std::vector<double> lengths) {
+        if (along.size() != along_.size() || lengths.size() != along.size()) return;
+        along_ = along;
+        lengths_ = std::move(lengths);
+    }
     void set_train(std::uint32_t number) noexcept { train_ = number; }
     void set_route(int route) noexcept { route_ = route; }
     // The dates of its date page («dd.mm.yy»): today's and its base's.

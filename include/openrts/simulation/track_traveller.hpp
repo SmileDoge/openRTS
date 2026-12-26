@@ -97,6 +97,10 @@ struct NodeStep {
 [[nodiscard]] bool next_vector_node(const TrackNetwork& network, std::uint32_t node, bool forward, MoveStop& stop,
                                     std::vector<std::uint32_t>* visited, NodeStep& step);
 
+// The next vector node a train would come to: through facing junctions as
+// they lie, through trailing ones however they are set.
+[[nodiscard]] std::optional<NodeStep> node_ahead(const TrackNetwork& network, std::uint32_t node, bool forward);
+
 enum class LookAheadStop : std::uint8_t { distance, end_of_track, junction_obstructed, loop };
 
 struct LookAhead {
