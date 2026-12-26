@@ -33,6 +33,7 @@
 #include <openrts/track/catenary.hpp>
 #include <openrts/track/catenary_lay.hpp>
 #include <openrts/track/network.hpp>
+#include <openrts/ui/look.hpp>
 #include <openrts/ui/text.hpp>
 
 #include "imgui_picture.hpp"
@@ -494,6 +495,34 @@ int main(int argc, char** argv) {
             hand.click(on_rail(300.0));
             check(world.undo().size() == steps && !lines.chosen(), "a click after it is a start again");
             check(objects.escape(), "taken back too");
+            // Ctrl+Z and Ctrl+Y (the host's line_key); another tool between.
+            check(lines.line_key(true) && lines.line_key(true) && lines.line_key(false) && !lines.line_key(false),
+                  "the start put again, once; taken back; then the key is the project's");
+            hand.click(on_rail(300.0));
+            hand.tf.tool = Tool::select;
+            hand.step(3);
+            check(!lines.line_key(false) && !lines.line_key(true), "with another tool the keys are not the line's");
+            hand.tf.tool = Tool::track_objects;
+            objects.placing = TrackPlacing::signal;
+            hand.step(3);
+            objects.placing = TrackPlacing::catenary;
+            hand.step(3);
+            check(lines.line_key(false) && !lines.line_key(false), "the start waited for its tool");
+            // The rails under it deleted meanwhile.
+            const auto rails = objects.track_place({400.0, 100.0, 150.0}, 5.0);
+            hand.click(on_rail(150.0));
+            hand.tf.tool = Tool::select;
+            hand.step(3);
+            const ObjectKey under{SceneKey::track_scene(), rails ? rails->track : 0};
+            world.destroy(std::span(&under, 1));
+            hand.tf.tool = Tool::track_objects;
+            const int toasts = ui::look::toast_count();
+            hand.move({5.0f, 5.0f});
+            check(rails && ui::look::toast_count() == toasts + 1 && !lines.line_key(false), "its rails gone: the start too, told");
+            world.undo().undo();
+            world.choose_none();
+            hand.step(3);
+            check(world.undo().size() == steps && bytes() == was, "the rails back");
             hand.click(on_rail(20.0));
             hand.click(on_rail(400.0));
             const auto drawn_key = lines.chosen();
@@ -567,6 +596,12 @@ int main(int argc, char** argv) {
                 hand.button(false);
                 hand.step();
                 check(bytes() == kept, "nothing changed");
+                hand.step(40);
+                hand.take(on_rail(line_of(*drawn_key)->supports.back().place.z), on_rail(150.0));
+                check(lines.line_key(true) && lines.line_key(false), "Ctrl+Z drops it too, Ctrl+Y waits");
+                hand.button(false);
+                hand.step();
+                check(bytes() == kept, "still as it was");
             }
             while (world.undo().size() > steps) world.undo().undo();
             check(bytes() == was, "all undone, to the byte");

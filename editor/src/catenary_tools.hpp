@@ -61,8 +61,11 @@ public:
     void draw_in_picture(ImVec2 pos, ImVec2 size, bool hovered, const std::optional<glm::dvec3>& cursor);
     void draw_ui();
     bool escape(); // the start taken back, a drag dropped
-    void leave();  // another tool or kind
-    void forget(); // another project
+    // Ctrl+Z: the start taken back, a drag dropped; `again` (Ctrl+Y): the
+    // start put again. True: the key is the line's own.
+    bool line_key(bool again);
+    void leave();  // another tool or kind: a drag is dropped, a start waits
+    void forget(); // another project: it goes too
     // The chosen lines along their wires, while another tool or kind is on.
     void draw_chosen(ImVec2 pos, ImVec2 size);
     [[nodiscard]] bool has_mouse() const noexcept { return has_mouse_; }
@@ -130,6 +133,7 @@ private:
     TrackObjectTools& objects_;
     TrackTools& track_;
     std::optional<track::TrackSpot> start_; // a new stretch's
+    std::optional<track::TrackSpot> taken_; // the start taken back
     std::optional<Grab> grab_;
     std::optional<Preview> preview_;
     std::map<scene::ObjectId, Shown> shown_;

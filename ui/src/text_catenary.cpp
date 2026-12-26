@@ -46,6 +46,7 @@ constexpr TextPair texts[] = {
     {"Click: the line's start.", "Щелчок: начало сети."},
     {"Click: the line's end.", "Щелчок: конец сети."},
     {"The line's end", "Конец сети"},
+    {"The rails where the line started are gone: start again.", "Рельсов, где начиналась сеть, больше нет: начните заново."},
     {"Spans %.0f and %.0f m", "Пролёты %.0f и %.0f м"},
     {"%.0f m at most there", "здесь не больше %.0f м"},
     // Why it cannot be laid, what is not as it should be.

@@ -4,6 +4,7 @@
 #include "track_object_tools.hpp"
 
 #include <openrts/ui/layout.hpp>
+#include <openrts/ui/look.hpp>
 #include <openrts/ui/text.hpp>
 
 #include <algorithm>
@@ -11,12 +12,14 @@
 #include <cmath>
 #include <cstdio>
 #include <set>
+#include <utility>
 
 #include <glm/geometric.hpp>
 
 namespace openrts::editor {
 
 namespace json5 = core::json5;
+namespace look = ui::look;
 using ui::tr;
 using ui::trf;
 using namespace objects_common;
@@ -32,7 +35,7 @@ namespace {
 constexpr ImU32 colour_edge = IM_COL32(8, 14, 22, 150);
 constexpr ImU32 colour_bad = IM_COL32(228, 82, 72, 255);
 constexpr ImU32 colour_white = IM_COL32(255, 255, 255, 255);
-constexpr ImVec4 text_bad{1.0f, 0.42f, 0.38f, 1.0f};
+constexpr float label_share = 0.46f;     // the window's labels, of its width
 constexpr double shown_within = 2500.0;  // m: a stretch's masts drawn this near the camera
 constexpr double pole_over = 0.8;        // m: a mast's top over the messenger
 constexpr float drag_pixels = 4.0f;      // the mouse moved this far with the button down is a drag
@@ -223,8 +226,7 @@ std::optional<double> nearest_along(const track::TrackWay& way, const glm::dvec3
 
 template <typename T, std::size_t n>
 bool choice_row(const char* label, const char* id, const std::array<std::pair<const char*, T>, n>& words, T& value) {
-    ui::wrapped_text(label);
-    ImGui::SetNextItemWidth(-FLT_MIN);
+    look::form_row(label);
     const char* now = words.front().first;
     for (const auto& [word, v] : words)
         if (v == value) now = word;
@@ -243,7 +245,8 @@ bool choice_row(const char* label, const char* id, const std::array<std::pair<co
 // A number given: Enter, a step, or the field left.
 bool number_row(const char* label, const char* id, double& value, const double step, const double fast, const char* format) {
     const double was = value;
-    double_row(label, id, value, step, fast, format);
+    look::form_row(label);
+    ImGui::InputDouble(id, &value, step, fast, format);
     const bool given = ImGui::IsItemDeactivatedAfterEdit() || (ImGui::IsItemEdited() && !ImGui::IsItemActive());
     if (!given) value = was;
     return given && value != was;
@@ -517,7 +520,7 @@ std::string CatenaryTools::free_mast(const ObjectKey& key, const std::size_t mas
 // ---- The picture ----
 
 void CatenaryTools::leave() {
-    start_.reset();
+    if (!start_) taken_.reset();
     grab_.reset();
     preview_.reset();
     mast_.reset();
@@ -526,6 +529,7 @@ void CatenaryTools::leave() {
 }
 
 void CatenaryTools::forget() {
+    start_.reset();
     leave();
     shown_.clear();
     ground_.reset();
@@ -550,16 +554,26 @@ void CatenaryTools::draw_chosen(const ImVec2 pos, const ImVec2 size) {
 }
 
 bool CatenaryTools::escape() {
-    if (grab_) {
-        grab_.reset();
-        return true;
-    }
-    if (mast_) {
+    if (mast_ && !grab_) {
         mast_.reset();
         return true;
     }
-    if (!start_) return false;
-    start_.reset();
+    return (grab_ || start_) && line_key(false);
+}
+
+bool CatenaryTools::line_key(const bool again) {
+    if (objects_.frame_.tool != Tool::track_objects || objects_.placing != TrackPlacing::catenary) return false;
+    if (grab_) {
+        if (!again) grab_.reset();
+        return true;
+    }
+    if (again) {
+        if (!taken_) return start_.has_value();
+        start_ = std::exchange(taken_, std::nullopt);
+    } else {
+        taken_ = std::exchange(start_, std::nullopt);
+        if (!taken_) return false; // the project's step goes first now
+    }
     preview_.reset();
     return true;
 }
@@ -585,6 +599,17 @@ void CatenaryTools::draw_in_picture(const ImVec2 pos, const ImVec2 size, const b
     const bool click = hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !io.KeyAlt;
     const auto place = cursor ? objects_.track_place(*cursor, objects_.reach) : std::nullopt;
     const auto on_rails = [](const track::TrackPose& pose) { return pose.position + glm::dvec3{0.0, track::catenary_rail_top, 0.0}; };
+
+    // The rails under the start gone meanwhile (another tool, an undo).
+    if (start_) {
+        const auto* object = s->find(start_->track);
+        const auto path = object ? track::track_path(*object, start_->path, objects_.pieces()) : std::nullopt;
+        if (!path || start_->distance > path->length + 1.0) {
+            start_.reset();
+            preview_.reset();
+            look::toast(look::Icon::info, tr("The rails where the line started are gone: start again."));
+        }
+    }
 
     // The stretches: the mast under the mouse, the chosen one's wires and ends.
     const auto key = chosen();
@@ -719,6 +744,7 @@ void CatenaryTools::draw_in_picture(const ImVec2 pos, const ImVec2 size, const b
         const auto from = *start_;
         const auto done = draw(from, to, next, {}, error);
         result_ = done ? notes : error;
+        if (!done) return; // its start stays
         start_.reset();
         preview_.reset();
         return;
@@ -749,6 +775,7 @@ void CatenaryTools::draw_in_picture(const ImVec2 pos, const ImVec2 size, const b
     say(tr("Click: the line's start."));
     if (click) {
         start_ = TrackSpot{place->track, place->path, place->distance};
+        taken_.reset();
         result_.clear();
         world->choose_none();
     }
@@ -758,31 +785,35 @@ void CatenaryTools::draw_in_picture(const ImVec2 pos, const ImVec2 size, const b
 
 bool CatenaryTools::settings_ui(CatenarySettings& settings) {
     bool changed = false;
-    ui::wrapped_text(tr("The masts' model"));
+    look::form_wide(tr("The masts' model"));
     changed = model_field("##catenary_mast", tr("openRTS's own; drag a model here from the Assets window"), settings.mast) || changed;
     const std::array<std::pair<const char*, CatenarySide>, 3> side_words{
         {{tr("where there is room"), CatenarySide::automatic}, {tr("on the right"), CatenarySide::right}, {tr("on the left"), CatenarySide::left}}};
+    look::begin_form("##catenary_form", label_share);
     changed = choice_row(tr("The masts stand"), "##catenary_side", side_words, settings.side) || changed;
+    look::end_form();
     bool by_radius = settings.span == 0.0;
-    if (ui::wrapped_checkbox(tr("Spans by the curves' radius"), &by_radius)) {
+    if (look::checkbox(tr("Spans by the curves' radius"), &by_radius)) {
         settings.span = by_radius ? 0.0 : 50.0;
         changed = true;
     }
+    look::begin_form("##catenary_spans", label_share);
     if (!by_radius) changed = number_row(tr("The longest span, m"), "##catenary_span", settings.span, 5.0, 10.0, "%.0f") || changed;
     changed = number_row(tr("The wire over the rails, m"), "##catenary_height", settings.height, 0.05, 0.25, "%.2f") || changed;
+    look::end_form();
     if (!ImGui::CollapsingHeader((std::string(tr("More")) + "###catenary_more").c_str())) return changed;
     const std::array<std::pair<const char*, CatenaryCurrent>, 3> current_words{{{tr("alternating, 25 kV"), CatenaryCurrent::alternating},
                                                                                 {tr("direct, 3 kV"), CatenaryCurrent::direct},
                                                                                 {tr("no current"), CatenaryCurrent::none}}};
+    look::begin_form("##catenary_more_form", label_share);
     changed = choice_row(tr("The current"), "##catenary_current", current_words, settings.current) || changed;
     const std::array<std::pair<const char*, std::uint32_t>, 3> wire_words{{{tr("by the current"), 0u}, {tr("one"), 1u}, {tr("two"), 2u}}};
     changed = choice_row(tr("Contact wires"), "##catenary_wires", wire_words, settings.wires) || changed;
     changed = number_row(tr("The messenger wire over the contact one, m"), "##catenary_drop", settings.drop, 0.1, 0.5, "%.2f") || changed;
     changed = number_row(tr("From the track's axis to the masts, m"), "##catenary_away", settings.away, 0.1, 0.5, "%.2f") || changed;
-    if (!settings.mast.empty()) {
-        changed = number_row(tr("The model turned, degrees"), "##catenary_turn", settings.mast_turn, 90.0, 180.0, "%.0f") || changed;
-        changed = ui::wrapped_checkbox(tr("openRTS's brackets on the model"), &settings.brackets) || changed;
-    }
+    if (!settings.mast.empty()) changed = number_row(tr("The model turned, degrees"), "##catenary_turn", settings.mast_turn, 90.0, 180.0, "%.0f") || changed;
+    look::end_form();
+    if (!settings.mast.empty()) changed = look::checkbox(tr("openRTS's brackets on the model"), &settings.brackets) || changed;
     return changed;
 }
 
@@ -795,13 +826,15 @@ void CatenaryTools::mast_ui(const ObjectKey& key, const track::TrackCatenary& li
     const std::array<std::pair<const char*, track::TrackSide>, 2> side_words{
         {{tr("on the right"), track::TrackSide::right}, {tr("on the left"), track::TrackSide::left}}};
     double away = support.away;
+    look::begin_form("##mast_form", label_share);
     bool given = choice_row(tr("It stands"), "##mast_side", side_words, side);
     given = number_row(tr("From the track's axis, m"), "##mast_away", away, 0.1, 0.5, "%.2f") || given;
+    look::end_form();
     if (given) {
         result_ = set_mast(key, index, side, away);
         return;
     }
-    if (support.held && ImGui::Button(tr("Back to its own place"))) {
+    if (support.held && look::button(look::Icon::undo, tr("Back to its own place"))) {
         result_ = free_mast(key, index);
         mast_.reset();
     }
@@ -832,6 +865,7 @@ void CatenaryTools::draw_ui() {
                 const ObjectKey of{SceneKey::track_scene(), object->id()};
                 if (ImGui::Selectable(World::label(*object).c_str(), key == of, ImGuiSelectableFlags_SpanAllColumns)) {
                     start_.reset();
+                    taken_.reset();
                     grab_.reset();
                     world->choose(std::span(&of, 1));
                     camera_over(objects_.frame_, object->transform().position, 120.0);
@@ -857,7 +891,11 @@ void CatenaryTools::draw_ui() {
     } pop;
     ImGui::SeparatorText(tr("The chosen line"));
     std::string name = object->name;
-    if (text_row(tr("Name"), "##catenary_name", name)) {
+    look::begin_form("##catenary_name_form", label_share);
+    look::form_row(tr("Name"));
+    const bool named = text_field("##catenary_name", name);
+    look::end_form();
+    if (named) {
         result_ = set_name(*key, name);
         return;
     }
@@ -867,19 +905,15 @@ void CatenaryTools::draw_ui() {
         now.faults = faults(*key);
         now.faults_found = true;
     }
-    for (std::size_t i = 0; i < now.faults.size() && i < 4; ++i) {
-        ImGui::PushStyleColor(ImGuiCol_Text, text_bad);
-        ui::wrapped_text(fault_text(now.faults[i]).c_str());
-        ImGui::PopStyleColor();
-    }
+    for (std::size_t i = 0; i < now.faults.size() && i < 4; ++i) look::note(look::Icon::error, fault_text(now.faults[i]).c_str(), look::Tone::bad);
     if (now.faults.size() > 4) ui::wrapped_hint(trf("%zu more", now.faults.size() - 4).c_str());
-    if (!now.faults.empty() && ImGui::Button(tr("Show the place"))) camera_over(objects_.frame_, now.faults.front().position);
-    if (ImGui::Button(tr("Place the masts again"))) {
+    if (!now.faults.empty() && look::button(look::Icon::pin, tr("Show the place"))) camera_over(objects_.frame_, now.faults.front().position);
+    if (look::button(look::Icon::refresh, tr("Place the masts again"))) {
         result_ = lay_again(*key);
         return;
     }
-    ui::same_line_for(tr("Delete"));
-    if (ImGui::Button(tr("Delete"))) {
+    ui::same_line_if_fits(look::button_width(look::Icon::trash, tr("Delete")));
+    if (look::button(look::Icon::trash, tr("Delete"))) {
         world->destroy(std::span(&*key, 1));
         return;
     }

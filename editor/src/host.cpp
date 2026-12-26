@@ -2845,7 +2845,8 @@ struct Host::Impl {
     // back, put again; true: a line has the key, the project's steps wait.
     // Every tool that is given one point after another has its line here.
     bool line_key(const bool again) {
-        return track.line_key(again) || fill.line_key(again) || track_objects.train_paths().line_key(again);
+        return track.line_key(again) || fill.line_key(again) || track_objects.train_paths().line_key(again)
+               || track_objects.contact_lines().line_key(again);
     }
 
     void shortcuts() {

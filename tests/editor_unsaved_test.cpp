@@ -384,34 +384,37 @@ int main() {
             with_ctrl(ImGuiKey_Z);
             check(!there("Beacon"), "all undone");
 
-            // A train path by its rails: the same, and it waits too.
+            // A train path and a contact line by the rails: the same, and they wait too.
             const auto point = [](const glm::dvec3& p) { return R"({"tile_x":0,"tile_z":0,"x":)" + std::to_string(p.x) + R"(,"z":)" + std::to_string(p.z) + "}"; };
-            e.made("track_draw", R"({"points":[)" + point(from) + "," + point(to) + "]}");
-            place("Beacon");
-            place("Undone");
-            with_ctrl(ImGuiKey_Z);
-            tool("track_objects");
-            if (const auto* window = Editor::dialog("###editor_track_objects")) e.press(ImHashStr(ui::tr("a train path"), 0, window->ID));
-            else check(false, "the Track objects window is up");
-            click(0.3f, 0.7f);
-            with_ctrl(ImGuiKey_Y);
-            check(!there("Undone"), "Ctrl+Y with a train path begun redoes nothing else");
-            // The mouse over the picture, the keys in the tool's window: Q is the picture's.
-            ImGui::SetWindowFocus("###editor_track_objects");
-            e.step(2);
-            e.key(ImGuiKey_Q);
-            check(e.state().find("tool:select") != std::string::npos, "Q over the picture with the keys in another window");
-            tool("track_objects");
-            with_ctrl(ImGuiKey_Z);
-            check(there("Beacon"), "a train path begun waits for its tool: its point is taken back, not the object");
-            with_ctrl(ImGuiKey_Y);
-            check(!there("Undone"), "the point put again");
-            with_ctrl(ImGuiKey_Z);
-            check(there("Beacon"), "and taken back");
-            with_ctrl(ImGuiKey_Z);
-            check(!there("Beacon"), "no point left: the project's step before it");
-            with_ctrl(ImGuiKey_Z);
-            check(numbers(ends(), "x").empty(), "all undone again");
+            for (const char* kind : {"a train path", "a contact line"}) {
+                const auto of = std::string(kind) + ": ";
+                e.made("track_draw", R"({"points":[)" + point(from) + "," + point(to) + "]}");
+                place("Beacon");
+                place("Undone");
+                with_ctrl(ImGuiKey_Z);
+                tool("track_objects");
+                if (const auto* window = Editor::dialog("###editor_track_objects")) e.press(ImHashStr(ui::tr(kind), 0, window->ID));
+                else check(false, of + "the Track objects window is up");
+                click(0.3f, 0.7f);
+                with_ctrl(ImGuiKey_Y);
+                check(!there("Undone"), of + "begun, Ctrl+Y redoes nothing else");
+                // The mouse over the picture, the keys in the tool's window: Q is the picture's.
+                ImGui::SetWindowFocus("###editor_track_objects");
+                e.step(2);
+                e.key(ImGuiKey_Q);
+                check(e.state().find("tool:select") != std::string::npos, "Q over the picture with the keys in another window");
+                tool("track_objects");
+                with_ctrl(ImGuiKey_Z);
+                check(there("Beacon"), of + "it waits for its tool: its point is taken back, not the object");
+                with_ctrl(ImGuiKey_Y);
+                check(!there("Undone"), of + "the point put again");
+                with_ctrl(ImGuiKey_Z);
+                check(there("Beacon"), of + "and taken back");
+                with_ctrl(ImGuiKey_Z);
+                check(!there("Beacon"), of + "no point left: the project's step before it");
+                with_ctrl(ImGuiKey_Z);
+                check(numbers(ends(), "x").empty(), of + "all undone again");
+            }
             tool("select");
             io.AddMousePosEvent(-100.0f, -100.0f);
             e.step(3);

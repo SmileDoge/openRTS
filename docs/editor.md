@@ -3592,8 +3592,9 @@ the ground):**
   (the Track objects window, U). A click on the rails starts a stretch, a
   second one ends it; the way between them is found along the rails, and
   the masts, the brackets and the wires over it are shown while the mouse
-  moves, with the number of masts and the length by the cursor. Esc takes
-  the start back.
+  moves, with the number of masts and the length by the cursor. Esc or
+  Ctrl+Z takes the start back, Ctrl+Y puts it again; with another tool it
+  waits, and goes with the rails under it, said so.
 - **The masts place themselves** (`track/catenary_lay.hpp`). The spans go
   by the curves' radius: 65 m on the straight, less where the wire, straight
   from mast to mast, would leave the pantograph (0.45 m from its middle,
