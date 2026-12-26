@@ -131,9 +131,9 @@ void device_checks() {
         check(said.size() == 2 && said[0].second.kind == Kind::terminus && std::abs(said[0].first - 5000.0) < 3.0 &&
                   said[0].second.files == Files{"pered.wav", "c.wav", "veschi.wav"},
               "1000 m before the last: перед конечной, its name, вещи");
-        check(said.size() == 2 && said[1].second.kind == Kind::arrival && std::abs(said[1].first - 5700.0) < 3.0 &&
+        check(said.size() == 2 && said[1].second.kind == Kind::arrival && std::abs(said[1].first - 5800.0) < 3.0 &&
                   said[1].second.files == Files{"c.wav", "konech.wav"},
-              "100 m before its platform: its name, конечная");
+              "at its platform's beginning: its name, конечная");
         // The stop before 700 m from it, passed: its next stop first, then the last ahead.
         said = ride({1000.0, 5300.0, 6000.0}, 5000.0, phrases);
         check(said.size() == 3 && said[0].second.kind == Kind::departure && said[1].second.kind == Kind::terminus &&
@@ -157,22 +157,39 @@ void device_checks() {
         now.carry_on(was);
         check(now.update(5110.0, 20.0f, 0.1f).empty() && now.arrival_files(2) == Files{"c.wav", "konech.wav"}, "carried on: not again");
         // A long platform (testers 2026-12-26: 310-584 m, a short train
-        // standing at its beginning): said before the platform begins.
+        // standing at its beginning): said as the platform begins.
         const auto kept = stops;
         for (const double length : {60.0, 550.0}) {
             stops[1].length = stops[2].length = length;
-            const double lead = (std::max)(200.0, length + 100.0);
+            const double lead = (std::max)(200.0, length);
             said = ride({1000.0, 3000.0, 6000.0}, 3300.0, phrases);
             check(said.size() == 2 && said[0].second.kind == Kind::terminus && std::abs(said[0].first - (std::min)(5000.0, 5600.0 - lead)) < 3.0 &&
                       said[1].second.kind == Kind::arrival && std::abs(said[1].first - (6000.0 - lead)) < 3.0,
-                  "the last stop's platform of " + std::to_string(length) + " m: its announcements before it");
+                  "the last stop's platform of " + std::to_string(length) + " m: its announcements by its beginning");
             SavpeDevice train(stops, {1000.0, 3000.0, 6000.0}, phrases);
             std::vector<double> at_b;
             for (double at = 1500.0; at < 3000.0 - length + 60.0; at += 2.0)
                 for (const auto& a : train.update(at, 20.0f, 0.1f))
                     if (a.kind == Kind::arrival) at_b.push_back(at);
-            check(length < 100.0 ? at_b.size() <= 1 : at_b.size() == 1 && std::abs(at_b[0] - 2350.0) < 3.0,
+            check(length < 100.0 ? at_b.size() <= 1 : at_b.size() == 1 && std::abs(at_b[0] - 2450.0) < 3.0,
                   "a train stopping at the platform's beginning: heard");
+        }
+        // Held 15 m before the platform for a minute (testers
+        // 2026-12-26): nothing said there, the arrival once it goes on.
+        {
+            SavpeDevice train(stops, {1000.0, 3000.0, 6000.0}, phrases);
+            std::vector<std::pair<double, Kind>> said_of_b;
+            const auto step = [&](const double at, const float speed, const float dt) {
+                for (const auto& a : train.update(at, speed, dt)) said_of_b.emplace_back(at, a.kind);
+            };
+            for (double at = 1500.0; at <= 2434.0; at += 2.0) step(at, 5.0f, 0.4f);
+            said_of_b.clear(); // leaving A
+            for (int s = 0; s < 60; ++s) step(2435.0, 0.0f, 1.0f);
+            check(said_of_b.empty(), "held before the platform: nothing said");
+            for (double at = 2436.0; at <= 2600.0; at += 2.0) step(at, 5.0f, 0.4f);
+            check(said_of_b.size() == 1 && said_of_b[0].second == Kind::arrival && std::abs(said_of_b[0].first - 2450.0) < 3.0, "going on: the arrival at its beginning");
+            for (int s = 0; s < 20; ++s) step(2600.0, 0.0f, 1.0f);
+            check(said_of_b.size() == 2 && said_of_b[1].second == Kind::departure, "standing at it: then the next stop");
         }
         // The stop before right in front of a long platform: not while still at it.
         stops[1].length = 200.0;

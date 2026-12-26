@@ -1173,7 +1173,7 @@ double SavpeDevice::beyond(const std::size_t i) const noexcept {
 
 double SavpeDevice::arrival_at(const std::size_t i) const noexcept {
     const double latest = along_[i] - arrival_before;
-    double from = (std::min)(latest, along_[i] - static_cast<double>(stops_[i].length) - arrival_lead);
+    double from = (std::min)(latest, along_[i] - static_cast<double>(stops_[i].length));
     if (i > 0) from = (std::max)(from, (std::min)(latest, along_[i - 1] + beyond(i - 1)));
     if (foretold_at_ && i + 1 == stops_.size()) from = (std::max)(from, (std::min)(latest, *foretold_at_ + terminus_gap));
     return from;
@@ -1312,9 +1312,12 @@ std::vector<SavpeAnnouncement> SavpeDevice::update(const std::optional<double> a
     // Standing at a stop: the welcome at the first one (the train's start),
     // the next stop some 15 s on.
     std::optional<std::size_t> here;
+    // Standing right before a platform, whatever for, it is not at it yet: its
+    // arrival is still to be said (by its place alone, no signal looked at).
+    const auto come = [&](const std::size_t i) { return i == 0 || arrived_[i] || at >= along_[i] - static_cast<double>(stops_[i].length); };
     if (v < standing_speed)
         for (std::size_t i = 0; i < n; ++i)
-            if (zone(i)) here = i;
+            if (zone(i) && come(i)) here = i;
     if (here && here == standing_at_) {
         standing_ += dt;
     } else {

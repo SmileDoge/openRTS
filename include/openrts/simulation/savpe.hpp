@@ -311,7 +311,7 @@ struct SavpeAnnouncement {
     enum class Kind : std::uint8_t {
         welcome,   // at the first stop: "добро пожаловать, поезд следует до" the last, "со всеми остановками"
         departure, // standing ~15 s at a stop (or past it): "следующая" B, "двери закрываются"
-        arrival,   // before the platform (SavpeDevice::arrival_at): its name, "следующая" B, or "конечная"
+        arrival,   // at the platform's beginning (SavpeDevice::arrival_at): its name, "следующая" B, or "конечная"
         terminus,  // ~1000 m before the last one's: "перед конечной", its name, "вещи"
     };
     Kind kind = Kind::arrival;
@@ -322,12 +322,13 @@ struct SavpeAnnouncement {
 class SavpeDevice {
 public:
     // When it speaks (docs/savpe.md, stage 2).
-    // The arrival (arrival_at): so far before the platform begins, and
-    // arrival_before before its far end at the latest. A short train stops
-    // at a long platform's beginning (testers 2026-12-26: Тимашевская-1's
-    // are 310-550 m, Прокопьевск's 584; it never came within 200 m of the
-    // end, nothing was said).
-    static constexpr double arrival_lead = 100.0;    // m before the platform
+    // The arrival (arrival_at): as the leading end comes to the platform,
+    // and arrival_before before its far end at the latest. A short train
+    // stops at a long platform's beginning (testers 2026-12-26:
+    // Тимашевская-1's are 310-550 m, Прокопьевск's 584; it never came within
+    // 200 m of the end, nothing was said). Not sooner: a slow train is long
+    // in coming (testers 2026-12-26, of 100 m before it). By the place
+    // alone: no signal has a part in it.
     static constexpr double arrival_before = 200.0;  // m before the platform's far end
     // The last stop told of ahead (testers 2026-12-25): so far before its far
     // end (terminus_lead before the arrival's place at the latest: a long
@@ -424,8 +425,8 @@ public:
     [[nodiscard]] std::optional<double> along_by_km(float km) const;
     // How far past stop i's far end it is still at it (passed_beyond).
     [[nodiscard]] double beyond(std::size_t i) const noexcept;
-    // Where stop i's arrival is said, metres along the route: arrival_lead
-    // before its platform, arrival_before before its far end at the latest,
+    // Where stop i's arrival is said, metres along the route: at its
+    // platform's beginning, arrival_before before its far end at the latest,
     // not while still at the stop before.
     [[nodiscard]] double arrival_at(std::size_t i) const noexcept;
 

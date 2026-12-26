@@ -145,11 +145,15 @@ the train's route (each stop's far end from `savpe_stops`):
   the first stop the welcome after 3 s ("добро пожаловать" + the last
   stop + "со всеми остановками"), at any stop "следующая Б, двери
   закрываются" by its timer (below);
-- moving, 100 m before a stop's platform begins, 200 m before its far end
-  at the latest, once the stop before is behind: "А, следующая Б", or "А,
-  конечная" at the last one (2026-12-26, testers: on platforms of
+- moving, as the leading end comes to a stop's platform, 200 m before its
+  far end at the latest, once the stop before is behind: "А, следующая Б",
+  or "А, конечная" at the last one (2026-12-26, testers: on platforms of
   310-580 m a short train stands at the beginning and never came within
-  200 m of the far end, so nothing was said);
+  200 m of the far end, so nothing was said; 100 m before the platform was
+  too soon for a slow train). By the place alone, whatever the signals
+  show. A train held right
+  before the platform is not at the stop: its arrival is said once it goes
+  on;
 - moving, 1000 m before the last stop's far end (2026-12-25, testers;
   with a platform over 500 m, 400 m before its arrival): "перед конечной",
   its name, "вещи", when there is a `перед конечной` file (below). With the
