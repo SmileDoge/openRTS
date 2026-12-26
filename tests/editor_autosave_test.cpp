@@ -109,7 +109,6 @@ int main() {
 
     // The Model window's edits: the viewer's part, played by the test.
     std::vector<editor::ModelEdit> models;
-    std::uint16_t port = static_cast<std::uint16_t>(47000 + std::chrono::steady_clock::now().time_since_epoch().count() / 1000 % 600);
     // Till all that is not saved is in the copy, or nothing is left to do.
     const auto settled = [&](Editor& e) {
         const auto began = std::chrono::steady_clock::now();
@@ -117,12 +116,16 @@ int main() {
         // (It looks at what is not saved four times a second. The thread that
         // writes the copy gives way to every other: on a computer busy with a
         // build it waits long.)
-        constexpr std::chrono::seconds longest{240};
+        // Once in vain is enough: the test ends in minutes then too.
+        static std::chrono::seconds longest{240};
         while (gone() < std::chrono::milliseconds(400) || (e.state().find("settled:true") == std::string::npos && gone() < longest)) {
             e.step();
             std::this_thread::sleep_for(std::chrono::milliseconds(3));
         }
-        check(gone() < longest, "the copy is made in time: " + e.state());
+        if (gone() >= longest) {
+            check(false, "the copy is made in time: " + e.state());
+            longest = std::chrono::seconds{2};
+        }
         e.step(3);
     };
     const auto open = [&](const fs::path& project, const double seconds) {
@@ -132,7 +135,8 @@ int main() {
         e->vfs.mount_directory(game / "TRAINS", {.mount_point = *core::VirtualPath::parse("TRAINS")});
         e->vfs.build_index();
         e->content = assets::RouteContent::open(e->vfs, *core::VirtualPath::parse("ROUTES/Auto_a"));
-        e->port = ++port;
+        e->port = tests::free_port();
+        check(e->port != 0, "a free port");
         e->bridge.unsaved_model = [&] { return models.empty() ? std::string() : models.front().shape; };
         e->bridge.model_edits = [&] { return models; };
         e->bridge.put_model_back = [&](const editor::ModelEdit& edit) {

@@ -108,7 +108,7 @@ int main() {
         e.vfs.build_index();
         e.content = assets::RouteContent::open(e.vfs, *core::VirtualPath::parse("ROUTES/Unsaved_a"));
         check(e.content != nullptr, "the built route opens");
-        e.port = static_cast<std::uint16_t>(48300 + std::chrono::steady_clock::now().time_since_epoch().count() / 1000 % 900);
+        e.port = tests::free_port();
         std::string material, saved_material;
         e.bridge.unsaved_model = [&] { return material; };
         e.bridge.save_model = [&] {

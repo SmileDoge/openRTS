@@ -47,6 +47,15 @@ inline void overwrite_freed_imgui() {
         });
 }
 
+// A port nothing listens on now. One made up may be another program's, whose
+// answers are then taken for the editor's (Windows' remote management on
+// 47001, on the build server).
+[[nodiscard]] inline std::uint16_t free_port() {
+    mcp::HttpServer server;
+    std::string error;
+    return server.start(0, [](const mcp::HttpRequest&) { return mcp::HttpResponse{}; }, error) ? server.port() : std::uint16_t{0};
+}
+
 struct Editor {
     static constexpr const char* token = "editor-test";
     // What a check of the harness itself says (the test's check()).
