@@ -266,6 +266,49 @@ int main() {
         (void)world.take_changes();
     }
 
+    // The names: a track's length where it was given none, or an old one
+    // named by its undo step, in either language; a group's count.
+    {
+        const auto track_key = editor::SceneKey::track_scene();
+        const auto track = world.make_object(track_key, "");
+        check(track.has_value(), "a track made");
+        if (track) {
+            auto* object = world.find(*track);
+            object->add<track::TrackAlignment>().points = {{.position = {0.0, 0.0}}, {.position = {300.0, 400.0}}};
+            const auto length = ui::trf("Track, %.0f m", 500.0);
+            check(editor::World::label(*object) == length, "named by its length: " + editor::World::label(*object));
+            for (const char* name : {"Draw track", "Нарисовать путь", "Track beside", "Путь рядом", "formula"}) {
+                object->name = name;
+                check(editor::World::own_name(*object).empty() && editor::World::label(*object) == length, std::string("a step's name is none: ") + name);
+            }
+            check(editor::World::track_label(object, 0) == length, "an item's line names no path of a drawn track");
+            object->name = "Draw track 2";
+            check(editor::World::own_name(*object) == "Draw track 2" && editor::World::label(*object) == "Draw track 2", "a name given stays");
+            object->get<track::TrackAlignment>()->points.back().position = {600.0, 800.0};
+            object->name.clear();
+            check(editor::World::label(*object) == ui::trf("Track, %.0f m", 1000.0), "its length again when it changed: " + editor::World::label(*object));
+            world.cancel();
+        }
+        check(!editor::World::track_label(nullptr, 3).empty(), "a track that is gone");
+        const editor::RoutePose at{.tile_x = 6, .tile_z = 6};
+        const auto one = world.create_model("SHAPES/a.s", at, "one", error), two = world.create_model("SHAPES/a.s", at, "two", error);
+        const auto group = one && two ? world.group(std::vector{*one, *two}) : std::nullopt;
+        check(group && world.find(*group)->name.empty() && editor::World::label(*world.find(*group)) == ui::trf("Group, objects: %zu", std::size_t{2}),
+              "a group with no name");
+        if (group) {
+            auto* object = world.find(*group);
+            object->name = "Сгруппировать";
+            check(editor::World::own_name(*object).empty(), "a group named by its step has none");
+            object->name.clear();
+            world.choose_none();
+            world.choose_all(editor::SceneKey::tile(6, 6));
+            check(world.choice().size() == 3, "all of a tile chosen: " + std::to_string(world.choice().size()));
+            world.choose_none();
+            for (int i = 0; i < 3; ++i) world.undo().undo();
+        }
+        (void)world.take_changes();
+    }
+
     // Saved: the changed scenes written, read back by the next World.
     check(!world.unsaved().empty(), "unsaved scenes");
     check(world.save(error), "saved: " + error);

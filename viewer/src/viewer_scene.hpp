@@ -521,6 +521,9 @@ public:
     // and stood on as it has it; `after_files` true: the tiles it holds
     // unsaved given again after the route's files were read again.
     virtual void apply_editor_terrain(const editor::TerrainUpdate&) {}
+    // The Edit tab's picture: ground under the horizon where there is none
+    // (openRTS's own sky draws it), not the haze's white.
+    virtual void show_bare_ground(bool) {}
     // The route's terrain files changed since asked last (a build).
     [[nodiscard]] virtual bool take_terrain_files_changed() { return false; }
     [[nodiscard]] virtual std::vector<EditorObjectId> editor_object_ids() const { return {}; }

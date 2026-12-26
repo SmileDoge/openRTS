@@ -4,6 +4,7 @@
 // the save would have been without the end. The other answers, the ordinary
 // save and close, two editors, a damaged copy.
 
+#include <openrts/assets/scatter.hpp>
 #include <openrts/core/json5.hpp>
 #include <openrts/core/vfs.hpp>
 #include <openrts/project/autosave.hpp>
@@ -160,11 +161,11 @@ int main() {
     };
     // The project as the disk has it if the editor's process is killed now
     // (its lock goes with it).
-    const auto killed = [&](const char* name) {
+    const auto killed = [&](const char* name, const fs::path& of) {
         const auto to = scratch / name / "Auto_a";
         fs::create_directories(to);
-        for (const auto& entry : fs::recursive_directory_iterator(root)) {
-            const auto target = to / entry.path().lexically_relative(root);
+        for (const auto& entry : fs::recursive_directory_iterator(of)) {
+            const auto target = to / entry.path().lexically_relative(of);
             if (entry.is_directory()) fs::create_directories(target);
             else if (entry.path().filename() != "lock") {
                 fs::copy_file(entry.path(), target);
@@ -227,11 +228,11 @@ int main() {
         e->made("terrain_stroke", R"({"brush":"raise","points":[{"tile_x":0,"tile_z":0,"x":200,"z":-200}],"radius":20})");
         const auto second = copied(*e);
         check(second > first, "and one more of what changed since: " + std::to_string(first) + ", " + std::to_string(second) + e->state().substr(0, 3000));
-        crash = killed("crash");
-        crash2 = killed("crash2");
-        crash3 = killed("crash3");
-        crash4 = killed("crash4");
-        crash5 = killed("crash5");
+        crash = killed("crash", root);
+        crash2 = killed("crash2", root);
+        crash3 = killed("crash3", root);
+        crash4 = killed("crash4", root);
+        crash5 = killed("crash5", root);
 
         // Without the end: saved.
         e->made("objects_history", R"({"action":"save"})");
@@ -394,6 +395,29 @@ int main() {
         const auto now = files_of(crash4);
         check(now.at("Scenes/tiles/0_0.scene.json5") == mine && now.at("Scenes/track.scene.json5") == saved.at("Scenes/track.scene.json5"), "what was saved later stays, the rest is put back");
         models.clear();
+    }
+
+    // A tile of planting the copy has already, then a road cleared through it:
+    // the next copy has it as it is now.
+    {
+        const auto e = open(crash3, 0.0);
+        if (text(*e, question)) e->button(question, "Open what was saved");
+        const auto planted = [&](const char* name) {
+            const auto project = project::load_project(killed(name, crash3), error);
+            const auto found = project ? project::find_autosave(*project) : project::AutosaveFound{};
+            if (found.copy)
+                for (const auto& part : found.copy->parts)
+                    for (const auto& file : part.files)
+                        if (file.path == "Scatter/0_0.scatter.json5") return assets::parse_scatter_tile(file.bytes, "0_0.scatter.json5").instances.size();
+            return std::size_t{0};
+        };
+        e->made("scatter_stroke", R"({"points":[{"tile_x":0,"tile_z":0,"x":500,"z":-500}],"models":[{"model":"SHAPES/oak.s","share":1}],"radius":40,"density":3,"seed":5})");
+        (void)copied(*e);
+        const auto before = planted("road");
+        e->made("road_draw", R"({"points":[{"tile_x":0,"tile_z":0,"x":440,"z":-500},{"tile_x":0,"tile_z":0,"x":560,"z":-500}]})");
+        (void)copied(*e);
+        const auto after = planted("road2");
+        check(before > 50 && after > 0 && after < before, "a road's clearing is in the next copy: " + std::to_string(before) + ", " + std::to_string(after));
     }
 
     ImGui::DestroyContext();

@@ -505,7 +505,7 @@ TrackLaid TrackTools::draw_alignment(const std::optional<track::MagnetTarget>& f
         laid.error = tr("an alignment needs two points (or a connector and a point)");
         return laid;
     }
-    const auto key = world->make_object(track_key, name);
+    const auto key = world->make_object(track_key, {}); // (World::label names it by its length)
     if (!key) {
         laid.error = trf("the track scene did not read: %s", world->load_error(track_key).c_str());
         return laid;
@@ -583,7 +583,7 @@ TrackLaid TrackTools::lay_formula(track::FormulaText text, const std::optional<t
         laid.error = tr("the formulas have mistakes");
         return laid;
     }
-    const auto key = world->make_object(track_key, "formula");
+    const auto key = world->make_object(track_key, {});
     if (!key) {
         laid.error = trf("the track scene did not read: %s", world->load_error(track_key).c_str());
         return laid;
@@ -794,7 +794,7 @@ std::string TrackTools::split_bundle(const ObjectKey& key, const std::string& na
         }
     }
     if (deviation) *deviation = worst;
-    const std::string base = world->label(*object);
+    const std::string base = World::own_name(*object);
     const auto joints = bundle->tracks;
     world->touch(key);
     std::vector<ObjectKey> runs, links;
@@ -802,9 +802,10 @@ std::string TrackTools::split_bundle(const ObjectKey& key, const std::string& na
     const std::size_t run_count = shape->runs().size();
     for (std::size_t i = 0; i < curves.size(); ++i) {
         const auto& run = *curves[i];
-        const auto made_key = world->make_object(key.scene, i < run_count ? trf("%s: track %u", base.c_str(), run.track + 1)
-                                                                          : trf("%s: crossover %u", base.c_str(),
-                                                                                static_cast<unsigned>(*run.from_crossover + 1)));
+        const auto made_key = world->make_object(key.scene, base.empty()    ? std::string()
+                                                            : i < run_count ? trf("%s: track %u", base.c_str(), run.track + 1)
+                                                                            : trf("%s: crossover %u", base.c_str(),
+                                                                                  static_cast<unsigned>(*run.from_crossover + 1)));
         if (!made_key) {
             world->cancel();
             return "the track scene did not take a new object";
@@ -1323,6 +1324,8 @@ std::string TrackTools::status() const {
     if (!preview_line_.empty()) {
         auto line = preview_line_;
         std::replace(line.begin(), line.end(), '\n', ' ');
+        // (The window has the keys on its buttons.)
+        if (drawing_) line = std::string(tr("double click: the end")) + "; " + line;
         return line;
     }
     return last_result_;
@@ -1533,7 +1536,7 @@ void TrackTools::formula_ui() {
     if (component) {
         const auto* object = world->find(*formula_object_);
         ui::wrapped_text(trf("Editing %s: changes go to it as they are typed; with a mistake it keeps its last good shape.",
-                             object->name.c_str())
+                             World::label(*object).c_str())
                              .c_str());
         if (ImGui::Button(tr("Lay a new one (choose nothing)"))) world->choose_none();
     }

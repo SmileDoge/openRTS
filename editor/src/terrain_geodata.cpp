@@ -676,7 +676,7 @@ void TerrainTools::draw_geodata_map() {
     }
     ui::dockable_next_window();
     ImGui::SetNextWindowSize({ui::look::px(760.0f), ui::look::px(680.0f)}, ImGuiCond_FirstUseEver);
-    const std::string title = std::string(tr("Relief from a map")) + "###editor_geodata_map";
+    const std::string title = std::string(tr("Real relief: choose on a map")) + "###editor_geodata_map";
     if (!ImGui::Begin(title.c_str(), &g.map_open)) {
         ImGui::End();
         return;

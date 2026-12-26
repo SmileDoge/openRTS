@@ -1420,6 +1420,7 @@ public:
             sky.elapsed = clock.elapsed * std::clamp(clock.time_speed, 0.0f, 60.0f);
             // The dynamic weather's storm darkens the clouds as it gathers.
             sky.storm = dynamic_weather_ ? std::clamp(weather_cycle().shown.storm, 0.0f, 1.0f) : storm_ ? 1.0f : 0.0f;
+            if (bare_ground_) sky.ground_below = (std::max)(static_cast<float>(camera_position.y), 2.0f);
             sky.flash_id = sky_flash_id_;
             sky.flash_at = sky_flash_at_;
             sky.flash = sky_flash_;
@@ -3860,6 +3861,7 @@ private:
     [[nodiscard]] bool take_terrain_files_changed() override { return std::exchange(terrain_files_changed_, false); }
 #endif
     bool terrain_files_changed_ = false;
+    void show_bare_ground(const bool on) override { bare_ground_ = on; }
     // The ground asked with no trains' view (editor_ground): a route with no track.
     mutable std::unique_ptr<assets::HeightField> own_ground_;
 
@@ -4916,6 +4918,7 @@ private:
     std::uint64_t test_strikes_made_ = 0;
     std::unordered_map<std::uint64_t, std::vector<renderer::LightningSegment>> lightning_channels_;
     glm::vec4 flash_light_{0.0f};       // ModelLighting::flash
+    bool bare_ground_ = false;          // NativeSkyFrame's ground_below
     std::uint64_t sky_flash_id_ = 0;    // NativeSkyFrame's flash
     glm::vec3 sky_flash_at_{0.0f};
     float sky_flash_ = 0.0f;

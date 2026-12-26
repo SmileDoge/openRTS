@@ -417,10 +417,9 @@ void TrackObjectTools::crossing_chosen_ui(const ObjectKey& key, scene::Object& o
     ui::wrapped_text(trf("Its items: %zu; road items: %zu (the road database's, kept as they are)", c->items.size(), c->road_items.size()).c_str());
     for (std::size_t i = 0; i < c->items.size(); ++i) {
         const auto& item = c->items[i];
-        const auto* t = object.scene().find(item.track.id);
         const std::string line = item.kept ? trf("item %s: kept as the route's TDB has it", item.item ? std::to_string(*item.item).c_str() : "?")
-                                           : trf("%s, path %u, %.1f m; item %s", t ? World::label(*t).c_str() : tr("(its track is gone)"), item.path,
-                                                 item.distance, item.item ? std::to_string(*item.item).c_str() : tr("(the build gives one)"));
+                                           : trf("%s, %.1f m; item %s", World::track_label(object.scene().find(item.track.id), item.path).c_str(), item.distance,
+                                                 item.item ? std::to_string(*item.item).c_str() : tr("(the build gives one)"));
         ui::wrapped_text(line.c_str());
     }
     double_row(tr("Tracks within, m"), "##crossing_again_abreast", crossing_abreast, 1.0, 5.0, "%.1f");

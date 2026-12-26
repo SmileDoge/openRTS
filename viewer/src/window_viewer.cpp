@@ -5633,6 +5633,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                     camera.min_far = 0.0f;
                 }
                 cameras_swapped = edit_view;
+                scene.show_bare_ground(edit_view);
                 // Whatever the buttons were doing ends with the tab.
                 input.fly_looking = input.orbit_left = input.orbit_right = input.orbit_dragging = false;
                 input.editor_orbit = input.editor_pan = false;

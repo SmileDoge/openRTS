@@ -5,6 +5,7 @@
 #include <openrts/assets/route_content.hpp>
 #include <openrts/assets/world_scene.hpp>
 #include <openrts/core/core.hpp>
+#include <openrts/core/hash.hpp>
 #include <openrts/core/virtual_path.hpp>
 #include <openrts/project/build.hpp>
 #include <openrts/project/files.hpp>
@@ -13,9 +14,11 @@
 #include <openrts/ui/text.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <fstream>
 #include <iterator>
+#include <optional>
 #include <system_error>
 #include <unordered_set>
 
@@ -230,7 +233,12 @@ struct ScatterField::Tile {
     std::vector<std::vector<std::uint32_t>> buckets;             // the instances' numbers by 16 m squares
     std::unordered_map<std::string, std::uint16_t> models;       // a model's name (case folded) -> its index
     std::uint32_t next_id = 1;
-    bool changed = false; // since it was read or saved
+    // What it holds, in whatever order: the instances' own numbers summed up.
+    // A stroke undone gives the number there was, and nothing to save.
+    std::uint64_t sum = 0;
+    std::optional<std::uint64_t> saved = 0;  // its source's (none: not known, saved again)
+    std::vector<std::uint64_t> model_numbers;
+    [[nodiscard]] bool changed() const noexcept { return saved != sum; }
     std::uint64_t version = 0; // another whenever it holds something else
     bool file = false;    // the project has its source
     std::string error;    // its source does not read: left as it is
@@ -239,7 +247,25 @@ struct ScatterField::Tile {
         if (buckets.empty()) buckets.resize(static_cast<std::size_t>(bucket_count) * bucket_count);
         return buckets[static_cast<std::size_t>(bucket_of(z)) * bucket_count + static_cast<std::size_t>(bucket_of(x))];
     }
+    [[nodiscard]] std::uint64_t number(const assets::ScatterInstance& instance) {
+        while (model_numbers.size() < data.models.size()) model_numbers.push_back(core::hash64(core::fold_case(data.models[model_numbers.size()])));
+        std::uint64_t h = instance.model < model_numbers.size() ? model_numbers[instance.model] : 0;
+        for (const std::uint32_t part : {instance.id, std::uint32_t{instance.turn}, std::bit_cast<std::uint32_t>(instance.x), std::bit_cast<std::uint32_t>(instance.y),
+                                         std::bit_cast<std::uint32_t>(instance.z), std::bit_cast<std::uint32_t>(instance.size),
+                                         std::bit_cast<std::uint32_t>(instance.lean_x), std::bit_cast<std::uint32_t>(instance.lean_z)}) {
+            h = (h ^ part) * 0x9e3779b97f4a7c15ull;
+            h ^= h >> 32;
+        }
+        return h;
+    }
+    // After its models' names changed.
+    void count_again() {
+        model_numbers.clear();
+        sum = 0;
+        for (const auto& instance : data.instances) sum += number(instance);
+    }
     void insert(const assets::ScatterInstance& instance) {
+        sum += number(instance);
         index[instance.id] = static_cast<std::uint32_t>(data.instances.size());
         data.instances.push_back(instance);
         bucket(instance.x, instance.z).push_back(instance.id);
@@ -254,6 +280,8 @@ struct ScatterField::Tile {
         index.clear();
         buckets.clear();
         models.clear();
+        model_numbers.clear();
+        sum = 0;
         for (std::size_t m = 0; m < data.models.size(); ++m) models.emplace(core::fold_case(data.models[m]), static_cast<std::uint16_t>(m));
         data.instances.reserve(instances.size());
         index.reserve(instances.size());
@@ -265,6 +293,7 @@ struct ScatterField::Tile {
         const auto at = found->second;
         const auto instance = data.instances[at];
         if (was) *was = instance;
+        sum -= number(instance);
         auto& ids = bucket(instance.x, instance.z);
         if (const auto it = std::find(ids.begin(), ids.end(), id); it != ids.end()) {
             *it = ids.back();
@@ -328,8 +357,6 @@ struct ScatterField::Stroke {
     // The tiles the game had nothing of when the stroke came to them: made
     // for it at every step (it reads them while the stroke goes on).
     std::set<TileKey> fresh;
-    // The tiles saved while it went on, with what it had done so far.
-    std::set<TileKey> saved;
     std::size_t planted = 0, removed = 0;
     bool full = false;
     std::string error;
@@ -436,6 +463,7 @@ void ScatterField::load(const TileKey& key, Tile& tile) {
         return;
     }
     tile.take(std::move(parsed), key);
+    tile.saved = tile.sum;
     // What the game shows of it (the built route's) made this.
     const auto before = changes_.size();
     retarget(key, built_placements(content_.get(), key), placements_of(tile.data));
@@ -501,7 +529,7 @@ std::vector<ScatterField::TileKey> ScatterField::unsaved_tiles() const {
     std::vector<TileKey> out;
     // (A tile emptied again that never had a source has nothing to save.)
     for (const auto& [key, tile] : tiles_)
-        if (tile->changed && tile->error.empty() && (tile->file || !tile->data.instances.empty())) out.push_back(key);
+        if (tile->changed() && tile->error.empty() && (tile->file || !tile->data.instances.empty())) out.push_back(key);
     return out;
 }
 
@@ -518,6 +546,10 @@ void ScatterField::rename_files(
         const auto references = project::scatter_references({}, data).references;
         const auto were = data.models;
         if (project::rename_in_scatter(data, project::names_by_place(references, names(key, references))) == 0) continue;
+        // The files were renamed in its source too.
+        const bool changed = tile->changed();
+        tile->count_again();
+        tile->saved = changed ? std::nullopt : std::optional(tile->sum);
         tile->version = ++versions_;
         tile->models.clear();
         for (std::size_t m = 0; m < data.models.size(); ++m) tile->models.emplace(core::fold_case(data.models[m]), static_cast<std::uint16_t>(m));
@@ -533,7 +565,7 @@ bool ScatterField::save(std::string& error) {
     if (folder_.empty()) return true;
     std::error_code ec;
     for (auto& [key, tile] : tiles_) {
-        if (!tile->changed || !tile->error.empty()) continue;
+        if (!tile->changed() || !tile->error.empty()) continue;
         const auto name = assets::scatter_tile_name(key.first, key.second);
         const auto file = folder_ / core::utf8_path(name);
         if (tile->data.instances.empty()) {
@@ -552,8 +584,7 @@ bool ScatterField::save(std::string& error) {
             }
             tile->file = true;
         }
-        tile->changed = false;
-        if (stroke_) stroke_->saved.insert(key);
+        tile->saved = tile->sum;
     }
     return true;
 }
@@ -611,7 +642,6 @@ bool ScatterField::restore(const project::AutosaveCopy& copy, std::string& error
         if (!tile || !tile->error.empty()) continue; // its file is not to be written over
         const auto before = placements_of(tile->data);
         tile->take(std::move(parsed), key);
-        tile->changed = true;
         tile->version = ++versions_;
         retarget(key, before, placements_of(tile->data));
     }
@@ -821,7 +851,6 @@ void ScatterField::apply(const Patch& patch, const bool undo) {
         if (!tile) continue;
         for (const auto& instance : undo ? part.added : part.removed) remove(key, *tile, instance.id);
         for (const auto& instance : undo ? part.removed : part.added) add(key, *tile, instance);
-        tile->changed = true;
         tile->version = ++versions_;
         if (world_) world_->touch_tile(key.first, key.second);
     }
@@ -840,7 +869,7 @@ ScatterResult ScatterField::end(const std::string& name) {
     }
     const auto patch = std::make_shared<const Patch>(std::move(stroke->patch));
     for (const auto& [key, _] : patch->tiles) {
-        if (auto* tile = find(key, false)) tile->changed = true, tile->version = ++versions_;
+        if (auto* tile = find(key, false)) tile->version = ++versions_;
         // The tile the game reads when it comes near again.
         if (world_) world_->touch_tile(key.first, key.second);
     }
@@ -855,15 +884,7 @@ void ScatterField::cancel() {
     if (!stroke_) return;
     const auto stroke = std::move(stroke_);
     stroke_.reset();
-    const auto was_changed = [&](const TileKey& key) {
-        const auto it = tiles_.find(key);
-        return it != tiles_.end() && it->second->changed;
-    };
-    std::map<TileKey, bool> changed;
-    for (const auto& [key, _] : stroke->patch.tiles) changed[key] = was_changed(key) || stroke->saved.contains(key);
     apply(stroke->patch, true);
-    for (const auto& [key, was] : changed)
-        if (const auto it = tiles_.find(key); it != tiles_.end()) it->second->changed = was;
     if (world_ && world_->stepping()) world_->cancel();
 }
 
@@ -900,7 +921,7 @@ std::size_t ScatterField::clear_along(const std::span<const RoutePoint> line, co
     if (stroke->removed == 0) return 0;
     const auto patch = std::make_shared<const Patch>(std::move(stroke->patch));
     for (const auto& [key, _] : patch->tiles) {
-        if (auto* tile = find(key, false)) tile->changed = true, tile->version = ++versions_;
+        if (auto* tile = find(key, false)) tile->version = ++versions_;
         world_->touch_tile(key.first, key.second);
     }
     world_->add_to_step([this, patch] { apply(*patch, true); }, [this, patch] { apply(*patch, false); }, patch->bytes());
@@ -969,12 +990,12 @@ void ScatterField::ground_changed(const RouteArea& area) {
                         seated.y = static_cast<float>(*height);
                         assets::round_scatter(seated);
                         if (seated.y == instance.y) continue;
+                        tile->sum += tile->number(seated) - tile->number(instance);
                         instance = seated;
                         changes_.push_back({key.first, key.second, assets::scatter_uid_base + id, assets::scatter_placement(tile->data, instance)});
                         moved = true;
                     }
             if (moved) {
-                tile->changed = true;
                 tile->version = ++versions_;
                 // Made again for the game when the ground is left alone (settle).
                 unsettled_.insert(key);

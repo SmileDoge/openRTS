@@ -29,6 +29,7 @@
 #include <openrts/scene/prefab.hpp>
 #include <openrts/scene/scene_file.hpp>
 #include <openrts/ui/game_view.hpp>
+#include <openrts/ui/layout.hpp>
 #include <openrts/ui/look.hpp>
 #include <openrts/ui/text.hpp>
 
@@ -1654,10 +1655,10 @@ struct Host::Impl {
                 std::vector<ObjectKey> choice(objects.world().choice().begin(), objects.world().choice().end());
                 if (ImGui::MenuItem(tr("Duplicate"), "Ctrl+D", false, any)) objects.world().duplicate(choice);
                 if (ImGui::MenuItem(tr("Delete"), "Delete", false, any)) objects.world().destroy(choice);
-                if (ImGui::MenuItem(tr("Group"), "Ctrl+G", false, any)) objects.world().group(choice, tr("Group"));
+                if (ImGui::MenuItem(tr("Group"), "Ctrl+G", false, any)) objects.world().group(choice);
                 if (ImGui::MenuItem(tr("Make a prefab..."), nullptr, false, any)) objects.ask_prefab();
                 if (ImGui::MenuItem(tr("Choose the same models"), nullptr, false, any)) objects.world().choose_same_model();
-                if (ImGui::MenuItem(tr("Choose all in these scenes"), "Ctrl+A", false, any)) objects.world().choose_all();
+                if (ImGui::MenuItem(any ? tr("Choose all in these scenes") : tr("Choose all in the camera's tile"), "Ctrl+A", false, objects.world().active())) objects.choose_all();
                 if (ImGui::MenuItem(tr("Choose nothing"), "Esc", false, any)) objects.world().choose_none();
             } else if (ImGui::MenuItem(tr("Choose nothing"), "Esc", false, tab == Tab::edit && !frame.selection.empty())) {
                 commands.deselect = true;
@@ -3058,41 +3059,48 @@ struct Host::Impl {
 
     void mcp_panel() {
         ui::dockable_next_window();
-        ImGui::SetNextWindowSize({560.0f, 300.0f}, ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSize({look::px(480.0f), look::px(330.0f)}, ImGuiCond_FirstUseEver);
         const std::string title = std::string(tr("MCP server")) + mcp_window;
         if (!ImGui::Begin(title.c_str(), &mcp_open)) {
             ImGui::End();
             return;
         }
-        ImGui::TextWrapped("%s", tr("An AI client works the editor through it; only from this computer, only with the token."));
+        look::hint(tr("An AI client works the editor through it; only from this computer, only with the token."));
         bool changed = false;
-        if (ImGui::Checkbox(tr("The server is on"), &mcp.enabled)) changed = true;
-        ImGui::SetNextItemWidth(120.0f);
-        if (ImGui::InputInt(tr("Port (127.0.0.1)"), &port_text, 0, 0, ImGuiInputTextFlags_EnterReturnsTrue)) {
+        if (look::checkbox(tr("The server is on"), &mcp.enabled)) changed = true;
+        if (look::checkbox(tr("Read only: the client sees, changes nothing"), &mcp.read_only)) changed = true;
+        look::begin_form("##mcp", 0.30f);
+        look::form_row(tr("Port (127.0.0.1)"));
+        if (ImGui::InputInt("##port", &port_text, 0, 0, ImGuiInputTextFlags_EnterReturnsTrue)) {
             port_text = std::clamp(port_text, 1024, 65535);
             mcp.port = static_cast<std::uint16_t>(port_text);
             changed = true;
         }
-        if (ImGui::Checkbox(tr("Read only: the client sees, changes nothing"), &mcp.read_only)) changed = true;
-        ImGui::TextUnformatted(tr("Token:"));
-        ImGui::SameLine();
-        ImGui::TextUnformatted(show_token ? mcp.token.c_str() : "********************************");
-        ImGui::SameLine();
-        if (ImGui::SmallButton(show_token ? tr("Hide") : tr("Show it"))) show_token = !show_token;
-        ImGui::SameLine();
-        if (ImGui::SmallButton(tr("New token"))) {
+        look::form_row(tr("Token"));
+        {
+            const look::FontScope mono(look::Font::mono);
+            ui::wrapped_text(show_token ? mcp.token.c_str() : "****************");
+        }
+        look::end_form();
+        if (look::button(show_token ? look::Icon::eye_off : look::Icon::eye, show_token ? tr("Hide") : tr("Show it"))) show_token = !show_token;
+        ui::same_line_if_fits(look::button_width(look::Icon::refresh, tr("New token")));
+        if (look::button(look::Icon::refresh, tr("New token"))) {
             mcp.token = random_token();
             changed = true;
         }
         const auto port = server.running() ? server.port() : mcp.port;
         const std::string command = "claude mcp add --transport http openrts http://127.0.0.1:" + std::to_string(port)
                                     + "/mcp --header \"Authorization: Bearer " + mcp.token + "\"";
-        if (ImGui::Button(tr("Copy the command for Claude Code"))) ImGui::SetClipboardText(command.c_str());
-        ImGui::SameLine();
-        ImGui::TextDisabled("%s", tr("(it holds the token)"));
+        if (look::button(look::Icon::copy, tr("Copy the command for Claude Code"), {.primary = true})) {
+            ImGui::SetClipboardText(command.c_str());
+            look::toast(look::Icon::check, tr("Copied"), look::Tone::good);
+        }
+        look::hint(tr("(it holds the token)"));
         ImGui::Separator();
-        ImGui::TextUnformatted(status_mcp().c_str());
-        if (endpoint) ImGui::Text(tr("requests answered: %llu"), static_cast<unsigned long long>(endpoint->requests()));
+        look::dot(!mcp.enabled ? look::Tone::neutral : mcp_error.empty() ? look::Tone::good : look::Tone::bad);
+        ImGui::SameLine();
+        ui::wrapped_text(status_mcp().c_str());
+        if (endpoint) look::hint(trf("requests answered: %llu", static_cast<unsigned long long>(endpoint->requests())).c_str());
         if (changed) {
             apply_mcp();
             save_settings();
@@ -3132,7 +3140,7 @@ struct Host::Impl {
             {"Ctrl+C, Ctrl+V", "copy, paste"},
             {"Ctrl+D", "duplicate"},
             {"Ctrl+G", "group"},
-            {"Ctrl+A", "all of the same scene"},
+            {"Ctrl+A", "all of the same scene, or of the tile under the camera"},
             {"Ctrl+H, Ctrl+L", "hide, lock"},
             {"F2", "rename"},
             {"Del", "delete"},

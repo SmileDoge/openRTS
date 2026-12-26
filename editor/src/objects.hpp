@@ -86,6 +86,9 @@ public:
 
     [[nodiscard]] bool active() const noexcept { return world_.active(); }
     [[nodiscard]] World& world() noexcept { return world_; }
+    // All in the scenes of the chosen; with nothing chosen all of the open
+    // prefab, else of the tile the camera is over.
+    void choose_all();
     // For the status bar: what is chosen, the unsaved scenes, or why the
     // objects cannot be edited ("" none of these).
     [[nodiscard]] std::string status() const;

@@ -617,9 +617,8 @@ void TrackObjectTools::speed_post_chosen_ui(const ObjectKey& key, scene::Object&
     ui::wrapped_text(trf("Its items: %zu", post->items.size()).c_str());
     for (std::size_t i = 0; i < post->items.size(); ++i) {
         const auto& item = post->items[i];
-        const auto* t = object.scene().find(item.track.id);
-        std::string line = trf("%s, path %u, %.1f m; for the trains: %s; item %s", t ? World::label(*t).c_str() : tr("(its track is gone)"), item.path,
-                               item.distance, trains_text(item.trains), item.item ? std::to_string(*item.item).c_str() : tr("(the build gives one)"));
+        std::string line = trf("%s, %.1f m; for the trains: %s; item %s", World::track_label(object.scene().find(item.track.id), item.path).c_str(), item.distance,
+                               trains_text(item.trains), item.item ? std::to_string(*item.item).c_str() : tr("(the build gives one)"));
         if (item.kept) line += std::string("; ") + tr("where the RTS route has it (not on the built track)");
         ui::wrapped_hint(line.c_str());
     }

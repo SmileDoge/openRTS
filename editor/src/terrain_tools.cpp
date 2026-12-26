@@ -155,7 +155,7 @@ bool double_row(const char* label, const char* id, double& value, const double s
 }
 
 // The mode buttons' names.
-constexpr const char* mode_names[] = {"Brushes", "Add ground", "Remove a tile", "Relief from geodata"};
+constexpr const char* mode_names[] = {"Brushes", "Add ground", "Remove a tile", "Real relief (click the tiles)"};
 
 } // namespace
 
@@ -1979,7 +1979,7 @@ void TerrainTools::draw_window() {
         const bool on = mode_ == mode;
         if (ui::look::button(ui::look::Icon::none, label, {.selected = on})) set_mode(mode);
     }
-    if (ui::wrapped_button(tr("Relief from a map..."))) open_geodata_map();
+    if (ui::wrapped_button(tr("Real relief: choose on a map..."))) open_geodata_map();
     ImGui::Separator();
     if (mode_ == TerrainMode::brushes) {
         // Ground with no cover is grey (a new project's): what lays one.

@@ -272,6 +272,13 @@ glm::vec3 ObjectsEditor::to_scene(const RoutePose& pose) const {
             static_cast<float>((pose.tile_z - origin.tile_z) * tile_size + pose.position.z - origin.z)};
 }
 
+void ObjectsEditor::choose_all() {
+    if (!world_.active()) return;
+    if (!world_.choice().empty()) return world_.choose_all();
+    const auto [x, z] = camera_tile();
+    world_.choose_all(world_.open_prefab().value_or(SceneKey::tile(x, z)));
+}
+
 std::pair<std::int32_t, std::int32_t> ObjectsEditor::camera_tile() const {
     const auto& camera = frame_.frame->edit_camera;
     const auto off = [](const double metres) { return static_cast<std::int32_t>(std::floor((metres + tile_size * 0.5) / tile_size)); };
@@ -630,7 +637,7 @@ void ObjectsEditor::object_menu(const SceneKey& scene_key, scene::Object* object
     if (ImGui::MenuItem(tr("Delete"), "Delete", false, any)) later([this](const auto& keys) { world_.destroy(keys); });
     if (ImGui::MenuItem(tr("Copy"), "Ctrl+C", false, any)) copy_choice();
     if (ImGui::MenuItem(tr("Paste"), "Ctrl+V")) later([this](const auto&) { paste(false); });
-    if (ImGui::MenuItem(tr("Group"), "Ctrl+G", false, any)) later([this](const auto& keys) { world_.group(keys, tr("Group")); });
+    if (ImGui::MenuItem(tr("Group"), "Ctrl+G", false, any)) later([this](const auto& keys) { world_.group(keys); });
     if (const auto of = object ? prefab_of({scene_key, object->id()}) : std::nullopt)
         if (ImGui::MenuItem(tr("Open the prefab"))) later([this, of = *of](const auto&) { open_here(of.first, of.second); });
     if (object && object->get<scene::Prefab>() && !object->get<scene::PrefabPart>())
@@ -649,7 +656,7 @@ void ObjectsEditor::object_menu(const SceneKey& scene_key, scene::Object* object
         later([this, all_locked](const auto& keys) { world_.set_locked(keys, !all_locked); });
     ImGui::Separator();
     if (ImGui::MenuItem(tr("Choose the same models"), nullptr, false, any)) world_.choose_same_model();
-    if (ImGui::MenuItem(tr("Choose all in these scenes"), "Ctrl+A", false, any)) world_.choose_all();
+    if (ImGui::MenuItem(any ? tr("Choose all in these scenes") : tr("Choose all in the camera's tile"), "Ctrl+A")) choose_all();
     // A new one: under the object, else where the view's centre meets the
     // ground (in that tile).
     const auto new_place = [&] {
@@ -958,13 +965,14 @@ void ObjectsEditor::inspector() {
     if (objects.size() == 1) {
         auto& object = *objects.front();
         char name[256];
-        std::snprintf(name, sizeof name, "%s", object.name.c_str());
+        const auto given = World::own_name(object);
+        std::snprintf(name, sizeof name, "%s", given.c_str());
         const auto* own_name = own_change({}, "name");
         {
             const float way_back = own_name ? take_back_width() + ImGui::GetStyle().ItemSpacing.x : 0.0f;
             const look::FontScope bold(look::Font::bold);
             ImGui::SetNextItemWidth(own_name ? -way_back : -FLT_MIN);
-            if (ImGui::InputTextWithHint("##object_name", tr("Name"), name, sizeof name, ImGuiInputTextFlags_EnterReturnsTrue) && object.name != name)
+            if (ImGui::InputTextWithHint("##object_name", tr("Name"), name, sizeof name, ImGuiInputTextFlags_EnterReturnsTrue) && given != name)
                 world_.rename(keys.front(), name);
         }
         ImGui::PushID("name");
@@ -1202,8 +1210,8 @@ void ObjectsEditor::shortcuts(const bool picture) {
     if (ImGui::Shortcut(ImGuiKey_Delete, global) && !choice.empty()) world_.destroy(choice);
     if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_C, global) && !choice.empty()) copy_choice();
     if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_V, global)) paste(picture);
-    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_G, global) && !choice.empty()) world_.group(choice, tr("Group"));
-    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_A, global) && !choice.empty()) world_.choose_all();
+    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_G, global) && !choice.empty()) world_.group(choice);
+    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_A, global)) choose_all();
     if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_H, global) && !choice.empty()) {
         bool all = true;
         for (const auto& key : choice) all = all && world_.hidden(key);
@@ -1673,7 +1681,7 @@ void ObjectsEditor::add_tools(mcp::Endpoint& endpoint) {
                     if (what == "delete") world_.destroy(keys);
                     else if (what == "duplicate") result = world_.duplicate(keys);
                     else if (what == "group") {
-                        if (const auto made = world_.group(keys, "Group")) result.push_back(*made);
+                        if (const auto made = world_.group(keys)) result.push_back(*made);
                     } else if (what == "parent") {
                         std::optional<ObjectKey> parent;
                         if (const auto* p = args.find("parent"); p && p->is_object()) parent = key_of(*p);

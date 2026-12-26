@@ -1096,7 +1096,7 @@ TrackLaid TrackAids::lay(const NewAlignment& made, const std::string& name, cons
     TrackLaid laid;
     auto* world = frame_.world;
     const auto track_key = SceneKey::track_scene();
-    const auto key = world->make_object(track_key, name);
+    const auto key = world->make_object(track_key, {}); // (World::label names it by its length)
     if (!key) {
         laid.error = trf("the track scene did not read: %s", world->load_error(track_key).c_str());
         return laid;

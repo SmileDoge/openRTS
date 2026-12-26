@@ -687,8 +687,64 @@ std::optional<GameRef> World::game_ref(const ObjectKey& key) {
     return std::nullopt;
 }
 
+namespace {
+
+[[nodiscard]] bool drawn_track(const scene::Object& object) {
+    return object.get<track::TrackAlignment>() || object.get<track::TrackFormula>();
+}
+// Nothing but a place in the hierarchy, with others under it.
+[[nodiscard]] bool plain_group(const scene::Object& object) {
+    if (object.children().empty()) return false;
+    return std::all_of(object.components().begin(), object.components().end(), [](const auto& c) {
+        const auto type = c->type_name();
+        return type == "Transform" || type == "EditorState";
+    });
+}
+// These words, or one of the interface's translations of them.
+[[nodiscard]] bool step_words(const std::string& name, const std::initializer_list<std::string_view> english) {
+    if (std::find(english.begin(), english.end(), name) != english.end()) return true;
+    static const auto russian = [] {
+        std::unordered_multimap<std::string_view, std::string_view> out;
+        for (const auto& [key, text] : ui::russian_texts())
+            for (const std::string_view one : {"Draw track", "Track beside", "Curve between straights", "Group"})
+                if (key == one) out.emplace(text, one);
+        return out;
+    }();
+    const auto [from, to] = russian.equal_range(name);
+    return std::any_of(from, to, [&](const auto& one) { return std::find(english.begin(), english.end(), one.second) != english.end(); });
+}
+// A drawn track's length; kept while its plan is the same (the lists ask for
+// it every frame).
+[[nodiscard]] double drawn_length(const scene::Object& object) {
+    if (const auto* formula = object.get<track::TrackFormula>()) return formula->length;
+    const auto& points = object.get<track::TrackAlignment>()->points;
+    static std::unordered_map<scene::ObjectId, std::pair<std::vector<track::AlignmentPoint>, double>> kept;
+    if (const auto it = kept.find(object.id()); it != kept.end() && it->second.first == points) return it->second.second;
+    if (kept.size() > 20000) kept.clear();
+    const double length = track::AlignmentShape(*object.get<track::TrackAlignment>()).plan.length;
+    kept[object.id()] = {points, length};
+    return length;
+}
+
+} // namespace
+
+std::string World::own_name(const scene::Object& object) {
+    if (object.name.empty()) return {};
+    if (drawn_track(object) && step_words(object.name, {"Draw track", "Track beside", "Curve between straights", "formula"})) return {};
+    if (plain_group(object) && step_words(object.name, {"Group"})) return {};
+    return object.name;
+}
+
+std::string World::track_label(const scene::Object* const track, const std::uint32_t path) {
+    if (!track) return tr("(its track is gone)");
+    if (drawn_track(*track) && !track->get<track::TrackBundle>()) return label(*track);
+    return trf("%s, path %u", label(*track).c_str(), path);
+}
+
 std::string World::label(const scene::Object& object) {
-    if (!object.name.empty()) return object.name;
+    if (auto name = own_name(object); !name.empty()) return name;
+    if (drawn_track(object)) return trf("Track, %.0f m", drawn_length(object));
+    if (plain_group(object)) return trf("Group, objects: %zu", object.children().size());
     if (const auto* model = object.get<scene::Model>(); model && !model->file.path.empty()) {
         const auto& path = model->file.path;
         const auto slash = path.find_last_of("/\\");
@@ -2031,6 +2087,14 @@ void World::choose_same_model() {
             if ((model && models.contains(model->file.path)) || (prefab && prefabs.contains(scene::prefab_key(prefab->file.path)))) keys.push_back({key, object->id()});
         }
     }
+    choose(keys);
+}
+
+void World::choose_all(const SceneKey& in) {
+    std::vector<ObjectKey> keys;
+    if (auto* s = scene(in))
+        for (const auto* object : s->ordered())
+            if (!object->get<scene::PrefabPart>()) keys.push_back({in, object->id()}); // (with their copies)
     choose(keys);
 }
 

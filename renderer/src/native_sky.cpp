@@ -8,6 +8,7 @@
 #include <cstring>
 #include <future>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <glm/common.hpp>
@@ -313,6 +314,9 @@ struct SkyUniform {
     // An overcast's light under it (linear, scaled), what the air shows past
     // the clouds' fade instead of the clear sky's; w: how overcast (0..1).
     float overcast[4]{};
+    // NativeSkyFrame::ground_below: rgb the ground's light (linear, scaled),
+    // w the eye's height over it (m; 0: not shown).
+    float ground[4]{};
 };
 static_assert(sizeof(SkyUniform) <= uniform_stride);
 
@@ -1084,6 +1088,10 @@ void NativeSky::update(const NativeSkyFrame& input) {
     auto ground = ground_sun * 0.2f / 3.14159265f;
     if (overcast > 0.0f) ground += (overcast_light * 0.2f - ground) * overcast;
     const auto below = (ground + above * 0.3f) * 0.5f * (1.0f - 0.65f * storm);
+    // Bare earth: about as a new project's ground with no material, warmer.
+    const auto earth = (ground + above * 0.2f) * (1.0f - 0.65f * storm) * glm::vec3{0.15f, 0.14f, 0.12f} + night_glow * 0.2f;
+    for (int i = 0; i < 3; ++i) f.ground[i] = earth[i];
+    f.ground[3] = (std::max)(input.ground_below, 0.0f);
     // A low sun reaches an overcast deck only through tens of kilometres of
     // it (the march towards the sun sees the first 2.6 km, and lit its thin
     // base red from the side at sunrise): its light on the clouds fades with
@@ -1288,7 +1296,10 @@ void NativeSky::render(const WGPURenderPassEncoder pass, const glm::mat4& projec
     // put and the reflections' blur hides it.
     const float moved = impl.frame.field[2];
     if (slot != frame_slot) impl.frame.field[2] = 0.0f;
+    // The bare ground is the picture's only: the probe's light as the game's.
+    const float bare = std::exchange(impl.frame.ground[3], slot == frame_slot ? impl.frame.ground[3] : 0.0f);
     impl.write_slot(slot);
+    impl.frame.ground[3] = bare;
     impl.frame.field[2] = moved;
     impl.frame.clouds[3] = 0.0f;
     impl.frame.eye[2] = 0.0f;

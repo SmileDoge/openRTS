@@ -1130,9 +1130,15 @@ Built 2026-12-09 as shared lamps, a prefab's (the user's choice): see
   Ctrl the other way; onto the ground, along its normal or onto the track
   (`TrackNetwork::locate`); Shift + drag copies.
 - **Commands:** Ctrl+D, Delete, Ctrl+C/V (JSON5 on the clipboard, new ids,
-  onto the ground under the cursor), Ctrl+G groups, F2, hide, lock, F; a
-  model dragged from "Assets" is a ghost on the ground until let go, Esc
-  cancels.
+  onto the ground under the cursor), Ctrl+G groups, Ctrl+A chooses all in
+  the chosen's scenes (nothing chosen: in the tile under the camera, or in
+  the open prefab), F2, hide, lock, F; a model dragged from "Assets" is a
+  ghost on the ground until let go, Esc cancels.
+- **Names:** a track drawn and a group get none; the lists show "Track,
+  1984 m" and "Group, objects: 3" (`World::label`) until one is typed.
+  Files made before 2026-12-26 have the undo step's words for a name
+  ("Draw track", in that editor's language): shown as none, the files left
+  as they are.
 - **Undo**, `editor::UndoStack` (`editor/undo.*`): a step is its two ways
   and its size; the limit is 256 MB, the oldest steps go first. The
   world's steps keep each object's JSON5 before and after (`touch`,
@@ -4233,8 +4239,8 @@ project always knows where it is.
 **Built 2026-12-21: relief from elevation data, nothing to download by
 hand** (testers could not make PNG16 heightmaps).
 
-- **The simple way.** The Ground window's button "Relief from a map..."
-  opens a map of OSM's tiles (the overlays' loader and cache,
+- **The simple way.** The Ground window's button "Real relief: choose
+  on a map..." opens a map of OSM's tiles (the overlays' loader and cache,
   `%LOCALAPPDATA%\openRTS\cache\map-tiles`): the right button drags
   it, the wheel zooms; no search box. A click chooses a tile, Ctrl+click
   adds one, a drag chooses a box; 64 tiles at a time at most (said in
@@ -4251,7 +4257,7 @@ hand** (testers could not make PNG16 heightmaps).
   When it is too far from the route shown to be seen there, the window
   says so and offers "Save, build and open the route there" (the editor
   starts again on it).
-- **The Ground window's mode "Relief from geodata":** a click on a tile
+- **The Ground window's mode "Real relief (click the tiles)":** a click on a tile
   in the Edit picture, or a drag over several (as "Add ground"), loads
   their relief; a tile with no ground is made. The same preview and
   apply.

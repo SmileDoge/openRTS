@@ -477,9 +477,8 @@ void TrackObjectTools::draw_in_picture(const ImVec2 pos, const ImVec2 size, cons
         if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) end_drag(true);
         if (const auto* object = frame_.world->find(*dragging_))
             if (const auto* a = object->get<track::TrackAttachment>()) {
-                const auto* t = s->find(a->track.id);
-                preview_line_ = trf("%s: on %s, path %u, %.1f m along it", World::label(*object).c_str(), t ? World::label(*t).c_str() : "?",
-                                    a->path, a->distance);
+                preview_line_ = trf("%s: %s, %.1f m along it", World::label(*object).c_str(), World::track_label(s->find(a->track.id), a->path).c_str(),
+                                    a->distance);
                 label_at(list, io.MousePos, preview_line_);
             }
         return;
@@ -580,7 +579,7 @@ void TrackObjectTools::draw_in_picture(const ImVec2 pos, const ImVec2 size, cons
     case TrackPlacing::train_path:
     case TrackPlacing::catenary: break; // their own parts (above)
     }
-    line += "\n" + trf("%s, path %u, %.1f m", t ? World::label(*t).c_str() : "?", placing->at.path, placing->at.distance) + "; "
+    line += "\n" + trf("%s, %.1f m along it", World::track_label(t, placing->at.path).c_str(), placing->at.distance) + "; "
             + (placing->reversed ? tr("for the trains running against the path") : tr("for the trains running along the path")) + ", " + side;
     preview_line_ = line;
     label_at(list, io.MousePos, line);
@@ -792,8 +791,7 @@ void TrackObjectTools::chosen_ui() {
     const auto* a = object->get<track::TrackAttachment>();
     ui::wrapped_text(trf("Chosen: %s", World::label(*object).c_str()).c_str());
     if (a) {
-        const auto* t = object->scene().find(a->track.id);
-        const std::string line = trf("On %s, path %u, %.2f m along it", t ? World::label(*t).c_str() : tr("(its track is gone)"), a->path, a->distance)
+        const std::string line = trf("%s, %.2f m along it", World::track_label(object->scene().find(a->track.id), a->path).c_str(), a->distance)
                                  + "; " + (a->reversed ? tr("for the trains running against the path") : tr("for the trains running along the path"))
                                  + ", " + (a->side == track::TrackSide::right ? tr("standing on their right") : tr("standing on their left")) + ", "
                                  + trf("%.2f m from the track's centre line", a->sideways);

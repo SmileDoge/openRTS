@@ -1035,6 +1035,31 @@ void saved_in_a_stroke() {
     field.to({0.0, 0.0});
     field.cancel();
     check(field.unsaved() == 0, "cancelled with no save: nothing to save");
+    // A stroke undone holds what the file holds: nothing to save; past a
+    // save there is.
+    check(field.stroke(eraser, path, "Eraser").removed > 0 && field.unsaved() == 1, "a stroke: a tile unsaved");
+    world.undo().undo();
+    check(field.unsaved() == 0, "undone: nothing to save");
+    world.undo().redo();
+    check(field.unsaved() == 1, "done again: unsaved");
+    check(field.save(error) && field.unsaved() == 0, "saved");
+    world.undo().undo();
+    check(field.unsaved() == 1, "undone past the save: unsaved");
+    check(field.save(error) && in_file() == planted, "saved as it was: " + std::to_string(in_file()));
+    // Cleared under a road in a tile an autosave's copy has already: another
+    // version of it, so the next copy takes it.
+    const auto version = [&] {
+        std::vector<openrts::editor::UnsavedPart> parts;
+        field.unsaved_parts(parts);
+        return parts.size() == 1 ? parts.front().version : std::uint64_t{0};
+    };
+    const std::vector<RoutePoint> west{{-100.0, 0.0}, {-90.0, 0.0}}, road{{95.0, 0.0}, {100.0, 0.0}};
+    check(field.stroke(eraser, west, "Eraser").removed > 0, "a stroke at one end");
+    const auto copied = version();
+    const auto before_road = field.count();
+    const auto cleared = field.clear_along(road, 8.0);
+    check(copied != 0 && cleared > 0 && version() != 0 && version() != copied, "cleared under a road: another version, " + std::to_string(cleared) + " taken");
+    check(world.commit("Road") && world.undo().undo() && field.count() == before_road, "undone: all there again");
     field.attach(nullptr, nullptr);
 }
 

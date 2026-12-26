@@ -142,8 +142,15 @@ public:
     [[nodiscard]] std::optional<GameRef> game_ref(const ObjectKey& key);
     [[nodiscard]] static ObjectKey key_of(const SceneKey& scene, const scene::Object& object) { return {scene, object.id()}; }
     // Its name for the lists: its own, else its model's or prefab's file
-    // name, else its id.
+    // name, a track's length, a group's count, else its id.
     [[nodiscard]] static std::string label(const scene::Object& object);
+    // The name it was given. Tracks and groups made before 2026-12-26 were
+    // named by their undo step ("Draw track", in that editor's language):
+    // that is none.
+    [[nodiscard]] static std::string own_name(const scene::Object& object);
+    // A track as an item on it names it, with the path where it has several
+    // (null: it is gone).
+    [[nodiscard]] static std::string track_label(const scene::Object* track, std::uint32_t path);
 
     // Why it may not be moved, deleted or edited ("" it may): locked, or a
     // kind the track database refers to (till the track stages), or the
@@ -291,7 +298,7 @@ public:
     std::vector<ObjectKey> paste(std::string_view text, const std::optional<RoutePose>& at, std::string& error);
     // A parent made at their centre, they under it (in the first's scene;
     // others' left as they are).
-    std::optional<ObjectKey> group(std::span<const ObjectKey> keys, const std::string& name);
+    std::optional<ObjectKey> group(std::span<const ObjectKey> keys, const std::string& name = {});
     void rename(const ObjectKey& key, const std::string& name);
     void set_hidden(std::span<const ObjectKey> keys, bool hidden);
     void set_locked(std::span<const ObjectKey> keys, bool locked);
@@ -325,6 +332,7 @@ public:
     void choose_same_model();
     // Every object of the scenes the chosen ones are in.
     void choose_all();
+    void choose_all(const SceneKey& in);
 
     // Files of the project moved (docs/editor.md, "Moving assets"): the
     // names in the scenes read already given anew, a scene that was saved
