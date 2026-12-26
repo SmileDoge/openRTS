@@ -30,6 +30,9 @@ struct StreamedInstance {
     // components), in its space; none for most. A lamp alone has no model
     // (an empty source_path).
     std::shared_ptr<const std::vector<formats::ShapeLight>> lights;
+    // openRTS's own road, platform or fence (WorldObjectPlacement::structure):
+    // the ground it covers is wanted too. None for most.
+    std::shared_ptr<const formats::StructureShape> structure;
     // Its source_path's number among the streamer's (1 .. shape_count(); 0:
     // an empty path). The instances of a shape share it: what is found by
     // the path is found once a shape, not once an instance.
@@ -119,6 +122,9 @@ public:
     // The models built of a changed object (a forest, a transfer, a
     // dynamic track): the caller builds them again (ModelLibrary).
     [[nodiscard]] std::vector<core::VirtualPath> take_rebuilt_models();
+    // Where the changes put or took away a piece of a road, a platform or a
+    // fence (StreamedInstance::structure): the forests there keep off it.
+    [[nodiscard]] std::vector<formats::RoutePosition> take_changed_structures();
     // Night, season and weather for the models it loads from now on
     // (ESD_Alternative_Texture; ModelLibrary::set_texture_variant reloads the rest).
     void set_texture_variant(const TextureVariant& variant);

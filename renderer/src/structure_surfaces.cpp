@@ -1,0 +1,610 @@
+#include "structure_surfaces.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <map>
+#include <mutex>
+#include <numbers>
+#include <utility>
+#include <vector>
+
+namespace openrts::renderer {
+
+namespace {
+
+using formats::AceRgbaImage;
+using Stuff = formats::StructureStuff;
+
+constexpr const char* made_from = "openrts-made/surface";
+
+struct Look {
+    const char* name;
+    float metres[2]; // one picture: along uv
+    int size;        // texels a side
+    bool worn;       // it has a mask of wear
+};
+const Look& look_of(const Stuff stuff) {
+    static constexpr Look looks[]{
+        {"asphalt", {4.0f, 4.0f}, 1024, true}, {"slabs", {3.5f, 6.0f}, 1024, true},   {"gravel", {3.0f, 3.0f}, 1024, true},
+        {"dirt", {4.0f, 4.0f}, 1024, true},    {"shoulder", {3.0f, 3.0f}, 1024, true}, {"paint", {2.0f, 2.0f}, 512, false},
+        {"concrete", {3.0f, 3.0f}, 512, false}, {"planks", {3.0f, 1.6f}, 512, false},
+    };
+    const auto i = static_cast<std::size_t>(stuff);
+    return looks[i < std::size(looks) ? i : 0];
+}
+
+// ---- Noise without seams ----------------------------------------------------
+
+std::uint32_t scrambled(std::uint32_t x) {
+    x ^= x >> 16;
+    x *= 0x7FEB352Du;
+    x ^= x >> 15;
+    x *= 0x846CA68Bu;
+    x ^= x >> 16;
+    return x;
+}
+std::uint32_t cell_hash(const int x, const int y, const std::uint32_t seed) {
+    return scrambled(static_cast<std::uint32_t>(x) * 0x9E3779B1u ^ scrambled(static_cast<std::uint32_t>(y) * 0x85EBCA77u ^ seed));
+}
+float unit(const std::uint32_t h) { return static_cast<float>(h >> 8) / 16777216.0f; }
+int wrapped(const int x, const int n) {
+    const int r = x % n;
+    return r < 0 ? r + n : r;
+}
+float mixed(const float a, const float b, const float t) { return a + (b - a) * t; }
+float stepped(const float from, const float to, const float x) {
+    const float t = std::clamp((x - from) / (to - from), 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
+// Even noise 0..1 over a picture of `nx` x `ny` cells, u and v in 0..1.
+float noise(const float u, const float v, const int nx, const int ny, const std::uint32_t seed) {
+    const float x = u * static_cast<float>(nx), y = v * static_cast<float>(ny);
+    const float fx = std::floor(x), fy = std::floor(y);
+    const int ix = static_cast<int>(fx), iy = static_cast<int>(fy);
+    const float tx = x - fx, ty = y - fy;
+    const float sx = tx * tx * (3.0f - 2.0f * tx), sy = ty * ty * (3.0f - 2.0f * ty);
+    const auto at = [&](const int dx, const int dy) { return unit(cell_hash(wrapped(ix + dx, nx), wrapped(iy + dy, ny), seed)); };
+    return mixed(mixed(at(0, 0), at(1, 0), sx), mixed(at(0, 1), at(1, 1), sx), sy);
+}
+// Several at once, each twice as fine and half as strong; about 0..1.
+float cloud(const float u, const float v, const int nx, const int ny, const int octaves, const std::uint32_t seed) {
+    float sum = 0.0f, share = 0.5f, all = 0.0f;
+    for (int o = 0; o < octaves; ++o) {
+        sum += share * noise(u, v, nx << o, ny << o, seed + static_cast<std::uint32_t>(o) * 101u);
+        all += share;
+        share *= 0.5f;
+    }
+    return sum / all;
+}
+// Stones: the nearest of a point a cell, the two distances in cells and
+// which one it is.
+struct Stone {
+    float near = 9.0f, next = 9.0f;
+    std::uint32_t which = 0;
+};
+Stone stones(const float u, const float v, const int nx, const int ny, const std::uint32_t seed) {
+    const float x = u * static_cast<float>(nx), y = v * static_cast<float>(ny);
+    const int ix = static_cast<int>(std::floor(x)), iy = static_cast<int>(std::floor(y));
+    Stone out;
+    for (int dy = -1; dy <= 1; ++dy)
+        for (int dx = -1; dx <= 1; ++dx) {
+            const auto h = cell_hash(wrapped(ix + dx, nx), wrapped(iy + dy, ny), seed);
+            const float px = static_cast<float>(ix + dx) + unit(h) - x, py = static_cast<float>(iy + dy) + unit(scrambled(h ^ 0xA5A5A5A5u)) - y;
+            const float d = px * px + py * py;
+            if (d < out.near) out.next = out.near, out.near = d, out.which = h;
+            else if (d < out.next) out.next = d;
+        }
+    out.near = std::sqrt(out.near);
+    out.next = std::sqrt(out.next);
+    return out;
+}
+
+// Small round pits: a share of the cells has one, 0..1 its depth there.
+float pores(const float u, const float v, const int nx, const int ny, const float share, const std::uint32_t seed) {
+    const auto s = stones(u, v, nx, ny, seed);
+    if (unit(scrambled(s.which ^ 131u)) > share) return 0.0f;
+    const float radius = 0.12f + 0.30f * unit(scrambled(s.which ^ 57u));
+    return 1.0f - stepped(radius * 0.45f, radius, s.near);
+}
+
+// ---- A surface at a point -----------------------------------------------------
+
+struct Texel {
+    float r = 0.0f, g = 0.0f, b = 0.0f; // as shown (gamma 2.2), 0..1
+    float height = 0.0f;                // m
+    float roughness = 0.9f;
+    float open = 1.0f; // the occlusion
+};
+void grey(Texel& t, const float value, const float red = 1.0f, const float blue = 1.0f) {
+    t.r = value * red;
+    t.g = value;
+    t.b = value * blue;
+}
+void tint(Texel& t, const float r, const float g, const float b, const float share) {
+    t.r = mixed(t.r, r, share);
+    t.g = mixed(t.g, g, share);
+    t.b = mixed(t.b, b, share);
+}
+
+Texel asphalt(const float u, const float v) {
+    Texel t;
+    // Crushed stone some 8 to 12 mm in its binder, finer grain between.
+    const auto coarse = stones(u, v, 340, 340, 11u);
+    const auto fine = stones(u, v, 640, 640, 12u);
+    const float tone = unit(scrambled(coarse.which));
+    const float top = 1.0f - stepped(0.15f, 0.62f, coarse.near);
+    const float grain = unit(scrambled(fine.which ^ 77u)) - 0.5f;
+    const float broad = cloud(u, v, 3, 3, 4, 13u) - 0.5f;
+    // Where the binder has worn out: rough, in ragged patches.
+    const float pits = stepped(0.52f, 0.90f, cloud(u + 0.006f * fine.near, v, 22, 22, 5, 14u));
+    float value = 0.372f + 0.10f * top * (tone - 0.25f) + 0.045f * grain + 0.05f * broad - 0.018f * pits * (0.4f + 0.6f * tone);
+    // A pale stone here and there.
+    if (tone > 0.93f) value += 0.10f * top;
+    grey(t, value, 1.012f, 0.975f);
+    t.height = 0.0016f * top * (0.4f + 0.6f * tone) - 0.0014f * pits + 0.0006f * broad;
+    t.roughness = 0.93f - 0.10f * top - 0.06f * (broad + 0.5f);
+    t.open = 1.0f - 0.10f * pits - 0.18f * (1.0f - top);
+    return t;
+}
+
+Texel concrete_face(const float u, const float v, const std::uint32_t seed, const int cells) {
+    Texel t;
+    const float broad = cloud(u, v, cells, cells, 5, seed) - 0.5f;
+    const float grain = noise(u, v, 400, 400, seed + 5u) - 0.5f;
+    // The bubbles of its casting, the damp's stains.
+    const float spots = (std::max)(pores(u, v, 170, 170, 0.10f, seed + 6u), 0.7f * pores(u, v, 420, 420, 0.13f, seed + 7u));
+    const float stain = stepped(0.45f, 0.75f, cloud(u, v, 7, 7, 6, seed + 8u));
+    grey(t, 0.60f + 0.10f * broad + 0.06f * grain - 0.12f * spots - 0.03f * stain, 1.015f, 0.945f);
+    t.height = 0.0010f * broad + 0.0003f * grain - 0.0018f * spots;
+    t.roughness = 0.90f - 0.08f * broad;
+    t.open = 1.0f - 0.25f * spots;
+    return t;
+}
+
+// Four slabs of 1.75 x 3 m: two across, two along.
+Texel slabs(const float u, const float v) {
+    const float x = u * 2.0f, y = v * 2.0f;
+    const int ix = static_cast<int>(x) % 2, iy = static_cast<int>(y) % 2;
+    const auto h = cell_hash(ix, iy, 21u);
+    const float fx = (x - std::floor(x)) * 1.75f, fy = (y - std::floor(y)) * 3.0f; // m in the slab
+    auto t = concrete_face(u, v, 22u, 5);
+    const float tone = 1.0f + 0.10f * (unit(h) - 0.5f);
+    t.r *= tone, t.g *= tone, t.b *= tone * (1.0f - 0.02f * unit(scrambled(h)));
+    // Ribs across, pressed when it was cast, worn off in places.
+    const float worn = stepped(0.35f, 0.65f, cloud(u, v, 6, 6, 3, 23u));
+    const float rib = std::sin(v * 2.0f * std::numbers::pi_v<float> * 120.0f);
+    t.height += 0.0009f * rib * (1.0f - worn);
+    const float shade = 1.0f + 0.025f * rib * (1.0f - worn);
+    t.r *= shade, t.g *= shade, t.b *= shade;
+    // The joints: from the slab's edges, broken here and there.
+    const float edge = (std::min)({fx, 1.75f - fx, fy, 3.0f - fy});
+    const float broken = 0.010f + 0.022f * stepped(0.55f, 0.85f, cloud(u, v, 24, 40, 3, 24u));
+    const float joint = 1.0f - stepped(broken, broken + 0.012f, edge);
+    const float soil = 0.24f + 0.10f * noise(u, v, 200, 200, 25u);
+    tint(t, soil * 1.08f, soil, soil * 0.80f, joint);
+    const float green = joint * stepped(0.55f, 0.72f, cloud(u, v, 14, 14, 3, 26u));
+    tint(t, 0.24f, 0.29f, 0.14f, green * 0.75f);
+    t.height -= 0.014f * joint;
+    t.open *= 1.0f - 0.45f * joint;
+    t.roughness = mixed(t.roughness, 1.0f, joint);
+    // The dirt that gathers by them.
+    const float by = (1.0f - stepped(0.02f, 0.28f, edge)) * 0.30f * (0.5f + cloud(u, v, 12, 12, 3, 27u));
+    tint(t, 0.40f, 0.37f, 0.31f, by);
+    return t;
+}
+
+// Loose stone of some `cells` a side in the picture, over dust.
+Texel gravel_of(const float u, const float v, const int cells, const std::uint32_t seed, const float dust_share) {
+    Texel t;
+    const auto big = stones(u, v, cells, cells, seed), small = stones(u, v, cells * 5 / 2, cells * 5 / 2, seed + 1u);
+    const float broad = cloud(u, v, 4, 4, 4, seed + 2u);
+    const bool shown = unit(scrambled(big.which ^ 5u)) > dust_share * (0.55f + 0.9f * broad);
+    const float dome = std::sqrt((std::max)(0.0f, 1.0f - big.near * big.near * 2.2f)) * stepped(0.02f, 0.12f, big.next - big.near);
+    const float tiny = std::sqrt((std::max)(0.0f, 1.0f - small.near * small.near * 2.0f)) * stepped(0.02f, 0.12f, small.next - small.near);
+    const float tone_big = unit(scrambled(big.which ^ 9u)), tone_small = unit(scrambled(small.which ^ 9u));
+    const float dust = 0.44f + 0.07f * (noise(u, v, 300, 300, seed + 3u) - 0.5f) + 0.08f * (broad - 0.5f);
+    t.r = dust * 1.05f, t.g = dust * 0.98f, t.b = dust * 0.84f;
+    t.height = 0.0f;
+    const float on_small = tiny * (tone_small > 0.35f ? 1.0f : 0.0f);
+    const float small_value = 0.36f + 0.24f * tone_small;
+    tint(t, small_value * 1.02f, small_value, small_value * 0.93f, stepped(0.05f, 0.35f, on_small) * 0.85f);
+    t.height += 0.004f * on_small;
+    if (shown) {
+        const float share = stepped(0.05f, 0.30f, dome);
+        const float value = 0.37f + 0.27f * tone_big + 0.06f * (noise(u, v, 340, 340, seed + 4u) - 0.5f);
+        const float warm = unit(scrambled(big.which ^ 21u));
+        tint(t, value * (1.0f + 0.05f * warm), value, value * (1.0f - 0.10f * warm), share);
+        t.height = mixed(t.height, 0.005f + 0.011f * dome, share);
+    }
+    t.open = 0.62f + 0.38f * stepped(0.0f, 0.010f, t.height);
+    const float dark = 0.82f + 0.18f * t.open;
+    t.r *= dark, t.g *= dark, t.b *= dark;
+    t.roughness = 0.97f;
+    return t;
+}
+
+Texel dirt(const float u, const float v) {
+    Texel t;
+    const float broad = cloud(u, v, 4, 4, 5, 41u), clods = cloud(u, v, 28, 28, 4, 42u), grain = noise(u, v, 420, 420, 43u) - 0.5f;
+    const float value = 0.375f + 0.13f * (broad - 0.5f) + 0.12f * (clods - 0.5f) + 0.05f * grain;
+    t.r = value * 1.14f, t.g = value * 0.98f, t.b = value * 0.76f;
+    t.height = 0.012f * clods + 0.0012f * grain;
+    // A stone now and then, dry cracks where it is even.
+    // (Of any size and form: the cell's edges cut it.)
+    for (const int cells : {40, 90, 190}) {
+        const auto s = stones(u + 0.0018f * clods, v, cells, cells, 44u + static_cast<std::uint32_t>(cells));
+        if (unit(scrambled(s.which)) < 0.90f) continue;
+        const float big = 5.0f + 30.0f * unit(scrambled(s.which ^ 11u));
+        const float dome = std::sqrt((std::max)(0.0f, 1.0f - s.near * s.near * big)) * stepped(0.0f, 0.10f, s.next - s.near);
+        const float share = stepped(0.05f, 0.40f, dome) * 0.85f, stone = 0.38f + 0.18f * unit(scrambled(s.which ^ 3u));
+        tint(t, stone * 1.05f, stone, stone * 0.88f, share);
+        t.height += 0.40f / static_cast<float>(cells) * dome;
+    }
+    const float bent = 0.010f * (cloud(u, v, 30, 30, 3, 48u) - 0.5f);
+    const auto plates = stones(u + bent, v - bent, 34, 34, 45u);
+    const float crack = (1.0f - stepped(0.004f, 0.050f, plates.next - plates.near)) * stepped(0.50f, 0.66f, cloud(u, v, 3, 3, 4, 49u));
+    t.height -= 0.004f * crack;
+    tint(t, 0.24f, 0.19f, 0.14f, crack * 0.40f);
+    t.open = 0.80f + 0.20f * stepped(0.002f, 0.010f, t.height);
+    t.roughness = 0.97f;
+    return t;
+}
+
+Texel paint(const float u, const float v) {
+    // The asphalt under it, thick white over, gone where the wheels took it.
+    const auto coarse = stones(u, v, 170, 170, 51u);
+    const float top = 1.0f - stepped(0.15f, 0.62f, coarse.near);
+    const float worn = cloud(u, v, 22, 22, 4, 52u) + 0.12f * (top - 0.5f) + 0.06f * (noise(u, v, 256, 256, 53u) - 0.5f);
+    const float gone = stepped(0.63f, 0.76f, worn) * 0.80f;
+    Texel t;
+    const float white = 0.83f + 0.05f * (cloud(u, v, 5, 5, 4, 54u) - 0.5f) - 0.03f * (1.0f - top);
+    grey(t, white, 1.0f, 0.965f);
+    tint(t, 0.40f, 0.395f, 0.38f, gone);
+    t.height = 0.0012f * top + 0.0016f * (1.0f - gone);
+    t.roughness = mixed(0.62f, 0.92f, gone);
+    t.open = 1.0f - 0.15f * (1.0f - top);
+    return t;
+}
+
+// The deck's panels: along the rails (u) 3 m each, a steel angle at their ends.
+Texel deck_concrete(const float u, const float v) {
+    auto t = concrete_face(u, v, 61u, 4);
+    t.r *= 0.90f, t.g *= 0.90f, t.b *= 0.90f;
+    const float edge = (std::min)(u, 1.0f - u) * 3.0f;
+    const float joint = 1.0f - stepped(0.008f, 0.014f, edge);
+    const float steel = stepped(0.008f, 0.012f, edge) * (1.0f - stepped(0.046f, 0.050f, edge));
+    const float rust = 0.29f + 0.10f * cloud(u, v, 30, 30, 3, 62u);
+    tint(t, rust * 1.20f, rust * 0.88f, rust * 0.68f, steel * 0.9f);
+    tint(t, 0.13f, 0.12f, 0.11f, joint);
+    t.height -= 0.010f * joint;
+    t.open *= 1.0f - 0.4f * joint;
+    // Tyres' dark way over it.
+    const float dark = 0.93f + 0.10f * (cloud(u, v, 3, 3, 3, 63u) - 0.5f);
+    t.r *= dark, t.g *= dark, t.b *= dark;
+    return t;
+}
+
+// Sleepers' timber along the rails: boards 0.2 m wide, tarred, grey with age.
+Texel planks(const float u, const float v) {
+    const float y = v * 8.0f;
+    const int board = static_cast<int>(y) % 8;
+    const auto h = cell_hash(board, 3, 71u);
+    const float across = (y - std::floor(y)) * 0.2f; // m
+    float along = u * 3.0f + unit(h) * 3.0f;
+    along -= std::floor(along / 3.0f) * 3.0f;
+    const float grain = cloud(u, v, 6, 96, 4, 72u + static_cast<std::uint32_t>(board)), fibre = noise(u, v, 24, 380, 73u);
+    const float value = 0.30f + 0.10f * (unit(scrambled(h)) - 0.5f) + 0.13f * (grain - 0.5f) + 0.05f * (fibre - 0.5f);
+    Texel t;
+    t.r = value * 1.09f, t.g = value * 0.99f, t.b = value * 0.86f;
+    const float gap = (std::max)(1.0f - stepped(0.004f, 0.009f, (std::min)(across, 0.2f - across)), 1.0f - stepped(0.004f, 0.010f, (std::min)(along, 3.0f - along)));
+    // Split along the grain.
+    const float split = stepped(0.80f, 0.90f, noise(u, v, 5, 130, 74u));
+    tint(t, 0.08f, 0.07f, 0.06f, (std::max)(gap, split * 0.6f));
+    t.height = 0.0018f * (fibre - 0.5f) + 0.002f * (grain - 0.5f) - 0.012f * gap - 0.004f * split;
+    t.open = 1.0f - 0.45f * gap - 0.2f * split;
+    t.roughness = 0.90f;
+    return t;
+}
+
+Texel texel_of(const Stuff stuff, const float u, const float v) {
+    switch (stuff) {
+    case Stuff::asphalt: return asphalt(u, v);
+    case Stuff::slabs: return slabs(u, v);
+    case Stuff::gravel: return gravel_of(u, v, 74, 31u, 0.35f);
+    case Stuff::dirt: return dirt(u, v);
+    case Stuff::shoulder: return gravel_of(u, v, 92, 35u, 0.75f);
+    case Stuff::paint: return paint(u, v);
+    case Stuff::concrete: return deck_concrete(u, v);
+    case Stuff::planks: return planks(u, v);
+    }
+    return {};
+}
+
+// ---- The wear -------------------------------------------------------------------
+
+// Across 0..1, along 0..1 (64 m): each layer's weight.
+struct Wear {
+    float r = 0.0f, g = 0.0f, b = 0.0f;
+};
+float bump(const float x, const float at, const float wide) {
+    const float d = (x - at) / wide;
+    return std::exp(-d * d);
+}
+// Both wheels of both lanes (a road of one lane is the left half).
+float ruts(const float x, const float wide) { return (std::min)(1.0f, bump(x, 0.125f, wide) + bump(x, 0.375f, wide) + bump(x, 0.625f, wide) + bump(x, 0.875f, wide)); }
+
+Wear wear_of(const Stuff stuff, const float x, const float y) {
+    Wear w;
+    const float broad = cloud(x, y, 2, 16, 4, 81u), ragged = cloud(x, y, 10, 100, 4, 82u);
+    const float edge = (std::min)(x, 1.0f - x);
+    switch (stuff) {
+    case Stuff::asphalt:
+    case Stuff::slabs: {
+        const float sway = 0.012f * (noise(0.5f, y, 1, 9, 83u) - 0.5f);
+        w.r = ruts(x + sway, 0.052f) * (0.55f + 0.6f * broad) + 0.55f * (bump(x, 0.25f, 0.03f) + bump(x, 0.75f, 0.03f)) * stepped(0.35f, 0.65f, ragged);
+        w.g = (1.0f - stepped(0.0f, 0.045f + 0.05f * ragged, edge)) * 0.95f + 0.30f * bump(x, 0.5f, 0.05f) * broad;
+        if (stuff == Stuff::slabs) {
+            w.b = 0.8f * stepped(0.62f, 0.80f, cloud(x, y, 5, 40, 4, 84u));
+            break;
+        }
+        // Cracks: along the seam and wandering across, tarred; patches.
+        const float wander = 0.035f * (cloud(0.3f, y, 1, 12, 4, 85u) - 0.5f);
+        const float seam = (1.0f - stepped(0.0012f, 0.0040f, std::abs(x - 0.47f - wander))) * stepped(0.42f, 0.5f, noise(0.5f, y, 1, 7, 86u));
+        const auto cells = stones(x + 0.05f * (ragged - 0.5f), y + 0.004f * (broad - 0.5f), 2, 11, 87u);
+        const float net = (1.0f - stepped(0.004f, 0.014f, cells.next - cells.near)) * stepped(0.50f, 0.58f, broad);
+        w.b = (std::max)(seam, net) * 0.75f;
+        for (int k = 0; k < 7; ++k) {
+            const auto h = cell_hash(k, 5, 88u);
+            const float px = 0.12f + 0.76f * unit(h), py = (static_cast<float>(k) + 0.2f + 0.6f * unit(scrambled(h))) / 7.0f;
+            const float hx = 0.06f + 0.10f * unit(scrambled(h ^ 1u)), hy = 0.006f + 0.022f * unit(scrambled(h ^ 2u));
+            if (unit(scrambled(h ^ 3u)) < 0.60f) continue;
+            const float in = (std::min)((hx - std::abs(x - px)) * 6.0f, (hy - std::abs(y - py)) * 64.0f); // m or so inside it
+            w.b = (std::max)(w.b, 0.45f * stepped(0.0f, 0.05f, in + 0.03f * (ragged - 0.5f)));
+        }
+        break;
+    }
+    case Stuff::gravel: {
+        const float sway = 0.02f * (noise(0.5f, y, 1, 9, 91u) - 0.5f);
+        w.r = ruts(x + sway, 0.062f) * (0.65f + 0.5f * broad);
+        w.g = (1.0f - stepped(0.0f, 0.08f + 0.10f * ragged, edge)) * stepped(0.35f, 0.6f, ragged);
+        w.b = 0.75f * (bump(x + sway, 0.25f, 0.045f) + bump(x + sway, 0.75f, 0.045f) + 0.7f * bump(x, 0.5f, 0.05f)) * stepped(0.45f, 0.62f, ragged);
+        break;
+    }
+    case Stuff::dirt: {
+        const float sway = 0.02f * (noise(0.5f, y, 1, 11, 92u) - 0.5f);
+        w.r = ruts(x + sway, 0.060f) * (0.7f + 0.5f * broad);
+        const float middle = bump(x + sway, 0.25f, 0.060f) + bump(x + sway, 0.75f, 0.060f) + 0.9f * bump(x, 0.5f, 0.055f);
+        const float sides = 1.0f - stepped(0.0f, 0.10f + 0.06f * ragged, edge);
+        w.g = (std::min)(1.0f, middle + sides) * stepped(0.34f, 0.56f, ragged);
+        // Puddles stand in the ruts.
+        w.b = ruts(x + sway, 0.050f) * stepped(0.63f, 0.70f, cloud(x, y, 4, 26, 3, 93u));
+        break;
+    }
+    case Stuff::shoulder: {
+        // x: 0 at the carriageway, 1 where it goes down.
+        w.r = (1.0f - stepped(0.02f, 0.30f + 0.25f * ragged, x)) * 0.8f;
+        w.g = stepped(0.62f, 0.98f, x + 0.55f * (ragged - 0.5f)) * stepped(0.30f, 0.52f, cloud(x, y, 6, 180, 4, 94u));
+        break;
+    }
+    default: break;
+    }
+    w.r = std::clamp(w.r, 0.0f, 1.0f);
+    w.g = std::clamp(w.g, 0.0f, 1.0f);
+    w.b = std::clamp(w.b, 0.0f, 1.0f);
+    return w;
+}
+
+// Snow over the whole width and 64 m along: thick beside, thin where the
+// wheels run.
+float snow_of(const Stuff stuff, const float x, const float y) {
+    const float ragged = cloud(x, y, 8, 80, 5, 101u);
+    if (stuff == Stuff::shoulder) return std::clamp(0.80f + 0.35f * (ragged - 0.35f), 0.0f, 1.0f);
+    const float sway = 0.015f * (noise(0.5f, y, 1, 9, 83u) - 0.5f);
+    return std::clamp(0.92f - 0.75f * ruts(x + sway, 0.060f) + 0.45f * (ragged - 0.45f), 0.0f, 1.0f);
+}
+
+std::uint8_t byte(const float v) { return static_cast<std::uint8_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); }
+
+// ---- The pictures, each made once ------------------------------------------------
+
+constexpr int wear_width = 256, wear_length = 2048;
+
+using Made = std::shared_ptr<const formats::AceDecodeResult>;
+struct Pictures {
+    std::shared_ptr<const AceRgbaImage> colour, snowy;
+    Made normal, orm, wear, snow;
+};
+
+Made made(AceRgbaImage&& image) {
+    auto result = std::make_shared<formats::AceDecodeResult>();
+    image.mips = formats::build_rgba_mipmaps(image.width, image.height, image.pixels);
+    result->image = std::move(image);
+    return result;
+}
+
+std::vector<Texel> texels_of(const Stuff stuff) {
+    const int n = look_of(stuff).size;
+    std::vector<Texel> texels(static_cast<std::size_t>(n) * static_cast<std::size_t>(n));
+    for (int y = 0; y < n; ++y)
+        for (int x = 0; x < n; ++x)
+            texels[static_cast<std::size_t>(y * n + x)] =
+                texel_of(stuff, (static_cast<float>(x) + 0.5f) / static_cast<float>(n), (static_cast<float>(y) + 0.5f) / static_cast<float>(n));
+    return texels;
+}
+
+template <typename F> AceRgbaImage picture_of(const int width, const int height, const F& at) {
+    AceRgbaImage image;
+    image.width = static_cast<std::uint32_t>(width);
+    image.height = static_cast<std::uint32_t>(height);
+    image.pixels.assign(static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4, 255);
+    for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x) at(x, y, &image.pixels[(static_cast<std::size_t>(y) * static_cast<std::size_t>(width) + static_cast<std::size_t>(x)) * 4]);
+    return image;
+}
+
+AceRgbaImage colour_picture(const std::vector<Texel>& texels, const int n) {
+    return picture_of(n, n, [&](const int x, const int y, std::uint8_t* c) {
+        const auto& t = texels[static_cast<std::size_t>(y * n + x)];
+        c[0] = byte(t.r), c[1] = byte(t.g), c[2] = byte(t.b);
+    });
+}
+
+// Under snow as the RTS path has it: most of it white, the surface through
+// where it stands out.
+AceRgbaImage snowy_picture(const std::vector<Texel>& texels, const int n) {
+    return picture_of(n, n, [&](const int x, const int y, std::uint8_t* s) {
+        const auto& t = texels[static_cast<std::size_t>(y * n + x)];
+        const float u = (static_cast<float>(x) + 0.5f) / static_cast<float>(n), v = (static_cast<float>(y) + 0.5f) / static_cast<float>(n);
+        const float lies = 0.82f * stepped(0.22f, 0.50f, cloud(u, v, 5, 5, 5, 111u) + 0.25f * (1.0f - t.open));
+        const float white = 0.88f + 0.06f * (noise(u, v, 200, 200, 112u) - 0.5f);
+        s[0] = byte(mixed(t.r, white * 0.985f, lies)), s[1] = byte(mixed(t.g, white * 0.995f, lies)), s[2] = byte(mixed(t.b, white * 1.02f, lies));
+    });
+}
+
+AceRgbaImage normal_picture(const std::vector<Texel>& texels, const Look& look) {
+    const int n = look.size;
+    const float metres_x = look.metres[0] / static_cast<float>(n), metres_y = look.metres[1] / static_cast<float>(n);
+    return picture_of(n, n, [&](const int x, const int y, std::uint8_t* m) {
+        const auto height = [&](const int dx, const int dy) { return texels[static_cast<std::size_t>(wrapped(y + dy, n) * n + wrapped(x + dx, n))].height; };
+        const float sx = (height(1, 0) - height(-1, 0)) / (2.0f * metres_x), sy = (height(0, 1) - height(0, -1)) / (2.0f * metres_y);
+        // Its green up the picture.
+        const float length = std::sqrt(sx * sx + sy * sy + 1.0f);
+        m[0] = byte(-sx / length * 0.5f + 0.5f), m[1] = byte(sy / length * 0.5f + 0.5f), m[2] = byte(0.5f / length + 0.5f);
+    });
+}
+
+AceRgbaImage orm_picture(const std::vector<Texel>& texels, const int n) {
+    return picture_of(n, n, [&](const int x, const int y, std::uint8_t* o) {
+        const auto& t = texels[static_cast<std::size_t>(y * n + x)];
+        o[0] = byte(t.open), o[1] = byte(t.roughness), o[2] = 0;
+    });
+}
+
+AceRgbaImage wear_picture(const Stuff stuff, const bool snow) {
+    return picture_of(wear_width, wear_length, [&](const int x, const int y, std::uint8_t* p) {
+        const float u = (static_cast<float>(x) + 0.5f) / wear_width, v = (static_cast<float>(y) + 0.5f) / wear_length;
+        if (snow) {
+            const float white = 0.90f + 0.05f * (cloud(u, v, 12, 200, 3, 121u) - 0.5f);
+            p[0] = byte(white * 0.985f), p[1] = byte(white * 0.995f), p[2] = byte(white * 1.01f), p[3] = byte(snow_of(stuff, u, v));
+        } else {
+            const auto w = wear_of(stuff, u, v);
+            p[0] = byte(w.r), p[1] = byte(w.g), p[2] = byte(w.b);
+        }
+    });
+}
+
+// Kept for the run: every piece of road asks for them, and working one out
+// takes some 0.1 s.
+std::mutex pictures_mutex;
+std::map<Stuff, Pictures> all_pictures;
+
+void make_colour(const Stuff stuff, Pictures& out) {
+    if (out.colour) return;
+    const auto texels = texels_of(stuff);
+    out.colour = std::make_shared<const AceRgbaImage>(colour_picture(texels, look_of(stuff).size));
+    if (!all_material_maps()) return;
+    out.normal = made(normal_picture(texels, look_of(stuff)));
+    out.orm = made(orm_picture(texels, look_of(stuff).size));
+}
+
+std::string map_name(const Stuff stuff, const char* what) { return std::string(look_of(stuff).name) + "." + what; }
+
+} // namespace
+
+std::array<float, 2> surface_size(const Stuff stuff) noexcept { return {look_of(stuff).metres[0], look_of(stuff).metres[1]}; }
+
+std::string surface_name(const Stuff stuff) { return std::string("openrts-") + look_of(stuff).name; }
+
+SurfacePicture surface_colour(const Stuff stuff, const bool snow) {
+    const std::lock_guard lock(pictures_mutex);
+    auto& pictures = all_pictures[stuff];
+    if (snow) {
+        if (!pictures.snowy) pictures.snowy = std::make_shared<const AceRgbaImage>(snowy_picture(texels_of(stuff), look_of(stuff).size));
+        return {surface_name(stuff) + "-snow", pictures.snowy};
+    }
+    make_colour(stuff, pictures);
+    return {surface_name(stuff), pictures.colour};
+}
+
+formats::MaterialPatch surface_material(const Stuff stuff) {
+    formats::MaterialPatch patch;
+    const auto map = [&](const char* what, const std::uint8_t uv) { return formats::MaterialMap{map_name(stuff, what), made_from, uv}; };
+    patch.roughness = 1.0f; // times the map's
+    patch.orm = map("orm", 0);
+    patch.normal = map("normal", 0);
+    patch.normal_strength = 1.0f;
+    const auto layer = [&](const char* name, const formats::MaskChannel channel, const std::array<float, 3>& colour, const formats::LayerBlend blend,
+                           const float roughness, const float strength) {
+        if (!patch.layers) patch.layers.emplace();
+        patch.layers->push_back({.name = name, .channel = channel, .colour = colour, .blend = blend, .roughness = roughness, .metallic = {}, .strength = strength});
+    };
+    using enum formats::MaskChannel;
+    using formats::LayerBlend;
+    switch (stuff) {
+    case Stuff::asphalt:
+        layer("ruts", r, {0.72f, 0.72f, 0.74f}, LayerBlend::multiply, 0.74f, 0.75f);
+        layer("dust", g, {0.25f, 0.205f, 0.145f}, LayerBlend::mix, 0.97f, 0.55f);
+        layer("patches", b, {0.040f, 0.040f, 0.043f}, LayerBlend::mix, 0.84f, 0.85f);
+        break;
+    case Stuff::slabs:
+        layer("ruts", r, {0.70f, 0.69f, 0.67f}, LayerBlend::multiply, 0.78f, 0.70f);
+        layer("dust", g, {0.27f, 0.22f, 0.155f}, LayerBlend::mix, 0.97f, 0.60f);
+        layer("stains", b, {0.60f, 0.58f, 0.54f}, LayerBlend::multiply, 0.85f, 0.70f);
+        break;
+    case Stuff::gravel:
+        layer("ruts", r, {0.300f, 0.272f, 0.225f}, LayerBlend::mix, 0.93f, 0.62f);
+        layer("soil", g, {0.150f, 0.122f, 0.080f}, LayerBlend::mix, 1.0f, 0.70f);
+        layer("grass", b, {0.105f, 0.125f, 0.045f}, LayerBlend::mix, 1.0f, 0.65f);
+        break;
+    case Stuff::dirt:
+        layer("ruts", r, {0.215f, 0.170f, 0.112f}, LayerBlend::mix, 0.90f, 0.60f);
+        layer("grass", g, {0.095f, 0.125f, 0.040f}, LayerBlend::mix, 1.0f, 0.85f);
+        layer("wet", b, {0.42f, 0.40f, 0.37f}, LayerBlend::multiply, 0.22f, 0.95f);
+        break;
+    case Stuff::shoulder:
+        layer("dust", r, {0.240f, 0.212f, 0.165f}, LayerBlend::mix, 0.97f, 0.55f);
+        layer("grass", g, {0.095f, 0.122f, 0.042f}, LayerBlend::mix, 1.0f, 0.85f);
+        break;
+    default: break;
+    }
+    // (The lines and the decks lie under the asphalt's snow.)
+    patch.snow = look_of(stuff).worn ? map("snow", 1) : formats::MaterialMap{map_name(Stuff::asphalt, "snow"), made_from, 1};
+    if (look_of(stuff).worn) patch.mask = map("wear", 1);
+    return patch;
+}
+
+bool made_map(const formats::MaterialMap& map) noexcept { return map.from == made_from; }
+
+std::shared_ptr<const formats::AceDecodeResult> make_surface_map(const MaterialMapKind kind, const formats::Material& material) {
+    const auto& map = kind == MaterialMapKind::orm      ? material.orm
+                      : kind == MaterialMapKind::normal ? material.normal
+                      : kind == MaterialMapKind::mask   ? material.mask
+                      : kind == MaterialMapKind::snow   ? material.snow
+                                                        : material.base_color;
+    if (!map || !made_map(*map)) return nullptr;
+    const auto dot = map->path.find('.');
+    const auto name = map->path.substr(0, dot), what = dot == std::string::npos ? std::string() : map->path.substr(dot + 1);
+    for (int i = 0; i <= static_cast<int>(Stuff::planks); ++i) {
+        const auto stuff = static_cast<Stuff>(i);
+        if (name != look_of(stuff).name) continue;
+        const std::lock_guard lock(pictures_mutex);
+        auto& pictures = all_pictures[stuff];
+        if (what == "wear" || what == "snow") {
+            auto& picture = what == "snow" ? pictures.snow : pictures.wear;
+            if (!picture) picture = made(wear_picture(stuff, what == "snow"));
+            return picture;
+        }
+        if (!pictures.normal || !pictures.orm) {
+            const auto texels = texels_of(stuff);
+            pictures.normal = made(normal_picture(texels, look_of(stuff)));
+            pictures.orm = made(orm_picture(texels, look_of(stuff).size));
+        }
+        return what == "orm" ? pictures.orm : pictures.normal;
+    }
+    auto result = std::make_shared<formats::AceDecodeResult>();
+    result->error = map->path + ": no such surface";
+    return result;
+}
+
+} // namespace openrts::renderer

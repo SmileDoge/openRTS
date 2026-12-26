@@ -26,6 +26,8 @@ add_library(openrts_renderer STATIC
     src/cargo_shape.cpp
     src/dynamic_track_shape.cpp
     src/catenary_shape.cpp
+    src/structure_shape.cpp
+    src/structure_surfaces.cpp
     src/forest_shape.cpp
     src/forest_clearance.cpp
     src/grass_blockers.cpp

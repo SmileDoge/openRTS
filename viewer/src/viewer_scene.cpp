@@ -1463,6 +1463,9 @@ public:
             forest_distance_ = distance;
             library_->reload_extension(".forest");
         }
+        // The editor's road through a forest: once it is let be, the trees
+        // are planted again off it.
+        if (!changed_structures_.empty() && std::chrono::steady_clock::now() - structures_changed_ > std::chrono::milliseconds(500)) replant_forests();
         // The terrain's tiles changed (a build of the project): drawn and
         // stood on as they are now.
         if (const auto changed = content_.forward_changes(*library_); !changed.empty()) {
@@ -3780,6 +3783,10 @@ private:
         if (library_) {
             const auto rebuilt = streamer_->take_rebuilt_models();
             if (!rebuilt.empty()) library_->notify_changes(rebuilt);
+            if (const auto roads = streamer_->take_changed_structures(); !roads.empty()) {
+                changed_structures_.insert(changed_structures_.end(), roads.begin(), roads.end());
+                structures_changed_ = std::chrono::steady_clock::now();
+            }
         }
         // The grass's blockers and the models' cache looked for again.
         grass_blockers_generation_ = ~std::uint64_t{0};
@@ -5298,6 +5305,16 @@ private:
         for (std::size_t k = 0; k < visible.size(); ++k) {
             const auto* model = model_cache_[k];
             const auto& instance = visible[k];
+            if (instance.structure) {
+                // openRTS's own road, platform or fence: the ground it covers.
+                const double x = instance.position.tile_x * 2048.0 + instance.position.x, z = instance.position.tile_z * 2048.0 + instance.position.z;
+                for (const auto& box : instance.structure->footprint) {
+                    const auto centre = glm::vec3{instance.transform * glm::vec4{box.centre[0], 0.0f, box.centre[1], 0.0f}};
+                    const auto along = glm::vec3{instance.transform * glm::vec4{box.along[0], 0.0f, box.along[1], 0.0f}};
+                    blockers->add(x + centre.x, z + centre.z, along.x, along.z, box.half_length, box.half_width);
+                }
+                continue;
+            }
             if (!model) continue;
             using Kind = formats::WorldObjectKind;
             if (instance.kind != Kind::static_object && instance.kind != Kind::collide_object && instance.kind != Kind::level_crossing
@@ -5327,6 +5344,23 @@ private:
         }
         renderer::set_grass_blockers(std::move(blockers));
     }
+    void replant_forests() {
+        std::vector<core::VirtualPath> forests;
+        for (const auto& instance : streamer_->visible_instances()) {
+            if (instance.kind != formats::WorldObjectKind::forest) continue;
+            const auto* model = library_->find(instance.source_path);
+            const double reach = (model ? model->bounds().radius + glm::length(model->bounds().center) : 300.0f) + 80.0; // a piece of a road: some 100 m
+            const auto& p = instance.position;
+            if (std::any_of(changed_structures_.begin(), changed_structures_.end(), [&](const formats::RoutePosition& o) {
+                    return std::hypot((o.tile_x - p.tile_x) * 2048.0 + o.x - p.x, (o.tile_z - p.tile_z) * 2048.0 + o.z - p.z) < reach;
+                }))
+                forests.push_back(instance.source_path);
+        }
+        changed_structures_.clear();
+        if (!forests.empty()) library_->notify_changes(forests);
+    }
+    std::vector<formats::RoutePosition> changed_structures_; // pieces put or taken away, their forests not planted again yet
+    std::chrono::steady_clock::time_point structures_changed_{};
     std::uint64_t grass_blockers_generation_ = ~0ull;
     std::size_t grass_blockers_models_ = 0;
 };

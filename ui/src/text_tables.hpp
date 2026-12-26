@@ -56,6 +56,8 @@ struct TextPair {
 [[nodiscard]] std::span<const TextPair> spawn_texts();
 // The map editor's train paths (text_train_paths.cpp).
 [[nodiscard]] std::span<const TextPair> train_path_texts();
+// The map editor's roads (text_roads.cpp).
+[[nodiscard]] std::span<const TextPair> road_texts();
 // The import of models: what the importers say of a file (text_import.cpp).
 [[nodiscard]] std::span<const TextPair> import_texts();
 // Its contact lines (text_catenary.cpp).

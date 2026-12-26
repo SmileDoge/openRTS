@@ -1,5 +1,6 @@
 #include "fill_tools.hpp"
 
+#include "fill_ui.hpp"
 #include "terrain_tools.hpp"
 
 #include <openrts/assets/content_resolver.hpp>
@@ -26,6 +27,7 @@
 namespace openrts::editor {
 
 namespace json5 = core::json5;
+using namespace fill_ui;
 using ui::tr;
 using ui::trf;
 
@@ -62,20 +64,6 @@ constexpr int shown_frames = 240;
     constexpr double farthest = 16384.0 * tile_size;
     if (!(std::abs(point.x) <= farthest) || !(std::abs(point.z) <= farthest)) return std::nullopt;
     return point;
-}
-
-// A label on its own row, then the item the whole width.
-void row_label(const char* label) {
-    ui::wrapped_text(label);
-    ImGui::SetNextItemWidth(-FLT_MIN);
-}
-
-bool float_row(const char* label, const char* id, double& value, const float low, const float high, const char* format, const bool logarithmic = false) {
-    row_label(label);
-    auto shown = static_cast<float>(value);
-    if (!ImGui::SliderFloat(id, &shown, low, high, format, logarithmic ? ImGuiSliderFlags_Logarithmic : ImGuiSliderFlags_None)) return false;
-    value = shown;
-    return true;
 }
 
 // The models' colours in the picture's preview and beside their rows.
@@ -147,6 +135,7 @@ bool float_row(const char* label, const char* id, double& value, const float low
 }
 
 constexpr const char* side_keys[] = {"left", "right", "both"};
+constexpr const char* mode_ids[] = {"brush", "row", "road"};
 
 // A row's settings from JSON (the settings file, an MCP call): those
 // given, the rest as `base` has them. `offset` is the row's own way's.
@@ -180,20 +169,6 @@ constexpr const char* side_keys[] = {"left", "right", "both"};
     });
 }
 
-// Buttons in a row, the chosen one lit: true when another was pressed.
-bool choice_buttons(const char* const* labels, const int count, int& chosen) {
-    bool changed = false;
-    for (int i = 0; i < count; ++i) {
-        const bool on = chosen == i;
-        if (i > 0) ui::same_line_for(labels[i]);
-        if (ui::look::button(ui::look::Icon::none, labels[i], {.selected = on}) && !on) {
-            chosen = i;
-            changed = true;
-        }
-    }
-    return changed;
-}
-
 // What the preview was made for: the place (half a metre) and the brush.
 [[nodiscard]] std::string preview_key(const ScatterBrush& brush, const RoutePoint& at, const std::size_t count) {
     char text[256];
@@ -218,13 +193,46 @@ std::optional<double> FillTools::ground(const RoutePoint& point) const {
     return frame_.terrain ? frame_.terrain->tiles().height(point) : std::nullopt;
 }
 
+// A row stands on a road too (lamps, benches).
+std::optional<double> FillTools::stand(const RoutePoint& point) {
+    const auto under = ground(point), road = roads_.surface_at(point.x, point.z);
+    return road && (!under || *road > *under) ? road : under;
+}
+
 FillTools::~FillTools() = default;
 
 void FillTools::update(const FillFrame& frame) {
     frame_ = frame;
     attach();
     // The tool changed (or the tab) during a stroke: it ends there.
-    if (field_.stroking() && (frame_.tool != Tool::fill || frame_.tab != Tab::edit)) end_stroke();
+    const bool on = frame_.tool == Tool::fill && frame_.tab == Tab::edit;
+    if (field_.stroking() && !on) end_stroke();
+    // The tool taken with a road chosen: that road's points.
+    if (on && !std::exchange(was_on_, on) && roads_.chosen()) set_mode(FillMode::road);
+    was_on_ = on;
+    roads_.update(frame_, on && mode_ == FillMode::road);
+}
+
+void FillTools::set_mode(const FillMode mode) {
+    if (mode == mode_) return;
+    if (field_.stroking()) end_stroke();
+    mode_ = mode;
+    last_result_.clear();
+}
+
+void FillTools::set_mode(const std::string_view id) {
+    for (std::size_t i = 0; i < std::size(mode_ids); ++i)
+        if (id == mode_ids[i]) set_mode(static_cast<FillMode>(i));
+}
+
+bool FillTools::take_material(const ImVec2 pos, const ImVec2 size) {
+    if (!frame_.frame || !frame_.bridge || !frame_.bridge->ground_under || size.x < 1.0f || size.y < 1.0f || !ImGui::GetDragDropPayload()) return false;
+    const auto mouse = ImGui::GetIO().MousePos;
+    const float x = (mouse.x - pos.x) / size.x, y = (mouse.y - pos.y) / size.y;
+    if (x < 0.0f || y < 0.0f || x > 1.0f || y > 1.0f) return false;
+    const auto hit = frame_.bridge->ground_under(x, y);
+    if (!hit) return false;
+    return roads_.take_material(pos, size, glm::dvec3{hit->place.tile_x * tile_size + hit->place.x, hit->place.y, hit->place.tile_z * tile_size + hit->place.z});
 }
 
 void FillTools::attach() {
@@ -273,6 +281,7 @@ void FillTools::end_stroke() {
 }
 
 bool FillTools::escape() {
+    if (roads_.escape()) return true;
     if (field_.stroking()) {
         field_.cancel();
         preview_key_.clear();
@@ -319,6 +328,14 @@ void FillTools::draw_in_picture(const ImVec2 pos, const ImVec2 size, const bool 
     if (mode_ == FillMode::row) {
         if (field_.stroking()) end_stroke();
         row_in_picture(pos, size, hovered);
+        return;
+    }
+    if (mode_ == FillMode::road) {
+        if (field_.stroking()) end_stroke();
+        std::optional<glm::dvec3> at;
+        if (cursor_) at = glm::dvec3{cursor_->tile_x * tile_size + cursor_->x, cursor_->y, cursor_->tile_z * tile_size + cursor_->z};
+        roads_.draw_in_picture(pos, size, hovered, at);
+        has_mouse_ = roads_.has_mouse();
         return;
     }
     // A scatter_preview call's place while the mouse is elsewhere.
@@ -371,7 +388,11 @@ void FillTools::draw_in_picture(const ImVec2 pos, const ImVec2 size, const bool 
 }
 
 void FillTools::shortcuts(const bool picture) {
-    if (frame_.tool != Tool::fill || !picture || ImGui::GetIO().WantTextInput) return;
+    if (frame_.tool != Tool::fill || (!picture && !roads_.drawing()) || ImGui::GetIO().WantTextInput) return;
+    if (mode_ == FillMode::road) {
+        roads_.shortcuts();
+        return;
+    }
     if (mode_ == FillMode::row) {
         if (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false)) row_place();
         if (ImGui::IsKeyPressed(ImGuiKey_Backspace, false)) line_key(false);
@@ -449,6 +470,8 @@ void FillTools::ground_changed(const std::span<const TerrainUpdate> updates) {
 json5::Value FillTools::settings_json() const {
     auto value = brush_value(brush_);
     mcp::set_member(value, "row", row_value(row_));
+    mcp::set_member(value, "road", roads_.settings_json());
+    mcp::set_member(value, "mode", mcp::string_value(mode_ids[static_cast<std::size_t>(mode_)]));
     mcp::set_member(value, "more", mcp::boolean_value(more_brush_));
     mcp::set_member(value, "row_more", mcp::boolean_value(more_row_));
     return value;
@@ -458,6 +481,8 @@ void FillTools::load_settings(const json5::Value& value) {
     if (!value.is_object()) return;
     brush_ = brush_from(value, brush_);
     if (const auto* row = value.find("row"); row && row->is_object()) row_ = row_from(*row, row_);
+    if (const auto* road = value.find("road")) roads_.load_settings(*road);
+    set_mode(string_of(value.find("mode")));
     more_brush_ = bool_of(value.find("more"), more_brush_);
     more_row_ = bool_of(value.find("row_more"), more_row_);
 }
@@ -600,7 +625,7 @@ void FillTools::row_reset() {
 }
 
 RowPlan FillTools::row_plan(const std::optional<glm::dvec3>& cursor) {
-    const auto on_ground = [this](const RoutePoint& point) { return ground(point); };
+    const auto on_ground = [this](const RoutePoint& point) { return stand(point); };
     if (row_.along == RowAlong::track) {
         if (!row_start_ || row_run_.empty()) return {};
         auto end = row_end_;
@@ -614,7 +639,7 @@ RowPlan FillTools::row_plan(const std::optional<glm::dvec3>& cursor) {
 }
 
 RowPlan FillTools::plan_row(const RowSettings& settings, const std::span<const glm::dvec3> points) {
-    const auto on_ground = [this](const RoutePoint& point) { return ground(point); };
+    const auto on_ground = [this](const RoutePoint& point) { return stand(point); };
     if (settings.along == RowAlong::line) return row_along_line(points, settings, on_ground);
     RowPlan plan;
     const auto* track_scene = frame_.world && frame_.world->active() ? frame_.world->scene(SceneKey::track_scene()) : nullptr;
@@ -890,15 +915,16 @@ void FillTools::draw_window() {
         return;
     }
     if (!tool_on) ui::wrapped_hint(tr("Choose the Fill tool (I) to paint in the picture."));
-    // The brush, or a row of objects.
-    const char* modes[] = {tr("Brush"), tr("Row")};
+    // The brush, a row of objects, a road.
+    const char* modes[] = {tr("Brush"), tr("Row"), tr("Road")};
     int mode = static_cast<int>(mode_);
-    if (choice_buttons(modes, 2, mode)) {
-        if (field_.stroking()) end_stroke();
-        mode_ = static_cast<FillMode>(mode);
-        last_result_.clear();
-    }
+    if (choice_buttons(modes, 3, mode)) set_mode(static_cast<FillMode>(mode));
     ImGui::Separator();
+    if (mode_ == FillMode::road) {
+        roads_.draw_ui();
+        ImGui::End();
+        return;
+    }
     if (mode_ == FillMode::row) {
         row_ui();
         ImGui::End();
@@ -936,7 +962,12 @@ void FillTools::rename_files(
 
 std::function<void()> cancel_what_begins(World& world, TerrainTools& terrain, FillTools& fill) {
     const bool planting = fill.field().stroking(), ground = terrain.stroking(), preview = terrain.previewing(), step = world.stepping();
-    return [&world, &terrain, &fill, planting, ground, preview, step] {
+    const bool road = fill.roads().busy();
+    return [&world, &terrain, &fill, planting, ground, preview, step, road] {
+        if (!road) {
+            fill.roads().drop();
+            terrain.drop_ground();
+        }
         if (!planting) fill.field().cancel();
         if (!ground) terrain.cancel_stroke();
         if (!preview) terrain.cancel_heightmap();
@@ -948,6 +979,7 @@ std::function<void()> cancel_what_begins(World& world, TerrainTools& terrain, Fi
 // MCP
 
 void FillTools::add_tools(mcp::Endpoint& endpoint) {
+    roads_.add_tools(endpoint);
     using mcp::object_schema;
     using mcp::typed_schema;
     const auto off = [this]() -> std::optional<mcp::ToolResult> {

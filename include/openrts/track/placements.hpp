@@ -17,7 +17,8 @@
 // objects by their Transform, a signal's heads naming their items. A stretch
 // of contact line (catenary.hpp) is pieces of a few spans, a model made for
 // each (a Gantry with a formats::CatenaryShape), and, with a model of its
-// own, its masts, a static each.
+// own, its masts, a static each. A road (road.hpp) is pieces of some 100 m,
+// a mesh each (a Static with a formats::StructureShape).
 
 #include <cstdint>
 #include <map>
@@ -35,6 +36,7 @@
 #include <openrts/track/alignment.hpp>
 #include <openrts/track/catenary.hpp>
 #include <openrts/track/network.hpp>
+#include <openrts/track/road.hpp>
 
 namespace openrts::track {
 
@@ -56,7 +58,7 @@ struct TrackPart {
     // items; attached: a model on the track the game only shows (a picket).
     // catenary: a few spans of a contact line; mast: one mast of its model.
     enum class Kind : std::uint8_t {
-        piece, curve, run, link, crossover_piece, piece_path, signal, speed_post, attached, level_crossing, catenary, mast
+        piece, curve, run, link, crossover_piece, piece_path, signal, speed_post, attached, level_crossing, catenary, mast, road
     } kind = Kind::piece;
     std::size_t index = 0;       // a run's, a link's, a path's, a piece's of a contact line, its mast's, or (crossover << 2 | piece)
     std::int32_t tile_x = 0, tile_z = 0;
@@ -118,6 +120,12 @@ private:
         std::shared_ptr<const formats::CatenaryShape> shape;
     };
     std::map<scene::ObjectId, std::vector<CatenaryPiece>> catenaries_;
+    struct RoadPieces {
+        std::uint64_t key = 0; // all it is made of (RoadScene::key)
+        std::vector<glm::dvec3> origins; // from its Transform
+        std::vector<std::shared_ptr<const formats::StructureShape>> shapes;
+    };
+    std::map<scene::ObjectId, RoadPieces> roads_;
 };
 
 } // namespace openrts::track

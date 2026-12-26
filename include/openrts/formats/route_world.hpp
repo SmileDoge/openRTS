@@ -131,6 +131,52 @@ struct CatenaryShape {
     std::uint64_t hash{};
 };
 
+// openRTS's own: a road, a platform or a fence of the editor's track scene
+// (track/road.hpp): a mesh made of it, in the object's space, its parts by
+// what they are made of and by the distance they are seen from (`level` 0
+// the nearest; `level_distances` how far each is drawn). A vertex's `uv` is
+// metres over the surface (the picture's scale is the renderer's), `across`
+// its place in the wear over the whole surface: 0..1 across it, one 64 m
+// along. A part with a `material` (from 1: of `materials`, files of the
+// route) is drawn with it. `footprint`: the ground it covers, boxes in
+// plan. `hash` tells one from another (the model made once).
+enum class StructureStuff : std::uint8_t {
+    asphalt, slabs, gravel, dirt, // a road's own surface
+    shoulder,                     // beside it, and its slopes
+    paint,                        // white lines
+    concrete, planks              // a level crossing's deck, walls
+};
+struct StructureVertex {
+    std::array<float, 3> position{};
+    std::array<float, 3> normal{};
+    std::array<float, 2> uv{};
+    std::array<float, 2> across{};
+};
+struct StructurePart {
+    StructureStuff stuff{};
+    std::uint8_t level{};
+    std::uint8_t material{}; // 0: the stuff's own look
+    std::uint32_t first{}, count{}; // of StructureShape::indices
+};
+struct StructureMaterial {
+    std::string file; // from the route's folder
+    float metres = 4.0f; // its picture covers
+};
+struct StructureBox {
+    std::array<float, 2> centre{}; // x, z
+    std::array<float, 2> along{0.0f, 1.0f};
+    float half_length{}, half_width{};
+};
+struct StructureShape {
+    std::vector<StructureVertex> vertices;
+    std::vector<std::uint32_t> indices;
+    std::vector<StructurePart> parts;
+    std::vector<StructureMaterial> materials;
+    std::vector<float> level_distances; // m
+    std::vector<StructureBox> footprint;
+    std::uint64_t hash{};
+};
+
 struct WorldObjectPlacement {
     WorldObjectKind kind = WorldObjectKind::static_object;
     std::uint32_t uid{};
@@ -202,6 +248,8 @@ struct WorldObjectPlacement {
     // A Gantry of openRTS's own: this contact line, no shape file (never in
     // a .w either).
     std::shared_ptr<const CatenaryShape> catenary;
+    // openRTS's own: a road's, a platform's or a fence's mesh (StructureShape).
+    std::shared_ptr<const StructureShape> structure;
     // The object's fields openRTS does not read (VDbId, StaticDetailLevel,
     // ...), as the file has them: kept by the converter's scenes.
     std::vector<std::string> other_fields;

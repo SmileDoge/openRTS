@@ -267,6 +267,18 @@ public:
     // The step so far undone and dropped (Esc during a drag).
     void cancel();
     [[nodiscard]] bool stepping() const noexcept;
+    // The open step's objects, each with its state before it ("": there was
+    // none), in the order touched.
+    [[nodiscard]] const std::vector<std::pair<ObjectKey, std::string>>& open_step() const noexcept;
+    // Asked at the start of every commit() with the step still open: what
+    // follows the step's objects is put into it too (the roads).
+    void set_before_commit(std::function<void()> follow) { before_commit_ = std::move(follow); }
+    // An object and all under it gone, in the open step.
+    void drop(const ObjectKey& key);
+    // The open step goes on over several clicks (a road being drawn): the
+    // windows do not end it; `end` ends it before the scenes are saved.
+    void hold_step(std::function<void()> end) { end_step_ = std::move(end); }
+    [[nodiscard]] bool step_held() const noexcept { return stepping() && end_step_; }
 
     // Whole steps.
     std::vector<ObjectKey> duplicate(std::span<const ObjectKey> keys);
@@ -376,6 +388,9 @@ private:
     std::uint64_t revision_ = 0;
     std::string step_prefix_;
     std::string refusal_;
+    std::function<void()> before_commit_;
+    std::function<void()> end_step_; // hold_step's
+    bool following_ = false;
 
     // Where a step's objects are among their parent's: the indices and the
     // ids in their order, by the scene and the parent (0: the roots).

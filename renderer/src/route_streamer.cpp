@@ -23,6 +23,7 @@
 #include <openrts/renderer/route_space.hpp>
 
 #include "catenary_shape.hpp"
+#include "structure_shape.hpp"
 #include "dynamic_track_shape.hpp"
 #include "forest_shape.hpp"
 #include "transfer_shape.hpp"
@@ -160,6 +161,9 @@ struct RouteStreamer::Impl {
                 // openRTS's own contact line: a model made of it
                 // (catenary_shape.hpp).
                 source = catenary_shape_path(file, object.uid);
+            } else if (object.structure) {
+                // openRTS's own road, platform or fence (structure_shape.hpp).
+                source = structure_shape_path(file, object.uid);
             } else if (object.kind == formats::WorldObjectKind::car_spawner) {
                 // Road traffic: no shape of its own; listed (an empty path)
                 // for the viewer's RoadTraffic to find it.
@@ -185,6 +189,7 @@ struct RouteStreamer::Impl {
                 .collide_flags = object.collide_flags,
                 .static_flags = object.static_flags,
                 .lights = object.lights.empty() ? nullptr : std::make_shared<const std::vector<formats::ShapeLight>>(object.lights),
+                .structure = object.structure,
             };
         }
     }
@@ -236,6 +241,7 @@ struct RouteStreamer::Impl {
 
     // Generated models of changed objects, to build again.
     std::vector<core::VirtualPath> rebuilt;
+    std::vector<formats::RoutePosition> changed_structures;
     // The changes of tiles just read that came while they were being read (poll).
     std::vector<StreamedChange> late;
     std::uint64_t indexed_revision = 0;
@@ -485,7 +491,7 @@ void RouteStreamer::apply(const std::span<const StreamedChange> changes) {
     }
     const auto generated = [](const formats::WorldObjectPlacement& p) {
         return p.kind == formats::WorldObjectKind::transfer || p.kind == formats::WorldObjectKind::forest
-               || p.kind == formats::WorldObjectKind::dynamic_track || p.catenary;
+               || p.kind == formats::WorldObjectKind::dynamic_track || p.catenary || p.structure;
     };
     // Many changes at once (the editor's scatter brush: a stroke undone is
     // thousands of a tile's instances): each tile's instances found by their
@@ -535,6 +541,8 @@ void RouteStreamer::apply(const std::span<const StreamedChange> changes) {
             made->shape = impl.shape_number(made->source_path);
         }
         if (change.placement && generated(*change.placement) && made) impl.rebuilt.push_back(made->source_path);
+        if (had != instances.end() && had->structure) impl.changed_structures.push_back(had->position);
+        if (made && made->structure) impl.changed_structures.push_back(made->position);
         if (had != instances.end() && made && had->source_path == made->source_path && had->kind == made->kind
             && had->static_flags == made->static_flags && had->collide_flags == made->collide_flags) {
             // Moved (or turned): where it stands, in the visible list too.
@@ -594,6 +602,10 @@ void RouteStreamer::apply(const std::span<const StreamedChange> changes) {
 
 std::vector<core::VirtualPath> RouteStreamer::take_rebuilt_models() {
     return std::exchange(impl_->rebuilt, {});
+}
+
+std::vector<formats::RoutePosition> RouteStreamer::take_changed_structures() {
+    return std::exchange(impl_->changed_structures, {});
 }
 
 void RouteStreamer::poll() {

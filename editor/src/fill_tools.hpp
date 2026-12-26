@@ -7,7 +7,8 @@
 //   an eraser of the same mix, what a stroke would plant shown under the
 //   cursor;
 // - a row of objects along the track or a drawn line (fill_row.hpp): what
-//   it would place shown in the picture till it is placed.
+//   it would place shown in the picture till it is placed;
+// - roads (road_tools.hpp).
 // Each of them one step of the objects' undo.
 
 #include <openrts/editor/host.hpp>
@@ -29,11 +30,13 @@
 #include <vector>
 
 #include "fill_row.hpp"
+#include "road_tools.hpp"
 #include "scatter.hpp"
 
 namespace openrts::editor {
 
 class TerrainTools;
+class TrackObjectTools;
 
 struct FillFrame {
     const FrameState* frame = nullptr;
@@ -46,9 +49,11 @@ struct FillFrame {
     TerrainTools* terrain = nullptr;
     // A file's picture as "Assets" has it: a prefab's too (without it the bridge's).
     std::function<Thumbnail(const std::string& path)> picture;
+    // A road's level crossings are its objects.
+    TrackObjectTools* track_objects = nullptr;
 };
 
-enum class FillMode : std::uint8_t { brush, row };
+enum class FillMode : std::uint8_t { brush, row, road };
 
 class FillTools {
 public:
@@ -73,6 +78,8 @@ public:
     // The brush's circle for the game to draw on the ground.
     [[nodiscard]] BrushMark mark() const;
     [[nodiscard]] std::string status() const;
+    // What the mouse does now, over the picture ("": the tool's own words).
+    [[nodiscard]] std::string tool_line() const { return mode_ == FillMode::road ? roads_.status() : std::string(); }
 
     [[nodiscard]] mcp::json5::Value settings_json() const;
     void load_settings(const mcp::json5::Value& value);
@@ -93,6 +100,12 @@ public:
     [[nodiscard]] ScatterField& field() noexcept { return field_; }
     [[nodiscard]] ScatterBrush& brush() noexcept { return brush_; }
     [[nodiscard]] RowSettings& row() noexcept { return row_; }
+    [[nodiscard]] RoadTools& roads() noexcept { return roads_; }
+    void set_mode(FillMode mode);
+    void set_mode(std::string_view id); // "brush", "row", "road"
+    // A material dragged over a road in the picture is the road's (before
+    // the Materials window sees it).
+    bool take_material(ImVec2 pos, ImVec2 size);
     // A row along the track from the place nearest `from` to that nearest
     // `to`, or along a line through `points` (route metres): what it would
     // place (nothing changes).
@@ -110,6 +123,7 @@ private:
     [[nodiscard]] RowPlan row_plan(const std::optional<glm::dvec3>& cursor);
     [[nodiscard]] const track::TrackPathIndex& track_index();
     [[nodiscard]] std::optional<double> ground(const RoutePoint& point) const;
+    [[nodiscard]] std::optional<double> stand(const RoutePoint& point);
     // The chosen object's model when the mix (or the row) has none of it.
     [[nodiscard]] std::optional<std::string> chosen_model() const;
     [[nodiscard]] std::optional<std::string> chosen_prefab() const; // the file of the chosen copy's
@@ -121,8 +135,10 @@ private:
 
     FillFrame frame_;
     ScatterField field_;
+    RoadTools roads_{field_};
     ScatterBrush brush_;
     FillMode mode_ = FillMode::brush;
+    bool was_on_ = false; // the tool was this one the last frame
     bool window_open_ = false;
     // "More" of the brush and of the row: open as they were left.
     bool more_brush_ = false;

@@ -813,6 +813,25 @@ ScatterResult ScatterField::stroke(const ScatterBrush& brush, const std::span<co
     return end(name);
 }
 
+std::size_t ScatterField::clear_along(const std::span<const RoutePoint> line, const double radius) {
+    if (stroke_ || !world_ || !world_->active() || line.size() < 2 || !(radius > 0.0)) return 0;
+    stroke_ = std::make_unique<Stroke>();
+    stroke_->brush.erase = true;
+    stroke_->brush.radius = radius;
+    for (std::size_t i = 1; i < line.size(); ++i) wipe(line[i - 1], line[i]);
+    const auto stroke = std::move(stroke_);
+    stroke_.reset();
+    send();
+    if (stroke->removed == 0) return 0;
+    const auto patch = std::make_shared<const Patch>(std::move(stroke->patch));
+    for (const auto& [key, _] : patch->tiles) {
+        if (auto* tile = find(key, false)) tile->changed = true;
+        world_->touch_tile(key.first, key.second);
+    }
+    world_->add_to_step([this, patch] { apply(*patch, true); }, [this, patch] { apply(*patch, false); }, patch->bytes());
+    return stroke->removed;
+}
+
 std::vector<ScatterSpot> ScatterField::preview(const ScatterBrush& given, const RoutePoint& centre, const std::size_t most) {
     std::vector<ScatterSpot> out;
     if (!world_ || given.erase || given.models.empty()) return out;

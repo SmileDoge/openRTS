@@ -98,6 +98,7 @@ constexpr std::pair<std::string_view, look::Icon> component_icons[] = {
     {"TrackLevelCrossing", look::Icon::crossing},
     {"MstsLevelCrossing", look::Icon::crossing},
     {"TrackPlatform", look::Icon::pin},
+    {"TrackRoad", look::Icon::road},
     {"TrackSiding", look::Icon::pin},
     {"TrackPiece", look::Icon::track},
     {"TrackAlignment", look::Icon::track},
@@ -120,7 +121,7 @@ constexpr std::pair<std::string_view, look::Icon> component_icons[] = {
     {"Route", look::Icon::globe},
     {"MstsWorldFile", look::Icon::file},
 };
-constexpr std::size_t object_icons = 20; // the first ones: what an object is
+constexpr std::size_t object_icons = 21; // the first ones: what an object is
 
 look::Icon component_icon(const std::string_view name) {
     for (const auto& [key, icon] : component_icons)
@@ -1070,7 +1071,7 @@ void ObjectsEditor::inspector() {
     if (edited)
         for (const auto& key : keys) world_.changed(key.scene);
     // A field's edit is one step while it is held (a drag, the text typed).
-    if (world_.stepping() && !ImGui::IsAnyItemActive() && (!gesture_ || gesture_->start.empty()) && !ghost_) world_.commit(tr("Edit the fields"));
+    if (world_.stepping() && !world_.step_held() && !ImGui::IsAnyItemActive() && (!gesture_ || gesture_->start.empty()) && !ghost_) world_.commit(tr("Edit the fields"));
     if (take_back) after_windows_ = [this, at = *copy, change = *take_back] { world_.revert_to_prefab(at, std::span(&change, 1)); };
     if (remove) {
         for (std::size_t i = 0; i < objects.size(); ++i) {

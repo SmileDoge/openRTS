@@ -308,7 +308,7 @@ TrackGround ground_to_track(const std::span<const TrackGroundLine> lines, const 
         for (const auto* n : beside) {
             if (n->over) continue;
             if (nearest->distance <= under_ballast && nearest->height <= n->height + crossing_height) continue;
-            const double off = (std::max)(static_cast<double>(n->distance) - beside_width, 0.0) / settings.slope;
+            const double off = (std::max)(static_cast<double>(n->distance) - (std::max)(beside_width, lines[n->line].kept), 0.0) / settings.slope;
             height = std::clamp(height, (std::min)(*was, n->height - off), (std::max)(*was, n->height + off));
         }
         if (std::abs(height - *was) < least_change) continue;

@@ -197,11 +197,12 @@ void TerrainTools::attach() {
     const void* route = active && frame_.frame ? frame_.frame->route_content.get() : nullptr;
     if (key == attached_ && route == attached_route_) return;
     // Not in the middle of an edit (its tiles are held): the next frame.
-    if (key == attached_ && (edit_ || import_)) return;
+    if (key == attached_ && (edit_ || import_ || tried_)) return;
     // Another project (or none): its tiles forgotten, the preview dropped.
     if (key != attached_) {
         if (edit_) cancel_stroke();
         if (import_) cancel_heightmap();
+        drop_ground();
         tiles_.clear();
         shown_at_.reset();
         height_taken_ = false;
@@ -356,7 +357,7 @@ void TerrainTools::apply_patches(const std::vector<std::string>& patches) {
 }
 
 // An edit's end: its step, the objects on the ground moved with it.
-StrokeResult TerrainTools::finish(std::unique_ptr<TerrainEdit> edit, const bool keep, const std::string& name, const Stays& stays) {
+StrokeResult TerrainTools::finish(std::unique_ptr<TerrainEdit> edit, const bool keep, const std::string& name, const Stays& stays, const bool commit) {
     StrokeResult result;
     auto* world = frame_.world;
     if (!edit) return result;
@@ -405,7 +406,7 @@ StrokeResult TerrainTools::finish(std::unique_ptr<TerrainEdit> edit, const bool 
     take_changes(*edit);
     edit.reset();
     if (step.empty()) {
-        if (world && world->stepping()) world->cancel();
+        if (commit && world && world->stepping()) world->cancel();
         return result;
     }
     result.changed = true;
@@ -419,6 +420,7 @@ StrokeResult TerrainTools::finish(std::unique_ptr<TerrainEdit> edit, const bool 
         world->set_route_pose(move.key, move.pose);
         ++result.objects_moved;
     }
+    if (!commit) return result; // (a part of the step under way)
     // Geodata in a project with no ground: the route's start in the same step.
     if (geo_->before_commit) std::exchange(geo_->before_commit, {})();
     world->commit(name);
@@ -610,6 +612,27 @@ StrokeResult TerrainTools::put_ground(const std::span<const GroundSample> sample
     if (result.objects_moved > 0 || result.objects_fixed > 0)
         last_result_ = trf("%zu objects followed the ground, %zu fixed ones (the track's) stayed", result.objects_moved, result.objects_fixed);
     return result;
+}
+
+void TerrainTools::drop_ground() {
+    if (!tried_) return;
+    tried_->cancel();
+    take_changes(*tried_);
+    tried_.reset();
+}
+
+void TerrainTools::try_ground(const std::span<const GroundSample> samples) {
+    drop_ground();
+    if (edit_ || import_ || samples.empty()) return;
+    auto edit = std::make_unique<TerrainEdit>(tiles_, BrushSettings{});
+    if (edit->put_samples(samples) == 0) return;
+    tried_ = std::move(edit);
+    take_changes(*tried_);
+}
+
+StrokeResult TerrainTools::keep_ground(const std::function<bool(const ObjectKey& key, const RoutePoint& at)>& stays) {
+    if (!tried_) return {};
+    return finish(std::move(tried_), keep_objects, {}, stays, false);
 }
 
 // Heightmaps

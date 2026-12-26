@@ -116,7 +116,7 @@ constexpr const char* tool_hints[] = {
     "The left button works the ground; the brushes are in the Ground window",
     "The pieces and the settings are in the Track window",
     "A click on the track places what the Track objects window has chosen",
-    "The left button plants and sets a row's points; the models are in the Fill window",
+    "The left button plants, sets a row's points and draws roads: the Fill window",
 };
 // The tools built so far: Select .. Scale, Ground (3.3), Track laying
 // (stage 4, part 2), Track objects (stage 5, part 2), Fill (stage 8).
@@ -305,6 +305,7 @@ struct Host::Impl {
     std::mutex jobs_mutex;
     std::deque<std::function<void()>> jobs;
     Bridge bridge;
+    Bridge standing; // the same, a road over the ground its surface
     // MCP's asset_picture: answered when the file's picture is made.
     struct PictureWait {
         std::string path;
@@ -1042,8 +1043,10 @@ struct Host::Impl {
                            "scatter_stroke and row_place work without it). terrain_mode (with terrain): the Ground window's mode, brushes, "
                            "add_tiles (a grid of the empty squares in the picture, a click makes ground), remove_tiles (a click "
                            "removes the tile under it) or geodata (a click loads the tile's relief from elevation data); "
-                           "terrain_add_tiles, terrain_remove_tile and terrain_geodata work without it.",
+                           "terrain_add_tiles, terrain_remove_tile and terrain_geodata work without it. fill_mode (with fill): the Fill "
+                           "window's mode, brush, row or road.",
             .input_schema = object_schema({{"tool", enum_schema({"select", "move", "rotate", "scale", "terrain", "track", "track_objects", "fill"}, "The tool.")},
+                                           {"fill_mode", enum_schema({"brush", "row", "road"}, "The Fill window's mode.")},
                                            {"terrain_mode", enum_schema({"brushes", "add_tiles", "remove_tiles", "geodata"}, "The Ground window's mode.")}},
                                           {"tool"}),
             .changes = true,
@@ -1055,6 +1058,7 @@ struct Host::Impl {
                         for (std::size_t m = 0; m < std::size(modes); ++m)
                             if (mode->string == modes[m]) terrain.set_mode(static_cast<TerrainMode>(m));
                     }
+                    if (const auto* mode = args.find("fill_mode"); mode && mode->is_string()) fill.set_mode(mode->string);
                     if (which && which->is_string())
                         for (int i = 0; i < ready_tools; ++i)
                             if (which->string == tool_ids[i]) {
@@ -2040,7 +2044,8 @@ struct Host::Impl {
 
     // Edits of the open project not in its files yet.
     [[nodiscard]] bool unsaved_edits() {
-        return !objects.world().unsaved().empty() || !objects.world().unsaved_models().empty() || terrain.unsaved() > 0 || fill.unsaved() > 0 || cars.unsaved();
+        return !objects.world().unsaved().empty() || !objects.world().unsaved_models().empty() || terrain.unsaved() > 0 || fill.unsaved() > 0 || cars.unsaved()
+               || fill.roads().busy();
     }
 
     // Whether the open project's built route is there to be shown.
@@ -2241,7 +2246,7 @@ struct Host::Impl {
         ui::set_game_view({.pos = at, .size = size}, ImGui::GetWindowDrawList());
         // The live world's objects: the button the last item (a drop from the Assets).
         if (which == Tab::edit) {
-            materials.draw_in_picture(at, size);
+            if (!fill.take_material(at, size)) materials.draw_in_picture(at, size);
             // The consist on the track first: a click on its car is not the objects'.
             consist.draw_in_picture(at, size, game_hovered, tool == Tool::select);
             objects.draw_in_picture(at, size, game_hovered && !consist.has_mouse());
@@ -2344,6 +2349,7 @@ struct Host::Impl {
         if (tool == Tool::track) words = track.status();
         else if (tool == Tool::track_objects) words = track_objects.status();
         else if (tool == Tool::terrain) words = terrain.tool_line();
+        else if (tool == Tool::fill) words = fill.tool_line();
         if (words.empty() && index < std::size(tool_hints)) words = tr(tool_hints[index]);
         const float margin = look::px(10.0f);
         return look::picture_line(ImGui::GetWindowDrawList(), {at.x + margin, at.y + size.y - margin}, size.x - margin * 2.0f,
@@ -2427,7 +2433,7 @@ struct Host::Impl {
     bool prefab_was_open = false;
     void map_or_prefab() {
         auto& world = objects.world();
-        const bool of_map = tool == Tool::terrain || tool == Tool::track || tool == Tool::track_objects || (tool == Tool::fill && fill.mode() == FillMode::brush);
+        const bool of_map = tool == Tool::terrain || tool == Tool::track || tool == Tool::track_objects || (tool == Tool::fill && fill.mode() != FillMode::row);
         if (of_map && world.open_prefab()) {
             if (prefab_was_open) {
                 while (world.open_prefab()) world.close_prefab();
@@ -2802,6 +2808,7 @@ struct Host::Impl {
             ImGui::BulletText("%s", trf("the world's objects: files %zu", scenes).c_str());
         if (const auto tiles = terrain.unsaved(); tiles > 0) ImGui::BulletText("%s", trf("the ground: tiles %zu", tiles).c_str());
         if (const auto tiles = fill.unsaved(); tiles > 0) ImGui::BulletText("%s", trf("the trees: tiles %zu", tiles).c_str());
+        if (fill.roads().busy()) ImGui::BulletText("%s", tr("the road being drawn"));
         if (ask_ends && consist.unsaved()) ImGui::BulletText("%s", trf("the consist \"%s\"", consist.model().document().name().c_str()).c_str());
         if (const auto model = unsaved_model(); ask_ends && !model.empty()) ImGui::BulletText("%s", trf("the material of %s", model.c_str()).c_str());
         if (const auto files = cars.data().unsaved_files().size(); files > 0) ImGui::BulletText("%s", trf("the cars' data: files %zu", files).c_str());
@@ -3076,7 +3083,7 @@ void Host::begin_frame(const FrameState& state) {
     impl.keep_view();
     impl.map_or_prefab();
     impl.objects.update({.frame = &impl.frame,
-                         .bridge = &impl.bridge,
+                         .bridge = &impl.standing,
                          .project = impl.project.project() ? &*impl.project.project() : nullptr,
                          .tab = impl.tab,
                          .tool = impl.tool,
@@ -3086,7 +3093,7 @@ void Host::begin_frame(const FrameState& state) {
                            .project = impl.project.project() ? &*impl.project.project() : nullptr,
                            .world = &impl.objects.world()});
     impl.from_disk.update({.frame = &impl.frame,
-                           .bridge = &impl.bridge,
+                           .bridge = &impl.standing,
                            .work = &impl.project,
                            .world = &impl.objects.world(),
                            .assets_folder = impl.assets.source_folder});
@@ -3145,7 +3152,8 @@ void Host::begin_frame(const FrameState& state) {
                       .tab = impl.tab,
                       .tool = impl.tool,
                       .terrain = &impl.terrain,
-                      .picture = [&impl](const std::string& path) { return impl.picture_of(path); }});
+                      .picture = [&impl](const std::string& path) { return impl.picture_of(path); },
+                      .track_objects = &impl.track_objects});
     impl.track_ground.update({.frame = &impl.frame,
                               .bridge = &impl.bridge,
                               .project = impl.project.project() ? &*impl.project.project() : nullptr,
@@ -3515,6 +3523,21 @@ UndoStack* Host::shared_undo() noexcept {
 
 void Host::set_bridge(Bridge bridge) {
     impl_->bridge = std::move(bridge);
+    // What things are put on: a road over the ground too. (The tools that
+    // work the ground itself have `bridge`.)
+    auto& stand = impl_->standing = impl_->bridge;
+    if (impl_->bridge.ground_under)
+        stand.ground_under = [impl = impl_.get()](const float x, const float y) {
+            auto hit = impl->bridge.ground_under(x, y);
+            if (hit) impl->fill.roads().raise_to_surface(*hit, impl->frame.edit_camera);
+            return hit;
+        };
+    if (impl_->bridge.ground_at)
+        stand.ground_at = [impl = impl_.get()](const formats::RoutePosition& place) {
+            auto hit = impl->bridge.ground_at(place);
+            if (hit) impl->fill.roads().raise_to_surface(*hit);
+            return hit;
+        };
 }
 
 std::string Host::mcp_status() const {

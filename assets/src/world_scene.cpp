@@ -655,6 +655,7 @@ bool same_placement(const WorldObjectPlacement& a, const WorldObjectPlacement& b
               && (a.track_curve == b.track_curve || (a.track_curve && b.track_curve && a.track_curve->hash == b.track_curve->hash)),
           "dynamic_track");
     check(a.catenary == b.catenary || (a.catenary && b.catenary && a.catenary->hash == b.catenary->hash), "catenary");
+    check(a.structure == b.structure || (a.structure && b.structure && a.structure->hash == b.structure->hash), "structure");
     check(a.other_fields == b.other_fields, "other_fields");
     check(a.lights == b.lights, "lights");
     if (what) *what = diff.str();

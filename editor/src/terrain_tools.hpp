@@ -144,6 +144,14 @@ public:
     // ground under it changes (a platform by the track).
     StrokeResult put_ground(std::span<const GroundSample> samples, bool keep_objects,
                             const std::function<bool(const ObjectKey& key, const RoutePoint& at)>& stays, const std::string& name);
+    // Samples shown as a tool's unfinished work (the ground under a road
+    // being drawn), instead of those shown before; then kept as a part of
+    // the world's open step (which the tool ends), the objects standing on
+    // it with it, or dropped.
+    void try_ground(std::span<const GroundSample> samples);
+    [[nodiscard]] bool trying() const noexcept { return static_cast<bool>(tried_); }
+    void drop_ground();
+    StrokeResult keep_ground(const std::function<bool(const ObjectKey& key, const RoutePoint& at)>& stays);
     // A heightmap: shown as it would be (preview), then applied (one step)
     // or cancelled.
     bool preview_heightmap(const HeightmapSettings& settings, bool make_tiles, std::string& error);
@@ -258,6 +266,7 @@ private:
 
     // The stroke under way (the mouse's), its first point's place.
     std::unique_ptr<TerrainEdit> edit_;
+    std::unique_ptr<TerrainEdit> tried_; // try_ground's
     std::optional<RoutePoint> stroke_start_;
     // The ground under the cursor (last frame).
     std::optional<formats::RoutePosition> cursor_;
@@ -341,7 +350,8 @@ private:
     void push_change(const TerrainChange& change);
     // An edit's end: its step on the undo with the objects that followed the ground.
     using Stays = std::function<bool(const ObjectKey& key, const RoutePoint& at)>;
-    StrokeResult finish(std::unique_ptr<TerrainEdit> edit, bool keep_objects, const std::string& name, const Stays& stays = {});
+    // (`commit` false: the world's step goes on.)
+    StrokeResult finish(std::unique_ptr<TerrainEdit> edit, bool keep_objects, const std::string& name, const Stays& stays = {}, bool commit = true);
     void apply_patches(const std::vector<std::string>& patches);
     void end_stroke();
     void brush_settings_ui();

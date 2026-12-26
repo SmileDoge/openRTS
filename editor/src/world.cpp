@@ -20,6 +20,7 @@
 #include <openrts/track/items.hpp>
 #include <openrts/track/network.hpp>
 #include <openrts/track/placements.hpp>
+#include <openrts/track/road.hpp>
 #include <openrts/track/train_paths.hpp>
 #include <openrts/ui/text.hpp>
 
@@ -176,13 +177,13 @@ struct World::Impl {
     // The objects a change is of when the step's own list does not say (an
     // undo's, a redo's): train paths alone, or others too.
     std::optional<bool> paths_alone;
-    // An object of the track scene that is no track: a train path, or one
-    // just made with nothing on it yet.
+    // An object of the track scene that is no track: a train path, a road,
+    // or one just made with nothing on it yet.
     [[nodiscard]] static bool no_track(const scene::Object& object) {
-        return track::is_train_path_object(object)
+        return track::is_train_path_object(object) || track::is_road_object(object)
             || std::all_of(object.components().begin(), object.components().end(), [](const auto& c) { return c->type_name() == "Transform"; });
     }
-    // Whether the step changed nothing in the track scene but train paths
+    // Whether the step changed nothing in the track scene but these
     // (the game is given a path itself: its track stays as it was loaded).
     [[nodiscard]] bool only_train_paths() const {
         if (paths_alone) return *paths_alone;
@@ -192,7 +193,7 @@ struct World::Impl {
             any = true;
             const auto it = scenes.find(key.scene);
             const auto* object = it != scenes.end() && it->second.scene ? it->second.scene->find(key.id) : nullptr;
-            if (object ? !no_track(*object) : state.find("TrackTrainPath") == std::string::npos) return false;
+            if (object ? !no_track(*object) : state.find("TrackTrainPath") == std::string::npos && state.find("TrackRoad") == std::string::npos) return false;
         }
         return any;
     }
@@ -1135,12 +1136,24 @@ void World::changed(const SceneKey& scene_key) {
 
 bool World::stepping() const noexcept { return !impl_->before.empty() || !impl_->extras.empty(); }
 
+const std::vector<std::pair<ObjectKey, std::string>>& World::open_step() const noexcept { return impl_->before; }
+
+void World::drop(const ObjectKey& key) {
+    auto* object = find(key);
+    if (!object) return;
+    touch_tree(key);
+    object->scene().destroy(*object);
+    changed(key.scene);
+    std::erase_if(choice_, [&](const ObjectKey& chosen) { return !find(chosen); });
+}
+
 void World::add_to_step(std::function<void()> undo, std::function<void()> redo, const std::size_t bytes) {
     impl_->extras.push_back({std::move(undo), std::move(redo), bytes});
 }
 
 bool World::commit(const std::string& name) {
     auto& impl = *impl_;
+    end_step_ = {};
     moved_.clear();
     refusal_.clear();
     spell_prefabs();
@@ -1149,6 +1162,11 @@ bool World::commit(const std::string& name) {
         cancel();
         refusal_ = std::move(why);
         return false;
+    }
+    if (before_commit_ && !following_ && !impl.before.empty()) {
+        following_ = true;
+        before_commit_();
+        following_ = false;
     }
     // The models whose lamps changed: their lamps before and after.
     sync_lamps();
@@ -1249,6 +1267,7 @@ bool World::commit(const std::string& name) {
 
 void World::cancel() {
     auto& impl = *impl_;
+    end_step_ = {};
     // The models' lamps as they were.
     const auto lamps_before = std::move(impl.lamps_before);
     impl.lamps_before.clear();
@@ -2125,6 +2144,7 @@ std::vector<SceneKey> World::unsaved() const {
 
 bool World::save(std::string& error) {
     auto& impl = *impl_;
+    if (step_held()) std::exchange(end_step_, {})();
     bool ok = true;
     ++impl.saves;
     // The prefabs first, one before those it is in; the files of those whose
@@ -2139,6 +2159,8 @@ bool World::save(std::string& error) {
         if (key.prefab && prefab_scene(prefab_path(key)) != key) loaded.dirty = false;
         else if (loaded.missing && loaded.undone && !file_of(key).empty()) undone.push_back(key);
         else if (loaded.missing) loaded.dirty = false;
+        // What was made there undone, and no file yet: none is written.
+        else if (!key.prefab && loaded.scene->size() == 0 && !impl.listed.contains(key)) loaded.dirty = false;
         else order.emplace_back(key.prefab ? prefab_objects(prefab_path(key))->uses.size() : std::numeric_limits<std::size_t>::max(), key);
     }
     std::sort(order.begin(), order.end());

@@ -4268,7 +4268,7 @@ Still planned:
   (OSM's geometry is too rough for it).
 - **Test:** an OSM guide lies on the ground where the overlay shows it.
 
-## Stage 8: filling the route (plan, 2026-12-20; the brush, rows and the track's aids built 2026-12-25)
+## Stage 8: filling the route (plan, 2026-12-20; the brush, rows and the track's aids built 2026-12-25, roads 2026-12-26)
 
 - Forest and grass brushes (on `vegetation.md`). Built: the scatter brush
   (part 1). Grass, and a renderer of the forest's own, wait.
@@ -4277,7 +4277,7 @@ Still planned:
   Built: rows along the track and along a line of straight legs (part
   2); the random turn and scale are the brush's, a row has none yet.
 - Generators: catenary from the track's data; platforms; fences; roads
-  as splines.
+  as splines. Built: roads (part 4).
 - Snapping to vertices and to other objects (now: the ground, grid
   steps, the track).
 
@@ -4515,6 +4515,99 @@ beside, a curve between straights; players' suggestion, 2026-12-22):**
   short of it (joined to both), then 1.94 km of second track 4.1 m
   beside (R 595.9, three points, 0.5 mm off).
 
+**Built 2026-12-26, part 4 (roads):**
+
+- **Where:** the Fill tool's third mode, "Road"; the tool taken with a
+  road chosen opens in it. The window has the
+  surface (asphalt, concrete slabs, gravel, dirt), the width, the white
+  lines (none, the middle one, the edges' too; asphalt and slabs only)
+  and the shoulder. Under "More": a material of the project's own (or
+  drop one on the road in the picture), how many metres its picture
+  covers, the length of the hills smoothed out, the steepest climb, the
+  rounding at a junction. What is set is the chosen road's, and the next
+  one's when none is chosen.
+- **Drawing:** click where it begins, then its points; Enter or a double
+  click ends it, Backspace takes the last point back, Esc drops it all.
+  From the first move of the mouse the picture shows the road itself on
+  its own ground, not a line. A bend takes as much room as its
+  neighbours leave (or a point's `radius`). The window's changes are
+  seen at once on the road being drawn.
+- **Changing:** a click on a road chooses it; its points are dragged, a
+  drag of the road between two points puts one in, Backspace over a
+  point takes it away. A click on an end goes on from there. An end put
+  on another road's end: the two become one road when they are alike,
+  else they meet at one height. The gizmo, the Inspector, copying and
+  deleting work as on any object.
+- **One object, one step.** A road is one object of the track scene
+  (`TrackRoad`, `track/road.hpp`): its points, its settings, and what is
+  worked out when it is laid (`levels`, `crossings`, `joins`). Its
+  ground is changed in the same step of the undo. A road being drawn is
+  one unfinished step: another tool, Ctrl+S or the question "Save the
+  changes?" end it, it is never lost.
+- **How it lies:** the ground along the axis with its waves shorter than
+  "Smooths out hills shorter than" taken out, no steeper than the
+  steepest climb, through the rail heads of the tracks it crosses and
+  the surface of the roads it joins. The ground is brought to it as to a
+  track (`ground_to_track`): a bed as wide as the road and its
+  shoulders, slopes 1 to 1.5, no more than 12 m up or down. The tracks
+  and the other roads there are neither buried nor undercut. A track 3 m
+  or more over or under the road is a bridge's or a tunnel's: no
+  crossing there (the bridge is a model the author places).
+- **Its ground is remembered** while the project is open: a road moved
+  or deleted gives back the ground as it was, where nobody has worked it
+  since. After the project is opened again the ground is taken as it is.
+- **When anything under it changes** the road is laid again within the
+  same step: the track moved, raised or deleted, another road it joins
+  changed. A new name or material lays nothing. "Lay on the ground
+  again" does it by hand after the ground was worked with the brushes.
+- **A level crossing** comes by itself where the road meets a track at
+  30° or more: the road at the rail heads, in the plane of the track's
+  cant and grade, a deck of concrete panels (planks on gravel and dirt)
+  between the rails and 2 m from the axis outside, with grooves for the
+  flanges along both rails, on a curve too. The window offers "Place the
+  crossing's barriers": a level crossing object for the tracks side by
+  side, of the model chosen in the Track objects tool.
+- **Junctions:** an end on another road's side is rounded to its edge by
+  arcs; that road's edge line stops there. An end that goes past the
+  road by less than 8 m stops at it: no stub on the far side. Two roads
+  across each other are flat there and their lines stop; the better
+  surface goes through (asphalt and slabs, gravel, dirt), then the
+  wider, then the older, and the other follows its height.
+- **No trees on it:** the scatter brush's instances on a new road are
+  taken away in its step; MSTS forests plant nothing on it (they are
+  planted again half a second after a road is let be); no grass grows
+  through it.
+- **What stands on it:** objects put down with the mouse, "onto the
+  ground", a row of objects and MCP's `object_create` without `y` stand
+  on the road's surface; the driver on foot walks on it.
+- **Drawn** as pieces of some 100 m, three levels of detail each
+  (`formats::StructureShape`, made in `track/src/road_shape.cpp`, drawn
+  by `renderer/src/structure_shape.cpp`), by the same code in the editor
+  and in the game: no model files are written and the built route needs
+  no project. The surfaces are worked out by openRTS
+  (`renderer/src/structure_surfaces.cpp`): grain, cracks, patches, slab
+  joints, wheel tracks and the wear of the whole width, which does not
+  repeat with the picture. The RTS renderer draws the colour alone, the
+  experimental one with relief, roughness and snow.
+- **"Problems":** a track crossed at less than 30° (no deck), a crossing
+  with no level crossing's object, a road along a track where its trains
+  go, one steeper than asked (its crossings force it), a track gone from
+  under it.
+- **MCP:** `road_draw` (points, the settings, `preview`), `road_finish`
+  (`keep`), `road_set` (settings, points, `again`, `crossings`),
+  `road_list` (`id`: with its heights). `road_draw` with `preview` needs
+  the tool in its mode: `set_tool` `fill` with `fill_mode` `road`
+  (`brush`, `row`).
+- **Files:** `track/src/road.cpp`, `road_shape.cpp`, `road_check.cpp`;
+  `editor/src/road_lay.cpp` (laying and its ground),
+  `editor/src/road_tools.cpp` (the tool, the window, MCP).
+- **Checks:** `openrts.road` (the line, the heights, the crossings and
+  joins, the mesh with no gaps between its pieces and its grooves clear
+  for the flanges on a curve, the surfaces), `openrts.editor_road` (in a
+  project: drawn, dropped, undone and done again with the project's
+  files the same to the byte, points, ends, two roads made one, the
+  track moved under it, side roads, trees, the built route, MCP).
+
 ## The acceptance test: a whole route (plan, 2026-12-20)
 
 openRTS has a route editor of its own once this goes through with no
@@ -4718,7 +4811,8 @@ by stage 3 (when the tools edit):
 - stage 8: a brush's stroke, a row of objects, the track's aids. Built
   (2026-12-25): `scatter_state`, `scatter_stroke`, `scatter_preview`
   (part 1); `row_place` (part 2); `track_measure`, `track_beside`,
-  `track_curve_between` (part 3).
+  `track_curve_between` (part 3); `road_draw`, `road_finish`, `road_set`,
+  `road_list` (2026-12-26, part 4).
 - cars (`car-editor.md`). Built (2026-12-25): `car_data`,
   `car_data_set`, `car_data_reset`, `car_data_save`; `car_open`,
   `car_tree`, `car_view`.
@@ -4851,7 +4945,9 @@ splines.
   `editor/src/fill_row.cpp`, `editor/src/fill_tools.cpp`: the scatter
   brush and the rows of objects (stage 8, parts 1 and 2);
   `editor/src/track_aids.cpp`: the ruler, a track beside, a curve
-  between straights (stage 8, part 3).
+  between straights (stage 8, part 3). `track/src/road*.cpp`,
+  `editor/src/road_lay.cpp`, `editor/src/road_tools.cpp`,
+  `renderer/src/structure_*.cpp`: roads (stage 8, part 4).
 - New modules: `scene/`, `editor/`, `mcp/`, `track/`,
   `tools/route-convert/`, `tools/build/`. `assets/` grows: the container,
   the model, the importers, `RouteContent`.

@@ -160,6 +160,9 @@ public:
     [[nodiscard]] ScatterResult progress() const;
     // A whole stroke (MCP, the tests).
     ScatterResult stroke(const ScatterBrush& brush, std::span<const RoutePoint> points, const std::string& name);
+    // What is within `radius` metres of a line taken away in the world's
+    // open step (a road laid through a wood); how many.
+    std::size_t clear_along(std::span<const RoutePoint> line, double radius);
 
     // What a circle at `centre` would plant now: at most `most` of them
     // (the preview: nothing changes).

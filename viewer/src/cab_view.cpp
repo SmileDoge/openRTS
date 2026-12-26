@@ -6,6 +6,7 @@
 #include <openrts/assets/model_loader.hpp>
 #include <openrts/assets/texture.hpp>
 #include <openrts/renderer/model_assets.hpp>
+#include <openrts/renderer/structures.hpp>
 
 #include <algorithm>
 #include <cstring>
@@ -202,6 +203,17 @@ std::optional<CabCollision::Hit> CabCollision::ray(const glm::vec3& origin, cons
 }
 
 std::shared_ptr<CabCollision> CabCollision::load(const core::Vfs& vfs, const core::VirtualPath& shape, const bool walking) {
+    // openRTS's own road, platform or fence: its nearest level's mesh.
+    if (const auto structure = renderer::structure_of(vfs, shape)) {
+        assets::Model model;
+        model.vertices.resize(structure->vertices.size());
+        for (std::size_t i = 0; i < structure->vertices.size(); ++i)
+            for (int k = 0; k < 3; ++k) model.vertices[i].position[k] = structure->vertices[i].position[static_cast<std::size_t>(k)];
+        model.indices = structure->indices;
+        for (const auto& part : structure->parts)
+            if (part.level == 0) model.draws.push_back({.first_index = part.first, .index_count = part.count, .node = -1, .level = 0});
+        return std::make_shared<CabCollision>(build(model));
+    }
     const auto model = assets::load_msts_shape(vfs, shape).model;
     if (!model.ok()) return nullptr;
     if (!walking) return std::make_shared<CabCollision>(build(model));

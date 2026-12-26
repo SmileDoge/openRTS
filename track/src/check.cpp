@@ -101,6 +101,7 @@ public:
         crossings(connectors);
         track_objects();
         contact_lines();
+        for (auto& issue : check_roads(scene_, pieces_)) issues_.push_back(std::move(issue));
         std::stable_sort(issues_.begin(), issues_.end(), [](const TrackIssue& a, const TrackIssue& b) { return a.kind < b.kind; });
         out.issues = std::move(issues_);
         return out;
@@ -549,6 +550,7 @@ const char* track_issue_kind_key(const TrackIssueKind kind) noexcept {
     case TrackIssueKind::train_path: return "train_path";
     case TrackIssueKind::trains: return "trains";
     case TrackIssueKind::catenary: return "catenary";
+    case TrackIssueKind::road: return "road";
     }
     return "joint";
 }
@@ -570,6 +572,7 @@ const char* track_issue_kind_name(const TrackIssueKind kind) noexcept {
     case TrackIssueKind::train_path: return "Train paths";
     case TrackIssueKind::trains: return "Consists and cars";
     case TrackIssueKind::catenary: return "Contact lines";
+    case TrackIssueKind::road: return "Roads";
     }
     return "";
 }

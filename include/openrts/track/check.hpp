@@ -22,6 +22,9 @@
 //   whose pickets carry no numbers (no model with plates for them).
 // - The contact lines' (track/catenary_lay.hpp): no rails under a mast or
 //   between two, a mast in a track's clearance, a span too long.
+// - The roads' (road.hpp): a track crossed too sharply or with no level
+//   crossing's object, a road along a track where its trains go, one
+//   steeper than asked.
 // The build's notes (track/build.hpp: pieces left out, track items put
 // again or lost), the train paths with no way (project/train_paths.hpp)
 // and the terrain's holes no model covers are the editor's (it has the
@@ -75,8 +78,9 @@ enum class TrackIssueKind : std::uint8_t {
     train_path,    // a train path with no way: its rails gone or not joined (the editor's)
     trains,        // the project's consists and cars' data: cars that are nowhere (the build's, the editor's list)
     catenary,      // a contact line's: no rails, a mast too near a track, a span too long
+    road,          // a road's: its crossings, on a track, too steep (road_check.cpp)
 };
-inline constexpr std::size_t track_issue_kind_count = 15;
+inline constexpr std::size_t track_issue_kind_count = 16;
 // Two converted objects' joints apart up to this are the MSTS sections'
 // imprecision (a warning), past it a break (an error).
 inline constexpr double msts_joint_gap = 0.2; // m
@@ -111,5 +115,7 @@ struct TrackCheck {
     std::size_t connectors = 0;
 };
 [[nodiscard]] TrackCheck check_track(const scene::Scene& scene, const PieceSource& pieces, const TrackLimits& limits);
+// The roads' issues alone (check_track has them).
+[[nodiscard]] std::vector<TrackIssue> check_roads(const scene::Scene& scene, const PieceSource& pieces);
 
 } // namespace openrts::track

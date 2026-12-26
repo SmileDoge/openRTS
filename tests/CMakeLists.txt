@@ -1542,6 +1542,12 @@ if(TARGET openrts_editor)
     target_link_libraries(openrts_editor_fill_test PRIVATE openrts_editor openrts_track openrts_project openrts_assets openrts_formats openrts_scene openrts_core)
     target_include_directories(openrts_editor_fill_test PRIVATE ${PROJECT_SOURCE_DIR}/editor/src)
     add_test(NAME openrts.editor_fill COMMAND openrts_editor_fill_test)
+    # Its roads (docs/editor.md, "Roads"): drawn, laid with their ground, undone, built.
+    add_executable(openrts_editor_road_test editor_road_test.cpp)
+    openrts_configure_target(openrts_editor_road_test)
+    target_link_libraries(openrts_editor_road_test PRIVATE openrts_editor openrts_track openrts_project openrts_simulation openrts_assets openrts_formats openrts_scene openrts_core)
+    target_include_directories(openrts_editor_road_test PRIVATE ${PROJECT_SOURCE_DIR}/editor/src)
+    add_test(NAME openrts.editor_road COMMAND openrts_editor_road_test)
     # The Track tool's aids (docs/editor.md, "Track tools"): the ruler, a track beside, a curve between straights.
     add_executable(openrts_editor_track_aids_test editor_track_aids_test.cpp)
     openrts_configure_target(openrts_editor_track_aids_test)
@@ -1612,6 +1618,14 @@ openrts_configure_target(openrts_catenary_test)
 openrts_copy_wgpu_runtime(openrts_catenary_test)
 target_link_libraries(openrts_catenary_test PRIVATE openrts_renderer openrts_track openrts_assets openrts_scene)
 add_test(NAME openrts.catenary COMMAND openrts_catenary_test)
+
+# Roads (track/road.hpp): the line, its heights, crossings and mouths, the
+# mesh and the model the renderer makes of it.
+add_executable(openrts_road_test road_test.cpp)
+openrts_configure_target(openrts_road_test)
+openrts_copy_wgpu_runtime(openrts_road_test)
+target_link_libraries(openrts_road_test PRIVATE openrts_renderer openrts_track openrts_assets openrts_scene)
+add_test(NAME openrts.road COMMAND openrts_road_test)
 add_executable(openrts_track_build_test track_build_test.cpp)
 openrts_configure_target(openrts_track_build_test)
 target_link_libraries(openrts_track_build_test PRIVATE openrts_track openrts_simulation openrts_formats)

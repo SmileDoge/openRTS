@@ -116,6 +116,17 @@ TrackParts track_parts(const scene::Scene& scene, const PieceSource& pieces) {
                     std::nullopt);
             continue;
         }
+        if (const auto* road = object->get<TrackRoad>()) {
+            if (object->parent() || !object->active_in_hierarchy()) continue;
+            const RoadLine line(*road);
+            if (!line.ok()) continue;
+            const auto count = road_piece_count(line.length());
+            for (std::size_t i = 0; i < count; ++i) {
+                const auto at = line.at(line.length() * (static_cast<double>(i) + 0.5) / static_cast<double>(count)).position;
+                add(*object, {.kind = TrackPart::Kind::road, .index = i, .position = piece_point(object->transform(), at)}, std::nullopt);
+            }
+            continue;
+        }
         if (!is_track_object(*object)) continue;
         const auto* link = object->get<scene::MstsLink>();
         if (link) out.replaced.emplace(link->tile_x, link->tile_z, link->uid);
@@ -175,12 +186,14 @@ void TrackPlacer::clear() {
     curves_.clear();
     lines_.clear();
     catenaries_.clear();
+    roads_.clear();
 }
 
 TrackPlacer::Result TrackPlacer::place(const scene::Scene& scene, const PieceSource& pieces) {
     Result result;
     result.parts = track_parts(scene, pieces);
-    std::set<scene::ObjectId> present, present_lines, present_catenaries;
+    std::set<scene::ObjectId> present, present_lines, present_catenaries, present_roads;
+    std::optional<RoadScene> road_scene; // made for the first road
     // The contact line being placed: its masts, worked out once for its parts.
     std::pair<scene::ObjectId, CatenaryPosts> line_posts;
     const auto posts_of = [&](const scene::Object& object) -> const CatenaryPosts& {
@@ -392,6 +405,33 @@ TrackPlacer::Result TrackPlacer::place(const scene::Scene& scene, const PieceSou
             emit(part, std::move(p));
             break;
         }
+        case TrackPart::Kind::road: {
+            const auto* road = object->get<TrackRoad>();
+            if (!road) break;
+            if (!road_scene) road_scene.emplace(scene);
+            auto& kept = roads_[object->id()];
+            if (present_roads.insert(object->id()).second) {
+                const auto key = road_scene->key(*object);
+                if (kept.key != key || kept.shapes.empty()) {
+                    kept.key = key;
+                    kept.shapes.clear();
+                    kept.origins.clear();
+                    const RoadShape shape(*road, *road_scene->line(object->id()), road_scene->setting(*object));
+                    for (std::size_t k = 0; k < shape.pieces(); ++k) {
+                        kept.origins.push_back(shape.piece_origin(k));
+                        kept.shapes.push_back(std::make_shared<const formats::StructureShape>(shape.piece(k)));
+                    }
+                }
+            }
+            if (part.index >= kept.shapes.size() || kept.shapes[part.index]->parts.empty()) break;
+            formats::WorldObjectPlacement p;
+            p.kind = formats::WorldObjectKind::static_object;
+            p.structure = kept.shapes[part.index];
+            p.rotation = {-t.rotation.x, -t.rotation.y, -t.rotation.z, t.rotation.w};
+            p.scale = {t.scale.x, t.scale.y, t.scale.z};
+            emit(part, std::move(p));
+            break;
+        }
         case TrackPart::Kind::run:
         case TrackPart::Kind::link:
         case TrackPart::Kind::crossover_piece: {
@@ -431,6 +471,7 @@ TrackPlacer::Result TrackPlacer::place(const scene::Scene& scene, const PieceSou
     std::erase_if(curves_, [&](const auto& c) { return !present.contains(c.first); });
     std::erase_if(lines_, [&](const auto& c) { return !present_lines.contains(c.first); });
     std::erase_if(catenaries_, [&](const auto& c) { return !present_catenaries.contains(c.first); });
+    std::erase_if(roads_, [&](const auto& c) { return !present_roads.contains(c.first); });
     return result;
 }
 

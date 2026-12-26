@@ -81,7 +81,7 @@ enum class Icon : unsigned char {
     search, plus, minus, close, check, chevron_right, chevron_down, dots, info, warning, error, help,
     trash, copy, edit, lock, refresh,
     light, sound, tree, object, map, train, plug, terminal, list, sliders, clock, compass, pin, fullscreen,
-    tile, speed_post, crossing, prefab,
+    tile, speed_post, crossing, prefab, road,
     count_,
     none = 255,
 };

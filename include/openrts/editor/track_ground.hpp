@@ -33,6 +33,7 @@ struct TrackGroundSettings {
 struct TrackGroundLine {
     std::vector<glm::dvec3> points;
     bool worked = true; // false: a track beside, kept as it is
+    double kept = 0.0;  // m each side of its axis kept so (0: a track's; a road's bed is wider)
 };
 
 // Something of the track's that stays as it stands (a platform, a level
