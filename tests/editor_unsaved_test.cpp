@@ -221,7 +221,7 @@ int main() {
             with_ctrl(ImGuiKey_Z);
             check(there("Beacon") && !there("Undone"), "one step undone: " + tile().substr(0, 400));
             tool("track");
-            if (const auto* window = Editor::dialog("###editor_track")) e.press(ImHashStr(ui::tr("Drawing (alignments)"), 0, window->ID));
+            if (const auto* window = Editor::dialog("###editor_track")) e.press(ImHashStr(ui::tr("Drawing"), 0, window->ID));
             else check(false, "the Track window is up");
 
             click(0.3f, 0.7f);

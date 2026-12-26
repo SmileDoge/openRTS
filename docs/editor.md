@@ -2355,10 +2355,17 @@ scene):**
     point back, Ctrl+Y puts it again; Esc drops the drawing. Another tool
     leaves it as it is, for later. The preview draws the alignment as it would
     be with the cursor's point, its corners and legs, red with its
-    issues. Radius, transitions, vertical curves' radius and a grid for
-    the points are the window's.
-  - Ctrl held turns the magnet off; the magnet's reach, pixels and angle
-    are in the window. Its settings are kept with the editor's.
+    issues. Radius and transitions are the window's; the vertical curves'
+    radius and a grid for the points are under its "More".
+  - Ctrl held turns the magnet off. Its settings are kept with the
+    editor's.
+  - The window's order: the mode, the magnet's switch, what is laid (the
+    pieces' list; the drawing's radius, transitions and grade; the
+    formulas), the aids and the ground, then "More" folded: what is set
+    once (the free piece's heading, the magnet's reach, pixels and angle,
+    the mirror image, the own pieces read again and saved, the vertical
+    curves' radius, the points' grid); "Problems" and "Track map" are the
+    last row.
   - Laid and drawn track joins every free connector its own ends meet
     (within 1 cm and 0.5°).
 - **Not yet:** the magnet's other targets (intersection points, cutting
@@ -2456,8 +2463,7 @@ scene):**
   are an alignment's (0 start, 1 end); they and the pieces' now carry
   their curvature, so a joint tells its kink and its jump of curvature
   and cant.
-- **The Track window's third mode, "Formulas (the section
-  generator)":** the presets (the chosen one's name on its own row, the
+- **The Track window's third mode, "Formulas":** the presets (the chosen one's name on its own row, the
   list, its numbers, "Fill the formulas in"); the length, "given as the
   curvature / the radius", the three formulas, each with its mistakes
   under it (a caret under the column, then the field, the column, the

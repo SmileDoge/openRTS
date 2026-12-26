@@ -321,6 +321,9 @@ private:
     void grades_from_neighbours(scene::Object& object);
     [[nodiscard]] std::optional<ImVec2> on_screen(const glm::dvec3& route, ImVec2 pos, ImVec2 size) const;
     void library_ui();
+    void drawing_ui();
+    // What is set once: folded under "More".
+    void more_settings_ui();
     void turnout_ui();
     void add_turnout_tools(mcp::Endpoint& endpoint);
 };

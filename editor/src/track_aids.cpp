@@ -24,7 +24,6 @@ namespace openrts::editor {
 
 namespace json5 = core::json5;
 using objects_common::bool_of;
-using objects_common::double_row;
 using objects_common::label_at;
 using objects_common::number_of;
 using objects_common::place_value;
@@ -54,6 +53,11 @@ constexpr double beside_kept_within = 0.008;
 constexpr double straight_past = 2000.0;
 // A line in the picture has this many points at most.
 constexpr std::size_t line_most = 1500;
+// A form's row: the label, then its field.
+bool double_row(const char* label, const char* id, double& value, const double step, const double fast, const char* format) {
+    ui::look::form_row(label);
+    return ImGui::InputDouble(id, &value, step, fast, format);
+}
 // The marks shown round the cursor: this near, this many.
 constexpr double marks_within = 250.0;
 constexpr std::size_t marks_most = 600;

@@ -680,18 +680,15 @@ constexpr TextPair texts[] = {
     {"Track: the window", "Путь: окно"},
     {"Track is laid on the open project's built route (the Edit tab).", "Путь укладывается на собранном маршруте открытого проекта (вкладка «Мир»)."},
     {"Choose the Track laying tool (Y) to lay track in the picture.", "Выберите инструмент «Путь» (Y), чтобы укладывать путь на картинке."},
-    {"Pieces (own, tsection.dat)", "Секции (свои, tsection.dat)"},
-    {"Drawing (alignments)", "Рисование (трассы)"},
+    {"Pieces", "Секции"},
+    {"Drawing", "Рисование"},
+    {"Formulas", "Формулы"},
     {"Magnet: on (Ctrl held turns it off)", "Магнит: включён (зажатый Ctrl выключает)"},
     {"Magnet: off", "Магнит: выключен"},
-    {"Its reach, m", "Радиус захвата, м"},
-    {"or pixels of the screen", "или пикселей экрана"},
-    {"A heading it turns to land, degrees", "На сколько поворачивает, чтобы пристыковать, градусов"},
-    {"A free piece's heading, degrees ([ and ] turn it)", "Направление свободной секции, градусов ([ и ] поворачивают)"},
-    {"A click lays the piece. Near a free end the magnet lands its nearest connector on it, facing it, on its grade; a turnout takes "
-     "the connector that moves it least.",
-     "Щелчок укладывает секцию. У свободного конца магнит ставит на него её ближайший стык — навстречу ему и по его уклону; стрелка "
-     "берёт тот стык, при котором сдвигается меньше всего."},
+    {"The magnet's reach, m", "Радиус магнита, м"},
+    {"or pixels of the screen", "или точек экрана"},
+    {"The magnet turns by up to, °", "Угол магнита, °"},
+    {"A free piece's heading, ° ([ and ])", "Направление свободной секции, ° ([ и ])"},
     {"No pieces: the route's tsection.dat was not read.", "Секций нет: tsection.dat маршрута не прочитан."},
     {"Filter by the file's name", "Отбор по имени файла"},
     {"%zu of %zu pieces (the project's own %zu, then tsection.dat's shapes).", "Секций: %zu из %zu (сначала свои секции проекта: %zu, затем формы tsection.dat)."},
@@ -701,10 +698,6 @@ constexpr TextPair texts[] = {
     {"Read the own pieces again", "Перечитать свои секции"},
     {"Save the shape as an own piece", "Сохранить форму своей секцией"},
     {"Lay as the mirror image (left for right; drawn by its paths)", "Укладывать зеркально (левую вместо правой; рисуется путями)"},
-    {"Own pieces are .trackpiece.json5 files in Content (listed first). A chosen tsection.dat shape saved as one goes to "
-     "Content/Track: a file to start from, its geometry and model edited in it.",
-     "Свои секции — файлы .trackpiece.json5 в Content (в списке они первые). Выбранная форма tsection.dat, сохранённая своей "
-     "секцией, ложится в Content/Track: это файл, с которого можно начать, геометрия и модель правятся в нём."},
     {"Saved as %s: its geometry and model are edited in the file.", "Сохранено как %s: геометрия и модель секции правятся в этом файле."},
     {"Not saved: %s", "Не сохранено: %s"},
     {"An own piece not read: %s", "Своя секция не прочитана: %s"},
@@ -724,6 +717,7 @@ constexpr TextPair texts[] = {
     {"Choose a piece in the Track window.", "Выберите секцию в окне «Путь»."},
     {"joint: gap %.3f m, kink %.2f°", "стык: зазор %.3f м, излом %.2f°"},
     {"turned round", "развёрнута"},
+    {"mirrored", "зеркально"},
     {"the magnet off", "магнит выключен"},
     {"Lay a piece of track", "Уложить секцию пути"},
     {"Laid %s, joints made: %zu.", "Уложена %s, стыков соединено: %zu."},
@@ -731,11 +725,7 @@ constexpr TextPair texts[] = {
     {"Transition curves, m", "Переходные кривые, м"},
     {"Vertical curves' radius, m", "Радиус вертикальных кривых, м"},
     {"Grid of the points, m (0: none)", "Сетка точек, м (0 — без сетки)"},
-    {"Clicks put the points (each a corner of that radius, less where its legs are short); a click on a free end starts or ends the "
-     "track there, along it. Double click or Enter: end at the last point; Backspace takes the last point back; Esc drops the drawing.",
-     "Щелчки ставят точки (в каждой — поворот этого радиуса, меньше, где плечи коротки); щелчок по свободному концу начинает или "
-     "заканчивает путь там, вдоль него. Двойной щелчок или Enter — закончить в последней точке; Backspace убирает последнюю точку; "
-     "Esc отменяет рисование."},
+    {"A point back (Backspace)", "Точку назад (Backspace)"},
     {"Drawing: points %zu%s.", "Рисование: точек %zu%s."},
     {", from a free end", ", от свободного конца"},
     {"End here (Enter)", "Закончить здесь (Enter)"},
@@ -758,12 +748,7 @@ constexpr TextPair texts[] = {
     {"the track scene did not read: %s", "сцена пути не прочиталась: %s"},
     {"the connector to join is not there or not free", "стыка для соединения нет или он не свободен"},
     {"an alignment needs two points (or a connector and a point)", "трассе нужны две точки (или стык и точка)"},
-    {"The track scene (Scenes/track.scene.json5) is the route's track: the build makes the route's track database of it (its "
-     "numbers kept in Scenes/track_ids.json5), the game shows it; Play drives the track the route was opened with.",
-     "Сцена пути (Scenes/track.scene.json5) — это путь маршрута: сборка делает из неё базу пути маршрута (номера хранятся в "
-     "Scenes/track_ids.json5), игра показывает её; «Играть» ездит по пути, с которым маршрут открыт."},
     // The section generator (docs/editor.md stage 4, part 3).
-    {"Formulas (the section generator)", "Формулы (генератор участков)"},
     {"Curvature", "Кривизна"},
     {"Grade", "Уклон"},
     {", column %zu", ", столбец %zu"},
@@ -778,11 +763,7 @@ constexpr TextPair texts[] = {
     {"Editing %s: changes go to it as they are typed; with a mistake it keeps its last good shape.",
      "Правится %s: изменения идут в него по мере ввода; при ошибке он сохраняет последнюю верную форму."},
     {"Lay a new one (choose nothing)", "Уложить новый (снять выбор)"},
-    {"A click in the picture lays a stretch by these formulas: on a free end (the magnet) along it, else at the cursor along the "
-     "heading ([ and ] turn it). A stretch chosen is edited here.",
-     "Щелчок в картинке укладывает участок по этим формулам: на свободном конце (магнит) — вдоль него, иначе у курсора по "
-     "направлению ([ и ] поворачивают). Выбранный участок правится здесь."},
-    {"A free stretch's heading, degrees ([ and ] turn it)", "Направление свободного участка, градусы ([ и ] поворачивают)"},
+    {"A free stretch's heading, ° ([ and ])", "Направление свободного участка, ° ([ и ])"},
     {"Presets", "Пресеты"},
     {"Preset: %s", "Пресет: %s"},
     {"Choose a preset", "Выбрать пресет"},
