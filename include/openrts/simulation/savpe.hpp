@@ -481,6 +481,18 @@ private:
     [[nodiscard]] bool at_stop(std::size_t i, double at) const noexcept;
 };
 
+// The train's leading end in metres along a leg of its route, by its two
+// ends (each its place and the way the train's front points there; none: not
+// placed). One end alone on the leg: the other has left it (the train taken
+// on another track of a station) or has not come to it yet. It leads when it
+// lies farther along: then the train's length past the end that is there.
+// It was the rear's place (testers 2026-12-26, Тимашевская-1: the train went
+// back by its length on the screen, and the last stop was never announced).
+// None: neither end on the leg. `hint`, `span`: RouteLeg::locate's.
+[[nodiscard]] std::optional<double> savpe_leading_end(const RouteLeg& leg, const std::optional<TrackLocation>& front,
+                                                      const std::optional<TrackLocation>& rear, double length, std::size_t hint = 0,
+                                                      std::size_t* span = nullptr);
+
 // A place of its route found beside the train (route_crossings): its
 // metres along, how far from the end it was looked for at, which end.
 struct SavpeBeside {

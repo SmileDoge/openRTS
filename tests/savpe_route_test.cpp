@@ -2,8 +2,11 @@
 // stops are the path's as it is now, whatever address its route lies at
 // (testers 2026-12-25: a path extended point by point kept the stops of
 // its first version).
+#include <algorithm>
+#include <cmath>
 #include <iostream>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -134,6 +137,36 @@ int main() {
         // Along the whole line: nothing said.
         for (int i = 0; i < 280; ++i) voice.update(50.0 + 10.0 * i, -1.0f, 10.0f, 1.0f, nullptr, nullptr, vfs);
         check(voice.said().empty() && voice.place() && *voice.place() > 2800.0, "it follows the train and says nothing");
+    }
+    // The leading end by the train's two ends, 200 m long, on a leg from node
+    // 1's 50 m on (testers 2026-12-26: a train taken on another track of the
+    // last station went back by its length on the screen).
+    {
+        const auto route = simulation::build_route(*network, to(2900.0));
+        const auto& leg = route.legs[0];
+        using Place = simulation::TrackLocation;
+        const auto lead = [&](const std::optional<Place>& front, const std::optional<Place>& rear) {
+            return simulation::savpe_leading_end(leg, front, rear, 200.0).value_or(-1.0);
+        };
+        const auto is = [](const double at, const double wanted) { return std::abs(at - wanted) < 0.01; };
+        check(is(lead(Place{1, 1250.0, true}, Place{1, 1050.0, true}), 1200.0), "both ends on it: the front");
+        check(is(lead(Place{7, 40.0, true}, Place{1, 1100.0, true}), 1250.0), "its front gone off it: the train's length past its rear");
+        check(is(lead(Place{1, 1100.0, false}, Place{7, 40.0, false}), 1250.0), "the rear leads and has gone off it");
+        check(is(lead(Place{1, 60.0, true}, Place{7, 300.0, true}), 10.0), "its rear not on it yet: the front");
+        check(is(lead(Place{7, 300.0, false}, Place{1, 60.0, false}), 10.0), "the rear leads, the front not on it yet");
+        check(lead(Place{7, 40.0, true}, Place{7, 10.0, true}) < 0.0 && lead({}, {}) < 0.0, "neither on it: not known");
+        // Metre by metre off the leg at 1500 m: never back.
+        simulation::SavpeReckoning reckoning;
+        double was = 1000.0, back = 0.0;
+        for (double at = 1000.0; at < 2200.0; at += 1.0) {
+            const auto end = [&](const double p) { return p <= 1500.0 ? Place{1, p + 50.0, true} : Place{7, p - 1500.0, true}; };
+            auto place = simulation::savpe_leading_end(leg, end(at), end(at - 200.0), 200.0);
+            if (place) reckoning.on_path(*place, 1.0);
+            else place = reckoning.off_path(1.0, {});
+            back = (std::max)(back, was - *place);
+            was = *place;
+        }
+        check(back <= 0.0 && is(was, 2199.0), "taken off its path at a switch: counted on, never back (" + std::to_string(back) + ", " + std::to_string(was) + ")");
     }
     // Switches off the straight on a route: each one's speed from the train
     // signal before it that faces the train.

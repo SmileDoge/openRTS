@@ -232,7 +232,12 @@ its path's track showed no way, no target speed and said nothing):
    second), is taken when it is within 200 m of that count, else left
    (another line near has other metres). Never on its path yet: a place
    of the route within 20 m of either end, the farther one. Over 5 km off
-   its path with nothing agreeing: not counted on;
+   its path with nothing agreeing: not counted on. While its rear is still
+   on the path and its head has left it, the head is the train's length
+   past the rear (`savpe_leading_end`; 2026-12-26, testers: the rear's
+   place was taken, the way left grew by the train's length, and on tracks
+   5 and 7 of Тимашевская-1 the last stop was not announced along the
+   whole platform);
 3. away from it (the train put elsewhere): by its coordinate, as the
    installed САВПЭ goes by the picket: the leading end's milepost against
    the stops' pickets (`SavpeDevice::along_by_km`). The DLLs' (the КЛУБ's)

@@ -15342,7 +15342,11 @@ void TrainView::update_savpe(const float elapsed, audio::AudioEngine* sound) {
     if (chosen) savpe_->chosen();
     std::optional<double> along;
     if (route == placed_route_.get() || route == savpe_timetable_route_.get()) along = savpe_->locate(*unit.train);
-    else if (const auto* progress = dispatcher_->progress(id); progress && progress->on_route) along = savpe_->along(progress->leg, progress->head);
+    else if (const auto* progress = dispatcher_->progress(id); progress && progress->on_route) {
+        // (The dispatcher's own head, standing just short of the route's start.)
+        along = savpe_->locate_on(progress->leg, progress->head, *unit.train);
+        if (!along) along = savpe_->along(progress->leg, progress->head);
+    }
     // Off its path's own track (another track of a station, a junction set
     // otherwise): counted on from its last place on the path, as the real
     // one by its wheel; a place of the route beside its leading end (up to

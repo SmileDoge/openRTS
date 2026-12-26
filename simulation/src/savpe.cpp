@@ -1109,6 +1109,22 @@ void SavpeDevice::set_power(const bool on) noexcept {
     standing_ = 0.0f;
 }
 
+std::optional<double> savpe_leading_end(const RouteLeg& leg, const std::optional<TrackLocation>& front, const std::optional<TrackLocation>& rear,
+                                        const double length, const std::size_t hint, std::size_t* const span) {
+    std::size_t on = hint;
+    std::optional<double> at_front, at_rear;
+    if (front) at_front = leg.locate(front->node, front->offset, hint, &on);
+    if (rear) at_rear = leg.locate(rear->node, rear->offset, hint, at_front ? nullptr : &on);
+    if (!at_front && !at_rear) return std::nullopt;
+    if (span) *span = on;
+    if (at_front && at_rear) return (std::max)(*at_front, *at_rear);
+    // The other end is ahead when the train's front points along the leg and
+    // it is the front, or against it and it is the rear.
+    const bool along = (at_front ? front : rear)->forward == leg.spans[on].forward;
+    const double here = at_front ? *at_front : *at_rear;
+    return along == at_front.has_value() ? here : here + length;
+}
+
 void SavpeReckoning::on_path(const double along, const double moved) noexcept {
     // Which way its metres go when it moves forward (a reverse point turns it).
     if (at_ && std::abs(moved) > 1.0e-3 && std::abs(along - *at_) > 1.0e-3) sign_ = (along - *at_) * moved > 0.0 ? 1 : -1;

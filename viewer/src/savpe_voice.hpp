@@ -132,6 +132,9 @@ public:
     // it), from its leg on: the route of a path the player was put on,
     // which the dispatcher does not follow.
     [[nodiscard]] std::optional<double> locate(const simulation::Train& train);
+    // The same on one leg, near `head` along it (the dispatcher's place on
+    // the route it follows; a leg may pass a track twice).
+    [[nodiscard]] std::optional<double> locate_on(std::size_t leg, double head, const simulation::Train& train) const;
     // Metres along the whole route of a place on one of its legs.
     [[nodiscard]] double along(std::size_t leg, double distance) const noexcept {
         return (leg < leg_start_.size() ? leg_start_[leg] : 0.0) + distance;
@@ -157,6 +160,7 @@ private:
     std::optional<double> place_;
     std::vector<double> leg_start_;
     std::size_t leg_ = 0, span_hint_ = 0; // locate's
+    [[nodiscard]] std::optional<double> leading_end(std::size_t leg, const simulation::Train& train, std::size_t hint, std::size_t* span) const;
     void announce(const std::vector<simulation::SavpeAnnouncement>& said, const core::Vfs& vfs);
     audio::Announcer announcer_; // the files still to say, the one heard
     bool keyed_ = false;

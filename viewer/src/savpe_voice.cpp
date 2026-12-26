@@ -347,22 +347,36 @@ std::vector<int> SavpeVoice::carry_on(SavpeVoice&& before) {
 
 std::optional<double> SavpeVoice::locate(const simulation::Train& train) {
     if (!route_ || !train.placed()) return std::nullopt;
-    const auto front = train.front_end();
-    const auto rear = train.rear_end();
     // Its leg, else a later one (after a reverse point).
     for (auto leg = leg_; leg < route_->legs.size(); ++leg) {
-        const auto& l = route_->legs[leg];
-        std::size_t hint = leg == leg_ ? span_hint_ : 0;
-        std::optional<double> at_front, at_rear;
-        if (front) at_front = l.locate(front->node(), front->offset(), hint, &hint);
-        if (rear) at_rear = l.locate(rear->node(), rear->offset(), hint);
-        if (!at_front && !at_rear) continue;
+        std::size_t span = 0;
+        const auto at = leading_end(leg, train, leg == leg_ ? span_hint_ : 0, &span);
+        if (!at) continue;
         leg_ = leg;
-        span_hint_ = hint;
-        const double head = at_front && at_rear ? (std::max)(*at_front, *at_rear) : at_front ? *at_front : *at_rear;
-        return along(leg, head);
+        span_hint_ = span;
+        return along(leg, *at);
     }
     return std::nullopt;
+}
+
+std::optional<double> SavpeVoice::locate_on(const std::size_t leg, const double head, const simulation::Train& train) const {
+    if (!route_ || !train.placed() || leg >= route_->legs.size()) return std::nullopt;
+    const auto& spans = route_->legs[leg].spans;
+    std::size_t hint = 0;
+    while (hint + 1 < spans.size() && spans[hint + 1].start <= head) ++hint;
+    const auto at = leading_end(leg, train, hint, nullptr);
+    return at ? std::optional(along(leg, *at)) : std::nullopt;
+}
+
+std::optional<double> SavpeVoice::leading_end(const std::size_t leg, const simulation::Train& train, const std::size_t hint, std::size_t* const span) const {
+    const auto place = [](const std::optional<simulation::TrackTraveller>& end) {
+        return end ? std::optional(simulation::TrackLocation{end->node(), end->offset(), end->forward()}) : std::nullopt;
+    };
+    const auto& l = route_->legs[leg];
+    const auto at = simulation::savpe_leading_end(l, place(train.front_end()), place(train.rear_end()), train.length(), hint, span);
+    // Past a reverse point: at it till the train goes back (the next leg's
+    // metres are on from there).
+    return at && leg + 1 < route_->legs.size() ? std::optional((std::min)(*at, l.length())) : at;
 }
 
 namespace {
