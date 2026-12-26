@@ -1445,6 +1445,35 @@ models.
   A 292 has 9 chambers and 4 pistons; it sleeps no better than the rest
   until the network's sleep comes.
 
+#### Faster with the same numbers (2026-12-25)
+
+The orifices' law and the pipe's friction were worked out anew every
+sub-step, though nearly all of it is constant for an orifice and a pipe.
+- The nozzle's constants (its critical ratio, its choked flow, where it
+  turns linear) and the pipe's roughness term are taken once; the lines
+  and the driven orifices have lists of their own, not a walk over every
+  link. The numbers are the same bit for bit.
+- The nozzle's law takes one power instead of four:
+  `Ψ² = κ/(κ−1)·s·(s−r)`, `s = r^(1/κ)`. It differs in the last digits
+  (1e-13).
+
+The processor's time per car per step, 1 before 2026-12-25 (`bench
+--stock …`, 4 trains of 21 cars, 60 s, cycles, in turn on one machine):
+
+| Stock | Before | The valve, the ЭПК and the way of parts | Sped up |
+|---|---|---|---|
+| Freight (483) | 1 | 1.01 | 0.67 |
+| Passenger (292) | 1 | 0.97 | 0.62 |
+| With the ЭПТ (292 and 305) | 1 | 0.99 | 0.62 |
+
+- **Bigger cells** (`car.pipe.cell` in a data file). 5 m give next to
+  nothing: as many sub-steps. 7 m take 0.48 / 0.41 / 0.42 of "before". But a
+  14 m car has two cells then, its tee is off the middle, and the gauge
+  beside an open end cock shows 0.11 instead of 0.29; the 483's wave runs
+  at 246 m/s instead of 254, and a step of 0.03 in 10 passenger
+  cars holds in 8 instead of 10. The rest of the catalogue
+  stays. The default is still 3.5 m.
+
 ### What testers can check
 
 - Every device's parameters with their origins (`describe`).

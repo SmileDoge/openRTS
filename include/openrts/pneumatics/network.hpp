@@ -306,7 +306,8 @@ private:
         double flow = 0.0;
         OrificeDef orifice;
         LineDef line;
-        double inertance = 0.0; // Σ L/A, 1/m
+        double inertance = 0.0;        // Σ L/A, 1/m
+        std::vector<double> roughness; // its segments' (roughness_term)
         // What sets an orifice's opening each sub-step.
         Driver driver = Driver::none;
         std::uint32_t by = 0; // the piston or the selector
@@ -375,6 +376,7 @@ private:
     std::vector<Contact> contacts_;
     double last_travel_ = 0.0; // the largest stroke share a piston moved a second, halving each quiet tick
     std::vector<std::int32_t> slot_; // a node's index in its group (-1: none)
+    std::vector<LinkId> lines_, driven_; // the links that are lines; those whose opening something sets
     std::vector<double> source_;     // a sub-step's line flows into each node
     std::vector<double> divergence_; // a sub-step's line outflow − inflow of each node, before it
     std::vector<double> in_enthalpy_, out_flow_, mass_before_, tick_start_;

@@ -111,6 +111,7 @@ LinkId Network::add_line(const NodeId a, const NodeId b, LineDef def) {
     for (const auto& segment : def.segments) {
         if (!(segment.length > 0.0) || !(segment.diameter > 0.0)) throw std::invalid_argument("pneumatics: a segment's length and bore");
         link.inertance += segment.length / circle_area(segment.diameter);
+        link.roughness.push_back(roughness_term(segment.roughness / segment.diameter));
     }
     if (def.loss_area <= 0.0) def.loss_area = circle_area(def.segments.front().diameter);
     link.line = std::move(def);
@@ -341,6 +342,12 @@ void Network::rebuild() {
             if (ra != rb) parent[(std::max)(ra, rb)] = (std::min)(ra, rb);
         }
     }
+    lines_.clear();
+    driven_.clear();
+    for (std::size_t l = 0; l < links_.size(); ++l) {
+        if (links_[l].kind == LinkKind::line) lines_.push_back(static_cast<LinkId>(l));
+        if (links_[l].driver != Driver::none) driven_.push_back(static_cast<LinkId>(l));
+    }
     groups_.clear();
     slot_.assign(n, -1);
     std::vector<std::int32_t> group_of(n, -1);
@@ -379,18 +386,18 @@ void Network::rebuild() {
 
 void Network::line_friction() {
     // Once a tick (the factor changes slowly): Δp = (laminar + turbulent·|q|)·q/ρ.
-    for (auto& link : links_) {
-        if (link.kind != LinkKind::line) continue;
+    for (const auto id : lines_) {
+        auto& link = links_[id];
         link.laminar = 0.0;
         link.turbulent = 0.0;
         const double q = std::abs(link.flow);
-        for (const auto& segment : link.line.segments) {
+        for (std::size_t s = 0; s < link.line.segments.size(); ++s) {
+            const auto& segment = link.line.segments[s];
             const double area = circle_area(segment.diameter);
-            const double relative = segment.roughness / segment.diameter;
             if (gas_.viscosity <= 0.0) {
                 // No viscosity (the tests): the fully rough limit, if any.
-                if (relative > 0.0) {
-                    const double x = -1.8 * std::log10(std::pow(relative / 3.7, 1.11));
+                if (segment.roughness > 0.0) {
+                    const double x = -1.8 * std::log10(link.roughness[s]);
                     link.turbulent += segment.length / (2.0 * segment.diameter * area * area) / (x * x);
                 }
                 continue;
@@ -399,7 +406,7 @@ void Network::line_friction() {
             if (re < 2300.0) {
                 link.laminar += 32.0 * gas_.viscosity * segment.length / (area * segment.diameter * segment.diameter);
             } else {
-                link.turbulent += darcy_factor(re, relative) * segment.length / (2.0 * segment.diameter * area * area);
+                link.turbulent += darcy_factor_with(re, link.roughness[s]) * segment.length / (2.0 * segment.diameter * area * area);
             }
         }
         link.turbulent += link.line.loss / (2.0 * link.line.loss_area * link.line.loss_area);
@@ -426,8 +433,9 @@ double Network::courant_step() const {
     const double alpha = (std::max)(0.0, settings_.artificial_viscosity);
     const double narrowing = alpha + std::sqrt(alpha * alpha + 1.0);
     double step = 1e30;
-    for (const auto& link : links_) {
-        if (link.kind != LinkKind::line || link.opening <= 0.0) continue;
+    for (const auto id : lines_) {
+        const auto& link = links_[id];
+        if (link.opening <= 0.0) continue;
         const auto& a = nodes_[link.a];
         const auto& b = nodes_[link.b];
         const double stiffness = (a.boundary ? 0.0 : 2.0 / a.volume) + (b.boundary ? 0.0 : 2.0 / b.volume);
@@ -743,7 +751,8 @@ void Network::move_pistons(const double dt) {
 }
 
 void Network::drive_openings() {
-    for (auto& link : links_) {
+    for (const auto id : driven_) {
+        auto& link = links_[id];
         switch (link.driver) {
         case Driver::none:
             break;
@@ -773,8 +782,8 @@ void Network::substep(const double dt) {
     const double alpha = settings_.artificial_viscosity;
     if (alpha > 0.0) {
         std::fill(divergence_.begin(), divergence_.end(), 0.0);
-        for (const auto& link : links_) {
-            if (link.kind != LinkKind::line) continue;
+        for (const auto id : lines_) {
+            const auto& link = links_[id];
             divergence_[link.a] += link.flow;
             divergence_[link.b] -= link.flow;
         }
@@ -783,8 +792,8 @@ void Network::substep(const double dt) {
     // explicitly, friction implicitly. (The viscosity's own share taken
     // implicitly with the neighbours' explicitly divided the pressure's push
     // too: the wave went at c/sqrt(1 + 2·α·Courant).)
-    for (auto& link : links_) {
-        if (link.kind != LinkKind::line) continue;
+    for (const auto id : lines_) {
+        auto& link = links_[id];
         if (link.opening <= 0.0) {
             link.flow = 0.0;
             continue;
