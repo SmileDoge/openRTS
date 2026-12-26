@@ -49,6 +49,7 @@ struct ConsistCarLook {
     core::VirtualPath shape;       // empty: none, or its file is not there
     core::VirtualPath named;       // the model its file names, there or not
     core::VirtualPath own_freight; // the car file's FreightAnim
+    std::vector<core::VirtualPath> attached; // of the definition's points: their models (empty: none, or nowhere)
     formats::ExteriorDetails details;
     bool fitted = false;
     float lift = consist_default_lift;
@@ -69,13 +70,11 @@ struct ConsistCarLook {
 // lie in its folder; one of them changed, put there or taken away gives
 // another.
 [[nodiscard]] std::string consist_folder_stamp(const core::Vfs& vfs, const core::VirtualPath& folder);
-// A shape a car's files name: beside the car, among TRAINS/OBJECTS, in
-// GLOBAL/SHAPES; empty when it is nowhere.
-[[nodiscard]] core::VirtualPath consist_found_shape(const core::Vfs& vfs, const std::string& folder, const std::string& shape);
 // `companion`: the car's companion in place of the one the files have (the
-// editor's; null: the files').
+// editor's; null: the files'); `route`: the open project's built one, whose
+// models the car's points may name.
 [[nodiscard]] ConsistCarLook consist_read_look(const core::Vfs& vfs, const std::string& folder, const std::string& name, bool engine,
-                                               const std::string* companion = nullptr);
+                                               const std::string* companion = nullptr, const core::VirtualPath& route = {});
 // With the car's model in: `rig` its nodes, hierarchy and animations,
 // `wheel` a WHEELS node's wheel as drawn (none: not drawn).
 void consist_fit_look(ConsistCarLook& look, const assets::Model& rig, const std::function<std::optional<formats::ShapeWheel>(std::size_t node)>& wheel);

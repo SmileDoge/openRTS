@@ -5546,11 +5546,12 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                 return open_files_dialog({}, core::utf8_path(description).wstring(), core::utf8_path(pattern).wstring());
             },
             .car_companions =
-                [&](const std::map<std::string, std::string>& companions) {
-                    scene.editor_car_companions(companions);
-                    consist_studio->set_companions(companions);
-                    car_studio->set_companions(companions);
+                [&](const std::map<std::string, std::string>& companions, const std::string& route) {
+                    scene.editor_car_companions(companions, route);
+                    consist_studio->set_companions(companions, route);
+                    car_studio->set_companions(companions, route);
                 },
+            .route_built = [&](const std::filesystem::path& installation) { scene.editor_route_built(installation); },
             .car_lamp = [&](const std::string& folder, const std::string& name, const bool engine,
                             const std::int32_t lamp) { scene.editor_car_lamp(folder, name, engine, lamp); },
             .train_settings = [] { return remembered_train_settings(); },

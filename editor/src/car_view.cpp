@@ -1,5 +1,7 @@
 #include "car_view.hpp"
 
+#include <openrts/assets/car_model.hpp>
+#include <openrts/assets/model_import.hpp>
 #include <openrts/core/core.hpp>
 #include <openrts/editor/car_eye.hpp>
 #include <openrts/ui/game_view.hpp>
@@ -31,6 +33,7 @@ namespace {
 
 constexpr const char* tree_id = "###inspector_tree";
 constexpr const char* studio_id = "###editor_consist_studio";
+constexpr std::string_view points_group = "car/points"; // of the tree
 constexpr double held_unseen = 8.0; // the picture's models are kept this long after it was last shown, s
 constexpr float nearest = 0.35f, farthest = 160.0f; // the eye from what it looks at, m
 
@@ -49,6 +52,7 @@ constexpr float nearest = 0.35f, farthest = 160.0f; // the eye from what it look
     case CarPartKind::pantograph: return Icon::plug;
     case CarPartKind::door: return Icon::crossing;
     case CarPartKind::lamp: return Icon::light;
+    case CarPartKind::point: return Icon::pin;
     case CarPartKind::coupler: return Icon::magnet;
     case CarPartKind::fitting: return Icon::track;
     case CarPartKind::chair: return Icon::pin;
@@ -142,14 +146,18 @@ void CarView::update(CarViewFrame frame) {
     // The project's data of it changed, or the game's files are others (a
     // route's own): read again, the old tree stays till then.
     const bool other_files = read_files_ != frame_.held.get();
-    if (tree_ && !other_files && read_revision_ == frame_.data->revision()) return;
+    // A model of a point that was not there: the project was built since.
+    const bool awaited = tree_ && read_generation_ != frame_.held->generation() &&
+                         std::any_of(tree_->models.begin(), tree_->models.end(), [](const CarModel& model) { return model.role == CarModel::Role::point && !model.ok(); });
+    if (tree_ && !other_files && !awaited && read_revision_ == frame_.data->revision()) return;
     const auto of_project = frame_.data->companions();
     read_revision_ = frame_.data->revision();
-    std::string now;
+    std::string now = frame_.route + "\n";
     for (const auto& [path, bytes] : of_project)
-        if (core::fold_case(path) == companion_name(*item_)) now = bytes;
-    if (tree_ && !other_files && now == read_data_) return;
+        if (core::fold_case(path) == companion_name(*item_)) now += bytes;
+    if (tree_ && !other_files && !awaited && now == read_data_) return;
     read_files_ = frame_.held.get();
+    read_generation_ = frame_.held->generation();
     read_data_ = std::move(now);
     read_aside();
 }
@@ -158,7 +166,9 @@ void CarView::read_aside() {
     const auto& car = frame_.data->car(*item_);
     cancel_ = std::make_shared<std::atomic<bool>>(false);
     if (!tree_) reading_since_ = ImGui::GetTime();
-    reading_ = std::async(std::launch::async, [files = frame_.held, item = *item_, car, cancel = cancel_] { return read_car_tree(*files, item, car, cancel.get()); });
+    reading_ = std::async(std::launch::async, [files = frame_.held, item = *item_, car, cancel = cancel_, route = core::VirtualPath::parse(frame_.route).value_or(core::VirtualPath{})] {
+        return read_car_tree(*files, item, car, cancel.get(), route);
+    });
     place_cars();
 }
 
@@ -205,7 +215,8 @@ void CarView::took_tree(CarTree tree) {
     std::sort(gear_.begin(), gear_.end());
     gear_.erase(std::unique(gear_.begin(), gear_.end()), gear_.end());
     if (shown_ == Shown::cab && !has_cab()) shown_ = Shown::outside;
-    if (!choose(chosen_)) (void)choose("");
+    if (!wanted_.empty() && tree_->find(wanted_) >= 0) (void)choose(std::exchange(wanted_, {}));
+    else if (!choose(chosen_)) (void)choose("");
 }
 
 void CarView::open(const StockItem& item) {
@@ -227,6 +238,7 @@ void CarView::close() {
     typing_ = gizmo_over_ = gizmo_held_ = eye_held_ = false;
     tree_.reset();
     chosen_.clear();
+    wanted_.clear();
     chosen_part_ = -1;
     outlined_.clear();
     scene_ = {};
@@ -414,7 +426,16 @@ bool CarView::planes(const CarEye& seen, const ImVec2 corner, const bool hovered
     return busy;
 }
 
-// What the car's own data place: a lamp, its second model
+// What the car's own data place: a lamp, its second model, a point
+
+const formats::CarAttach* CarView::point() const {
+    return tree_ && item_ && frame_.data && chosen_part_ > 0 ? attach_of(frame_.data->car(*item_), chosen_) : nullptr;
+}
+
+glm::mat4 CarView::stands_by() const {
+    const auto* one = point();
+    return one ? tree_->frame_of(one->node) : glm::mat4{1.0f};
+}
 
 std::optional<CarDataModel::Standing> CarView::standing() const {
     if (!tree_ || !item_ || !frame_.data || chosen_part_ <= 0) return std::nullopt;
@@ -449,7 +470,7 @@ void CarView::gizmo(const CarEye& seen, const ImVec2 corner) {
     const auto& snap = frame_.snap ? *frame_.snap : none;
     if (!gizmo_held_) {
         gizmo_turns_ = frame_.tool == Tool::rotate;
-        gizmo_from_ = gizmo_pivot_ = car_place_matrix(standing->now);
+        gizmo_from_ = gizmo_pivot_ = stands_by() * car_place_matrix(standing->now);
         if (snap.space == Space::world)
             for (int k = 0; k < 3; ++k) gizmo_pivot_[k] = glm::mat4{1.0f}[k];
         gizmo_now_ = gizmo_pivot_;
@@ -479,7 +500,7 @@ void CarView::gizmo(const CarEye& seen, const ImVec2 corner) {
     ImGuizmo::PopID();
     if (held) {
         dragged_ = true; // the click chooses nothing
-        const auto place = car_place_of(gizmo_now_ * glm::inverse(gizmo_pivot_) * gizmo_from_);
+        const auto place = car_place_of(glm::inverse(stands_by()) * gizmo_now_ * glm::inverse(gizmo_pivot_) * gizmo_from_);
         auto now = standing->now;
         if (gizmo_turns_) now.yaw = place.yaw, now.pitch = place.pitch, now.roll = standing->leans ? place.roll : now.roll;
         else now.x = place.x, now.y = place.y, now.z = place.z;
@@ -499,21 +520,13 @@ std::int32_t CarView::lamps(const CarEye& seen, const ImVec2 corner, const bool 
     const bool one = chosen.kind == CarPartKind::lamp;
     if (!one && (chosen.kind != CarPartKind::group || chosen.children.empty() || tree_->parts[static_cast<std::size_t>(chosen.children.front())].kind != CarPartKind::lamp)) return -1;
     const auto& lights = frame_.data->car(*item_).lights;
-    const auto& mouse = ImGui::GetIO().MousePos;
     auto* draw = ImGui::GetWindowDrawList();
     const auto at = [&](const glm::vec3& point) -> std::optional<ImVec2> {
         const auto pixel = seen.pixel(point, width_, height_);
         if (!pixel) return std::nullopt;
         return ImVec2{corner.x + pixel->x, corner.y + pixel->y};
     };
-    std::int32_t under = -1;
-    float nearest_one = look::px(9.0f);
-    struct Point {
-        std::int32_t part;
-        ImVec2 at;
-        ImVec4 colour;
-    };
-    std::vector<Point> points;
+    std::vector<Dot> all;
     const auto& group = one ? tree_->parts[static_cast<std::size_t>(chosen.parent)] : chosen;
     for (const auto index : group.children) {
         const auto& part = tree_->parts[static_cast<std::size_t>(index)];
@@ -545,18 +558,98 @@ std::int32_t CarView::lamps(const CarEye& seen, const ImVec2 corner, const bool 
             }
             if (ring.size() == steps) draw->AddPolyline(ring.data(), steps, look::u32(look::colour::accent_hovered, 0.95f), ImDrawFlags_Closed, look::px(1.5f));
         }
-        if (!pixel) continue;
-        if (const float far_off = std::hypot(mouse.x - pixel->x, mouse.y - pixel->y); hovered && !is_chosen && far_off < nearest_one) under = index, nearest_one = far_off;
-        points.push_back({index, *pixel, colour});
+        if (pixel) all.push_back({index, *pixel, colour});
     }
-    for (const auto& point : points) {
-        const bool lit = point.part == under, is_chosen = point.part == chosen_part_;
+    return dots(all, hovered);
+}
+
+// The dots drawn, the one under the pointer lit: its part, -1 none.
+std::int32_t CarView::dots(const std::vector<Dot>& all, const bool hovered) const {
+    const auto& mouse = ImGui::GetIO().MousePos;
+    std::int32_t under = -1;
+    float nearest_one = look::px(9.0f);
+    for (const auto& dot : all)
+        if (const float far_off = std::hypot(mouse.x - dot.at.x, mouse.y - dot.at.y); hovered && dot.part != chosen_part_ && far_off < nearest_one) under = dot.part, nearest_one = far_off;
+    auto* draw = ImGui::GetWindowDrawList();
+    for (const auto& dot : all) {
+        const bool lit = dot.part == under, is_chosen = dot.part == chosen_part_;
         const float size = look::px(lit ? 6.0f : 4.5f);
-        draw->AddCircleFilled(point.at, size + look::px(1.5f), look::u32(lit || is_chosen ? look::colour::accent_hovered : look::colour::base, 0.9f));
-        draw->AddCircleFilled(point.at, size, ImGui::GetColorU32(point.colour));
+        draw->AddCircleFilled(dot.at, size + look::px(1.5f), look::u32(lit || is_chosen ? look::colour::accent_hovered : look::colour::base, 0.9f));
+        draw->AddCircleFilled(dot.at, size, ImGui::GetColorU32(dot.colour));
     }
     if (under >= 0) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
     return under;
+}
+
+// The points while one of them, or all of them, are chosen.
+std::int32_t CarView::points(const CarEye& seen, const ImVec2 corner, const bool hovered) {
+    if (!tree_ || !item_ || chosen_part_ <= 0) return -1;
+    const auto& chosen = tree_->parts[static_cast<std::size_t>(chosen_part_)];
+    const auto& group = chosen.kind == CarPartKind::point ? tree_->parts[static_cast<std::size_t>(chosen.parent)] : chosen;
+    if (group.kind != CarPartKind::group || group.children.empty() || tree_->parts[static_cast<std::size_t>(group.children.front())].kind != CarPartKind::point) return -1;
+    const auto& car = frame_.data->car(*item_);
+    std::vector<Dot> all;
+    for (const auto index : group.children) {
+        const auto* one = attach_of(car, tree_->parts[static_cast<std::size_t>(index)].key);
+        if (!one) continue;
+        const auto stands = tree_->frame_of(one->node) * car_place_matrix(index == chosen_part_ && moved_ ? *moved_ : one->place);
+        if (const auto pixel = seen.pixel(glm::vec3{stands[3]}, width_, height_)) all.push_back({index, {corner.x + pixel->x, corner.y + pixel->y}, one->model.empty() ? look::colour::text : look::colour::accent});
+    }
+    return dots(all, hovered);
+}
+
+// A model put on the car
+
+std::string CarView::named_model(std::string model, std::string& out) const {
+    std::replace(model.begin(), model.end(), '\\', '/');
+    // What lies where the game looks for a car's models, by its name there
+    // alone; what a build makes of a source, by the source's.
+    for (const auto& folder : {"TRAINS/TRAINSET/" + item_->folder, std::string("TRAINS/OBJECTS"), std::string("GLOBAL/SHAPES"), frame_.route})
+        if (!folder.empty() && model.size() > folder.size() + 1 && core::fold_case(model.substr(0, folder.size() + 1)) == core::fold_case(folder) + "/") {
+            model.erase(0, folder.size() + 1);
+            break;
+        }
+    if (!model.empty()) {
+        if (assets::model_file(model) == assets::ModelFile::none) return trf("%s is not a model", model.c_str());
+        // One not built yet is in the project's Content.
+        const auto content = frame_.data->project() / "Content";
+        std::error_code error;
+        const auto route = core::VirtualPath::parse(frame_.route).value_or(core::VirtualPath{});
+        const bool there = (frame_.vfs && !assets::car_model_path(*frame_.vfs, item_->folder, model, route).empty()) || std::filesystem::is_regular_file(content / core::utf8_path(model), error) ||
+                           std::filesystem::is_regular_file(content / "SHAPES" / core::utf8_path(model), error);
+        if (!there) return trf("The game does not find the model %s", model.c_str());
+    }
+    out = std::move(model);
+    return {};
+}
+
+std::string CarView::put_model(std::string model, const glm::vec3& at) {
+    if (!tree_ || !item_) return tr("The car is being read...");
+    if (auto why = frame_.data->locked(*item_); !why.empty()) return why;
+    formats::CarAttach made{.place = {at.x, at.y, at.z}, .shown = shown_ == Shown::cab ? formats::CarAttach::Shown::inside : formats::CarAttach::Shown::always};
+    if (auto why = named_model(std::move(model), made.model); !why.empty()) return why;
+    return add_point(std::move(made));
+}
+
+std::string CarView::add_point(formats::CarAttach made) {
+    if (made.name.empty()) {
+        const auto file = made.model.substr(made.model.rfind('/') + 1);
+        made.name = frame_.data->free_attach_name(*item_, file.substr(0, file.rfind('.')));
+    }
+    if (auto why = frame_.data->put_attach(*item_, made, {}, trf("Put on the car: %s", made.name.c_str())); !why.empty()) return why;
+    wanted_ = attach_key(formats::attach_name(made.name));
+    if (frame_.choose_tool && frame_.tool != Tool::rotate) frame_.choose_tool(Tool::move), frame_.tool = Tool::move;
+    return {};
+}
+
+void CarView::new_point() {
+    if (const auto error = put_model({}, place_at(0.5f, 0.5f)); !error.empty()) look::toast(look::Icon::error, error, look::Tone::bad);
+}
+
+void CarView::delete_chosen() {
+    const auto* one = point();
+    if (!one || moved_) return;
+    if (const auto error = frame_.data->take_attach(*item_, one->name); !error.empty()) look::toast(look::Icon::error, error, look::Tone::bad);
 }
 
 void CarView::look_at_chosen() {
@@ -603,24 +696,44 @@ void CarView::look_at_chosen() {
 
 std::vector<bool> CarView::models_shown() const {
     std::vector<bool> shown;
-    for (const auto& model : tree_->models) shown.push_back((model.role == CarModel::Role::cab) == (shown_ == Shown::cab));
+    using Seen = formats::CarAttach::Shown;
+    const bool within = shown_ == Shown::cab;
+    for (const auto& model : tree_->models)
+        shown.push_back(model.role == CarModel::Role::point ? shown_ == Shown::section || model.seen != (within ? Seen::outside : Seen::inside) : (model.role == CarModel::Role::cab) == within);
     return shown;
 }
 
-std::int32_t CarView::part_at(const float x, const float y) const {
-    if (!tree_) return -1;
-    const auto& from = eye();
-    const auto seen = car_eye(from.target, from.yaw, from.pitch, from.distance);
+std::optional<CarHit> CarView::hit_at(const CarEye& seen, const float x, const float y) const {
     const auto way = seen.ray(x * width_, y * height_, width_, height_);
     const std::array<float, 3> origin{seen.from.x, seen.from.y, seen.from.z}, direction{way.x, way.y, way.z};
     if (shown_ == Shown::section && tree_->cab() >= 0) {
         // What is in the body stands before the body it is seen through.
         std::vector<bool> only(tree_->models.size(), false);
         only[static_cast<std::size_t>(tree_->cab())] = true;
-        if (const auto hit = hit_car(*tree_, origin, direction, only)) return tree_->part_of(hit->model, hit->node);
+        if (const auto hit = hit_car(*tree_, origin, direction, only)) return hit;
     }
-    const auto hit = hit_car(*tree_, origin, direction, models_shown());
+    return hit_car(*tree_, origin, direction, models_shown());
+}
+
+std::int32_t CarView::part_at(const float x, const float y) const {
+    if (!tree_) return -1;
+    const auto& from = eye();
+    const auto hit = hit_at(car_eye(from.target, from.yaw, from.pitch, from.distance), x, y);
     return hit ? tree_->part_of(hit->model, hit->node) : -1;
+}
+
+glm::vec3 CarView::place_at(const float x, const float y) const {
+    if (!tree_) return {};
+    const auto& from = eye();
+    const auto seen = car_eye(from.target, from.yaw, from.pitch, from.distance);
+    const auto way = seen.ray(x * width_, y * height_, width_, height_);
+    if (const auto hit = hit_at(seen, x, y)) return seen.from + way * hit->distance;
+    if (shown_ == Shown::cab) return seen.from + way;
+    const auto& whole = tree_->parts.front();
+    const auto middle = whole.placed() ? 0.5f * (to_glm(whole.low) + to_glm(whole.high)) : glm::vec3{0.0f, 2.0f, 0.0f};
+    const auto at = seen.from + way * (glm::dot(middle - seen.from, seen.ahead) / (std::max)(glm::dot(way, seen.ahead), 0.05f));
+    const float half = 0.5f * (scene_.cars.empty() ? consist_unread_length : scene_.cars.front().length) + 2.0f;
+    return glm::clamp(at, glm::vec3{-4.0f, 0.0f, -half}, glm::vec3{4.0f, 7.0f, half});
 }
 
 // The choice
@@ -669,6 +782,7 @@ void CarView::escape() {
 void CarView::mark_chosen() {
     outlined_.clear();
     outlined_cab_ = outlined_load_ = false;
+    outlined_point_.clear();
     box_low_ = whole_low_ = glm::vec3{1.0f};
     box_high_ = whole_high_ = glm::vec3{-1.0f};
     mark_key_ = mixed(tree_count_, std::hash<std::string>{}(chosen_));
@@ -703,13 +817,18 @@ void CarView::mark_chosen() {
         const auto role = tree_->models[static_cast<std::size_t>(of_model)].role;
         outlined_cab_ = role == CarModel::Role::cab;
         outlined_load_ = role == CarModel::Role::load;
+        if (role == CarModel::Role::point)
+            for (const auto& part : tree_->parts)
+                if (part.model == of_model) outlined_point_ = part.key;
         const auto& nodes = tree_->models[static_cast<std::size_t>(of_model)].nodes;
         if (std::none_of(outlined_.begin(), outlined_.end(), [&](const std::int32_t node) { return nodes[static_cast<std::size_t>(node)].drawn(); })) outlined_.clear();
     }
     if (low.x <= high.x) whole_low_ = low, whole_high_ = high;
-    // (A lamp has its own mark: lamps().)
-    const bool lamp = tree_->parts[static_cast<std::size_t>(chosen_part_)].kind == CarPartKind::lamp;
-    if (outlined_.empty() && !lamp && low.x <= high.x) box_low_ = low - glm::vec3{0.01f}, box_high_ = high + glm::vec3{0.01f};
+    // (A lamp and a point have their own marks: lamps(), points().)
+    const auto& chosen = tree_->parts[static_cast<std::size_t>(chosen_part_)];
+    const bool all_points = chosen.key == points_group;
+    if (all_points) outlined_.clear(), outlined_point_.clear(); // each has its dot
+    if (outlined_.empty() && !all_points && chosen.kind != CarPartKind::lamp && chosen.kind != CarPartKind::point && low.x <= high.x) box_low_ = low - glm::vec3{0.01f}, box_high_ = high + glm::vec3{0.01f};
 }
 
 // The tree
@@ -728,8 +847,11 @@ void CarView::fill_rows() {
         const bool open = !part.children.empty() && (!search.empty() || opened_.contains(part.key));
         lines_.push_back({index, depth, open});
         if (!open) continue;
-        for (auto child = part.children.rbegin(); child != part.children.rend(); ++child)
+        for (auto child = part.children.rbegin(); child != part.children.rend(); ++child) {
+            const auto& one = tree_->parts[static_cast<std::size_t>(*child)];
+            if (one.key == points_group && one.children.empty() && !frame_.data->locked(*item_).empty()) continue; // none, and none can be made
             if (found.empty() || found[static_cast<std::size_t>(*child)]) work.push_back({*child, depth + 1});
+        }
     }
     if (!found.empty() && !found.front()) lines_.clear();
 }
@@ -741,6 +863,8 @@ void CarView::tree_row(const std::size_t row) {
     const float step = std::floor(ImGui::GetTreeNodeToLabelSpacing() * 0.72f); // whole pixels: a name's place is as wide as it is
     if (line.depth > 0) ImGui::Indent(step * static_cast<float>(line.depth));
     ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_NoTreePushOnOpen | ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAvailWidth;
+    const bool adds = part.key == points_group && frame_.data->locked(*item_).empty();
+    if (adds) flags |= ImGuiTreeNodeFlags_AllowOverlap;
     if (part.children.empty()) flags |= ImGuiTreeNodeFlags_Leaf;
     if (line.part == chosen_part_ || (line.part == 0 && chosen_part_ < 0)) flags |= ImGuiTreeNodeFlags_Selected;
     ImGui::SetNextItemOpen(line.open);
@@ -763,6 +887,14 @@ void CarView::tree_row(const std::size_t row) {
         const auto* window = ImGui::GetCurrentWindow();
         if (broken) look::row_note(part.note.c_str(), look::Tone::bad);
         else if (name_end + window->Scroll.x + gap + ImGui::CalcTextSize(part.note.c_str()).x <= window->InnerClipRect.Max.x - look::px(2.0f)) look::row_note(part.note.c_str());
+    }
+    // Beside its whole name, or in the Inspector alone.
+    const auto* window = ImGui::GetCurrentWindow();
+    const std::string plus = std::string(look::glyph(look::Icon::plus)) + "##add";
+    const float gap = look::px(8.0f), wide = ImGui::CalcTextSize(plus.c_str(), nullptr, true).x + 2.0f * ImGui::GetStyle().FramePadding.x;
+    if (adds && ImGui::GetItemRectMax().x + window->Scroll.x + gap + wide <= window->InnerClipRect.Max.x) {
+        ImGui::SameLine(0.0f, gap);
+        if (ImGui::SmallButton(plus.c_str())) new_point();
     }
     if (line.depth > 0) ImGui::Unindent(step * static_cast<float>(line.depth));
     ImGui::PopID();
@@ -787,6 +919,7 @@ void CarView::draw_tree() {
         return;
     }
     if (ImGui::Shortcut(ImGuiKey_F)) look_at_chosen();
+    if (ImGui::Shortcut(ImGuiKey_Delete)) delete_chosen();
     tool_keys();
     ImGui::SetNextItemWidth(-FLT_MIN);
     look::search_field("##car_parts", tr("Search among the car's parts"), search_, sizeof search_);
@@ -827,7 +960,7 @@ void CarView::picture_buttons() {
         ui::same_line_if_fits(look::button_width(look::Icon::magnet, tr("Coupled"), coupled));
         if (look::button(look::Icon::magnet, tr("Coupled"), coupled)) show_planes(!planes_);
     }
-    const look::ButtonLook to_chosen{.quiet = true, .enabled = chosen_part_ > 0};
+    const look::ButtonLook to_chosen{.quiet = true, .enabled = chosen_part_ > 0 && whole_low_.x <= whole_high_.x};
     ui::same_line_if_fits(look::button_width(look::Icon::centre, tr("Show the chosen"), to_chosen));
     if (look::button(look::Icon::centre, tr("Show the chosen"), to_chosen)) look_at_chosen();
     const look::ButtonLook whole{.quiet = true};
@@ -852,6 +985,16 @@ void CarView::picture() {
     const bool hovered = ImGui::IsItemHovered(), active = !to_gizmo && ImGui::IsItemActive();
     eye_held_ = active;
     const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+    // A model from "Assets" held over the picture.
+    std::string carried;
+    bool let_go = false;
+    if (tree_ && tree_->ok() && ImGui::BeginDragDropTarget()) {
+        if (const auto* payload = ImGui::AcceptDragDropPayload("OPENRTS_ASSET", ImGuiDragDropFlags_AcceptBeforeDelivery | ImGuiDragDropFlags_AcceptNoDrawDefaultRect)) {
+            carried.assign(static_cast<const char*>(payload->Data), static_cast<std::size_t>(payload->DataSize));
+            let_go = payload->IsDelivery();
+        }
+        ImGui::EndDragDropTarget();
+    }
     ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);
     if (!to_gizmo && ImGui::IsItemActivated()) dragged_ = false;
     auto& eye = this->eye();
@@ -898,12 +1041,13 @@ void CarView::picture() {
         car.gear = gear_;
         car.in_cab = outlined_cab_;
         car.in_load = outlined_load_;
+        car.in_point = outlined_point_;
         car.outlined = outlined_;
         car.low = box_low_;
         car.high = box_high_;
         car.key = mark_key_;
         car.index = scene_.cars.size() / 2;
-        if (moved_ && chosen_ == "load") car.moved = chosen_, car.moved_at = *moved_;
+        if (moved_ && (chosen_ == "load" || point())) car.moved = chosen_, car.moved_at = *moved_;
         ConsistViewAsk ask;
         ask.kind = ConsistViewAsk::Kind::car;
         ask.car = &car;
@@ -949,8 +1093,22 @@ void CarView::picture() {
     const auto seen_from = car_eye(eye.target, eye.yaw, eye.pitch, eye.distance);
     const bool on_plane = planes(seen_from, a, hovered && !to_gizmo);
     const bool pointing = !on_plane && !to_gizmo && ((hovered && !active) || clicked || twice);
-    const auto lamp = lamps(seen_from, a, pointing);
+    auto lamp = lamps(seen_from, a, pointing);
+    if (lamp < 0) lamp = points(seen_from, a, pointing);
     gizmo(seen_from, a);
+    if (!carried.empty()) {
+        const float x = (io.MousePos.x - a.x) / width_, y = (io.MousePos.y - a.y) / height_;
+        const auto at = place_at(x, y);
+        const auto locked = frame_.data->locked(*item_);
+        if (const auto pixel = seen_from.pixel(at, width_, height_); pixel && locked.empty()) {
+            const ImVec2 to{a.x + pixel->x, a.y + pixel->y};
+            draw->AddCircle(to, look::px(9.0f), look::u32(look::colour::accent_hovered), 0, look::px(2.0f));
+            draw->AddCircleFilled(to, look::px(3.0f), look::u32(look::colour::accent_hovered));
+        }
+        plate_text(draw, {a.x + em * 0.6f, b.y - em * 1.6f}, locked.empty() ? trf("Put it here: %s", carried.substr(carried.find_last_of("/\\") + 1).c_str()).c_str() : locked.c_str());
+        if (let_go)
+            if (const auto error = put_model(carried, at); !error.empty()) look::toast(look::Icon::error, error, look::Tone::bad);
+    }
     draw->PopClipRect();
     const auto under = lamp >= 0 ? lamp : tree_ && pointing && !gizmo_over_ ? part_at((io.MousePos.x - a.x) / width_, (io.MousePos.y - a.y) / height_) : -1;
     if ((clicked && !on_plane) || (twice && under > 0)) (void)choose(under > 0 ? tree_->parts[static_cast<std::size_t>(under)].key : std::string());
@@ -959,6 +1117,7 @@ void CarView::picture() {
         const std::string text = shown.loading > 0 ? trf("Models loading: %d", shown.loading) : std::string(tr("The car is being read..."));
         plate_text(draw, {a.x + em * 0.6f, a.y + em * 0.45f}, text.c_str());
     }
+    if (!carried.empty()) return; // it says what it would do
     if (under > 0 && !active) plate_text(draw, {a.x + em * 0.6f, b.y - em * 1.6f}, tree_->parts[static_cast<std::size_t>(under)].name.c_str());
     else if (!active) {
         const bool can_move = frame_.tool != Tool::move && frame_.tool != Tool::rotate && standing() && frame_.data->locked(*item_).empty();
@@ -978,6 +1137,7 @@ void CarView::draw_studio() {
     if (ImGui::Begin(title.c_str(), &open)) {
         drawn_ = true;
         if (ImGui::Shortcut(ImGuiKey_F)) look_at_chosen();
+        if (ImGui::Shortcut(ImGuiKey_Delete)) delete_chosen();
         tool_keys();
         picture_buttons();
         picture();
@@ -1035,6 +1195,107 @@ void CarView::place_rows() {
     ui::wrapped_hint(was.c_str());
 }
 
+formats::CarAttach CarView::moved_to(const formats::CarAttach& point, const std::string& node) const {
+    auto out = point;
+    out.node = node;
+    out.place = car_place_of(glm::inverse(tree_->frame_of(node)) * tree_->frame_of(point.node) * car_place_matrix(point.place));
+    return out;
+}
+
+std::string CarView::change_point(const std::string_view name, const formats::CarAttach& now, const std::string& step) {
+    auto error = frame_.data->put_attach(*item_, now, name, step);
+    if (const auto key = attach_key(formats::attach_name(now.name)); error.empty() && key != attach_key(name) && chosen_ == attach_key(name)) wanted_ = key;
+    return error;
+}
+
+// The chosen point: its name, the model on it, when that is seen and what
+// it moves with.
+void CarView::point_rows() {
+    const auto now = *point();
+    const bool locked = !frame_.data->locked(*item_).empty();
+    using Seen = formats::CarAttach::Shown;
+    const auto change = [&](const formats::CarAttach& other, const std::string& step) {
+        const auto error = change_point(now.name, other, step);
+        if (error.empty()) return;
+        look::toast(look::Icon::error, error, look::Tone::bad);
+        name_of_.clear(); // as it is, not as it was typed
+    };
+    ImGui::BeginDisabled(locked);
+    look::begin_form("##point", 0.40f);
+    look::form_row(tr("Name"));
+    if (name_of_ != now.name) std::snprintf(name_text_, sizeof name_text_, "%s", now.name.c_str()), name_of_ = now.name;
+    ImGui::InputText("##name", name_text_, sizeof name_text_);
+    if (ImGui::IsItemDeactivatedAfterEdit() && now.name != name_text_) {
+        auto other = now;
+        other.name = name_text_;
+        change(other, trf("Renamed: %s", now.name.c_str()));
+    }
+    look::form_row(tr("Model"));
+    const auto file = now.model.substr(now.model.find_last_of("/\\") + 1);
+    const float cross = now.model.empty() || locked ? 0.0f : ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x;
+    ImGui::PushStyleColor(ImGuiCol_Text, now.model.empty() ? look::colour::text_dim : look::colour::text);
+    ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, {0.0f, 0.5f});
+    ImGui::Button((now.model.empty() ? std::string(tr("Drag one here")) : file + "##model").c_str(), {(std::max)(ImGui::GetContentRegionAvail().x - cross, look::px(24.0f)), 0.0f});
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor();
+    if (!locked && ImGui::BeginDragDropTarget()) {
+        if (const auto* payload = ImGui::AcceptDragDropPayload("OPENRTS_ASSET")) {
+            auto other = now;
+            const auto error = named_model(std::string(static_cast<const char*>(payload->Data), static_cast<std::size_t>(payload->DataSize)), other.model);
+            if (error.empty()) change(other, trf("Another model: %s", now.name.c_str()));
+            else look::toast(look::Icon::error, error, look::Tone::bad);
+        }
+        ImGui::EndDragDropTarget();
+    }
+    if (cross > 0.0f) {
+        ImGui::SameLine(0.0f, ImGui::GetStyle().ItemInnerSpacing.x);
+        if (ImGui::Button((std::string(look::glyph(look::Icon::close)) + "##no_model").c_str(), {ImGui::GetFrameHeight(), 0.0f})) {
+            auto other = now;
+            other.model.clear();
+            change(other, trf("Without a model: %s", now.name.c_str()));
+        }
+    }
+    look::form_row(tr("Seen"));
+    const std::pair<Seen, const char*> seen[] = {{Seen::always, tr("always")}, {Seen::outside, tr("from outside only")}, {Seen::inside, tr("from inside only")}};
+    if (ImGui::BeginCombo("##seen", seen[static_cast<std::size_t>(now.shown)].second)) {
+        for (const auto& [which, name] : seen)
+            if (ImGui::Selectable(name, which == now.shown) && which != now.shown) {
+                auto other = now;
+                other.shown = which;
+                change(other, trf("When it is seen: %s", now.name.c_str()));
+            }
+        ImGui::EndCombo();
+    }
+    look::form_row(tr("Moves with"));
+    if (ImGui::BeginCombo("##node", now.node.empty() ? tr("the car") : now.node.c_str(), ImGuiComboFlags_HeightLarge)) {
+        if (ImGui::IsWindowAppearing()) node_search_[0] = '\0', ImGui::SetKeyboardFocusHere();
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        look::search_field("##nodes", tr("Search among the car's parts"), node_search_, sizeof node_search_);
+        const auto wanted = core::fold_case(node_search_);
+        std::set<std::string> listed;
+        // The same place in the car, by the other's numbers.
+        const auto one = [&](const std::string& node, const std::string& name) {
+            if (!listed.insert(core::fold_case(node)).second || core::fold_case(name + " " + node).find(wanted) == std::string::npos) return;
+            const bool is_now = core::fold_case(node) == core::fold_case(now.node);
+            if (!ImGui::Selectable((name + "##" + node).c_str(), is_now) || is_now) return;
+            change(moved_to(now, node), trf("Moves with another part: %s", now.name.c_str()));
+        };
+        one({}, tr("the car"));
+        for (const auto& part : tree_->parts) {
+            const bool moves = part.kind == CarPartKind::bogie || part.kind == CarPartKind::axle || part.kind == CarPartKind::pantograph || part.kind == CarPartKind::door || part.kind == CarPartKind::fitting;
+            if (!moves || part.model != 0 || part.nodes.empty()) continue;
+            const auto& node = tree_->models.front().nodes[static_cast<std::size_t>(part.nodes.front())].name;
+            if (!node.empty()) one(node, part.name + " (" + node + ")");
+        }
+        if (!tree_->models.empty())
+            for (const auto& node : tree_->models.front().nodes)
+                if (!node.name.empty()) one(node.name, node.name);
+        ImGui::EndCombo();
+    }
+    look::end_form();
+    ImGui::EndDisabled();
+}
+
 bool CarView::draw_part() {
     if (!tree_ || chosen_part_ <= 0 || !frame_.panel) return false;
     const auto& part = tree_->parts[static_cast<std::size_t>(chosen_part_)];
@@ -1044,8 +1305,19 @@ bool CarView::draw_part() {
         const std::string path = part.kind == CarPartKind::model && part.model >= 0 && !part.fields.empty() && frame_.panel->can_change(*item_, part.fields.front())
                                      ? tree_->models[static_cast<std::size_t>(part.model)].path.str()
                                      : std::string();
-        if (!part.note.empty() && path.empty()) look::hint(part.note.c_str());
-        if (!part.facts.empty()) {
+        const bool of_point = part.kind == CarPartKind::point;
+        if (of_point) {
+            if (point()) point_rows();
+            for (const auto& [name, value] : part.facts) {
+                // A file of the project's not built yet is no mistake.
+                const auto* one = point();
+                std::error_code error;
+                if (name == tr("Not shown") && one && std::filesystem::is_regular_file(frame_.data->project() / "Content" / core::utf8_path(one->model), error)) look::note(look::Icon::info, tr("The model is not built yet"), look::Tone::neutral);
+                else if (name == tr("Not shown") || name == tr("Moves with")) look::note(look::Icon::error, value.c_str(), look::Tone::bad);
+            }
+        }
+        if (!part.note.empty() && path.empty() && !of_point) look::hint(part.note.c_str());
+        if (!part.facts.empty() && !of_point) {
             look::begin_form("##facts", 0.40f);
             for (const auto& [name, value] : part.facts) {
                 if (!path.empty() && value == path) continue;
@@ -1057,9 +1329,22 @@ bool CarView::draw_part() {
         if (!part.fields.empty()) frame_.panel->draw_part(std::span(&*item_, 1), part.fields, path);
         if (standing()) place_rows();
         else if (const auto* by = placed_by(*tree_, part)) look::hint(by);
-        if (look::button(look::Icon::centre, tr("Show the chosen"))) look_at_chosen();
-        ui::same_line_if_fits(look::button_width(look::Icon::none, tr("To the whole car"), {.quiet = true}));
+        if (part.key == points_group && frame_.data->locked(*item_).empty()) {
+            if (part.children.empty()) look::hint(tr("Drag a model from \"Assets\" onto the car"));
+            if (look::button(look::Icon::plus, tr("New point"))) new_point();
+            ui::same_line_if_fits(look::button_width(look::Icon::centre, tr("Show the chosen")));
+        }
+        // (An empty group has nothing to look at.)
+        if (whole_low_.x <= whole_high_.x) {
+            if (look::button(look::Icon::centre, tr("Show the chosen"))) look_at_chosen();
+            ui::same_line_if_fits(look::button_width(look::Icon::none, tr("To the whole car"), {.quiet = true}));
+        }
         if (look::button(look::Icon::none, tr("To the whole car"), {.quiet = true})) (void)choose("");
+        if (of_point && point() && frame_.data->locked(*item_).empty()) {
+            const look::ButtonLook how{.quiet = true, .key = "Del"};
+            ui::same_line_if_fits(look::button_width(look::Icon::trash, tr("Delete"), how));
+            if (look::button(look::Icon::trash, tr("Delete"), how)) delete_chosen();
+        }
     }
     look::end_card();
     return true;
@@ -1276,9 +1561,85 @@ void CarView::add_tools(mcp::Endpoint& endpoint, std::function<void(const StockI
             },
     });
     endpoint.add_tool({
+        .name = "car_attach",
+        .title = "The open car's points and the models on them",
+        .description = "A point of the open car is a place with a name, and a model standing on it (docs/car-editor.md). Into the open project, one step of "
+                       "the undo; the game's files are not written. model with no name: a new point with it, named after it; name with no such "
+                       "point: a new one of that name. Else the point `name` is changed: model (a path in the project's Content, as "
+                       "\"Models/aerial.glb\", a shape of SHAPES, a file of the car's folder or a path in the game's files; \"\" none), shown "
+                       "(always, outside, inside), node (a node of the car's model it moves with, its place in the car kept; \"\" the car), rename. "
+                       "at {x, y}: a new one is put where the picture shows that point (0..1 from its top left; left out: its middle); its "
+                       "place in numbers is car_place's (\"attach:<name>\"). delete true: the point goes. The answer: every point the car has.",
+        .input_schema = object_schema({{"name", typed_schema("string", "The point's name.")},
+                                       {"model", typed_schema("string", "The model on it.")},
+                                       {"shown", typed_schema("string", "always, outside or inside.")},
+                                       {"node", typed_schema("string", "The node of the car's model it moves with.")},
+                                       {"rename", typed_schema("string", "Another name for it.")},
+                                       {"at", typed_schema("object", "{x, y}, 0..1 of the picture: where a new one is put.")},
+                                       {"delete", typed_schema("boolean", "Take it away.")}}),
+        .changes = true,
+        .call =
+            [this](const json5::Value& args, const mcp::Reply& reply) {
+                if (!item_) return reply(mcp::text_result("no car is open: car_open", true));
+                if (!tree_) return reply(mcp::text_result("its files are still being read", true));
+                const auto text_of = [&](const char* key) -> std::optional<std::string> {
+                    const auto* value = args.find(key);
+                    return value && value->is_string() ? std::optional(value->string) : std::nullopt;
+                };
+                const auto name = text_of("name"), model = text_of("model"), node = text_of("node"), shown = text_of("shown"), rename = text_of("rename");
+                using Seen = formats::CarAttach::Shown;
+                if (shown && *shown != "always" && *shown != "outside" && *shown != "inside") return reply(mcp::text_result("shown: always, outside or inside", true));
+                const auto* taken = args.find("delete");
+                const auto* there = name ? attach_of(frame_.data->car(*item_), attach_key(*name)) : nullptr;
+                std::string error;
+                if (taken && taken->is_boolean() && taken->boolean) {
+                    error = there ? frame_.data->take_attach(*item_, there->name) : "no such point";
+                } else if (name || model) {
+                    formats::CarAttach other;
+                    if (there) {
+                        other = *there;
+                    } else {
+                        float x = 0.5f, y = 0.5f;
+                        if (const auto* at = args.find("at")) {
+                            if (const auto* across = at->find("x"); across && across->is_number()) x = static_cast<float>(across->number);
+                            if (const auto* down = at->find("y"); down && down->is_number()) y = static_cast<float>(down->number);
+                        }
+                        const auto at = place_at(x, y);
+                        other.name = name.value_or("");
+                        other.place = {at.x, at.y, at.z};
+                        if (shown_ == Shown::cab) other.shown = Seen::inside;
+                    }
+                    if (model) error = named_model(*model, other.model);
+                    if (node) other = moved_to(other, *node);
+                    if (shown) other.shown = *shown == "outside" ? Seen::outside : *shown == "inside" ? Seen::inside : Seen::always;
+                    if (error.empty()) error = frame_.data->locked(*item_);
+                    if (error.empty() && !there) error = add_point(std::move(other));
+                    if (error.empty() && there) {
+                        const auto was = there->name;
+                        if (rename) other.name = *rename;
+                        error = change_point(was, other, trf("Changed: %s", was.c_str()));
+                    }
+                }
+                if (!error.empty()) return reply(mcp::text_result(error, true));
+                auto all = mcp::array_value();
+                for (const auto& one : frame_.data->car(*item_).attached) {
+                    auto point = mcp::object_value();
+                    mcp::set_member(point, "name", mcp::string_value(one.name));
+                    mcp::set_member(point, "part", mcp::string_value(attach_key(one.name)));
+                    mcp::set_member(point, "model", mcp::string_value(one.model));
+                    if (!one.node.empty()) mcp::set_member(point, "node", mcp::string_value(one.node));
+                    mcp::set_member(point, "shown", mcp::string_value(one.shown == Seen::outside ? "outside" : one.shown == Seen::inside ? "inside" : "always"));
+                    if (const auto stands = frame_.data->standing(*item_, attach_key(one.name))) mcp::set_member(point, "place", place_json(*stands));
+                    all.items.push_back(std::move(point));
+                }
+                reply(mcp::text_result(json5::write(all, {.strict = true})));
+            },
+    });
+    endpoint.add_tool({
         .name = "car_place",
         .title = "Where a part of the open car stands",
-        .description = "Moves or turns what the car's own data place: a lamp (\"lamp:0\"), its second model (\"load\"). Into the open project, one step of "
+        .description = "Moves or turns what the car's own data place: a lamp (\"lamp:0\"), its second model (\"load\"), a point with its model "
+                       "(\"attach:<name>\": by the node it moves with, if it is on one). Into the open project, one step of "
                        "the undo, as the gizmo in the Studio does; the game's files are not written. Only what is given changes: x, y, z (metres in the "
                        "car: x right, y up, z its front), yaw (about the vertical, 180 backwards), pitch (up and down, a positive one dips), roll (to its side; "
                        "a lamp has none), degrees. revert true: where the files have it. With the part alone: where it stands now, and in the files.",

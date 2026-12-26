@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <deque>
 #include <fstream>
 #include <optional>
 #include <system_error>
@@ -19,6 +20,7 @@
 #include <openrts/formats/rolling_stock.hpp>
 #include <openrts/renderer/model_assets.hpp>
 
+#include "car_attach.hpp"
 #include "consist_look.hpp"
 
 namespace openrts::viewer {
@@ -57,12 +59,11 @@ struct Images {
 };
 
 // A place in the car as a node's matrix: the axes' rows, then where it is.
-assets::NodeMatrix node_matrix(const formats::CarPlace& place) {
-    const auto m = formats::place_matrix(place);
+assets::NodeMatrix node_matrix(const glm::mat4& m) {
     assets::NodeMatrix out;
     std::size_t at = 0;
-    for (std::size_t row = 0; row < 4; ++row)
-        for (std::size_t k = 0; k < 3; ++k) out.values[at++] = m[row * 4 + k];
+    for (int row = 0; row < 4; ++row)
+        for (int k = 0; k < 3; ++k) out.values[at++] = m[row][k];
     return out;
 }
 
@@ -149,6 +150,7 @@ ConsistPictures::Made ConsistPictures::make(const core::Vfs& vfs, const std::fil
     {
         std::string identity = std::string(drawn_as) + " " + std::to_string(width) + "x" + std::to_string(height);
         for (const auto& path : {formats::wagon_path(car_folder, name, engine), look.shape, look.own_freight}) identity += "|" + consist_file_stamp(vfs, path);
+        for (const auto& path : look.attached) identity += "|" + consist_file_stamp(vfs, path);
         const auto beside = look.shape.parent();
         identity += "|" + folder_stamp(vfs, beside, folders);
         for (const auto& textures : {beside.resolve(std::string_view("TEXTURES")), beside.parent().resolve(std::string_view("TEXTURES"))})
@@ -193,7 +195,8 @@ ConsistPictures::Made ConsistPictures::make(const core::Vfs& vfs, const std::fil
     // As it stands alone: both its ends free.
     auto pose = model.nodes;
     std::vector<std::int32_t> hidden;
-    for (const auto& adjustment : consist_adjustments(look, true, true)) {
+    const auto standing = consist_adjustments(look, true, true);
+    for (const auto& adjustment : standing) {
         if (adjustment.matrix < 0 || static_cast<std::size_t>(adjustment.matrix) >= pose.size()) continue;
         if (adjustment.hidden) hidden.push_back(adjustment.matrix);
         else if (adjustment.frame >= 0.0f) pose[static_cast<std::size_t>(adjustment.matrix)] = assets::animate_node(model, 0, static_cast<std::size_t>(adjustment.matrix), adjustment.frame);
@@ -208,8 +211,19 @@ ConsistPictures::Made ConsistPictures::make(const core::Vfs& vfs, const std::fil
         load = renderer::load_model_asset(vfs, look.own_freight, {});
         if (load->ok()) {
             load_images.emplace(*load);
-            parts.push_back({.model = &load->model, .images = load_images->views, .offset = {0.0f, look.lift, 0.0f}, .stands = node_matrix(look.definition.freight_place)});
+            parts.push_back({.model = &load->model, .images = load_images->views, .offset = {0.0f, look.lift, 0.0f}, .stands = node_matrix(editor::car_place_matrix(look.definition.freight_place))});
         }
+    }
+    // The models on its points seen from outside.
+    std::deque<renderer::StreamedModelAsset> points;
+    std::deque<Images> points_images;
+    for (std::size_t i = 0; i < look.attached.size(); ++i) {
+        const auto& point = look.definition.attached[i];
+        if (look.attached[i].empty() || point.shown == formats::CarAttach::Shown::inside) continue;
+        auto& one = points.emplace_back(renderer::load_model_asset(vfs, look.attached[i], {}));
+        if (!one.ok()) continue;
+        const auto stands = attach_place(point.place, &model, attach_node(model, point.node), standing);
+        parts.push_back({.model = &one.model, .images = points_images.emplace_back(one).views, .offset = {0.0f, look.lift, 0.0f}, .stands = node_matrix(stands)});
     }
     auto picture = assets::side_picture(parts, {.width = width, .height = height, .ground = consist_rail_top});
     if (!picture.drawn()) {

@@ -80,6 +80,16 @@ void describe(reflect::Type<CarPlace>& type) {
     type.field("roll", &CarPlace::roll, {.label = "It leans by", .unit = "°"});
 }
 
+void describe(reflect::Type<CarAttach>& type) {
+    type.name("AttachData");
+    type.field("name", &CarAttach::name, {.label = "Name"});
+    type.field("place", &CarAttach::place, {.label = "Stands at"});
+    type.field("node", &CarAttach::node, {.label = "Moves with"});
+    type.field("model", &CarAttach::model, {.label = "Model", .asset = "model"});
+    type.choice("shown", &CarAttach::shown, {{CarAttach::Shown::always, "always"}, {CarAttach::Shown::outside, "outside"}, {CarAttach::Shown::inside, "inside"}},
+                {.label = "Seen", .names = "always|from outside only|from inside only"});
+}
+
 void describe(reflect::Type<LightState>& type) {
     type.name("LightStateData");
     type.field("colour", &LightState::colour);
@@ -212,6 +222,7 @@ void describe(reflect::Type<WagonDefinition>& type) {
     type.field("cab_sound", &WagonDefinition::cab_sound, {.label = "Sound in the cab", .asset = "sound", .spawn = true, .group = "Models and sounds"});
     type.field("interior_sound", &WagonDefinition::interior_sound, {.label = "Sound in the salon", .asset = "sound", .spawn = true, .group = "Models and sounds"});
     type.field("lights", &WagonDefinition::lights, {.label = "Lamps", .spawn = true, .group = "Models and sounds"});
+    type.field("attached", &WagonDefinition::attached, {.label = "Attachment points", .spawn = true, .group = "Models and sounds"});
 }
 
 } // namespace openrts::formats

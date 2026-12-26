@@ -259,6 +259,7 @@ struct Host::Impl {
     AssetLinks links; // who uses which file
     AssetMoves moves; // files moved with the references to them
     std::uint64_t moves_seen = 0;
+    std::pair<std::string, std::uint64_t> builds_seen; // the project's id, its builds then: route_built
     ProjectWork project;
     std::unique_ptr<Autosave> autosave; // what is not saved, copied beside the project's files
     // File > New / Open project.
@@ -3399,6 +3400,7 @@ void Host::end_frame(const core::Vfs* vfs) {
                        .terrain = &impl.terrain,
                        .fill = &impl.fill,
                        .track = &impl.track,
+                       .cars = &impl.cars.data(),
                        .links = &impl.links,
                        .vfs = impl.bridge.vfs ? impl.bridge.vfs() : nullptr});
     impl.moves.draw();
@@ -3411,6 +3413,13 @@ void Host::end_frame(const core::Vfs* vfs) {
     impl.follow_work();
     // The cars' data first: what the windows show of a car is the project's.
     const auto held = impl.bridge.vfs ? impl.bridge.vfs() : nullptr;
+    const auto* files = held ? held.get() : vfs;
+    if (const auto* project = impl.project.project() ? &*impl.project.project() : nullptr; project && files && !impl.frame.loading)
+        if (auto seen = std::pair(project->id, impl.project.builds()); seen != impl.builds_seen) {
+            impl.builds_seen = std::move(seen);
+            const auto route = core::VirtualPath::parse("ROUTES/" + project->id);
+            if (route && !files->is_directory(*route) && impl.bridge.route_built) impl.bridge.route_built(impl.project.installation());
+        }
     impl.cars.update({.vfs = held ? held.get() : vfs,
                       .held = held,
                       .bridge = &impl.bridge,

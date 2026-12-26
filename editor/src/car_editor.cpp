@@ -44,11 +44,16 @@ void CarEditor::update(CarEditorFrame frame) {
     }
     panel_.update({.vfs = frame_.vfs, .data = &data_, .open_project = frame_.open_project, .save = [this] { return save(); }});
     tell_game();
-    view_.update({.vfs = frame_.vfs, .held = frame_.held, .bridge = frame_.bridge, .data = &data_, .panel = &panel_, .tool = frame_.tool, .snap = frame_.snap, .choose_tool = frame_.choose_tool});
+    view_.update({.vfs = frame_.vfs, .held = frame_.held, .bridge = frame_.bridge, .data = &data_, .panel = &panel_, .route = route_of_project(), .tool = frame_.tool, .snap = frame_.snap, .choose_tool = frame_.choose_tool});
     // The lamp in hand burns in the World; the one before goes back to its rules.
     if (const auto& open = view_.item() ? view_.item() : lamp_of_; open && frame_.bridge && frame_.bridge->car_lamp)
         frame_.bridge->car_lamp(open->folder, open->name, open->engine, view_.chosen_lamp());
     lamp_of_ = view_.item();
+}
+
+// The open project's route once it is built, as the game's files have it.
+std::string CarEditor::route_of_project() const {
+    return frame_.project ? "ROUTES/" + frame_.project->id : std::string();
 }
 
 // The game's cars are read with the project's data from now on: told when
@@ -59,9 +64,11 @@ void CarEditor::tell_game() {
     if (!frame_.bridge || !frame_.bridge->car_companions || (told_revision_ == data_.revision() && !arrived)) return;
     told_revision_ = data_.revision();
     auto now = data_.companions();
-    if (now == told_ && !arrived) return;
+    auto route = route_of_project();
+    if (now == told_ && route == told_route_ && !arrived) return;
     told_ = std::move(now);
-    frame_.bridge->car_companions(told_);
+    told_route_ = std::move(route);
+    frame_.bridge->car_companions(told_, told_route_);
 }
 
 void CarEditor::draw_inspector(const std::span<const StockItem> cars, const bool opened) {

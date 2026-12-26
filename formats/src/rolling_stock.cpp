@@ -7,6 +7,8 @@
 #include <cstdio>
 #include <vector>
 
+#include <openrts/core/virtual_path.hpp>
+
 #include "rts_text.hpp"
 
 namespace openrts::formats {
@@ -281,8 +283,45 @@ std::vector<TextRange> blocks(std::string_view text, std::string_view keyword, T
 // as 0.
 CarPlace read_place(Values v) {
     CarPlace out;
-    for (float* value : {&out.x, &out.y, &out.z}) *value = static_cast<float>(std::clamp(v.atof(), -1000.0, 1000.0));
-    for (float* value : {&out.yaw, &out.pitch, &out.roll}) *value = static_cast<float>(std::clamp(v.atof(), -3600.0, 3600.0));
+    const auto number = [&](const double most) {
+        const double value = v.atof();
+        return std::isfinite(value) ? static_cast<float>(std::clamp(value, -most, most)) : 0.0f;
+    };
+    for (float* value : {&out.x, &out.y, &out.z}) *value = number(1000.0);
+    for (float* value : {&out.yaw, &out.pitch, &out.roll}) *value = number(3600.0);
+    return out;
+}
+
+// The points of the car with names (CarAttach). `bytes`: the file, its
+// letters as written (the names are shown to people).
+std::vector<CarAttach> read_attached(const std::string_view text, const TextRange wagon, const std::string_view bytes) {
+    std::vector<CarAttach> out;
+    std::vector<std::string> named;
+    const auto found = blocks(text, "ortsattach", wagon);
+    if (found.empty()) return out;
+    std::string error;
+    auto original = detail::decode_text(bytes, error);
+    const std::string_view written = original && original->size() == text.size() ? std::string_view(*original) : text;
+    for (const auto& block : found) {
+        if (named.size() >= most_attached) break;
+        const auto word = [&](const std::string_view keyword) {
+            const auto inner = rts_find(text, keyword, block);
+            return inner ? rts_token(written, inner->begin, inner->end) : std::string();
+        };
+        CarAttach one;
+        one.name = rts_token(written, block.begin, block.end);
+        auto name = core::fold_case(one.name);
+        if (name.empty() || std::find(named.begin(), named.end(), name) != named.end()) continue;
+        named.push_back(std::move(name));
+        const auto rest = rts_next(text, block.begin, block.end);
+        if (rest >= block.end) continue; // its name alone: taken away
+        one.place = read_place(Values(text, TextRange{rest, block.end}));
+        one.node = word("node");
+        one.model = word("model");
+        const auto shown = values(text, "shown", block).token();
+        one.shown = shown == "outside" ? CarAttach::Shown::outside : shown == "inside" ? CarAttach::Shown::inside : CarAttach::Shown::always;
+        out.push_back(std::move(one));
+    }
     return out;
 }
 
@@ -630,6 +669,7 @@ WagonDefinition parse_wagon(const std::string_view bytes) {
     if (wagon.shape.empty()) wagon.shape = values(t, "wagonshape").token();
     wagon.freight_shape = values(t, "freightanim").token();
     if (auto place = values(t, "ortsfreightanimplace"); place.found()) wagon.freight_place = read_place(place);
+    wagon.attached = read_attached(t, *block, bytes);
 
     auto size = values(t, "size");
     wagon.width = static_cast<float>(size.atof());
@@ -755,6 +795,22 @@ namespace {
     return {};
 }
 
+// The names and files of the car's points in the letters `bytes` writes them
+// in: the merged text the car is read from has small ones alone.
+void written_points(std::vector<CarAttach>& points, const std::string_view bytes) {
+    if (points.empty()) return;
+    std::string error;
+    auto text = detail::rts_text(bytes, error);
+    if (!text) return;
+    detail::rts_blank_comments(*text);
+    const auto block = rts_find(*text, "wagon");
+    if (!block) return;
+    const auto same = [](const std::string& a, const std::string& b) { return core::fold_case(a) == core::fold_case(b); };
+    for (const auto& written : read_attached(*text, *block, bytes))
+        for (auto& point : points)
+            if (same(point.name, written.name) && same(point.node, written.node) && same(point.model, written.model)) point.name = written.name, point.node = written.node, point.model = written.model;
+}
+
 } // namespace
 
 WagonDefinition stand_in_wagon(const float width, const float height, const float length, const float mass) {
@@ -798,9 +854,11 @@ WagonDefinition load_wagon_with(const core::Vfs& vfs, const std::string_view fol
     auto main = detail::rts_text(*bytes, error);
     if (!main) return {.name = std::string(name), .error = error};
     detail::rts_blank_comments(*main);
+    std::string rts_bytes;
 
     if (const auto companion = core::VirtualPath::parse(rts_companion_name(path.str())); companion && vfs.exists(*companion)) {
         if (const auto companion_bytes = vfs.read(*companion, &error)) {
+            rts_bytes = *companion_bytes;
             if (auto companion_text = detail::rts_text(*companion_bytes, error)) {
                 detail::rts_blank_comments(*companion_text);
                 detail::rts_merge(*main, *companion_text, {"wagon", "engine", "engextended"});
@@ -829,6 +887,10 @@ WagonDefinition load_wagon_with(const core::Vfs& vfs, const std::string_view fol
     // first token is no longer the name; the file name is.
     wagon.name = std::string(name);
     wagon.display_name = written_name(*bytes);
+    // The one over the others last.
+    written_points(wagon.attached, *bytes);
+    written_points(wagon.attached, rts_bytes);
+    if (!companion_given.empty()) written_points(wagon.attached, detail::companion_bytes(companion_given));
     // openRTS's stock rules (Luau): the file < the rules < the companion.
     auto& brakes_now = wagon.brakes;
     brakes_now.distributor_in_companion = own_distributor;
@@ -1116,6 +1178,42 @@ void place_light(const LightDefinition& light, LightState& state, const CarPlace
     state.position = {round * place.x + 0.0f, place.y, round * place.z + 0.0f}; // (no "-0")
     state.azimuth[1] = whole_turn(place.yaw + (round < 0.0f ? 180.0f : 0.0f));
     state.elevation[0] = place.pitch;
+}
+
+std::string attach_name(const std::string_view text) {
+    // A keyword is looked for in quoted words too: "Lamp, mass (t)" would be
+    // the car's mass.
+    std::string out;
+    for (const char c : text)
+        if (c != '"' && (static_cast<unsigned char>(c) > 0x20 || !out.empty())) out += c == '(' ? '[' : c == ')' ? ']' : static_cast<unsigned char>(c) < 0x20 ? ' ' : c;
+    while (!out.empty() && out.back() == ' ') out.pop_back();
+    return out;
+}
+
+std::string write_attach(const CarAttach& attach) {
+    // (The files have no way to write a quote inside a quoted word.)
+    const auto quoted = [](const std::string_view word) {
+        std::string out = "\"";
+        for (const char c : word)
+            if (c != '"') out += static_cast<unsigned char>(c) < 0x20 ? ' ' : c;
+        return out + "\"";
+    };
+    std::string out = "ORTSAttach ( " + quoted(attach_name(attach.name));
+    char buffer[64];
+    const auto& p = attach.place;
+    const std::array<float, 6> numbers{p.x, p.y, p.z, p.yaw, p.pitch, p.roll};
+    std::size_t count = numbers.size();
+    while (count > 3 && numbers[count - 1] == 0.0f) --count; // three at least: the name alone takes it away
+    for (std::size_t i = 0; i < count; ++i) {
+        const float value = std::isfinite(numbers[i]) ? numbers[i] + 0.0f : 0.0f;
+        const auto done = std::to_chars(buffer, buffer + sizeof buffer, value, std::chars_format::fixed);
+        out += ' ';
+        out.append(buffer, done.ptr);
+    }
+    if (!attach.node.empty()) out += " Node ( " + quoted(attach.node) + " )";
+    if (!attach.model.empty()) out += " Model ( " + quoted(attach.model) + " )";
+    if (attach.shown != CarAttach::Shown::always) out += attach.shown == CarAttach::Shown::outside ? " Shown ( outside )" : " Shown ( inside )";
+    return out + " )";
 }
 
 std::string set_override_distributor(const std::string_view text, const BrakeDistributor distributor) {

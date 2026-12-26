@@ -137,6 +137,11 @@ project::Project make_project(const fs::path& root) {
     write(p.terrain() / "0_0.terrain.json5",
           "{ format: \"openrts.terrain\", layers: [ { material: \"TERRTEX/grass.material.json5\", tiling: 4 } ],\n"
           "  patches: { per_side: 1, shaders: [ { name: \"x\", textures: [\"grass.ace\", \"micro.ace\"] } ], list: [] } }\n");
+    // A car's own data: the models on its points, its other files are not Content's.
+    write(p.trains() / "TRAINSET" / "Box" / path("Вагон.wag.openrts"),
+          "Wagon (\n\tWagonShape ( \"Дом 1.s\" )\n\tORTSAttach ( \"Model ( x.s )\" 1 2 3 Node ( BOGIE1 ) Model ( \"Models/lamp.glb\" ) Shown ( outside ) )\n\tORTSAttach ( Bare 0 0 0 )\n"
+          "\tORTSAttach ( Post 0 0 0 Model(pole.s) )\n)\n");
+    write(p.trains() / "CONSISTS" / "x.con", "Train ( Model ( \"Models/lamp.glb\" ) )");
     p.new_ground.material = "TERRTEX/grass.material.json5";
     check(project::save_project(p, error), "saved: " + error);
     return p;
@@ -178,6 +183,7 @@ void kinds_checks(const project::Project& p) {
     expect_users(*all, "Models/bench/bench.bin", {"Models/bench/bench.gltf"});
     expect_users(*all, "Models/Дерево светлое.png", {"Models/bench/bench.gltf"});
     expect_users(*all, "Models/bench/lamp.png", {"Models/lamp.glb"});
+    expect_users(*all, "Models/lamp.glb", {"Trains/TRAINSET/Box/Вагон.wag.openrts"});
     expect_users(*all, "TEXTURES/Wall of the house.ace", {"SHAPES/Дом 1.s"});
     expect_users(*all, "TEXTURES/roof.ace", {"SHAPES/Дом 1.s", "SHAPES/Дом 1.s.material.json5", scene});
     expect_users(*all, "TEXTURES/roof_orm.png", {"SHAPES/Дом 1.s.material.json5"});
@@ -217,7 +223,8 @@ void kinds_checks(const project::Project& p) {
     check(all->missing() == 2, "references that lead nowhere: " + std::to_string(all->missing()));
     check(all->needs({project::Root::content, "TEXTURES/roof.ace"}).empty(), "a picture needs nothing");
 
-    check(all->used_by("global/shapes/POLE.s", true).size() == 1 && all->used_by("GLOBAL/SHAPES/pole.s").empty(), "the installation's file: who uses it");
+    check(all->used_by("global/shapes/POLE.s", true).size() == 2 && // a scene and a car's point
+           all->used_by("GLOBAL/SHAPES/pole.s").empty(), "the installation's file: who uses it");
     check(all->named("BENCH.gltf") == std::vector<project::Found>{{project::Found::Where::content, "Models/bench/bench.gltf"}}
               && all->named("pole.s") == std::vector<project::Found>{{project::Found::Where::game, "GLOBAL/SHAPES/pole.s"}},
           "files by their name alone");
@@ -243,7 +250,7 @@ void kinds_checks(const project::Project& p) {
     const project::Source house{project::Root::content, "SHAPES/Дом 1.s"};
     check(again && again->file(house) == all->file(house), "the others taken from before");
     if (again) {
-        expect_users(*again, "Models/lamp.glb", {scene});
+        expect_users(*again, "Models/lamp.glb", {scene, "Trains/TRAINSET/Box/Вагон.wag.openrts"});
         expect_users(*again, "SHAPES/Дом 1.s", {"WORLD/w-006085+014945.w"});
     }
     options.unsaved.clear();
@@ -573,6 +580,12 @@ void rewrite_checks() {
                   "Display ( Document ( \"new page.rml\" ) Script(\"c.luau\") )", "Display ( Document ( \"a.rml\" ) Script(\"b.luau\") )");
     rewrite_check("x.s.openrts", formats::utf16_file_bytes("Display ( Document ( \"стр.rml\" ) )"), {"Другая.rml"},
                   formats::utf16_file_bytes("Display ( Document ( \"Другая.rml\" ) )"));
+    // A car's points: the names of their models alone, at any place of the block.
+    rewrite_check(project::Source{project::Root::trains, "TRAINSET/Box/a.eng.openrts"},
+                  "Wagon (\r\n\tMass ( 22t )\r\n\tORTSAttach ( \"Щит\" 0 1 2 90 Model ( \"Models/a.glb\" ) Node ( \"Model\" ) ) # Model ( z.s )\r\n\tORTSAttach(b 0 0 0 model (b.s))\r\n\tFreightAnim ( Model ( c.s ) )\r\n)\r\n",
+                  {"Щиты/б в.glb", "c d.s"},
+                  "Wagon (\r\n\tMass ( 22t )\r\n\tORTSAttach ( \"Щит\" 0 1 2 90 Model ( \"Щиты/б в.glb\" ) Node ( \"Model\" ) ) # Model ( z.s )\r\n\tORTSAttach(b 0 0 0 model (\"c d.s\"))\r\n\tFreightAnim ( Model ( c.s ) )\r\n)\r\n",
+                  "Wagon (\r\n\tMass ( 22t )\r\n\tORTSAttach ( \"Щит\" 0 1 2 90 Model ( \"Models/a.glb\" ) Node ( \"Model\" ) ) # Model ( z.s )\r\n\tORTSAttach(b 0 0 0 model (\"b.s\"))\r\n\tFreightAnim ( Model ( c.s ) )\r\n)\r\n");
     rewrite_check("p.rml", "<img src=\"a.png\"/> it's <img src='b.png'/>", {"c&d.png", std::nullopt}, "<img src=\"c&amp;d.png\"/> it's <img src='b.png'/>");
     // OBJ and MTL: a name to its line's end, blanks and all, the options before it.
     rewrite_check("a.obj", "\xEF\xBB\xBF# mtllib no.mtl\r\n  mtllib  a b.mtl \t\r\nv 1 2 3\r\n", {"../Новое/в г.mtl"},

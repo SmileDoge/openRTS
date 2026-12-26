@@ -272,15 +272,18 @@ struct CarViewAsk {
     std::size_t index = 0;              // which of the scene's cars it is; the others are coupled to it
     std::span<const std::int32_t> gear; // section: the body's nodes left whole
     // Outlined, through whatever stands before it: nodes of the body's
-    // model, or of the cab's (`in_cab`), or of the load's (`in_load`); a
-    // box where there are none (low > high: no box). `key`: another one
-    // when any of this is another.
+    // model, or of the cab's (`in_cab`), of the load's (`in_load`), of the
+    // one on a point (`in_point`: its part's key, "attach:<name>"); a box
+    // where there are none (low > high: no box). `key`: another one when
+    // any of this is another.
     bool in_cab = false, in_load = false;
+    std::string in_point;
     std::span<const std::int32_t> outlined;
     glm::vec3 low{1.0f}, high{-1.0f};
     std::uint64_t key = 0;
     // A thing of the car while it is dragged: drawn there, whatever the
-    // car's data say ("load": the car's own second model; "" nothing).
+    // car's data say ("load": the car's own second model, "attach:<name>"
+    // the one on a point; "" nothing).
     std::string moved;
     formats::CarPlace moved_at;
 };
@@ -425,7 +428,12 @@ struct Bridge {
     // companions' bytes by their paths in the game's files ("" none), read
     // in place of those there by every car made or drawn from now on, the
     // trains there put back with them at Play. All of them each time.
-    std::function<void(const std::map<std::string, std::string>& companions)> car_companions;
+    // `route`: the project's built route ("ROUTES/<id>"), whose models the
+    // cars' points name ("" no project).
+    std::function<void(const std::map<std::string, std::string>& companions, const std::string& route)> car_companions;
+    // A route built since the game's files were read (a project's first
+    // build) joins them: what stands on its cars is looked for there.
+    std::function<void(const std::filesystem::path& installation)> route_built;
     // The lamp chosen in the car editor, told every frame a car is open
     // (`lamp`: its number in the car's data, -1 none): it burns on the
     // consist shown on the track, whatever its conditions say, so that its

@@ -439,9 +439,9 @@ and the content's file has not changed.
 - Moved with the gizmo where the data is the car's file (the size, the
   couplers' lengths, lamps, `FreightAnim` places); read-only where it is
   the model's (the bogies of a `.s`).
-- Attach points of openRTS's own (*proposed*: `ORTSAttach ( name x y z
-  yaw pitch roll )` in the companion) for extra meshes, loads, door
-  lamps, passengers' doors (`passengers.md`).
+- Attach points of openRTS's own, `ORTSAttach` in the companion: built
+  2026-12-26 with a model on them (`car-editor.md`); for loads, door
+  lamps, passengers' doors (`passengers.md`) not yet.
 - The studio route for looking at a car with no route round it.
 
 **Done when:** a car's coupling plane moved by 10 cm closes the gap seen
@@ -451,7 +451,8 @@ read by a mod's component.
 ### Stage 5: a car's parts: cabs, mirrors, lamps, sounds
 
 - Extra meshes on attach points (the visual parts' plan in
-  `animation.md`), each with its file, its place, when it is shown.
+  `animation.md`), each with its file, its place, when it is shown:
+  built 2026-12-26 (`car-editor.md`).
 - The cab and the salon: which shape, where the engineer sits, the
   cameras (the passengers' views), `DoNotHideExtInCabin`.
 - Mirrors (the deferred reflecting mirrors: their planes and what they

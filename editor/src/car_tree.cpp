@@ -1,5 +1,6 @@
 #include <openrts/editor/car_tree.hpp>
 
+#include <openrts/assets/car_model.hpp>
 #include <openrts/assets/model.hpp>
 #include <openrts/assets/model_loader.hpp>
 #include <openrts/core/core.hpp>
@@ -88,7 +89,14 @@ void box_lamp(CarPart& of, const formats::LightDefinition& light) {
     of.high = {at.x + half, at.y + half, at.z + half};
 }
 
-constexpr std::string_view lamp_key = "lamp:";
+constexpr std::string_view lamp_key = "lamp:", point_key = "attach:";
+
+// A point with no model of its own to be seen by.
+void box_point(CarPart& of, const glm::mat4& stands) {
+    constexpr float half = 0.12f;
+    of.low = {stands[3].x - half, stands[3].y - half, stands[3].z - half};
+    of.high = {stands[3].x + half, stands[3].y + half, stands[3].z + half};
+}
 
 } // namespace
 
@@ -135,6 +143,12 @@ std::int32_t CarTree::cab() const {
     return -1;
 }
 
+glm::mat4 CarTree::frame_of(const std::string_view node) const {
+    if (node.empty() || models.empty()) return glm::mat4{1.0f};
+    const auto index = models.front().find(node);
+    return index < 0 || static_cast<std::size_t>(index) >= models.front().frames.size() ? glm::mat4{1.0f} : models.front().frames[static_cast<std::size_t>(index)];
+}
+
 std::int32_t CarTree::part_of(const std::int32_t model, const std::int32_t node) const {
     if (model < 0 || static_cast<std::size_t>(model) >= node_parts_.size()) return -1;
     const auto& of = node_parts_[static_cast<std::size_t>(model)];
@@ -145,8 +159,8 @@ std::int32_t CarTree::part_of(const std::int32_t model, const std::int32_t node)
 // other, the nodes taken by the parts.
 class CarTreeMaker {
 public:
-    CarTreeMaker(const core::Vfs& vfs, CarTree& tree, const formats::WagonDefinition& car, const std::atomic<bool>* cancel)
-        : vfs_(vfs), tree_(tree), car_(car), cancel_(cancel) {}
+    CarTreeMaker(const core::Vfs& vfs, CarTree& tree, const formats::WagonDefinition& car, const std::atomic<bool>* cancel, const core::VirtualPath& route)
+        : vfs_(vfs), tree_(tree), car_(car), cancel_(cancel), route_(route) {}
 
     void make();
 
@@ -194,14 +208,11 @@ private:
         }
         tops_[{of_model, node}] = index;
     }
-    // A shape the car's files name: beside the car, in GLOBAL/SHAPES, among
-    // TRAINS/OBJECTS, as the game looks; beside the car when it is nowhere.
+    // A shape the car's files name, as the game looks for it; beside the
+    // car when it is nowhere.
     [[nodiscard]] std::optional<core::VirtualPath> named_shape(const std::string& name) const {
-        const auto beside = folder_.resolve(name);
-        if (beside && assets::exists(vfs_, *beside)) return beside;
-        for (const char* base : {"GLOBAL/SHAPES/", "TRAINS/OBJECTS/"})
-            if (auto path = core::VirtualPath::parse(base + name); path && assets::exists(vfs_, *path)) return path;
-        return beside;
+        if (auto path = assets::freight_model_path(vfs_, tree_.item.folder, name); !path.empty()) return path;
+        return folder_.resolve(name);
     }
     std::int32_t add_model(CarModel::Role role, const std::optional<core::VirtualPath>& path, bool turned, const glm::mat4& at = glm::mat4{1.0f});
     void model_part(std::int32_t index, std::int32_t of_model);
@@ -212,6 +223,7 @@ private:
     void ends(std::int32_t root, std::int32_t of_model, const formats::ExteriorDetails& details);
     void lamps(std::int32_t root);
     void loads(std::int32_t root, const formats::ExteriorDetails& details);
+    void points(std::int32_t root);
     void cab(std::int32_t root);
     void controls(std::int32_t branch, std::int32_t of_model, const formats::CabDescription& cab);
     void instruments(std::int32_t branch, std::int32_t of_model, const formats::CabDescription& cab);
@@ -223,6 +235,7 @@ private:
     CarTree& tree_;
     const formats::WagonDefinition& car_;
     const std::atomic<bool>* cancel_ = nullptr;
+    const core::VirtualPath& route_;
     core::VirtualPath folder_;
     std::map<std::string, std::int32_t> groups_;
     std::map<std::string, int> keys_; // how often each was given
@@ -277,6 +290,7 @@ std::int32_t CarTreeMaker::add_model(const CarModel::Role role, const std::optio
         if (guard > count) node.parent = -1; // a ring in a broken file: a root
         world[n] = base * place;
         node.at = from_glm(glm::vec3{world[n][3]});
+        if (role == CarModel::Role::body) out.frames.push_back(attach_frame(world[n]));
         node.low = {1.0f, 1.0f, 1.0f};
         node.high = {-1.0f, -1.0f, -1.0f};
     }
@@ -522,9 +536,30 @@ void CarTreeMaker::loads(const std::int32_t root, const formats::ExteriorDetails
     // locomotive's details, its shadow) is only one more model.
     const bool freight = car_.kind == formats::WagonKind::freight || car_.kind == formats::WagonKind::tender;
     const auto of_model = add_model(CarModel::Role::load, named_shape(car_.freight_shape), false, car_place_matrix(car_.freight_place));
-    model(of_model).stands = car_.freight_place;
+    model(of_model).stands = car_place_matrix(car_.freight_place);
     const auto index = add(root, {.kind = CarPartKind::model, .key = "load", .name = freight ? tr("Its own load") : tr("An additional model"), .fields = {"freight_shape"}});
     model_part(index, of_model);
+}
+
+void CarTreeMaker::points(const std::int32_t root) {
+    // The group is there with none in it: the window makes the first one there.
+    const auto all = group(root, "points", tr("Attachment points"));
+    for (const auto& point : car_.attached) {
+        if (stopped()) return;
+        const auto stands = tree_.frame_of(point.node) * car_place_matrix(point.place);
+        const auto index = add(all, {.kind = CarPartKind::point, .key = attach_key(point.name), .name = point.name});
+        if (!point.node.empty() && model(0).ok() && model(0).find(point.node) < 0) part(index).facts.emplace_back(tr("Moves with"), trf("The model has no node %s: it stands on the car", point.node.c_str()));
+        if (point.model.empty()) {
+            box_point(part(index), stands);
+            continue;
+        }
+        const auto path = assets::car_model_path(vfs_, tree_.item.folder, point.model, route_);
+        const auto of_model = add_model(CarModel::Role::point, path.empty() ? core::VirtualPath::parse(point.model) : std::optional(path), false, stands);
+        model(of_model).stands = stands;
+        model(of_model).seen = point.shown;
+        model_part(index, of_model);
+        if (!part(index).placed()) box_point(part(index), stands);
+    }
 }
 
 void CarTreeMaker::controls(const std::int32_t branch, const std::int32_t of_model, const formats::CabDescription& cab) {
@@ -732,6 +767,8 @@ void CarTreeMaker::body(const std::int32_t root) {
     if (stopped()) return;
     loads(root, details);
     if (stopped()) return;
+    points(root);
+    if (stopped()) return;
     cab(root);
 }
 
@@ -740,18 +777,19 @@ void CarTreeMaker::make() {
     const auto root = add(-1, {.kind = CarPartKind::car, .key = "car", .name = car_.display_name.empty() ? tree_.item.name : car_.display_name, .note = tree_.item.name + (tree_.item.engine ? ".eng" : ".wag")});
     body(root);
     if (stopped()) return;
-    for (const auto& [of_model, index] : std::map<std::int32_t, std::int32_t>(model_parts_)) nodes_of(index, of_model);
+    for (const auto& [of_model, index] : std::map<std::int32_t, std::int32_t>(model_parts_))
+        if (model(of_model).role != CarModel::Role::point) nodes_of(index, of_model); // what stands on a point is whole
     settle();
 }
 
-CarTree read_car_tree(const core::Vfs& vfs, const StockItem& item, const formats::WagonDefinition& car, const std::atomic<bool>* cancel) {
+CarTree read_car_tree(const core::Vfs& vfs, const StockItem& item, const formats::WagonDefinition& car, const std::atomic<bool>* cancel, const core::VirtualPath& route) {
     CarTree tree;
     tree.item = item;
     if (!car.ok()) {
         tree.error = car.error;
         return tree;
     }
-    CarTreeMaker(vfs, tree, car, cancel).make();
+    CarTreeMaker(vfs, tree, car, cancel, route).make();
     return tree;
 }
 
@@ -763,8 +801,19 @@ void CarTree::box_groups() {
         if (auto& up = parts[static_cast<std::size_t>(parts[i].parent)]; grouped(up)) add_box(up, parts[i].low, parts[i].high);
 }
 
+std::string attach_key(const std::string_view name) {
+    return std::string(point_key) + core::fold_case(name);
+}
+
+const formats::CarAttach* attach_of(const formats::WagonDefinition& car, const std::string_view key) {
+    if (!key.starts_with(point_key)) return nullptr;
+    const auto it = std::find_if(car.attached.begin(), car.attached.end(), [&](const formats::CarAttach& one) { return attach_key(one.name) == key; });
+    return it == car.attached.end() ? nullptr : &*it;
+}
+
 std::optional<formats::CarPlace> part_place(const formats::WagonDefinition& car, const std::string_view key) {
     if (key == "load") return car.freight_shape.empty() ? std::nullopt : std::optional(car.freight_place);
+    if (const auto* point = attach_of(car, key)) return point->place;
     if (!key.starts_with(lamp_key)) return std::nullopt;
     const auto number = key.substr(lamp_key.size());
     std::size_t index = 0;
@@ -784,11 +833,19 @@ bool stand_parts(CarTree& tree, const formats::WagonDefinition& car) {
             moved = moved || part.low != was;
             continue;
         }
+        const auto* point = attach_of(car, part.key);
+        const auto stands = (point ? tree.frame_of(point->node) : glm::mat4{1.0f}) * car_place_matrix(*place);
+        if (point && (part.model < 0 || !tree.models[static_cast<std::size_t>(part.model)].ok())) {
+            const auto was = part.low;
+            box_point(part, stands);
+            moved = moved || part.low != was;
+            continue;
+        }
         if (part.model < 0) continue;
         auto& model = tree.models[static_cast<std::size_t>(part.model)];
-        if (model.stands == *place) continue;
-        const auto change = car_place_matrix(*place) * glm::inverse(car_place_matrix(model.stands));
-        model.stands = *place;
+        if (model.stands == stands) continue;
+        const auto change = stands * glm::inverse(model.stands);
+        model.stands = stands;
         moved = true;
         const auto put = [&](const Vec& at) { return from_glm(glm::vec3{change * glm::vec4{to_glm(at), 1.0f}}); };
         for (auto& node : model.nodes) {

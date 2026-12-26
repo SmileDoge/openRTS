@@ -13,6 +13,7 @@
 #include <unordered_map>
 #include <utility>
 
+#include <openrts/assets/car_model.hpp>
 #include <openrts/core/hash.hpp>
 
 namespace openrts::viewer {
@@ -79,16 +80,8 @@ std::string consist_folder_stamp(const core::Vfs& vfs, const core::VirtualPath& 
     return all.empty() ? std::string() : std::to_string(core::hash64(all));
 }
 
-core::VirtualPath consist_found_shape(const core::Vfs& vfs, const std::string& folder, const std::string& shape) {
-    if (shape.empty()) return {};
-    for (const std::string base : {"TRAINS/TRAINSET/" + folder + "/", std::string("TRAINS/OBJECTS/"), std::string("GLOBAL/SHAPES/")}) {
-        if (auto path = core::VirtualPath::parse(base + shape); path && vfs.exists(*path)) return *path;
-    }
-    return {};
-}
-
 ConsistCarLook consist_read_look(const core::Vfs& vfs, const std::string& folder, const std::string& name, const bool engine,
-                                 const std::string* companion) {
+                                 const std::string* companion, const core::VirtualPath& route) {
     ConsistCarLook look;
     const auto path = formats::wagon_path(folder, name, engine);
     if (path.empty() || !vfs.exists(path)) return look;
@@ -101,7 +94,8 @@ ConsistCarLook consist_read_look(const core::Vfs& vfs, const std::string& folder
             if (vfs.exists(*shape)) look.shape = *shape;
         }
     }
-    look.own_freight = consist_found_shape(vfs, folder, look.definition.freight_shape);
+    look.own_freight = assets::freight_model_path(vfs, folder, look.definition.freight_shape);
+    for (const auto& point : look.definition.attached) look.attached.push_back(assets::car_model_path(vfs, folder, point.model, route));
     if (!look.shape.str().empty()) {
         if (const auto bytes = vfs.read(formats::shape_description(vfs, look.shape))) look.details = formats::parse_exterior_details(*bytes);
     }

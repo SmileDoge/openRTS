@@ -410,6 +410,26 @@ struct CarComponentEntry {
     std::vector<std::pair<std::string, std::string>> fields;
 };
 
+// openRTS: ORTSAttach ( "name" x y z yaw pitch roll Node ( "main" )
+// Model ( "aerial.glb" ) Shown ( outside ) ), any number of them in the
+// Wagon block: a point of the car with a name, and a model standing on it.
+// The place is the car's (CarPlace), or a node's of its model, with which it
+// then moves. Of the points of one name the first counts (a companion comes
+// before the car's file); one with its name alone takes the point away. RTS,
+// and an openRTS that does not know the word, skip it.
+struct CarAttach {
+    // outside: not while the player is in this car's cab or salon and sees
+    // no more than that; inside: only then.
+    enum class Shown : std::uint8_t { always, outside, inside };
+    std::string name;
+    CarPlace place;
+    std::string node;  // of the car's own model; "" the car
+    std::string model; // a file of the car's folder, of TRAINS/OBJECTS or GLOBAL/SHAPES, or its whole path; "" the point alone
+    Shown shown = Shown::always;
+    bool operator==(const CarAttach&) const = default;
+};
+inline constexpr std::size_t most_attached = 256; // of a car
+
 struct WagonDefinition {
     std::string name;
     // load_wagon: Name ( "VL80s-606" ) of the Engine block, else of the
@@ -428,6 +448,7 @@ struct WagonDefinition {
     // shape stands in the car and how it is turned (car_place.hpp); nothing
     // said: where the car's own is. RTS skips the word.
     CarPlace freight_place;
+    std::vector<CarAttach> attached; // ORTSAttach, in the files' order
     float width{}, height{}, length{}; // Size, m
     float mass{};               // kg (RTS reads tonnes)
     float wheel_radius{};       // m
@@ -560,6 +581,10 @@ using WagonRules = std::function<WagonOverrides(const struct WagonDefinition& ca
 // way: `place` written into the state (a lamp has no roll).
 [[nodiscard]] CarPlace light_place(const LightDefinition& light, const LightState& state) noexcept;
 void place_light(const LightDefinition& light, LightState& state, const CarPlace& place) noexcept;
+// A point of the car as its file has it, one line; the name such a file can
+// have made of any text (a bracket is a square one there; "" none is left).
+[[nodiscard]] std::string write_attach(const CarAttach& attach);
+[[nodiscard]] std::string attach_name(std::string_view text);
 
 // RTS value readers, exposed for tests.
 [[nodiscard]] double rts_quantity_value(std::string_view token);

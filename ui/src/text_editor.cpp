@@ -426,7 +426,6 @@ constexpr TextPair texts[] = {
     {"No picture: %s", "Нет изображения: %s"},
     {"no picture of this kind of file", "у файлов этого вида нет изображения"},
     {"Pictures", "Изображения"},
-    {"Place in the world: %s", "Поставить в мир: %s"},
     {"Redo", "Повторить"},
     {"Filter the opened tiles by name", "Фильтр по имени в открытых тайлах"},
     {"(the camera is here)", "(здесь камера)"},

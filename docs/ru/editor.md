@@ -4969,7 +4969,7 @@ MSTS, `formats/msts_geo`), так что проект всегда знает, �
   `platform_finish`, `platform_set` (2026-12-26, часть 5).
 - вагоны (`car-editor.md`). Сделано (2026-12-25): `car_data`,
   `car_data_set`, `car_data_reset`, `car_data_save`; `car_open`,
-  `car_tree`, `car_view`, `car_place`.
+  `car_tree`, `car_view`, `car_place`, `car_attach`.
 
 **Ресурсы:** документы редактора, сцена тайла, журнал. Сделано
 (2026-12-09): `openrts://editor/state`, `openrts://editor/log`,

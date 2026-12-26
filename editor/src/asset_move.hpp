@@ -25,6 +25,7 @@
 
 namespace openrts::editor {
 
+class CarDataModel;
 class FillTools;
 class TerrainTools;
 class TrackTools;
@@ -37,6 +38,7 @@ public:
         TerrainTools* terrain = nullptr;
         FillTools* fill = nullptr;
         TrackTools* track = nullptr;
+        CarDataModel* cars = nullptr;
         AssetLinks* links = nullptr;
         std::shared_ptr<const core::Vfs> vfs;
     };

@@ -68,6 +68,7 @@ public:
 
 private:
     void tell_game();
+    [[nodiscard]] std::string route_of_project() const;
 
     CarEditorFrame frame_;
     CarDataModel data_;
@@ -75,6 +76,7 @@ private:
     CarView view_;
     // What the game was told last, and of which revision.
     std::map<std::string, std::string> told_;
+    std::string told_route_;
     std::uint64_t told_revision_ = ~std::uint64_t{0};
     bool told_loading_ = true;
     std::optional<StockItem> lamp_of_; // the car whose lamp the World was told of

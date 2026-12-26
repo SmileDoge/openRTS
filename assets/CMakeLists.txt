@@ -1,5 +1,6 @@
 add_library(openrts_assets STATIC
     src/assets.cpp
+    src/car_model.cpp
     src/carried_images.cpp
     src/container.cpp
     src/content_resolver.cpp

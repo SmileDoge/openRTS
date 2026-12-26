@@ -120,7 +120,7 @@ void model_drag_source(std::string path) {
     std::string payload = path;
     if (const auto at = low.rfind("shapes/"); at != std::string::npos && low.ends_with(".s")) payload = path.substr(at + 7);
     ImGui::SetDragDropPayload(prefab ? "OPENRTS_PREFAB" : "OPENRTS_ASSET", payload.data(), payload.size());
-    ImGui::TextUnformatted(trf("Place in the world: %s", payload.c_str()).c_str());
+    ImGui::TextUnformatted(payload.c_str()); // where it is held says what it would do
     ImGui::EndDragDropSource();
 }
 

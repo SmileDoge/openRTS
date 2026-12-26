@@ -9,6 +9,7 @@
 #include <openrts/assets/model_loader.hpp>
 #include <openrts/core/json5.hpp>
 #include <openrts/core/load_budget.hpp>
+#include <openrts/editor/car_data.hpp>
 #include <openrts/ui/look.hpp>
 #include <openrts/ui/text.hpp>
 
@@ -301,6 +302,11 @@ void AssetMoves::carry(Step& step, const project::MovePlan* undone) {
         frame_.fill->rename_files([&](const ScatterField::TileKey* tile, const std::vector<project::Reference>& references) {
             return tile ? names(AssetLinks::scatter_source_of(tile->first, tile->second), references) : of_tool(step.fill, references);
         });
+    if (frame_.cars) {
+        std::vector<std::pair<std::string, std::string>> moved;
+        for (const auto& m : plan.files) moved.emplace_back(m.from, m.to);
+        frame_.cars->files_moved(moved);
+    }
 }
 
 void AssetMoves::rest(Step& step) {

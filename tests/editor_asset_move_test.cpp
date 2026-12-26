@@ -25,6 +25,7 @@
 #include <openrts/assets/terrain_tile.hpp>
 #include <openrts/assets/world_scene.hpp>
 #include <openrts/core/vfs.hpp>
+#include <openrts/editor/car_data.hpp>
 #include <openrts/editor/host.hpp>
 #include <openrts/editor/world.hpp>
 #include <openrts/formats/route_world.hpp>
@@ -107,11 +108,12 @@ struct Editor {
     AssetLinks links;
     AssetMoves moves;
     std::shared_ptr<const core::Vfs> vfs;
+    CarDataModel* cars = nullptr;
 
     void frame() {
         work.update();
         links.update({.work = &work, .world = &world, .ground = &terrain.tiles(), .scatter = &fill.field(), .vfs = vfs});
-        moves.update({.work = &work, .world = &world, .terrain = &terrain, .fill = &fill, .track = &track, .links = &links, .vfs = vfs});
+        moves.update({.work = &work, .world = &world, .terrain = &terrain, .fill = &fill, .track = &track, .cars = cars, .links = &links, .vfs = vfs});
     }
     void settle() {
         for (int i = 0; i < 4000 && work.building(); ++i) {
@@ -319,6 +321,49 @@ void both_names_checks(const fs::path& work) {
     check(e.world.undo().redo(), "done again after the save");
     same_as_disk("done again after the save", true);
     expect_same(saved, picture_of(made->root), "done again after the save");
+    e.settle();
+    e.work.close();
+}
+
+// A model that stands on a car: its name follows the file in the car's
+// companion on the disk and in what the editor holds not saved, there, back
+// and there again.
+void on_cars_checks(const fs::path& work) {
+    std::string error;
+    const auto made = project::create_project(work / "cars", "Cars", "On_cars", error);
+    check(made.has_value(), "a project is made: " + error);
+    if (!made) return;
+    write(made->content() / "SHAPES" / "step.s", "a shape");
+    const auto game = work / "cars_game";
+    write(game / "TRAINS" / "TRAINSET" / "Box" / "box.wag", "Wagon ( box Type ( Freight ) WagonShape ( s.s ) Size ( 3m 4m 14m ) Mass ( 22t ) WheelRadius ( 0.475m ) NumWheels ( 4 ) )");
+    auto vfs = std::make_shared<core::Vfs>();
+    vfs->mount_directory(game);
+    vfs->build_index();
+    Editor e;
+    CarDataModel cars;
+    cars.set_undo(&e.world.undo());
+    cars.set_vfs(vfs.get());
+    cars.set_project(made->root);
+    e.vfs = vfs, e.cars = &cars;
+    e.work.auto_build = false;
+    check(e.work.open(made->root, error), "the project opens: " + error);
+    const StockItem box{.folder = "Box", .name = "box"};
+    check(cars.put_attach(box, {.name = "Saved", .model = "step.s"}, {}, "Put").empty() && cars.save().empty() && cars.put_attach(box, {.name = "Not saved", .model = "step.s"}, {}, "Put").empty(), "one saved, one not");
+    const auto file = made->root / "Trains" / "TRAINSET" / "Box" / "box.wag.openrts";
+    const auto expect = [&](const std::string& name, const std::string& when) {
+        check(read(file).find("Model ( " + name + " )") != std::string::npos || read(file).find("Model ( \"" + name + "\" )") != std::string::npos, when + ": in the file: " + read(file));
+        const auto& points = cars.car(box).attached;
+        check(points.size() == 2 && points[0].model == name && points[1].model == name && cars.unsaved(box), when + ": in the editor: " + (points.empty() ? "" : points.back().model));
+    };
+    expect("step.s", "at first");
+    const AssetMoves::Request request{.moves = {{"SHAPES/step.s", "SHAPES/ladder.s"}}};
+    const auto preview = e.plan(request);
+    check(preview.plan.ok() && e.moves.apply(request, preview.plan, error), "moved: " + preview.plan.error + error);
+    expect("ladder.s", "moved");
+    check(e.world.undo().undo(), "undone");
+    expect("step.s", "undone");
+    check(e.world.undo().redo(), "done again");
+    expect("ladder.s", "done again");
     e.settle();
     e.work.close();
 }
@@ -1031,6 +1076,7 @@ int main() {
         e.work.close();
     }
     both_names_checks(work);
+    on_cars_checks(work);
     planting_checks(work);
     window_checks(work);
     step_checks(work);

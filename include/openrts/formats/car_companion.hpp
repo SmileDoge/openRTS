@@ -94,7 +94,8 @@ public:
     [[nodiscard]] bool empty() const;
 
     // A companion can keep this value (Name, the lamps, which put_light
-    // keeps, and the engine's own files are not among those).
+    // keeps, the named points, put_attach, and the engine's own files are
+    // not among those).
     [[nodiscard]] static bool keeps(std::string_view path);
     // The two are said together: in one block (the sides of Size, all of
     // both couplers), or the governor's two pressures, which the stock rules
@@ -126,8 +127,19 @@ public:
     // The files' own lamps back.
     void reset_lights(const CarSource& source);
 
+    // A point of the car with a name (CarAttach): this one's words in place
+    // of what the companion has of the name; `was`: of the one it was called
+    // before (one the files under have is still to be taken away).
+    void put_attach(const CarAttach& attach, std::string_view was = {});
+    // The car then has none of the name, its files' own neither.
+    void take_attach(const CarSource& source, std::string_view name);
+    // The files' own of the name back; all of them.
+    void reset_attach(const CarSource& source, std::string_view name);
+    void reset_attached(const CarSource& source);
+
     // The same words, whatever blank text parts them, an empty Wagon ( ) and
-    // the like left out: nothing differs for the game.
+    // the like left out: nothing differs for the game. A comment, or a note
+    // between two blocks, may stand elsewhere among them.
     [[nodiscard]] bool same_words(const CarCompanion& other) const;
     bool operator==(const CarCompanion&) const = default;
 

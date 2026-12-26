@@ -9,6 +9,8 @@
 #include <span>
 #include <utility>
 
+#include <openrts/core/virtual_path.hpp>
+
 #include "block_text.hpp"
 
 namespace openrts::formats {
@@ -28,6 +30,7 @@ using detail::rts_find_own;
 using detail::rts_next;
 using detail::rts_quantity;
 using detail::rts_space;
+using detail::rts_token;
 using detail::searched;
 using detail::TextRange;
 
@@ -380,7 +383,7 @@ struct Found {
 Found read_from(const std::string_view lower, const Entry& entry) {
     Found found{find_named(lower, entry, entry.block), entry.block};
     // An empty word there: the older one is read.
-    const bool given = !found.blocks.empty() && !detail::rts_token(lower, found.blocks.front().begin, found.blocks.front().end).empty();
+    const bool given = !found.blocks.empty() && !rts_token(lower, found.blocks.front().begin, found.blocks.front().end).empty();
     if (entry.older.empty() || given) return found;
     if (auto older = find_named(lower, entry, entry.older); !older.empty()) return {std::move(older), entry.older};
     return found;
@@ -1186,8 +1189,145 @@ void CarCompanion::reset_lights(const CarSource& source) {
     for (const auto& list : lamp_lists) as_content(text_, source, list);
 }
 
+namespace {
+
+constexpr std::string_view attach_word = "ORTSAttach";
+
+// The car's points with names a file has, by those names, no case.
+struct NamedBlock {
+    TextRange block;
+    std::string name;
+};
+std::vector<NamedBlock> attached_in(const std::string_view lower) {
+    std::vector<NamedBlock> out;
+    const auto section = rts_find(lower, low(wagon));
+    for (std::size_t from = section ? section->begin : 0; section && from < section->end;) {
+        const auto block = rts_find(lower, low(attach_word), {from, section->end});
+        if (!block) break;
+        out.push_back({*block, core::fold_case(rts_token(lower, block->begin, block->end))});
+        from = block->end + 1;
+    }
+    return out;
+}
+std::optional<TextRange> attach_block(const std::string_view lower, const std::string& name) {
+    for (const auto& one : attached_in(lower))
+        if (one.name == name) return one.block;
+    return std::nullopt;
+}
+
+// `block` in the place of the point of that name, or after everything else.
+void put_named(std::string& text, const std::string& name, const std::string& block) {
+    const auto lower = searched(text);
+    if (const auto there = attach_block(lower, name)) {
+        const auto at = extent_of(lower, *there, attach_word.size(), lower.size());
+        text.replace(at.begin, at.end - at.begin, block);
+    } else {
+        add_to_section(text, wagon, block);
+    }
+}
+void erase_named(std::string& text, const std::string& name) {
+    for (std::size_t guard = 0; guard < most_attached; ++guard) {
+        const auto there = attach_block(searched(text), name);
+        if (!there) return;
+        erase_from_section(text, wagon, *there, attach_word.size());
+    }
+}
+
+} // namespace
+
+void CarCompanion::put_attach(const CarAttach& attach, const std::string_view was) {
+    const auto name = core::fold_case(attach_name(attach.name)), before = core::fold_case(std::string(was));
+    if (before.empty() || before == name || !attach_block(searched(text_), before)) {
+        put_named(text_, name, write_attach(attach));
+        return;
+    }
+    erase_named(text_, name); // the word that takes such a one away
+    put_named(text_, before, write_attach(attach));
+}
+
+void CarCompanion::take_attach(const CarSource& source, const std::string_view name) {
+    const auto folded = core::fold_case(std::string(name));
+    if (!attach_block(source.under().searched, folded)) {
+        erase_named(text_, folded);
+        return;
+    }
+    // The car's own file has it: its name alone, so that the game has none.
+    auto block = write_attach({.name = std::string(name)});
+    block.erase(block.find('"', block.find('"') + 1) + 1);
+    put_named(text_, folded, block + " )");
+}
+
+void CarCompanion::reset_attach(const CarSource& source, const std::string_view name) {
+    const auto folded = core::fold_case(std::string(name));
+    const auto& content = source.content();
+    const auto theirs = attach_block(content.searched, folded);
+    if (!theirs) {
+        erase_named(text_, folded);
+        return;
+    }
+    const auto block = copied(content.written, content.searched, *theirs, attach_word.size(), attach_word);
+    if (const auto lower = searched(text_); !attach_block(lower, folded)) {
+        // Taken out before: beside its neighbour among the others again.
+        std::optional<detail::Extent> before;
+        bool after = false;
+        for (const auto& one : attached_in(content.searched)) {
+            if (one.name == folded) after = true;
+            const auto there = one.name == folded ? std::nullopt : attach_block(lower, one.name);
+            if (there && after && !before) {
+                text_.insert(extent_of(lower, *there, attach_word.size(), lower.size()).begin, block + "\r\n\t");
+                return;
+            }
+            if (there && !after) before = extent_of(lower, *there, attach_word.size(), lower.size());
+        }
+        if (before) {
+            text_.insert(before->end, "\r\n\t" + block);
+            return;
+        }
+    }
+    put_named(text_, folded, block);
+}
+
+void CarCompanion::reset_attached(const CarSource& source) {
+    std::vector<std::string> names;
+    for (const auto& text : {searched(text_), source.content().searched})
+        for (auto& one : attached_in(text))
+            if (std::find(names.begin(), names.end(), one.name) == names.end()) names.push_back(std::move(one.name));
+    for (const auto& name : names) reset_attach(source, name);
+}
+
 bool CarCompanion::same_words(const CarCompanion& other) const {
-    return words_of(text_) == words_of(other.text_);
+    if (words_of(text_) == words_of(other.text_)) return true;
+    // A note elsewhere among the same words (a comment, "# by hand" between
+    // two blocks): read the same, nothing of it lost.
+    const auto split = [](const std::string& text) {
+        std::vector<std::string> words;
+        const auto all = words_of(text);
+        for (std::size_t at = 0; at < all.size();) {
+            const auto end = all.find('\n', at);
+            words.push_back(all.substr(at, end - at));
+            at = end + 1;
+        }
+        return words;
+    };
+    const auto read = [&](const std::string& text) {
+        auto words = split(searched(text));
+        std::vector<std::string> out;
+        int depth = 0;
+        for (std::size_t i = 0; i < words.size(); ++i) {
+            const bool bracket = words[i] == "(" || words[i] == ")";
+            if (words[i] == "(") ++depth;
+            if (words[i] == ")") --depth;
+            // Straight in a section and no block's name: nobody reads it.
+            if (bracket || depth != 1 || (i + 1 < words.size() && words[i + 1] == "(")) out.push_back(std::move(words[i]));
+        }
+        return out;
+    };
+    const auto sorted = [&](const std::string& text) {
+        auto words = split(text);
+        std::sort(words.begin(), words.end());
+        return words;
+    };
+    return read(text_) == read(other.text_) && sorted(text_) == sorted(other.text_);
 }
 
 } // namespace openrts::formats

@@ -11,6 +11,7 @@
 #include <optional>
 
 #include <glm/ext/matrix_clip_space.hpp>
+#include <glm/ext/matrix_transform.hpp>
 #include <glm/glm.hpp>
 #include <glm/gtc/type_ptr.hpp>
 
@@ -74,6 +75,19 @@ struct CarEye {
     for (int column = 0; column < 4; ++column)
         for (int row = 0; row < 4; ++row) values[static_cast<std::size_t>(column * 4 + row)] = matrix[column][row];
     return formats::place_of(values);
+}
+
+// What a point of a node of the car's model stands by (formats::CarAttach):
+// the node's place and turn, not its scale. `node`: its matrix in the car.
+[[nodiscard]] inline glm::mat4 attach_frame(const glm::mat4& node) {
+    glm::vec3 z{node[2]}, y{node[1]};
+    const glm::vec3 x{node[0]};
+    if (glm::length(z) < 1e-6f || glm::length(y) < 1e-6f || glm::length(glm::cross(y, z)) < 1e-6f * glm::length(y) * glm::length(z)) return glm::translate(glm::mat4{1.0f}, glm::vec3{node[3]});
+    z = glm::normalize(z);
+    y = glm::normalize(y - z * glm::dot(y, z));
+    auto across = glm::cross(y, z);
+    if (glm::dot(across, x) < 0.0f) y = -y, across = -across; // a mirrored node: no model is turned inside out by it
+    return glm::mat4{glm::vec4{across, 0.0f}, glm::vec4{y, 0.0f}, glm::vec4{z, 0.0f}, glm::vec4{glm::vec3{node[3]}, 1.0f}};
 }
 
 } // namespace openrts::editor

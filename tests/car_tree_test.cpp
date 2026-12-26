@@ -173,6 +173,48 @@ void own_files() {
               "a ray meets it there: " + std::to_string(hit ? hit->distance : -1.0f));
     }
 
+    // The points: a group of their own, each with its model where it stands,
+    // by its node, or a mark there; moved at once as if read there.
+    {
+        using Attach = formats::CarAttach;
+        const editor::StockItem item{.folder = "Loco", .name = "loco", .engine = true};
+        auto car = formats::load_wagon(vfs, item.folder, item.name, true);
+        const auto bare = editor::read_car_tree(vfs, item, car);
+        const auto group = bare.find("car/points");
+        check(group > 0 && bare.parts[static_cast<std::size_t>(group)].children.empty(), "no points: their group is there for the first one");
+        car.attached = {{.name = "Post", .place = {1.0f, 2.0f, 3.0f}, .model = "loco.s"},
+                        {.name = "On a bogie", .place = {0.0f, 1.0f, 0.0f, 90.0f}, .node = "bogie1", .model = "CAB/cab.s", .shown = Attach::Shown::inside},
+                        {.name = "Bare", .place = {0.0f, 5.0f, 0.0f}},
+                        {.name = "Lost", .place = {0.0f, 6.0f, 0.0f}, .node = "NOWHERE", .model = "nothing.s"}};
+        auto now = editor::read_car_tree(vfs, item, car);
+        check(sound(now, "with points") && now.parts[static_cast<std::size_t>(now.find("car/points"))].children.size() == 4, "four points");
+        const auto part = [&](const editor::CarTree& in, const char* key) -> const editor::CarPart& { return in.parts[static_cast<std::size_t>(in.find(key))]; };
+        const auto model = [&](const char* key) -> const editor::CarModel& { return now.models[static_cast<std::size_t>(part(now, key).model)]; };
+        check(part(now, "attach:post").kind == Kind::point && model("attach:post").ok() && model("attach:post").seen == Attach::Shown::always && part(now, "attach:post").children.empty(), "a point with its model, whole");
+        // The loco's door (-1.4, 1.3, 6) and the bogie's own square (0, 0.5, 4).
+        check(std::abs(part(now, "attach:post").low[0] + 0.4f) < 1e-3f && std::abs(part(now, "attach:post").low[1] - 2.0f) < 1e-3f, "its box where the point is");
+        const auto on_bogie = now.frame_of("BOGIE1");
+        check(std::abs(on_bogie[3].y - 0.5f) < 1e-4f && std::abs(on_bogie[3].z - 4.0f) < 1e-4f && now.frame_of("") == glm::mat4{1.0f} && now.frame_of("no such") == glm::mat4{1.0f}, "what a point on a node stands by");
+        check(model("attach:on a bogie").ok() && model("attach:on a bogie").seen == Attach::Shown::inside && std::abs(model("attach:on a bogie").stands[3].y - 1.5f) < 1e-4f && std::abs(model("attach:on a bogie").stands[3].z - 4.0f) < 1e-4f, "one on a bogie, by it");
+        check(part(now, "attach:bare").model < 0 && part(now, "attach:bare").placed() && std::abs(part(now, "attach:bare").low[1] - 4.88f) < 1e-3f, "one with no model has a mark's box");
+        const auto told = [&](const char* key, const char* what) {
+            const auto& facts = part(now, key).facts;
+            return std::any_of(facts.begin(), facts.end(), [&](const auto& fact) { return fact.first == what; });
+        };
+        check(!model("attach:lost").ok() && part(now, "attach:lost").placed() && told("attach:lost", "Not shown") && told("attach:lost", "Moves with") && !told("attach:post", "Moves with"), "neither its model nor its node: both said, it stands on the car");
+        check(!editor::stand_parts(now, car), "where they were: nothing moves");
+        car.attached[0].place = {-1.0f, 2.0f, 3.0f, 0.0f, 0.0f, 30.0f};
+        car.attached[1].place = {0.5f, 1.0f, 0.0f, 45.0f};
+        car.attached[2].place.y = 4.0f;
+        check(editor::stand_parts(now, car) && !editor::stand_parts(now, car), "they move once");
+        const auto there = editor::read_car_tree(vfs, item, car);
+        bool same = now.parts.size() == there.parts.size();
+        for (std::size_t i = 0; same && i < there.parts.size(); ++i)
+            for (int k = 0; k < 3; ++k)
+                if (there.parts[i].placed() && (std::abs(now.parts[i].low[k] - there.parts[i].low[k]) > 1e-3f || std::abs(now.parts[i].high[k] - there.parts[i].high[k]) > 1e-3f)) same = false, std::cerr << "another box: " << there.parts[i].key << '\n';
+        check(same, "every box as if it were read there");
+    }
+
     if (failures > 0) return; // the rest asks for what was not found
     const auto found = editor::find_parts(tree, "BRAKE valve");
     const auto shown_count = std::count(found.begin(), found.end(), true);

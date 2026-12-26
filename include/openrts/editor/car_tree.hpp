@@ -3,7 +3,7 @@
 // A car as a tree of its parts (docs/car-editor.md, "One tree, not four
 // layers"): what its files hold, read as they are and never written. The
 // outside is the body's model with its bogies, wheel sets, pantographs,
-// doors, lamps, couplers, load and the models standing on it; the cab (an
+// doors, lamps, couplers, load and what stands on its points; the cab (an
 // engine's Cabin, else a passenger car's salon) is the second branch of the
 // same tree: its seats, controls, instruments, doors, windows, lights and
 // rooms. What means something first; the models' own nodes last, inside
@@ -15,6 +15,8 @@
 #include <openrts/core/virtual_path.hpp>
 #include <openrts/editor/consist.hpp>
 #include <openrts/formats/rolling_stock.hpp>
+
+#include <glm/mat4x4.hpp>
 
 #include <array>
 #include <atomic>
@@ -38,6 +40,7 @@ enum class CarPartKind : std::uint8_t {
     pantograph,
     door,
     lamp,
+    point,      // a place with a name (formats::CarAttach), a model on it or none
     coupler,
     fitting,    // a hose, an end cock, a cable, the wheel chocks: by its state
     chair,      // where the driver sits
@@ -54,11 +57,13 @@ enum class CarPartKind : std::uint8_t {
 // its front, metres): its nodes and the triangles the eye sees
 // near by, for the outline, the boxes and the choice under a pointer.
 struct CarModel {
-    enum class Role : std::uint8_t { body, cab, load, object } role = Role::body;
+    enum class Role : std::uint8_t { body, cab, load, object, point } role = Role::body;
     core::VirtualPath path;
     std::string error; // not there, or not read: why
     bool turned = false; // a cab turned round in its car
-    formats::CarPlace stands; // a load's: where the car's data have it
+    glm::mat4 stands{1.0f}; // a load's, a point's: where the car's data have it
+    formats::CarAttach::Shown seen = formats::CarAttach::Shown::always; // a point's
+    std::vector<glm::mat4> frames; // the body's nodes, for the points on them (attach_frame)
     struct Node {
         std::string name;
         std::int32_t parent = -1;
@@ -107,6 +112,9 @@ struct CarTree {
     [[nodiscard]] std::int32_t part_of(std::int32_t model, std::int32_t node) const;
     // The cab's model (-1: the car has none).
     [[nodiscard]] std::int32_t cab() const;
+    // What a point on this node of the body stands by; the car itself for ""
+    // and for a node it has not got.
+    [[nodiscard]] glm::mat4 frame_of(std::string_view node) const;
     // Where the eye sits in the cab, in the car (none without a cab).
     std::optional<std::array<float, 3>> seat;
     std::optional<std::array<float, 3>> seat_ahead; // what it looks at (none: out of the nearer end)
@@ -133,17 +141,23 @@ struct CarHit {
 [[nodiscard]] std::optional<CarHit> hit_car(const CarTree& tree, const std::array<float, 3>& from, const std::array<float, 3>& direction,
                                             const std::vector<bool>& shown);
 
+// A point's key: "attach:<its name>", in small letters.
+[[nodiscard]] std::string attach_key(std::string_view name);
+[[nodiscard]] const formats::CarAttach* attach_of(const formats::WagonDefinition& car, std::string_view key); // null: no such point
+
 // Where the part of this key stands by the car's own data, in the car's
-// space: its second model ("load"), a lamp ("lamp:0"; its first state).
-// Nothing: its models or their descriptions have its place.
+// space: its second model ("load"), a lamp ("lamp:0"; its first state), a
+// point (by its node, if it is on one: CarTree::frame_of). Nothing: its
+// models or their descriptions have its place.
 [[nodiscard]] std::optional<formats::CarPlace> part_place(const formats::WagonDefinition& car, std::string_view key);
 // Those parts of a tree already read where `car` has them now, their boxes
 // and triangles with them: at once, no file is read. True: something moved.
 bool stand_parts(CarTree& tree, const formats::WagonDefinition& car);
 
-// Reads `car` (as the editor has it: with the project's data). `cancel`:
-// looked at between its models.
+// Reads `car` (as the editor has it: with the project's data). `route`: the
+// project's built one, whose models its points may name; `cancel`: looked
+// at between its models.
 [[nodiscard]] CarTree read_car_tree(const core::Vfs& vfs, const StockItem& item, const formats::WagonDefinition& car,
-                                    const std::atomic<bool>* cancel = nullptr);
+                                    const std::atomic<bool>* cancel = nullptr, const core::VirtualPath& route = {});
 
 } // namespace openrts::editor

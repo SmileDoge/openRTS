@@ -24,6 +24,7 @@
 #include <chrono>
 #include <cmath>
 #include <limits>
+#include <future>
 #include <thread>
 #include <iostream>
 #include <cstdio>
@@ -3518,6 +3519,7 @@ private:
     }
 
     ContentView content_;
+    std::future<bool> mounting_; // editor_route_built; before content_ goes
     core::VirtualPath route_;
     formats::RoutePosition origin_;
     std::vector<formats::RouteEnvironment> environments_;
@@ -3983,8 +3985,16 @@ private:
 
     void editor_mark_consist(const std::vector<std::size_t>& cars) override { editor_consist_marks_ = cars; }
 
-    void editor_car_companions(const std::map<std::string, std::string>& companions) override {
-        if (train_) train_->set_car_companions(companions);
+    void editor_route_built(const std::filesystem::path& installation) override {
+        // One after another; mounted already while the build only began it:
+        // read again.
+        mounting_ = std::async(std::launch::async, [before = std::move(mounting_), files = content_.vfs(), installation] {
+            if (before.valid()) before.wait();
+            return core::mount_new_built_routes(*files, installation) > 0 || core::reread_built_routes(*files, installation);
+        });
+    }
+    void editor_car_companions(const std::map<std::string, std::string>& companions, const std::string& route) override {
+        if (train_) train_->set_car_companions(companions, core::VirtualPath::parse(route).value_or(core::VirtualPath{}));
     }
     void editor_car_lamp(const std::string& folder, const std::string& name, const bool engine, const std::int32_t lamp) override {
         editor_lamp_ = lamp;

@@ -4970,7 +4970,7 @@ by stage 3 (when the tools edit):
   `platform_finish`, `platform_set` (2026-12-26, part 5).
 - cars (`car-editor.md`). Built (2026-12-25): `car_data`,
   `car_data_set`, `car_data_reset`, `car_data_save`; `car_open`,
-  `car_tree`, `car_view`, `car_place`.
+  `car_tree`, `car_view`, `car_place`, `car_attach`.
 
 **Resources:** the editor's documents, a tile's scene, the log. Built
 (2026-12-09): `openrts://editor/state`, `openrts://editor/log`,

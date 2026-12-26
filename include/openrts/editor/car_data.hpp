@@ -144,7 +144,8 @@ public:
     std::string reset(std::span<const StockItem> items, const std::vector<std::string>& paths = {});
 
     // What stands in the car where its own data say, by its part's key in
-    // the car's tree (part_place, car_tree.hpp): its second model, a lamp.
+    // the car's tree (part_place, car_tree.hpp): its second model, a lamp,
+    // a point (by the node it is on, if it is on one).
     struct Standing {
         formats::CarPlace now, file; // with the project's data, and without them
         bool changed = false;        // the project has it elsewhere
@@ -157,6 +158,18 @@ public:
     std::string stand(const StockItem& item, std::string_view key, const formats::CarPlace& place, std::string_view name);
     // Where the files have it again.
     std::string stand_back(const StockItem& item, std::string_view key, std::string_view name);
+
+    // The car's points with names and the models on them (formats::CarAttach):
+    // a new one, or `attach` in place of the one named `was`; one step named
+    // `step`. "" done, else why not.
+    std::string put_attach(const StockItem& item, const formats::CarAttach& attach, std::string_view was, const std::string& step);
+    std::string take_attach(const StockItem& item, std::string_view name);
+    // Files of the project's Content are called otherwise now (first ->
+    // second, paths in Content): what the companions on the disk were
+    // changed to is taken in, the points not saved yet name them so too.
+    void files_moved(const std::vector<std::pair<std::string, std::string>>& moved);
+    // `wanted`, or with a number after it when the car has one of the name.
+    [[nodiscard]] std::string free_attach_name(const StockItem& item, std::string_view wanted);
 
     // A value being typed in a field that has not been left: `waits`, there
     // is one; `take`, as Enter takes it ("" taken, else why not). Whoever
@@ -216,6 +229,9 @@ private:
     // The lamps moved between `was` and `is`, moved in `companion` too;
     // `there`: only one that stands in it where it did in `was`.
     void carry_lamps(Car& car, const formats::WagonDefinition& was, const formats::WagonDefinition& is, formats::CarCompanion& companion, bool there);
+    // The same of the points: made, changed and taken away.
+    void carry_points(Car& car, const formats::WagonDefinition& was, const formats::WagonDefinition& is, formats::CarCompanion& companion, bool there);
+    std::string put_point(Car& car, const formats::CarAttach& attach, std::string_view was, formats::CarCompanion& companion);
     // What another program wrote into the project's file since: taken, with
     // the values changed here over it. "" done.
     std::string take_outside(const std::string& key);

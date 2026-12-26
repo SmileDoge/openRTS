@@ -5,8 +5,10 @@
 #include <openrts/core/installation.hpp>
 
 #include <openrts/core/load_budget.hpp>
+#include <openrts/assets/car_model.hpp>
 #include <openrts/assets/height_field.hpp>
 #include <openrts/assets/model_loader.hpp>
+#include "car_attach.hpp"
 #include "cargo_view.hpp"
 #include "desks.hpp"
 #include "train_displays.hpp"
@@ -537,6 +539,14 @@ struct TrainView::Car {
     // Its .wag's own FreightAnim (its cargo, details, a shadow), drawn where
     // the car's shape is: its place in freight_shapes, past the consist's.
     std::optional<std::size_t> wag_freight;
+    // The models standing on its points with names (formats::CarAttach).
+    struct Attached {
+        std::size_t what{};  // in the definition's `attached`
+        std::size_t shape{}; // in freight_shapes
+        std::int32_t node = -1; // of the car's shape (-1: the car's own space)
+        bool looked = false;    // for its node
+    };
+    std::vector<Attached> attached;
     bool freight_requested = false; // its FreightAnim shapes asked for (TrainView::freight_loads_)
     // Cargo loaded at pickups (cargo_view.hpp): its loading (RTSCargo.dat's
     // WagonType), its mass without it, the models its loads were drawn with.
@@ -1452,13 +1462,7 @@ std::string TrainView::make_unit_from(std::string name, const std::vector<format
         if (const auto* companion = editor_companion(entry.folder, entry.name, entry.engine)) car.companion = core::hash64(*companion);
         car.weigh_cargo();
         // FreightAnimShape: in the car's folder, else TRAINS\OBJECTS, else GLOBAL\SHAPES.
-        const auto freight_path = [&](const std::string& shape) {
-            for (const std::string base : {"TRAINS/TRAINSET/" + entry.folder + "/", std::string("TRAINS/OBJECTS/"), std::string("GLOBAL/SHAPES/")}) {
-                if (shape.empty()) break;
-                if (auto path = core::VirtualPath::parse(base + shape); path && assets::exists(*vfs_, *path)) return *path;
-            }
-            return core::VirtualPath{};
-        };
+        const auto freight_path = [&](const std::string& shape) { return assets::freight_model_path(*vfs_, entry.folder, shape); };
         // A load draws itself; the consist's own shape for it only where that
         // shows nothing (a hopper's, a tank's bulk). A cargo object fastened
         // to the car: its shape when the consist names none.
@@ -1486,6 +1490,12 @@ std::string TrainView::make_unit_from(std::string name, const std::vector<format
                 car.wag_freight = car.freight_shapes.size();
                 car.freight_shapes.push_back(std::move(path));
             }
+        }
+        for (std::size_t k = 0; k < wagon->attached.size(); ++k) {
+            auto path = assets::car_model_path(*vfs_, entry.folder, wagon->attached[k].model, editor_route_.empty() ? route_ : editor_route_);
+            if (path.empty()) continue;
+            car.attached.push_back({.what = k, .shape = car.freight_shapes.size()});
+            car.freight_shapes.push_back(std::move(path));
         }
         car.shape = core::VirtualPath::parse("TRAINS/TRAINSET/" + entry.folder + "/" + wagon->shape).value_or(core::VirtualPath{});
         car.stand_in = stand_in;
@@ -12115,7 +12125,8 @@ formats::WagonDefinition TrainView::read_wagon(const std::string& folder, const 
     return formats::load_wagon(*vfs_, folder, name, engine, stock_rules());
 }
 
-void TrainView::set_car_companions(const std::map<std::string, std::string>& companions) {
+void TrainView::set_car_companions(const std::map<std::string, std::string>& companions, const core::VirtualPath& route) {
+    editor_route_ = route;
     editor_companions_.clear();
     for (const auto& [path, bytes] : companions) editor_companions_.emplace(core::fold_case(path), bytes);
 }
@@ -16251,6 +16262,22 @@ void TrainView::submit(renderer::ModelRenderer& renderer, renderer::ModelLibrary
             drawn_cars_.push_back({.key = car.key, .transform = transform, .low = box.min, .high = box.max});
         }
         const auto* inside = viewing_inside() && &unit == &units_.front() && i == engineer_car_ ? engineer_cab() : nullptr;
+        bool seen_within = false; // from the car's own cab or salon, that being drawn
+        // The models on its points: `outside` as its outside is drawn, with
+        // the poses of its nodes there.
+        const auto submit_attached = [&](const bool outside) {
+            if (!car.definition) return;
+            const auto* rig = model ? model->rig() : nullptr;
+            for (auto& one : car.attached) {
+                using Shown = formats::CarAttach::Shown;
+                const auto& what = car.definition->attached[one.what];
+                if (what.shown == Shown::outside ? !outside : what.shown == Shown::inside && !seen_within) continue;
+                auto* own = library.find(car.freight_shapes[one.shape]);
+                if (!own) continue;
+                if (!one.looked && rig) one.looked = true, one.node = attach_node(*rig, what.node);
+                renderer.submit(*own, transform * attach_place(what.place, rig, one.node, adjustments));
+            }
+        };
         if (inside) {
             // In the cab: the cab shape instead of the body (RTS hides the
             // exterior unless the engine says DoNotHideExtInCabin); the body
@@ -16349,6 +16376,7 @@ void TrainView::submit(renderer::ModelRenderer& renderer, renderer::ModelLibrary
                 // DoNotHideExtInSalon in a passenger car's salon.
                 const bool keep = inside->salon() ? car.definition->keep_exterior_in_salon != 0
                                                   : car.definition->engine && car.definition->engine->keep_exterior_in_cab != 0;
+                seen_within = true;
                 if (!engineer_.heading_out() && !keep) {
                     // openRTS: through an open passage door his car's half
                     // of the gangway (its outside between its end wall and
@@ -16362,6 +16390,15 @@ void TrainView::submit(renderer::ModelRenderer& renderer, renderer::ModelLibrary
                             renderer.submit(*model, transform, adjustments);
                             renderer.set_portal(static_cast<std::int32_t>(9 + room.portal));
                         }
+                    }
+                    if (!car.attached.empty()) {
+                        adjustments.clear();
+                        for (const auto node : car.still_nodes) adjustments.push_back({.matrix = node, .frame = 0.0f});
+                        if (car.pantograph_frames > 1)
+                            for (const auto& [node, number] : car.pantograph_nodes)
+                                adjustments.push_back({.matrix = node, .frame = pantographs_of(car).rise[number - 1u] * static_cast<float>(car.pantograph_frames - 1u)});
+                        add_door_frames(car, adjustments);
+                        submit_attached(false);
                     }
                     continue;
                 }
@@ -16540,6 +16577,7 @@ void TrainView::submit(renderer::ModelRenderer& renderer, renderer::ModelLibrary
                 renderer.submit(*freight, place ? transform * glm::make_mat4(formats::place_matrix(*place).data()) : transform);
             }
         }
+        submit_attached(true);
         // Its loads (a pickup's, the consist's): piles and objects (cargo_view.hpp).
         car.cargo_paths.clear();
         if (car.cargo && !car.cargo->empty() && cargo_catalog_) {

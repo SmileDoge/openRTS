@@ -1,5 +1,6 @@
 #include <openrts/editor/car_data.hpp>
 
+#include <openrts/assets/car_model.hpp>
 #include <openrts/core/core.hpp>
 #include <openrts/core/hash.hpp>
 #include <openrts/editor/car_tree.hpp>
@@ -25,7 +26,8 @@ namespace json5 = core::json5;
 namespace {
 
 constexpr std::string_view engine_prefix = "engine.";
-constexpr std::string_view lamps_field = "lights"; // a list no field of which is kept: standing(), stand()
+// Lists no field of which is kept: standing(), stand(), put_attach().
+constexpr std::string_view lamps_field = "lights", points_field = "attached";
 
 // A field of a car by its path, the engine's own ones too.
 reflect::Place place_in(const formats::WagonDefinition& car, const std::string_view path) {
@@ -428,7 +430,7 @@ void CarDataModel::read_now(Car& car) {
     for (const auto& field : car.fields) paths.push_back(field.kept ? std::string_view(field.path) : std::string_view());
     car.said = companion.changes(car.source, paths);
     for (std::size_t i = 0; i < car.fields.size(); ++i)
-        if (car.fields[i].path == lamps_field) car.said[i] = !same(value_in(car.now, lamps_field), value_in(car.file, lamps_field));
+        if (const auto& path = car.fields[i].path; path == lamps_field || path == points_field) car.said[i] = !same(value_in(car.now, path), value_in(car.file, path));
 }
 
 const formats::CarCompanion& CarDataModel::companion_of(const Car& car) const {
@@ -622,6 +624,7 @@ void CarDataModel::put_over(const std::string& key, const formats::CarCompanion&
         (void)set_one(car, field, *value, now);
     }
     carry_lamps(car, was, wanted, now, true);
+    carry_points(car, was, wanted, now, true);
     put(key, now);
 }
 
@@ -734,12 +737,14 @@ std::string CarDataModel::reset(const std::span<const StockItem> items, const st
             if (!one) return trf("the car has no data named %s", path.c_str());
             if (one->kept) reset_one(car, *one, companion);
             else if (one->path == lamps_field) companion.reset_lights(car.source), settle(car, companion);
+            else if (one->path == points_field) companion.reset_attached(car.source), settle(car, companion);
         }
         if (!paths.empty()) return {};
         for (std::size_t i = 0; i < car.fields.size(); ++i) {
             if (!car.said[i]) continue;
             if (car.fields[i].kept) companion.reset(car.source, car.fields[i].path);
-            else companion.reset_lights(car.source);
+            else if (car.fields[i].path == lamps_field) companion.reset_lights(car.source);
+            else companion.reset_attached(car.source);
         }
         settle(car, companion);
         return {};
@@ -752,8 +757,10 @@ std::optional<CarDataModel::Standing> CarDataModel::standing(const StockItem& it
     const auto& car = read(item);
     const auto now = part_place(car.own ? car.now : car.file, key);
     if (!now) return std::nullopt;
-    const auto file = part_place(car.file, key);
-    return Standing{.now = *now, .file = file.value_or(*now), .changed = file && !(*file == *now), .leans = key == "load"};
+    auto file = part_place(car.file, key);
+    const auto* point = attach_of(car.own ? car.now : car.file, key);
+    if (const auto* theirs = attach_of(car.file, key); point && theirs && core::fold_case(point->node) != core::fold_case(theirs->node)) file.reset(); // by another node: its numbers say nothing here
+    return Standing{.now = *now, .file = file.value_or(*now), .changed = file && !(*file == *now), .leans = key == "load" || point};
 }
 
 std::string CarDataModel::stand_one(Car& car, const std::string_view key, const formats::CarPlace& place, formats::CarCompanion& companion) {
@@ -772,6 +779,11 @@ std::string CarDataModel::stand_one(Car& car, const std::string_view key, const 
             if (auto why = set_one(car, *field, value, companion); !why.empty()) return why;
         }
         return {};
+    }
+    if (const auto* point = attach_of(before, key)) {
+        auto put = *point;
+        put.place = place;
+        return put_point(car, put, put.name, companion);
     }
     // A lamp: every state of it goes with the first.
     const auto index = static_cast<std::size_t>(std::atoi(std::string(key.substr(key.find(':') + 1)).c_str()));
@@ -807,6 +819,115 @@ void CarDataModel::carry_lamps(Car& car, const formats::WagonDefinition& was, co
         if (there && part_place(load(car, companion), key) != from) continue;
         (void)stand_one(car, key, *to, companion);
     }
+}
+
+// The points with names
+
+std::string CarDataModel::put_point(Car& car, const formats::CarAttach& attach, const std::string_view was, formats::CarCompanion& companion) {
+    const auto before = load(car, companion);
+    auto next = companion;
+    const auto old = was.empty() ? std::string() : attach_key(was), key = attach_key(attach.name);
+    // The files' own of the name to the last word: nothing to keep.
+    if (const auto* theirs = attach_of(car.file, key); theirs && *theirs == attach) next.reset_attach(car.source, attach.name);
+    else next.put_attach(attach, was);
+    if (!old.empty() && old != key) next.take_attach(car.source, was);
+    const auto read = load(car, next);
+    const auto* got = attach_of(read, key);
+    const auto near_by = [](const formats::CarPlace& a, const formats::CarPlace& b) {
+        return std::all_of(std::begin(place_numbers), std::end(place_numbers), [&](const auto& number) { return std::abs(a.*number.second - b.*number.second) < 1e-3f; });
+    };
+    if (read.error != before.error || !got || got->node != attach.node || got->model != attach.model || got->shown != attach.shown || !near_by(got->place, attach.place))
+        return trf("The game cannot read such a point: %s", attach.name.c_str());
+    // A word of its name or its file's the game takes for one of the car's.
+    for (const auto& field : car.fields)
+        if (field.path != points_field && !same(value_in(before, field.path), value_in(read, field.path)))
+            return trf("The name %s would change %s in the car: give it another one", attach.name.c_str(), car_data_label(field).c_str());
+    companion = std::move(next);
+    settle(car, companion);
+    return {};
+}
+
+void CarDataModel::carry_points(Car& car, const formats::WagonDefinition& was, const formats::WagonDefinition& is, formats::CarCompanion& companion, const bool there) {
+    const auto find = [](const formats::WagonDefinition& in, const std::string& name) {
+        const auto* point = attach_of(in, attach_key(name));
+        return point ? std::optional(*point) : std::nullopt;
+    };
+    std::vector<std::string> names;
+    for (const auto* list : {&was.attached, &is.attached})
+        for (const auto& one : *list) names.push_back(one.name);
+    std::set<std::string> seen;
+    for (const auto& name : names) {
+        if (!seen.insert(attach_key(name)).second) continue;
+        const auto from = find(was, name), to = find(is, name);
+        if (from == to || (there && find(load(car, companion), name) != from)) continue;
+        if (to) (void)put_point(car, *to, to->name, companion);
+        else companion.take_attach(car.source, name);
+    }
+}
+
+std::string CarDataModel::put_attach(const StockItem& item, const formats::CarAttach& attach, const std::string_view was, const std::string& step) {
+    auto wanted = attach;
+    wanted.name = formats::attach_name(attach.name);
+    if (wanted.name.empty()) return tr("A point needs a name");
+    const auto& now = car(item);
+    const auto* old = was.empty() ? nullptr : attach_of(now, attach_key(was));
+    if (!was.empty() && !old) return trf("the car has no part named %s", std::string(was).c_str());
+    if (const auto* other = attach_of(now, attach_key(wanted.name)); other && other != old) return trf("The car already has a point named %s", other->name.c_str());
+    if (!old && now.attached.size() >= formats::most_attached) return trf("A car has %d points at most", static_cast<int>(formats::most_attached));
+    wanted.place = set_by_hand(attach.place, old ? old->place : formats::CarPlace{});
+    if (old && *old == wanted) return {};
+    const std::string before(was);
+    return edit(std::span(&item, 1), step, [&](Car& car, formats::CarCompanion& companion) { return put_point(car, wanted, before, companion); });
+}
+
+std::string CarDataModel::take_attach(const StockItem& item, const std::string_view name) {
+    const auto* point = attach_of(car(item), attach_key(name));
+    if (!point) return trf("the car has no part named %s", std::string(name).c_str());
+    const auto taken = point->name;
+    return edit(std::span(&item, 1), trf("Deleted: %s", taken.c_str()), [&](Car& car, formats::CarCompanion& companion) -> std::string {
+        companion.take_attach(car.source, taken);
+        settle(car, companion);
+        return {};
+    });
+}
+
+void CarDataModel::files_moved(const std::vector<std::pair<std::string, std::string>>& moved) {
+    // As a car's file names them: from Content, from its SHAPES.
+    std::map<std::string, std::string> names;
+    static constexpr std::string_view shapes = "shapes/";
+    for (const auto& [from, to] : moved) {
+        const auto was = core::fold_case(from), is = core::fold_case(to);
+        names.emplace(was, to);
+        if (was.starts_with(shapes)) names.emplace(was.substr(shapes.size()), is.starts_with(shapes) ? to.substr(shapes.size()) : to);
+    }
+    if (names.empty() || !vfs_) return;
+    std::vector<std::string> keys;
+    for (const auto& [key, kept] : kept_) keys.push_back(key);
+    for (const auto& key : keys) {
+        (void)take_outside(key); // it cannot: said when it is changed or saved
+        const auto& kept = *kept_.at(key);
+        if (kept.now == kept.saved) continue;
+        const auto item = stock_item_of(std::string_view(kept.path).substr(0, kept.path.size() - std::string_view(".openrts").size()));
+        if (!item) continue;
+        auto companion = kept.now;
+        bool any = false;
+        for (auto point : load(read(*item), companion).attached) {
+            const auto to = names.find(core::fold_case(point.model));
+            if (to == names.end() || !assets::freight_model_path(*vfs_, item->folder, point.model).empty()) continue; // the car's own of that name
+            point.model = to->second;
+            companion.put_attach(point);
+            any = true;
+        }
+        if (any) put(key, companion);
+    }
+}
+
+std::string CarDataModel::free_attach_name(const StockItem& item, const std::string_view wanted) {
+    const auto& now = car(item);
+    auto name = formats::attach_name(wanted);
+    if (name.empty()) name = tr("Point");
+    for (int number = 2; attach_of(now, attach_key(name)); ++number) name = formats::attach_name(wanted.empty() ? std::string_view(tr("Point")) : wanted) + " " + std::to_string(number);
+    return name;
 }
 
 std::string CarDataModel::stand(const StockItem& item, const std::string_view key, const formats::CarPlace& place, const std::string_view name) {
@@ -858,6 +979,7 @@ std::string CarDataModel::take_outside(const std::string& key) {
             if (field.kept && value && !same(value, value_in(was, field.path))) (void)now.set(car.source, field.path, car_value(*field.type, *value));
         }
         carry_lamps(car, was, is, now, false);
+        carry_points(car, was, is, now, false);
     }
     kept.now = std::move(now);
     kept.saved = std::move(*theirs);

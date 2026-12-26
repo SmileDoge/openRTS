@@ -1,6 +1,7 @@
 #include "consist_studio.hpp"
 
 #include "cab_view.hpp"
+#include "car_attach.hpp"
 #include "consist_look.hpp"
 
 #include <algorithm>
@@ -25,10 +26,12 @@
 #include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
 
+#include <openrts/assets/car_model.hpp>
 #include <openrts/assets/model.hpp>
 #include <openrts/core/load_budget.hpp>
 #include <openrts/core/virtual_path.hpp>
 #include <openrts/editor/car_eye.hpp>
+#include <openrts/editor/car_tree.hpp>
 #include <openrts/editor/consist_scene.hpp>
 #include <openrts/formats/cab_description.hpp>
 #include <openrts/formats/rolling_stock.hpp>
@@ -544,6 +547,7 @@ struct ConsistStudio::Impl {
     bool scene_set = false;
     std::map<std::string, ConsistCarLook> looks; // by "folder/name.ext", lower case
     std::map<std::string, std::string> companions; // set_companions, by the paths' keys
+    core::VirtualPath route; // the project's built one
     struct Car {
         ConsistCarLook* look = nullptr;
         std::vector<core::VirtualPath> freight; // the consist's objects on it
@@ -979,11 +983,14 @@ struct ConsistStudio::Impl {
             auto shape = path.key();
             if (shape.ends_with(".sd")) shape.pop_back();
             for (const auto& [key, look] : looks)
-                if (look.shape.key() == shape || look.own_freight.key() == shape) again.insert(key);
+                if (look.shape.key() == shape || look.own_freight.key() == shape || std::any_of(look.attached.begin(), look.attached.end(), [&](const auto& path) { return path.key() == shape; })) again.insert(key);
         }
         // A model put there after its car was read: that car's look too.
         for (const auto& [key, look] : looks)
             if (look.read && look.shape.str().empty() && !look.named.str().empty() && vfs->exists(look.named)) again.insert(key);
+        for (const auto& [key, look] : looks)
+            for (std::size_t i = 0; i < look.attached.size(); ++i)
+                if (look.attached[i].empty() && !assets::car_model_path(*vfs, key.substr(0, key.rfind('/')), look.definition.attached[i].model, route).empty()) again.insert(key);
         if (!again.empty()) {
             // The looks are held by pointers: the cars set again from the scene.
             for (const auto& key : again) looks.erase(key);
@@ -1009,13 +1016,13 @@ struct ConsistStudio::Impl {
                 if (it == looks.end()) {
                     const auto companion = companions.find(formats::wagon_override_path(placed.folder, placed.name, placed.engine).key());
                     it = looks.emplace(key, consist_read_look(*vfs, placed.folder, placed.name, placed.engine,
-                                                              companion != companions.end() ? &companion->second : nullptr))
+                                                              companion != companions.end() ? &companion->second : nullptr, route))
                              .first;
                     note(formats::wagon_path(placed.folder, placed.name, placed.engine), key);
                 }
                 car.look = &it->second;
                 for (const auto& freight : placed.freight) {
-                    car.freight.push_back(consist_found_shape(*vfs, placed.folder, freight.shape));
+                    car.freight.push_back(assets::freight_model_path(*vfs, placed.folder, freight.shape));
                     car.freight_at.emplace_back(freight.position[0], freight.position[1], freight.position[2]);
                 }
                 if (placed.remove_own) {
@@ -1106,6 +1113,7 @@ struct ConsistStudio::Impl {
             const auto& shape = car.look->shape;
             used(shape);
             if (car.own_freight) used(car.look->own_freight);
+            for (const auto& path : car.look->attached) used(path);
             for (const auto& path : car.freight) used(path);
             if (auto* model = library->find(shape)) {
                 if (!car.look->fitted) {
@@ -1126,6 +1134,7 @@ struct ConsistStudio::Impl {
                 on_the_way.insert(shape.key());
             }
             if (car.own_freight) want(car.look->own_freight);
+            for (const auto& path : car.look->attached) want(path);
             for (const auto& path : car.freight) want(path);
         }
         if (cab_load.valid() && cab_load.wait_for(std::chrono::seconds(0)) == std::future_status::ready) cab = cab_load.get();
@@ -1393,6 +1402,28 @@ struct ConsistStudio::Impl {
             if (kept) only(*model, *kept);
             renderer->submit(*model, transform_of(its) * cab.view->placement(), adjustments, {}, renderer::ObjectPass::last);
         };
+        // The models on a car's points: those seen from where the picture
+        // is, all of them with the body seen through; `marked`: the one.
+        const auto submit_points = [&](const What what, const std::size_t i, const glm::mat4& transform, const renderer::RenderModel& model) {
+            using Seen = formats::CarAttach::Shown;
+            const auto& look = *cars[i].look;
+            const auto& placed = scene.cars[i];
+            const bool own = of_car && i == its, through = own && view.car.shown == editor::CarViewAsk::Shown::section;
+            const bool head = i == 0, tail = i + 1 == scene.cars.size();
+            for (std::size_t k = 0; k < look.attached.size(); ++k) {
+                const auto& point = look.definition.attached[k];
+                const auto key = own ? editor::attach_key(point.name) : std::string();
+                if (what == What::marked ? key != view.car.in_point : !through && point.shown == (what == What::cab ? Seen::outside : Seen::inside)) continue;
+                auto* one = look.attached[k].empty() ? nullptr : library->find(look.attached[k]);
+                if (!one) continue;
+                const auto posed = consist_adjustments(look, placed.flipped ? tail : head, placed.flipped ? head : tail);
+                const auto& place = own && view.car.moved == key ? view.car.moved_at : point.place;
+                const auto* rig = model.rig();
+                adjustments.clear();
+                if (what == What::marked) only(*one, view.outlined);
+                renderer->submit(*one, transform * attach_place(place, rig, rig ? attach_node(*rig, point.node) : -1, posed), adjustments);
+            }
+        };
         const auto submit = [&](const What what) {
             const auto encoding = renderer::frame_encoding();
             renderer::frame_encoding() = linear ? renderer::FrameEncoding::linear : renderer::FrameEncoding::gamma;
@@ -1403,12 +1434,12 @@ struct ConsistStudio::Impl {
             for (std::size_t i = 0; i < scene.cars.size() && i < cars.size(); ++i) {
                 const auto& placed = scene.cars[i];
                 if (placed.rear < first || placed.front > last) continue;
-                if (what == What::cab || (what == What::marked && view.car.in_cab)) break;
-                if (i != its && (what == What::marked || what == What::gear_and_cab)) continue; // its neighbours: whole, under it
+                if (what == What::marked && view.car.in_cab) break;
+                if (i != its && (what == What::marked || what == What::gear_and_cab || what == What::cab)) continue; // its neighbours: whole, under it
                 const auto& car = cars[i];
                 auto* model = car.look && !car.look->shape.str().empty() ? library->find(car.look->shape) : nullptr;
                 if (!model) {
-                    if (what == What::marked) continue;
+                    if (what == What::marked || what == What::cab) continue;
                     const bool loading = car.look && !car.look->shape.str().empty() && !failed.contains(car.look->shape.key());
                     const bool sized = car.look && car.look->read;
                     add_stand_in(boxes, -placed.centre(), placed.length, sized ? car.look->definition.width : 0.0f, sized ? car.look->definition.height : 0.0f,
@@ -1416,6 +1447,8 @@ struct ConsistStudio::Impl {
                     continue;
                 }
                 const auto transform = transform_of(i);
+                submit_points(what, i, transform, *model);
+                if (what == What::cab || (what == What::marked && !view.car.in_point.empty())) continue;
                 if (what != What::marked || !view.car.in_load) {
                     // The train's free ends: a turned car's A (its shape's front) is the train's rear end of it.
                     const bool head = i == 0, tail = i + 1 == scene.cars.size();
@@ -1689,11 +1722,13 @@ ConsistStudio::ConsistStudio(const WGPUDevice device) : impl_(std::make_unique<I
 
 ConsistStudio::~ConsistStudio() = default;
 
-void ConsistStudio::set_companions(const std::map<std::string, std::string>& companions) {
+void ConsistStudio::set_companions(const std::map<std::string, std::string>& companions, const std::string& route) {
     std::map<std::string, std::string> now;
     for (const auto& [path, bytes] : companions) now.emplace(core::fold_case(path), bytes);
-    if (now == impl_->companions) return;
+    auto of_project = core::VirtualPath::parse(route).value_or(core::VirtualPath{});
+    if (now == impl_->companions && of_project == impl_->route) return;
     impl_->companions = std::move(now);
+    impl_->route = std::move(of_project);
     // The looks are held by pointers: the cars set again from the scene.
     impl_->looks.clear();
     impl_->cars.clear();

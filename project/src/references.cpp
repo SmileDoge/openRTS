@@ -62,6 +62,7 @@ enum class Kind : std::uint8_t {
     scene, prefab, material, terrain, scatter, piece, project, // JSON5 of openRTS's
     gltf, glb, obj, mtl, fbx,
     shape_override, // .openrts
+    car,            // .wag.openrts, .eng.openrts: the models on its points
     markup,         // .rml, .rcss
     msts_text, shape, world, terrain_tile, // MSTS's
     script, // .luau: its texts' names are listed, never changed
@@ -80,7 +81,7 @@ Kind kind_of(const Source& file) {
     if (file.root == Root::scenes) return ends_with(name, ".scene.json5") ? Kind::scene : Kind::none;
     if (file.root == Root::terrain) return ends_with(name, ".terrain.json5") ? Kind::terrain : Kind::none;
     if (file.root == Root::scatter) return ends_with(name, ".scatter.json5") ? Kind::scatter : Kind::none;
-    if (file.root == Root::trains) return Kind::none; // the game's cars and consists name nothing of Content
+    if (file.root == Root::trains) return ends_with(name, ".wag.openrts") || ends_with(name, ".eng.openrts") ? Kind::car : Kind::none; // consists name nothing of Content
     if (ends_with(name, scene::prefab_suffix)) return Kind::prefab;
     if (ends_with(name, material_suffix)) return Kind::material;
     if (ends_with(name, piece_suffix)) return Kind::piece;
@@ -116,6 +117,7 @@ bool own_kind(const Kind kind) {
     case Kind::obj:
     case Kind::mtl:
     case Kind::shape_override:
+    case Kind::car:
     case Kind::markup: return true;
     default: return false;
     }
@@ -683,6 +685,43 @@ void read_override(FileReferences& out, const std::string_view text) {
     });
 }
 
+// A car's: the models of its ORTSAttach ( "name" .. Model ( "Models/x.glb" ) ).
+// Its other words are looked for beside the car, never in Content.
+void read_car(FileReferences& out, const std::string_view text) {
+    Collector c{out};
+    std::string word;           // the last one
+    int depth = 0, point = 0;   // the brackets open; the ones a point's block is in (0: not in one)
+    bool opened = false, model = false;
+    const auto take = [&](const std::string& now, const int line, const std::uint32_t begin, const std::uint32_t end) {
+        if (model && opened) c.add(now, LookIn::shapes, Written::msts, "model", line, begin, end);
+        word = core::fold_case(now);
+        opened = model = false;
+    };
+    each_word(text, {}, [&](const Word& w) {
+        if (w.end - w.begin == w.text.size() + 2) return take(w.text, w.line, w.begin, w.end); // quoted: its brackets are letters
+        for (std::size_t i = 0; i < w.text.size();) {
+            if (w.text[i] == '(') {
+                ++depth, ++i;
+                if (word == "ortsattach" && point == 0) point = depth;
+                opened = true;
+                model = point > 0 && word == "model";
+                word.clear();
+                continue;
+            }
+            if (w.text[i] == ')') {
+                if (depth == point) point = 0;
+                --depth, ++i;
+                opened = model = false;
+                word.clear();
+                continue;
+            }
+            const auto start = i;
+            while (i < w.text.size() && w.text[i] != '(' && w.text[i] != ')') ++i;
+            take(w.text.substr(start, i - start), w.line, w.begin + static_cast<std::uint32_t>(start), w.begin + static_cast<std::uint32_t>(i));
+        }
+    });
+}
+
 std::string entities_read(std::string text) {
     static constexpr std::array<std::pair<std::string_view, std::string_view>, 5> entities{
         {{"&lt;", "<"}, {"&gt;", ">"}, {"&quot;", "\""}, {"&apos;", "'"}, {"&amp;", "&"}}};
@@ -907,6 +946,7 @@ FileReferences read_references(Source file, const std::string_view bytes, const 
         break;
     }
     case Kind::shape_override:
+    case Kind::car:
     case Kind::markup:
     case Kind::msts_text:
     case Kind::script: {
@@ -917,6 +957,8 @@ FileReferences read_references(Source file, const std::string_view bytes, const 
         }
         if (kind == Kind::shape_override) {
             read_override(out, text->utf8);
+        } else if (kind == Kind::car) {
+            read_car(out, text->utf8);
         } else if (kind == Kind::markup) {
             read_words(out, text->utf8, Written::markup);
         } else if (kind == Kind::script) {
@@ -1006,7 +1048,7 @@ std::optional<std::string> rewrite_references(const Source& file, const std::str
     if (kind == Kind::glb) {
         chunk = glb_json(bytes);
         body = bytes.substr(chunk->first, chunk->second);
-    } else if (kind == Kind::shape_override || kind == Kind::markup || kind == Kind::obj || kind == Kind::mtl) {
+    } else if (kind == Kind::shape_override || kind == Kind::car || kind == Kind::markup || kind == Kind::obj || kind == Kind::mtl) {
         decoded = decode(bytes);
         // Only a text that is written back the same.
         if (!decoded || encode(decoded->utf8, decoded->utf16) != bytes) {
@@ -1282,7 +1324,7 @@ std::shared_ptr<const References> References::scan(const Project& project, const
         wanted.push_back({std::move(source), entry.path(), size, static_cast<std::int64_t>(time)});
     };
     if (const fs::directory_entry file(project.root / project_file_name, ec); file.is_regular_file(ec)) want({Root::project, project_file_name}, file);
-    for (const auto root : {Root::content, Root::scenes, Root::terrain, Root::scatter}) {
+    for (const auto root : {Root::content, Root::scenes, Root::terrain, Root::scatter, Root::trains}) {
         auto walk = walk_files(source_file(project, {root, {}}), options.cancel);
         if (stopped()) return nullptr;
         for (auto& u : walk.unread) result->unread_.push_back({shown_name({root, std::move(u.path)}), std::move(u.why), u.folder});

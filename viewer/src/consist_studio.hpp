@@ -43,8 +43,8 @@ public:
     // changed (its own commands, submitted here).
     void draw();
     // The project's data of cars (editor::Bridge::car_companions): the
-    // cars whose data changed are read again.
-    void set_companions(const std::map<std::string, std::string>& companions);
+    // cars whose data changed are read again. `route`: its built route.
+    void set_companions(const std::map<std::string, std::string>& companions, const std::string& route);
     // Everything let go: the pictures, the models, their textures.
     void close();
     // The card's memory held now, bytes (0 after close()).

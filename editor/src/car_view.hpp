@@ -6,8 +6,10 @@
 // with its body seen through, and what a part is and says over the
 // Inspector's data. A click on a part in the picture chooses it in the tree
 // and the other way round; the chosen one is outlined. What the car's own
-// data place (a lamp, its second model) is moved and turned there with the
-// map's gizmo or by its numbers in the Inspector, into the open project.
+// data place (a lamp, its second model, a point with a model on it) is
+// moved and turned there with the map's gizmo or by its numbers in the
+// Inspector, into the open project; a model dragged from "Assets" onto the
+// car stands there on a point of its own.
 // The windows are the map's and the consist's own: the host says whose they
 // are now. The files are read aside and never written.
 
@@ -37,6 +39,7 @@ struct CarViewFrame {
     const Bridge* bridge = nullptr;
     CarDataModel* data = nullptr;
     CarPanel* panel = nullptr;
+    std::string route; // the open project's built one ("ROUTES/<id>"; "" none): its models may stand on the car
     Tool tool = Tool::select; // the host's: move and turn are the gizmo's here too
     const Snapping* snap = nullptr;
     std::function<void(Tool)> choose_tool;
@@ -85,10 +88,19 @@ public:
     [[nodiscard]] std::int32_t chosen_lamp() const; // its number in the car's data (-1: no lamp)
     [[nodiscard]] Shown shown() const noexcept { return shown_; }
     [[nodiscard]] bool has_cab() const;
-    // The part seen at a point of the picture, 0..1 from its top left.
+    // The part seen at a point of the picture, 0..1 from its top left; and
+    // where in the car that is (past the car: in the plane through its
+    // middle, facing the eye).
     [[nodiscard]] std::int32_t part_at(float x, float y) const;
+    [[nodiscard]] glm::vec3 place_at(float x, float y) const;
+    // A point there with this model on it ("": the point alone), named after
+    // it and chosen; "" done, else why not. `model`: as "Assets" gives it to
+    // a drag, a path in the project's Content or in the game's files.
+    std::string put_model(std::string model, const glm::vec3& at);
+    void new_point();     // with no model yet, at the picture's middle
+    void delete_chosen(); // a point: with the model on it
 
-    // car_open, car_tree, car_view, car_place; `opened`: a tool opened a car.
+    // car_open, car_tree, car_view, car_place, car_attach; `opened`: a tool opened a car.
     void add_tools(mcp::Endpoint& endpoint, std::function<void(const StockItem&)> opened);
     [[nodiscard]] std::string state_json() const;
     // For the status bar: the car and its chosen part.
@@ -115,7 +127,24 @@ private:
     // Where the chosen part stands by the car's data (none: not by them).
     [[nodiscard]] std::optional<CarDataModel::Standing> standing() const;
     void gizmo(const CarEye& seen, ImVec2 corner);
+    struct Dot { // to be chosen by a click
+        std::int32_t part;
+        ImVec2 at;
+        ImVec4 colour;
+    };
+    [[nodiscard]] std::int32_t dots(const std::vector<Dot>& all, bool hovered) const;
     [[nodiscard]] std::int32_t lamps(const CarEye& seen, ImVec2 corner, bool hovered);
+    [[nodiscard]] std::int32_t points(const CarEye& seen, ImVec2 corner, bool hovered);
+    [[nodiscard]] std::optional<CarHit> hit_at(const CarEye& seen, float x, float y) const;
+    [[nodiscard]] const formats::CarAttach* point() const; // the chosen one (null: another part)
+    [[nodiscard]] glm::mat4 stands_by() const;             // what the chosen part's place is by: a node of the body, else the car
+    std::string add_point(formats::CarAttach made); // no name: after its model
+    std::string change_point(std::string_view name, const formats::CarAttach& now, const std::string& step);
+    // How the car's file names this model ("" done, else why it cannot).
+    [[nodiscard]] std::string named_model(std::string model, std::string& out) const;
+    // The same place in the car, by another node's numbers.
+    [[nodiscard]] formats::CarAttach moved_to(const formats::CarAttach& point, const std::string& node) const;
+    void point_rows();
     void place_rows();
     void take_moved();
     void tool_keys();
@@ -133,6 +162,8 @@ private:
     std::uint64_t placed_revision_ = ~std::uint64_t{0}; // of the data the cars stand by
     std::string read_data_; // what the project says of it, as it was read
     const core::Vfs* read_files_ = nullptr;
+    std::uint64_t read_generation_ = 0; // of those files
+    std::string wanted_;                // a part's key, to be chosen once the tree has it
     double reading_since_ = 0.0;
     ConsistScene scene_;
 
@@ -156,6 +187,7 @@ private:
     Eye outside_, inside_;
     std::vector<std::int32_t> outlined_, gear_;
     bool outlined_cab_ = false, outlined_load_ = false;
+    std::string outlined_point_;
     glm::vec3 box_low_{1.0f}, box_high_{-1.0f};
     glm::vec3 whole_low_{1.0f}, whole_high_{-1.0f}; // the choice with all that is under it
     std::uint64_t mark_key_ = 0;
@@ -170,6 +202,9 @@ private:
     // Inspector (`typing_`); into the project once let go.
     std::optional<formats::CarPlace> moved_;
     bool typing_ = false;
+    char name_text_[128]{}; // the chosen point's name while it is typed
+    std::string name_of_;
+    char node_search_[64]{};
     bool gizmo_over_ = false, gizmo_held_ = false, gizmo_turns_ = false;
     bool eye_held_ = false; // the picture's own drag, the eye's
     glm::mat4 gizmo_from_{1.0f}, gizmo_pivot_{1.0f}, gizmo_now_{1.0f};

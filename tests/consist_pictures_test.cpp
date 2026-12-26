@@ -4,10 +4,12 @@
 // left behind goes too), a car that is not there gives no picture and no
 // file; a picture's name follows the files it is drawn from: the car's
 // own, its model's, and those of its folder (a texture repainted, the
-// model's .sd changed: another name, the picture is made again). With the
+// model's .sd changed: another name, the picture is made again); the models
+// on a car's points, where they are looked for and where they stand. With the
 // test installation: pictures of a sample of its cars are made on this
 // thread, written as files, and the second time taken from those files.
 
+#include "car_attach.hpp"
 #include "consist_look.hpp"
 #include "consist_pictures.hpp"
 
@@ -16,7 +18,10 @@
 #include <openrts/core/vfs.hpp>
 #include <openrts/editor/consist.hpp>
 
+#include <glm/gtc/matrix_transform.hpp>
+
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -177,6 +182,72 @@ void identity_checks(const std::filesystem::path& scratch) {
     std::filesystem::remove_all(over, error);
 }
 
+// The models on a car's points (formats::CarAttach): the files its companion
+// names, in the order the game looks; where one stands while the node it is
+// on moves.
+void points_checks(const std::filesystem::path& scratch) {
+    std::error_code error;
+    const auto root = scratch / "points";
+    std::filesystem::remove_all(root, error);
+    const auto set = root / "TRAINS" / "TRAINSET" / "Wag";
+    put(set / "box.wag", "Wagon ( car Type ( Freight ) WagonShape ( box.s ) Size ( 3 4 14 ) Mass ( 22t ) NumWheels ( 4 ) TripleValveRatio ( 2.5 ) Coupling ( Type ( Automatic ) ) )");
+    put(set / "box.s", "shape");
+    put(set / "both.s", "shape");
+    put(root / "GLOBAL" / "SHAPES" / "far.s", "shape");
+    for (const char* name : {"both.s", "far.s", "route.s"}) put(root / "ROUTES" / "Mine" / "SHAPES" / name, "shape");
+    put(root / "ROUTES" / "Mine" / "Models" / "mast.s", "shape");
+    openrts::core::Vfs vfs;
+    vfs.mount_directory(root);
+    vfs.build_index();
+    std::string companion = "Wagon (";
+    for (const char* name : {"both.s", "far.s", "route.s", "Models/mast.s", "models\\MAST.S", "ROUTES/Mine/Models/mast.s", "nowhere.s", "../../../secret.s"})
+        companion += std::string(" ORTSAttach ( \"") + name + "\" 0 1 2 Model ( \"" + name + "\" ) )";
+    companion += " ORTSAttach ( Bare 0 0 0 ) )";
+    const auto route = *openrts::core::VirtualPath::parse("ROUTES/Mine");
+    const auto look = openrts::viewer::consist_read_look(vfs, "Wag", "box", false, &companion, route);
+    const std::vector<std::string> wanted{"trains/trainset/wag/both.s", "global/shapes/far.s", "routes/mine/shapes/route.s", "routes/mine/models/mast.s", "routes/mine/models/mast.s", "routes/mine/models/mast.s", "", "", ""};
+    check(look.read && look.attached.size() == wanted.size(), "nine points: " + std::to_string(look.attached.size()));
+    for (std::size_t i = 0; i < wanted.size() && i < look.attached.size(); ++i)
+        check(look.attached[i].key() == wanted[i], look.definition.attached[i].name + " is " + look.attached[i].str());
+    const auto elsewhere = openrts::viewer::consist_read_look(vfs, "Wag", "box", false, &companion);
+    check(elsewhere.attached.size() == 9 && elsewhere.attached[0] == look.attached[0] && elsewhere.attached[2].empty() && elsewhere.attached[3].empty(), "with no route its models are not found, the car's own are");
+    // Repainted by a point's model: the picture's name follows its file.
+    put(set / "box.wag.openrts", "Wagon ( ORTSAttach ( Far 0 0 0 Model ( far.s ) ) )");
+    vfs.rescan_all();
+    const auto name_of = [&] { return ConsistPictures::make(vfs, root / "pictures", "Wag", "box", false).identity; };
+    const auto first = name_of();
+    put(root / "GLOBAL" / "SHAPES" / "far.s", "another shape");
+    vfs.rescan_all();
+    check(!first.empty() && name_of() != first, "a point's model changed: the picture is another");
+    std::filesystem::remove_all(root, error);
+
+    // A body, a bogie on it (its nodes 2 m high and scaled), a wheel set.
+    openrts::assets::Model rig;
+    const auto node = [&](const char* name, const std::int32_t parent, const float y, const float z, const float size) {
+        openrts::assets::NodeMatrix matrix{};
+        matrix.values[0] = matrix.values[4] = matrix.values[8] = size;
+        matrix.values[10] = y, matrix.values[11] = z;
+        matrix.name = name;
+        rig.nodes.push_back(matrix);
+        rig.parents.push_back(parent);
+    };
+    node("MAIN", -1, 0.0f, 0.0f, 1.0f);
+    node("BOGIE1", 0, 1.0f, 5.0f, 2.0f);
+    node("WHEELS11", 1, 0.5f, 1.0f, 1.0f);
+    using openrts::viewer::attach_node;
+    using openrts::viewer::attach_place;
+    const auto at = [](const glm::mat4& m, const float x, const float y, const float z) { return glm::length(glm::vec3{m[3]} - glm::vec3{x, y, z}) < 1e-4f && std::abs(glm::length(glm::vec3{m[0]}) - 1.0f) < 1e-4f; };
+    const openrts::formats::CarPlace place{0.5f, 0.25f, 1.0f, 0.0f, 0.0f, 0.0f};
+    check(attach_node(rig, "bogie1") == 1 && attach_node(rig, "") == -1 && attach_node(rig, "BOGIE") == -1, "a node by its whole name, in any case");
+    check(at(attach_place(place, &rig, -1, {}), 0.5f, 0.25f, 1.0f) && at(attach_place(place, nullptr, 1, {}), 0.5f, 0.25f, 1.0f), "on the car itself");
+    check(at(attach_place(place, &rig, 1, {}), 0.5f, 1.25f, 6.0f), "on the bogie: from its middle, in metres whatever its scale");
+    check(at(attach_place(place, &rig, 2, {}), 0.5f, 2.25f, 8.0f), "on the wheel set: by its parents too");
+    // The bogie turned to its right by a quarter: its front looks along x.
+    const std::vector<openrts::renderer::NodeAdjustment> turned{{.matrix = 1, .local = glm::rotate(glm::mat4{1.0f}, glm::radians(90.0f), glm::vec3{0.0f, 1.0f, 0.0f})}};
+    check(at(attach_place(place, &rig, 1, turned), 1.0f, 1.25f, 4.5f), "it turns with the bogie");
+    check(at(attach_place(place, &rig, -1, turned), 0.5f, 0.25f, 1.0f), "one on the car does not");
+}
+
 void content_checks(const std::filesystem::path& root, const std::filesystem::path& scratch) {
     std::error_code error;
     const auto folder = scratch / "pictures";
@@ -270,6 +341,7 @@ int main(const int argc, char** argv) {
     folder_checks(scratch);
     missing_car_check(scratch);
     identity_checks(scratch);
+    points_checks(scratch);
     if (argc > 1) content_checks(std::filesystem::path(argv[1]), scratch);
     if (failures == 0) std::cout << "consist_pictures_test: ok\n";
     return failures == 0 ? 0 : 1;

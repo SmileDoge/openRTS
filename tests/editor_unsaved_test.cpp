@@ -5,6 +5,7 @@
 // through its MCP server, as an AI's do, and stand in the files or do not.
 
 #include <openrts/assets/route_content.hpp>
+#include <openrts/core/installation.hpp>
 #include <openrts/core/vfs.hpp>
 #include <openrts/editor/host.hpp>
 #include <openrts/mcp/http_server.hpp>
@@ -113,6 +114,10 @@ int main() {
         e.bridge.save_model = [&] {
             saved_material = std::exchange(material, {});
             return std::string();
+        };
+        // What is built since joins the game's files.
+        e.bridge.route_built = [&](const fs::path& installation) {
+            if (core::mount_new_built_routes(e.vfs, installation) == 0) core::reread_built_routes(e.vfs, installation);
         };
         e.host = std::make_unique<editor::Host>(editor::Options{
             .layout_file = scratch / "layout.ini",
@@ -432,6 +437,12 @@ int main() {
         }
         check(e.asks() || e.asked.restart_route == "Unsaved_c", "the new route is built and opened by itself");
         check(fs::exists(game / "ROUTES_OPENRTS" / "Unsaved_c", ec), "it is built");
+        const auto built = *core::VirtualPath::parse("ROUTES/Unsaved_c");
+        for (int i = 0; i < 1000 && !e.vfs.is_directory(built); ++i) {
+            e.step();
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        check(e.vfs.is_directory(built), "and is among the game's files with no start again");
         if (e.asks()) e.key(ImGuiKey_Escape);
         e.asked = {};
 

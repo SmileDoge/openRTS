@@ -14,6 +14,7 @@
 #include <thread>
 #include <vector>
 
+#include <openrts/assets/car_model.hpp>
 #include <openrts/assets/route_content.hpp>
 #include <openrts/core/core.hpp>
 #include <openrts/core/hash.hpp>
@@ -27,6 +28,7 @@
 #include <openrts/server/server_route.hpp>
 #include <openrts/track/components.hpp>
 #include <openrts/track/network.hpp>
+#include "model_files.hpp"
 #include "test_temp.hpp"
 
 using namespace openrts;
@@ -252,6 +254,30 @@ int main() {
     as_game("Own_trains", other, [&](const core::Vfs& vfs, const assets::RouteTrains& mounted) {
         check(mounted.consists == 4 && std::abs(mass_of(vfs, "box") - 61500.0f) < 1.0f && formats::load_consist(vfs, "same").entries.size() == 3, "the archive carries them");
     });
+
+    // A model of the project's on a car: the companion and the model both in
+    // the built route, found on it alone.
+    {
+        write(trains / "TRAINSET" / "Wag" / "gon.wag.openrts", "Wagon (\r\n\tORTSAttach ( \"Post\" 0 3 6 Model ( \"Models/post.glb\" ) )\r\n)\r\n");
+        write(p.content() / "Models" / "post.glb", model_files::make_glb());
+        r = project::build_project(p, options);
+        check(r.ok() && r.failed == 0, "built with a model on a car: " + told(r));
+        const auto model_of = [&](const core::Vfs& vfs, const std::string& route) {
+            const auto car = formats::load_wagon(vfs, "Wag", "gon", false);
+            check(std::abs(car.mass - 80000.0f) < 1.0f, "nothing else of the car changed");
+            if (car.attached.empty()) return std::string("no point");
+            const auto found = assets::car_model_path(vfs, "Wag", car.attached[0].model, at("ROUTES/" + route));
+            return found.empty() ? std::string("no model") : found.key();
+        };
+        as_game("Own_trains", root, [&](const core::Vfs& vfs, const assets::RouteTrains&) {
+            check(model_of(vfs, "Own_trains") == "routes/own_trains/models/post.glb", "the model on its point is the route's: " + model_of(vfs, "Own_trains"));
+        });
+        as_game("Other", root, [&](const core::Vfs& vfs, const assets::RouteTrains&) { check(model_of(vfs, "Other") == "no point", "on another route the car has no point: " + model_of(vfs, "Other")); });
+        fs::remove(trains / "TRAINSET" / "Wag" / "gon.wag.openrts");
+        fs::remove(p.content() / "Models" / "post.glb");
+        r = project::build_project(p, options);
+        check(r.ok(), "and taken away: " + told(r));
+    }
 
     // The menu's files are not watched: a route built again is read again.
     {

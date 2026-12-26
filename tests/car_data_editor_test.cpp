@@ -736,6 +736,196 @@ int installation(const fs::path& root, const fs::path& scratch, const std::size_
 
 } // namespace
 
+// The car's points with names and the models on them: read, put, called
+// otherwise, taken away, each one step and undone to the letter; the files'
+// own ones; what would not be read back is refused; files of the project's
+// called otherwise.
+void points(const fs::path& root) {
+    using Attach = formats::CarAttach;
+    using Seen = Attach::Shown;
+    const auto game = root / "points", project = root / "points_project";
+    const auto folder = game / "TRAINS" / "TRAINSET" / "Box";
+    const std::string car = "Wagon ( box Type ( Freight ) WagonShape ( s.s ) Size ( 3m 4m 14m ) Mass ( 22t ) WheelRadius ( 0.475m ) NumWheels ( 4 ) TripleValveRatio ( 2.5 ) )";
+    write(folder / "box.wag", car);
+    write(folder / "own.wag", car);
+    const std::string by_hand = "Wagon (\r\n\tORTSAttach ( Lamp 1 2 3 Model ( lamp.s ) ) # by hand\r\n\tORTSAttach ( \"Tail mast\" 0 4 -6.5 90 Node ( \"Bogie1\" ) Model ( \"Models/Mast.glb\" ) Shown ( outside ) )\r\n\tMass ( 23t )\r\n)\r\n";
+    write(folder / "own.wag.openrts", by_hand);
+    write(folder / "ladder.s", "a shape of the car's folder");
+    write(folder / "mine.wag", "Wagon ( mine Type ( Freight ) WagonShape ( s.s ) Size ( 3m 4m 14m ) Mass ( 22t ) WheelRadius ( 0.475m ) NumWheels ( 4 ) ORTSAttach ( Step 1 0.5 5 Model ( step.s ) ) )");
+    fs::create_directories(project);
+    const auto was = tree(game);
+    openrts::core::Vfs vfs;
+    vfs.mount_directory(game);
+    vfs.build_index();
+
+    // The words themselves.
+    const auto said = [&](const std::string& words) { return formats::load_wagon(vfs, "Box", "box", false, {}, "Wagon ( " + words + " )").attached; };
+    check(said("Mass ( 22t )").empty() && said("ORTSAttach ( )").empty() && said("ORTSAttach ( \"Alone\" )").empty(), "no points, one with no name, one taken away");
+    check(said("ORTSAttach ( \"The Mast\" 1 -2 3.5 )") == std::vector<Attach>{{.name = "The Mast", .place = {1.0f, -2.0f, 3.5f}}}, "a point alone, its name as it is written");
+    const auto all = said("ORTSAttach ( A 1 2 3 90 -5 10 Shown ( Inside ) Model ( \"Models/A b.glb\" ) Node ( DOOR_L ) ) ORTSAttach ( a 7 7 7 ) ORTSAttach ( B 0 0 0 Shown ( nobody ) New ( word 1 ) )");
+    check(all == std::vector<Attach>{{"A", {1.0f, 2.0f, 3.0f, 90.0f, -5.0f, 10.0f}, "DOOR_L", "Models/A b.glb", Seen::inside}, {.name = "B"}}, "all it can say, the first of a name, a word not known passed over");
+    check(said("ORTSAttach ( \"far\" nan inf 3 )") == std::vector<Attach>{{.name = "far", .place = {0.0f, 0.0f, 3.0f}}}, "numbers that are none");
+    const Attach full{"Крепление (1)", {-1.25f, 0.5f, 6.0f, -90.0f, 12.5f, 0.0f}, "BOGIE1", "Models/Щит.glb", Seen::outside};
+    auto back = full;
+    back.name = formats::attach_name(full.name);
+    check(back.name == "Крепление [1]" && formats::attach_name("  \"a\"\tb  ") == "a b", "a name as it can be written: " + formats::attach_name("  \"a\"\tb  "));
+    check(said(formats::write_attach(full)) == std::vector<Attach>{back}, "written and read back: " + formats::write_attach(full));
+    // In a car's own file and a companion of two bytes a letter, as MSTS's are.
+    const std::string own_words = "Wagon ( two Type ( Freight ) WagonShape ( s.s ) Size ( 3m 4m 14m ) Mass ( 22t ) ORTSAttach ( \"The Mast\" 1 2 3 Node ( BOGIE1 ) Model ( Models/Mast.glb ) ) )";
+    write(folder / "two.wag", utf16(own_words));
+    write(folder / "two.wag.openrts", utf16("Wagon ( ORTSAttach ( Lamp 0 0 1 Model ( Lamp.s ) ) )"));
+    write(folder / "mark.wag", own_words);
+    write(folder / "mark.wag.openrts", "\xEF\xBB\xBF" "Wagon ( ORTSAttach ( Lamp 0 0 1 Model ( Lamp.s ) ) )"); // the Notepad's
+    write(folder / "mark.rtswag", "Wagon ( ORTSAttach ( Bell 0 1 0 Model ( Bell.s ) ) )"); // RTS's own companion
+    const std::vector<Attach> theirs{{.name = "Lamp", .place = {0.0f, 0.0f, 1.0f}, .model = "Lamp.s"}, {.name = "The Mast", .place = {1.0f, 2.0f, 3.0f}, .node = "BOGIE1", .model = "Models/Mast.glb"}};
+    vfs.rescan_all();
+    check(formats::load_wagon(vfs, "Box", "two", false).attached == theirs, "names in the letters a file of two bytes a letter has");
+    check(formats::load_wagon(vfs, "Box", "mark", false).attached == std::vector<Attach>{theirs[0], {.name = "Bell", .place = {0.0f, 1.0f, 0.0f}, .model = "Bell.s"}, theirs[1]},
+          "and a companion with the mark of UTF-8, one of RTS's under it");
+    for (const char* name : {"two.wag", "two.wag.openrts", "mark.wag", "mark.wag.openrts", "mark.rtswag"}) fs::remove(folder / name);
+    vfs.rescan_all();
+    std::string many;
+    for (int i = 0; i < 300; ++i) many += "ORTSAttach ( p" + std::to_string(i) + " 0 0 " + std::to_string(i) + " ) ";
+    check(said(many).size() == formats::most_attached, "no more than a car can have");
+
+    editor::UndoStack undo;
+    editor::CarDataModel model;
+    model.set_undo(&undo);
+    model.set_vfs(&vfs);
+    const editor::StockItem box{.folder = "Box", .name = "box"}, own{.folder = "Box", .name = "own"}, one_own[] = {own}, one_box[] = {box};
+    const Attach mast{.name = "Mast", .place = {0.5f, 3.0f, -6.0f}, .model = "Models/mast.glb"};
+    check(!model.put_attach(box, mast, {}, "Put").empty() && model.companions().empty(), "no project: only shown");
+    model.set_project(project);
+    const auto text = [&](const editor::StockItem& item) {
+        for (const auto& [path, bytes] : model.companions())
+            if (path.find("/" + item.name + ".wag") != std::string::npos) return bytes;
+        return std::string("nothing");
+    };
+    const auto points = [&](const editor::StockItem& item) { return model.car(item).attached; };
+
+    // A new one.
+    check(model.put_attach(box, mast, {}, "Put on the car").empty() && undo.size() == 1 && undo.undo_name() == "Put on the car" && points(box) == std::vector<Attach>{mast}, "a new point, one step");
+    check(text(box) == "Wagon (\r\n\tORTSAttach ( \"Mast\" 0.5 3 -6 Model ( \"Models/mast.glb\" ) )\r\n)\r\n", "one block in the companion: " + text(box));
+    check(model.changed(box) == std::vector<std::string>{"attached"} && model.unsaved(box) && !model.standing(box, "attach:mast")->changed && model.standing(box, "attach:mast")->leans, "it is the project's; there is nowhere to take its place back to");
+    check(!model.put_attach(box, {.name = " mast "}, {}, "Another").empty() && !model.put_attach(box, {.name = "\""}, {}, "None").empty() && undo.size() == 1 && points(box).size() == 1, "a name there is, no name: refused");
+    check(model.free_attach_name(box, "MAST") == "MAST 2" && model.free_attach_name(box, "Lamp") == "Lamp" && model.free_attach_name(box, "") == "Point", "a name nobody has");
+    // Words of a car's file in its name or its model's would be read as the car's.
+    for (const auto* name : {"Mass ( 5t )", "wagonshape", "the size"}) {
+        const auto why = model.put_attach(box, {.name = name}, {}, "Word");
+        const auto now = model.car(box);
+        check(now.mass == 22000.0f && now.shape == "s.s" && now.width == 3.0f && now.length == 14.0f, std::string("a name with a word of the file's changes nothing else: ") + name + ", " + why);
+        if (why.empty()) (void)undo.undo();
+        check(points(box) == std::vector<Attach>{mast}, std::string("and nothing is left of it: ") + name);
+    }
+
+    // Moved, called otherwise (its place in the file kept), on a node, taken away.
+    const auto size = undo.size();
+    check(model.stand(box, "attach:mast", {1.0f, 3.0f, -6.0f, 45.0f, 0.0f, 10.0f}, "Mast").empty() && undo.undo_name() == "Moved: Mast" && points(box)[0].place == formats::CarPlace{1.0f, 3.0f, -6.0f, 45.0f, 0.0f, 10.0f} &&
+              points(box)[0].model == mast.model,
+          "moved with the gizmo: it alone");
+    check(model.put_attach(box, {.name = "Second"}, {}, "Second").empty() && points(box).size() == 2, "a second one with no model");
+    auto other = points(box)[0];
+    other.name = "Front mast", other.node = "MAIN", other.shown = Seen::inside;
+    check(model.put_attach(box, other, "mast", "Renamed").empty() && points(box) == std::vector<Attach>{other, {.name = "Second"}}, "called otherwise, in its place in the list: " + text(box));
+    check(!model.standing(box, "attach:mast") && model.standing(box, "attach:front mast"), "by its new name now");
+    check(!model.put_attach(box, {.name = "second"}, "Front mast", "Taken").empty() && !model.put_attach(box, {.name = "x"}, "nobody", "None").empty(), "another's name, one that is not there");
+    const auto two = text(box);
+    check(model.take_attach(box, "FRONT MAST").empty() && points(box).size() == 1 && undo.undo() && text(box) == two, "taken away, undone to the letter");
+    while (undo.size() > size && undo.undo()) {}
+    while (undo.undo()) {}
+    check(model.companions().empty() && !model.unsaved(), "all undone: nothing is said");
+    while (undo.redo()) {}
+    check(points(box).size() == 1 && points(box)[0].name == "Second", "and done again");
+    check(model.reset(one_box).empty() && model.companions().empty() && undo.undo() && points(box).size() == 1 && model.reset(one_box, {"attached"}).empty() && points(box).empty(), "the points taken back with all, and alone");
+
+    // Those of the files.
+    const auto file = points(own);
+    check(file.size() == 2 && file[0].name == "Lamp" && file[1].name == "Tail mast" && file[1].node == "Bogie1" && model.changed(own).empty(), "a mod's own two");
+    check(model.take_attach(own, "lamp").empty() && points(own) == std::vector<Attach>{file[1]} && model.changed(own) == std::vector<std::string>{"attached"}, "one of them taken away: " + text(own));
+    check(model.car(own).mass == 23000.0f && text(own).find("# by hand") != std::string::npos, "the rest of its companion as it was");
+    check(model.put_attach(own, file[0], {}, "Back").empty() && points(own).size() == 2 && model.changed(own).empty(), "put back as the files have it: nothing is changed");
+    check(model.stand(own, "attach:tail mast", {0.0f, 4.0f, -6.0f, 90.0f, 0.0f, 0.0f}, "Tail mast").empty() && model.standing(own, "attach:tail mast")->changed && model.standing(own, "attach:tail mast")->file.z == -6.5f &&
+              model.stand_back(own, "attach:tail mast", "Tail mast").empty() && points(own) == file && model.changed(own).empty(),
+          "moved and back where the files have it");
+    auto renamed = file[1];
+    renamed.name = "Mast";
+    check(model.put_attach(own, renamed, "Tail mast", "Renamed").empty() && points(own).size() == 2 && !model.standing(own, "attach:tail mast") && model.standing(own, "attach:mast"), "the files' own called otherwise: " + text(own));
+    const auto why_not = model.reset(one_own);
+    check(why_not.empty() && points(own) == file && !model.unsaved(own), "and all as in the files again: " + why_not + ", " + text(own));
+
+    // One the car's own file has (a car whose brakes do not read: that is no
+    // matter of its points): the companion says there is none.
+    const editor::StockItem mine{.folder = "Box", .name = "mine"};
+    const auto step = points(mine);
+    check(step.size() == 1 && model.take_attach(mine, "step").empty() && points(mine).empty(), "the car's own one taken away: " + text(mine));
+    check(text(mine) == "Wagon (\r\n\tORTSAttach ( \"Step\" )\r\n)\r\n" && model.unsaved(mine), "its name alone says so: " + text(mine));
+    check(model.put_attach(mine, step[0], {}, "Back").empty() && points(mine) == step && !model.unsaved(mine), "and put back: nothing to keep: " + text(mine));
+
+    // The game finds a car's words in a file's name too: refused, nothing changed.
+    const auto why = model.put_attach(mine, {.name = "Scale", .model = "Models/my Mass (5t).glb"}, {}, "Put");
+    check(!why.empty() && model.car(mine).mass == 22000.0f && points(mine) == step, "a name that would change the car's mass: " + why + " " + text(mine));
+
+    // The same words for the game, a note elsewhere; a note lost, a word
+    // elsewhere, another value are not the same.
+    const auto same_words = [](const std::string& a, const std::string& b) {
+        std::string error;
+        const auto one = formats::CarCompanion::parse(a, error), other = formats::CarCompanion::parse(b, error);
+        return one && other && one->same_words(*other);
+    };
+    const std::string noted = "Wagon ( Mass ( 1t ) # by hand\r\n Size ( 1m 2m 3m ) Comment ( mine ) )";
+    check(same_words(noted, "Wagon (\n# by hand\nMass ( 1t )\nComment ( mine )\nSize ( 1m 2m 3m )\n)"), "a note and a comment elsewhere");
+    check(!same_words(noted, "Wagon ( Mass ( 1t ) Size ( 1m 2m 3m ) Comment ( mine ) )") && !same_words(noted, "Wagon ( Mass ( 1t ) # by hand\r\n Size ( 1m 2m 3m ) )"), "a note or a comment lost");
+    check(!same_words(noted, "Wagon ( Size ( 1m 2m 3m ) # by hand\r\n Mass ( 1t ) Comment ( mine ) )") && !same_words(noted, "Wagon ( Mass ( 1t ) # by hand\r\n Size ( 2m 1m 3m ) Comment ( mine ) )"), "blocks and values in another order");
+
+    // Files of Content under other names: in what is saved (the move changed
+    // the file on the disk) and in what is not.
+    check(model.put_attach(box, mast, {}, "Put").empty() && model.put_attach(box, {.name = "Shape", .model = "post.s"}, {}, "Put").empty() && model.save().empty(), "saved");
+    const auto on_disk = project / "Trains" / "TRAINSET" / "Box" / "box.wag.openrts";
+    auto bytes = read(on_disk);
+    check(bytes.find("Models/mast.glb") != std::string::npos, "in the project's file");
+    check(model.put_attach(box, {.name = "New", .model = "Models/mast.glb"}, {}, "Put").empty(), "one more, not saved");
+    if (const std::string old = "Models/mast.glb"; bytes.find(old) != std::string::npos) {
+        bytes.replace(bytes.find(old), old.size(), "Masts/one.glb");
+        write(on_disk, bytes);
+    }
+    model.files_moved({{"Models/mast.glb", "Masts/one.glb"}, {"SHAPES/post.s", "SHAPES/pole.s"}});
+    check(points(box).size() == 3 && points(box)[0].model == "Masts/one.glb" && points(box)[1].model == "pole.s" && points(box)[2].model == "Masts/one.glb", "all of them name the files as they are called now: " + text(box));
+    model.files_moved({{"Masts/one.glb", "Models/mast.glb"}});
+    check(points(box)[2].model == "Models/mast.glb" && points(box)[1].model == "pole.s", "and back");
+    // Not one of the car's folder by the same name.
+    check(model.put_attach(box, {.name = "Ladder", .model = "ladder.s"}, {}, "Put").empty(), "a file of the car's folder");
+    model.files_moved({{"SHAPES/ladder.s", "SHAPES/other.s"}});
+    check(points(box).back().name == "Ladder" && points(box).back().model == "ladder.s", "the car's own keeps its name: " + text(box));
+
+    // One taken away here, another program's change of the file meanwhile:
+    // both are in it.
+    check(model.save().empty() && points(box).size() == 4 && model.take_attach(box, "Shape").empty(), "saved, one taken away");
+    bytes = read(on_disk);
+    check(bytes.find("\"Shape\"") != std::string::npos && bytes.starts_with("Wagon (\r\n"), "it is in the file yet: " + bytes);
+    write(on_disk, "Wagon (\r\n\tMass ( 30t )\r\n" + bytes.substr(std::string_view("Wagon (\r\n").size()));
+    check(model.put_attach(box, {.name = "Extra"}, {}, "Put").empty() && model.car(box).mass == 30000.0f, "another program's mass: " + text(box));
+    const auto names = [&] {
+        std::string all;
+        for (const auto& one : points(box)) all += one.name + ",";
+        return all;
+    };
+    check(names() == "Mast,New,Ladder,Extra,", "and what was taken away here stays away: " + names());
+    // Not saved, and the editor's end: the autosave's copy has them, and puts
+    // them back not saved.
+    std::vector<editor::UnsavedPart> parts;
+    model.unsaved_parts(parts);
+    check(parts.size() == 1, "one car is not saved");
+    openrts::project::AutosaveCopy copy;
+    for (const auto& part : parts) copy.parts.push_back({.unit = part.unit, .files = model.unsaved_files(part)()});
+    editor::CarDataModel after;
+    after.set_undo(&undo);
+    after.set_vfs(&vfs);
+    after.set_project(project);
+    check(after.car(box).attached.size() == 4 && after.car(box).attached[1].name == "Shape", "the file as it was saved");
+    check(after.restore(copy).empty() && after.car(box).attached == points(box) && after.unsaved(box), "the points put back from the copy");
+    check(tree(game) == was, "the game's files are as they were");
+}
+
 int main(int argc, char** argv) {
     openrts::ui::set_ui_language(openrts::ui::UiLanguage::english);
     if (argc >= 3)
@@ -791,7 +981,7 @@ int main(int argc, char** argv) {
         else if (!field.kept) not_kept.insert(field.path);
         if (field.kept) check(formats::CarCompanion::keeps(field.path), field.path + " is kept");
     }
-    check(not_kept == std::set<std::string>{"name", "display_name", "lights", "engine.exclude_pantographs"}, "every other field of the description can be kept: " + [&] {
+    check(not_kept == std::set<std::string>{"name", "display_name", "lights", "attached", "engine.exclude_pantographs"}, "every other field of the description can be kept: " + [&] {
         std::string names;
         for (const auto& name : not_kept) names += name + " ";
         return names;
@@ -835,6 +1025,7 @@ int main(int argc, char** argv) {
     }
     project_writings(vfs, root);
     standings(root);
+    points(root);
 
     // The governor's pair: one said, the rules leave both to the companion.
     check(model.set(one_bare, "engine.main_reservoir_max", number(8.5)).empty(), "one of the governor's pressures");

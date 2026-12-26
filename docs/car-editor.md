@@ -2,7 +2,7 @@
 
 Status: a plan (2026-12-25) with **stage 1 built**: a car's data in the
 Inspector and the mode a car opens in, and of stage 2 the coupling planes
-("Built" below); the rest is not. It builds on the map editor's shell and
+and the attachment points ("Built" below); the rest is not. It builds on the map editor's shell and
 prefabs (`editor.md`, `scene.md`), the consist editor
 (`consist-editor.md`, stages 3–5) and the car's components
 (`car-architecture.md`).
@@ -166,6 +166,48 @@ is placed by the model's `.sd` is only shown, and the Inspector says which.
   the vertical, up and down (a positive one dips), and to its side,
   degrees. Left out: 0. Without the word the model is where the car's own is.
 
+**A model of one's own on the car** (2026-12-26). A `.glb` or a `.s`
+dragged from "Assets" onto the car in the Studio stands where the pointer
+met the car: a mark shows the place while it is held. It is chosen at once
+and moved by the gizmo or by its numbers, as a lamp is. "+" at "Attachment
+points" in the tree makes a point with no model yet. The Inspector has its
+name, its model (another one is dragged there), when it is seen (always,
+from outside only, from inside only), what it moves with (the car or a node
+of its model, found by a search; the place in the car is kept) and "Delete"
+(Del). What is dropped in "Cab" is seen from inside only till it is told
+otherwise. "See-through" shows all of them. A file the build has not come to
+yet appears on the car right after it.
+
+- A point is openRTS's word in the companion, for any car; RTS and an
+  older openRTS skip it:
+
+  ```text
+  Wagon (
+      ORTSAttach ( "Mast" 0 4.1 -6.5 90 0 0 Node ( "BOGIE1" ) Model ( "Models/mast.glb" ) Shown ( outside ) )
+  )
+  ```
+
+  The name, then the place and the turn as in `ORTSFreightAnimPlace`.
+  `Node`: the node of the car's model it moves with, its numbers are by
+  that node then; left out: the car. `Model`: the file standing there;
+  left out: the point alone. `Shown`: `outside`, `inside`; left out:
+  always. A name is one of its car's: the first of a name counts, letters'
+  case does not, brackets in it are written square. The name alone,
+  `ORTSAttach ( "Mast" )`, takes away the point the files under have. At
+  most 256 of a car; a word not known in the block is skipped.
+- `Model` names a file as an object of the route does: `Models/mast.glb`
+  of the project's Content, a shape of the route's `SHAPES`; before them a
+  file of the car's own folder, `TRAINS/OBJECTS`, `GLOBAL/SHAPES`; last a
+  path from the game's root. The project's build puts the companions and
+  the models into the route, so whoever has the route sees them on it. A
+  computer without the file sees the car without that model; nothing of it
+  goes over the network.
+- Moving or renaming such a file in "Assets" changes its name in the
+  companions too, and one a car uses is not "used nowhere".
+- The game draws it with the car: with its lamps' light, in its shadows,
+  at every distance the car itself is drawn at. It weighs nothing and
+  nothing meets it.
+
 **The coupling planes.** "Coupled" shows the same car at both ends of the
 open one and the two planes they meet in. A plane is half the car's length
 from the model's middle, so both planes are one number, the car's length:
@@ -185,16 +227,16 @@ the car is closed, or after 8 s of not being shown.
 
 **MCP:** `car_open`, `car_tree` (the parts, by depth, by a search, with
 their boxes), `car_view` (what is shown, the chosen part, a click at a
-point, the eye, `coupled`), `car_place` (where a lamp or the second model
-stands: read, moved, put back); `editor_state` has `work`: map, consist or car.
+point, the eye, `coupled`), `car_place` (where a lamp, the second model or
+a point stands: read, moved, put back), `car_attach` (a point and its model:
+made, changed, deleted); `editor_state` has `work`: map, consist or car.
 
 **Files:** `editor/src/car_tree.cpp` (the tree, a ray's hit),
 `editor/src/car_view.cpp` (the windows), `include/openrts/editor/car_eye.hpp`
 (where the picture is seen from), `viewer/src/consist_studio.cpp` (the
 drawing); tests `car_tree_test`, `car_view_test`.
 
-**Not there yet:** the attach points on the car, bindings,
-a car's own file, "New car from a model", "Play" that puts the open car on
+**Not there yet:** bindings, a car's own file, "New car from a model", "Play" that puts the open car on
 a track by itself.
 
 ## The idea in one paragraph
@@ -215,7 +257,7 @@ way it shows a map's objects, in the same windows.
 | undo and redo | one stack for the map, the consists and the cars' data | the parts' changes put on it |
 | a format's version | in scene files | in a car's file, with migrations |
 | hot reload | the project's files, mods | a car's definition while it runs |
-| attach points | planned (`consist-editor.md`, stage 4) | all |
+| attach points | named ones with a model, on the car or on a node | their kinds; sounds, cameras, doors on them |
 | parts bound to values | an RTS cab's controls by its `.sd` and its DLL | a binding made in the editor, without a DLL |
 | the check in the game | "Play" | a car put on a track by one press |
 

@@ -4,8 +4,9 @@
 // chooses it in the tree and the other way round; the eye, the cab, the
 // see-through body; a part's data in the Inspector; the car read again when
 // the project changes it, the choice kept; a lamp and the car's second model
-// moved and turned by the gizmo and by their numbers. The game's files stay
-// as they were.
+// moved and turned by the gizmo and by their numbers; a model dragged onto
+// the car from "Assets" stands there on a point of its own. The game's files
+// stay as they were.
 
 #include "assets_window.hpp"
 #include "car_panel.hpp"
@@ -17,6 +18,7 @@
 #include <openrts/core/vfs.hpp>
 #include <openrts/editor/car_eye.hpp>
 #include <openrts/editor/undo.hpp>
+#include <openrts/mcp/endpoint.hpp>
 #include <openrts/ui/look.hpp>
 #include <openrts/ui/text.hpp>
 
@@ -80,6 +82,8 @@ struct Ui {
     int asked = 0, closed = 0;
     editor::Tool tool = editor::Tool::select;
     editor::Snapping snap;
+    std::string asset; // what the button "asset" gives to a drag, as "Assets" does ("" no button)
+    std::string route;
 
     Ui() {
         bridge.consist_view = [this](const editor::ConsistViewAsk& wanted) {
@@ -108,7 +112,7 @@ struct Ui {
                 const look::Scope scope;
                 data.set_vfs(vfs.get());
                 panel.update({.vfs = vfs.get(), .data = &data});
-                view.update({.vfs = vfs.get(), .held = vfs, .bridge = &bridge, .data = &data, .panel = &panel, .tool = tool, .snap = &snap, .choose_tool = [this](const editor::Tool chosen) { tool = chosen; }});
+                view.update({.vfs = vfs.get(), .held = vfs, .bridge = &bridge, .data = &data, .panel = &panel, .route = route, .tool = tool, .snap = &snap, .choose_tool = [this](const editor::Tool chosen) { tool = chosen; }});
                 const auto place = [](const char* id, const float x, const float width) {
                     ImGui::SetWindowPos(id, {x, 0.0f});
                     ImGui::SetWindowSize(id, {width, 800.0f});
@@ -117,6 +121,18 @@ struct Ui {
                 place("###editor_consist_studio", 350.0f, 800.0f);
                 view.draw_tree();
                 view.draw_studio();
+                if (!asset.empty()) {
+                    ImGui::SetNextWindowPos({0.0f, 700.0f});
+                    ImGui::SetNextWindowSize({120.0f, 90.0f});
+                    if (ImGui::Begin("Source", nullptr, ImGuiWindowFlags_NoTitleBar)) {
+                        ImGui::Button("asset", {80.0f, 50.0f});
+                        if (ImGui::BeginDragDropSource()) {
+                            ImGui::SetDragDropPayload("OPENRTS_ASSET", asset.data(), asset.size());
+                            ImGui::EndDragDropSource();
+                        }
+                    }
+                    ImGui::End();
+                }
                 if (view.item()) {
                     ImGui::SetNextWindowPos({1150.0f, 0.0f});
                     ImGui::SetNextWindowSize({350.0f, 800.0f});
@@ -139,6 +155,12 @@ struct Ui {
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
         return false;
+    }
+    // The car is read again aside, the old tree stays till then.
+    template <typename Condition>
+    bool until(const Condition& condition) {
+        for (int i = 0; i < 600 && !condition(); ++i) step(), std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        return condition();
     }
     void move(const ImVec2 to) {
         ImGui::GetIO().AddMousePosEvent(to.x, to.y);
@@ -381,6 +403,154 @@ void places(Ui& ui, const editor::StockItem& loco) {
 
 // A car's file double-clicked among the game's files in Assets: once, as a
 // row and as a tile; another file and one click open nothing.
+std::string call_tool(openrts::mcp::Endpoint& endpoint, const std::string& name, const std::string& arguments, bool& error) {
+    openrts::mcp::HttpRequest request{.method = "POST", .target = "/mcp",
+                                      .body = R"({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":")" + name + R"(","arguments":)" + arguments + "}}"};
+    request.headers.emplace_back("Content-Type", "application/json");
+    request.headers.emplace_back("Authorization", "Bearer t");
+    const auto response = endpoint.handle(request);
+    const auto answer = json5::parse(response.body);
+    const auto* result = answer.ok() ? answer.value->find("result") : nullptr;
+    const auto* content = result ? result->find("content") : nullptr;
+    const auto* failed = result ? result->find("isError") : nullptr;
+    error = !content || content->items.empty() || (failed && failed->is_boolean() && failed->boolean);
+    return content && !content->items.empty() && content->items[0].find("text") ? content->items[0].find("text")->string : response.body;
+}
+
+// A model dragged onto the car: a point under the pointer, chosen, moved
+// with the gizmo, on a bogie, by the cab's view; taken away with its key.
+void points(Ui& ui, const editor::StockItem& loco) {
+    using Attach = openrts::formats::CarAttach;
+    const auto all = [&] { return ui.data.car(loco).attached; };
+    const auto near = [](const float a, const float b, const float apart = 0.02f) { return std::abs(a - b) < apart; };
+    ui.view.open(loco);
+    check(ui.read(), "the locomotive again");
+    ui.view.show(Shown::outside);
+    ui.tool = editor::Tool::select;
+    ui.view.look_at_chosen();
+    ui.route = "ROUTES/z9";
+    ui.asset = "Models/post.s"; // a file of the project's Content, as the route has it
+    ui.step(3);
+    const auto steps = ui.undo.size();
+    const ImVec2 source{40.0f, 730.0f}, sky{ui.at.x + ui.size.x * 0.5f, ui.at.y + 20.0f};
+    const glm::vec3 door{-1.4f, 1.8f, 6.5f}; // the middle of the door's square
+
+    // Held over the car nothing is taken; let go past the picture neither.
+    ui.step(30);
+    ui.move(source);
+    ui.hold(true);
+    ui.move({source.x + 10.0f, source.y + 5.0f});
+    const auto to = ui.seen(door);
+    for (int i = 1; i <= 4; ++i) ui.move({source.x + (to.x - source.x) * static_cast<float>(i) / 4.0f, source.y + (to.y - source.y) * static_cast<float>(i) / 4.0f});
+    ui.step(2);
+    check(ImGui::GetDragDropPayload() && all().empty() && ui.undo.size() == steps, "held over the car: nothing is taken");
+    ui.hold(false);
+    ui.step();
+    check(ui.undo.size() == steps + 1 && ui.undo.undo_name() == "Put on the car: post" && all().size() == 1, "let go: one step: " + ui.undo.undo_name() + (all().empty() ? "; asked for by itself: " + ui.view.put_model(ui.asset, door) : std::string()));
+    if (all().empty()) return;
+    const auto put = all().front();
+    check(put.name == "post" && put.model == "Models/post.s" && put.node.empty() && put.shown == Attach::Shown::always, "named after its file, named as an object of the route names it: " + put.name + ", " + put.model);
+    check(near(put.place.x, -1.4f) && near(put.place.y, 1.8f) && near(put.place.z, 6.5f) && put.place.yaw == 0.0f, "on the door the pointer showed: " + std::to_string(put.place.x) + " " + std::to_string(put.place.y) + " " + std::to_string(put.place.z));
+    (void)ui.until([&] { return ui.view.chosen() == "attach:post"; });
+    ui.step(2);
+    check(ui.view.chosen() == "attach:post" && ui.tool == editor::Tool::move && ui.ask.in_point == "attach:post" && !ui.outlined.empty(), "chosen when it is read, to be moved, lit in the picture: " + ui.view.chosen() + ", " + ui.ask.in_point);
+    const auto& tree = *ui.view.tree();
+    const auto of_model = tree.parts[static_cast<std::size_t>(tree.find("attach:post"))].model;
+    check(of_model > 0 && tree.models[static_cast<std::size_t>(of_model)].role == editor::CarModel::Role::point && tree.models[static_cast<std::size_t>(of_model)].ok(), "its model is the built route's");
+
+    // Moved along the car by the gizmo; on a bogie its numbers are by it.
+    const auto drag_z = [&](const glm::vec3 from) {
+        for (float t = 0.03f * ui.distance; t < 0.3f * ui.distance; t += 0.002f * ui.distance) {
+            ui.move(ui.seen(from + glm::vec3{0.0f, 0.0f, t}));
+            ui.step();
+            if (!ui.view.over_gizmo()) continue;
+            t += 0.002f * ui.distance;
+            ui.drag(ui.seen(from + glm::vec3{0.0f, 0.0f, t}), ui.seen(from + glm::vec3{0.0f, 0.0f, t - 0.5f}), false);
+            return true;
+        }
+        return false;
+    };
+    // (An arrow towards the eye is not shown: from its side, not before it.)
+    check(drag_z({put.place.x, put.place.y, put.place.z}) && ui.ask.moved == "attach:post", "its arrow; the picture draws it where it is held: " + ui.ask.moved);
+    ui.hold(false);
+    ui.step(2);
+    check(all().size() == 1 && near(all()[0].place.z, put.place.z - 0.5f, 0.04f) && all()[0].place.x == put.place.x && ui.undo.undo_name() == "Moved: post", "half a metre along the car: " + std::to_string(all()[0].place.z));
+    ui.undo.undo();
+    ui.step(2);
+    openrts::mcp::Endpoint endpoint({.name = "openrts-editor", .title = "test", .version = "0", .instructions = "test"}, "t", 1);
+    ui.view.add_tools(endpoint, [](const editor::StockItem&) {});
+    bool failed = false;
+    auto said = call_tool(endpoint, "car_attach", R"({"name":"post","node":"BOGIE1"})", failed);
+    check(!failed && all()[0].node == "BOGIE1" && near(all()[0].place.y, 1.3f) && near(all()[0].place.z, 2.5f) && all()[0].place.x == put.place.x, "on the bogie, where it stood: " + said);
+    ui.step(2);
+    check(ui.read() && drag_z({put.place.x, put.place.y, put.place.z}), "its arrow is where it stands in the car");
+    ui.hold(false);
+    ui.step(2);
+    check(near(all()[0].place.z, 2.0f, 0.04f) && near(all()[0].place.y, 1.3f), "moved by the bogie's numbers: " + std::to_string(all()[0].place.z));
+    ui.undo.undo(), ui.undo.undo();
+    ui.step(2);
+    check(all()[0] == put, "both undone");
+
+    // Seen from inside only: a ray from outside passes it, the cab's meets it.
+    said = call_tool(endpoint, "car_attach", R"({"name":"post","shown":"inside","rename":"The post"})", failed);
+    check(!failed && all()[0].name == "The post" && all()[0].shown == Attach::Shown::inside, "another name, from inside only: " + said);
+    check(ui.until([&] { return ui.view.chosen() == "attach:the post"; }), "chosen still under its new name: " + ui.view.chosen());
+    ui.step(2);
+    const auto at = [&] { const auto pixel = ui.seen({-1.4f, 2.6f, 7.3f}); return ui.view.part_at((pixel.x - ui.at.x) / ui.size.x, (pixel.y - ui.at.y) / ui.size.y); };
+    check(at() != ui.view.tree()->find("attach:the post"), "not met from outside");
+    (void)call_tool(endpoint, "car_attach", R"({"name":"the post","shown":"outside"})", failed);
+    check(!failed && ui.until([&] { return at() == ui.view.tree()->find("attach:the post"); }), "and met when it is seen: " + std::to_string(at()));
+    said = call_tool(endpoint, "car_attach", R"({"name":"the post","model":"Models/nobody.glb"})", failed);
+    check(failed && all()[0].model == "Models/post.s", "a model that is not there is refused: " + said);
+    said = call_tool(endpoint, "car_attach", R"({"name":"the post","model":"Models/post.png"})", failed);
+    check(failed && said.find("not a model") != std::string::npos, "a picture is no model: " + said);
+    said = call_tool(endpoint, "car_attach", R"({"name":"nobody","delete":true})", failed);
+    check(failed, "no such point: " + said);
+
+    // Dropped in the cab: seen from there alone. A file of the car's folder by its name.
+    ui.view.show(Shown::cab);
+    ui.asset = "TRAINS/TRAINSET/Loco/loco.s";
+    ui.step(3);
+    ui.drag(source, {ui.at.x + 0.5f * ui.size.x, ui.at.y + 0.5f * ui.size.y});
+    check(all().size() == 2 && all().back().shown == Attach::Shown::inside && all().back().model == "loco.s" && all().back().name == "loco", "dropped in the cab: " + std::to_string(all().size()));
+    ui.view.show(Shown::outside);
+    (void)ui.until([&] { return ui.view.chosen() == "attach:loco"; });
+
+    // Del over the picture takes the chosen one away; undone, it is back.
+    ui.move(sky);
+    ui.step(2);
+    const auto size = ui.undo.size();
+    ui.click(sky); // the picture has the keys now
+    (void)ui.view.choose("attach:loco");
+    ui.step(2);
+    ui.key(ImGuiKey_Delete, true), ui.key(ImGuiKey_Delete, false);
+    ui.step(2);
+    check(all().size() == 1 && ui.undo.size() == size + 1 && ui.undo.undo_name() == "Deleted: loco", "Del: it is gone, one step: " + ui.undo.undo_name());
+    check(ui.until([&] { return ui.view.tree()->find("attach:loco") < 0; }) && ui.view.chosen().empty(), "and it is not in the tree");
+    ui.key(ImGuiKey_Delete, true), ui.key(ImGuiKey_Delete, false);
+    check(ui.undo.size() == size + 1, "with nothing chosen Del takes nothing");
+    ui.undo.undo();
+    check(all().size() == 2, "undone");
+
+    // Its card: Name and Model are there, "Delete" is a button of it.
+    ui.asset.clear();
+    while (ui.undo.size() > steps) ui.undo.undo();
+    ui.step(2);
+    check(all().empty() && ui.data.companions().empty(), "all undone: nothing is said");
+    // With no project a drop is refused and says so.
+    const auto project = ui.data.project();
+    ui.data.set_project({});
+    ui.asset = "Models/post.s";
+    ui.step(3);
+    ui.drag(source, ui.seen(door));
+    check(all().empty() && ui.undo.size() == steps, "no project: nothing is put");
+    ui.data.set_project(project);
+    ui.asset.clear();
+    ui.route.clear();
+    ui.tool = editor::Tool::select;
+    ui.step(2);
+}
+
 void assets(const std::shared_ptr<openrts::core::Vfs>& vfs) {
     editor::AssetsBrowser browser;
     std::vector<std::string> opened;
@@ -462,6 +632,7 @@ int main() {
     openrts::tests::write(root / "game" / "TRAINS" / "TRAINSET" / "Loco" / "bad.wag", "Wagon ( ");
     openrts::tests::write(root / "game" / "TRAINS" / "TRAINSET" / "Loco" / "carrier.wag",
                           "Wagon ( carrier Type ( Freight ) WagonShape ( CAB/cab.s ) Size ( 3m 4m 14m ) Mass ( 22t ) WheelRadius ( 0.475m ) NumWheels ( 4 ) TripleValveRatio ( 2.5 ) FreightAnim ( loco.s 1 1 ) )");
+    openrts::tests::write(root / "game" / "ROUTES" / "z9" / "Models" / "post.s", openrts::tests::shape({{"MAIN", -1, 0, 0, 0}}));
     fs::create_directories(root / "project");
     const auto before = tree_of(root / "game");
 
@@ -603,6 +774,7 @@ int main() {
         ui.step(2);
         check(ui.data.companions().empty(), "all undone before the next");
         places(ui, loco);
+        points(ui, loco);
 
         // Another car: one that is not read says so and shows nothing else.
         ui.view.open({.folder = "Loco", .name = "bad", .engine = false});
