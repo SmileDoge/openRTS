@@ -53,8 +53,16 @@ Affine then(const Affine& child, const Affine& parent) {
     return out;
 }
 
-// Every node's matrix to the model's space, and whether it is drawn.
+[[nodiscard]] Affine affine_of(const NodeMatrix& matrix) {
+    Affine out;
+    std::copy(std::begin(matrix.values), std::begin(matrix.values) + 9, out.a.begin());
+    out.t = {matrix.values[9], matrix.values[10], matrix.values[11]};
+    return out;
+}
+
+// Every node's matrix to the picture's space, and whether it is drawn.
 struct Placed {
+    Affine stands; // of what hangs on no node
     std::vector<Affine> world;
     std::vector<char> hidden;
 };
@@ -62,6 +70,7 @@ Placed placed_nodes(const SidePictureModel& part) {
     const auto& model = *part.model;
     const std::span<const NodeMatrix> nodes = part.pose.size() == model.nodes.size() ? part.pose : std::span<const NodeMatrix>{model.nodes};
     Placed out;
+    if (part.stands) out.stands = affine_of(*part.stands);
     out.world.resize(nodes.size());
     out.hidden.assign(nodes.size(), 0);
     for (const auto node : part.hidden)
@@ -70,16 +79,13 @@ Placed placed_nodes(const SidePictureModel& part) {
     const auto resolve = [&](const auto& self, const std::size_t i, const int depth) -> void {
         if (done[i] || depth > 256) return;
         done[i] = 1;
-        Affine local;
-        const auto& v = nodes[i].values;
-        std::copy(std::begin(v), std::begin(v) + 9, local.a.begin());
-        local.t = {v[9], v[10], v[11]};
+        const Affine local = affine_of(nodes[i]);
         const auto parent = i < model.parents.size() ? model.parents[i] : -1;
         if (parent >= 0 && static_cast<std::size_t>(parent) < nodes.size() && static_cast<std::size_t>(parent) != i) {
             self(self, static_cast<std::size_t>(parent), depth + 1);
             out.world[i] = then(local, out.world[static_cast<std::size_t>(parent)]);
         } else {
-            out.world[i] = local;
+            out.world[i] = then(local, out.stands);
         }
     };
     for (std::size_t i = 0; i < nodes.size(); ++i) resolve(resolve, i, 0);
@@ -207,7 +213,7 @@ SidePicture side_picture(const std::span<const SidePictureModel> models, const S
             return draw.node < 0 || static_cast<std::size_t>(draw.node) >= nodes.hidden.size() || !nodes.hidden[static_cast<std::size_t>(draw.node)];
         };
         for (const auto& draw : model.draws) nearest[m] = (std::min)(nearest[m], draw.level);
-        const Affine none;
+        const auto& none = nodes.stands;
         for (const auto& draw : model.draws) {
             if (draw.level != nearest[m] || !drawn(draw)) continue;
             const auto& matrix = draw.node >= 0 && static_cast<std::size_t>(draw.node) < nodes.world.size() ? nodes.world[static_cast<std::size_t>(draw.node)] : none;
@@ -247,7 +253,7 @@ SidePicture side_picture(const std::span<const SidePictureModel> models, const S
         if (!part.model) continue;
         const auto& model = *part.model;
         const auto& nodes = placed[m];
-        const Affine none;
+        const auto& none = nodes.stands;
         for (const auto& draw : model.draws) {
             if (draw.level != nearest[m] || draw.material >= model.materials.size()) continue;
             if (draw.node >= 0 && static_cast<std::size_t>(draw.node) < nodes.hidden.size() && nodes.hidden[static_cast<std::size_t>(draw.node)]) continue;

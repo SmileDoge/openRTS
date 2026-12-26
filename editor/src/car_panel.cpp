@@ -173,6 +173,8 @@ void CarPanel::read(const std::span<const StockItem> cars) {
     const auto fields = data.fields(cars_.front());
     for (const auto& field : fields) {
         if (taken.contains(field.path) || !field.member) continue;
+        // Where a second model stands: of a car that has one.
+        if (field.path.starts_with("freight_place.") && std::all_of(cars_.begin(), cars_.end(), [&](const StockItem& car) { return data.car(car).freight_shape.empty(); })) continue;
         std::vector<CarDataValue> values, twins;
         for (const auto& car : cars_) {
             auto value = data.value(car, field.path, false);

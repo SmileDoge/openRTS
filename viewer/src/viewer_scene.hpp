@@ -561,6 +561,9 @@ public:
     // every car made from now on, and whether a train there has a car made
     // with others.
     virtual void editor_car_companions(const std::map<std::string, std::string>& /*companions*/) {}
+    // The lamp in hand in the car editor (editor::Bridge::car_lamp), on
+    // the shown consist's cars of that file.
+    virtual void editor_car_lamp(const std::string& /*folder*/, const std::string& /*name*/, bool /*engine*/, std::int32_t /*lamp*/) {}
     [[nodiscard]] virtual bool editor_cars_outdated() const { return false; }
     // A model's lamps as the game has them (the editor's model lamps,
     // docs/editor.md 3.1): its file as found (VFS) and its lamps; and the

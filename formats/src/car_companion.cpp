@@ -101,7 +101,7 @@ using W = Entry::Where;
 constexpr std::string_view wagon = "Wagon", engine = "Engine", extended = "EngExtended";
 
 enum : std::uint8_t {
-    e_kind, e_shape, e_freight, e_size, e_mass, e_wheel_radius, e_wheels, e_raise, e_passengers, e_draft, e_coupling, e_friction, e_adhesion,
+    e_kind, e_shape, e_freight, e_freight_place, e_size, e_mass, e_wheel_radius, e_wheels, e_raise, e_passengers, e_draft, e_coupling, e_friction, e_adhesion,
     e_derail_height, e_derail_force, e_derail_buffer, e_spring, e_spring_damping, e_sound, e_cab_sound, e_interior, e_cable, e_bus,
     e_equipment, e_system, e_handbrake, e_brake, e_ratio, e_release, e_application, e_charging, e_full_pressure, e_leak, e_shoe, e_own_brake,
     e_distributor, e_sensor, e_tare, e_full,
@@ -116,6 +116,7 @@ constexpr Entry entries[] = {
     {wagon, "Type", W::own},
     {wagon, "RTSWagonShape", W::anywhere, "WagonShape"},
     {wagon, "FreightAnim"},
+    {wagon, "ORTSFreightAnimPlace"},
     {wagon, "Size"},
     {wagon, "Mass"},
     {wagon, "WheelRadius"},
@@ -188,13 +189,19 @@ using N = Numbered;
 
 // Every value a companion keeps, by its path in the car's description
 // (simulation/src/car_data.cpp). Not here: name and display_name (the
-// file's own), the lamps (the inspector's), the lists of motors' axles, the
+// file's own), the lamps (put_light), the lists of motors' axles, the
 // pantographs never raised (a companion only adds to the file's), and what
 // the description calls internal.
 constexpr Place places[] = {
     {.path = "kind", .entry = e_kind, .reads = R::choice, .words = car_kinds},
     {.path = "shape", .entry = e_shape, .reads = R::word},
     {.path = "freight_shape", .entry = e_freight, .reads = R::word},
+    {.path = "freight_place.x", .entry = e_freight_place, .slot = 0},
+    {.path = "freight_place.y", .entry = e_freight_place, .slot = 1},
+    {.path = "freight_place.z", .entry = e_freight_place, .slot = 2},
+    {.path = "freight_place.yaw", .entry = e_freight_place, .slot = 3},
+    {.path = "freight_place.pitch", .entry = e_freight_place, .slot = 4},
+    {.path = "freight_place.roll", .entry = e_freight_place, .slot = 5},
     {.path = "width", .entry = e_size, .slot = 0, .unit = "m"},
     {.path = "height", .entry = e_size, .slot = 1, .unit = "m"},
     {.path = "length", .entry = e_size, .slot = 2, .unit = "m"},
@@ -1074,6 +1081,109 @@ void CarCompanion::reset(const CarSource& source, const std::string_view path) {
     for (const auto& over : entry.over)
         if (!over.block.empty()) as_content(text_, source, entry_of(over));
     if (!there || says_no_more(text_, source, entry)) as_content(text_, source, entry);
+}
+
+namespace {
+
+// The two blocks a car's lamps are in, each in its Wagon block.
+constexpr Entry lamp_lists[] = {{wagon, "Lights", W::section}, {wagon, "RTSLights", W::section}};
+
+// The `index`-th lamp's block, as read_lights numbers them.
+std::optional<TextRange> lamp_block(const std::string_view lower, const std::size_t index) {
+    std::size_t base = 0;
+    for (const auto& [list, item] : {std::pair{"lights", "light"}, std::pair{"rtslights", "rtslight"}}) {
+        const auto section = rts_find(lower, low(wagon));
+        const auto block = section ? rts_find(lower, list, *section) : std::nullopt;
+        if (!block) continue;
+        const auto declared = static_cast<std::size_t>((std::clamp)(rts_atoi(lower.substr(block->begin, block->end - block->begin)), 0, 8192));
+        std::size_t next = base;
+        std::optional<TextRange> found; // the last block of a number is the one read
+        for (std::size_t from = block->begin; from < block->end;) {
+            const auto lamp = rts_find(lower, item, {from, block->end});
+            if (!lamp) break;
+            from = lamp->end + 1;
+            std::size_t at = next;
+            if (const auto id = rts_find(lower, "lightid", *lamp)) {
+                const auto wanted = rts_atoi(lower.substr(id->begin, id->end - id->begin));
+                if (wanted >= 0 && static_cast<std::size_t>(wanted) < base + declared) at = static_cast<std::size_t>(wanted);
+            }
+            if (at >= base + declared) break;
+            if (at == index) found = lamp;
+            next = at + 1;
+        }
+        if (found) return found;
+        base += declared;
+    }
+    return std::nullopt;
+}
+
+// `values` as the first words of the block `name` straight in `within`, the
+// block made where there is none. What stands after them is kept.
+void put_numbers(std::string& text, const TextRange within, const std::string_view name, const std::span<const float> values) {
+    const auto lower = searched(text);
+    const auto content = as_written(text, lower, within);
+    const auto found = rts_find(lower, low(name), content);
+    const auto number = [](const float value) {
+        return decimals(value, [&](const std::string& digits) { return static_cast<float>(rts_atof(digits)) == value; });
+    };
+    if (!found) {
+        std::string made = std::string(name) + " (";
+        for (const float value : values) made += " " + number(value);
+        add_block(text, content, made + " )");
+        return;
+    }
+    const auto words = words_in(lower, *found);
+    std::string more;
+    for (auto i = words.size(); i < values.size(); ++i) more += " " + number(values[i]);
+    if (!more.empty()) {
+        if (words.empty()) text.insert(found->begin, more.substr(1) + " ");
+        else text.insert(words.back().end, more);
+    }
+    for (auto i = (std::min)(words.size(), values.size()); i-- > 0;) text.replace(words[i].begin, words[i].end - words[i].begin, number(values[i]));
+}
+
+} // namespace
+
+void CarCompanion::put_light(const CarSource& source, const std::vector<LightDefinition>& lights, const std::size_t index) {
+    if (!source.read() || index >= lights.size()) return;
+    const auto& light = lights[index];
+    // Its places alone, in the blocks there are.
+    auto text = text_;
+    bool all = !light.states.empty();
+    for (std::size_t state = 0; state < light.states.size() && all; ++state) {
+        const auto& says = light.states[state];
+        for (const auto& [name, values] : {std::pair{"Position", &says.position}, std::pair{"Azimuth", &says.azimuth}, std::pair{"Elevation", &says.elevation}}) {
+            const auto lower = searched(text);
+            const auto lamp = lamp_block(lower, index);
+            const auto states = lamp ? rts_find(lower, "states", *lamp) : std::nullopt;
+            std::optional<TextRange> at;
+            for (std::size_t i = 0, from = states ? states->begin : 0; states && i <= state && from < states->end; ++i) {
+                at = rts_find(lower, "state", {from, states->end});
+                if (!at) break;
+                from = at->end + 1;
+            }
+            all = at.has_value();
+            if (!all) break;
+            put_numbers(text, *at, name, *values);
+        }
+    }
+    if (all) {
+        text_ = std::move(text);
+        return;
+    }
+    // Every lamp of the car, as the inspector writes them.
+    for (const auto& list : lamp_lists) {
+        const auto lower = searched(text_);
+        if (const auto there = find_named(lower, list, list.block); !there.empty()) erase_from_section(text_, wagon, there.front(), list.block.size());
+    }
+    auto block = write_lights(lights);
+    block.erase(0, block.find_first_not_of('\t'));
+    if (newline_of(text_) == "\n") std::erase(block, '\r');
+    add_to_section(text_, wagon, block);
+}
+
+void CarCompanion::reset_lights(const CarSource& source) {
+    for (const auto& list : lamp_lists) as_content(text_, source, list);
 }
 
 bool CarCompanion::same_words(const CarCompanion& other) const {

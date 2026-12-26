@@ -56,6 +56,16 @@ struct Images {
     }
 };
 
+// A place in the car as a node's matrix: the axes' rows, then where it is.
+assets::NodeMatrix node_matrix(const formats::CarPlace& place) {
+    const auto m = formats::place_matrix(place);
+    assets::NodeMatrix out;
+    std::size_t at = 0;
+    for (std::size_t row = 0; row < 4; ++row)
+        for (std::size_t k = 0; k < 3; ++k) out.values[at++] = m[row * 4 + k];
+    return out;
+}
+
 // The next smaller level of a picture: each pixel four of the last, their
 // colours weighed by how solid they are.
 std::vector<std::uint8_t> halved(const std::vector<std::uint8_t>& pixels, const std::uint32_t w, const std::uint32_t h) {
@@ -198,7 +208,7 @@ ConsistPictures::Made ConsistPictures::make(const core::Vfs& vfs, const std::fil
         load = renderer::load_model_asset(vfs, look.own_freight, {});
         if (load->ok()) {
             load_images.emplace(*load);
-            parts.push_back({.model = &load->model, .images = load_images->views, .offset = {0.0f, look.lift, 0.0f}});
+            parts.push_back({.model = &load->model, .images = load_images->views, .offset = {0.0f, look.lift, 0.0f}, .stands = node_matrix(look.definition.freight_place)});
         }
     }
     auto picture = assets::side_picture(parts, {.width = width, .height = height, .ground = consist_rail_top});

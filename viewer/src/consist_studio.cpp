@@ -1343,6 +1343,9 @@ struct ConsistStudio::Impl {
             now = mixed(now, static_cast<std::uint64_t>(shown) + 1);
             now = mixed(now, view.car.key);
             for (const float value : {view.car.target.x, view.car.target.y, view.car.target.z, view.car.body}) now = mixed(now, bits(value));
+            if (!view.car.moved.empty())
+                for (const float value : {view.car.moved_at.x, view.car.moved_at.y, view.car.moved_at.z, view.car.moved_at.yaw, view.car.moved_at.pitch, view.car.moved_at.roll})
+                    now = mixed(now, bits(value) + 1);
             now = mixed(now, cab.view ? (cab.view->bound() ? 2 : 1) : 0);
         }
         const auto changes = library->changes();
@@ -1429,7 +1432,9 @@ struct ConsistStudio::Impl {
                     if (auto* freight = car.look->own_freight.str().empty() ? nullptr : library->find(car.look->own_freight)) {
                         adjustments.clear();
                         if (what == What::marked) only(*freight, view.outlined);
-                        renderer->submit(*freight, transform, adjustments);
+                        const bool moved = of_car && i == its && view.car.moved == "load";
+                        const auto& place = moved ? view.car.moved_at : car.look->definition.freight_place;
+                        renderer->submit(*freight, transform * editor::car_place_matrix(place), adjustments);
                     }
                 }
                 for (std::size_t k = 0; k < car.freight.size(); ++k) {

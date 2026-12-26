@@ -179,6 +179,20 @@ int main() {
                                                            assets::SidePictureModel{.model = &load, .images = load_images, .offset = {0.0f, 5.3f, 0.0f}}};
         const auto loaded = assets::side_picture(both, view);
         check(std::fabs(loaded.tall - 5.0f) < 0.01f, "the load stands on the lifted car: " + std::to_string(loaded.tall));
+        // Moved by its place in the car and turned across it (its x to the
+        // rear, its z to the right), past the car's end.
+        const std::array<assets::SidePictureModel, 2> moved{whole, assets::SidePictureModel{.model = &load, .images = load_images, .stands = assets::NodeMatrix{.values = {0, 0, -1, 0, 1, 0, 1, 0, 0, 0, 5, -14}}}};
+        const auto across = assets::side_picture(moved, view);
+        check(std::fabs(across.length - 25.0f) < 0.01f && std::fabs(across.tall - 5.0f) < 0.01f, "a load moved and turned in its car: " + std::to_string(across.length) + " m by " + std::to_string(across.tall));
+    }
+    // What hangs on no node is moved with its model too.
+    {
+        assets::Model loose;
+        loose.images = {"green.ace"};
+        add_box(loose, -1, add_material(loose, "TexDiff", 0), {-1.0f, 0.0f, -2.0f}, {1.0f, 1.0f, 2.0f});
+        const std::vector<assets::ThumbnailTexture> loose_images{images[2]};
+        const std::array<assets::SidePictureModel, 2> moved{whole, assets::SidePictureModel{.model = &loose, .images = loose_images, .stands = assets::NodeMatrix{.values = {1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 12}}}};
+        check(std::fabs(assets::side_picture(moved, view).length - 24.0f) < 0.01f, "a model with no nodes moved");
     }
     // A cut-out: where its texture is clear nothing is drawn; glass lets
     // what is behind it through.

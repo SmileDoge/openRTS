@@ -89,6 +89,8 @@ void own_files() {
     openrts::tests::write_loco(set);
     write(set / "none.wag", "Wagon ( none Type ( Freight ) WagonShape ( gone.s ) Size ( 3m 4m 14m ) Mass ( 22t ) WheelRadius ( 0.475m ) NumWheels ( 4 ) TripleValveRatio ( 2.5 ) FreightAnim ( coal.s 1 1 ) )");
     write(set / "passenger.wag", "Wagon ( passenger Type ( Carriage ) WagonShape ( gone.s ) Size ( 3m 4m 24m ) Mass ( 52t ) WheelRadius ( 0.475m ) NumWheels ( 4 ) TripleValveRatio ( 2.5 ) FreightAnim ( shadow.s 1 1 ) )");
+    write(set / "carrier.wag", "Wagon ( carrier Type ( Freight ) WagonShape ( gone.s ) Size ( 3m 4m 14m ) Mass ( 22t ) WheelRadius ( 0.475m ) NumWheels ( 4 ) TripleValveRatio ( 2.5 ) FreightAnim ( loco.s 1 1 )\n"
+                                "Lights ( 1 Light ( Type ( 0 ) States ( 1 State ( 1 LightColour ( ffffffff ) Position ( 0 2 7 ) Radius ( 0.2 ) ) ) ) ) )");
     write(set / "bad.wag", "Wagon ( ");
     write(set / "broken.s", "SIMISA@@@@@@@@@@JINX0s1t______\nshape ( nonsense");
     write(set / "broken.wag", "Wagon ( broken Type ( Freight ) WagonShape ( broken.s ) Size ( 3m 4m 14m ) Mass ( 22t ) WheelRadius ( 0.475m ) NumWheels ( 4 ) TripleValveRatio ( 2.5 ) )");
@@ -142,6 +144,34 @@ void own_files() {
     const auto inside = editor::hit_car(tree, {-20.0f, 1.3f, -1.1f}, {1.0f, 0.0f, 0.0f}, shown);
     check(inside && inside->model == tree.cab(), "the cab behind the body not shown");
     check(!editor::hit_car(tree, {-20.0f, 50.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, shown), "past everything");
+
+    // A part the car's data place, moved: at once as if read there, its
+    // triangles, its box and its group's with it.
+    {
+        const editor::StockItem item{.folder = "Loco", .name = "carrier"};
+        auto car = formats::load_wagon(vfs, item.folder, item.name, false);
+        check(car.ok() && car.freight_shape == "loco.s", "a car with a second model: " + car.error);
+        auto moved = editor::read_car_tree(vfs, item, car);
+        check(!editor::stand_parts(moved, car), "where it was: nothing moves");
+        car.freight_place = {1.0f, 2.0f, -3.0f, 90.0f, 0.0f, 0.0f};
+        car.lights.front().states.front().position = {0.0f, 5.0f, 6.0f};
+        check(editor::part_place(car, "load") == car.freight_place && editor::part_place(car, "lamp:0")->y == 5.0f && !editor::part_place(car, "lamp:1") && !editor::part_place(car, "body"), "the places of its parts");
+        const auto there = editor::read_car_tree(vfs, item, car);
+        check(editor::stand_parts(moved, car) && !editor::stand_parts(moved, car), "it moves once");
+        const auto near = [](const std::array<float, 3>& a, const std::array<float, 3>& b) { return std::abs(a[0] - b[0]) + std::abs(a[1] - b[1]) + std::abs(a[2] - b[2]) < 1e-3f; };
+        bool same = moved.parts.size() == there.parts.size();
+        for (std::size_t i = 0; same && i < there.parts.size(); ++i) {
+            const auto &a = moved.parts[i], &b = there.parts[i];
+            if (a.key != b.key || a.placed() != b.placed() || (a.placed() && !(near(a.low, b.low) && near(a.high, b.high)))) same = false, std::cerr << "another box: " << b.key << '\n';
+        }
+        check(same, "every box as if it were read there");
+        const std::vector<bool> all(moved.models.size(), true);
+        // Its door, turned to the right by the quarter turn: (6.5, 1.8, 1.4) from its place.
+        const auto hit = editor::hit_car(moved, {7.5f, 3.8f, 20.0f}, {0.0f, 0.0f, -1.0f}, all);
+        const auto same_hit = editor::hit_car(there, {7.5f, 3.8f, 20.0f}, {0.0f, 0.0f, -1.0f}, all);
+        check(hit && same_hit && hit->model == 1 && hit->node == same_hit->node && std::abs(hit->distance - same_hit->distance) < 1e-3f && std::abs(hit->distance - 21.6f) < 1e-3f,
+              "a ray meets it there: " + std::to_string(hit ? hit->distance : -1.0f));
+    }
 
     if (failures > 0) return; // the rest asks for what was not found
     const auto found = editor::find_parts(tree, "BRAKE valve");

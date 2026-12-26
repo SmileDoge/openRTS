@@ -58,6 +58,7 @@ struct CarModel {
     core::VirtualPath path;
     std::string error; // not there, or not read: why
     bool turned = false; // a cab turned round in its car
+    formats::CarPlace stands; // a load's: where the car's data have it
     struct Node {
         std::string name;
         std::int32_t parent = -1;
@@ -112,6 +113,8 @@ struct CarTree {
 
 private:
     friend class CarTreeMaker;
+    friend bool stand_parts(CarTree& tree, const formats::WagonDefinition& car);
+    void box_groups(); // a group's box: its parts'
     std::vector<std::vector<std::int32_t>> node_parts_; // by model, by node
 };
 
@@ -129,6 +132,14 @@ struct CarHit {
 };
 [[nodiscard]] std::optional<CarHit> hit_car(const CarTree& tree, const std::array<float, 3>& from, const std::array<float, 3>& direction,
                                             const std::vector<bool>& shown);
+
+// Where the part of this key stands by the car's own data, in the car's
+// space: its second model ("load"), a lamp ("lamp:0"; its first state).
+// Nothing: its models or their descriptions have its place.
+[[nodiscard]] std::optional<formats::CarPlace> part_place(const formats::WagonDefinition& car, std::string_view key);
+// Those parts of a tree already read where `car` has them now, their boxes
+// and triangles with them: at once, no file is read. True: something moved.
+bool stand_parts(CarTree& tree, const formats::WagonDefinition& car);
 
 // Reads `car` (as the editor has it: with the project's data). `cancel`:
 // looked at between its models.

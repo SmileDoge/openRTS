@@ -10,6 +10,7 @@
 // (ui::dockable_next_window).
 
 #include <openrts/editor/world.hpp>
+#include <openrts/formats/car_place.hpp>
 #include <openrts/formats/route_world.hpp>
 #include <openrts/formats/train_path.hpp>
 #include <openrts/mcp/endpoint.hpp>
@@ -278,6 +279,10 @@ struct CarViewAsk {
     std::span<const std::int32_t> outlined;
     glm::vec3 low{1.0f}, high{-1.0f};
     std::uint64_t key = 0;
+    // A thing of the car while it is dragged: drawn there, whatever the
+    // car's data say ("load": the car's own second model; "" nothing).
+    std::string moved;
+    formats::CarPlace moved_at;
 };
 struct ConsistViewAsk {
     // side: the train from its side, flat (ConsistStrip: `start` metres at
@@ -417,6 +422,11 @@ struct Bridge {
     // in place of those there by every car made or drawn from now on, the
     // trains there put back with them at Play. All of them each time.
     std::function<void(const std::map<std::string, std::string>& companions)> car_companions;
+    // The lamp chosen in the car editor, told every frame a car is open
+    // (`lamp`: its number in the car's data, -1 none): it burns on the
+    // consist shown on the track, whatever its conditions say, so that its
+    // place is seen there by day too.
+    std::function<void(const std::string& folder, const std::string& name, bool engine, std::int32_t lamp)> car_lamp;
     // How the game's trains brake now (the player's settings), asked every
     // frame: what a car's data are checked and drawn with.
     std::function<simulation::TrainSettings()> train_settings;

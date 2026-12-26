@@ -121,6 +121,8 @@ constexpr const char* tool_hints[] = {
 // The tools built so far: Select .. Scale, Ground (3.3), Track laying
 // (stage 4, part 2), Track objects (stage 5, part 2), Fill (stage 8).
 constexpr int ready_tools = 8;
+// The first of them that a car's lamps and load are worked with too: Select, Move, Rotate.
+constexpr int car_tools = 3;
 
 // The interface's scales offered (View > Interface scale), per cent.
 constexpr int scale_choices[] = {100, 125, 150, 175, 200};
@@ -1636,7 +1638,7 @@ struct Host::Impl {
                 const std::string name = std::string(tr(tool_names[i])) + (ready ? "" : tr(" (a later stage)"));
                 if (ImGui::MenuItem(name.c_str(), tool_keys[i], tool == static_cast<Tool>(i), ready)) {
                     choose_tool(static_cast<Tool>(i));
-                    if (work != Work::map) go_to(Work::map); // it is the map's
+                    if (work != Work::map && !(work == Work::car && i < car_tools)) go_to(Work::map); // it is the map's
                 }
             }
             ImGui::Separator();
@@ -1677,8 +1679,9 @@ struct Host::Impl {
     // The toolbar's items, the same calls when they are measured and when
     // they are drawn (look::Flow): Play and Build, the tools, and at the
     // right edge how the gizmo and the picture are worked with; the tools
-    // and the gizmo are the map's, not there while a consist or a car is
-    // worked on. `keys`: the tools' keys beside their names.
+    // and the gizmo are the map's, not there while a consist is worked on;
+    // what stands in a car is moved and turned with the same ones. `keys`:
+    // the tools' keys beside their names.
     void toolbar_items(look::Flow& flow, const bool keys) {
         using look::Icon;
         enum : int { group_play, group_build, group_tools, group_gizmo, group_picture };
@@ -1735,8 +1738,8 @@ struct Host::Impl {
         }
 
         // The tools: the chosen one lit. One chosen from the Play tab shows the Edit tab.
-        const bool of_map = work == Work::map;
-        for (int i = 0; of_map && i < static_cast<int>(std::size(tool_names)); ++i) {
+        const bool of_map = work == Work::map, of_car = work == Work::car;
+        for (int i = 0; i < (of_map ? static_cast<int>(std::size(tool_names)) : of_car ? car_tools : 0); ++i) {
             const std::string label = std::string(tr(tool_names[i])) + "##tool" + std::to_string(i);
             const look::ButtonLook how{.selected = tool == static_cast<Tool>(i),
                                        .quiet = true,
@@ -1745,16 +1748,17 @@ struct Host::Impl {
             const look::Icon icon = i < static_cast<int>(std::size(tool_icons)) ? tool_icons[i] : look::Icon::object;
             if (item(icon, label.c_str(), how, group_tools)) {
                 choose_tool(static_cast<Tool>(i));
-                if (tab != Tab::edit) wanted_tab = Tab::edit;
+                if (of_map && tab != Tab::edit) wanted_tab = Tab::edit;
             }
         }
 
         // At the right edge. The gizmo: its axes, its point, the snapping.
-        if (of_map) {
+        if (of_map || of_car) {
             const bool local = snap.space == Space::local;
-            if (item(local ? Icon::cube : Icon::globe, local ? tr("Local##space") : tr("World##space"), {.quiet = true}, group_gizmo, true))
+            const char* whole = of_car ? tr("Car's axes##space") : tr("World##space");
+            if (item(local ? Icon::cube : of_car ? Icon::train : Icon::globe, local ? tr("Local##space") : whole, {.quiet = true}, group_gizmo, true))
                 snap.space = local ? Space::world : Space::local;
-            {
+            if (of_map) {
                 const bool pivot = snap.pivot == PivotMode::pivot;
                 look::ButtonLook how{.quiet = true};
                 how.width = (std::max)(look::button_width(Icon::pivot, tr("Pivot##pivot"), how), look::button_width(Icon::centre, tr("Centre##pivot"), how));
@@ -1769,12 +1773,14 @@ struct Host::Impl {
                 ImGui::DragFloat("##move", &snap.move, 0.05f, 0.01f, 100.0f, "%.2f");
                 look::form_row(tr("Turn step, degrees"));
                 ImGui::DragFloat("##turn", &snap.rotate, 0.5f, 1.0f, 90.0f, "%.1f");
-                look::form_row(tr("Scale step"));
-                ImGui::DragFloat("##scale", &snap.scale, 0.01f, 0.01f, 1.0f, "%.2f");
-                const char* surfaces[] = {tr("not to a surface"), tr("to the ground"), tr("to the ground, along its normal"), tr("to the track")};
-                look::form_wide(tr("Put onto"));
-                int surface = static_cast<int>(snap.surface);
-                if (ImGui::Combo("##onto", &surface, surfaces, 4)) snap.surface = static_cast<SurfaceSnap>(surface);
+                if (of_map) {
+                    look::form_row(tr("Scale step"));
+                    ImGui::DragFloat("##scale", &snap.scale, 0.01f, 0.01f, 1.0f, "%.2f");
+                    const char* surfaces[] = {tr("not to a surface"), tr("to the ground"), tr("to the ground, along its normal"), tr("to the track")};
+                    look::form_wide(tr("Put onto"));
+                    int surface = static_cast<int>(snap.surface);
+                    if (ImGui::Combo("##onto", &surface, surfaces, 4)) snap.surface = static_cast<SurfaceSnap>(surface);
+                }
                 look::end_form();
                 look::hint(tr("Ctrl held while dragging: the snapping the other way"));
                 ImGui::EndPopup();
@@ -2876,7 +2882,7 @@ struct Host::Impl {
         // The start screen first: Esc puts it away.
         if (escape && start_visible()) start_shown = false;
         else if (escape && from_disk.escape()) {
-        } else if (escape && work == Work::car) (void)cars.view().choose("");
+        } else if (escape && work == Work::car) cars.view().escape();
         else if (escape && (terrain.escape() || track_aids.escape() || track.escape() || track_objects.escape() || fill.escape())) {
         } else if (escape && objects.active()) objects.escape();
         else if (escape && !frame.selection.empty()) commands.deselect = true;
@@ -3242,7 +3248,10 @@ void Host::end_frame(const core::Vfs* vfs) {
                       .installation = impl.project.installation(),
                       .undo = &impl.objects.world().undo(),
                       .loading = impl.frame.loading,
-                      .open_project = [&impl] { impl.open_open = true; }});
+                      .open_project = [&impl] { impl.open_open = true; },
+                      .tool = impl.tool,
+                      .snap = &impl.snap,
+                      .choose_tool = [&impl](const Tool chosen) { impl.choose_tool(chosen); }});
     // The Studio is the car's while one is open and the consist's was not asked for since.
     if (impl.consist.take_studio_asked()) impl.car_studio = false, impl.work = Impl::Work::consist;
     if (!impl.cars.view().item() && std::exchange(impl.car_studio, false) && !impl.consist.studio_open()) impl.wanted_tab = Tab::edit; // closed: the World in its place

@@ -10,7 +10,11 @@
 #include <cmath>
 #include <optional>
 
+#include <glm/ext/matrix_clip_space.hpp>
 #include <glm/glm.hpp>
+#include <glm/gtc/type_ptr.hpp>
+
+#include <openrts/formats/car_place.hpp>
 
 namespace openrts::editor {
 
@@ -35,6 +39,15 @@ struct CarEye {
         const float tall = std::tan(0.5f * lens) * deep;
         return glm::vec2{(glm::dot(way, right) / (tall * width / height) + 1.0f) * 0.5f * width, (1.0f - glm::dot(way, up) / tall) * 0.5f * height};
     }
+    // The same as matrices, for a gizmo: the car's space to the eye's (x its
+    // right, y up, z behind it), and the lens, OpenGL's depth.
+    [[nodiscard]] glm::mat4 view() const {
+        glm::mat4 out{1.0f};
+        for (int k = 0; k < 3; ++k) out[k] = glm::vec4{right[k], up[k], -ahead[k], 0.0f};
+        out[3] = glm::vec4{-glm::dot(right, from), -glm::dot(up, from), glm::dot(ahead, from), 1.0f};
+        return out;
+    }
+    [[nodiscard]] glm::mat4 projection(const float width, const float height) const { return glm::perspectiveRH_NO(lens, width / height, 0.02f, 2000.0f); }
 };
 
 // The eye `distance` from `target` (0: at it, the cab's), round it by
@@ -50,6 +63,17 @@ struct CarEye {
     eye.up = glm::cross(eye.ahead, eye.right);
     if (distance <= 0.0f) eye.lens = car_inside_lens;
     return eye;
+}
+
+// Where a thing stands in the car, as a matrix, and back.
+[[nodiscard]] inline glm::mat4 car_place_matrix(const formats::CarPlace& place) {
+    return glm::make_mat4(formats::place_matrix(place).data());
+}
+[[nodiscard]] inline formats::CarPlace car_place_of(const glm::mat4& matrix) {
+    std::array<float, 16> values{};
+    for (int column = 0; column < 4; ++column)
+        for (int row = 0; row < 4; ++row) values[static_cast<std::size_t>(column * 4 + row)] = matrix[column][row];
+    return formats::place_of(values);
 }
 
 } // namespace openrts::editor

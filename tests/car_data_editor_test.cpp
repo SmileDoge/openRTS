@@ -489,6 +489,139 @@ void project_writings(const openrts::core::Vfs& vfs, const fs::path& root) {
     }
 }
 
+// What stands in a car by its data (its second model, its lamps) moved: one
+// step, only its own numbers in the companion, all taken back to the letter.
+void standings(const fs::path& root) {
+    const auto game = root / "standing", project = root / "standing_project";
+    const auto folder = game / "TRAINS" / "TRAINSET" / "Lamp";
+    const std::string car = R"(Wagon ( lamp Type ( Engine ) WagonShape ( s.s ) FreightAnim ( deco.s 1 1 ) Size ( 3m 4m 16m ) Mass ( 92t ) WheelRadius ( 0.625m ) NumWheels ( 4 ) TripleValveRatio ( 2.5 )
+	Lights ( 3
+		Light ( LightID ( 0 ) Type ( 0 ) Conditions ( Headlight ( 2 ) ) LightTexture ( glow.ace ) States ( 2
+			State ( 1 LightColour ( ffffeedd ) Position ( 0.7 1.5 8.1 ) Radius ( 0.2 ) )
+			State ( 0.5 LightColour ( ff102030 ) Position ( 0.8 1.5 8.1 ) Azimuth ( 0 10 0 ) Radius ( 0.3 ) ) ) )
+		Light ( LightID ( 1 ) Type ( 1 ) Conditions ( Headlight ( 3 ) Unit ( 3 ) ) States ( 1 State ( 1 LightColour ( ffffffff ) Position ( 0.4 3.5123456 8 ) Azimuth ( 0 0 0 ) Elevation ( 2.123456 0 0 ) Radius ( 500 ) Angle ( 12 ) ) ) )
+		Light ( LightID ( 2 ) Type ( 1 ) States ( 1 State ( 1 LightColour ( ffffffff ) Position ( 0 3.5 8 ) Radius ( 500 ) Angle ( 12 ) ) ) )
+	)
+)
+Engine ( lamp Wagon ( lamp ) Type ( Electric ) MaxPower ( 3200kW ) MaxForce ( 230kN ) MaxVelocity ( 110km/h ) )
+)";
+    write(folder / "lamp.eng", car);
+    // Another whose lamps a mod's companion has, kept by hand.
+    write(folder / "own.eng", car);
+    const std::string by_hand = "Wagon (\r\n\tLights ( 2 # by hand\r\n\t\tLight ( LightID ( 1 ) Type ( 0 ) States ( 1 State ( 1 LightColour ( ff00ff00 ) Azimuth ( 0 5 0 ) Position ( 1.0 2.50 3 ) Radius ( 0.2 ) ) ) )\r\n"
+                                "\t\tLight ( LightID ( 0 ) Type ( 0 ) comment ( the left one ) States ( 1 State ( 1 LightColour ( ff00ff00 ) Radius ( 0.2 ) Position ( -1.0 2.50 3 ) ) ) )\r\n\t)\r\n)\r\n";
+    write(folder / "own.eng.openrts", by_hand);
+    write(folder / "plain.wag", "Wagon ( plain Type ( Freight ) WagonShape ( s.s ) Size ( 3m 4m 14m ) Mass ( 22t ) WheelRadius ( 0.475m ) NumWheels ( 4 ) TripleValveRatio ( 2.5 ) )");
+    fs::create_directories(project);
+    const auto was = tree(game);
+    openrts::core::Vfs vfs;
+    vfs.mount_directory(game);
+    vfs.build_index();
+    editor::UndoStack undo;
+    editor::CarDataModel model;
+    model.set_undo(&undo);
+    model.set_vfs(&vfs);
+    const editor::StockItem lamp{.folder = "Lamp", .name = "lamp", .engine = true}, own{.folder = "Lamp", .name = "own", .engine = true}, plain{.folder = "Lamp", .name = "plain"}, one[] = {lamp};
+    using Place = formats::CarPlace;
+    const auto close = [](const Place& a, const Place& b) {
+        return std::abs(a.x - b.x) < 1e-4f && std::abs(a.y - b.y) < 1e-4f && std::abs(a.z - b.z) < 1e-4f && std::abs(formats::whole_turn(a.yaw - b.yaw)) < 1e-3f && std::abs(a.pitch - b.pitch) < 1e-3f &&
+               std::abs(a.roll - b.roll) < 1e-3f;
+    };
+    const auto at = [&](const editor::StockItem& item, const char* key) {
+        const auto stands = model.standing(item, key);
+        check(stands.has_value(), std::string(key) + " stands somewhere");
+        return stands ? stands->now : Place{};
+    };
+    check(!model.stand(lamp, "load", {.x = 1.0f}, "Load").empty() && model.companions().empty(), "no project: only shown");
+    // The word itself: what is left out is 0; a place as a matrix and back.
+    const auto said = [&](const std::string& words) { return formats::load_wagon(vfs, "Lamp", "plain", false, {}, "Wagon ( " + words + " )").freight_place; };
+    check(said("ORTSFreightAnimPlace ( 0.5 -1.25 )") == Place{.x = 0.5f, .y = -1.25f} && said("ORTSFreightAnimPlace ( )").none() && said("Mass ( 22t )").none() &&
+              said("ORTSFreightAnimPlace ( 1 2 3 90 -5 2.5 )") == Place{1.0f, 2.0f, 3.0f, 90.0f, -5.0f, 2.5f},
+          "the word for its place is read");
+    for (const float yaw : {-170.0f, -90.0f, 0.0f, 35.0f, 180.0f})
+        for (const float pitch : {-80.0f, 0.0f, 12.0f})
+            for (const float roll : {-100.0f, 0.0f, 45.0f}) {
+                const Place place{1.0f, -2.0f, 3.0f, yaw, pitch, roll};
+                const auto matrix = formats::place_matrix(place);
+                check(close(formats::place_of(matrix), place), "a place as a matrix and back: " + std::to_string(yaw) + " " + std::to_string(pitch) + " " + std::to_string(roll));
+            }
+    // Turned to its right, its front is to the right (+x); dipped, down.
+    const auto right = formats::place_matrix({.yaw = 90.0f}), dipped = formats::place_matrix({.pitch = 30.0f});
+    check(std::abs(right[8] - 1.0f) < 1e-5f && std::abs(right[10]) < 1e-5f && std::abs(dipped[9] + 0.5f) < 1e-5f, "which way the turns go");
+    model.set_project(project);
+    check(at(lamp, "load").none() && model.standing(lamp, "load")->leans && !model.standing(lamp, "load")->changed, "the second model where the car's own is");
+    check(at(lamp, "lamp:0") == Place{.x = 0.7f, .y = 1.5f, .z = 8.1f} && !model.standing(lamp, "lamp:0")->leans, "a glow by its first state");
+    check(close(at(lamp, "lamp:1"), {-0.4f, 3.5123456f, -8.0f, 180.0f, 2.123456f, 0.0f}), "a beam of the last car, at its other end");
+    check(!model.standing(lamp, "lamp:3") && !model.standing(lamp, "lamp:") && !model.standing(lamp, "body") && !model.standing(plain, "load") && !model.standing(plain, "lamp:0"), "what the car's data do not place");
+    check(!model.stand(lamp, "body", {.x = 1.0f}, "Body").empty() && undo.size() == 0, "and it is not moved");
+
+    // The second model: its block alone.
+    check(model.stand(lamp, "load", {0.5f, -0.25f, 1.2345678f, 390.0f, 0.0f, 5.0f}, "Load").empty() && undo.size() == 1 && undo.undo_name() == "Moved: Load", "moved in one step: " + undo.undo_name());
+    check(at(lamp, "load") == Place{0.5f, -0.25f, 1.235f, 30.0f, 0.0f, 5.0f} && model.standing(lamp, "load")->changed && model.standing(lamp, "load")->file.none(), "to the millimetre, a turn within half a circle");
+    check(!model.companions().empty() && model.companions().begin()->second == "Wagon (\r\n\tORTSFreightAnimPlace ( 0.5 -0.25 1.235 30 0 5 )\r\n)\r\n",
+          "one block in the companion: " + (model.companions().empty() ? std::string() : model.companions().begin()->second));
+    check(model.stand(lamp, "load", {0.5f, -0.25f, 1.235f, 30.0f, 0.0f, 5.0f}, "Load").empty() && undo.size() == 1, "where it stands: no step");
+    check(model.stand(lamp, "load", {0.5f, -0.25f, 1.235f, 45.0f, 0.0f, 5.0f}, "Load").empty() && undo.undo_name() == "Turned: Load" && undo.undo() && at(lamp, "load").yaw == 30.0f, "turned, and undone");
+    check(undo.undo() && at(lamp, "load").none() && model.companions().empty() && !model.unsaved(), "undone: nothing is said");
+    check(undo.redo() && model.stand_back(lamp, "load", "Load").empty() && undo.undo_name() == "As in the file: Load" && model.companions().empty() && !model.unsaved(), "taken back: nothing is said either");
+
+    // A lamp: the car's lamps are said, its own states moved alike.
+    const auto lights = [&](const editor::StockItem& item) { return model.car(item).lights; };
+    const auto file = model.file(lamp).lights;
+    auto to = at(lamp, "lamp:0");
+    to.x = 1.0f, to.y = 1.7f;
+    check(model.stand(lamp, "lamp:0", to, "Glow 1").empty() && undo.undo_name() == "Moved: Glow 1" && at(lamp, "lamp:0") == to, "a lamp moved");
+    check(std::abs(lights(lamp)[0].states[1].position[0] - 1.1f) < 1e-5f && std::abs(lights(lamp)[0].states[1].position[1] - 1.7f) < 1e-5f && lights(lamp)[0].states[1].azimuth[1] == 10.0f, "its other state with it");
+    check(lights(lamp).size() == 3 && lights(lamp)[0].texture == file[0].texture && lights(lamp)[0].states[1].colour == file[0].states[1].colour && lights(lamp)[1].states[0].position == file[1].states[0].position &&
+              lights(lamp)[1].states[0].elevation == file[1].states[0].elevation && lights(lamp)[1].unit == 3,
+          "the others to the last digit");
+    check(model.changed(lamp) == std::vector<std::string>{"lights"} && model.standing(lamp, "lamp:0")->changed && !model.standing(lamp, "lamp:1")->changed, "the lamps are the project's now");
+    const auto with_one = model.companions();
+    auto turned = at(lamp, "lamp:1");
+    turned.yaw = -170.0f, turned.roll = 20.0f;
+    check(model.stand(lamp, "lamp:1", turned, "Beam 2").empty() && undo.undo_name() == "Turned: Beam 2" && close(at(lamp, "lamp:1"), {-0.4f, 3.5123456f, -8.0f, -170.0f, 2.123456f, 0.0f}) &&
+              std::abs(lights(lamp)[1].states[0].azimuth[1] - 10.0f) < 1e-3f && lights(lamp)[1].states[0].position == file[1].states[0].position,
+          "a beam turned: it does not lean, its place to the last digit");
+    check(undo.undo() && model.companions() == with_one && model.stand_back(lamp, "lamp:0", "Glow 1").empty() && model.companions().empty() && model.changed(lamp).empty(), "the last one taken back: the files' own lamps");
+    // Beside another change, and back with the Inspector's own ways.
+    check(model.stand(lamp, "lamp:2", {0.0f, 3.0f, 8.0f, 0.0f, -5.0f, 0.0f}, "Beam 3").empty() && model.set(one, "mass", number(61500.0)).empty() && model.changed(lamp) == std::vector<std::string>{"mass", "lights"},
+          "a lamp and a mass");
+    check(model.reset(one, {"lights"}).empty() && model.companions().begin()->second == "Wagon (\r\n\tMass ( 61.5t )\r\n)\r\n" && undo.undo() && at(lamp, "lamp:2").y == 3.0f, "the lamps alone taken back");
+    check(model.reset(one).empty() && model.companions().empty(), "everything taken back");
+
+    // Lamps already in a companion: three numbers of them change.
+    check(at(own, "lamp:0").x == -1.0f && at(own, "lamp:1").yaw == 5.0f && lights(own).size() == 2, "a mod's own lamps");
+    check(model.stand(own, "lamp:0", {-1.25f, 2.5f, 3.0f, 0.0f, 12.0f, 0.0f}, "Glow 1").empty(), "one of them moved");
+    auto wanted = by_hand;
+    const std::string left = "Radius ( 0.2 ) Position ( -1.0 2.50 3 )";
+    wanted.replace(wanted.find(left), left.size(), "Radius ( 0.2 ) Position ( -1.25 2.5 3 ) Azimuth ( 0 0 0 ) Elevation ( 12 0 0 )");
+    const auto got = model.companions().empty() ? std::string() : model.companions().begin()->second;
+    check(got == wanted, "only its numbers are others: " + got);
+    check(undo.undo() && model.companions().empty() && model.stand(own, "lamp:1", {1.5f, 2.5f, 3.0f, 5.0f, 0.0f, 0.0f}, "Glow 2").empty() && model.stand_back(own, "lamp:1", "Glow 2").empty() && model.changed(own).empty(),
+          "taken back: as the mod has it");
+    check(model.reset(std::vector{own}).empty() && model.companions().empty(), "nothing left of it");
+
+    // Another program writes into the file meanwhile: both stay, and the step comes back.
+    const auto saved = project / "Trains" / "TRAINSET" / "Lamp" / "lamp.eng.openrts";
+    to = at(lamp, "lamp:0");
+    to.x = 1.0f;
+    check(model.set(one, "mass", number(61500.0)).empty() && model.save().empty() && model.stand(lamp, "lamp:0", to, "Glow 1").empty(), "saved, then a lamp");
+    write(saved, "Wagon (\r\n\tMass ( 61.5t )\r\n\tNumWheels ( 6 ) # by hand\r\n)\r\n");
+    check(model.stand(lamp, "load", {.y = 1.0f}, "Load").empty() && model.car(lamp).wheels == 6 && at(lamp, "lamp:0") == to && at(lamp, "load").y == 1.0f, "another program's words taken, the lamp stays moved");
+    check(undo.undo() && at(lamp, "load").none() && at(lamp, "lamp:0") == to && undo.undo() && at(lamp, "lamp:0").x == 0.7f && model.car(lamp).wheels == 6 && model.car(lamp).mass == 61500.0f, "both undone, the words stay");
+    check(undo.redo() && undo.redo() && at(lamp, "lamp:0") == to && at(lamp, "load").y == 1.0f && model.save().empty() && !model.unsaved(), "done again and saved");
+    {
+        openrts::core::Vfs with;
+        with.mount_directory(game);
+        with.mount_directory(project, {.layer = openrts::core::VfsLayer::mod, .priority = 1});
+        with.build_index();
+        const auto read = formats::load_wagon(with, "Lamp", "lamp", true);
+        check(read.ok() && read.freight_place.y == 1.0f && read.lights.size() == 3 && read.lights[0].states[0].position[0] == 1.0f && read.lights[1].states[0].position == file[1].states[0].position,
+              "the game has both there");
+    }
+    check(tree(game) == was, "the game's files are as they were");
+}
+
 void texts(editor::CarDataModel& model) {
     const auto said = [&](const char* path, const double value) { return editor::car_data_text(*model.field(the_loco, path), number(value)); };
     check(said("mass", 61500.0) == "61.5 t" && said("brakes.max_brake_force", 250000.0) == "250 kN" && said("engine.max_velocity", 100.0 / 3.6) == "100 km/h" && said("length", 14.73) == "14.73 m",
@@ -701,6 +834,7 @@ int main(int argc, char** argv) {
         check(fresh.reset(items).empty() && fresh.set(items, "mass", number(30000.0)).empty() && fresh.reset(both).empty() && !fresh.unsaved(), "a car as in its files put back to them");
     }
     project_writings(vfs, root);
+    standings(root);
 
     // The governor's pair: one said, the rules leave both to the companion.
     check(model.set(one_bare, "engine.main_reservoir_max", number(8.5)).empty(), "one of the governor's pressures");

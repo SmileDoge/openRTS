@@ -93,8 +93,8 @@ public:
     // It says nothing, not a comment: no file is needed.
     [[nodiscard]] bool empty() const;
 
-    // A companion can keep this value (Name, the lamps and the engine's own
-    // files are not among those).
+    // A companion can keep this value (Name, the lamps, which put_light
+    // keeps, and the engine's own files are not among those).
     [[nodiscard]] static bool keeps(std::string_view path);
     // The two are said together: in one block (the sides of Size, all of
     // both couplers), or the governor's two pressures, which the stock rules
@@ -117,6 +117,14 @@ public:
     bool set(const CarSource& source, std::string_view path, const CarValue& value);
     // The files' own value back.
     void reset(const CarSource& source, std::string_view path);
+
+    // The lamps (Lights, RTSLights) stand here all together, as the game's
+    // inspector keeps them (write_lights). `lights`: every one the car has;
+    // the one of `index` is where its states now say. Lamps there already
+    // stay to the letter but for that one's Position, Azimuth and Elevation.
+    void put_light(const CarSource& source, const std::vector<LightDefinition>& lights, std::size_t index);
+    // The files' own lamps back.
+    void reset_lights(const CarSource& source);
 
     // The same words, whatever blank text parts them, an empty Wagon ( ) and
     // the like left out: nothing differs for the game.

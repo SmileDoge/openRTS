@@ -9,9 +9,11 @@
 
 #include <imgui.h>
 #include <imgui_internal.h>
+#include <ImGuizmo.h>
 
 #include <algorithm>
 #include <cfloat>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -83,6 +85,33 @@ void plate_text(ImDrawList* draw, const ImVec2 at, const char* text) {
     return seed;
 }
 
+// Who has the place of a part the car's own data say nothing of; null: it
+// has none, or it is said elsewhere (a coupler's: the car's length).
+[[nodiscard]] const char* placed_by(const CarTree& tree, const CarPart& part) {
+    switch (part.kind) {
+    case CarPartKind::car:
+    case CarPartKind::model:
+    case CarPartKind::group:
+    case CarPartKind::coupler: return nullptr;
+    default: break;
+    }
+    const bool of_model = !part.nodes.empty() && part.model >= 0 && tree.models[static_cast<std::size_t>(part.model)].role != CarModel::Role::object;
+    return !of_model ? tr("Placed by the model's .sd: only shown here") : tr("Stands in the model itself: only shown here");
+}
+
+// A place for MCP: its six numbers, what the files have when it is another.
+[[nodiscard]] json5::Value place_json(const CarDataModel::Standing& standing) {
+    const auto numbers = [](const formats::CarPlace& place) {
+        auto out = mcp::object_value();
+        for (const auto& [name, value] : {std::pair{"x", place.x}, std::pair{"y", place.y}, std::pair{"z", place.z}, std::pair{"yaw", place.yaw}, std::pair{"pitch", place.pitch}, std::pair{"roll", place.roll}})
+            mcp::set_member(out, name, mcp::number_value(std::round(static_cast<double>(value) * 1e4) / 1e4));
+        return out;
+    };
+    auto out = numbers(standing.now);
+    if (standing.changed) mcp::set_member(out, "file", numbers(standing.file));
+    return out;
+}
+
 [[nodiscard]] std::string companion_name(const StockItem& item) {
     return core::fold_case(formats::wagon_override_path(item.folder, item.name, item.engine).str());
 }
@@ -103,8 +132,12 @@ void CarView::update(CarViewFrame frame) {
     std::erase_if(left_, [](auto& one) { return !one.valid() || one.wait_for(std::chrono::seconds(0)) == std::future_status::ready; });
     if (!item_) return;
     if (reading_.valid() && reading_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) took_tree(reading_.get());
-    // The cars stand by the data of now, whatever is still being read.
-    if (frame_.data && placed_revision_ != frame_.data->revision()) place_cars();
+    // The cars and what the data place on them stand by the data of now,
+    // whatever is still being read.
+    if (frame_.data && placed_revision_ != frame_.data->revision()) {
+        place_cars();
+        if (tree_ && stand_parts(*tree_, frame_.data->car(*item_))) mark_chosen();
+    }
     if (!frame_.data || !frame_.held || reading_.valid()) return;
     // The project's data of it changed, or the game's files are others (a
     // route's own): read again, the old tree stays till then.
@@ -157,6 +190,7 @@ void CarView::took_tree(CarTree tree) {
     const bool first = !tree_;
     tree_ = std::move(tree);
     ++tree_count_;
+    if (frame_.data) (void)stand_parts(*tree_, frame_.data->car(*item_)); // moved while it was read
     if (first) {
         opened_ = {"car"};
         place_eyes();
@@ -189,6 +223,8 @@ void CarView::close() {
     item_.reset();
     planes_ = false;
     plane_held_ = 0;
+    moved_.reset();
+    typing_ = gizmo_over_ = gizmo_held_ = eye_held_ = false;
     tree_.reset();
     chosen_.clear();
     chosen_part_ = -1;
@@ -378,6 +414,151 @@ bool CarView::planes(const CarEye& seen, const ImVec2 corner, const bool hovered
     return busy;
 }
 
+// What the car's own data place: a lamp, its second model
+
+std::optional<CarDataModel::Standing> CarView::standing() const {
+    if (!tree_ || !item_ || !frame_.data || chosen_part_ <= 0) return std::nullopt;
+    return frame_.data->standing(*item_, chosen_);
+}
+
+void CarView::take_moved() {
+    typing_ = false;
+    const auto place = std::exchange(moved_, std::nullopt);
+    if (!place || !tree_ || chosen_part_ <= 0) return;
+    if (const auto error = frame_.data->stand(*item_, chosen_, *place, tree_->parts[static_cast<std::size_t>(chosen_part_)].name); !error.empty())
+        look::toast(look::Icon::error, error, look::Tone::bad);
+}
+
+// The map's keys of the same tools.
+void CarView::tool_keys() {
+    if (!frame_.choose_tool) return;
+    for (const auto& [key, tool] : {std::pair{ImGuiKey_Q, Tool::select}, std::pair{ImGuiKey_W, Tool::move}, std::pair{ImGuiKey_E, Tool::rotate}})
+        if (ImGui::Shortcut(key)) frame_.choose_tool(tool), frame_.tool = tool;
+}
+
+// The chosen one's gizmo, the map's own: the arrows move it, the rings turn
+// it, by the same steps, along the car's axes or its own.
+void CarView::gizmo(const CarEye& seen, const ImVec2 corner) {
+    const auto standing = this->standing();
+    const bool tool = frame_.tool == Tool::move || frame_.tool == Tool::rotate;
+    if (!standing || typing_ || (!tool && !gizmo_held_) || !frame_.data->locked(*item_).empty()) {
+        gizmo_over_ = gizmo_held_ = false;
+        return;
+    }
+    static constexpr Snapping none;
+    const auto& snap = frame_.snap ? *frame_.snap : none;
+    if (!gizmo_held_) {
+        gizmo_turns_ = frame_.tool == Tool::rotate;
+        gizmo_from_ = gizmo_pivot_ = car_place_matrix(standing->now);
+        if (snap.space == Space::world)
+            for (int k = 0; k < 3; ++k) gizmo_pivot_[k] = glm::mat4{1.0f}[k];
+        gizmo_now_ = gizmo_pivot_;
+    }
+    // A lamp is the same however it leans about its own beam.
+    const bool leans = standing->leans || snap.space == Space::world;
+    const auto operation = !gizmo_turns_ ? ImGuizmo::TRANSLATE : ImGuizmo::OPERATION(ImGuizmo::ROTATE_X | ImGuizmo::ROTATE_Y | (leans ? ImGuizmo::ROTATE_Z : 0));
+    const bool snapping = snap.on != ImGui::GetIO().KeyCtrl; // Ctrl: the other way
+    const float step = gizmo_turns_ ? snap.rotate : snap.move, steps[3] = {step, step, step};
+    const auto view = seen.view(), projection = seen.projection(width_, height_);
+    ImGuizmo::SetOrthographic(false);
+    ImGuizmo::SetDrawlist();
+    ImGuizmo::SetRect(corner.x, corner.y, width_, height_);
+    ImGuizmo::PushID(0x0ca27);
+    if (gizmo_held_ && !moved_) {
+        // Given up (Esc): it lets go of the button too.
+        ImGuizmo::Enable(false);
+        ImGuizmo::Enable(true);
+        gizmo_held_ = gizmo_over_ = false;
+        ImGuizmo::PopID();
+        return;
+    }
+    ImGuizmo::Manipulate(&view[0][0], &projection[0][0], operation, snap.space == Space::world ? ImGuizmo::WORLD : ImGuizmo::LOCAL, &gizmo_now_[0][0], nullptr,
+                         snapping ? steps : nullptr);
+    const bool held = ImGuizmo::IsUsing();
+    gizmo_over_ = ImGuizmo::IsOver();
+    ImGuizmo::PopID();
+    if (held) {
+        dragged_ = true; // the click chooses nothing
+        const auto place = car_place_of(gizmo_now_ * glm::inverse(gizmo_pivot_) * gizmo_from_);
+        auto now = standing->now;
+        if (gizmo_turns_) now.yaw = place.yaw, now.pitch = place.pitch, now.roll = standing->leans ? place.roll : now.roll;
+        else now.x = place.x, now.y = place.y, now.z = place.z;
+        moved_ = now;
+    } else if (gizmo_held_) {
+        take_moved();
+    }
+    gizmo_held_ = held;
+}
+
+// The lamps while one of them, or all of them, are chosen: a point at each,
+// to be chosen by a click; the chosen one's glow in its size, or its beam.
+// The part under the pointer, -1 none.
+std::int32_t CarView::lamps(const CarEye& seen, const ImVec2 corner, const bool hovered) {
+    if (!tree_ || !item_ || chosen_part_ <= 0) return -1;
+    const auto& chosen = tree_->parts[static_cast<std::size_t>(chosen_part_)];
+    const bool one = chosen.kind == CarPartKind::lamp;
+    if (!one && (chosen.kind != CarPartKind::group || chosen.children.empty() || tree_->parts[static_cast<std::size_t>(chosen.children.front())].kind != CarPartKind::lamp)) return -1;
+    const auto& lights = frame_.data->car(*item_).lights;
+    const auto& mouse = ImGui::GetIO().MousePos;
+    auto* draw = ImGui::GetWindowDrawList();
+    const auto at = [&](const glm::vec3& point) -> std::optional<ImVec2> {
+        const auto pixel = seen.pixel(point, width_, height_);
+        if (!pixel) return std::nullopt;
+        return ImVec2{corner.x + pixel->x, corner.y + pixel->y};
+    };
+    std::int32_t under = -1;
+    float nearest_one = look::px(9.0f);
+    struct Point {
+        std::int32_t part;
+        ImVec2 at;
+        ImVec4 colour;
+    };
+    std::vector<Point> points;
+    const auto& group = one ? tree_->parts[static_cast<std::size_t>(chosen.parent)] : chosen;
+    for (const auto index : group.children) {
+        const auto& part = tree_->parts[static_cast<std::size_t>(index)];
+        const auto number = static_cast<std::size_t>(std::atoi(part.key.c_str() + part.key.find(':') + 1));
+        if (part.kind != CarPartKind::lamp || number >= lights.size() || lights[number].states.empty()) continue;
+        const auto& light = lights[number];
+        const auto& state = light.states.front();
+        const bool is_chosen = index == chosen_part_;
+        const auto place = is_chosen && moved_ ? *moved_ : formats::light_place(light, state);
+        const auto pixel = at({place.x, place.y, place.z});
+        const ImVec4 colour{static_cast<float>(state.colour >> 16 & 255u) / 255.0f, static_cast<float>(state.colour >> 8 & 255u) / 255.0f, static_cast<float>(state.colour & 255u) / 255.0f, 1.0f};
+        if (is_chosen) {
+            // A ring facing the eye round a glow; a beam's cone, not longer
+            // than an eye takes in at once.
+            const auto stands = car_place_matrix(place);
+            const auto middle = glm::vec3{stands[3]}, ahead = glm::vec3{stands[2]};
+            const float length = std::clamp(state.radius, 0.5f, 2.4f);
+            const float wide = light.type == 0 ? std::clamp(state.radius, 0.03f, 1.0f) : length * std::tan(glm::radians(std::clamp(state.angle, 4.0f, 60.0f)));
+            const auto centre = light.type == 0 ? middle : middle + ahead * length;
+            const auto side = light.type == 0 ? seen.right : glm::vec3{stands[0]}, over = light.type == 0 ? seen.up : glm::vec3{stands[1]};
+            constexpr int steps = 32;
+            std::vector<ImVec2> ring;
+            for (int k = 0; k < steps; ++k) {
+                const float turn = 2.0f * std::numbers::pi_v<float> * static_cast<float>(k) / static_cast<float>(steps);
+                const auto rim = at(centre + (side * std::cos(turn) + over * std::sin(turn)) * wide);
+                if (!rim) continue;
+                ring.push_back(*rim);
+                if (light.type != 0 && k % (steps / 4) == 0 && pixel) draw->AddLine(*pixel, *rim, look::u32(look::colour::accent_hovered, 0.75f), look::px(1.2f));
+            }
+            if (ring.size() == steps) draw->AddPolyline(ring.data(), steps, look::u32(look::colour::accent_hovered, 0.95f), ImDrawFlags_Closed, look::px(1.5f));
+        }
+        if (!pixel) continue;
+        if (const float far_off = std::hypot(mouse.x - pixel->x, mouse.y - pixel->y); hovered && !is_chosen && far_off < nearest_one) under = index, nearest_one = far_off;
+        points.push_back({index, *pixel, colour});
+    }
+    for (const auto& point : points) {
+        const bool lit = point.part == under, is_chosen = point.part == chosen_part_;
+        const float size = look::px(lit ? 6.0f : 4.5f);
+        draw->AddCircleFilled(point.at, size + look::px(1.5f), look::u32(lit || is_chosen ? look::colour::accent_hovered : look::colour::base, 0.9f));
+        draw->AddCircleFilled(point.at, size, ImGui::GetColorU32(point.colour));
+    }
+    if (under >= 0) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+    return under;
+}
+
 void CarView::look_at_chosen() {
     if (!tree_) return;
     if (chosen_part_ <= 0) {
@@ -445,6 +626,7 @@ std::int32_t CarView::part_at(const float x, const float y) const {
 // The choice
 
 bool CarView::choose(const std::string_view key) {
+    if (key != chosen_) moved_.reset(), typing_ = false;
     chosen_part_ = -1;
     chosen_ = std::string(key);
     if (!key.empty()) {
@@ -462,6 +644,24 @@ bool CarView::choose(const std::string_view key) {
     }
     mark_chosen();
     return true;
+}
+
+std::int32_t CarView::chosen_lamp() const {
+    constexpr std::string_view lamp = "lamp:";
+    std::int32_t out = -1;
+    if (item_ && chosen_.starts_with(lamp)) std::from_chars(chosen_.data() + lamp.size(), chosen_.data() + chosen_.size(), out);
+    return out;
+}
+
+void CarView::escape() {
+    if (plane_held_ != 0 || plane_dropped_) return; // planes() lets it go
+    if (!moved_ && !gizmo_held_) {
+        (void)choose("");
+        return;
+    }
+    // The gizmo sees itself let go; a number's field too.
+    moved_.reset();
+    if (std::exchange(typing_, false)) ImGui::ClearActiveID();
 }
 
 // What the picture outlines for the choice: its nodes, a group's all its
@@ -507,7 +707,9 @@ void CarView::mark_chosen() {
         if (std::none_of(outlined_.begin(), outlined_.end(), [&](const std::int32_t node) { return nodes[static_cast<std::size_t>(node)].drawn(); })) outlined_.clear();
     }
     if (low.x <= high.x) whole_low_ = low, whole_high_ = high;
-    if (outlined_.empty() && low.x <= high.x) box_low_ = low - glm::vec3{0.01f}, box_high_ = high + glm::vec3{0.01f};
+    // (A lamp has its own mark: lamps().)
+    const bool lamp = tree_->parts[static_cast<std::size_t>(chosen_part_)].kind == CarPartKind::lamp;
+    if (outlined_.empty() && !lamp && low.x <= high.x) box_low_ = low - glm::vec3{0.01f}, box_high_ = high + glm::vec3{0.01f};
 }
 
 // The tree
@@ -585,6 +787,7 @@ void CarView::draw_tree() {
         return;
     }
     if (ImGui::Shortcut(ImGuiKey_F)) look_at_chosen();
+    tool_keys();
     ImGui::SetNextItemWidth(-FLT_MIN);
     look::search_field("##car_parts", tr("Search among the car's parts"), search_, sizeof search_);
     if (ImGui::BeginChild("##car_tree", {0.0f, 0.0f}, ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar)) {
@@ -641,11 +844,16 @@ void CarView::picture() {
     const auto room = ImGui::GetContentRegionAvail();
     width_ = std::floor((std::max)(room.x, em * 8.0f));
     height_ = std::floor((std::max)(room.y, em * 6.0f));
-    ImGui::InvisibleButton("##car", {width_, height_}, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonMiddle | ImGuiButtonFlags_MouseButtonRight);
-    const bool hovered = ImGui::IsItemHovered(), active = ImGui::IsItemActive();
+    // Over the gizmo's handles the left button is its own: ImGuizmo takes a
+    // click only where no item is under the pointer.
+    const bool to_gizmo = (gizmo_over_ || gizmo_held_) && !eye_held_ && !ImGui::IsMouseDown(ImGuiMouseButton_Right) && !ImGui::IsMouseDown(ImGuiMouseButton_Middle);
+    if (to_gizmo) ImGui::Dummy({width_, height_});
+    else ImGui::InvisibleButton("##car", {width_, height_}, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonMiddle | ImGuiButtonFlags_MouseButtonRight);
+    const bool hovered = ImGui::IsItemHovered(), active = !to_gizmo && ImGui::IsItemActive();
+    eye_held_ = active;
     const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
     ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);
-    if (ImGui::IsItemActivated()) dragged_ = false;
+    if (!to_gizmo && ImGui::IsItemActivated()) dragged_ = false;
     auto& eye = this->eye();
     const bool inside = shown_ == Shown::cab;
     const bool holds = plane_held_ != 0 || plane_dropped_; // a coupling plane has the mouse, not the eye
@@ -695,6 +903,7 @@ void CarView::picture() {
         car.high = box_high_;
         car.key = mark_key_;
         car.index = scene_.cars.size() / 2;
+        if (moved_ && chosen_ == "load") car.moved = chosen_, car.moved_at = *moved_;
         ConsistViewAsk ask;
         ask.kind = ConsistViewAsk::Kind::car;
         ask.car = &car;
@@ -733,13 +942,17 @@ void CarView::picture() {
                     draw->AddLine({a.x + one->x, a.y + one->y}, {a.x + other->x, a.y + other->y}, look::u32(look::colour::accent_hovered, 0.55f), look::px(1.0f));
         draw->PopClipRect();
     }
-    draw->PushClipRect(a, b, true);
-    const bool on_plane = planes(car_eye(eye.target, eye.yaw, eye.pitch, eye.distance), a, hovered);
-    draw->PopClipRect();
     // Chosen by a click; what is under the pointer named.
-    const bool clicked = ImGui::IsItemDeactivated() && !dragged_ && ImGui::IsMouseReleased(ImGuiMouseButton_Left);
-    const bool twice = hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
-    const auto under = tree_ && !on_plane && ((hovered && !active) || clicked || twice) ? part_at((io.MousePos.x - a.x) / width_, (io.MousePos.y - a.y) / height_) : -1;
+    const bool clicked = !to_gizmo && ImGui::IsItemDeactivated() && !dragged_ && ImGui::IsMouseReleased(ImGuiMouseButton_Left);
+    const bool twice = hovered && !to_gizmo && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
+    draw->PushClipRect(a, b, true);
+    const auto seen_from = car_eye(eye.target, eye.yaw, eye.pitch, eye.distance);
+    const bool on_plane = planes(seen_from, a, hovered && !to_gizmo);
+    const bool pointing = !on_plane && !to_gizmo && ((hovered && !active) || clicked || twice);
+    const auto lamp = lamps(seen_from, a, pointing);
+    gizmo(seen_from, a);
+    draw->PopClipRect();
+    const auto under = lamp >= 0 ? lamp : tree_ && pointing && !gizmo_over_ ? part_at((io.MousePos.x - a.x) / width_, (io.MousePos.y - a.y) / height_) : -1;
     if ((clicked && !on_plane) || (twice && under > 0)) (void)choose(under > 0 ? tree_->parts[static_cast<std::size_t>(under)].key : std::string());
     if (twice && under > 0) look_at_chosen();
     if (!tree_ || shown.loading > 0 || reading_.valid()) {
@@ -748,7 +961,8 @@ void CarView::picture() {
     }
     if (under > 0 && !active) plate_text(draw, {a.x + em * 0.6f, b.y - em * 1.6f}, tree_->parts[static_cast<std::size_t>(under)].name.c_str());
     else if (!active) {
-        const char* text = inside ? tr("Drag: look round. Wheel: forward.") : tr("Drag: look round. Wheel: closer.");
+        const bool can_move = frame_.tool != Tool::move && frame_.tool != Tool::rotate && standing() && frame_.data->locked(*item_).empty();
+        const char* text = can_move ? tr("W: move it. E: turn it.") : inside ? tr("Drag: look round. Wheel: forward.") : tr("Drag: look round. Wheel: closer.");
         if (shown.texture) plate_text(draw, {a.x + em * 0.6f, b.y - em * 1.6f}, text);
         else draw->AddText({a.x + em * 0.6f, b.y - em * 1.6f}, look::u32(look::colour::text_dim), text);
     }
@@ -764,6 +978,7 @@ void CarView::draw_studio() {
     if (ImGui::Begin(title.c_str(), &open)) {
         drawn_ = true;
         if (ImGui::Shortcut(ImGuiKey_F)) look_at_chosen();
+        tool_keys();
         picture_buttons();
         picture();
     }
@@ -772,6 +987,53 @@ void CarView::draw_studio() {
 }
 
 // The Inspector
+
+// Where the chosen part stands, as the map's Inspector has an object's: the
+// place, then the turns about the same axes (up and down, about the
+// vertical, to its side).
+void CarView::place_rows() {
+    const auto standing = this->standing();
+    const bool locked = !frame_.data->locked(*item_).empty();
+    auto place = moved_ ? *moved_ : standing->now;
+    const auto row = [&](const char* id, const char* label, const std::array<float*, 3>& numbers, const int count, const float speed, const char* format) {
+        double values[3]{};
+        for (std::size_t k = 0; k < 3; ++k) values[k] = std::abs(*numbers[k]) < 0.0005f ? 0.0 : static_cast<double>(*numbers[k]);
+        const double before[3]{values[0], values[1], values[2]};
+        look::form_wide(label);
+        if (look::drag_axes(id, values, count, speed, format, locked)) {
+            for (std::size_t k = 0; k < 3; ++k)
+                if (values[k] != before[k]) *numbers[k] = static_cast<float>(values[k]);
+            moved_ = place;
+            typing_ = true;
+        }
+        if (typing_ && ImGui::IsItemDeactivated()) take_moved();
+    };
+    look::begin_form("##place", 0.40f);
+    row("##at", tr("Stands at, m"), {&place.x, &place.y, &place.z}, 3, 0.005f, "%.3f");
+    row("##turned", tr("Turned by, degrees"), {&place.pitch, &place.yaw, &place.roll}, standing->leans ? 3 : 2, 0.25f, "%.2f");
+    look::end_form();
+    if (!standing->changed || locked) return;
+    const auto& name = tree_->parts[static_cast<std::size_t>(chosen_part_)].name;
+    if (ImGui::SmallButton(look::label(look::Icon::undo, tr("Revert")).c_str())) {
+        moved_.reset(), typing_ = false;
+        if (const auto error = frame_.data->stand_back(*item_, chosen_, name); !error.empty()) look::toast(look::Icon::error, error, look::Tone::bad);
+    }
+    const auto& file = standing->file;
+    const auto &now = standing->now;
+    std::string was;
+    char text[96];
+    if (file.x != now.x || file.y != now.y || file.z != now.z) {
+        std::snprintf(text, sizeof text, "%.3f  %.3f  %.3f", static_cast<double>(file.x), static_cast<double>(file.y), static_cast<double>(file.z));
+        was = trf("in the file: %s", text);
+    }
+    if (file.yaw != now.yaw || file.pitch != now.pitch || file.roll != now.roll) {
+        std::snprintf(text, sizeof text, standing->leans ? "%.2f\xC2\xB0  %.2f\xC2\xB0  %.2f\xC2\xB0" : "%.2f\xC2\xB0  %.2f\xC2\xB0", static_cast<double>(file.pitch), static_cast<double>(file.yaw), static_cast<double>(file.roll));
+        was = was.empty() ? trf("in the file: %s", text) : was + "\n" + text;
+    }
+    // Beside the button where the numbers fit whole, else under it.
+    ui::same_line_if_fits(ImGui::CalcTextSize(was.c_str()).x);
+    ui::wrapped_hint(was.c_str());
+}
 
 bool CarView::draw_part() {
     if (!tree_ || chosen_part_ <= 0 || !frame_.panel) return false;
@@ -793,8 +1055,10 @@ bool CarView::draw_part() {
             look::end_form();
         }
         if (!part.fields.empty()) frame_.panel->draw_part(std::span(&*item_, 1), part.fields, path);
+        if (standing()) place_rows();
+        else if (const auto* by = placed_by(*tree_, part)) look::hint(by);
         if (look::button(look::Icon::centre, tr("Show the chosen"))) look_at_chosen();
-        ImGui::SameLine();
+        ui::same_line_if_fits(look::button_width(look::Icon::none, tr("To the whole car"), {.quiet = true}));
         if (look::button(look::Icon::none, tr("To the whole car"), {.quiet = true})) (void)choose("");
     }
     look::end_card();
@@ -802,7 +1066,10 @@ bool CarView::draw_part() {
 }
 
 void CarView::end_frame() {
+    // A number let go by its window going away.
+    if (typing_ && !ImGui::IsAnyItemActive()) take_moved();
     const bool drawn = std::exchange(drawn_, false);
+    if (!drawn && gizmo_held_) gizmo_held_ = gizmo_over_ = false, moved_.reset();
     if (drawn) {
         held_ = true;
         unseen_since_ = ImGui::GetTime();
@@ -836,6 +1103,7 @@ std::string CarView::state_json() const {
         mcp::set_member(state, "cab", mcp::boolean_value(has_cab()));
     }
     mcp::set_member(state, "chosen", mcp::string_value(chosen_));
+    if (const auto stands = standing()) mcp::set_member(state, "place", place_json(*stands));
     mcp::set_member(state, "shown", mcp::string_value(shown_key(shown_)));
     mcp::set_member(state, "coupled", mcp::boolean_value(planes_));
     const auto& eye = this->eye();
@@ -1005,6 +1273,43 @@ void CarView::add_tools(mcp::Endpoint& endpoint, std::function<void(const StockI
                     for (int k = 0; k < 3; ++k)
                         if (target->items[static_cast<std::size_t>(k)].is_number()) seen.target[k] = static_cast<float>(target->items[static_cast<std::size_t>(k)].number);
                 reply(mcp::text_result(state_json()));
+            },
+    });
+    endpoint.add_tool({
+        .name = "car_place",
+        .title = "Where a part of the open car stands",
+        .description = "Moves or turns what the car's own data place: a lamp (\"lamp:0\"), its second model (\"load\"). Into the open project, one step of "
+                       "the undo, as the gizmo in the Studio does; the game's files are not written. Only what is given changes: x, y, z (metres in the "
+                       "car: x right, y up, z its front), yaw (about the vertical, 180 backwards), pitch (up and down, a positive one dips), roll (to its side; "
+                       "a lamp has none), degrees. revert true: where the files have it. With the part alone: where it stands now, and in the files.",
+        .input_schema = object_schema({{"part", typed_schema("string", "Its key in car_tree (left out: the chosen part).")},
+                                       {"x", typed_schema("number", "Metres to the right.")},
+                                       {"y", typed_schema("number", "Metres up.")},
+                                       {"z", typed_schema("number", "Metres to the front.")},
+                                       {"yaw", typed_schema("number", "Degrees about the vertical.")},
+                                       {"pitch", typed_schema("number", "Degrees up and down.")},
+                                       {"roll", typed_schema("number", "Degrees to its side.")},
+                                       {"revert", typed_schema("boolean", "As in the car's files.")}}),
+        .changes = true,
+        .call =
+            [this](const json5::Value& args, const mcp::Reply& reply) {
+                if (!item_) return reply(mcp::text_result("no car is open: car_open", true));
+                if (!tree_) return reply(mcp::text_result("its files are still being read", true));
+                const auto* named = args.find("part");
+                const auto key = named && named->is_string() ? named->string : chosen_;
+                const auto part = tree_->find(key);
+                const auto stands = frame_.data->standing(*item_, key);
+                if (part < 0 || !stands) return reply(mcp::text_result(key.empty() ? "name a part: car_tree lists them" : key + ": the car's data do not place it", true));
+                const auto& name = tree_->parts[static_cast<std::size_t>(part)].name;
+                auto place = stands->now;
+                bool given = false;
+                for (const auto& [word, number] : {std::pair{"x", &place.x}, std::pair{"y", &place.y}, std::pair{"z", &place.z}, std::pair{"yaw", &place.yaw}, std::pair{"pitch", &place.pitch}, std::pair{"roll", &place.roll}})
+                    if (const auto* value = args.find(word); value && value->is_number()) *number = static_cast<float>(value->number), given = true;
+                std::string error;
+                if (const auto* back = args.find("revert"); back && back->is_boolean() && back->boolean) error = frame_.data->stand_back(*item_, key, name);
+                else if (given) error = frame_.data->stand(*item_, key, place, name);
+                if (!error.empty()) return reply(mcp::text_result(error, true));
+                reply(mcp::text_result(json5::write(place_json(*frame_.data->standing(*item_, key)), {.strict = true})));
             },
     });
 }

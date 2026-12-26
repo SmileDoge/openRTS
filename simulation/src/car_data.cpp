@@ -70,6 +70,16 @@ void describe(reflect::Type<BrakeEquipment>& type) {
     type.field("freight_full_mass", &BrakeEquipment::freight_full_mass, {.label = "A full load", .unit = "kg", .min = 0.0, .group = "Car"});
 }
 
+void describe(reflect::Type<CarPlace>& type) {
+    type.name("PlaceData");
+    type.field("x", &CarPlace::x, {.label = "It stands to the right by", .unit = "m"});
+    type.field("y", &CarPlace::y, {.label = "It stands higher by", .unit = "m"});
+    type.field("z", &CarPlace::z, {.label = "It stands forward by", .unit = "m"});
+    type.field("yaw", &CarPlace::yaw, {.label = "It is turned by", .unit = "°"});
+    type.field("pitch", &CarPlace::pitch, {.label = "It dips by", .unit = "°"});
+    type.field("roll", &CarPlace::roll, {.label = "It leans by", .unit = "°"});
+}
+
 void describe(reflect::Type<LightState>& type) {
     type.name("LightStateData");
     type.field("colour", &LightState::colour);
@@ -195,6 +205,7 @@ void describe(reflect::Type<WagonDefinition>& type) {
     type.field("hv_bus", &WagonDefinition::hv_bus, {.label = "High voltage bus", .spawn = true, .group = "Cables", .items = "at the front|at the rear"});
     type.field("shape", &WagonDefinition::shape, {.label = "Model", .asset = "model", .spawn = true, .group = "Models and sounds", .essential = true});
     type.field("freight_shape", &WagonDefinition::freight_shape, {.label = "A second model on it", .asset = "model", .spawn = true, .group = "Models and sounds"});
+    type.field("freight_place", &WagonDefinition::freight_place, {.label = "Where the second model stands", .spawn = true, .group = "Models and sounds"});
     type.field("interior", &WagonDefinition::interior, {.label = "Salon's model", .asset = "model", .spawn = true, .group = "Models and sounds"});
     type.field("interior_flipped", &WagonDefinition::interior_flipped, {.label = "Salon turned round", .spawn = true, .group = "Models and sounds"});
     type.field("sound", &WagonDefinition::sound, {.label = "Sound outside", .asset = "sound", .spawn = true, .group = "Models and sounds"});

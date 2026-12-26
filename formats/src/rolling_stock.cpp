@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
+#include <cmath>
 #include <cstdio>
 #include <vector>
 
@@ -272,6 +274,15 @@ std::vector<TextRange> blocks(std::string_view text, std::string_view keyword, T
         from = b->end + 1;
         if (from >= within.end) break;
     }
+    return out;
+}
+
+// openRTS's own places: x y z (m) yaw pitch roll (degrees), each left out
+// as 0.
+CarPlace read_place(Values v) {
+    CarPlace out;
+    for (float* value : {&out.x, &out.y, &out.z}) *value = static_cast<float>(std::clamp(v.atof(), -1000.0, 1000.0));
+    for (float* value : {&out.yaw, &out.pitch, &out.roll}) *value = static_cast<float>(std::clamp(v.atof(), -3600.0, 3600.0));
     return out;
 }
 
@@ -618,6 +629,7 @@ WagonDefinition parse_wagon(const std::string_view bytes) {
     wagon.shape = values(t, "rtswagonshape").token();
     if (wagon.shape.empty()) wagon.shape = values(t, "wagonshape").token();
     wagon.freight_shape = values(t, "freightanim").token();
+    if (auto place = values(t, "ortsfreightanimplace"); place.found()) wagon.freight_place = read_place(place);
 
     auto size = values(t, "size");
     wagon.width = static_cast<float>(size.atof());
@@ -1036,8 +1048,10 @@ std::string write_lights(const std::vector<LightDefinition>& lights) {
     const auto numbers = [&](const char* name, std::initializer_list<float> values) {
         std::string out = std::string(" ") + name + " (";
         for (const float v : values) {
-            std::snprintf(buffer, sizeof buffer, " %.6g", static_cast<double>(v));
-            out += buffer;
+            // As few digits as bring the same number back.
+            const auto done = std::to_chars(buffer, buffer + sizeof buffer, std::isfinite(v) ? v : 0.0f, std::chars_format::fixed);
+            out += ' ';
+            out.append(buffer, done.ptr);
         }
         return out + " )";
     };
@@ -1079,6 +1093,29 @@ std::string write_lights(const std::vector<LightDefinition>& lights) {
 std::string set_override_lights(const std::string_view text, const std::optional<std::vector<LightDefinition>>& lights) {
     const auto rest = without_light_blocks(text);
     return set_override_line(rest, "\x01", lights ? write_lights(*lights) : std::string{});
+}
+
+namespace {
+
+// RTS writes a beam of the train's last car as if at its front.
+bool turned_round(const LightDefinition& light) noexcept {
+    return light.type != 0 && (light.unit == 3 || light.unit == 5);
+}
+
+} // namespace
+
+CarPlace light_place(const LightDefinition& light, const LightState& state) noexcept {
+    CarPlace out{state.position[0], state.position[1], state.position[2], state.azimuth[1], state.elevation[0], 0.0f};
+    if (turned_round(light)) out.x = 0.0f - out.x, out.z = 0.0f - out.z, out.yaw += 180.0f;
+    out.yaw = whole_turn(out.yaw);
+    return out;
+}
+
+void place_light(const LightDefinition& light, LightState& state, const CarPlace& place) noexcept {
+    const float round = turned_round(light) ? -1.0f : 1.0f;
+    state.position = {round * place.x + 0.0f, place.y, round * place.z + 0.0f}; // (no "-0")
+    state.azimuth[1] = whole_turn(place.yaw + (round < 0.0f ? 180.0f : 0.0f));
+    state.elevation[0] = place.pitch;
 }
 
 std::string set_override_distributor(const std::string_view text, const BrakeDistributor distributor) {

@@ -139,8 +139,23 @@ public:
     // One bit of a value that is a set of them (meta.bits), each car's
     // others left as they are; one step.
     std::string set_bit(std::span<const StockItem> items, const std::vector<std::string>& paths, unsigned bit, bool on);
-    // Back to what the files say (no `paths`: every field).
+    // Back to what the files say (no `paths`: every field and every lamp).
     std::string reset(std::span<const StockItem> items, const std::vector<std::string>& paths = {});
+
+    // What stands in the car where its own data say, by its part's key in
+    // the car's tree (part_place, car_tree.hpp): its second model, a lamp.
+    struct Standing {
+        formats::CarPlace now, file; // with the project's data, and without them
+        bool changed = false;        // the project has it elsewhere
+        bool leans = true;           // it may lean to its side (a lamp cannot)
+    };
+    [[nodiscard]] std::optional<Standing> standing(const StockItem& item, std::string_view key);
+    // It stands there from now on: one step, `name` in its name (the
+    // part's). To the millimetre and the hundredth of a degree; what was not
+    // moved keeps its own digits. "" done.
+    std::string stand(const StockItem& item, std::string_view key, const formats::CarPlace& place, std::string_view name);
+    // Where the files have it again.
+    std::string stand_back(const StockItem& item, std::string_view key, std::string_view name);
 
     // A value being typed in a field that has not been left: `waits`, there
     // is one; `take`, as Enter takes it ("" taken, else why not). Whoever
@@ -189,6 +204,11 @@ private:
     std::string set_one(Car& car, const CarDataField& field, const core::json5::Value& value, formats::CarCompanion& companion);
     void reset_one(Car& car, const CarDataField& field, formats::CarCompanion& companion);
     void settle(const Car& car, formats::CarCompanion& companion) const;
+    // `key` at `place` in `companion`; "" done.
+    std::string stand_one(Car& car, std::string_view key, const formats::CarPlace& place, formats::CarCompanion& companion);
+    // The lamps moved between `was` and `is`, moved in `companion` too;
+    // `there`: only one that stands in it where it did in `was`.
+    void carry_lamps(Car& car, const formats::WagonDefinition& was, const formats::WagonDefinition& is, formats::CarCompanion& companion, bool there);
     // What another program wrote into the project's file since: taken, with
     // the values changed here over it. "" done.
     std::string take_outside(const std::string& key);

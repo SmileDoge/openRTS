@@ -1,6 +1,7 @@
 #include <openrts/editor/car_data.hpp>
 
 #include <openrts/core/core.hpp>
+#include <openrts/editor/car_tree.hpp>
 #include <openrts/project/build.hpp>
 #include <openrts/simulation/car_data.hpp>
 #include <openrts/simulation/stock_rules.hpp>
@@ -23,6 +24,7 @@ namespace json5 = core::json5;
 namespace {
 
 constexpr std::string_view engine_prefix = "engine.";
+constexpr std::string_view lamps_field = "lights"; // a list no field of which is kept: standing(), stand()
 
 // A field of a car by its path, the engine's own ones too.
 reflect::Place place_in(const formats::WagonDefinition& car, const std::string_view path) {
@@ -167,6 +169,27 @@ std::string refusal(const CarDataField& field, const simulation::CarDataResult& 
     case simulation::CarDataError::internal: return trf("%s: the engine's own, only shown", label.c_str());
     default: return trf("%s: this value does not fit", label.c_str());
     }
+}
+
+// The six numbers of a place, by their fields' names (simulation/car_data.cpp).
+constexpr std::pair<const char*, float formats::CarPlace::*> place_numbers[] = {
+    {"x", &formats::CarPlace::x},     {"y", &formats::CarPlace::y},         {"z", &formats::CarPlace::z},
+    {"yaw", &formats::CarPlace::yaw}, {"pitch", &formats::CarPlace::pitch}, {"roll", &formats::CarPlace::roll}};
+
+// `wanted` as a person sets it: to the millimetre and the hundredth of a
+// degree; a number that did not move as it `was`.
+formats::CarPlace set_by_hand(const formats::CarPlace& wanted, const formats::CarPlace& was) {
+    formats::CarPlace out;
+    for (const auto& [name, number] : place_numbers) {
+        const bool turn = number == &formats::CarPlace::yaw || number == &formats::CarPlace::pitch || number == &formats::CarPlace::roll;
+        const double finer = turn ? 100.0 : 1000.0, low = was.*number;
+        double value = std::isfinite(wanted.*number) ? wanted.*number : low;
+        if (turn) value = formats::whole_turn(static_cast<float>(value));
+        else value = std::clamp(value, -200.0, 200.0);
+        const double apart = turn ? std::abs(static_cast<double>(formats::whole_turn(static_cast<float>(value - low)))) : std::abs(value - low);
+        out.*number = apart < 0.5 / finer ? was.*number : static_cast<float>(std::round(value * finer) / finer + 0.0);
+    }
+    return out;
 }
 
 } // namespace
@@ -403,6 +426,8 @@ void CarDataModel::read_now(Car& car) {
     paths.reserve(car.fields.size());
     for (const auto& field : car.fields) paths.push_back(field.kept ? std::string_view(field.path) : std::string_view());
     car.said = companion.changes(car.source, paths);
+    for (std::size_t i = 0; i < car.fields.size(); ++i)
+        if (car.fields[i].path == lamps_field) car.said[i] = !same(value_in(car.now, lamps_field), value_in(car.file, lamps_field));
 }
 
 const formats::CarCompanion& CarDataModel::companion_of(const Car& car) const {
@@ -595,6 +620,7 @@ void CarDataModel::put_over(const std::string& key, const formats::CarCompanion&
         if (!value || same(value, before) || !same(value_in(load(car, now), field.path), before)) continue;
         (void)set_one(car, field, *value, now);
     }
+    carry_lamps(car, was, wanted, now, true);
     put(key, now);
 }
 
@@ -706,13 +732,99 @@ std::string CarDataModel::reset(const std::span<const StockItem> items, const st
             const auto* one = field_of(car.fields, path);
             if (!one) return trf("the car has no data named %s", path.c_str());
             if (one->kept) reset_one(car, *one, companion);
+            else if (one->path == lamps_field) companion.reset_lights(car.source), settle(car, companion);
         }
         if (!paths.empty()) return {};
-        for (std::size_t i = 0; i < car.fields.size(); ++i)
-            if (car.said[i]) companion.reset(car.source, car.fields[i].path);
+        for (std::size_t i = 0; i < car.fields.size(); ++i) {
+            if (!car.said[i]) continue;
+            if (car.fields[i].kept) companion.reset(car.source, car.fields[i].path);
+            else companion.reset_lights(car.source);
+        }
         settle(car, companion);
         return {};
     });
+}
+
+// What stands in the car by its data
+
+std::optional<CarDataModel::Standing> CarDataModel::standing(const StockItem& item, const std::string_view key) {
+    const auto& car = read(item);
+    const auto now = part_place(car.own ? car.now : car.file, key);
+    if (!now) return std::nullopt;
+    const auto file = part_place(car.file, key);
+    return Standing{.now = *now, .file = file.value_or(*now), .changed = file && !(*file == *now), .leans = key == "load"};
+}
+
+std::string CarDataModel::stand_one(Car& car, const std::string_view key, const formats::CarPlace& place, formats::CarCompanion& companion) {
+    const auto before = load(car, companion);
+    const auto was = part_place(before, key);
+    if (!was) return trf("the car has no part named %s", std::string(key).c_str());
+    if (place == *was) return {};
+    if (key == "load") {
+        for (const auto& [name, number] : place_numbers) {
+            if (place.*number == (*was).*number) continue;
+            const auto* field = field_of(car.fields, std::string("freight_place.") + name);
+            if (!field) return trf("the car has no part named %s", std::string(key).c_str());
+            json5::Value value;
+            value.kind = json5::Kind::number;
+            value.number = place.*number;
+            if (auto why = set_one(car, *field, value, companion); !why.empty()) return why;
+        }
+        return {};
+    }
+    // A lamp: every state of it goes with the first.
+    const auto index = static_cast<std::size_t>(std::atoi(std::string(key.substr(key.find(':') + 1)).c_str()));
+    auto lights = before.lights;
+    auto& light = lights[index];
+    for (auto& state : light.states) {
+        auto at = formats::light_place(light, state);
+        for (const auto& [name, number] : place_numbers) {
+            const float apart = at.*number - (*was).*number;
+            at.*number = apart == 0.0f ? place.*number : place.*number + apart; // the first's to the digit
+        }
+        at.roll = 0.0f;
+        formats::place_light(light, state, at);
+    }
+    auto next = companion;
+    next.put_light(car.source, lights, index);
+    const auto read = load(car, next);
+    if (const auto got = part_place(read, key); !read.error.empty() || !got || std::abs(got->x - place.x) + std::abs(got->y - place.y) + std::abs(got->z - place.z) > 1e-3f ||
+                                                std::abs(formats::whole_turn(got->yaw - place.yaw)) + std::abs(got->pitch - place.pitch) > 1e-2f)
+        return tr("the game would not read the lamp there");
+    // As the files have them all: they need not be said.
+    if (same(value_in(read, lamps_field), value_in(car.file, lamps_field))) next.reset_lights(car.source);
+    companion = std::move(next);
+    settle(car, companion);
+    return {};
+}
+
+void CarDataModel::carry_lamps(Car& car, const formats::WagonDefinition& was, const formats::WagonDefinition& is, formats::CarCompanion& companion, const bool there) {
+    for (std::size_t i = 0; i < is.lights.size(); ++i) {
+        const auto key = "lamp:" + std::to_string(i);
+        const auto to = part_place(is, key), from = part_place(was, key);
+        if (!to || !from || *to == *from) continue;
+        if (there && part_place(load(car, companion), key) != from) continue;
+        (void)stand_one(car, key, *to, companion);
+    }
+}
+
+std::string CarDataModel::stand(const StockItem& item, const std::string_view key, const formats::CarPlace& place, const std::string_view name) {
+    const auto standing = this->standing(item, key);
+    if (!standing) return trf("the car has no part named %s", std::string(key).c_str());
+    auto wanted = set_by_hand(place, standing->now);
+    if (!standing->leans) wanted.roll = standing->now.roll;
+    const auto& now = standing->now;
+    const bool moved = wanted.x != now.x || wanted.y != now.y || wanted.z != now.z;
+    const std::string of(name);
+    return edit(std::span(&item, 1), moved ? trf("Moved: %s", of.c_str()) : trf("Turned: %s", of.c_str()),
+                [&](Car& car, formats::CarCompanion& companion) { return stand_one(car, key, wanted, companion); });
+}
+
+std::string CarDataModel::stand_back(const StockItem& item, const std::string_view key, const std::string_view name) {
+    const auto standing = this->standing(item, key);
+    if (!standing) return trf("the car has no part named %s", std::string(key).c_str());
+    return edit(std::span(&item, 1), trf("As in the file: %s", std::string(name).c_str()),
+                [&](Car& car, formats::CarCompanion& companion) { return stand_one(car, key, standing->file, companion); });
 }
 
 formats::CarCompanion CarDataModel::content_companion(const std::string& path) const {
@@ -738,12 +850,13 @@ std::string CarDataModel::take_outside(const std::string& key) {
     if (const auto item = stock_item_of(std::string_view(kept.path).substr(0, kept.path.size() - std::string_view(".openrts").size()));
         item && vfs_ && !(kept.now == kept.saved)) {
         // What was changed here goes over it.
-        const auto& car = read(*item);
+        auto& car = read(*item);
         const auto was = load(car, kept.saved), is = load(car, kept.now);
         for (const auto& field : car.fields) {
             const auto value = value_in(is, field.path);
             if (field.kept && value && !same(value, value_in(was, field.path))) (void)now.set(car.source, field.path, car_value(*field.type, *value));
         }
+        carry_lamps(car, was, is, now, false);
     }
     kept.now = std::move(now);
     kept.saved = std::move(*theirs);

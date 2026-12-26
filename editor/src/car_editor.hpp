@@ -17,6 +17,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -32,6 +33,9 @@ struct CarEditorFrame {
     UndoStack* undo = nullptr;
     bool loading = false; // the game's route is not in yet
     std::function<void()> open_project; // its dialog
+    Tool tool = Tool::select; // and the gizmo's settings: the map's
+    const Snapping* snap = nullptr;
+    std::function<void(Tool)> choose_tool;
 };
 
 class CarEditor {
@@ -73,6 +77,7 @@ private:
     std::map<std::string, std::string> told_;
     std::uint64_t told_revision_ = ~std::uint64_t{0};
     bool told_loading_ = true;
+    std::optional<StockItem> lamp_of_; // the car whose lamp the World was told of
     // Why the project left did not take its cars' changes ("" it did): it
     // stays the data's till they are saved or dropped.
     std::string not_saved_;

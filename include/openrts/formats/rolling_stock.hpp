@@ -16,6 +16,7 @@
 #include <vector>
 
 #include <openrts/core/vfs.hpp>
+#include <openrts/formats/car_place.hpp>
 
 namespace openrts::formats {
 
@@ -423,6 +424,10 @@ struct WagonDefinition {
     // content models the shape in place and writes "0 0", "1 1", "0.01 1",
     // "3.25 3.25" alike.
     std::string freight_shape;
+    // openRTS: ORTSFreightAnimPlace ( x y z yaw pitch roll ), where that
+    // shape stands in the car and how it is turned (car_place.hpp); nothing
+    // said: where the car's own is. RTS skips the word.
+    CarPlace freight_place;
     float width{}, height{}, length{}; // Size, m
     float mass{};               // kg (RTS reads tonnes)
     float wheel_radius{};       // m
@@ -549,6 +554,12 @@ using WagonRules = std::function<WagonOverrides(const struct WagonDefinition& ca
 // `text` (a companion's) with its Lights / RTSLights blocks replaced by
 // `lights`' (the inspector's lamps), or taken out for none.
 [[nodiscard]] std::string set_override_lights(std::string_view text, const std::optional<std::vector<LightDefinition>>& lights);
+// Where a lamp's state stands in the car and how it is turned: its
+// Position, Azimuth and Elevation, a beam of the train's last car (Unit 3
+// or 5) turned round the car's middle as the game has it. And the other
+// way: `place` written into the state (a lamp has no roll).
+[[nodiscard]] CarPlace light_place(const LightDefinition& light, const LightState& state) noexcept;
+void place_light(const LightDefinition& light, LightState& state, const CarPlace& place) noexcept;
 
 // RTS value readers, exposed for tests.
 [[nodiscard]] double rts_quantity_value(std::string_view token);

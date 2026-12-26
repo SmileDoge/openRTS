@@ -10,6 +10,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -28,8 +29,11 @@ struct SidePictureModel {
     std::span<const NodeMatrix> pose;
     // Nodes whose own parts are not drawn (what hangs on them still is).
     std::span<const std::int32_t> hidden;
-    // Added to every point, m (a car's lift above the rails' foot; a load's place).
+    // Added to every point, m (a car's lift above the rails' foot).
     std::array<float, 3> offset{};
+    // Where the model stands in the first one's space, how it is turned
+    // (a load's place in its car), before `offset`; none: as it is made.
+    std::optional<NodeMatrix> stands;
 };
 
 struct SidePictureView {

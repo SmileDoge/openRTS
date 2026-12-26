@@ -5,9 +5,11 @@
 // itself in the Studio window, seen from outside, from within its cab or
 // with its body seen through, and what a part is and says over the
 // Inspector's data. A click on a part in the picture chooses it in the tree
-// and the other way round; the chosen one is outlined. The windows are the
-// map's and the consist's own: the host says whose they are now. The files
-// are read aside and never written.
+// and the other way round; the chosen one is outlined. What the car's own
+// data place (a lamp, its second model) is moved and turned there with the
+// map's gizmo or by its numbers in the Inspector, into the open project.
+// The windows are the map's and the consist's own: the host says whose they
+// are now. The files are read aside and never written.
 
 #include "car_panel.hpp"
 
@@ -35,6 +37,9 @@ struct CarViewFrame {
     const Bridge* bridge = nullptr;
     CarDataModel* data = nullptr;
     CarPanel* panel = nullptr;
+    Tool tool = Tool::select; // the host's: move and turn are the gizmo's here too
+    const Snapping* snap = nullptr;
+    std::function<void(Tool)> choose_tool;
 };
 
 class CarView {
@@ -65,19 +70,25 @@ public:
 
     // Choices and the eye, for the windows, MCP and the tests.
     bool choose(std::string_view key); // "": the whole car; false: no such part
+    // Esc: what is being moved goes back, else the whole car is chosen.
+    void escape();
     void look_at_chosen();
+    // The chosen part while it is moved; the pointer over the gizmo.
+    [[nodiscard]] const std::optional<formats::CarPlace>& moved() const noexcept { return moved_; }
+    [[nodiscard]] bool over_gizmo() const noexcept { return gizmo_over_; }
     void show(Shown shown);
     // The coupling planes, with the same car coupled at both ends.
     void show_planes(bool shown);
     [[nodiscard]] bool planes_shown() const noexcept { return planes_; }
     [[nodiscard]] const CarTree* tree() const noexcept { return tree_ ? &*tree_ : nullptr; }
     [[nodiscard]] const std::string& chosen() const noexcept { return chosen_; }
+    [[nodiscard]] std::int32_t chosen_lamp() const; // its number in the car's data (-1: no lamp)
     [[nodiscard]] Shown shown() const noexcept { return shown_; }
     [[nodiscard]] bool has_cab() const;
     // The part seen at a point of the picture, 0..1 from its top left.
     [[nodiscard]] std::int32_t part_at(float x, float y) const;
 
-    // car_open, car_tree, car_view; `opened`: a tool opened a car.
+    // car_open, car_tree, car_view, car_place; `opened`: a tool opened a car.
     void add_tools(mcp::Endpoint& endpoint, std::function<void(const StockItem&)> opened);
     [[nodiscard]] std::string state_json() const;
     // For the status bar: the car and its chosen part.
@@ -101,6 +112,13 @@ private:
     void tree_row(std::size_t row);
     void place_cars();
     bool planes(const CarEye& seen, ImVec2 corner, bool hovered);
+    // Where the chosen part stands by the car's data (none: not by them).
+    [[nodiscard]] std::optional<CarDataModel::Standing> standing() const;
+    void gizmo(const CarEye& seen, ImVec2 corner);
+    [[nodiscard]] std::int32_t lamps(const CarEye& seen, ImVec2 corner, bool hovered);
+    void place_rows();
+    void take_moved();
+    void tool_keys();
     void picture_buttons();
     void picture();
 
@@ -148,6 +166,13 @@ private:
     int plane_held_ = 0; // 1 the front's, -1 the rear's
     bool plane_dropped_ = false; // given up by Esc, the button still down
     float plane_grab_ = 0.0f, plane_length_ = 0.0f;
+    // The chosen part while it is moved: by the gizmo, or its numbers in the
+    // Inspector (`typing_`); into the project once let go.
+    std::optional<formats::CarPlace> moved_;
+    bool typing_ = false;
+    bool gizmo_over_ = false, gizmo_held_ = false, gizmo_turns_ = false;
+    bool eye_held_ = false; // the picture's own drag, the eye's
+    glm::mat4 gizmo_from_{1.0f}, gizmo_pivot_{1.0f}, gizmo_now_{1.0f};
     float width_ = 1.0f, height_ = 1.0f;
     ConsistViewShown last_;
     bool drawn_ = false, held_ = false;

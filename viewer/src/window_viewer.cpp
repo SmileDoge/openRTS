@@ -5545,6 +5545,8 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                     consist_studio->set_companions(companions);
                     car_studio->set_companions(companions);
                 },
+            .car_lamp = [&](const std::string& folder, const std::string& name, const bool engine,
+                            const std::int32_t lamp) { scene.editor_car_lamp(folder, name, engine, lamp); },
             .train_settings = [] { return remembered_train_settings(); },
             .mods = [&](const std::string& request, const bool may_change) { return game_mods.command(request, may_change); },
 #ifdef _WIN32
@@ -6594,7 +6596,9 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                 // The Edit tab: none of the game's keys; a click chooses
                 // (the Select tool); the trains drive the Play tab's camera.
                 SceneInput edit;
-                edit.light_eye = frame_input.light_eye;
+                // A lamp is seen from its front: by this picture's eye, not the
+                // Play tab's (in the cab, behind every headlight).
+                edit.light_eye = frame_input.light_eye ? frame_input.light_eye : std::optional{camera.eye()};
                 edit.pointer = frame_input.pointer;
                 edit.pointer_x = frame_input.pointer_x;
                 edit.pointer_y = frame_input.pointer_y;

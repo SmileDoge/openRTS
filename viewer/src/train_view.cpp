@@ -40,6 +40,7 @@
 
 #include <glm/ext/matrix_transform.hpp>
 #include <glm/geometric.hpp>
+#include <glm/gtc/type_ptr.hpp>
 
 #include <fstream>
 #include <iterator>
@@ -16531,9 +16532,13 @@ void TrainView::submit(renderer::ModelRenderer& renderer, renderer::ModelLibrary
             const auto& p = car.freight[k].position;
             renderer.submit(*freight, transform * glm::translate(glm::mat4{1.0f}, glm::vec3{p[0], p[1], p[2]}));
         }
-        // The .wag's FreightAnim, where the car's shape is.
+        // The .wag's FreightAnim, where the car's shape is, or where
+        // ORTSFreightAnimPlace puts it.
         if (car.wag_freight && *car.wag_freight < car.freight_shapes.size()) {
-            if (auto* freight = library.find(car.freight_shapes[*car.wag_freight])) renderer.submit(*freight, transform);
+            if (auto* freight = library.find(car.freight_shapes[*car.wag_freight])) {
+                const auto* place = car.definition && !car.definition->freight_place.none() ? &car.definition->freight_place : nullptr;
+                renderer.submit(*freight, place ? transform * glm::make_mat4(formats::place_matrix(*place).data()) : transform);
+            }
         }
         // Its loads (a pickup's, the consist's): piles and objects (cargo_view.hpp).
         car.cargo_paths.clear();

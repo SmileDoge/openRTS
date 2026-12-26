@@ -3,6 +3,7 @@
 #include <openrts/assets/model.hpp>
 #include <openrts/assets/model_loader.hpp>
 #include <openrts/core/core.hpp>
+#include <openrts/editor/car_eye.hpp>
 #include <openrts/formats/cab_description.hpp>
 #include <openrts/ui/text.hpp>
 
@@ -10,6 +11,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <cstdlib>
 #include <functional>
@@ -72,6 +74,21 @@ constexpr float seated_eye = 0.81f; // the eye over the chair's place (RTS's eng
     std::snprintf(text, sizeof text, format, static_cast<double>(value));
     return text;
 }
+
+void add_box(CarPart& of, const Vec& low, const Vec& high) {
+    if (low[0] > high[0]) return;
+    if (!of.placed()) of.low = low, of.high = high;
+    for (std::size_t k = 0; k < 3; ++k) of.low[k] = (std::min)(of.low[k], low[k]), of.high[k] = (std::max)(of.high[k], high[k]);
+}
+
+void box_lamp(CarPart& of, const formats::LightDefinition& light) {
+    const auto at = formats::light_place(light, light.states.front());
+    const float half = light.type == 0 ? std::clamp(light.states.front().radius, 0.05f, 0.4f) : 0.12f;
+    of.low = {at.x - half, at.y - half, at.z - half};
+    of.high = {at.x + half, at.y + half, at.z + half};
+}
+
+constexpr std::string_view lamp_key = "lamp:";
 
 } // namespace
 
@@ -158,11 +175,7 @@ private:
         groups_.emplace(full, made);
         return made;
     }
-    void box(CarPart& of, const Vec& low, const Vec& high) {
-        if (low[0] > high[0]) return;
-        if (!of.placed()) of.low = low, of.high = high;
-        for (std::size_t k = 0; k < 3; ++k) of.low[k] = (std::min)(of.low[k], low[k]), of.high[k] = (std::max)(of.high[k], high[k]);
-    }
+    static void box(CarPart& of, const Vec& low, const Vec& high) { add_box(of, low, high); }
     // A place with a small box round it, in the space of `of` (a turned cab's).
     void place(CarPart& of, const Vec& at, const float half, const bool turned) {
         const Vec here{turned ? -at[0] : at[0], at[1], turned ? -at[2] : at[2]};
@@ -493,7 +506,7 @@ void CarTreeMaker::lamps(const std::int32_t root) {
                                                                    .name = !light.name.empty() ? light.name : glow ? trf("Glow %zu", number) : trf("Beam %zu", number),
                                                                    .note = light.name.empty() ? std::string() : glow ? tr("glow") : tr("beam")});
         const auto& state = light.states.front();
-        place(part(index), state.position, glow ? std::clamp(state.radius, 0.05f, 0.4f) : 0.12f, false);
+        box_lamp(part(index), light);
         char colour[16];
         std::snprintf(colour, sizeof colour, "#%06X", static_cast<unsigned>(state.colour & 0xFFFFFFu));
         part(index).facts.emplace_back(tr("Colour"), colour);
@@ -508,8 +521,10 @@ void CarTreeMaker::loads(const std::int32_t root, const formats::ExteriorDetails
     // A load where the car is for one, by its Type; another car's (a
     // locomotive's details, its shadow) is only one more model.
     const bool freight = car_.kind == formats::WagonKind::freight || car_.kind == formats::WagonKind::tender;
+    const auto of_model = add_model(CarModel::Role::load, named_shape(car_.freight_shape), false, car_place_matrix(car_.freight_place));
+    model(of_model).stands = car_.freight_place;
     const auto index = add(root, {.kind = CarPartKind::model, .key = "load", .name = freight ? tr("Its own load") : tr("An additional model"), .fields = {"freight_shape"}});
-    model_part(index, add_model(CarModel::Role::load, named_shape(car_.freight_shape), false));
+    model_part(index, of_model);
 }
 
 void CarTreeMaker::controls(const std::int32_t branch, const std::int32_t of_model, const formats::CabDescription& cab) {
@@ -697,11 +712,7 @@ void CarTreeMaker::settle() {
             if (of[n] < 0 && whole != model_parts_.end()) of[n] = whole->second;
         }
     }
-    for (std::size_t i = tree_.parts.size(); i-- > 1;) {
-        const auto& one = tree_.parts[i];
-        auto& up = tree_.parts[static_cast<std::size_t>(one.parent)];
-        if (one.placed() && (up.kind == CarPartKind::group || up.kind == CarPartKind::car)) box(up, one.low, one.high);
-    }
+    tree_.box_groups();
 }
 
 void CarTreeMaker::body(const std::int32_t root) {
@@ -742,6 +753,66 @@ CarTree read_car_tree(const core::Vfs& vfs, const StockItem& item, const formats
     }
     CarTreeMaker(vfs, tree, car, cancel).make();
     return tree;
+}
+
+void CarTree::box_groups() {
+    const auto grouped = [](const CarPart& part) { return part.kind == CarPartKind::group || part.kind == CarPartKind::car; };
+    for (auto& part : parts)
+        if (grouped(part)) part.low = {1.0f, 1.0f, 1.0f}, part.high = {-1.0f, -1.0f, -1.0f};
+    for (std::size_t i = parts.size(); i-- > 1;)
+        if (auto& up = parts[static_cast<std::size_t>(parts[i].parent)]; grouped(up)) add_box(up, parts[i].low, parts[i].high);
+}
+
+std::optional<formats::CarPlace> part_place(const formats::WagonDefinition& car, const std::string_view key) {
+    if (key == "load") return car.freight_shape.empty() ? std::nullopt : std::optional(car.freight_place);
+    if (!key.starts_with(lamp_key)) return std::nullopt;
+    const auto number = key.substr(lamp_key.size());
+    std::size_t index = 0;
+    const auto read = std::from_chars(number.data(), number.data() + number.size(), index);
+    if (read.ec != std::errc() || read.ptr != number.data() + number.size() || index >= car.lights.size() || car.lights[index].states.empty()) return std::nullopt;
+    return formats::light_place(car.lights[index], car.lights[index].states.front());
+}
+
+bool stand_parts(CarTree& tree, const formats::WagonDefinition& car) {
+    bool moved = false;
+    for (auto& part : tree.parts) {
+        const auto place = part_place(car, part.key);
+        if (!place) continue;
+        if (part.kind == CarPartKind::lamp) {
+            const auto was = part.low;
+            box_lamp(part, car.lights[static_cast<std::size_t>(number_of(part.key))]);
+            moved = moved || part.low != was;
+            continue;
+        }
+        if (part.model < 0) continue;
+        auto& model = tree.models[static_cast<std::size_t>(part.model)];
+        if (model.stands == *place) continue;
+        const auto change = car_place_matrix(*place) * glm::inverse(car_place_matrix(model.stands));
+        model.stands = *place;
+        moved = true;
+        const auto put = [&](const Vec& at) { return from_glm(glm::vec3{change * glm::vec4{to_glm(at), 1.0f}}); };
+        for (auto& node : model.nodes) {
+            node.at = put(node.at);
+            if (!node.drawn()) continue;
+            glm::vec3 low{1e9f}, high{-1e9f};
+            for (auto i = node.first; i < node.first + node.count; ++i)
+                for (std::size_t k = 0; k < 9; k += 3) {
+                    auto& t = model.triangles[i];
+                    const auto at = put({t[k], t[k + 1], t[k + 2]});
+                    t[k] = at[0], t[k + 1] = at[1], t[k + 2] = at[2];
+                    low = glm::min(low, to_glm(at)), high = glm::max(high, to_glm(at));
+                }
+            node.low = from_glm(low), node.high = from_glm(high);
+        }
+        for (auto& other : tree.parts) {
+            if (other.model != part.model) continue;
+            other.low = {1.0f, 1.0f, 1.0f}, other.high = {-1.0f, -1.0f, -1.0f};
+            for (const auto node : other.nodes)
+                if (const auto& of = model.nodes[static_cast<std::size_t>(node)]; of.drawn()) add_box(other, of.low, of.high);
+        }
+    }
+    if (moved) tree.box_groups();
+    return moved;
 }
 
 std::vector<bool> find_parts(const CarTree& tree, const std::string_view search) {

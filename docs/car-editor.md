@@ -104,7 +104,8 @@ the World picture is the map's, the Consist window its cars', the Studio
 with a car the car's. A car opens by a double click in "Assets" and in the
 consist's table, by "Open the car" in their menus and under the catalogue
 (a double click on a card there still puts the car at the train's end).
-The map's tools are in the toolbar only while the map is worked on.
+The map's tools are in the toolbar only while the map is worked on; a car
+has three of them: Selection, Moving, Turning.
 
 **The tree** in the Hierarchy is made of the car's files, read aside and
 never written:
@@ -134,6 +135,37 @@ never written:
 say of it and the data that are its own (a coupler's, the wheels'
 radius).
 
+**Moving what the car's data place** (2026-12-26): its lamps and its second
+model (`FreightAnim`). The chosen one has the map's gizmo in "Outside",
+"Cab" and "See-through": W moves, E turns, by the map's snapping (Ctrl the
+other way), along the car's axes or its own; Esc while dragging gives it up.
+A lamp has no turn about its own beam. While one lamp, or all of them, are
+chosen every lamp is a point in the picture, chosen by a click; the chosen
+glow is a ring of its size, a beam a cone. The Inspector has the same place
+as numbers, and under them what the file says with "Revert". A step is one
+of the editor's undo, and is written into the car's companion in the
+project, never into the game's files. What stands in a model (its nodes) or
+is placed by the model's `.sd` is only shown, and the Inspector says which.
+
+- The lamps are the ones the game's own inspector (F12) keeps: the car's
+  `Lights` in the companion, all together. A lamp that blinks between
+  states moves with all of them. Where the companion has the lamps already,
+  only the numbers of the moved one change.
+- The chosen lamp burns on the consist shown on the track, whatever its
+  conditions say (a standing train shows no lights), so its place is seen
+  in the World too. In "Try it" the lamps burn by their conditions alone.
+- The second model's place is openRTS's word (RTS skips it), for any car:
+
+  ```text
+  Wagon (
+      ORTSFreightAnimPlace ( 0 0.35 -1.2 180 0 0 )
+  )
+  ```
+
+  x to the right, y up, z to the car's front, metres; then the turn about
+  the vertical, up and down (a positive one dips), and to its side,
+  degrees. Left out: 0. Without the word the model is where the car's own is.
+
 **The coupling planes.** "Coupled" shows the same car at both ends of the
 open one and the two planes they meet in. A plane is half the car's length
 from the model's middle, so both planes are one number, the car's length:
@@ -153,14 +185,15 @@ the car is closed, or after 8 s of not being shown.
 
 **MCP:** `car_open`, `car_tree` (the parts, by depth, by a search, with
 their boxes), `car_view` (what is shown, the chosen part, a click at a
-point, the eye, `coupled`); `editor_state` has `work`: map, consist or car.
+point, the eye, `coupled`), `car_place` (where a lamp or the second model
+stands: read, moved, put back); `editor_state` has `work`: map, consist or car.
 
 **Files:** `editor/src/car_tree.cpp` (the tree, a ray's hit),
 `editor/src/car_view.cpp` (the windows), `include/openrts/editor/car_eye.hpp`
 (where the picture is seen from), `viewer/src/consist_studio.cpp` (the
 drawing); tests `car_tree_test`, `car_view_test`.
 
-**Not there yet:** the attach points on the car, moving parts, bindings,
+**Not there yet:** the attach points on the car, bindings,
 a car's own file, "New car from a model", "Play" that puts the open car on
 a track by itself.
 

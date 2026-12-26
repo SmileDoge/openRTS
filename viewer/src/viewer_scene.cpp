@@ -1144,6 +1144,11 @@ public:
         ViewerCamera& train_camera = input.game_camera ? *input.game_camera : camera;
         // A car's light the lamps' editor held on goes back to its rules.
         if (train_ && !inspector_.open()) train_->hold_car_light(0, 0, std::nullopt);
+        if (train_ && editor_lamp_ >= 0 && editor_consist_id_ != 0) {
+            const auto cars = train_->inspected_cars(editor_consist_id_);
+            const auto it = std::find_if(cars.begin(), cars.end(), [&](const auto& car) { return core::fold_case(car.file) == editor_lamp_car_; });
+            if (it != cars.end()) train_->hold_car_light(editor_consist_id_, it->index, std::pair{static_cast<std::size_t>(editor_lamp_), std::size_t{0}});
+        }
         // The inspector or the editor chooses models by their meshes: kept
         // from now on (ModelRenderer::editor_resources), the models made
         // without them made again (ModelLibrary).
@@ -4006,6 +4011,10 @@ private:
     void editor_car_companions(const std::map<std::string, std::string>& companions) override {
         if (train_) train_->set_car_companions(companions);
     }
+    void editor_car_lamp(const std::string& folder, const std::string& name, const bool engine, const std::int32_t lamp) override {
+        editor_lamp_ = lamp;
+        if (lamp >= 0) editor_lamp_car_ = core::fold_case("TRAINS/TRAINSET/" + folder + "/" + name + (engine ? ".eng" : ".wag"));
+    }
     [[nodiscard]] bool editor_cars_outdated() const override { return train_ && train_->cars_outdated(); }
 
     [[nodiscard]] std::optional<std::pair<std::size_t, float>> editor_consist_car_at(const float x, const float y, const bool through) const override {
@@ -5128,6 +5137,8 @@ private:
     std::unique_ptr<TrainView> train_;
     // The consist editor's train on the track (editor_show_consist) and where it stands.
     std::uint64_t editor_consist_id_ = 0;
+    std::int32_t editor_lamp_ = -1; // editor_car_lamp
+    std::string editor_lamp_car_;
     std::optional<simulation::TrackLocation> editor_consist_where_;
     double editor_consist_length_ = 0.0;
     std::vector<std::size_t> editor_consist_marks_; // its cars outlined
