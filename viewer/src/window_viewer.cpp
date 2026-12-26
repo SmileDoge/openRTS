@@ -3378,14 +3378,18 @@ void on_char([[maybe_unused]] GLFWwindow* window, [[maybe_unused]] const unsigne
 // window's own callbacks as the keyboard's and the mouse's.
 void pad_frame(GLFWwindow* window, Gamepad& pad, CameraInput& input, const double now) {
     static double carry_x = 0.0, carry_y = 0.0;
+    static int found_at = -1; // the joystick `gamepad_found` names
     std::optional<PadState> state;
     std::string name;
     for (int j = GLFW_JOYSTICK_1; j <= GLFW_JOYSTICK_LAST; ++j) {
-        if (glfwJoystickIsGamepad(j) != GLFW_TRUE) continue;
+        // Each of GLFW's questions reads the pad anew (some 5 us): its state
+        // alone says too whether it is a gamepad; its name once.
         GLFWgamepadstate s{};
         if (glfwGetGamepadState(j, &s) != GLFW_TRUE) continue;
-        if (const char* n = glfwGetGamepadName(j)) name = n;
+        if (j == found_at && !gamepad_found.empty()) name = gamepad_found;
+        else if (const char* n = glfwGetGamepadName(j)) name = n;
         if (name.empty()) name = "?";
+        found_at = j;
         PadState p;
         for (std::size_t i = 0; i < p.buttons.size(); ++i) p.buttons[i] = s.buttons[i] == GLFW_PRESS;
         for (std::size_t i = 0; i < p.axes.size(); ++i) p.axes[i] = s.axes[i];

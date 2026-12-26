@@ -132,6 +132,7 @@ private:
         const void* rig = nullptr; // the model's rig they were found in
         const formats::SignalShape* shape = nullptr;
         std::vector<glm::vec3> head_offsets; // by the object's heads
+        std::vector<std::pair<const formats::SignalLight*, float>> fronts; // lens_front of each light shown
         bool found = false;
     };
     std::vector<ObjectNames> found_names_; // by system_->objects()

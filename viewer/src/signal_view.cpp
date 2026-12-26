@@ -385,6 +385,7 @@ void SignalView::collect_lights(const std::span<const renderer::StreamedInstance
             names->shape = config.find_shape(core::path_text(object.placement.shape_file.filename()));
             names->rig = rig;
             names->head_offsets.clear();
+            names->fronts.clear();
             for (const auto h : object.heads) names->head_offsets.push_back(head_offset(rig, names->shape, heads[h].sub_object));
             names->found = true;
         }
@@ -470,7 +471,16 @@ void SignalView::collect_lights(const std::span<const renderer::StreamedInstance
                 // lens's glass (lens_front).
                 const float z = offset.z - light->position[2];
                 const glm::vec3 at{offset.x - light->position[0], light->position[1] + offset.y, z};
-                const float front = lens_front(instance.source_path, type.name, light->index, at);
+                float front = 0.0f;
+                if (names) {
+                    // By its shape's and its type's names: once an object's light.
+                    auto kept = std::find_if(names->fronts.begin(), names->fronts.end(), [&](const auto& each) { return each.first == light; });
+                    if (kept == names->fronts.end())
+                        kept = names->fronts.insert(kept, {light, lens_front(instance.source_path, type.name, light->index, at)});
+                    front = kept->second;
+                } else {
+                    front = lens_front(instance.source_path, type.name, light->index, at);
+                }
                 const auto world = glm::vec3{frame * glm::vec4{at.x, at.y, front, 1.0f}};
                 const auto axis_x = glm::normalize(glm::vec3{frame[0]});
                 const auto axis_y = glm::normalize(glm::vec3{frame[1]});

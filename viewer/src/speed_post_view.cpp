@@ -139,7 +139,7 @@ std::vector<SpeedPostView::Batch> SpeedPostView::collect(const std::vector<rende
             post.size = object->speed_text_size;
             found = posts_.emplace(key, std::move(post)).first;
         }
-        const auto& post = found->second;
+        auto& post = found->second;
         if (!post.texture || (post.text.empty() && post.texts.empty()) || post.signs.empty()) continue;
         Batch* batch = nullptr;
         for (auto& b : batches)
@@ -149,13 +149,18 @@ std::vector<SpeedPostView::Batch> SpeedPostView::collect(const std::vector<rende
             batch = &batches.back();
         }
         const glm::mat4 to_scene = instance.transform;
-        for (std::size_t s = 0; s < post.signs.size(); ++s) {
-            const auto& sign = post.signs[s];
-            for (auto v : post_digit_quads(s < post.texts.size() ? post.texts[s] : post.text, sign, post.size)) {
-                v.position = glm::vec3{to_scene * glm::vec4{v.position, 1.0f}};
-                batch->vertices.push_back(v);
+        if (post.placed_by != to_scene) {
+            post.placed_by = to_scene;
+            post.placed.clear();
+            for (std::size_t s = 0; s < post.signs.size(); ++s) {
+                const auto& sign = post.signs[s];
+                for (auto v : post_digit_quads(s < post.texts.size() ? post.texts[s] : post.text, sign, post.size)) {
+                    v.position = glm::vec3{to_scene * glm::vec4{v.position, 1.0f}};
+                    post.placed.push_back(v);
+                }
             }
         }
+        batch->vertices.insert(batch->vertices.end(), post.placed.begin(), post.placed.end());
     }
     return batches;
 }

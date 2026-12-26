@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -553,9 +554,11 @@ struct NativeSky::Impl {
     // A player's air takes 32 x 16 steps a way, some 50 ways: half a
     // millisecond a frame. It is kept while the air is the same, the sun
     // has turned less than a tenth of a degree and the eye and the clouds'
-    // middle have moved less than 20 m (the Earth's is measured each frame,
-    // as before).
+    // middle have moved less than 20 m. The Earth's, some 25 us, is measured
+    // once any of them has moved at all, but by a hair's breadth at most
+    // every 4 ms: a frame rate past 250 measured the same light again.
     AirLight air_light;
+    std::chrono::steady_clock::time_point air_light_at{};
     bool air_light_kept = false;
     Atmosphere air_light_air;
     glm::vec3 air_light_sun{0.0f};
@@ -1052,8 +1055,20 @@ void NativeSky::update(const NativeSkyFrame& input) {
         return m;
     };
     if (medium.earth) {
-        impl.air_light = measure();
-        impl.air_light_kept = false;
+        const auto now = std::chrono::steady_clock::now();
+        const bool same = impl.air_light_kept && impl.air_light_air == air && impl.air_light_sun == to_sun
+                          && impl.air_light_altitude == altitude && impl.air_light_middle == middle;
+        const bool near_by = impl.air_light_kept && impl.air_light_air == air && glm::dot(impl.air_light_sun, to_sun) > 0.99999998f
+                             && std::abs(impl.air_light_altitude - altitude) < 1.0f && std::abs(impl.air_light_middle - middle) < 1.0f;
+        if (!same && (!near_by || now - impl.air_light_at >= std::chrono::milliseconds(4))) {
+            impl.air_light = measure();
+            impl.air_light_kept = true;
+            impl.air_light_air = air;
+            impl.air_light_sun = to_sun;
+            impl.air_light_altitude = altitude;
+            impl.air_light_middle = middle;
+            impl.air_light_at = now;
+        }
     } else if (!impl.air_light_kept || !(impl.air_light_air == air) || glm::dot(impl.air_light_sun, to_sun) < 0.9999985f ||
                std::abs(impl.air_light_altitude - altitude) > 20.0f || std::abs(impl.air_light_middle - middle) > 20.0f) {
         impl.air_light = measure();
