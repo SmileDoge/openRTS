@@ -2928,6 +2928,33 @@ game and the consoles behave as before.
   it has taken more switches on the minus than the best way to the same place
   plus `variant_slack` (4 since 2026-12-27: two more crossovers; 2 before);
   `RouteSearch::max_variants` (64; 3 before) is only a guard.
+- *Tracks with no signal for trains at the far end* (`RouteSearch::open_ends`,
+  since 2026-12-27). A reception ended only at an exit or route signal of
+  its own direction. A yard or a terminus has tracks trains leave the way
+  they came: a dispatcher among the testers found no train route from
+  Околицы's НМ32, which leads onto tracks 14 to 26 alone. Now a track with a
+  signal for trains at its near end (ЧМ14, facing the arriving train) and
+  none at its far one is received onto as well, up to
+  - the first shunting signal with a red light, which is how the real ones
+    mark the end of a track trains arrive on; or a buffer;
+  - otherwise (a blue shunting signal, or nothing) the track's end, but only
+    where the route's own database has that route: «НМ32 => 14 путь», the
+    signal and the track's exact number (`StationTrack::received_from`,
+    `Infrastructure::open_tracks`; «3» is not taken for «3ч» when another
+    part of the track has a signal for trains).
+
+  The track must have a number, and must not lead straight out of the
+  station. Such a route has no signal to go on by: the one it starts from
+  shows one yellow, or two over a switch's minus, never the green. Checked
+  against the routes' own databases (main ways, the stations they list):
+  they have 167 of the 220 such receptions to a red light and 119 of the 194
+  to a buffer; of those to a blue light or to nothing they have less than a
+  quarter, so there the database decides. The report
+  is `openrts-signalling --route "*" --idle [--list]`: the signals for
+  trains no train route starts from (Pavlovsk 40 → 35, Kievskij_hod 24 → 17,
+  Chernyshevsk 11 → 6; the rest are mostly depots' exits) and the new
+  receptions with what stands at their ends. A closed shunting signal with
+  no blue lens is drawn with its red one lit.
 - *Kuban, measured.* 610 km of track; 14 stations, 16 stretches with 30
   tracks; 2 224 nodes, 2 415 edges, 1 305 sections (467 of tracks, 555 of
   switches, 281 blocks), 555 switches (123 crossovers), 1 135 signals (886
@@ -3880,11 +3907,21 @@ every station of every installed route laid out at the console's spacing.
   plain numbers and no section name clashes. A park's former name still
   finds its station. A hyphen joins a name, not a park: Краснодар-1 and
   Краснодар-2, Москва-Пасс-Киевская and Москва-Сорт-Киевская, Успенская
-  and Успенская-II, Михаиловское-Депо, Сеченово-МВПС, Околицы-ПМС stay
+  and Успенская-II, Михаиловское-Депо, Сеченово-МВПС stay
   stations of their own; so does a place with main tracks of its own
   (Pavlovsk's «ИВЦЖТ МТБ» with II and III, Stepy's «Просяна Iм.Приклонського
   В.В.» with I). Names that only differ in spelling are no park but one
-  station (below). Of the 136 touching pairs 32 places joined:
+  station (below). Whatever its name, a place with no named signal, no main
+  track of its own and one neighbour on all its ways out is that station's
+  park too (2026-12-27: the testers' «Околицы-ПМС», the works' base behind
+  Околицы's М7, was drawn as a stretch to another station with its block
+  sections). Nobody could set a route there and no stretch lies between. A
+  park not named after its station takes its name without the words both
+  begin with («Павловск ВЧДЭ» of Павловск-I: «ВЧДЭ 21»). Eight joined so:
+  Околицы-ПМС, п/п Фанерный комбинат (Немцово), Павловск ВЧДЭ (Павловск-I),
+  Зенковская (Зеньково), БЖРК (Берёзка (БЖРК)), ПМС-191 (Червоноград-1),
+  ТЧ-2 Миргород (Миргород-Товарний), Музей (Коляды).
+  Of the 136 touching pairs 32 places joined by name:
   - Chernyshevsk (66 → 52 places): Нижневолжск (Порт, ЭЧ, ППЖТ.2,
     ППЖТ1), Михаиловское (ППЖТ), Порт-Михаиловское (ПОРТ), Прибрежная and
     Береговая (Элеватор), Староволжский (Депо, Пивзавод), Покровка (ДРСУ),

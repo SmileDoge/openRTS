@@ -255,6 +255,13 @@ struct DividedReception {
     SectionId part = SectionId::none; // where it ends
 };
 
+// A track trains come onto one way and stop at its far end, though neither a red light nor a buffer stands there:
+// the route's database has such a station route (RouteSearch::open_ends).
+struct OpenTrack {
+    SectionId track = SectionId::none;
+    std::int8_t dir = +1; // the trains' way
+};
+
 struct Infrastructure {
     std::vector<Node> nodes;
     std::vector<Edge> edges;
@@ -269,6 +276,8 @@ struct Infrastructure {
     // The receptions with three yellows. Not in the hash: a console before rules 18 does not read them, and its
     // login would be refused; it is shown two yellows instead (session.hpp, level 7).
     std::vector<DividedReception> three_yellows;
+    // Read before the routes are found; the routes themselves are in the hash.
+    std::vector<OpenTrack> open_tracks;
     std::vector<VariantPoint> variants; // by station, each station's from В1; from the routes, not in the hash
 
     [[nodiscard]] const Section& at(SectionId id) const { return sections[ix(id)]; }

@@ -261,8 +261,13 @@ void aspect_lenses(const Aspect aspect, const std::string_view lenses, std::set<
     const auto all = letters(lenses);
     for (const auto& lamp : lamps) {
         std::vector<int> found;
-        for (std::size_t i = 0; i < all.size(); ++i)
-            if (all[i] == lamp.lens) found.push_back(static_cast<int>(i));
+        const auto find = [&](const std::string_view lens) {
+            for (std::size_t i = 0; i < all.size(); ++i)
+                if (all[i] == lens) found.push_back(static_cast<int>(i));
+        };
+        find(lamp.lens);
+        // A shunting signal with a red light for the blue one (at the end of a track trains come to) shows it closed.
+        if (found.empty() && aspect == Aspect::blue) find("К");
         if (found.empty()) continue;
         const int i = found[static_cast<std::size_t>(std::min<int>(lamp.nth, static_cast<int>(found.size()) - 1))];
         lit.insert(i);

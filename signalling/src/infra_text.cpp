@@ -120,7 +120,7 @@ Value infrastructure_value(const Infrastructure& in, const RouteSearch& search) 
     {
         Value v = canon::array();
         for (const double n : {static_cast<double>(search.max_edges), static_cast<double>(search.max_variants), static_cast<double>(search.variant_slack),
-                               static_cast<double>(search.max_visits), static_cast<double>(search.max_crossover_mm)})
+                               static_cast<double>(search.max_visits), static_cast<double>(search.max_crossover_mm), search.open_ends ? 1.0 : 0.0})
             v.items.push_back(canon::number(n));
         canon::put(root, "search", std::move(v));
     }
@@ -219,6 +219,16 @@ Value infrastructure_value(const Infrastructure& in, const RouteSearch& search) 
         }
         canon::put(root, "three_yellows", std::move(list));
     }
+    // The tracks trains come to the end of by the database's word alone: the section, the way.
+    if (!in.open_tracks.empty()) {
+        Value list = canon::array();
+        for (const auto& t : in.open_tracks) {
+            Value r = canon::array();
+            r.items = {id_value(t.track), canon::number(t.dir)};
+            list.items.push_back(std::move(r));
+        }
+        canon::put(root, "open_tracks", std::move(list));
+    }
     return root;
 }
 
@@ -239,6 +249,7 @@ std::string infrastructure_from(const Value& root, std::shared_ptr<Infrastructur
         search.variant_slack = static_cast<std::uint32_t>(r.whole());
         search.max_visits = static_cast<std::uint32_t>(r.whole());
         search.max_crossover_mm = r.whole();
+        search.open_ends = v->items.size() > 5 && r.whole() != 0; // since 2026-12-27
         if (!r.ok) return bad("search", 0);
     }
     std::size_t i = 0;
@@ -409,6 +420,17 @@ std::string infrastructure_from(const Value& root, std::shared_ptr<Infrastructur
             d.part = r.id<SectionId>(n_sections);
             if (!r.ok || d.signal == SignalId::none || d.part == SectionId::none) return bad("reception with three yellows", i);
             in.three_yellows.push_back(d);
+            ++i;
+        }
+    i = 0;
+    if (const auto* list = root.find("open_tracks"); list && list->is_array())
+        for (const auto& item : list->items) {
+            Row r(item);
+            OpenTrack t;
+            t.track = r.id<SectionId>(n_sections);
+            t.dir = r.whole() < 0 ? std::int8_t{-1} : std::int8_t{+1};
+            if (!r.ok || t.track == SectionId::none) return bad("open track", i);
+            in.open_tracks.push_back(t);
             ++i;
         }
     if (auto error = find_routes(in, search); !error.empty()) return error;

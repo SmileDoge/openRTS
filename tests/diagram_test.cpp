@@ -214,6 +214,12 @@ int main() {
         lit.clear();
         aspect_lenses(Aspect::two_yellow, "ЖЖКЖ", lit, flashing);
         check(lit.size() == 2 && !lit.contains(2), "two yellows light two of them");
+        lit.clear();
+        aspect_lenses(Aspect::blue, "БС", lit, flashing);
+        check(lit == std::set<int>{1}, "a closed shunting signal lights its blue lens");
+        lit.clear();
+        aspect_lenses(Aspect::blue, "БК", lit, flashing);
+        check(lit == std::set<int>{1} && flashing.empty(), "and its red one where it has no blue");
     }
 
     // The trainer's hand-made stations in the diagram's part of a 1920 × 1080 console: no text lies

@@ -672,6 +672,12 @@ bool World::Impl::permits(SignalId id) const {
     return inst && inst->signal_open && in.at(inst->route).kind == RouteKind::train;
 }
 
+// May a train go on past the route's end? Not from a reception onto a track with no signal for trains at its
+// far end (RouteSearch::open_ends): it stops at a shunting signal or a buffer there.
+bool World::Impl::goes_on(const Route& r) const {
+    return r.next_signal == SignalId::none ? r.cls != RouteClass::reception : permits(r.next_signal);
+}
+
 // A station track that is not a main one: its number is not a Roman numeral ("3", "4А"; main: "I", "IIА").
 static bool side_track(const Section& sec) {
     return !sec.track.empty() && sec.track.find_first_of("IVX") != 0;
@@ -687,7 +693,7 @@ bool World::Impl::reduced(SignalId id) const {
     if (!inst || !inst->signal_open || inst->lit) return false;
     // An exit signal of a side track has no second yellow (two_yellows).
     const auto& r = in.at(inst->route);
-    return two_yellows(in, r) || (r.three_yellows && !permits(r.next_signal));
+    return two_yellows(in, r) || (r.three_yellows && !goes_on(r));
 }
 
 static std::size_t lens_count(const Signal& s, const std::string_view lens) {
@@ -820,7 +826,7 @@ Aspect World::Impl::aspect(SignalId id) const {
                 // with the lunar white (3.2.4, p. 7; pp. 14, 21, 66). Onto a part of a track up to the
                 // closed signal that divides it: three yellows (docs/native-signalling.md). A mast
                 // without a green or a yellow lens: what it has (on_mast).
-                const bool next_open = permits(r.next_signal);
+                const bool next_open = goes_on(r);
                 if (r.three_yellows && !next_open) a = Aspect::three_yellow;
                 else if (two_yellows(in, r)) a = next_open ? Aspect::two_yellow_flashing : Aspect::two_yellow;
                 else if (!next_open) a = Aspect::yellow;

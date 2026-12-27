@@ -69,6 +69,7 @@ struct World::Impl {
     [[nodiscard]] SignalId turned_back_by(const RouteInstance& instance) const;
     void start_throw(SwitchId id, bool minus);
     [[nodiscard]] bool permits(SignalId id) const;
+    [[nodiscard]] bool goes_on(const Route& r) const;
     [[nodiscard]] bool reduced(SignalId id) const;
     [[nodiscard]] bool wrong_way(const Route& r) const;
     [[nodiscard]] bool by_cab_signal(const Route& r) const;

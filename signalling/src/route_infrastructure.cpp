@@ -1860,6 +1860,40 @@ struct Builder {
         }
     }
 
+    // ---------------------------------------------------------------- open tracks
+
+    // The tracks a station route of the database takes trains onto by a signal (StationTrack::received_from) and
+    // that have no signal for trains at the far end, nor has another part of the same track («3» and «3ч»: the
+    // route is the whole track's then, to the signal there).
+    void open_tracks() {
+        const auto whole = [](std::string number) {
+            if (number.size() > 2 && (number.ends_with("н") || number.ends_with("ч"))) number.resize(number.size() - 2);
+            return number;
+        };
+        std::map<std::pair<std::uint32_t, int>, bool> leaves; // a signal for trains at the node, that way
+        for (const auto& s : in.signals)
+            if (s.kind == SignalKind::exit || s.kind == SignalKind::route) leaves[{s.node, s.dir}] = true;
+        std::set<std::pair<SectionId, int>> taken;
+        for (std::size_t si = 0; si < in.stations.size(); ++si)
+            for (const auto& own : in.stations[si].tracks) {
+                std::set<std::string> from;
+                for (const auto& tr : rs.stations[derived[si]].tracks)
+                    if (tr.number == own.number) from.insert(tr.received_from.begin(), tr.received_from.end());
+                if (from.empty() || own.section == SectionId::none) continue;
+                for (const int dir : {+1, -1}) {
+                    const bool named = std::any_of(in.signals.begin(), in.signals.end(), [&](const Signal& s) {
+                        return ix(s.station) == si && s.dir == dir && s.kind != SignalKind::shunt && s.kind != SignalKind::block && from.contains(s.name);
+                    });
+                    if (!named) continue;
+                    const bool signalled = std::any_of(in.sections.begin(), in.sections.end(), [&](const Section& x) {
+                        return ix(x.station) == si && x.kind == SectionKind::track && !x.track.empty() && whole(x.track) == whole(own.number) &&
+                               std::any_of(x.edges.begin(), x.edges.end(), [&](const auto e) { return leaves.contains({in.far_node(e, dir), dir}); });
+                    });
+                    if (!signalled && taken.insert({own.section, dir}).second) in.open_tracks.push_back({own.section, static_cast<std::int8_t>(dir)});
+                }
+            }
+    }
+
     // ---------------------------------------------------------------- three yellows
 
     // The receptions with three yellows (Infrastructure::three_yellows), after the routes are found: the route's
@@ -1923,6 +1957,7 @@ RouteBuildResult build_route(const RouteTrack& track, const RouteStations& stati
     b.signals();
     b.stretches();
     b.loose_keys();
+    if (options.search.open_ends) b.open_tracks();
     if (auto error = find_routes(*infra, options.search, &result.report.search); !error.empty()) {
         result.error = std::move(error);
         return result;

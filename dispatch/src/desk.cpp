@@ -82,6 +82,12 @@ const char* aspect_text(const sg::Aspect a) {
     return "";
 }
 
+// What the mast shows: a closed shunting signal with a red lens for the blue one is red.
+const char* shown_text(const sg::Signal& mast, const sg::Aspect a) {
+    const auto has = [&](const std::string_view lens) { return mast.lenses.find(lens) != std::string::npos; };
+    return aspect_text(a == sg::Aspect::blue && !has("С") && has("К") ? sg::Aspect::red : a);
+}
+
 bool permissive(const sg::Aspect a) {
     return sg::train_aspect(a) || a == sg::Aspect::white;
 }
@@ -1777,7 +1783,7 @@ void Desk::build_object() {
                      : open ? Chip{trf("open: %s", aspect_text(s.shown)), s.shown == sg::Aspect::green ? Tone::ok : Tone::warn, ""}
                             : Chip{tr("closed (a signal)"), Tone::neutral, ""};
         prop(tr("Kind"), trf("%s, %s", signal_kind_text(g), g.dir > 0 ? tr("odd (a direction)") : tr("even (a direction)")));
-        prop(tr("Aspect"), aspect_text(s.shown), open ? Tone::warn : Tone::normal);
+        prop(tr("Aspect"), shown_text(g, s.shown), open ? Tone::warn : Tone::normal);
         if (const auto* inst = instance_from(id, true)) {
             const auto& r = in.at(inst->route);
             std::string text = r.name;

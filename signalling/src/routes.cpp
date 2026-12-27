@@ -153,7 +153,51 @@ struct Finder {
         std::vector<std::uint32_t> path;
         std::vector<SwitchSetting> switches;
         std::uint32_t minus = 0; // of its switches
+        std::uint32_t received = no_edge; // the last edge of the open-ended track it has come onto (open_ended)
     };
+
+    // The track the walk comes onto by the edge e, from the node `at`: one trains leave the other way only.
+    // A signal for trains stands at its near end, facing the walk, and none the walk's way at its far end, where
+    // the train stops at a shunting signal's red light or a buffer, or the route's database says that it does.
+    // Its edges to that far end; empty: not such a track.
+    std::vector<std::uint32_t> open_ended(std::uint32_t at, std::uint32_t e, int d) const {
+        const auto for_train = [&](SignalId id) {
+            return id != SignalId::none && (in.signals[ix(id)].kind == SignalKind::exit || in.signals[ix(id)].kind == SignalKind::route);
+        };
+        const auto red_light = [&](std::uint32_t node) {
+            const auto id = signal_at(node, d);
+            return id != SignalId::none && in.signals[ix(id)].lenses.find("К") != std::string::npos;
+        };
+        const auto by_database = [&](std::uint32_t edge) {
+            return std::any_of(in.open_tracks.begin(), in.open_tracks.end(), [&](const OpenTrack& t) { return t.track == in.edges[edge].section && t.dir == d; });
+        };
+        std::vector<std::uint32_t> run;
+        std::size_t stop = 0; // the run's edges up to the first red light, or to the end of the database's track
+        if (!for_train(signal_at(at, -d))) return run;
+        const auto station = in.sections[ix(in.edges[e].section)].station;
+        for (std::size_t step = 0; step < limits.max_edges; ++step) {
+            run.push_back(e);
+            at = in.far_node(e, d);
+            if (for_train(signal_at(at, d))) return {};
+            const auto* out = in.out(at, d);
+            const bool ends = out[0] == no_edge || in.edges[out[0]].section != in.edges[e].section;
+            if (stop == 0 && (red_light(at) || (ends && by_database(e)))) stop = run.size();
+            if (out[0] != no_edge && out[1] == no_edge) {
+                const auto& next = in.sections[ix(in.edges[out[0]].section)];
+                if (border(next, station)) return {}; // it leads straight out of the station
+                if (next.kind == SectionKind::track) {
+                    e = out[0];
+                    continue;
+                }
+            }
+            if (stop != 0) run.resize(stop);
+            else if (out[0] != no_edge) return {}; // none of the two, nor a buffer
+            // A piece with no number is no track of the station: the rails' end past an entry signal.
+            if (in.sections[ix(in.edges[run.back()].section)].track.empty()) return {};
+            return run;
+        }
+        return {};
+    }
 
     void add_route(SignalId start, RouteKind kind, RouteClass cls, const Walk& walk, SectionId destination, SectionId beyond,
                    bool track_end, std::uint32_t end_node, bool dead_end, bool behind_signal = false) {
@@ -196,7 +240,8 @@ struct Finder {
                 }
         r.end_signal = signal_at(click_node, -s.dir);
         const auto same_way = signal_at(end_node, s.dir);
-        if (same_way != SignalId::none) r.next_signal = same_way;
+        // A shunting signal at an open-ended track's far end is none a train goes on by.
+        if (same_way != SignalId::none && !(cls == RouteClass::reception && in.signals[ix(same_way)].kind == SignalKind::shunt)) r.next_signal = same_way;
         const auto& station = in.stations[ix(s.station)];
         std::string target;
         if (cls == RouteClass::departure) {
@@ -353,7 +398,16 @@ struct Finder {
                     add_route(start, kind, RouteClass::shunting, upto, sec, sec, false, at, false, to_stretch);
                     continue;
                 }
+                if (limits.open_ends && kind == RouteKind::train && next.received == no_edge && section.kind == SectionKind::track)
+                    if (const auto run = open_ended(at, e, d); !run.empty()) {
+                        Walk upto = next;
+                        upto.path.insert(upto.path.end(), run.begin(), run.end());
+                        const auto last = in.edges[run.back()].section;
+                        add_route(start, kind, RouteClass::reception, upto, last, SectionId::none, true, in.far_node(run.back(), d), false);
+                        next.received = run.back();
+                    }
                 next.path.push_back(e);
+                if (e == next.received) next.received = no_edge; // past it
                 const auto far = in.far_node(e, d);
                 if (step == Step::signal_ahead) {
                     if (kind == RouteKind::train) {

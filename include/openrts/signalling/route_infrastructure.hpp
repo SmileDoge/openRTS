@@ -72,7 +72,7 @@ struct RouteBuildOptions {
     // Every way with up to two crossovers more than the best one (dispatchers among the testers, 2026-12-27:
     // Ведмидивка's Н5 by 30-24-22-20, Краснодар-1's НМ5БП by 122-100, buttons with no way behind them); the
     // most between two ends of the installed routes is 36.
-    RouteSearch search{.max_edges = 400, .max_variants = 64, .variant_slack = 4, .max_visits = 64, .max_crossover_mm = 150000};
+    RouteSearch search{.max_edges = 400, .max_variants = 64, .variant_slack = 4, .max_visits = 64, .max_crossover_mm = 150000, .open_ends = true};
 };
 
 // What ties the graph to the game's track: where a train's place (a TDB

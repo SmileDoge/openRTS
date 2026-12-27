@@ -1221,6 +1221,10 @@ void test_three_yellows() {
         database.routes[2].name += " [три желтых]";
         const auto rs = sg::derive_stations(m.t, network, database);
         check(rs.three_yellows.size() == 3, how + "the database's three marks are read (" + std::to_string(rs.three_yellows.size()) + ")");
+        // The signals its routes bring trains onto a track by (the tracks with no signal at the far end).
+        for (const auto& tr : rs.stations.front().tracks)
+            check(tr.received_from == (tr.number == "2Б" || tr.number == "3" ? std::vector<std::string>{"НМ"} : std::vector<std::string>{}),
+                  how + "track " + tr.number + " is come onto by НМ as the database says");
         const auto built = sg::build_route(m.t, rs);
         check(plain.ok() && built.ok(), how + "the station builds: " + built.error);
         if (!plain.ok() || !built.ok()) return;
@@ -1275,6 +1279,94 @@ void test_three_yellows() {
         check(shown(plain.infra, "Узловая:2БП", false, nm) == (over_minus ? A::two_yellow : A::yellow), how + "no mark: as before");
         check(sg::lenses_shown(in, nm) == "ЖЗКЖЖ" && sg::lenses_shown(in, divides) == "ЖЗК", how + "НМ is drawn with three yellow lenses, НМ2Б with its own");
     }
+}
+
+// A yard's tracks that trains leave to the west only: track 1 up to a buffer, track 2 up to a shunting signal
+// with a red light, track 3 up to one with a blue light (a reception where the route's database has it), and
+// track 5 with its exit signal, as ever (a dispatcher among the testers, 2026-12-27: no route from Околицы's
+// НМ32 onto tracks 14 to 26):
+//
+//   ──Н──<s1>─ЧМ1─[1П]─|
+//           \<s2>─ЧМ2─[2П]─М2(red)──|
+//               \<s3>─ЧМ3─[3П]─М3(blue)──|
+//                   \──ЧМ5─[5П]─Н5──|
+void test_open_ends() {
+    using F = sg::SignalFunction;
+    Maker m;
+    const auto w = m.end(0, 0);
+    const auto s1 = m.sw(2200, 0), s2 = m.sw(2300, -5), s3 = m.sw(2400, -10);
+    const auto p_in = m.piece(w, 0, s1, 0);
+    const auto p_1 = m.piece(s1, 1, m.end(4000, 0), 0);
+    m.piece(s1, 2, s2, 0);
+    const auto p_2 = m.piece(s2, 1, m.end(4500, -5), 0);
+    m.piece(s2, 2, s3, 0);
+    const auto p_3 = m.piece(s3, 1, m.end(4500, -10), 0);
+    const auto p_5 = m.piece(s3, 2, m.end(4500, -15), 0);
+    m.signal(p_in, 1000, +1, "1", F::block);
+    m.signal(p_in, 2000, +1, "Н", F::entry);
+    m.signal(p_1, 50, -1, "ЧМ1", F::exit);
+    m.signal(p_2, 50, -1, "ЧМ2", F::exit);
+    m.signal(p_2, 1500, +1, "М2", F::shunt);
+    m.t.signals.back().lenses = "БК";
+    m.signal(p_3, 50, -1, "ЧМ3", F::exit);
+    m.signal(p_3, 1500, +1, "М3", F::shunt);
+    m.signal(p_5, 50, -1, "ЧМ5", F::exit);
+    m.signal(p_5, 1500, +1, "Н5", F::exit);
+    const auto a = m.station("А");
+    m.area(a, p_in, 2000, 2200);
+    for (std::uint32_t p = p_1; p <= p_5; ++p) m.whole(a, p);
+    m.track(a, "1", p_1, 60, 1790);
+    m.track(a, "2", p_2, 60, 1490);
+    m.track(a, "3", p_3, 60, 1490);
+    m.track(a, "5", p_5, 60, 1490);
+    const auto plain = sg::build_route(m.t, m.rs);
+    m.rs.stations[a].tracks[2].received_from = {"Н"}; // the database's «Н => 3 путь»
+    m.rs.stations[a].tracks[3].received_from = {"Н"};
+    const auto built = sg::build_route(m.t, m.rs);
+    auto shut = sg::RouteBuildOptions{};
+    shut.search.open_ends = false;
+    const auto before = sg::build_route(m.t, m.rs, {}, shut);
+    check(plain.ok() && built.ok() && before.ok(), "open ends: the yard builds: " + plain.error + built.error + before.error);
+    if (!plain.ok() || !built.ok() || !before.ok()) return;
+    const auto& in = *built.infra;
+    const auto listed = [](const sg::Infrastructure& of) { return " among" + routes_of(of, of.station("А")); };
+    check(has_route(*before.infra, "А:Н-5П") && !has_route(*before.infra, "А:Н-1П") && !has_route(*before.infra, "А:Н-2П") && !has_route(*before.infra, "А:Н-3П"),
+          "open ends off: a reception onto track 5 alone" + listed(*before.infra));
+    check(has_route(*plain.infra, "А:Н-1П") && has_route(*plain.infra, "А:Н-2П") && !has_route(*plain.infra, "А:Н-3П") && plain.infra->open_tracks.empty(),
+          "open ends: up to a buffer and to a red light, not to a blue one" + listed(*plain.infra));
+    check(has_route(in, "А:Н-3П") && in.open_tracks.size() == 1 && in.open_tracks[0].track == in.section("А:3П") && in.open_tracks[0].dir == +1,
+          "open ends: up to the blue light where the database has the route" + listed(in));
+    for (const char* track : {"1П", "2П", "3П"}) {
+        const auto* r = in.find_route(in.signal("А:Н"), sg::SignalId::none, in.section(std::string("А:") + track), sg::RouteKind::train);
+        check(r && r->cls == sg::RouteClass::reception && r->destination == in.section(std::string("А:") + track) && r->next_signal == sg::SignalId::none,
+              std::string("open ends: Н → ") + track + " ends with the track, no signal to go on by");
+    }
+    const auto count = std::count_if(in.routes.begin(), in.routes.end(), [&](const sg::Route& r) { return r.kind == sg::RouteKind::train && r.start == in.signal("А:Н"); });
+    check(count == 4, "open ends: one reception onto each track (" + std::to_string(count) + ")" + listed(in));
+    const sg::RouteBuildOptions options;
+    same_graph(in, options.search, "open ends");
+    same_graph(*before.infra, shut.search, "open ends off");
+    // Set: the entry signal opens over the switches as for any side track, and the train stops at the end.
+    const auto shown = [&](const char* track) {
+        sg::World world(built.infra, sg::game_settings(), 5);
+        world.set_control(in.station("А"), sg::Control::dsp, 1);
+        sg::Field field;
+        sg::TickOutput out;
+        world.tick(field, out);
+        sg::Command c;
+        c.id = 1;
+        c.actor = sg::Actor{1, 1, sg::Role::dsp};
+        c.body = sg::SetRoute{in.signal("А:Н"), sg::RouteEnd{sg::SignalId::none, in.section(track)}, sg::RouteKind::train, true, false};
+        world.submit(c);
+        world.tick(field, out);
+        check(out.replies.size() == 1 && out.replies[0].outcome == sg::Outcome::done, std::string("open ends: Н → ") + track + " is taken");
+        for (int i = 0; i < 80; ++i) world.tick(field, out);
+        return world.state().signals[ix(in.signal("А:Н"))].shown;
+    };
+    const auto one = shown("А:1П"), two = shown("А:2П"), three = shown("А:3П");
+    check(one == sg::Aspect::yellow, "open ends: onto track 1, straight: one yellow (" + std::to_string(static_cast<int>(one)) + ")");
+    check(two == sg::Aspect::two_yellow && three == sg::Aspect::two_yellow,
+          "open ends: onto tracks 2 and 3, by the minus: two yellows (" + std::to_string(static_cast<int>(two)) + ", " + std::to_string(static_cast<int>(three)) + ")");
 }
 
 // The server's own routes are ways on the track; the interlocking is asked the table's routes along them.
@@ -2820,6 +2912,7 @@ void block_posts(const std::filesystem::path& root) {
 // «Нижневолжск (Порт)», «Нижневолжск ЭЧ», «Нижневолжск ППЖТ.2» and «…ППЖТ1» are parks of Нижневолжск, their
 // tracks «Порт 40»…; stations a hyphen names stay apart (Краснодар-1 and -2, Москва-Пасс- and
 // Москва-Сорт-Киевская, Успенская and Успенская-II).
+// A place with no signal and one neighbour is its neighbour's park whatever its name: «Околицы-ПМС».
 void parks_by_name(const std::string& route, const sg::RouteLine& line) {
     const auto& in = *line.infra;
     const auto station = [&](const std::string& name) {
@@ -2847,6 +2940,25 @@ void parks_by_name(const std::string& route, const sg::RouteLine& line) {
         for (const auto& sec : in.sections) section = section || (sec.station == id && sec.name.rfind("Порт ", 0) == 0 && sec.name.ends_with("П"));
         check(section, "a port track's section is «Порт NП»");
     }
+    if (route == "Pavlovsk_RTS") {
+        for (const auto& [place, of] : std::vector<std::pair<std::string, std::string>>{
+                 {"Околицы-ПМС", "Околицы"}, {"п/п Фанерный комбинат", "Немцово"}, {"Павловск ВЧДЭ", "Павловск-I"}})
+            check(station(place) == sg::StationId::none && station(of) != sg::StationId::none && line.stations.find(place) == line.stations.find(of),
+                  "«" + place + "» is a park of «" + of + "»");
+        check(in.section("Околицы:ПМС 1П") != sg::SectionId::none, "the works' base has its tracks at Околицы, «ПМС 1»");
+        apart("Сеченово", "Сеченово-МВПС"); // it has signals of its own
+        // The receptions the dispatchers asked for, onto the tracks with no signal for trains at the far end.
+        const auto onto = [&](const char* signal, const std::vector<const char*>& tracks) {
+            for (const auto* track : tracks) {
+                const std::string at = std::string(signal).substr(0, std::string(signal).find(':'));
+                const auto* r = in.find_route(in.signal(signal), sg::SignalId::none, in.section(at + ":" + track), sg::RouteKind::train);
+                check(r != nullptr && r->next_signal == sg::SignalId::none, std::string(signal) + " receives onto " + track);
+            }
+        };
+        onto("Околицы:НМ32", {"14П", "16П", "18П", "20П", "22П", "24П", "26П"});
+        onto("Калачи:НМ1", {"3П"});
+    }
+    if (route == "Chernyshevsk_RTS") apart("Михаиловское", "Михаиловское-Депо");
     // One station under two spellings (derive_stations' doubles): one console, either name finds it.
     const auto one = [&](const std::string& a, const std::string& b) {
         const auto* st = line.stations.find(a);
@@ -3261,6 +3373,7 @@ int main(int argc, char** argv) {
     test_park_on_stretch();
     test_two_spellings();
     test_three_yellows();
+    test_open_ends();
     test_diamond();
     test_rules5();
     test_variants();

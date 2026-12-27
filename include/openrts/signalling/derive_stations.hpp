@@ -144,6 +144,8 @@ struct StationTrack {
     std::vector<RouteTrack::Span> spans;
     std::vector<std::string> sources; // "label", "platform", "rtsdb"
     std::vector<std::uint32_t> points; // the route database's points it is, of those RouteStations::three_yellows names
+    // The signals a station route of the database takes a train onto it from («НМ32 => 14 путь»), by their names.
+    std::vector<std::string> received_from;
 };
 
 // Where a station's area ends: at an entry signal, or at its limit.

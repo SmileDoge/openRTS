@@ -138,6 +138,20 @@ bool marks_three_yellows(const std::string_view name) {
     return k.find("три желтых") != std::string::npos || k.find("три жёлтых") != std::string::npos;
 }
 
+// The last hops of a station route's name onto a track: «Н => НМ1 => НМ32 => 14 путь» is from «НМ32» onto «14».
+std::vector<std::pair<std::string, std::string>> receptions_named(const std::string_view name) {
+    std::vector<std::pair<std::string, std::string>> out;
+    std::string from;
+    for (std::size_t at = 0; at <= name.size();) {
+        const auto end = std::min(name.find("=>", at), name.size());
+        const auto hop = trim(std::string(name.substr(at, end - at)));
+        if (const auto word = hop.find(" путь"); word != std::string::npos && !from.empty()) out.push_back({from, track_number(hop.substr(0, word))});
+        from = cyrillic_lookalikes(hop);
+        at = end + 2;
+    }
+    return out;
+}
+
 // ------------------------------------------------------------ signal heads
 
 // A head type's lenses top to bottom as letters (Y G R W B, x: a place this
@@ -926,6 +940,19 @@ RouteStations derive(const RouteTrack& t, const simulation::StationRoutes& route
         marked.insert(*route.start);
         marked.insert(*route.end);
     }
+    // The signals its routes take trains onto a track from.
+    for (const auto& route : routes.routes()) {
+        if (!route.data) continue;
+        const auto named = receptions_named(route.data->name);
+        if (named.empty()) continue;
+        std::string org;
+        const auto si = resolve(route.data->station, org);
+        if (!si) continue;
+        for (const auto& [from, number] : named)
+            for (auto& tr : out.stations[*si].tracks)
+                if (tr.number == number && std::find(tr.received_from.begin(), tr.received_from.end(), from) == tr.received_from.end())
+                    tr.received_from.push_back(from);
+    }
     for (const auto index : marked) {
         const auto* point = routes.points()[index].data;
         if (!point || point->type != 2) continue;
@@ -972,6 +999,7 @@ RouteStations derive(const RouteTrack& t, const simulation::StationRoutes& route
                 if (keep.park.empty()) keep.park = gone.park;
                 keep.platform = keep.platform || gone.platform;
                 keep.points.insert(keep.points.end(), gone.points.begin(), gone.points.end());
+                keep.received_from.insert(keep.received_from.end(), gone.received_from.begin(), gone.received_from.end());
                 s.tracks.erase(s.tracks.begin() + static_cast<std::ptrdiff_t>(b));
                 if (b < a) --a;
                 break;
@@ -1350,6 +1378,10 @@ RouteStations derive(const RouteTrack& t, const simulation::StationRoutes& route
     // hyphen joins a name, not a park: «Успенская-II», «Краснодар-2», «Михаиловское-Депо» stay
     // stations of their own, as do «Москва-Пасс-Киевская» and «Москва-Сорт-Киевская». So does a place
     // with main tracks of its own (Pavlovsk's «ИВЦЖТ МТБ» with its II and III): a station, not a park.
+    // Whatever its name, a place with no named signal whose every way out leads to one station is that
+    // station's sidings («Околицы-ПМС», «п/п Фанерный комбинат» of Немцово; the testers, 2026-12-27: the
+    // way to the works' base was drawn as a stretch to another station, with its block sections): nobody
+    // could set a route there, and no stretch lies between.
     {
         const std::size_t n = out.stations.size();
         std::vector<std::size_t> base(n, n);
@@ -1361,6 +1393,18 @@ RouteStations derive(const RouteTrack& t, const simulation::StationRoutes& route
                 if (base[i] == n || kj.size() > out.stations[base[i]].key.size()) base[i] = j;
             }
         }
+        const auto own_main = [&](const std::size_t i) {
+            const auto& tracks = out.stations[i].tracks;
+            return std::any_of(tracks.begin(), tracks.end(), [](const StationTrack& tr) { return tr.main; });
+        };
+        for (std::uint32_t i = 0; i < n; ++i) {
+            const auto& place = out.stations[i];
+            if (base[i] != n || place.tracks.empty() || place.signals != 0 || place.cuts.empty() || own_main(i)) continue;
+            const auto& to = place.cuts.front().beyond;
+            if (to.empty() || std::any_of(place.cuts.begin(), place.cuts.end(), [&](const StationCut& c) { return c.signal >= 0 || c.beyond != to; })) continue;
+            for (std::uint32_t j = 0; j < n; ++j)
+                if (j != i && out.stations[j].name == to && out.stations[j].signals != 0 && touching.contains({std::min(i, j), std::max(i, j)})) base[i] = j;
+        }
         const auto root = [&](std::size_t i) {
             while (base[i] != n) i = base[i];
             return i;
@@ -1371,16 +1415,25 @@ RouteStations derive(const RouteTrack& t, const simulation::StationRoutes& route
             while (group[i] != i) i = group[i] = group[group[i]];
             return i;
         };
-        const auto own_main = [&](const std::size_t i) {
-            const auto& tracks = out.stations[i].tracks;
-            return std::any_of(tracks.begin(), tracks.end(), [](const StationTrack& tr) { return tr.main; });
-        };
         const auto may_join = [&](const std::size_t i) { return root(i) == i || !own_main(i); };
         for (const auto& [a, b] : touching)
             if (root(a) == root(b) && may_join(a) && may_join(b)) group[find(a)] = find(b);
-        // The park's short name: the suffix as written, out of its brackets.
+        // The park's short name: the suffix as written, out of its brackets; of sidings not named so, the name
+        // without the words both begin with («Павловск ВЧДЭ» of «Павловск-I»: «ВЧДЭ»).
         const auto park_name = [&](const DerivedStation& park, const DerivedStation& station) {
             std::string rest;
+            if (!starts(park.key, station.key) || (park.key[station.key.size()] != ' ' && park.key[station.key.size()] != '(')) {
+                const auto a = letters(park.name), b = letters(station.name);
+                const auto ends_word = [](const auto& l, const std::size_t at) { return at >= l.size() || l[at] == " " || l[at] == "-" || l[at] == "("; };
+                std::size_t common = 0;
+                for (std::size_t i = 0; i < a.size() && i < b.size() && core::fold_case(a[i]) == core::fold_case(b[i]); ++i)
+                    if (ends_word(a, i + 1) && ends_word(b, i + 1)) common = i + 1;
+                if (common >= a.size()) common = 0;
+                for (std::size_t i = common; i < a.size(); ++i) rest += a[i];
+                while (!rest.empty() && (rest.front() == '-' || rest.front() == ' ')) rest.erase(rest.begin());
+                while (!rest.empty() && (rest.back() == '-' || rest.back() == ' ')) rest.pop_back();
+                return rest;
+            }
             const auto fp = core::fold_case(park.name), fs = core::fold_case(station.name);
             if (fp.size() == park.name.size() && fs.size() == station.name.size() && starts(fp, fs)) rest = park.name.substr(station.name.size());
             else rest = park.key.substr(station.key.size());
@@ -1412,6 +1465,7 @@ RouteStations derive(const RouteTrack& t, const simulation::StationRoutes& route
                     if (std::find(same->sources.begin(), same->sources.end(), src) == same->sources.end()) same->sources.push_back(src);
                 same->platform = same->platform || tr.platform;
                 same->points.insert(same->points.end(), tr.points.begin(), tr.points.end());
+                same->received_from.insert(same->received_from.end(), tr.received_from.begin(), tr.received_from.end());
             }
             if (!P.tracks.empty() && std::find(R.parks.begin(), R.parks.end(), park) == R.parks.end()) R.parks.push_back(park);
             for (const auto& sp : P.spellings)
