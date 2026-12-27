@@ -221,6 +221,7 @@ struct SignalLooks {
     struct Dot {
         std::uint32_t colour{};
         bool on = true; // a flashing light in its dark half
+        bool stripe = false; // a green stripe: a bar
     };
     std::vector<Dot> dots;
     std::string colour; // a display's SignalColour: red, yellow, green, white, blue or empty
@@ -270,7 +271,7 @@ struct SignalLooks {
     // A flashing light is on while the head's flash timer is in its lit part
     // (as SignalView draws it).
     const bool flash_lit = !head->type || head->flash_timer < head->type->flash_on;
-    for (const auto& light : lights) out.dots.push_back({.colour = dot_colour(light.colour), .on = !light.flashing || flash_lit});
+    for (const auto& light : lights) out.dots.push_back({.colour = dot_colour(light.colour), .on = !light.flashing || flash_lit, .stripe = light.stripe});
     const auto key = [](const C colour) -> const char* {
         switch (colour) {
         case C::red: return "red";
@@ -313,10 +314,13 @@ struct SignalLooks {
     std::vector<std::string> parts;
     for (std::size_t k = 0; k < lights.size();) {
         const auto& light = lights[k];
-        const char* pair = k + 1 < lights.size() && lights[k + 1].colour == light.colour && lights[k + 1].flashing == light.flashing
-                               ? two(light.colour)
-                               : nullptr;
-        if (pair) {
+        const bool twice = k + 1 < lights.size() && lights[k + 1].colour == light.colour && lights[k + 1].flashing == light.flashing &&
+                           lights[k + 1].stripe == light.stripe;
+        const char* pair = twice ? two(light.colour) : nullptr;
+        if (light.stripe) {
+            parts.push_back(twice ? tr("two green stripes") : tr("a green stripe"));
+            k += twice ? 2 : 1;
+        } else if (pair) {
             parts.push_back(light.flashing ? trf("%s, flashing", pair) : std::string(pair));
             k += 2;
         } else {
@@ -8763,12 +8767,21 @@ void TrainView::draw_hud() {
                 const auto looks = signal_looks(signals_, next);
                 const auto at = ImGui::GetCursorScreenPos();
                 const float h = ImGui::GetTextLineHeight();
-                for (std::size_t k = 0; k < looks.dots.size(); ++k) {
-                    const ImVec2 centre(at.x + h * 0.5f + static_cast<float>(k) * h * 0.85f, at.y + h * 0.5f);
-                    if (looks.dots[k].on) ImGui::GetWindowDrawList()->AddCircleFilled(centre, h * 0.38f, looks.dots[k].colour);
-                    else ImGui::GetWindowDrawList()->AddCircle(centre, h * 0.34f, looks.dots[k].colour, 0, 1.5f);
+                float x = 0.0f; // in line heights
+                for (const auto& dot : looks.dots) {
+                    auto* list = ImGui::GetWindowDrawList();
+                    const float wide = dot.stripe ? 1.45f : 0.85f;
+                    const ImVec2 centre(at.x + h * (x + 0.075f + 0.5f * wide), at.y + h * 0.5f);
+                    if (dot.stripe) {
+                        const ImVec2 half(h * 0.62f, h * 0.16f);
+                        const ImVec2 from(centre.x - half.x, centre.y - half.y), to(centre.x + half.x, centre.y + half.y);
+                        if (dot.on) list->AddRectFilled(from, to, dot.colour, half.y);
+                        else list->AddRect(from, to, dot.colour, half.y, 0, 1.5f);
+                    } else if (dot.on) list->AddCircleFilled(centre, h * 0.38f, dot.colour);
+                    else list->AddCircle(centre, h * 0.34f, dot.colour, 0, 1.5f);
+                    x += wide;
                 }
-                ImGui::Dummy(ImVec2(h * (0.15f + 0.85f * static_cast<float>((std::max)(looks.dots.size(), std::size_t{1}))), h));
+                ImGui::Dummy(ImVec2(h * (0.15f + (std::max)(x, 0.85f)), h));
                 ImGui::SameLine(0.0f, 4.0f);
                 ImGui::Text("%s  %s", looks.name.c_str(), distance_text(next.distance).c_str());
                 if (next.speed > 0.0f) {

@@ -1363,6 +1363,10 @@ std::optional<LightColour> light_colour(const std::array<std::uint8_t, 4>& argb)
     return LightColour::other;
 }
 
+namespace {
+float lens_size(const formats::SignalType& type, const formats::SignalConfig& config);
+} // namespace
+
 std::vector<LitLight> head_lights(const SignalHead& head, const formats::SignalConfig& config) {
     std::vector<LitLight> out;
     if (!head.type || head.draw_state < 0.0f) return out;
@@ -1371,6 +1375,7 @@ std::vector<LitLight> head_lights(const SignalHead& head, const formats::SignalC
     for (const auto& candidate : head.type->draw_states)
         if (candidate.index == draw) state = &candidate;
     if (!state) return out;
+    const float lens = lens_size(*head.type, config);
     for (const auto& lit : state->lights) {
         const formats::SignalLight* light = nullptr;
         for (const auto& candidate : head.type->lights)
@@ -1379,10 +1384,21 @@ std::vector<LitLight> head_lights(const SignalHead& head, const formats::SignalC
         const auto* colour = config.find_colour(light->colour);
         if (!colour) continue;
         const auto seen = light_colour(colour->argb);
-        if (!seen) continue;
+        if (!seen || (*seen == LightColour::white && light->radius < 0.5f * lens)) continue;
         out.push_back({.colour = *seen, .argb = colour->argb, .flashing = lit.flashing, .height = light->position[1]});
     }
     std::stable_sort(out.begin(), out.end(), [](const LitLight& a, const LitLight& b) { return a.height > b.height; });
+    // The green stripes (every NORMAL head of the test installs with three greens lit has them
+    // 0.22 m apart in a row; the second stripe's row 0.3 m under the first).
+    for (std::size_t k = 0; k < out.size(); ++k) {
+        std::size_t end = k + 1;
+        while (end < out.size() && out[end].colour == out[k].colour && out[end].flashing == out[k].flashing
+               && out[k].height - out[end].height < 0.05f)
+            ++end;
+        if (out[k].colour != LightColour::green || end - k < 3) continue;
+        out[k].stripe = true;
+        out.erase(out.begin() + static_cast<std::ptrdiff_t>(k) + 1, out.begin() + static_cast<std::ptrdiff_t>(end));
+    }
     return out;
 }
 

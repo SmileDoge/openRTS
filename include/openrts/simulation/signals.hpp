@@ -130,11 +130,14 @@ struct LitLight {
     std::array<std::uint8_t, 4> argb{};
     bool flashing = false;
     float height{}; // its Position's y: lights are listed top first
+    bool stripe = false; // a green stripe: its row of lamps, listed as one
 };
 // The lights of `head`'s draw state as the signal is drawn (the head's
 // draw state's DrawLights, their LightsTab colours), top first; lights of
-// no colour left out. Empty: a dark head, or one whose lights show nothing
-// (an invisible marker's "No Light").
+// no colour left out. A row of three or more green lamps side by side is a
+// green stripe, one light; an indicator's small whitish lamps on a head with
+// lenses (a letter's) are no lights of it. Empty: a dark head, or one whose
+// lights show nothing (an invisible marker's "No Light").
 [[nodiscard]] std::vector<LitLight> head_lights(const SignalHead& head, const formats::SignalConfig& config);
 
 // A signal mast's lamps for the invitation, by its heads' types (null ones passed over). The invitation

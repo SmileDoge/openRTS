@@ -1124,7 +1124,31 @@ LightsTab ( 5
 	LightsTabEntry ( "Route Light" colour ( 255 255 215 183 ) )
 	LightsTabEntry ( "No Light" colour ( 0 0 0 0 ) )
 )
-SignalTypes ( 2
+SignalTypes ( 3
+	SignalType ( "Stripes"
+		SignalFnType ( NORMAL )
+		SignalLights ( 12
+			SignalLight ( 0 "Yellow Light" Position ( 0 7.475 0 ) Radius ( 0.49 ) )
+			SignalLight ( 1 "Green Light" Position ( 0 7.175 0 ) Radius ( 0.49 ) )
+			SignalLight ( 2 "Red Light" Position ( 0 6.875 0 ) Radius ( 0.49 ) )
+			SignalLight ( 3 "Yellow Light" Position ( 0 5.975 0 ) Radius ( 0.49 ) )
+			SignalLight ( 4 "Green Light" Position ( -0.22 4.775 0 ) Radius ( 0.1 ) )
+			SignalLight ( 5 "Green Light" Position ( 0 4.775 0 ) Radius ( 0.1 ) )
+			SignalLight ( 6 "Green Light" Position ( 0.22 4.775 0 ) Radius ( 0.1 ) )
+			SignalLight ( 7 "Green Light" Position ( -0.22 4.475 0 ) Radius ( 0.1 ) )
+			SignalLight ( 8 "Green Light" Position ( 0 4.475 0 ) Radius ( 0.1 ) )
+			SignalLight ( 9 "Green Light" Position ( 0.22 4.475 0 ) Radius ( 0.1 ) )
+			SignalLight ( 10 "Route Light" Position ( 0.048 5.281 0 ) Radius ( 0.048 ) )
+			SignalLight ( 11 "Route Light" Position ( -0.048 5.281 0 ) Radius ( 0.048 ) )
+		)
+		SignalDrawStates ( 3
+			SignalDrawState ( 0 "Red" DrawLights ( 3 DrawLight ( 2 ) DrawLight ( 10 ) DrawLight ( 11 ) ) )
+			SignalDrawState ( 1 "One" DrawLights ( 5 DrawLight ( 1 SignalFlags ( FLASHING ) ) DrawLight ( 3 ) DrawLight ( 4 ) DrawLight ( 5 ) DrawLight ( 6 ) ) )
+			SignalDrawState ( 2 "Two" DrawLights ( 7 DrawLight ( 3 ) DrawLight ( 4 ) DrawLight ( 5 ) DrawLight ( 6 ) DrawLight ( 7 ) DrawLight ( 8 ) DrawLight ( 9 ) ) )
+		)
+		SignalAspects ( 1 SignalAspect ( STOP "Red" ) )
+		SignalNumClearAhead ( 2 )
+	)
 	SignalType ( "Entry"
 		SignalFnType ( NORMAL )
 		SignalLights ( 4
@@ -1191,6 +1215,24 @@ void test_head_lights() {
     head.type = marker;
     head.draw_state = 0.0f;
     check(simulation::head_lights(head, config).empty(), "an invisible marker's No Light: no lights");
+
+    // Green stripes, a row of lamps each (testers 2026-12-27: named «жёлтый, два зелёных и зелёный»).
+    const auto* stripes = config.find_type("Stripes");
+    check(stripes != nullptr, "lights sigcfg: the stripes' type");
+    if (!stripes) return;
+    head.type = stripes;
+    head.draw_state = 1.0f;
+    lights = simulation::head_lights(head, config);
+    check(lights.size() == 3 && lights[0].colour == LightColour::green && lights[0].flashing && !lights[0].stripe &&
+              lights[1].colour == LightColour::yellow && lights[2].colour == LightColour::green && lights[2].stripe,
+          "green flashing, yellow and a green stripe: three lights");
+    head.draw_state = 2.0f;
+    lights = simulation::head_lights(head, config);
+    check(lights.size() == 3 && lights[0].colour == LightColour::yellow && lights[1].stripe && lights[2].stripe && lights[1].height > lights[2].height,
+          "yellow and two green stripes");
+    head.draw_state = 0.0f;
+    lights = simulation::head_lights(head, config);
+    check(lights.size() == 1 && lights[0].colour == LightColour::red, "red with an indicator's small lamps: one red");
 }
 
 // A mast's lamps for the invitation (simulation::invitation_lamps), on types made as the routes' own

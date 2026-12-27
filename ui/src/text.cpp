@@ -931,6 +931,8 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"two red", "два красных"},
         {"two yellow", "два жёлтых"},
         {"two green", "два зелёных"},
+        {"a green stripe", "зелёная полоса"},
+        {"two green stripes", "две зелёные полосы"},
         {"two white", "два белых"},
         {"two blue", "два синих"},
         {"%s flashing", "%s мигающий"},
