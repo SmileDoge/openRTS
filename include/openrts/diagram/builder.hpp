@@ -293,6 +293,27 @@ struct Report {
         std::vector<SpacingGap> gaps; // the ones left, each with why (BuildOptions::explain)
     };
     NearGaps near_gaps;
+    // The main tracks straight over the switches they pass and on one row through the station where
+    // that can be (a dispatcher among the testers, 2026-12-27: «Сверху 1 и 2 главные пути изломаны…
+    // Это нормально… а вот стрелками и по стрелкам ломать нельзя!!!»; main_lines.cpp, near_rows.cpp's
+    // straighten_mains, rows.cpp's choose_drawing): the lines through the station found, the rows they stepped on the drawing
+    // before and step on this one, its rows before and now, the drawings tried, what decided the last.
+    struct MainLines {
+        enum class Result {
+            none,       // no such line, or they step nowhere
+            kept,
+            more_faults, // its drawing has more extra crossings, bad switches or overlaps
+            no_straighter,
+        };
+        Result result = Result::none;
+        std::size_t lines = 0, steps = 0, steps_left = 0, tries = 0;
+        std::size_t turns = 0; // the places where one turns at a switch it passes: none, but where there is no room
+        std::vector<std::string> turns_at; // those switches
+        int rows = 0, rows_now = 0;
+        std::size_t labels = 0, labels_now = 0; // a console's: its labels over one another in its window
+        std::vector<std::vector<std::string>> tracks; // each line's tracks, by number, in order
+    };
+    MainLines main_lines;
 };
 
 // What each drawn thing stands for: the keys stage 1 joins its sections,

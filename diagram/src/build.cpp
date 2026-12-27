@@ -774,6 +774,11 @@ BuildResult build(const Slice& slice, const std::span<const Edit> edits, const B
     w.real_edge_pairs = std::make_shared<std::set<std::pair<std::uint32_t, std::uint32_t>>>(detail::real_crossing_edges(w));
     detail::find_runs(w);
     detail::find_slips(w);
+    const auto mains = detail::main_lines(w);
+    w.main_edges.assign(w.edges.size(), 0);
+    for (std::size_t e = 0; e < w.edges.size(); ++e)
+        for (const auto& line : mains)
+            if (w.edges[e].run != detail::none && std::find(line.begin(), line.end(), w.edges[e].run) != line.end()) w.main_edges[e] = 1;
     // The rows two ways (dispatchers 2026-12-24, «Что происходит с
     // междупутьем?»): every line kept whole, and lines that may step a row at
     // a dead end's tail or a piece that curves away (rows.cpp, soft_joins:
@@ -901,7 +906,7 @@ BuildResult build(const Slice& slice, const std::span<const Edit> edits, const B
             detail::assign_columns(x);
             Report trial;
             detail::count_crossings(x, trial);
-            return trial.extra_crossings * 4 + trial.bad_switches * 3 + trial.overlaps;
+            return trial.extra_crossings * 4 + trial.bad_switches * 3 + trial.overlaps + detail::main_turns(x);
         };
         const std::size_t plain = score(false, false);
         const std::size_t levelled = score(true, false);
@@ -914,7 +919,7 @@ BuildResult build(const Slice& slice, const std::span<const Edit> edits, const B
             detail::assign_columns(x, &x.column_order);
             Report fr;
             detail::count_crossings(x, fr);
-            return fr.extra_crossings * 4 + fr.bad_switches * 3 + fr.overlaps;
+            return fr.extra_crossings * 4 + fr.bad_switches * 3 + fr.overlaps + detail::main_turns(x);
         };
         // Then the rows' order with each node's block kept whole: kept where the
         // finished drawing is better so (the quick try alone missed it: testers
@@ -1114,6 +1119,103 @@ BuildResult build(const Slice& slice, const std::span<const Edit> edits, const B
         }
         rep.island_gaps = ig;
     }
+    // A drawing's faults by their places, and the ones a try has over the drawing kept: the lines at
+    // those hold the rows between them at the next (with none new, every line past the ones met again).
+    const auto fault_places = [](const Work& x) {
+        Report c;
+        detail::DrawnFaults f;
+        detail::count_crossings(x, c, &f);
+        return f;
+    };
+    const auto hold_new = [&](const Work& tried, detail::HeldFaults& held) {
+        const auto now = fault_places(tried), was = fault_places(w);
+        bool more_held = false;
+        for (const int times : {1, 2}) {
+            for (const auto& p : now.lines)
+                if (!was.lines.contains(p) && held.lines[p] < times) {
+                    held.lines[p] = times;
+                    more_held = true;
+                }
+            for (const auto v : now.switches)
+                if (!was.switches.contains(v) && held.switches[v] < times) {
+                    held.switches[v] = times;
+                    more_held = true;
+                }
+            if (more_held) break;
+        }
+        return more_held;
+    };
+    // The main tracks level through the station (a dispatcher among the testers, 2026-12-27, on
+    // Околицы's 2БВ and 1БВ; main_lines.cpp, straighten_mains; at the switches choose_drawing keeps
+    // them straight whatever the rows): the rows kept with the main
+    // lines on one row wherever what is above what allows it, the station taller where it must be
+    // («лучше пусть станция не влезает, чем будет каша»); kept where that drawing has no more extra
+    // crossings, bad switches or overlaps. The lines at new faults hold their rows, eight drawings at
+    // most. All the main lines at once first; what steps are left, each line by itself, then each
+    // place it steps at.
+    {
+        using MainResult = Report::MainLines::Result;
+        Report::MainLines ml;
+        ml.lines = mains.size();
+        ml.steps = detail::main_steps(rows_kept, mains);
+        ml.rows = ml.rows_now = rows_of(rows_kept);
+        for (const auto& line : mains) {
+            auto& names = ml.tracks.emplace_back();
+            for (const auto r : line)
+                for (const auto& e : rows_kept.edges)
+                    if (e.run == r && e.track >= 0)
+                        if (const auto& number = slice.tracks[static_cast<std::size_t>(e.track)].number; names.empty() || names.back() != number)
+                            names.push_back(number);
+        }
+        ml.labels = ml.labels_now = rep.labels_last;
+        const auto level = [&](const std::uint32_t only, const std::uint32_t joint, const int most_tries) {
+            detail::HeldFaults held;
+            const auto near = detail::near_runs(rows_kept);
+            const bool kept = ml.result == MainResult::kept;
+            for (int attempt = 0; attempt < most_tries; ++attempt) {
+                detail::NearGapMoves moves;
+                auto moved = detail::straighten_mains(rows_kept, near, moves, held, mains, only, joint);
+                if (!moved) {
+                    if (attempt == 0 && ml.result == MainResult::none) ml.result = MainResult::no_straighter;
+                    return;
+                }
+                Report g_rep = rows_kept_rep;
+                Work& g = *moved;
+                g.report = &g_rep;
+                Work g_rows = g;
+                Report g_rows_rep = g_rep;
+                const Faults most = faults(w);
+                const bool laid_out = lay_out(g, g_rep, &most);
+                ++ml.tries;
+                if (!laid_out || !no_worse(faults(g), most)) {
+                    if (!kept) ml.result = MainResult::more_faults;
+                    if (!hold_new(g, held)) return;
+                    continue;
+                }
+                ml.result = MainResult::kept;
+                ml.rows_now = rows_of(g_rows);
+                ml.labels_now = g_rep.labels_last;
+                const Report was = rep;
+                rows_kept_rep = std::move(g_rows_rep);
+                w = std::move(g);
+                rep = std::move(g_rep);
+                w.report = &rep;
+                rep.soft_rows = was.soft_rows;
+                rep.platform_gaps = was.platform_gaps;
+                rep.island_gaps = was.island_gaps;
+                rows_kept = std::move(g_rows);
+                return;
+            }
+        };
+        const std::uint32_t all = detail::none;
+        if (ml.steps > 0) level(all, all, 8);
+        for (std::uint32_t l = 0; l < mains.size() && mains.size() > 1; ++l)
+            if (detail::main_steps(rows_kept, {mains[l]}) > 0) level(l, all, 4);
+        std::vector<std::pair<std::uint32_t, std::uint32_t>> joints;
+        if (detail::main_steps(rows_kept, mains, &joints) > 0 && joints.size() > 1)
+            for (std::size_t j = 0; j < joints.size() && j < 12; ++j) level(joints[j].first, joints[j].second, 3);
+        rep.main_lines = ml;
+    }
     // The empty rows between near neighbours closed (testers 2026-12-25, Краснодар-1's right
     // throat: 2 and 1 two rows apart, «зачем увеличил междупутье?»; near_rows.cpp): the rows kept
     // so moved, a line stepping a row at a switch where that is worth it, laid out and kept where
@@ -1138,12 +1240,6 @@ BuildResult build(const Slice& slice, const std::span<const Edit> edits, const B
             }
             return sum;
         };
-        const auto places = [](const Work& x) {
-            Report c;
-            detail::DrawnFaults f;
-            detail::count_crossings(x, c, &f);
-            return f;
-        };
         const auto before = empty_rows(w);
         ng.wide = ng.left = before.first;
         ng.metres = ng.metres_left = before.second;
@@ -1151,7 +1247,7 @@ BuildResult build(const Slice& slice, const std::span<const Edit> edits, const B
         const auto near = before.first > 0 ? detail::near_runs(rows_kept) : std::vector<detail::NearRuns>{};
         for (int attempt = 0; attempt < 6 && before.first > 0; ++attempt) {
             detail::NearGapMoves moves;
-            auto moved = detail::close_near_gaps(rows_kept, near, moves, held);
+            auto moved = detail::close_near_gaps(rows_kept, near, moves, held, mains);
             if (!moved) break;
             Report g_rep = rows_kept_rep;
             Work& g = *moved;
@@ -1169,23 +1265,7 @@ BuildResult build(const Slice& slice, const std::span<const Edit> edits, const B
                         : after.second >= before.second                 ? GapResult::no_closer
                                                                         : GapResult::kept;
             if (ng.result == GapResult::more_faults) {
-                const auto now = places(g), was = places(w);
-                // The new ones held; with none new, every line past the ones met again.
-                bool more_held = false;
-                for (const int times : {1, 2}) {
-                    for (const auto& p : now.lines)
-                        if (!was.lines.contains(p) && held.lines[p] < times) {
-                            held.lines[p] = times;
-                            more_held = true;
-                        }
-                    for (const auto v : now.switches)
-                        if (!was.switches.contains(v) && held.switches[v] < times) {
-                            held.switches[v] = times;
-                            more_held = true;
-                        }
-                    if (more_held) break;
-                }
-                if (!more_held) break;
+                if (!hold_new(g, held)) break;
                 continue;
             }
             if (ng.result != GapResult::kept) break;
@@ -1200,6 +1280,7 @@ BuildResult build(const Slice& slice, const std::span<const Edit> edits, const B
             rep.soft_rows = was.soft_rows;
             rep.platform_gaps = was.platform_gaps;
             rep.island_gaps = was.island_gaps;
+            rep.main_lines = was.main_lines;
             break;
         }
         rep.near_gaps = ng;
@@ -1213,6 +1294,8 @@ BuildResult build(const Slice& slice, const std::span<const Edit> edits, const B
             detail::near_gap_reasons(rows_kept, near, held, ng.result == GapResult::kept, rep.near_gaps.gaps);
         }
     }
+    rep.main_lines.steps_left = detail::main_steps(w, mains);
+    rep.main_lines.turns = detail::main_turns(w, &rep.main_lines.turns_at);
     detail::count_crossings(w, rep);
     emit(w, out.layout, out.source);
     clear_platforms(out.layout, whole_view(out.layout, options));

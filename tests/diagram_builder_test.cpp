@@ -345,13 +345,13 @@ SlipStation slip_station() {
 // Two mains 5 m apart along their east part and 10 m along their west one, a dead end, 5, between
 // them there, and a crossover by each end. With `with_switches` track 4 leaves II between the two
 // parts and track 3 leaves I there, 12 m off on its other side with an island platform between them:
-// a line may step a row at those switches.
-Maker close_mains(const bool with_switches) {
+// a line may step a row at those switches. `east`: metres the part 5 m apart is longer by.
+Maker close_mains(const bool with_switches, const double east = 0.0) {
     Maker m;
     const int tI = m.track("I", true), tII = m.track("II", true), t5 = m.track("5");
-    const auto cIw = m.cut(-1200, 0, "Западная"), cIe = m.cut(1300, 0, "Восточная");
-    const auto cIIw = m.cut(-1200, 10, "Западная"), cIIe = m.cut(1300, 5, "Восточная");
-    const auto x1 = m.sw(-1000, 0), x2 = m.sw(-900, 10), s5 = m.sw(-750, 0), x3 = m.sw(1100, 0), x4 = m.sw(1060, 5);
+    const auto cIw = m.cut(-1200, 0, "Западная"), cIe = m.cut(1300 + east, 0, "Восточная");
+    const auto cIIw = m.cut(-1200, 10, "Западная"), cIIe = m.cut(1300 + east, 5, "Восточная");
+    const auto x1 = m.sw(-1000, 0), x2 = m.sw(-900, 10), s5 = m.sw(-750, 0), x3 = m.sw(1100 + east, 0), x4 = m.sw(1060 + east, 5);
     m.edge(cIw, 0, x1, 0);
     m.edge(x1, 2, x2, 2);
     m.edge(x1, 1, s5, 0);
@@ -366,14 +366,14 @@ Maker close_mains(const bool with_switches) {
         return m;
     }
     const int t3 = m.track("3"), t4 = m.track("4");
-    const auto s3w = m.sw(100, 0), s3e = m.sw(900, 0), s4w = m.sw(-100, 10), s4e = m.sw(980, 5);
+    const auto s3w = m.sw(100, 0), s3e = m.sw(900 + east, 0), s4w = m.sw(-100, 10), s4e = m.sw(980 + east, 5);
     m.edge(s5, 1, s3w, 0);
     const auto eI = m.edge(s3w, 1, s3e, 1, tI);
-    const auto e3 = m.edge(s3w, 2, s3e, 2, t3, {{160, -12}, {840, -12}});
+    const auto e3 = m.edge(s3w, 2, s3e, 2, t3, {{160, -12}, {840 + east, -12}});
     m.edge(s3e, 0, x3, 1);
     m.edge(x2, 0, s4w, 0);
     m.edge(s4w, 1, s4e, 1, tII, {{-40, 10}, {60, 5}});
-    m.edge(s4w, 2, s4e, 2, t4, {{-40, 14}, {60, 10}, {920, 10}});
+    m.edge(s4w, 2, s4e, 2, t4, {{-40, 14}, {60, 10}, {920 + east, 10}});
     m.edge(s4e, 0, x4, 0);
     for (const auto& [edge, track, text] : {std::tuple{eI, tI, "Платформа 1"}, std::tuple{e3, t3, "Платформа 2"}}) {
         Slice::Platform p;
@@ -417,7 +417,7 @@ void synthetic() {
         // the island between I and 3 as narrow as before, 5 still between them on the west side.
         const std::string name = console ? "close mains, a console's layout" : "close mains";
         const auto options = console ? diagram::console_spacing : diagram::BuildOptions{};
-        const auto m = close_mains(true);
+        const auto m = close_mains(true, 2000.0);
         const auto built = diagram::build(m.s, {}, options);
         expect_clean(built, name);
         const auto& g = built.report.near_gaps;
@@ -437,6 +437,19 @@ void synthetic() {
         for (const auto& c : diagram::check_platforms(m.s, built))
             check(c.fault == diagram::PlatformCheck::Fault::none, name + ": its platform drawn on its side (" + diagram::to_string(c.fault) + ")");
         check(diagram::write_layout(diagram::build(m.s, {}, options).layout) == diagram::write_layout(built.layout), name + ": built twice, the same layout");
+        // The main lines (a dispatcher, 2026-12-27: they may bend, «а вот стрелками и по стрелкам
+        // ломать нельзя»): I and II, the one that steps doing it between its switches.
+        const auto& lines = built.report.main_lines;
+        check(lines.lines == 2 && lines.steps_left >= 1 && lines.turns == 0,
+              name + ": two main lines, a bend and none at a switch (" + std::to_string(lines.lines) + ", " + std::to_string(lines.steps_left) + ", " +
+                  std::to_string(lines.turns) + ")");
+        // Some hundred metres of it are not worth a main line's bend: both stay level, the row stays.
+        const auto brief = close_mains(true);
+        const auto level = diagram::build(brief.s, {}, options);
+        expect_clean(level, name + ", a short stretch");
+        check(level.report.main_lines.steps_left == 0 && level.report.main_lines.turns == 0 && level.report.near_gaps.left == 1,
+              name + ", a short stretch: both main lines level, the empty row left (" + std::to_string(level.report.main_lines.steps_left) + ", " +
+                  std::to_string(level.report.near_gaps.left) + ")");
         // With no switch between the two parts neither line can step: the row stays, 5 what keeps it.
         const auto whole = close_mains(false);
         auto asked = options;
@@ -459,6 +472,11 @@ void synthetic() {
             check(*rI < *rII, "through station: I below II");
             check(*r3 < *rI && *rII < *r4, "through station: I and II in the middle, 3 below, 4 above");
         }
+        // Its main lines: I and II, neither over the crossovers.
+        auto lines = built.report.main_lines.tracks;
+        std::sort(lines.begin(), lines.end());
+        check(lines == std::vector<std::vector<std::string>>{{"I"}, {"II"}} && built.report.main_lines.turns == 0 && built.report.main_lines.steps_left == 0,
+              "through station: the main lines I and II, level (" + std::to_string(lines.size()) + ")");
         // The same slice, the same layout.
         const auto again = diagram::build(m.s);
         check(diagram::write_layout(again.layout) == diagram::write_layout(built.layout), "through station: built twice, the same layout");
@@ -1256,6 +1274,34 @@ void kievskij_platforms(core::Vfs& vfs) {
     }
 }
 
+// The main tracks straight over their switches (a dispatcher among the testers, 2026-12-27, on
+// Pavlovsk's Околицы: «неправильно и по первому и по второму главным путям», 2БВ and 2А turning at
+// switches 94 and 66, 1БВ and 1А at 96; «стрелками и по стрелкам ломать нельзя»): the lines found
+// through all their tracks, none turning at a switch, I and II side by side.
+void okolicy_mains(core::Vfs& vfs) {
+    const auto route = core::VirtualPath::parse("ROUTES/Pavlovsk_RTS");
+    std::string error;
+    const auto network = route ? simulation::TrackNetwork::load(vfs, *route, &error) : nullptr;
+    if (!network) {
+        std::printf("Pavlovsk_RTS: not in this game folder, skipped (%s)\n", error.c_str());
+        return;
+    }
+    const auto database = formats::load_route_database(vfs, *route);
+    const auto track = signalling::route_track(*network, database);
+    const auto stations = signalling::derive_stations(track, *network, database);
+    const auto* st = stations.find("Околицы");
+    check(st != nullptr, "Pavlovsk: Околицы is a station");
+    if (!st) return;
+    const auto built = diagram::build(diagram::slice(track, *st), {}, diagram::console_spacing);
+    const auto& m = built.report.main_lines;
+    std::printf("Околицы: main lines %zu, rows they step %zu, left %zu, turns at switches %zu\n", m.lines, m.steps, m.steps_left, m.turns);
+    for (const auto& line : {std::vector<std::string>{"II", "2БВ", "2А"}, std::vector<std::string>{"I", "1БВ", "1А"}})
+        check(std::find(m.tracks.begin(), m.tracks.end(), line) != m.tracks.end(), "Околицы: a main line " + line[0] + ", " + line[1] + ", " + line[2]);
+    check(m.turns == 0, "Околицы: no main line turns at a switch (" + std::to_string(m.turns) + ")");
+    const auto rI = track_row(built.layout, "I"), rII = track_row(built.layout, "II");
+    check(rI && rII && std::abs(*rII - *rI) < 1.5, "Околицы: I and II side by side");
+}
+
 void content(const std::string& root) {
     core::Vfs vfs;
     core::mount_installation(vfs, root, core::load_installation_config(root));
@@ -1299,7 +1345,7 @@ void content(const std::string& root) {
         kuban_consoles(track, stations);
         {
             // The consoles' layouts of the whole route (signalling/route/route_line.cpp builds them so).
-            std::size_t labels = 0, clashes = 0, gaps = 0, gaps_before = 0;
+            std::size_t labels = 0, clashes = 0, gaps = 0, gaps_before = 0, lines = 0, turns = 0;
             double gap_metres = 0.0, gap_metres_before = 0.0;
             for (const auto& st : stations.stations) {
                 const auto sl = diagram::slice(track, st);
@@ -1314,6 +1360,9 @@ void content(const std::string& root) {
                 const auto wide = diagram::spacing_gaps(sl, built.layout, built.source);
                 gaps += wide.size();
                 gaps_before += r.near_gaps.wide;
+                lines += r.main_lines.lines;
+                turns += r.main_lines.turns;
+                if (st.name == "Краснодар-1") check(r.main_lines.turns == 0, "Краснодар-1: no main line turns at a switch (" + std::to_string(r.main_lines.turns) + ")");
                 gap_metres_before += r.near_gaps.metres;
                 for (const auto& g : wide) gap_metres += g.metres;
                 if (st.name == "Краснодар-1") {
@@ -1342,6 +1391,10 @@ void content(const std::string& root) {
             std::printf("Kuban, the consoles' layouts: %zu labels, %zu overlapping pairs at their unit\n", labels, clashes);
             std::printf("Kuban, the consoles' layouts: empty rows between near neighbours %zu (%.0f m), %zu (%.0f m) before the last step\n", gaps, gap_metres,
                         gaps_before, gap_metres_before);
+            // The main lines straight over their switches (a dispatcher, 2026-12-27); one place is left,
+            // Староминская-Тимашевская's switch 66: IV goes to II there, 36 on along IV's row.
+            std::printf("Kuban, the consoles' layouts: main lines %zu, turns at switches %zu\n", lines, turns);
+            check(lines >= 30 && turns <= 1, "Kuban, the consoles' layouts: a main line turns at one switch at most (" + std::to_string(turns) + ")");
             check(gap_metres <= 2500.0 && gap_metres < gap_metres_before,
                   "Kuban, the consoles' layouts: empty rows between near neighbours over 2.5 km at most (" + std::to_string(gap_metres) + " m)");
             check(clashes <= 6, "Kuban, the consoles' layouts: labels overlap in 6 pairs at most on the whole route (" + std::to_string(clashes) + ")");
@@ -1451,6 +1504,7 @@ void content(const std::string& root) {
     }
     std::printf("stations laid out %zu, with no track %zu\n", laid_out, empty);
     kievskij_platforms(vfs);
+    okolicy_mains(vfs);
     {
         // A mark the author put on a stretch («Снятая К/С Лопухи», two
         // stretch tracks, no switch) is no station; no place with tracks

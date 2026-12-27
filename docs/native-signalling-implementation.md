@@ -4660,6 +4660,53 @@ numbers and the infrastructure hash stay as they were.
       it), 8 km where other neighbours
       would stand farther apart, 8 km a platform's gap; 6 km a throat's
       short ways, which have no row of their own.
+  - *The main lines straight over their switches* (a dispatcher among the
+    testers, 2026-12-27, on Околицы, where 2БВ–2А turned at switches 94
+    and 66 and 1БВ–1А at 96: «Сверху 1 и 2 главные пути изломаны. Да. Это
+    нормально… а вот стрелками и по стрелкам ломать нельзя!!!»;
+    `main_lines.cpp`, `near_rows.cpp`, `rows.cpp`, `build.cpp`). A main
+    line may bend between two switches; at a switch it goes straight and
+    the branch turns off.
+    - *The lines* (`main_lines`) are found on the graph, a main track
+      going under many numbers (II, 2БВ and 2А are one line). From each
+      way out on one side the cheapest way to a free one on the other, a
+      switch by the minus weighing as much as 3 km and a main track's
+      metres half; one such switch at most, over two it goes by a
+      crossover; the cheapest line of all first, no two over one run. A
+      way out with no other side goes straight on to the rails' end. A
+      line has a main track on it (I, IIА…; where the station has none
+      numbered so, 1 and 2 with any letter), unless it goes from side to
+      side by no minus. So Краснодар-1's IIА goes on over 3 to 1, and its
+      IА over 4 to 42: the ways straight over the switches.
+    - *The rows* (`straighten_mains`): the near neighbours' rows with one
+      more term, a main line's step dearer than any metres, the station
+      free to grow by 24 rows («лучше пусть станция не влезает, чем будет
+      каша»). All the lines at once, then each by itself, then each place
+      it steps at; kept where the drawing has no more extra crossings,
+      bad switches or overlaps. The near neighbours' own step comes after
+      it, and there a main line's step costs 1500 metres: a stretch longer
+      than that is closed by a bend, a shorter one keeps its empty row.
+      With 600 the lines stepped 93 rows, not 57, and turned at 20
+      switches, not 16, for 14 km of 131 km of empty rows less.
+    - *At the switches* (`place_free_nodes`, `choose_drawing`). A switch a
+      main line passes stands on the line's row, and where the line changes
+      rows there, on the one its branch does not have; the line leaves it
+      level, two columns at least before its bend, one by a signal. Where a
+      second main line turns off the first, the first is the straight one.
+    - *Over the 259 stations of 8 routes* (the consoles' layouts): 447
+      lines, the rows they step 162 → 57, 16 places where one still turns
+      at a switch, at 14 stations: mostly short pieces with no number by
+      the station's edge, and switches whose branch has a level piece of
+      its own on the line's row (Солнечная's 18; Староминская-Тимашевская's
+      66, where IV goes to II and 36 on along IV's row). Against the drawings before: extra
+      crossings 144 → 129, overlaps 96 → 82, bad switches 14 → 17, rows
+      summed 2570 → 2602, columns 16109 → 16197, empty rows between near
+      neighbours 110 → 131 km, in the same time. The «before» is of the
+      same day's build without the park of a works' base joined to its
+      station (Берёзка's three more bad switches and overlaps are that).
+      `openrts-signalling --layout <station> --console` prints the lines by
+      their tracks and the switches where one turns; `--all` a line of
+      counts for each station.
 - *Labels over one another on a console, as a fault* (all routes'
   consoles against v0.77.0, `openrts-signalling --all --console`, the
   window's overlapping labels: 15 → 17; worse Краснодар-1 0 → 1,

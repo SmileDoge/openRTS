@@ -242,7 +242,7 @@ void assign_columns(Work& w, const std::vector<double>* order) {
         // A body's middle (between two signals, or all of it): long enough to read as a track.
         const bool body = E.run != none && w.runs[E.run].unit >= 0;
         if (body && w.nodes[L].kind != Node::Kind::switch_ && w.nodes[H].kind != Node::Kind::switch_) hmin = E.track >= 0 ? 3.0 : 2.0;
-        hmin = std::max(hmin, dead_end[e]);
+        hmin = std::max({hmin, dead_end[e], static_cast<double>(E.lead_lo + E.lead_hi)});
         min_len[e] = c1 + c2 + hmin;
         add(L, H, min_len[e], 0);
     }

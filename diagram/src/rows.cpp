@@ -1581,6 +1581,48 @@ void place_free_nodes(Work& w) {
     };
     for (std::uint32_t v = 0; v < N; ++v)
         if (!w.placed[v] && std::get<0>(best[v]) < 9) take_best(v);
+    // A switch a main line passes stands on the line's row, whatever its branch leads to; where the
+    // line goes from one row to another there, on the one its branch does not have, so that the
+    // branch turns off at it and not the line («стрелками и по стрелкам ломать нельзя», a
+    // dispatcher among the testers, 2026-12-27: Околицы's switch 66, Апрелевка's 10).
+    for (std::uint32_t v = 0; v < N; ++v) {
+        const int p = main_port(w, v);
+        if (p == 0) continue;
+        auto& n = w.nodes[v];
+        // The line's next body that way, and whether it begins here; -1 none.
+        const auto line_unit = [&](const int port) {
+            std::uint32_t e = n.ports[port], at = v;
+            for (int step = 0; step < 64 && e != none && w.main_edges[e] && w.edges[e].run != none; ++step) {
+                if (const int unit = w.runs[w.edges[e].run].unit; unit >= 0) return std::pair{unit, step == 0};
+                at = w.other(w.edges[e], at);
+                const auto& o = w.nodes[at];
+                if (o.kind == Node::Kind::joint) {
+                    e = o.ports[0] == e ? o.ports[1] : o.ports[0];
+                } else {
+                    const int through = main_port(w, at);
+                    const int from = port_of(o, e);
+                    if (through == 0 || (from != 0 && from != through)) break;
+                    e = o.ports[from == 0 ? through : 0];
+                }
+            }
+            return std::pair{-1, false};
+        };
+        const auto row_of = [&](const int unit) { return w.units[static_cast<std::size_t>(unit)].row; };
+        const auto be = n.ports[3 - p];
+        const int branch = be == none || w.edges[be].run == none ? -1 : w.runs[w.edges[be].run].unit;
+        const auto on = line_unit(p), back = line_unit(0);
+        std::pair<int, bool> line{-1, false};
+        for (const bool free : {true, false}) // a row its branch does not have first
+            for (const bool here : {true, false}) // and the row it has, if that is the line's
+                for (const auto& u : {on, back})
+                    if (line.first < 0 && u.first >= 0 && (!here || (w.placed[v] && row_of(u.first) == n.row)) &&
+                        (!free || branch < 0 || row_of(branch) != row_of(u.first)))
+                        line = u;
+        if (line.first < 0) continue;
+        n.row = row_of(line.first);
+        n.unit = line.second ? line.first : -1;
+        w.placed[v] = true;
+    }
     // A switch in line with a body through short runs (stem to plus): its row.
     for (std::uint32_t v = 0; v < N; ++v) {
         if (w.placed[v] || w.nodes[v].kind != Node::Kind::switch_) continue;
@@ -1678,7 +1720,7 @@ void place_free_nodes(Work& w) {
                     const auto& fn = w.nodes[far];
                     const auto e_far = R.first == v ? R.edges.back() : R.edges.front();
                     const int p = fn.kind == Node::Kind::switch_ ? port_of(fn, e_far) : -1;
-                    if (p == 1 || p == 2) {
+                    if ((p == 1 || p == 2) && main_port(w, far) != p) {
                         const auto sib = fn.ports[3 - p];
                         if (sib != none) {
                             const auto& SE = w.edges[sib];
@@ -1726,6 +1768,7 @@ void place_free_nodes(Work& w) {
                         if (sw.kind != Node::Kind::switch_ || far_row == sw.row) return false;
                         const int p = port_of(sw, edge);
                         if ((p != 1 && p != 2) || sw.ports[3 - p] == none) return false;
+                        if (main_port(w, end) == 3 - p) return true; // a main line passes it level
                         const auto& SE = w.edges[sw.ports[3 - p]];
                         int srow = 0;
                         if (SE.run != none && w.runs[SE.run].unit >= 0) srow = w.units[static_cast<std::size_t>(w.runs[SE.run].unit)].row;
@@ -1740,10 +1783,14 @@ void place_free_nodes(Work& w) {
                     };
                     const int rn = w.nodes[nearer].row, rf = w.nodes[farther].row;
                     int row = rn;
-                    if (R.first != R.last && std::abs(rf - rn) >= 2 && turns(nearer, first_nearer ? R.edges.front() : R.edges.back(), rf) &&
-                        turns(farther, first_nearer ? R.edges.back() : R.edges.front(), rn)) {
+                    const bool main = !w.main_edges.empty() && w.main_edges[n.ports[0]];
+                    const auto e_near = first_nearer ? R.edges.front() : R.edges.back(), e_far = first_nearer ? R.edges.back() : R.edges.front();
+                    if (!main && R.first != R.last && std::abs(rf - rn) >= 2 && turns(nearer, e_near, rf) && turns(farther, e_far, rn)) {
                         row = rn + (rf > rn ? 1 : -1) * (std::abs(rf - rn) / 2);
                         w.nodes[v].between = true;
+                    } else if (!main && R.first != R.last && w.nodes[nearer].kind == Node::Kind::switch_ && main_port(w, nearer) != 0 &&
+                               turns(nearer, e_near, rf) && !turns(farther, e_far, rn)) {
+                        row = rf; // it turns off the main line at once
                     }
                     w.nodes[v].row = row;
                     w.placed[v] = true;
@@ -1827,7 +1874,7 @@ void place_free_nodes(Work& w) {
     // (testers 2026-12-21: on 47's row the branches of 49 and 53 crossed 2Д).
     for (std::uint32_t v = 0; v < N; ++v) {
         const auto& n = w.nodes[v];
-        if (n.kind != Node::Kind::switch_ || slip_node[v] || std::get<0>(best[v]) != 2 || n.row != std::get<2>(best[v])) continue;
+        if (n.kind != Node::Kind::switch_ || slip_node[v] || main_port(w, v) != 0 || std::get<0>(best[v]) != 2 || n.row != std::get<2>(best[v])) continue;
         int rows[2] = {0, 0};
         bool ok = true;
         for (const int k : {0, 1}) {
@@ -1915,10 +1962,12 @@ void place_free_nodes(Work& w) {
         }
         if (rows_at[1] != n.row || rows_at[2] != n.row) continue;
         int k = 0;
-        for (const int c : {2, 1})
-            if (!k && !body[c] && w.nodes[far[c]].unit < 0 && far[c] != v && !slip_node[far[c]]) k = c;
-        for (const int c : {2, 1})
-            if (!k && !body[c] && !inside[far[c]] && far[c] != v && !slip_node[far[c]]) k = c;
+        for (const int line : {main_port(w, v), 0}) { // a main line's way only if the other cannot
+            for (const int c : {2, 1})
+                if (!k && c != line && !body[c] && w.nodes[far[c]].unit < 0 && far[c] != v && !slip_node[far[c]]) k = c;
+            for (const int c : {2, 1})
+                if (!k && c != line && !body[c] && !inside[far[c]] && far[c] != v && !slip_node[far[c]]) k = c;
+        }
         if (!k) continue;
         const auto& mv = w.nodes[far[k]];
         const auto& st = w.nodes[far[3 - k]];
@@ -1946,6 +1995,7 @@ void place_free_nodes(Work& w) {
 }
 
 void choose_drawing(Work& w, const bool level_branches) {
+    constexpr int main_lead = 2; // columns: a main line's level part by a switch before it turns
     // Where each branch of a switch goes: the row of its body, else its far
     // end; past a signal put on a row between (place_free_nodes), its run's.
     const auto target = [&](const std::uint32_t v, const std::uint32_t e) {
@@ -1972,6 +2022,16 @@ void choose_drawing(Work& w, const bool level_branches) {
         else if (d2 == 0) level[v] = 2;
         else if ((d1 > 0) == (d2 > 0)) level[v] = std::abs(d1) <= std::abs(d2) ? 1 : 2;
     }
+    // A main line passes its switches level, the other way turns off: it turns between them.
+    std::vector<char> main_level(w.nodes.size(), 0);
+    for (std::uint32_t v = 0; v < w.nodes.size(); ++v) {
+        const int p = main_port(w, v);
+        if (p == 0) continue;
+        const auto& n = w.nodes[v];
+        if (n.ports[3 - p] != none && target(v, n.ports[3 - p]) == n.row && target(v, n.ports[p]) != n.row) continue; // no room
+        level[v] = p;
+        main_level[v] = 1;
+    }
     const auto port_of_edge = [&](const std::uint32_t v, const std::uint32_t e) {
         const auto& n = w.nodes[v];
         if (n.kind != Node::Kind::switch_) return -1;
@@ -1986,7 +2046,7 @@ void choose_drawing(Work& w, const bool level_branches) {
     };
     const auto wants_level = [&](const std::uint32_t v, const std::uint32_t e) {
         const int p = port_of_edge(v, e);
-        return p >= 1 && level[v] == p;
+        return p >= 1 ? level[v] == p : p == 0 && main_level[v] && w.main_edges[e];
     };
     const auto minus_at = [&](const std::uint32_t v, const std::uint32_t e) { return port_of_edge(v, e) == 2; };
     std::size_t bends = 0;
@@ -2049,6 +2109,23 @@ void choose_drawing(Work& w, const bool level_branches) {
         const bool dl = needs_diagonal(L, ei), dh = needs_diagonal(H, ei);
         const bool ll = wants_level(L, ei) && rl != rh, lh = wants_level(H, ei) && rl != rh;
         const int run_unit = e.run != none ? w.runs[e.run].unit : -1;
+        // A main line's way from one row to another: level past its switches, the diagonal between.
+        const bool ml = main_level[L] && wants_level(L, ei), mh = main_level[H] && wants_level(H, ei);
+        if (rl != rh && (ml || mh)) {
+            const int u = run_unit >= 0 ? w.units[static_cast<std::size_t>(run_unit)].row : rl;
+            if (dl || dh) {
+                // It turns off another main line at one end: at once there, level at the other.
+                if (dl != dh && (run_unit < 0 || (dl ? rh : rl) == u)) {
+                    e.home = dl ? rh : rl;
+                    (dl ? e.lead_hi : e.lead_lo) = main_lead;
+                    continue;
+                }
+            } else if (rl == u || rh == u || (sl && sh)) {
+                const double mid = (w.nodes[L].s + w.nodes[H].s) / 2;
+                add_bend(e, run_unit >= 0 ? mid : crossing_s(e).value_or(mid), ml ? main_lead : 1, mh ? main_lead : 1);
+                continue;
+            }
+        }
         if (run_unit >= 0) {
             const int u = w.units[static_cast<std::size_t>(run_unit)].row;
             e.home = u;

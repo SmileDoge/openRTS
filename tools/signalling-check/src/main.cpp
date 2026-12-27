@@ -300,6 +300,26 @@ void print_report(const diagram::Report& r) {
                                                               : "no block to move";
         std::printf("  islands' gaps over one row (others' over two): %zu, blocks moved a row %zu, left %zu; %s\n", g.wide, g.moves, g.left, what);
     }
+    {
+        using Result = diagram::Report::MainLines::Result;
+        const auto& m = r.main_lines;
+        const char* what = m.result == Result::kept            ? "kept"
+                           : m.result == Result::more_faults   ? "not kept: more faults"
+                           : m.result == Result::no_straighter ? "not kept: no straighter"
+                                                               : "nothing to do";
+        std::printf("  main lines %zu, rows they step %zu, left %zu, turns at a switch %zu, drawings tried %zu, rows %d (before %d), labels over one another %zu (before %zu); %s\n", m.lines,
+                    m.steps, m.steps_left, m.turns, m.tries, m.rows_now, m.rows, m.labels_now, m.labels, what);
+        if (!m.turns_at.empty()) {
+            std::printf("    turns at");
+            for (const auto& n : m.turns_at) std::printf(" %s", n.c_str());
+            std::printf("\n");
+        }
+        for (const auto& line : m.tracks) {
+            std::string names;
+            for (const auto& n : line) names += (names.empty() ? "" : ", ") + n;
+            std::printf("    tracks %s\n", names.empty() ? "none with a number" : names.c_str());
+        }
+    }
     if (r.near_gaps.wide > 0) {
         using Result = diagram::Report::NearGaps::Result;
         const auto& g = r.near_gaps;
@@ -1726,10 +1746,11 @@ int main(int argc, char** argv) {
                 const bool good = r.switches_placed == r.switches && built.layout.tracks.size() > 0;
                 good ? ++ok : ++failed;
                 worst_ms = std::max(worst_ms, r.milliseconds);
-                std::printf("%-32s %4d x %-3d sw %3zu/%-3zu tr %3zu/%-3zu sig %3zu  cross real %zu kept %zu extra %zu  overlaps %zu bad %zu  labels %zu/%zu on tracks %zu  empty rows %zu (%.0f m)  %.1f ms%s\n",
+                std::printf("%-32s %4d x %-3d sw %3zu/%-3zu tr %3zu/%-3zu sig %3zu  cross real %zu kept %zu extra %zu  overlaps %zu bad %zu  labels %zu/%zu on tracks %zu  empty rows %zu (%.0f m)  mains %zu step %zu > %zu turn %zu  %.1f ms%s\n",
                             st.name.c_str(), r.columns, r.rows, r.switches_placed, r.switches, r.tracks_placed, r.tracks, r.signals_placed,
                             r.real_crossings, r.kept_crossings, r.extra_crossings, r.overlaps, r.bad_switches, r.whole.overlaps, r.whole.labels,
-                            r.whole.on_tracks, r.near_gaps.left, r.near_gaps.metres_left, r.milliseconds, good ? "" : "  ERROR");
+                            r.whole.on_tracks, r.near_gaps.left, r.near_gaps.metres_left, r.main_lines.lines, r.main_lines.steps, r.main_lines.steps_left, r.main_lines.turns,
+                            r.milliseconds, good ? "" : "  ERROR");
                 if (!o.png_folder.empty()) {
                     std::filesystem::create_directories(core::utf8_path(o.png_folder));
                     const auto pic = tools::draw_layout(built.layout, o.width, o.height, {}, o.caption ? st.name : std::string{});

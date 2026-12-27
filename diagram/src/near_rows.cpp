@@ -37,6 +37,9 @@ constexpr Cost never = Cost{1} << 40;
 // Metres: a line's stretch over both its neighbours, or under both, no shorter; a main track's.
 constexpr double shortest_hump = 300.0, shortest_main_hump = 1000.0;
 constexpr Cost most_cost = never << 8; // one arc's at most: over it all the same
+constexpr Cost main_step = Cost{1} << 28; // a main line's step: over all the metres, under what may not be
+constexpr Cost main_bend = 1500;   // its step where that brings its neighbours closer: a bend between its switches
+constexpr int taller = 24;                // the rows the station may grow by for its main lines, each way
 
 constexpr double near_least = 2.5, near_side = 8.0; // metres across (spacing_gaps')
 
@@ -213,7 +216,10 @@ struct Rows {
     std::vector<Pair> terms;
     int lowest = 1 << 30, highest = -(1 << 30);
 
-    Rows(const Work& from, const std::vector<NearRuns>& near, const HeldFaults& held);
+    // `mains`: the main lines, stepping no more than now; `straighten`: level all along, at any price
+    // in metres (`only`: that one, none: every one; `joint`: at that run of it, none: at every one).
+    Rows(const Work& from, const std::vector<NearRuns>& near, const HeldFaults& held, const std::vector<std::vector<std::uint32_t>>& mains, bool straighten,
+         std::uint32_t only = none, std::uint32_t joint = none);
     [[nodiscard]] static Cost value(const Pair& p, int apart);
     // The set whose move by `dir` lowers the sum most, and by how much.
     [[nodiscard]] Cost best_move(const std::vector<int>& row, int dir, std::vector<char>& moved) const;
@@ -227,7 +233,8 @@ struct Rows {
 
 double overlap(const double a0, const double a1, const double b0, const double b1) { return std::min(a1, b1) - std::max(a0, b0); }
 
-Rows::Rows(const Work& from, const std::vector<NearRuns>& near, const HeldFaults& held) {
+Rows::Rows(const Work& from, const std::vector<NearRuns>& near, const HeldFaults& held, const std::vector<std::vector<std::uint32_t>>& mains,
+           const bool straighten, const std::uint32_t only, const std::uint32_t joint) {
     // The pieces: the units' runs, each unit's in order along the station; a piece holds its row over
     // the short ways to the unit's next pieces too.
     piece_of.assign(from.runs.size(), -1);
@@ -347,7 +354,7 @@ Rows::Rows(const Work& from, const std::vector<NearRuns>& near, const HeldFaults
                 const int own = platform_piece[i];
                 auto& p = facing[i].side > 0 ? pair_of(own, k) : pair_of(k, own);
                 p.platform = true;
-                p.most = std::min(p.most, std::max(cap, facing[i].rows));
+                if (!straighten) p.most = std::min(p.most, std::max(cap, facing[i].rows));
                 p.over.emplace_back(cap, static_cast<Cost>(std::llround(pp.s_hi - pp.s_lo)) + platform_cost);
             }
     }
@@ -393,6 +400,29 @@ Rows::Rows(const Work& from, const std::vector<NearRuns>& near, const HeldFaults
         p.step.emplace_back(was, step_cost);
         p.step.emplace_back(0, step_cost / 8);
         p.step.emplace_back(std::max(was, 6), never);
+    }
+
+    // The main lines.
+    for (std::size_t l = 0; l < mains.size(); ++l) {
+        int last = -1;
+        for (std::size_t n = 0; n < mains[l].size(); ++n) {
+            const bool level = straighten && (only == none || only == l) && (joint == none || joint == n);
+            const int k = piece_of[mains[l][n]];
+            if (k < 0 || k == last) continue;
+            if (last >= 0) {
+                const bool turned = !pairs.contains({last, k}) && pairs.contains({k, last});
+                const bool fresh = !turned && !pairs.contains({last, k});
+                auto& p = turned ? pairs[{k, last}] : pair_of(last, k);
+                if (fresh) p.order = false;
+                const int was = std::abs(pieces[static_cast<std::size_t>(k)].row - pieces[static_cast<std::size_t>(last)].row);
+                p.step.emplace_back(level ? 0 : was, straighten ? main_step : main_bend);
+            }
+            last = k;
+        }
+    }
+    if (straighten) {
+        lowest -= taller;
+        highest += taller;
     }
 
     // The lines at a fault an earlier try drew keep the rows between them.
@@ -563,9 +593,14 @@ std::size_t Rows::descend(std::vector<int>& row) const {
     return moves;
 }
 
+// The rows of the pieces on the units: a line that steps is a unit for each stretch of pieces on one
+// row (the longest keeps the unit's number), the new ones' relations as the pieces' above.
+Work on_units(const Work& from, const Rows& rows, const std::vector<int>& row, NearGapMoves& moves);
+
 } // namespace
 
-std::optional<Work> close_near_gaps(const Work& from, const std::vector<NearRuns>& near, NearGapMoves& moves, const HeldFaults& held) {
+std::optional<Work> close_near_gaps(const Work& from, const std::vector<NearRuns>& near, NearGapMoves& moves, const HeldFaults& held,
+                                    const std::vector<std::vector<std::uint32_t>>& mains) {
     moves = {};
     const auto row_of = [&](const std::uint32_t r) { return from.units[static_cast<std::size_t>(from.runs[r].unit)].row; };
     // Only where near neighbours have a row to spare between them.
@@ -575,8 +610,9 @@ std::optional<Work> close_near_gaps(const Work& from, const std::vector<NearRuns
             if (row_of(n.above) - row_of(n.below) >= 2) metres[{from.runs[n.below].unit, from.runs[n.above].unit}] += n.metres;
         if (std::none_of(metres.begin(), metres.end(), [](const auto& m) { return m.second >= shortest_gap; })) return std::nullopt;
     }
-    Rows rows(from, near, held);
-    const auto& [pieces, piece_of, of_unit, under, platform_piece, terms, lowest, highest] = rows;
+    Rows rows(from, near, held, mains, false);
+    const auto& pieces = rows.pieces;
+    const auto& piece_of = rows.piece_of;
     const std::size_t N = pieces.size();
     std::vector<int> row(N);
     for (std::size_t i = 0; i < N; ++i) row[i] = pieces[i].row;
@@ -590,9 +626,33 @@ std::optional<Work> close_near_gaps(const Work& from, const std::vector<NearRuns
         after += n.metres * std::max(0, row[b] - row[a] - 1);
     }
     if (after >= before) return std::nullopt;
+    return on_units(from, rows, row, moves);
+}
 
-    // The rows on the units: a line that steps is a unit for each stretch of pieces on one row (the
-    // longest keeps the unit's number), the new ones' relations as the pieces' above.
+std::optional<Work> straighten_mains(const Work& from, const std::vector<NearRuns>& near, NearGapMoves& moves, const HeldFaults& held,
+                                     const std::vector<std::vector<std::uint32_t>>& mains, const std::uint32_t only,
+                                     const std::uint32_t joint) {
+    moves = {};
+    const std::size_t before = main_steps(from, mains);
+    if (before == 0) return std::nullopt;
+    Rows rows(from, near, held, mains, true, only, joint);
+    std::vector<int> row;
+    for (const auto& p : rows.pieces) row.push_back(p.row);
+    moves.moves = rows.solve(row);
+    if (moves.moves == 0) return std::nullopt;
+    Work w = on_units(from, rows, row, moves);
+    if (main_steps(w, mains) >= before) return std::nullopt;
+    return w;
+}
+
+namespace {
+
+Work on_units(const Work& from, const Rows& rows, const std::vector<int>& row, NearGapMoves& moves) {
+    const auto& pieces = rows.pieces;
+    const auto& of_unit = rows.of_unit;
+    const auto& under = rows.under;
+    const auto& platform_piece = rows.platform_piece;
+    const std::size_t N = pieces.size();
     Work w = from;
     std::vector<int> unit_of(N, -1);
     for (std::size_t u = 0; u < of_unit.size(); ++u) {
@@ -697,10 +757,12 @@ std::optional<Work> close_near_gaps(const Work& from, const std::vector<NearRuns
     return w;
 }
 
+} // namespace
+
 void near_gap_reasons(const Work& from, const std::vector<NearRuns>& near, const HeldFaults& held, const bool kept, std::vector<SpacingGap>& gaps) {
     if (gaps.empty()) return;
     using Why = SpacingGap::Why;
-    Rows rows(from, near, held);
+    Rows rows(from, near, held, main_lines(from), false);
     const auto apart = [](const std::vector<int>& row, const Rows::Pair& p) { return row[static_cast<std::size_t>(p.above)] - row[static_cast<std::size_t>(p.below)]; };
     std::vector<int> now, least;
     for (const auto& p : rows.pieces) now.push_back(p.row);

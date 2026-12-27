@@ -73,7 +73,7 @@ struct Edge {
     // crosses between the rows; none: the diagonal at an end.
     std::uint32_t bend = none;
     double bend_s = 0.0;
-    int lead_lo = 0, lead_hi = 0; // a bend's least level part at the low and high end
+    int lead_lo = 0, lead_hi = 0; // a bend's least level part at the low and high end (no bend: the level part's in all)
     bool pure = false;            // one diagonal end to end (it diverges at both its switches)
     // The rows the geometry gives along it, from its low end: (s, row).
     std::vector<std::array<double, 2>> profile;
@@ -242,6 +242,9 @@ struct Work {
     // them (null: count_crossings works them out itself).
     std::shared_ptr<const std::set<std::pair<std::uint32_t, std::uint32_t>>> real_edge_pairs;
     std::vector<std::vector<std::uint32_t>> adjacent; // node -> edges
+    // The edges of the main lines (main_lines.cpp): level at the switches they pass, a bend only
+    // between them (choose_drawing). Empty: none.
+    std::vector<char> main_edges;
     std::vector<bool> placed;                       // a node's row is known
     Report* report = nullptr;
     int min_row = 0, max_row = 0;
@@ -347,7 +350,31 @@ struct NearRuns {
 // Why each gap left is there (SpacingGap::why, `by`): what the rows found from `from` with `held`
 // would pay with that pair closed; `kept`: the drawing on them is the one the gaps are of.
 void near_gap_reasons(const Work& from, const std::vector<NearRuns>& near, const HeldFaults& held, bool kept, std::vector<SpacingGap>& gaps);
-[[nodiscard]] std::optional<Work> close_near_gaps(const Work& from, const std::vector<NearRuns>& near, NearGapMoves& moves, const HeldFaults& held);
+// `mains`: the station's main lines (main_lines), which step no more than they do.
+[[nodiscard]] std::optional<Work> close_near_gaps(const Work& from, const std::vector<NearRuns>& near, NearGapMoves& moves, const HeldFaults& held,
+                                                  const std::vector<std::vector<std::uint32_t>>& mains);
+// The rows with the main lines level wherever what is above what allows it, the rest moved round them
+// as little as it may be; the station may grow taller. `only`: that line alone, the others as they are
+// (none: all of them); `joint`: that place of it alone, before its run of that number (none: all of
+// it). nullopt: they step nowhere, or nothing helps.
+[[nodiscard]] std::optional<Work> straighten_mains(const Work& from, const std::vector<NearRuns>& near, NearGapMoves& moves, const HeldFaults& held,
+                                                   const std::vector<std::vector<std::uint32_t>>& mains, std::uint32_t only,
+                                                   std::uint32_t joint);
+
+// main_lines.cpp
+// The station's lines from a way out on one side to one on the other, each by its runs in order: the
+// way with the fewest switches by the minus (one at most), then the shortest, a main track's metres
+// counting less; no two over one run. A way out with no other side (a terminus): straight on to the end of the rails,
+// where that is a main track.
+[[nodiscard]] std::vector<std::vector<std::uint32_t>> main_lines(const Work& w);
+// The port a main line leaves a switch's stem by (1 plus, 2 minus); 0: none passes it, or it is a
+// double slip's (its lines are drawn along its X).
+[[nodiscard]] int main_port(const Work& w, std::uint32_t v);
+// The places on the drawing where a main line turns at a switch it passes; `at`: their switches' numbers.
+[[nodiscard]] std::size_t main_turns(const Work& w, std::vector<std::string>* at = nullptr);
+// The rows the lines step between their level runs, all of them; `joints`: before which runs (line, number).
+[[nodiscard]] std::size_t main_steps(const Work& w, const std::vector<std::vector<std::uint32_t>>& lines,
+                                     std::vector<std::pair<std::uint32_t, std::uint32_t>>* joints = nullptr);
 
 // crossings.cpp
 struct Polyline {
