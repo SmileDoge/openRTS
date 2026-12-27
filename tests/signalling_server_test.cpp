@@ -422,6 +422,30 @@ void run(const std::filesystem::path& root) {
         }
     }
     check(ran, "a train ran in by a route set at the server's console (" + std::to_string(tried) + " tried)");
+    if (!candidates.empty()) {
+        // A signal held at the dispatcher's own pick (signal <item> STOP): the route leaves it so and
+        // the journal says why; released, it opens.
+        const auto& pick = candidates.back();
+        const auto& name = in.at(pick.station).name;
+        const auto& sig = in.at(pick.signal);
+        const auto from = rig.log.size();
+        signals.hold_aspect(pick.unit, formats::SignalAspect::stop, true);
+        (void)host->command({"signalling", "route", name, sig.name, in.at(in.at(pick.route).destination).name});
+        rig.run(2.5);
+        const auto held = [&](const std::string& line) { return line.find("the game holds the aspect the dispatcher picked") != std::string::npos; };
+        const auto told = [&] { return std::count_if(rig.log.begin() + static_cast<std::ptrdiff_t>(from), rig.log.end(), held); };
+        check(permissive_now(host->world().state(), pick.signal), name + ": " + sig.name + ", held at STOP in the game, is open in the interlocking");
+        check(signals.unit_mode(pick.unit) == simulation::UnitMode::manual && signals.unit_pinned(pick.unit), "the dispatcher's pick stays in the game");
+        rig.run(1.0);
+        check(told() == 1, "the journal says so, once (" + std::to_string(told()) + ")");
+        signals.hold_aspect(pick.unit, formats::SignalAspect::stop_and_proceed, false);
+        rig.run(0.2);
+        check(signals.unit_mode(pick.unit) == simulation::UnitMode::open, "the pick released, the route's signal opens in the game");
+        (void)host->command({"signalling", "cancel", name, sig.name});
+        rig.run(8.0);
+        check(host->world().state().from_signal(in, pick.signal) == nullptr && signals.unit_mode(pick.unit) == simulation::UnitMode::manual,
+              "the route given up: closed in both");
+    }
 
     // The game's train signals on a route's way that the interlocking has no signal for: on Kuban the
     // cab signal's boards at the borders of the stations, manual. They open with the exit signal, the

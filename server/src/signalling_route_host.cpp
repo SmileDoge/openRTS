@@ -31,6 +31,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <utility>
 
 namespace openrts::server {
 
@@ -105,6 +106,7 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
     struct Lamp {
         std::optional<std::uint32_t> unit;
         std::uint8_t opened = 0; // by this host: 1 the unit open, 2 an aspect held (the white, the invitation)
+        bool pinned = false;     // open in the interlocking, its unit held at the dispatcher's own pick
     };
     std::vector<Lamp> lamps;
     std::size_t lamps_bound = 0, points_bound = 0;
@@ -446,6 +448,9 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
         }
         if (!signals) return;
         close_along();
+        // A pick released while the route still has its signal open: the unit opens now.
+        for (std::size_t i = 0; i < lamps.size(); ++i)
+            if (lamps[i].pinned && !signals->unit_pinned(*lamps[i].unit)) signals_changed.push_back(static_cast<sg::SignalId>(i));
         std::sort(signals_changed.begin(), signals_changed.end());
         signals_changed.erase(std::unique(signals_changed.begin(), signals_changed.end()), signals_changed.end());
         for (const auto id : signals_changed) {
@@ -455,9 +460,20 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
             if (!lamp.unit) continue;
             const auto unit = *lamp.unit;
             const auto mode = signals->unit_mode(unit);
+            const bool was_pinned = std::exchange(lamp.pinned, false);
             if (permissive(shown)) {
-                // The dispatcher's own pick of an aspect stays; a unit open or automatic already shows its own.
-                if (signals->unit_pinned(unit) || mode != simulation::UnitMode::manual) continue;
+                // The dispatcher's own pick of an aspect stays, and the journal says so (a tester,
+                // 2026-12-27: the route set, its signal red in the game and nothing told why).
+                if (signals->unit_pinned(unit)) {
+                    lamp.pinned = true;
+                    if (!was_pinned)
+                        say(in.signals[ix(id)].station,
+                            trf("signal %s: the game holds the aspect the dispatcher picked for it by hand, the route opens it once that is released (signal %u close)",
+                                in.signals[ix(id)].name.c_str(), static_cast<unsigned>(line->binding.signal_items[ix(id)].front())));
+                    continue;
+                }
+                // A unit open or automatic already shows its own.
+                if (mode != simulation::UnitMode::manual) continue;
                 if (shown == sg::Aspect::white) {
                     signals->hold_aspect(unit, formats::SignalAspect::restricting, false);
                     lamp.opened = 2;

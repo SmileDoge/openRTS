@@ -1030,6 +1030,8 @@ std::span<const TextPair> signalling_texts() {
          "централизация: %s"},
         {"switch %s: the game's track does not take its position (junction %u is held there): no control",
          "стрелка %s: путь игры не принимает её положение (стрелочный узел %u там удержан): контроля нет"},
+        {"signal %s: the game holds the aspect the dispatcher picked for it by hand, the route opens it once that is released (signal %u close)",
+         "светофор %s: в игре держится показание, заданное диспетчером вручную; маршрут откроет его, когда оно будет снято (signal %u close)"},
         {"switch %s was thrown in the game and is put back: %s",
          "стрелка %s переведена в игре и возвращена обратно: %s"},
         {"signalling: %s: done",

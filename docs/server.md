@@ -1149,7 +1149,11 @@ draw it.
   so every one is used and the modes are the file's.
 - A route (`route`, the console's `0x4619`) opens its manual signals facing
   the train, but not those whose aspect the dispatcher picked; its end or
-  cancellation closes the ones still open.
+  cancellation closes the ones still open. With the interlocking on the
+  route (`--signalling-route`) a route's signal so held stays as picked in
+  the game while the interlocking and the АРМ show it open; the journal
+  says so with the command that releases it (`signal <item> close`), and
+  once released it opens.
 - **A repeater follows its signal (2026-12-25).** A manual unit with no
   train or shunting head (a repeater, a distance signal) is run on with
   `enabled` 0 whenever the signal ahead of it changes or a junction is
