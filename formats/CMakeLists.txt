@@ -39,7 +39,9 @@ add_library(openrts_formats STATIC
     src/bmp_tga.cpp
     src/jpeg_file.cpp
     src/msts_geo.cpp
-    src/route_geo.cpp)
+    src/route_geo.cpp
+    src/xml_reader.cpp
+    src/geo_marks.cpp)
 openrts_configure_target(openrts_formats)
 target_link_libraries(openrts_formats PUBLIC openrts_core)
 target_link_libraries(openrts_formats PRIVATE ZLIB::ZLIB openrts_stb)

@@ -4,6 +4,7 @@
 #include "editor_pick.hpp"
 #include "editor_brush_decal.hpp"
 #include "editor_overlay_decal.hpp"
+#include "editor_map_lines.hpp"
 #include "editor_thumbnails.hpp"
 #include "consist_pictures.hpp"
 #include "consist_studio.hpp"
@@ -5395,6 +5396,8 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
     // The map overlays over the Edit picture (3.4), by the same depth.
     std::unique_ptr<OverlayDecal> overlay_decal;
     std::optional<OverlayDecalOrigin> overlay_origin; // this frame's: drawn
+    std::unique_ptr<EditorMapLines> map_lines;        // its layers of marks' lines
+    std::optional<formats::RoutePosition> lines_origin; // this frame's: drawn
     WGPUTextureView brush_depth = nullptr;
     bool brush_depth_multisampled = false;
     std::uint32_t brush_depth_width = 0, brush_depth_height = 0;
@@ -5445,6 +5448,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         consist_pictures = std::make_unique<ConsistPictures>(device);
         brush_decal = std::make_unique<BrushDecal>(device);
         overlay_decal = std::make_unique<OverlayDecal>(device);
+        map_lines = std::make_unique<EditorMapLines>(device);
         // The world stands till Play.
         panel.paused = false;
         editor->set_bridge({
@@ -6710,6 +6714,11 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                                                         .z = static_cast<float>(origin.z)};
                 }
             }
+            lines_origin.reset();
+            if (map_lines) {
+                map_lines->set(editor->map_lines());
+                if (!map_lines->empty() && editor->tab() == editor::Tab::edit) lines_origin = scene.origin();
+            }
             if (const auto mark = editor->brush_mark(); mark.shown && scene.origin()) {
                 const auto origin = *scene.origin();
                 brush_shape = BrushDecalShape{.centre = editor_scene_point(origin, mark.centre),
@@ -7392,7 +7401,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         stage_clock.mark(FrameStage::effects, stages);
         bool brush_wants_depth = false;
 #ifdef OPENRTS_HAS_IMGUI
-        brush_wants_depth = editor_frame && (brush_shape.has_value() || overlay_origin.has_value());
+        brush_wants_depth = editor_frame && (brush_shape.has_value() || overlay_origin.has_value() || lines_origin.has_value());
 #endif
         pass =
             begin_main_pass(encoder,
@@ -7432,7 +7441,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         stage_clock.mark(FrameStage::end, stages);
 #ifdef OPENRTS_HAS_IMGUI
         // The terrain brush's mark reads this depth after the tone curve.
-        brush_depth = editor_frame && (brush_shape || overlay_origin) && !vr_frame ? depth_view : nullptr;
+        brush_depth = editor_frame && (brush_shape || overlay_origin || lines_origin) && !vr_frame ? depth_view : nullptr;
         brush_depth_multisampled = renderer::render_sample_count() > 1;
         brush_depth_width = static_cast<std::uint32_t>(width);
         brush_depth_height = static_cast<std::uint32_t>(height);
@@ -7783,6 +7792,9 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
             if (editor_frame && overlay_decal && overlay_origin && brush_depth)
                 overlay_decal->draw(encoder, game_target.colour_view, surface.format(), game_target.width, game_target.height, brush_depth,
                                     brush_depth_multisampled, brush_depth_width, brush_depth_height, brush_view_projection, *overlay_origin);
+            if (editor_frame && map_lines && lines_origin && brush_depth)
+                map_lines->draw(encoder, game_target.colour_view, surface.format(), game_target.width, game_target.height, brush_depth,
+                                brush_depth_multisampled, brush_depth_width, brush_depth_height, brush_view_projection, *lines_origin, editor->ui_scale());
             if (editor_frame && brush_decal && brush_shape && brush_depth)
                 brush_decal->draw(encoder, game_target.colour_view, surface.format(), game_target.width, game_target.height, brush_depth,
                                   brush_depth_multisampled, brush_depth_width, brush_depth_height, brush_view_projection, *brush_shape);
@@ -7818,6 +7830,9 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
             if (editor_frame && overlay_decal && overlay_origin && brush_depth)
                 overlay_decal->draw(encoder, game_target.colour_view, surface.format(), game_target.width, game_target.height, brush_depth,
                                     brush_depth_multisampled, brush_depth_width, brush_depth_height, brush_view_projection, *overlay_origin);
+            if (editor_frame && map_lines && lines_origin && brush_depth)
+                map_lines->draw(encoder, game_target.colour_view, surface.format(), game_target.width, game_target.height, brush_depth,
+                                brush_depth_multisampled, brush_depth_width, brush_depth_height, brush_view_projection, *lines_origin, editor->ui_scale());
             if (editor_frame && brush_decal && brush_shape && brush_depth)
                 brush_decal->draw(encoder, game_target.colour_view, surface.format(), game_target.width, game_target.height, brush_depth,
                                   brush_depth_multisampled, brush_depth_width, brush_depth_height, brush_view_projection, *brush_shape);

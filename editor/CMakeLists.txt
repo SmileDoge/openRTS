@@ -58,6 +58,9 @@ add_library(openrts_editor STATIC
     src/track_map_window.cpp
     src/overlays.cpp
     src/overlay_tools.cpp
+    src/overlay_marks.cpp
+    src/map_marks.cpp
+    src/mark_layers.cpp
     src/scatter.cpp
     src/fill_row.cpp
     src/track_aids.cpp

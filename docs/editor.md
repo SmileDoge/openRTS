@@ -1858,7 +1858,8 @@ with it). Before, new tiles came only from a heightmap's import.
 - one's own image (PNG or JPG), tied by its corners' latitude and
   longitude or by 2–3 control points: 2 points give a similarity, 3 an
   affine map;
-- a source of XYZ tiles: a URL template and the largest zoom.
+- a source of XYZ tiles: a URL template and the largest zoom;
+- marks and lines out of a `.gpx` or `.kml` file (at the end of this part).
 
 Each overlay has its own opacity and order.
 
@@ -1955,7 +1956,8 @@ Each overlay has its own opacity and order.
   and what the tiles' loading keeps to; "Add an overlay": a name, an
   image tied by its corners or by pins (a pin's button puts it on the
   ground under the picture's centre) or map tiles.
-- **MCP:** `terrain_overlay` (list, add, set, remove; `list` gives the
+- **MCP:** `terrain_overlay` (list, add, set, remove, and for marks
+  `marks` and `show`, below; `list` gives the
   overlays with their status, the cache's counts, the attributions
   shown, the pictures made).
 - Tests: `editor_overlay` (files written and read back, OSM's
@@ -2008,6 +2010,70 @@ Each overlay has its own opacity and order.
     under that station's tracks in the 700 m view (a route is placed by
     its builders by hand; the overlays follow MSTS's map as the route
     has it, and pins are the way to line an image up with the route).
+
+**Marks and lines out of .gpx and .kml (2026-12-27).** A track recorded on
+the ground, or drawn in a map program, as a layer of its own: kilometre
+posts, signals, the tracks' lines where the satellite pictures and OSM are
+out of date.
+- **Files:** a third `kind` of `Overlays/<name>.overlay.json5`, `marks`:
+  `file` (`Overlays/<name>.gpx`, `.kml` or `.kmz`, the layer's own copy),
+  `colour` (`"#rrggbb"`, what has no colour in the file), `own_colours`
+  (true: the file's colours are kept; false: one colour for all of it),
+  and `shown`, `opacity`, `order` as the others have. The file added is
+  copied into the folder and never changed.
+- **What is read** (`formats/geo_marks.*`, with a small XML reader of its
+  own):
+  - GPX 1.0 and 1.1: `wpt`, `rte`, `trk`; a track's segments stay apart;
+    a colour from Garmin's `DisplayColor`;
+  - KML 2.x: `Placemark` with Point, LineString, LinearRing, Polygon (its
+    outlines), MultiGeometry, `gx:Track`; the names of Folder and Document;
+    the line's and the icon's colour from Style and StyleMap of the same
+    file; a `.kmz`: its first `.kml`;
+  - UTF-8, UTF-16, windows-1251.
+- **What is not:** nothing is loaded from the network: NetworkLink, the
+  icons' addresses, GroundOverlay are counted, and the window says so in
+  one line. DOCTYPE is passed over, its entities are not expanded. At most
+  64 MB, a million points, 100 elements in one another. A file that does
+  not read is refused with the reason and the line. Points with wrong
+  coordinates are left out and counted.
+- **In the picture:** the lines lie on the ground, a little above it, with
+  a point every 8 m near the camera and every 32 m farther, up to 10 km;
+  where there is no ground, at height zero. They are drawn over the frame
+  after the tone curve (`viewer/src/editor_map_lines.*`): two to six pixels
+  wide with a thin dark rim, faint behind a hill or a train. The marks are
+  pins with their names; far ones are dots without a name. No name lies on
+  another: the nearer one stays. The ground's edits move them.
+- **Speed:** the file is read and placed on a thread of its own; only the
+  terrain tiles round the camera are laid on the ground, 1.5 ms a frame at
+  most, and nothing is worked out again while nothing changes.
+- **The place** is the project's own (`formats/route_geo.*`, stage 7): tied
+  to another point of the globe, the marks go there too. A project with no
+  place yet is offered "Tie it by the file's middle": its start tile goes
+  there, one step of the undo.
+- **The window:** "Add marks and lines (.gpx, .kml)" opens the system's
+  dialog (several files at once). A layer says how many marks and lines
+  it has and what was left out; its colour, "The file's own colours",
+  "Show it" (the camera over the file's middle), "The list" with a search
+  by names, folders and descriptions: a click takes the camera there. A
+  layer farther than 10 km from the project's ground says how far it is.
+  The same marks and lines are on the map of the geodata window.
+- **Undo:** adding, removing and changing any overlay, a picture's too, is
+  a step of the undo. A layer of marks is removed with its copy of the
+  file; the undo brings both back.
+- **MCP:** `terrain_overlay`: `add` with `kind` marks and `file`; `marks`
+  (the marks and lines with their places; `query`, `limit`); `show` (the
+  Edit camera over one, by `index` and `line`, or over the file's middle);
+  `list` gives `metres_from_route` for a far one.
+- **Left out on purpose:** the track is not pulled to the lines, and no
+  signals or posts are made of the marks.
+- Tests: `geo_marks` (both formats, folders, colours, gaps, entities,
+  CDATA, encodings, broken files with their lines, depth, DOCTYPE),
+  `editor_marks` (a known latitude and longitude on its tile and metres by
+  both kinds of tie; the lines cut at the tiles' edges; names never over
+  one another; the layer added, undone, done again, read again, changed,
+  removed, placed anew; the lines on the ground and without it; 60 000
+  points and 5000 marks; the window with a mouse; MCP; the built route
+  without the layer).
 
 ### 3.5 The converter: terrain into openRTS's own
 
@@ -5046,7 +5112,8 @@ by stage 3 (when the tools edit):
     `terrain_overlay`; (2026-12-20) `terrain_add_tiles`,
     `terrain_remove_tile`, `terrain_trash`, `terrain_trash_restore`,
     `terrain_trash_delete`, `terrain_new_ground`; (2026-12-21)
-    `terrain_geodata` (stage 7);
+    `terrain_geodata` (stage 7); (2026-12-27) `terrain_overlay` with layers
+    of marks and lines (3.4);
 - stage 4: connectors near a point, a section to a connector, a free
   stretch, a stretch by formulas, a line of several tracks, checking the
   track. Built (2026-12-18): `track_library`, `track_connectors`,

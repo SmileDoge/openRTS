@@ -47,6 +47,7 @@ add_library(openrts_viewer_core STATIC
     src/editor_pick.cpp
     src/editor_brush_decal.cpp
     src/editor_overlay_decal.cpp
+    src/editor_map_lines.cpp
     src/editor_thumbnails.cpp
     src/consist_look.cpp
     src/consist_pictures.cpp

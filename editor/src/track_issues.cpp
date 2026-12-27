@@ -332,10 +332,14 @@ bool TrackIssues::go_to(const track::TrackIssue& issue) {
 }
 
 bool camera_over(const TrackFrame& frame, const glm::dvec3& place, const double distance) {
-    if (!frame.bridge || !frame.bridge->set_camera) return false;
+    return camera_to(frame.bridge, frame.frame, place, distance).empty();
+}
+
+std::string camera_to(const Bridge* bridge, const FrameState* frame, const glm::dvec3& place, const double distance) {
+    if (!bridge || !bridge->set_camera) return "no camera here";
     double yaw = 0.0;
-    if (frame.frame && frame.frame->edit_camera.valid) {
-        const glm::vec3 forward = glm::normalize(glm::vec3{-glm::inverse(frame.frame->edit_camera.view)[2]});
+    if (frame && frame->edit_camera.valid) {
+        const glm::vec3 forward = glm::normalize(glm::vec3{-glm::inverse(frame->edit_camera.view)[2]});
         if (std::hypot(forward.x, forward.z) > 1e-3) yaw = std::atan2(forward.x, forward.z);
     }
     constexpr double pitch = 35.0 * 3.14159265358979323846 / 180.0;
@@ -343,7 +347,7 @@ bool camera_over(const TrackFrame& frame, const glm::dvec3& place, const double 
     auto from = place_value(place - ahead * distance);
     from.members.emplace_back("yaw", mcp::number_value(yaw * 180.0 / 3.14159265358979323846));
     from.members.emplace_back("pitch", mcp::number_value(35.0));
-    return frame.bridge->set_camera(from).empty();
+    return bridge->set_camera(from);
 }
 
 void TrackIssues::limits_ui() {

@@ -525,6 +525,12 @@ openrts_configure_target(openrts_route_geo_test)
 target_link_libraries(openrts_route_geo_test PRIVATE openrts_formats)
 add_test(NAME openrts.route_geo COMMAND openrts_route_geo_test)
 
+# Marks and lines out of .gpx, .kml and .kmz files.
+add_executable(openrts_geo_marks_test geo_marks_test.cpp)
+openrts_configure_target(openrts_geo_marks_test)
+target_link_libraries(openrts_geo_marks_test PRIVATE openrts_formats)
+add_test(NAME openrts.geo_marks COMMAND openrts_geo_marks_test)
+
 add_executable(openrts_cargo_test cargo_test.cpp)
 openrts_configure_target(openrts_cargo_test)
 target_link_libraries(openrts_cargo_test PRIVATE openrts_formats)
@@ -1646,6 +1652,12 @@ if(TARGET openrts_editor)
     target_link_libraries(openrts_editor_overlay_test PRIVATE openrts_editor openrts_project openrts_formats openrts_platform openrts_ui openrts_imgui openrts_core)
     target_include_directories(openrts_editor_overlay_test PRIVATE ${PROJECT_SOURCE_DIR}/editor/src)
     add_test(NAME openrts.editor_overlay COMMAND openrts_editor_overlay_test)
+    # Its layers of marks and lines (docs/editor.md 3.4): .gpx and .kml on the route's ground.
+    add_executable(openrts_editor_marks_test editor_marks_test.cpp)
+    openrts_configure_target(openrts_editor_marks_test)
+    target_link_libraries(openrts_editor_marks_test PRIVATE openrts_editor openrts_project openrts_formats openrts_platform openrts_ui openrts_imgui openrts_core)
+    target_include_directories(openrts_editor_marks_test PRIVATE ${PROJECT_SOURCE_DIR}/editor/src)
+    add_test(NAME openrts.editor_marks COMMAND openrts_editor_marks_test)
     # Relief from geodata (docs/editor.md stage 7): HGT, GeoTIFF, UTM, the cache, the tiles.
     add_executable(openrts_editor_dem_test editor_dem_test.cpp)
     openrts_configure_target(openrts_editor_dem_test)
