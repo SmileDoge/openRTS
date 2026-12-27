@@ -10,6 +10,10 @@ namespace {
 
 constexpr TextPair texts[] = {
     // The window and the graphics (window_viewer.cpp).
+    {"the window: its images are made anew (%s)", "окно: изображение настроено заново (%s)"},
+    {"they were late", "опаздывало"},
+    {"the window's mode", "сменился режим окна"},
+    {"the window is back", "окно развёрнуто"},
     {"HDR output: the surface offers no RGBA16Float, SDR output", "вывод HDR: окно не принимает формат RGBA16Float, вывод в SDR"},
     {"texture cache: removed %llu files, %llu MB", "кэш текстур: удалено файлов — %llu, освобождено %llu МБ"},
     {"debug view saved: %s", "отладочный вид сохранён: %s"},

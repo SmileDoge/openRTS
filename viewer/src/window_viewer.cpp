@@ -717,20 +717,55 @@ public:
     }
     [[nodiscard]] bool depth_export() const noexcept { return depth_export_; }
 
+    // The images are to be made anew before the next frame: the window is back from being minimised (the full
+    // screen's old images never became ready again on Vulkan) or has changed its mode. `settle`: a frame is
+    // left out first, for the window to take its messages.
+    void renew(const char* why, const bool settle = false) {
+        if (offscreen_) return;
+        renew_ = why;
+        settle_ = settle;
+    }
+    [[nodiscard]] bool settling() noexcept { return std::exchange(settle_, false); }
+
     // Returns the frame texture, or nullptr when the surface has nothing to draw into.
-    [[nodiscard]] WGPUTexture acquire() const {
+    [[nodiscard]] WGPUTexture acquire() {
         if (offscreen_) {
             wgpuTextureAddRef(offscreen_);
             return offscreen_;
         }
         // Lost, the surface's calls abort in wgpu-native: nothing drawn.
         if (renderer::device_lost()) return nullptr;
+        if (const char* why = std::exchange(renew_, nullptr)) {
+            std::cout << trf("the window: its images are made anew (%s)", why) << std::endl;
+            wgpuSurfaceConfigure(surface_, &config_);
+            renewed_ = glfwGetTime();
+        }
         WGPUSurfaceTexture frame{};
         wgpuSurfaceGetCurrentTexture(surface_, &frame);
         const bool usable = frame.status == WGPUSurfaceGetCurrentTextureStatus_SuccessOptimal
             || frame.status == WGPUSurfaceGetCurrentTextureStatus_SuccessSuboptimal;
+        if (usable) {
+            late_ = 0;
+            return frame.texture;
+        }
+        if (frame.texture) wgpuTextureRelease(frame.texture);
+        // Not ready within a second, twice over: these images may never be. Once is enough just after they
+        // were made: the window was still on its way to its new mode then.
+        if (frame.status == WGPUSurfaceGetCurrentTextureStatus_Timeout && ++late_ >= (glfwGetTime() - renewed_ < 5.0 ? 1 : 2)) {
+            late_ = 0;
+            renew_ = tr("they were late");
+        }
         if (frame.status == WGPUSurfaceGetCurrentTextureStatus_DeviceLost) renderer::note_device_lost("the window's frame was refused");
-        return usable ? frame.texture : nullptr;
+        // Outdated or lost: the window minimised and given back at the same size, which resize() does not
+        // configure, or the full screen taken from it. An error: the last configure was refused. Configured
+        // again, drawn the next frame; refused again and again, at most four times a second.
+        const bool stale = frame.status == WGPUSurfaceGetCurrentTextureStatus_Outdated || frame.status == WGPUSurfaceGetCurrentTextureStatus_Lost
+            || frame.status == WGPUSurfaceGetCurrentTextureStatus_Error;
+        if (const double now = glfwGetTime(); stale && !renderer::device_lost() && now - configured_again_ >= 0.25) {
+            configured_again_ = now;
+            wgpuSurfaceConfigure(surface_, &config_);
+        }
+        return nullptr;
     }
 
     void present() const {
@@ -828,6 +863,11 @@ private:
     WGPUSurface surface_ = nullptr;
     WGPUSurfaceConfiguration config_{};
     bool configured_ = false;
+    double configured_again_ = -1.0; // when acquire() last did it
+    const char* renew_ = nullptr;    // renew()'s reason
+    double renewed_ = -100.0;        // when it was done
+    bool settle_ = false;
+    int late_ = 0;                   // frames in a row whose image was not ready in time
     WGPUPresentMode uncapped_mode_ = WGPUPresentMode_Fifo;
     WGPUTexture depth_ = nullptr;
     WGPUTextureView depth_view_ = nullptr;
@@ -5732,6 +5772,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                 remember("window_mode", window_mode_key(panel.window_mode));
             }
             input.window_mode_key_down = switch_keys;
+            if (window_mode.applied() != panel.window_mode) surface.renew(tr("the window's mode"), true);
             window_mode.apply(window.get(), panel.window_mode);
         }
         // The place and size in a window only (not the monitor's when full).
@@ -6374,7 +6415,10 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
             surface.set_vsync(panel.vsync);
             int ui_width = 0, ui_height = 0;
             glfwGetFramebufferSize(window.get(), &ui_width, &ui_height);
-            if (ui_width <= 0 || ui_height <= 0) continue;
+            if (ui_width <= 0 || ui_height <= 0) {
+                surface.renew(tr("the window is back"), true);
+                continue;
+            }
             surface.resize(static_cast<std::uint32_t>(ui_width), static_cast<std::uint32_t>(ui_height));
             const auto ui_texture = surface.acquire();
             stage_clock.mark(FrameStage::wait, stages);
@@ -7008,7 +7052,11 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         int width = 0;
         int height = 0;
         glfwGetFramebufferSize(window.get(), &width, &height);
-        if (width <= 0 || height <= 0) continue;
+        if (width <= 0 || height <= 0) {
+            surface.renew(tr("the window is back"), true);
+            continue;
+        }
+        if (surface.settling()) continue;
         surface.resize(static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height));
 
         const bool capture_now = capture && glfwGetTime() - capture_start >= options.capture_at;
