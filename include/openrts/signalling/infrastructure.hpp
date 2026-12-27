@@ -110,6 +110,12 @@ struct Signal {
     SectionId behind = SectionId::none; // the section before it
     std::vector<SectionId> approach;    // before it, the nearest first
     SignalId next = SignalId::none;     // a block signal's: the next train signal the same way
+    // No block ends at it (Infrastructure::through): it stands dark, the block runs on past it.
+    bool through = false;
+    // A block signal's block: the sections up to the next signal a block ends at, and that signal.
+    // Found by finish(); where every joint has such a signal, `ahead` and `next`.
+    std::vector<SectionId> block;
+    SignalId block_next = SignalId::none;
 };
 
 enum class RouteKind : std::uint8_t { train, shunting };
@@ -175,6 +181,11 @@ struct Route {
     // tell it from every better way between its ends: none on the main one. Found by finish(), as `tail`.
     std::vector<VariantId> buttons;
     std::vector<VariantId> via;
+    // A departure's first block: the sections past the locked ones up to the next signal a block ends at,
+    // and that signal (Signal::block; where every joint has one, `beyond` and `next_signal`). Any other
+    // route: none, and its next_signal.
+    std::vector<SectionId> block;
+    SignalId block_signal = SignalId::none;
     // Its signal shows three yellows while the one at its end is closed (Infrastructure::three_yellows, which
     // finish() sets it from).
     bool three_yellows = false;
@@ -276,6 +287,11 @@ struct Infrastructure {
     // The receptions with three yellows. Not in the hash: a console before rules 18 does not read them, and its
     // login would be refused; it is shown two yellows instead (session.hpp, level 7).
     std::vector<DividedReception> three_yellows;
+    // The signals between two sections of a stretch at which no block ends: the builder puts one at every
+    // joint, each way, and the game has none of its own there (a switch on the stretch, the other way's
+    // signal, a barrier signal at a crossing). The game's own signals look past such a place, up to the
+    // next one of theirs, so the block does too. Not in the hash: a console takes the aspects from the server.
+    std::vector<SignalId> through;
     // Read before the routes are found; the routes themselves are in the hash.
     std::vector<OpenTrack> open_tracks;
     std::vector<VariantPoint> variants; // by station, each station's from В1; from the routes, not in the hash
@@ -323,6 +339,7 @@ struct Infrastructure {
     void finish();
 
 private:
+    void find_blocks(); // Signal::through, block and block_next, Route::block and block_signal
     std::map<std::string, std::uint32_t, std::less<>> section_keys_, switch_keys_, signal_keys_, route_keys_, station_keys_,
         stretch_keys_;
     std::map<std::uint64_t, SignalId> signals_at_;

@@ -1091,6 +1091,86 @@ void test_world() {
 
 // A train's place as the game has it (TDB vector nodes and metres) becomes the same edges, the
 // head's first, whichever end it runs with; a switch thrown in the field closes the signal over it.
+void same_graph(const sg::Infrastructure& in, const sg::RouteSearch& search, const std::string& what);
+
+// A stretch's block ends where the game's own does (rules 20): the double track's stretch from А to Б with its
+// block signal 3 made a barrier signal, at which none of the game's blocks ends. The departure waits for the whole
+// stretch, its exit signal looks on to Б's entry signal, and 3 stands dark. The other way the border at 3 is a head
+// with no name, some metres off.
+void test_blocks() {
+    using End = sg::RouteTrack::Signal::BlockEnd;
+    auto l = double_track(false);
+    const auto plain = sg::build_route(l.m.t, l.m.rs);
+    for (auto& s : l.m.t.signals) s.block_end = s.name == "3" && s.function == sg::SignalFunction::block ? End::no : End::yes;
+    sg::RouteTrack::Signal head;
+    head.piece = l.p_out;
+    head.offset = 1312;
+    head.dir = -1;
+    head.items = {l.m.next_tdb++};
+    head.block_end = End::yes;
+    l.m.t.signals.push_back(head);
+    const auto built = sg::build_route(l.m.t, l.m.rs);
+    check(plain.ok() && built.ok(), "the line with a barrier signal builds: " + built.error);
+    if (!plain.ok() || !built.ok()) return;
+    const auto& in = *built.infra;
+    check(plain.infra->through.empty(), "with no word of the game's blocks a block ends at every joint");
+    check(in.hash == plain.infra->hash, "the blocks are not in the hash: a console before rules 20 takes the line");
+    const auto exit = in.signal("А:НI"), entry = in.signal("Б:Н");
+    auto barrier = sg::SignalId::none, back = sg::SignalId::none;
+    for (std::size_t i = 0; i < in.signals.size(); ++i) {
+        const auto& s = in.signals[i];
+        if (s.kind != sg::SignalKind::block || s.stretch == sg::StretchId::none) continue;
+        if (s.name == "3" && s.dir > 0) barrier = static_cast<sg::SignalId>(i);
+    }
+    check(barrier != sg::SignalId::none && exit != sg::SignalId::none && entry != sg::SignalId::none, "the barrier signal, the exit and the entry signal are there");
+    if (barrier == sg::SignalId::none || exit == sg::SignalId::none || entry == sg::SignalId::none) return;
+    for (std::size_t i = 0; i < in.signals.size(); ++i)
+        if (in.signals[i].node == in.at(barrier).node && in.signals[i].dir < 0) back = static_cast<sg::SignalId>(i);
+    check(in.at(barrier).through, "no block ends at the barrier signal");
+    check(back != sg::SignalId::none && !in.at(back).through, "against it the head with no name ends one");
+    const sg::Route* out_route = nullptr;
+    for (const auto& r : in.routes)
+        if (r.start == exit && r.cls == sg::RouteClass::departure && !r.wrong_track) out_route = &r;
+    check(out_route != nullptr, "НI has its departure");
+    if (!out_route) return;
+    check(out_route->block.size() == 2 && out_route->block[0] == out_route->beyond && out_route->block_signal == entry && out_route->next_signal == barrier,
+          "the departure's block is the whole stretch, up to Б's Н (" + std::to_string(out_route->block.size()) + ")");
+    for (const auto& r : plain.infra->routes)
+        if (r.cls == sg::RouteClass::departure)
+            check(r.block == std::vector<sg::SectionId>{r.beyond} && r.block_signal == r.next_signal, "with a border at every joint the block is the first section: " + r.key);
+    const sg::RouteBuildOptions options;
+    same_graph(in, options.search, "the text with the blocks");
+    check(core::json5::write(sg::infrastructure_value(in, options.search)).find("through") != std::string::npos &&
+              core::json5::write(sg::infrastructure_value(*plain.infra, options.search)).find("through") == std::string::npos,
+          "the text has the word only where there is such a place");
+    // The World: with a train past the barrier signal the departure is not opened, with it gone it is.
+    const auto run = [&](const std::shared_ptr<const sg::Infrastructure>& infra, const bool train) {
+        sg::World world(infra, sg::game_settings(), 3);
+        world.set_control(infra->station("А"), sg::Control::dsp, 1);
+        world.set_control(infra->station("Б"), sg::Control::dsp, 2);
+        sg::Field field;
+        if (train) field.extents = {extent(built, l.m.t, {l.p_out}, 2600.0, 200.0)};
+        sg::TickOutput out;
+        world.tick(field, out);
+        sg::Command command;
+        command.id = 1;
+        command.actor = sg::Actor{1, 1, sg::Role::dsp};
+        sg::SetRoute ask;
+        ask.start = exit;
+        ask.kind = sg::RouteKind::train;
+        ask.route = infra->route(out_route->key);
+        command.body = ask;
+        world.submit(command);
+        for (int i = 0; i < 400; ++i) world.tick(field, out);
+        return std::pair{world.state().signals[ix(exit)].shown, world.state().signals[ix(barrier)].shown};
+    };
+    check(run(built.infra, true).first == sg::Aspect::red, "НI stays red with a train past the barrier signal");
+    check(run(plain.infra, true).first != sg::Aspect::red, "by the joints alone it opened");
+    const auto [open, dark] = run(built.infra, false);
+    check(open == sg::Aspect::yellow, "НI opens with the stretch free, yellow before the closed Н of Б (" + std::to_string(static_cast<int>(open)) + ")");
+    check(dark == sg::Aspect::off, "the barrier signal stands dark");
+}
+
 // The infrastructure as the text a console is sent: read back, it is the same graph with the same routes.
 void same_graph(const sg::Infrastructure& in, const sg::RouteSearch& search, const std::string& what) {
     const auto text = core::json5::write(sg::infrastructure_value(in, search));
@@ -1108,7 +1188,7 @@ void same_graph(const sg::Infrastructure& in, const sg::RouteSearch& search, con
         const auto &a = in.routes[i], &b = back->routes[i];
         same = a.key == b.key && a.name == b.name && a.start == b.start && a.end_signal == b.end_signal && a.sections == b.sections && a.path == b.path &&
                a.destination == b.destination && a.beyond == b.beyond && a.stretch == b.stretch && a.behind_signal == b.behind_signal && a.buttons == b.buttons &&
-               a.via == b.via && a.three_yellows == b.three_yellows;
+               a.via == b.via && a.three_yellows == b.three_yellows && a.block == b.block && a.block_signal == b.block_signal;
     }
     // The variant buttons are not in the text: each end places them itself, the same.
     bool buttons = back->variants.size() == in.variants.size();
@@ -1119,7 +1199,8 @@ void same_graph(const sg::Infrastructure& in, const sg::RouteSearch& search, con
     check(buttons, what + ": the same variant buttons after the text (" + std::to_string(back->variants.size()) + " of " + std::to_string(in.variants.size()) + ")");
     for (std::size_t i = 0; same && i < in.signals.size(); ++i) {
         const auto &a = in.signals[i], &b = back->signals[i];
-        same = a.key == b.key && a.ahead == b.ahead && a.behind == b.behind && a.approach == b.approach && a.next == b.next && a.lenses == b.lenses;
+        same = a.key == b.key && a.ahead == b.ahead && a.behind == b.behind && a.approach == b.approach && a.next == b.next && a.lenses == b.lenses &&
+               a.through == b.through && a.block == b.block && a.block_next == b.block_next;
     }
     for (std::size_t i = 0; same && i < in.switches.size(); ++i) same = in.switches[i].pair == back->switches[i].pair && in.switches[i].key == back->switches[i].key;
     for (std::size_t i = 0; same && i < in.stations.size(); ++i)
@@ -1751,8 +1832,9 @@ Loaded load(const std::filesystem::path& root, const std::string& route_name, co
     }
     const auto database = formats::load_route_database(vfs, *route);
     const auto wire = simulation::Electrification::load(vfs, *route, *network);
+    const auto lamps = formats::load_signal_config(vfs, *route); // as the server and the console: lenses, blocks' ends
     out.load_ms = since(t0);
-    auto built = sg::build_route_line(*network, database, {}, options, nullptr, wire.get());
+    auto built = sg::build_route_line(*network, database, {}, options, lamps.ok() ? &lamps : nullptr, wire.get());
     if (!built.ok()) {
         out.error = built.error;
         return out;
@@ -2533,6 +2615,57 @@ void masts_shown(const sg::RouteLine& line) {
     }
 }
 
+// Краснодар-1's НII onto the stretch to Краснодар-2 waits as the game's own signal does (a dispatcher among the
+// testers, 2026-12-27: open on the console, red in the game): with a train on ЧД-2, past the switch 9 on the
+// stretch and short of the block signal 1. The barrier signals of the crossings end no block.
+void blocks_on_route(const sg::RouteLine& line) {
+    const auto& in = *line.infra;
+    const auto station = in.station("Краснодар-1");
+    const auto start = in.signal("Краснодар-1:НII");
+    const auto id = in.route("Краснодар-1:НII-Краснодар-2");
+    check(id != sg::RouteId::none, "Краснодар-1 has its route НII → Краснодар-2");
+    if (id == sg::RouteId::none || start == sg::SignalId::none) return;
+    const auto& r = in.at(id);
+    std::string names;
+    for (const auto sec : r.block) names += " " + in.at(sec).name;
+    check(names == " ЧД-1 9СП ЧД-2" && r.block_signal != sg::SignalId::none && in.at(r.block_signal).name == "1", "its block runs up to the signal 1:" + names);
+    std::size_t barriers = 0;
+    for (const auto& s : in.signals)
+        if (s.kind == sg::SignalKind::block && s.stretch != sg::StretchId::none && (s.name == "З1" || s.name == "З2" || s.name == "З3" || s.name == "З4")) {
+            ++barriers;
+            check(s.through, "no block ends at the barrier signal " + s.key);
+        }
+    check(barriers >= 8, "Kuban's crossings have their barrier signals (" + std::to_string(barriers) + ")");
+    for (const bool train : {true, false}) {
+        sg::World world(line.infra, sg::game_settings(), 1);
+        world.set_control(station, sg::Control::dsp, 1);
+        sg::Field field;
+        if (train)
+            for (std::size_t e = 0; e < in.edges.size(); ++e)
+                if (in.edges[e].section == r.block.back()) {
+                    sg::TrainExtent x;
+                    x.train = sg::TrainId{61};
+                    x.number = "61";
+                    x.dir = +1;
+                    x.edges = {static_cast<std::uint32_t>(e)};
+                    field.extents = {x};
+                }
+        sg::TickOutput out;
+        world.tick(field, out);
+        sg::Command command;
+        command.id = 1;
+        command.actor = sg::Actor{1, 1, sg::Role::dsp};
+        sg::SetRoute ask;
+        ask.start = start;
+        ask.kind = sg::RouteKind::train;
+        ask.route = id;
+        command.body = ask;
+        world.submit(command);
+        for (int i = 0; i < 1200; ++i) world.tick(field, out);
+        check((world.state().signals[ix(start)].shown == sg::Aspect::red) == train, std::string("НII ") + (train ? "stays red with a train on ЧД-2" : "opens with the block free"));
+    }
+}
+
 // A station's own signals the route's files leave on automatic block (UnitFlags 4) are its route and
 // exit signals, not a stretch's: Околицы's on its main tracks, with the routes from them and no route
 // that runs past them (testers 2026-12-27: none on 2А, 2БВ on the console). The repeaters stay out.
@@ -2730,6 +2863,7 @@ void content(const std::filesystem::path& root) {
     compound_on_route(line, "Краснодар-1");
     three_yellows_shown(line);
     masts_shown(line);
+    blocks_on_route(line);
     ways_of_the_dispatchers(in);
     const auto timing = time_world(line);
     check(timing.tick_busy_us < 2000.0, "a tick of the World takes under 2 ms (" + std::to_string(timing.tick_busy_us) + " us)");
@@ -3387,6 +3521,7 @@ int main(int argc, char** argv) {
     test_way();
     test_way_inside_a_route();
     test_text();
+    test_blocks();
     test_white_lenses();
     test_wire();
     if (argc > 1) content(core::utf8_path(argv[1]));

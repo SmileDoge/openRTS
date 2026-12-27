@@ -447,7 +447,7 @@ struct Simulator::Impl {
         const auto& g = in.at(id);
         const auto shown = world.state().signals[ix(id)].shown;
         if (t.shunting) return shown != Aspect::white;
-        if (g.kind == SignalKind::shunt) return false; // a train route runs past them
+        if (g.kind == SignalKind::shunt || g.through) return false; // a train route runs past them, a block does
         // A whole line (a scenario with `dynamics`): a block signal that stands inside a station's
         // borders belongs to no stretch, so nothing lights it; a train runs past it by the sections
         // (the route's data names them: timetable_line.cpp).

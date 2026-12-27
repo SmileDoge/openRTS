@@ -1894,6 +1894,44 @@ struct Builder {
             }
     }
 
+    // ---------------------------------------------------------------- where the game's blocks end
+
+    // The signals of the stretches at which no block ends (Infrastructure::through): where neither the signal
+    // itself nor a head of the track without a name is the end of a block of the game's own (block_end). Such a
+    // head ends the block at the joint it is nearest to: the heads against the traffic stand some metres off.
+    void through_signals() {
+        using BlockEnd = RouteTrack::Signal::BlockEnd;
+        if (std::all_of(t.signals.begin(), t.signals.end(), [](const auto& g) { return g.block_end == BlockEnd::unknown; })) return;
+        std::map<std::pair<std::uint32_t, int>, SignalId> places; // by node and way
+        for (const auto& st : in.stretches)
+            for (const auto& track : st.tracks)
+                for (const auto id : track.signals)
+                    if (const auto& s = in.signals[ix(id)]; s.kind == SignalKind::block) places.emplace(std::pair{s.node, static_cast<int>(s.dir)}, id);
+        std::set<SignalId> ends;
+        for (const auto& g : t.signals) {
+            if (g.piece >= t.pieces.size() || g.block_end == BlockEnd::no || (g.block_end == BlockEnd::unknown && g.name.empty())) continue;
+            const auto spans = binding.pieces.find(t.pieces[g.piece].tdb);
+            if (spans == binding.pieces.end()) continue;
+            double nearest = opt.block_end_m;
+            auto found = SignalId::none;
+            for (const auto& span : spans->second) {
+                const int dir = (g.dir > 0) == span.forward ? +1 : -1;
+                const auto& e = in.edges[span.edge];
+                for (const auto& [node, at] : {std::pair{e.a, span.forward ? span.from : span.to}, std::pair{e.b, span.forward ? span.to : span.from}}) {
+                    const auto it = places.find({node, dir});
+                    if (it == places.end() || std::abs(g.offset - at) > nearest) continue;
+                    nearest = std::abs(g.offset - at);
+                    found = it->second;
+                }
+            }
+            if (found != SignalId::none) ends.insert(found);
+        }
+        for (const auto& [_, id] : places)
+            if (!ends.contains(id)) in.through.push_back(id);
+        std::sort(in.through.begin(), in.through.end());
+        report.signals_through = in.through.size();
+    }
+
     // ---------------------------------------------------------------- three yellows
 
     // The receptions with three yellows (Infrastructure::three_yellows), after the routes are found: the route's
@@ -1963,6 +2001,7 @@ RouteBuildResult build_route(const RouteTrack& track, const RouteStations& stati
         return result;
     }
     b.three_yellows();
+    b.through_signals();
     infra->finish();
     auto& r = result.report;
     r.nodes = infra->nodes.size();

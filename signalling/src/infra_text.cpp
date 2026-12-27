@@ -219,6 +219,12 @@ Value infrastructure_value(const Infrastructure& in, const RouteSearch& search) 
         }
         canon::put(root, "three_yellows", std::move(list));
     }
+    // The signals no block ends at. A program before rules 20 passes the word over.
+    if (!in.through.empty()) {
+        Value list = canon::array();
+        for (const auto id : in.through) list.items.push_back(id_value(id));
+        canon::put(root, "through", std::move(list));
+    }
     // The tracks trains come to the end of by the database's word alone: the section, the way.
     if (!in.open_tracks.empty()) {
         Value list = canon::array();
@@ -420,6 +426,14 @@ std::string infrastructure_from(const Value& root, std::shared_ptr<Infrastructur
             d.part = r.id<SectionId>(n_sections);
             if (!r.ok || d.signal == SignalId::none || d.part == SectionId::none) return bad("reception with three yellows", i);
             in.three_yellows.push_back(d);
+            ++i;
+        }
+    i = 0;
+    if (const auto* list = root.find("through"); list && list->is_array())
+        for (const auto& item : list->items) {
+            const bool ok = item.is_number() && item.number >= 0 && item.number < static_cast<double>(n_signals) && std::floor(item.number) == item.number;
+            if (!ok) return bad("signal no block ends at", i);
+            in.through.push_back(static_cast<SignalId>(static_cast<std::uint32_t>(item.number)));
             ++i;
         }
     i = 0;

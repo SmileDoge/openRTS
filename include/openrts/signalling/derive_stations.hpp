@@ -84,6 +84,10 @@ struct RouteTrack {
         bool wrong_track = false; // an entry from the wrong track (НД, ЧД)
         std::uint32_t unit_flags = 0;
         std::vector<std::uint32_t> items; // TDB signal items
+        // Does one of the game's own blocks end at it: a head of SIGFN_NORMAL (mark_block_ends, by the
+        // route's sigcfg; route_line.hpp)? Named or not.
+        enum class BlockEnd : std::uint8_t { unknown, yes, no };
+        BlockEnd block_end = BlockEnd::unknown;
     };
     // A siding's or a platform's stretch of track: its text, its pieces.
     struct Span {

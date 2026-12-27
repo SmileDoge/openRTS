@@ -66,6 +66,7 @@ struct RouteNames {
 struct RouteBuildOptions {
     double fouling_m = 50.0; // from a switch to the joint assumed on its way
     double joint_m = 3.0;    // signals this close stand at one joint
+    double block_end_m = 100.0; // a head this far from a joint between two blocks still ends the block there
     // The diamond crossings (RouteTrack::diamonds): over one only one route at a time (Infrastructure::
     // crossings). Off: none (only for comparing).
     bool diamonds = true;
@@ -105,6 +106,7 @@ struct RouteReport {
     std::size_t signals_repeaters = 0; // left out: a repeater inside a station («ПНI», «НЧ1»)
     std::size_t signals_doubled = 0;   // left out: a second one the same way at one joint
     std::size_t signals_made = 0;      // made here: a block's border against the stretch's direction
+    std::size_t signals_through = 0;   // on the stretches, made or the route's: the game has no block's end there
     std::size_t signals_off_station = 0; // an exit, route or shunting signal outside every station: it stands, no route starts at it
     std::size_t renamed_signals = 0;   // a second «М1» of a station: «М1(2)»
     std::size_t twists = 0;            // ways cut for the routes (a wye, a loop)

@@ -480,6 +480,14 @@ and keep their files. The rule's own checks are in `tests/signalling_test.cpp`
 (the same line with other lenses) and `masts_shown` in
 `tests/signalling_route_test.cpp`.
 
+### Rules 20 and these recordings
+
+Rules 20 end a stretch's block where the game's own ends
+(`native-signalling.md`, "A block ends where the game's does"). The made-up line
+has a signal of its own at every joint, so the recordings end in their states of
+rules 19 and keep their files. The rule's own checks are `test_blocks` and
+`blocks_on_route` in `tests/signalling_route_test.cpp`.
+
 ## Pictures of a moment
 
 For the documents and for a bug report a still picture of a recording's

@@ -68,6 +68,7 @@ struct World::Impl {
     // signal (rules 16); none: it has not.
     [[nodiscard]] SignalId turned_back_by(const RouteInstance& instance) const;
     void start_throw(SwitchId id, bool minus);
+    [[nodiscard]] bool block_free(const Signal& s) const;
     [[nodiscard]] bool permits(SignalId id) const;
     [[nodiscard]] bool goes_on(const Route& r) const;
     [[nodiscard]] bool reduced(SignalId id) const;

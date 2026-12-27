@@ -629,10 +629,11 @@ bool World::Impl::may_open(const RouteInstance& inst, Reason& why) const {
             why = Reason{ReasonCode::stretch_direction, ref(r.stretch, r.stretch_track), {}, -1, true};
             return false;
         }
-        if (r.beyond != SectionId::none && occupied(r.beyond)) {
-            why = Reason{ReasonCode::block_occupied, ref(r.beyond), {}, -1, true};
-            return false;
-        }
+        for (const auto sec : r.block)
+            if (occupied(sec)) {
+                why = Reason{ReasonCode::block_occupied, ref(sec), {}, -1, true};
+                return false;
+            }
     }
     return true;
 }
@@ -657,6 +658,11 @@ void World::Impl::unlink(const RouteInstanceId id, const RouteInstanceId next) {
         }
 }
 
+// The block past a block signal, up to the next one a block ends at.
+bool World::Impl::block_free(const Signal& s) const {
+    return !s.block.empty() && std::none_of(s.block.begin(), s.block.end(), [&](const SectionId sec) { return occupied(sec); });
+}
+
 bool World::Impl::permits(SignalId id) const {
     if (id == SignalId::none) return true;
     const auto& s = in.at(id);
@@ -666,7 +672,7 @@ bool World::Impl::permits(SignalId id) const {
         if (s.stretch == StretchId::none) return false;
         const auto& t = st.stretches[ix(s.stretch)][s.stretch_track];
         if (t.dir != s.dir || t.changing_until != 0) return false;
-        return s.ahead != SectionId::none && !occupied(s.ahead);
+        return block_free(s);
     }
     const auto* inst = st.from_signal(in, id);
     return inst && inst->signal_open && in.at(inst->route).kind == RouteKind::train;
@@ -675,7 +681,7 @@ bool World::Impl::permits(SignalId id) const {
 // May a train go on past the route's end? Not from a reception onto a track with no signal for trains at its
 // far end (RouteSearch::open_ends): it stops at a shunting signal or a buffer there.
 bool World::Impl::goes_on(const Route& r) const {
-    return r.next_signal == SignalId::none ? r.cls != RouteClass::reception : permits(r.next_signal);
+    return r.block_signal == SignalId::none ? r.cls != RouteClass::reception : permits(r.block_signal);
 }
 
 // A station track that is not a main one: its number is not a Roman numeral ("3", "4А"; main: "I", "IIА").
@@ -714,7 +720,7 @@ static bool leaves_by_cab_signal(const Infrastructure& in, const Route& r) {
     if (!leaves_wrong_way(in, r) || r.stretch_track >= in.at(r.stretch).tracks.size()) return false;
     for (const auto id : in.at(r.stretch).tracks[r.stretch_track].signals) {
         const auto& g = in.at(id);
-        if (g.kind == SignalKind::block && g.dir == r.dir && !g.als_only) return false;
+        if (g.kind == SignalKind::block && g.dir == r.dir && !g.als_only && !g.through) return false;
     }
     return true;
 }
@@ -784,7 +790,7 @@ bool World::Impl::invitation_out(const Route& r) const {
     if (stretch.tracks.size() < 2 || r.stretch_track >= stretch.tracks.size()) return false;
     if (stretch.a == StationId::none || stretch.b == StationId::none) return true;
     for (const auto id : stretch.tracks[r.stretch_track].signals)
-        if (in.at(id).kind == SignalKind::block) return true;
+        if (in.at(id).kind == SignalKind::block && !in.at(id).through) return true;
     return false;
 }
 
@@ -793,20 +799,20 @@ Aspect World::Impl::aspect(SignalId id) const {
     const auto& ss = st.signals[ix(id)];
     Aspect a = Aspect::red;
     if (s.kind == SignalKind::block) {
-        if (s.stretch == StretchId::none) return Aspect::off;
+        if (s.stretch == StretchId::none || s.through) return Aspect::off;
         const auto& t = st.stretches[ix(s.stretch)][s.stretch_track];
         // Against the stretch's direction its signals are dark.
         if (t.dir != s.dir || t.changing_until != 0) return Aspect::off;
-        if (s.ahead == SectionId::none || occupied(s.ahead) || ss.fault == LampFault::permissive) {
+        if (!block_free(s) || ss.fault == LampFault::permissive) {
             a = Aspect::red;
-        } else if (s.next != SignalId::none && !permits(s.next)) {
+        } else if (s.block_next != SignalId::none && !permits(s.block_next)) {
             a = Aspect::yellow;
             // The next one's red lamp has burnt out: the red moves back to this one.
-            const auto& next = in.at(s.next);
-            if (next.kind == SignalKind::block && !next.als_only && st.signals[ix(s.next)].fault == LampFault::red) a = Aspect::red;
+            const auto& next = in.at(s.block_next);
+            if (next.kind == SignalKind::block && !next.als_only && st.signals[ix(s.block_next)].fault == LampFault::red) a = Aspect::red;
         } else {
             // Before an entry signal open onto a side track: the yellow flashing (РУ-56-2018, p. 13).
-            a = reduced(s.next) ? Aspect::yellow_flashing : Aspect::green;
+            a = reduced(s.block_next) ? Aspect::yellow_flashing : Aspect::green;
         }
     } else {
         const auto* inst = st.from_signal(in, id);
@@ -830,7 +836,7 @@ Aspect World::Impl::aspect(SignalId id) const {
                 if (r.three_yellows && !next_open) a = Aspect::three_yellow;
                 else if (two_yellows(in, r)) a = next_open ? Aspect::two_yellow_flashing : Aspect::two_yellow;
                 else if (!next_open) a = Aspect::yellow;
-                else a = reduced(r.next_signal) ? Aspect::yellow_flashing : Aspect::green;
+                else a = reduced(r.block_signal) ? Aspect::yellow_flashing : Aspect::green;
                 if (by_cab_signal(r)) a = with_white(a);
                 a = on_mast(s, a, next_open);
             }

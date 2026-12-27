@@ -11,6 +11,7 @@
 #include <compare>
 #include <cstdio>
 #include <map>
+#include <set>
 
 namespace openrts::signalling {
 
@@ -463,6 +464,79 @@ const Route* Infrastructure::find_route(SignalId start, SignalId end_signal, Sec
     return found;
 }
 
+void Infrastructure::find_blocks() {
+    for (auto& s : signals) {
+        s.through = false;
+        s.block.clear();
+        s.block_next = SignalId::none;
+        if (s.kind != SignalKind::block) continue;
+        if (s.ahead != SectionId::none) s.block.push_back(s.ahead);
+        s.block_next = s.next;
+    }
+    for (auto& r : routes) {
+        r.block.clear();
+        if (r.cls == RouteClass::departure && r.beyond != SectionId::none) r.block.push_back(r.beyond);
+        r.block_signal = r.next_signal;
+    }
+    if (through.empty()) return;
+    std::set<std::pair<StretchId, std::uint8_t>> longer; // the stretches' tracks with such a signal
+    for (const auto id : through) {
+        auto& s = signals[ix(id)];
+        s.through = true;
+        s.block.clear();
+        s.block_next = SignalId::none;
+        if (s.stretch != StretchId::none) longer.insert({s.stretch, s.stretch_track});
+    }
+    // The block from a node: along the stretch's track, over the switches that stand on it.
+    const auto walk = [&](std::uint32_t node, const int dir, const StretchId stretch, const std::uint8_t track, std::vector<SectionId>& block, SignalId& next) {
+        const auto on_track = [&](const std::uint32_t edge) {
+            const auto& sec = sections[ix(edges[edge].section)];
+            return sec.kind == SectionKind::block && sec.stretch == stretch && sec.stretch_track == track;
+        };
+        // The way out of a node that stays on the track: of two, the one that comes back to it.
+        const auto plus_of = [&](const std::uint32_t at) {
+            const auto* ways = out(at, dir);
+            const auto sw = nodes[at].sw;
+            return ways[1] != no_edge && sw != SwitchId::none && switches[ix(sw)].minus == ways[0] ? ways[1] : ways[0];
+        };
+        const auto onward = [&](const std::uint32_t at) {
+            const auto* ways = out(at, dir);
+            if (ways[0] == no_edge || ways[1] == no_edge) return ways[0];
+            for (const auto way : {ways[0], ways[1]}) {
+                auto edge = way;
+                for (int step = 0; step < 16 && edge != no_edge; ++step) {
+                    if (on_track(edge)) return way;
+                    edge = plus_of(far_node(edge, dir));
+                }
+            }
+            return plus_of(at);
+        };
+        std::vector<SectionId> found;
+        std::size_t blocks = 0; // `found` up to its last section of the stretch: a station's throat is no block's
+        for (std::size_t step = 0; step < edges.size(); ++step) {
+            const auto edge = onward(node);
+            if (edge == no_edge || sections[ix(edges[edge].section)].kind == SectionKind::track) break;
+            if (found.empty() || found.back() != edges[edge].section) found.push_back(edges[edge].section);
+            if (sections[ix(found.back())].kind == SectionKind::block) blocks = found.size();
+            node = far_node(edge, dir);
+            const auto at = signal_at(node, dir);
+            if (at == SignalId::none || signals[ix(at)].kind == SignalKind::shunt || signals[ix(at)].through) continue;
+            if (blocks == found.size()) next = at;
+            break;
+        }
+        if (blocks == 0) return;
+        found.resize(blocks);
+        block = std::move(found);
+    };
+    for (auto& s : signals)
+        if (s.kind == SignalKind::block && !s.through && longer.contains({s.stretch, s.stretch_track})) walk(s.node, s.dir, s.stretch, s.stretch_track, s.block, s.block_next);
+    for (auto& r : routes) {
+        if (r.cls != RouteClass::departure || r.path.empty() || !longer.contains({r.stretch, r.stretch_track})) continue;
+        r.block_signal = SignalId::none;
+        walk(far_node(r.path.back(), r.dir), r.dir, r.stretch, r.stretch_track, r.block, r.block_signal);
+    }
+}
+
 void Infrastructure::finish() {
     core::HashBuilder h;
     const auto fill = [&](auto& keys, const auto& objects, auto key_of) {
@@ -535,6 +609,7 @@ void Infrastructure::finish() {
             auto& r = routes[ix(id)];
             if (r.kind == RouteKind::train && r.destination == d.part) r.three_yellows = true;
         }
+    find_blocks();
     // A shunting route onto a track or behind a signal: that last section's edges past the route's own
     // (Route::tail), to where the section ends.
     for (auto& r : routes) {

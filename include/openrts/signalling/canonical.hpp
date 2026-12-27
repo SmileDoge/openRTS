@@ -154,8 +154,14 @@ namespace openrts::signalling {
 // or with the lunar white where the mast has it for the wrong track. A mast
 // with a green and a yellow, or with its lenses not written (the made-up line's
 // are whole), shows what it did.
+// Rules 20 (2026-12-27): a stretch's block ends where the game's own does, at a
+// head of SIGFN_NORMAL facing the train (rules 1 to 19: at every joint of the
+// stretch, a switch's or a barrier signal's too). A departure waits for the
+// whole block, and the signals look past the places where none ends
+// (Infrastructure::through), which show nothing. A line without the route's
+// sigcfg, the made-up one among them, has no such places and ends as before.
 inline constexpr int format_version = 3;
-inline constexpr int rules_version = 19;
+inline constexpr int rules_version = 20;
 
 [[nodiscard]] core::json5::Value state_value(const State& state, const Infrastructure& infra);
 // Empty on success, else what is wrong.

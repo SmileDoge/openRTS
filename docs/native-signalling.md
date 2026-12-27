@@ -272,6 +272,21 @@ authors stand masts with fewer, and the game's own head draws only what it has:
   a lunar white and no blue, the two together;
 - a green and no yellow: the green, whatever is ahead.
 
+**A block ends where the game's does** (rules 20, 2026-12-27; a dispatcher among
+the testers: Краснодар-1's НII open on the console and red in the game). A
+stretch is cut into sections at every joint: at the block signals either way, at
+a switch on the stretch, at a barrier signal of a crossing. The game's own signals
+know fewer borders: a head looks along the track up to the next head of
+`SIGFN_NORMAL` facing the same way, and stays red while a train is anywhere before
+it. So the block is that long here too. НII looks over ЧД-1, the switch section
+9СП and ЧД-2, up to the block signal 1; before, only ЧД-1 was asked for, and НII
+opened on the console with a train still on ЧД-2.
+- A border is a head of `SIGFN_NORMAL` with a name or without one: the dark heads
+  against the traffic, for the cab signal, are borders as well.
+- A barrier signal (`SIGFN_INFO`) and a joint with no head of its own that way are
+  none: the block runs on past them, and the console shows such a signal dark.
+- A route whose sigcfg does not read keeps a border at every joint.
+
 **Luau:** a rules module may be Luau (a pure function, no writes to the
 world, a time budget), for other countries. The CIS module is C++ with
 tables. The automation (a dispatcher algorithm, an LLM on top) is a

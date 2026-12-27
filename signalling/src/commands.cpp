@@ -337,8 +337,12 @@ void World::Impl::check(const Route& r, bool invitation, RouteInstanceId self, s
         // The first block section past the exit signal is the departure's own condition (rules 10; the
         // dispatchers among the testers: with it occupied the route «не должен замыкаться»): before, the
         // route was locked and its signal waited closed. An invitation is given as it is.
-        if (!invitation && r.kind == RouteKind::train && r.beyond != SectionId::none && occupied(r.beyond))
-            reasons.push_back(reason(ReasonCode::block_occupied, ref(r.beyond), {}, true));
+        if (!invitation && r.kind == RouteKind::train)
+            for (const auto sec : r.block)
+                if (occupied(sec)) {
+                    reasons.push_back(reason(ReasonCode::block_occupied, ref(sec), {}, true));
+                    break;
+                }
     }
 }
 

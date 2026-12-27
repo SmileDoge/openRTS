@@ -103,8 +103,14 @@ struct ConsoleFiles {
 // simulation::white_lens_apart): it is the mast's too. A signal with no letters read, and one that is
 // no train signal by them, is left as it is.
 void add_white_lenses(RouteTrack& track, const formats::TrackDatabase& tdb, const formats::SignalConfig& config);
+// Which signals of the track the game's own blocks end at (RouteTrack::Signal::block_end): those with a head
+// whose type is SIGFN_NORMAL in sigcfg. A barrier signal at a crossing is not (T_Barrier, T_Route: INFO); a
+// dark head for the cab signal against the traffic is, with a name or without (T_Head_YGR_Back). A type that
+// sigcfg does not have stays unknown and counts as one.
+void mark_block_ends(RouteTrack& track, const formats::TrackDatabase& tdb, const formats::SignalConfig& config);
 // `lamps`: the route's sigcfg, where the caller has it: the track's signals get their white lenses by it
-// (add_white_lenses). Without it the letters are the names' alone. `wire`: the route's electrification
+// (add_white_lenses) and the stretches' blocks end where the game's do (mark_block_ends). Without it the
+// letters are the names' alone and a block ends at every joint. `wire`: the route's electrification
 // (its files' part of it is read: where there is no wire); without it the diagrams say nothing of the wire.
 [[nodiscard]] RouteLineResult build_route_line(const simulation::TrackNetwork& network, const formats::RouteDatabase& database,
                                                std::span<const diagram::Edit> edits = {}, const RouteBuildOptions& options = {},

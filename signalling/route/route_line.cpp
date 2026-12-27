@@ -54,6 +54,20 @@ void add_white_lenses(RouteTrack& track, const formats::TrackDatabase& tdb, cons
     }
 }
 
+void mark_block_ends(RouteTrack& track, const formats::TrackDatabase& tdb, const formats::SignalConfig& config) {
+    using BlockEnd = RouteTrack::Signal::BlockEnd;
+    for (auto& s : track.signals) {
+        bool unknown = s.items.empty();
+        s.block_end = BlockEnd::no;
+        for (const auto item : s.items) {
+            const auto* type = item < tdb.items.size() ? config.find_type(tdb.items[item].name) : nullptr;
+            if (!type) unknown = true;
+            else if (type->function == formats::SignalFunction::normal) s.block_end = BlockEnd::yes;
+        }
+        if (unknown && s.block_end == BlockEnd::no) s.block_end = BlockEnd::unknown;
+    }
+}
+
 RouteNames route_names(const RouteStations& stations, const std::vector<RouteLine::Diagram>& diagrams, const std::span<const diagram::Edit> edits) {
     RouteNames names;
     for (std::size_t i = 0; i < stations.stations.size() && i < diagrams.size(); ++i) {
@@ -380,7 +394,10 @@ RouteLineResult build_route_line(const simulation::TrackNetwork& network, const 
     auto line = std::make_shared<RouteLine>();
     auto t0 = std::chrono::steady_clock::now();
     line->track = route_track(network, database);
-    if (lamps && lamps->ok()) add_white_lenses(line->track, network.database(), *lamps);
+    if (lamps && lamps->ok()) {
+        add_white_lenses(line->track, network.database(), *lamps);
+        mark_block_ends(line->track, network.database(), *lamps);
+    }
     line->stations = derive_stations(line->track, network, database);
     if (wire) line->wire = route_wire(line->track, *wire);
     line->derive_ms = since(t0);

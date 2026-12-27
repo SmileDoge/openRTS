@@ -5473,6 +5473,24 @@ and the login are what remains of this stage.
   line) and in `tests/signalling_route_test.cpp` (a divided track derived
   from its labels and database); with a game folder the last one checks
   the lists above.
+- **The first block as the game has it** (rules 20, 2026-12-28; testers:
+  Krasnodar-1, НII red in the game with the route set and the signal open
+  on the console). The game's own signal holds red until its whole block
+  is clear, and that block runs to the next signal with a normal head.
+  The console ended it at the first joint, so it opened НII behind a
+  train that was still in the game's block. Now the sections up to that
+  signal are one block: a departure waits with the reason "the first
+  block section is occupied", and the lamps count blocks the same way.
+  Which joints are no end: `Infrastructure::through`, filled by the
+  builder from the route's signals and their sigcfg types
+  (`mark_block_ends`, `through_signals`; a joint takes the nearest signal
+  within 100 m); `find_blocks()` makes `Route::block` and `Signal::block`
+  from it. The list goes to the consoles in the infrastructure's text
+  (`through`, written only where there is one) and is not in its hash.
+  `openrts-signalling --route "*" --blocks [--list]` counts them.
+  Checks: `test_blocks` and `blocks_on_route` in
+  `tests/signalling_route_test.cpp`; on a server with a train on ЧД-2, on
+  ЧД-1, past signal 1, and with none.
 - **A reception route by the ПТЭ and the ИДП: checked** (2026-12-19;
   `test_reception_rule`). The dispatchers among the testers gave the
   base rule: for a train's reception route the switches must stand as
