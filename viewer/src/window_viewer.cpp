@@ -728,6 +728,7 @@ public:
         wgpuSurfaceGetCurrentTexture(surface_, &frame);
         const bool usable = frame.status == WGPUSurfaceGetCurrentTextureStatus_SuccessOptimal
             || frame.status == WGPUSurfaceGetCurrentTextureStatus_SuccessSuboptimal;
+        if (frame.status == WGPUSurfaceGetCurrentTextureStatus_DeviceLost) renderer::note_device_lost("the window's frame was refused");
         return usable ? frame.texture : nullptr;
     }
 
@@ -5602,12 +5603,17 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
     };
     while (!closing()) {
         hang_watch.frame_step("the frame: input and the scene's update");
+        // OPENRTS_TEST_DEVICE_LOST=<s> (automated runs): the device taken away at that second, the card itself untouched.
+        if (static const char* test = std::getenv("OPENRTS_TEST_DEVICE_LOST"); test && glfwGetTime() >= std::atof(test)) {
+            static bool done = false;
+            if (!std::exchange(done, true)) wgpuDeviceDestroy(device);
+        }
         // The device lost (renderer::device_lost: the driver reset it, as a
         // full screen switch did on Vulkan with DLSS, testers 2026-11-28):
         // the game ends here with its own code, the menu says why, instead
         // of wgpu-native aborting at the surface's next call.
         if (renderer::device_lost()) {
-            std::cerr << trf("openRTS: the graphics device was lost (%s); the game ends. DirectX 12 may hold where Vulkan lost it.",
+            std::cerr << trf("openRTS: the graphics device was lost (%s); the game ends. Another graphics API may hold it.",
                              renderer::device_lost_reason().c_str())
                       << std::endl;
             lost = true;
@@ -8307,7 +8313,11 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                           << std::endl;
         }
     }
-    if (lost) return exit_code::device_lost;
+    if (lost) {
+        // The device itself is left as it is, nothing more asked of a broken one (the server's window does the same).
+        (void)new renderer::WgpuDeviceContextResult(std::move(context));
+        return exit_code::device_lost;
+    }
 #ifdef OPENRTS_HAS_IMGUI
     if (panel.exit_code) return *panel.exit_code;
 #endif

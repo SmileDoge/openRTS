@@ -2318,7 +2318,7 @@ struct ModelRenderer::Impl {
 
     ~Impl() {
         // Retired generations may still be in flight: wait for the GPU.
-        if (device) wgpuDevicePoll(device, true, nullptr);
+        finish_reads(device);
         retired.drain();
         fallback_effects.reset();
         if (frame_binding) wgpuBindGroupRelease(frame_binding);
@@ -3870,7 +3870,7 @@ void ModelRenderer::frame_submitted(const WGPUQueue queue) {
 }
 
 std::size_t ModelRenderer::collect_retired() {
-    if (!impl_) return 0;
+    if (!impl_ || device_lost()) return 0;
     wgpuDevicePoll(impl_->device, false, nullptr);
     return impl_->retired.collect();
 }
