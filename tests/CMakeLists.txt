@@ -531,6 +531,17 @@ target_link_libraries(openrts_cargo_test PRIVATE openrts_formats)
 target_compile_definitions(openrts_cargo_test PRIVATE OPENRTS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 add_test(NAME openrts.cargo COMMAND openrts_cargo_test)
 
+# The ЕТСНГ cargo classifier (etsng/): its table, the search, the codes of the
+# game's kinds; with the content, of the installation's.
+add_executable(openrts_etsng_test etsng_test.cpp)
+openrts_configure_target(openrts_etsng_test)
+target_link_libraries(openrts_etsng_test PRIVATE openrts_etsng openrts_formats openrts_core)
+target_compile_definitions(openrts_etsng_test PRIVATE OPENRTS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+add_test(NAME openrts.etsng COMMAND openrts_etsng_test)
+if(OPENRTS_TEST_ROOT)
+    add_test(NAME openrts.content.etsng COMMAND openrts_etsng_test "${OPENRTS_TEST_ROOT}")
+endif()
+
 add_executable(openrts_cargo_sim_test cargo_sim_test.cpp)
 openrts_configure_target(openrts_cargo_sim_test)
 target_link_libraries(openrts_cargo_sim_test PRIVATE openrts_simulation openrts_formats)
@@ -825,7 +836,7 @@ if(TARGET openrts_dispatch)
     # «по окну» scrolling, plates on the rows at every height, block sections and badges clear.
     add_executable(openrts_dispatch_graph_layout_test dispatch_graph_layout_test.cpp)
     openrts_configure_target(openrts_dispatch_graph_layout_test)
-    target_link_libraries(openrts_dispatch_graph_layout_test PRIVATE openrts_dispatch openrts_text)
+    target_link_libraries(openrts_dispatch_graph_layout_test PRIVATE openrts_dispatch openrts_etsng openrts_text)
     target_compile_definitions(openrts_dispatch_graph_layout_test PRIVATE OPENRTS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
     add_test(NAME openrts.dispatch_graph_layout COMMAND openrts_dispatch_graph_layout_test)
     # With a game folder: the variant buttons of its routes' stations, their names clear of the others.

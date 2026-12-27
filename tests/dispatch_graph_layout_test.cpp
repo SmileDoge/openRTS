@@ -29,6 +29,7 @@
 #include <openrts/dispatch/desk.hpp>
 #include <openrts/dispatch/graph.hpp>
 #include <openrts/dispatch/line_desk.hpp>
+#include <openrts/etsng/etsng.hpp>
 #include <openrts/signalling/graph_marks.hpp>
 #include <openrts/signalling/sim/local_session.hpp>
 #include <openrts/signalling/sim/simulator.hpp>
@@ -594,11 +595,40 @@ void test_card_words() {
     dnc.desk.perform("graph.paper.consignee:Завод");
     check(asked.size() == 1 && asked[0].what == What::write_cars && asked[0].ids == std::vector<std::uint64_t>{102, 103, 104} && asked[0].field == sg::CarField::consignee && asked[0].text == "Завод",
           "written for the cars marked, the locomotive has no number among them");
+    // A cargo by the ЕТСНГ classifier: those it may be are under what is typed, a click writes one for the cars marked.
+    dnc.desk.perform("graph.paper.find:щебень");
+    dnc.draw(4);
+    const auto* choice = window("##cargo_choice");
+    const auto* papers_window = window("###train_page_consist");
+    check(choice && papers_window && inside("###train_page_consist") && inside("##cargo_choice") &&
+              choice->Pos.y + choice->Size.y <= papers_window->Pos.y + papers_window->Size.y && choice->Size.y > 100.0f,
+          "the list of cargoes is in the sheet's window, on the screen" + (choice && papers_window ? ": " + std::to_string(choice->Pos.y) + " + " + std::to_string(choice->Size.y) + " in " + std::to_string(papers_window->Pos.y) + " + " + std::to_string(papers_window->Size.y) : std::string(": none")));
+    asked.clear();
+    // Its second row: the titles are above.
+    if (choice) dnc.click({choice->Pos.x + 100.0f, choice->Pos.y + ImGui::GetTextLineHeight() * 1.6f + ImGui::GetStyle().CellPadding.y * 3.0f});
+    const auto* gravel = openrts::etsng::classifier().search("щебень").front();
+    const auto writes = std::find_if(asked.begin(), asked.end(), [](const sg::PapersAsk& a) { return a.writes(); });
+    check(writes != asked.end() && writes->field == sg::CarField::cargo && writes->code == gravel->code && writes->text == sg::car_text(gravel->name) && writes->ids.size() == 3,
+          "the row clicked is written by its code, with its name for an older server");
+    asked.clear();
+    dnc.desk.perform("graph.paper.cargo:11005");
+    dnc.desk.perform("graph.paper.cargo:Песок с карьера");
+    check(asked.size() == 2 && asked[0].code == "011005" && asked[0].text == "ПШЕНИЦА" && asked[1].code.empty() && asked[1].text == "Песок с карьера", "a code typed is one, other words are the dispatcher's own");
+    dnc.desk.perform("graph.paper.find:ничего похожего");
+    dnc.draw(4);
+    check(!window("##cargo_choice"), "none in the classifier: no list");
+    dnc.desk.perform("graph.paper.find:");
     dnc.client.take({.train = 5, .revision = 9, .same = true});
     check(dnc.client.papers(5, sg::TrainPapers::Part::cars) && dnc.client.papers(5, sg::TrainPapers::Part::cars)->cars.size() == 61, "nothing new: what was told stays");
     dnc.desk.perform("graph.page:destinations");
     dnc.desk.perform("graph.page:cargo");
     dnc.desk.perform("graph.page:locomotive");
+    // Its cargoes by their groups: of codes, of several, of none.
+    for (std::uint64_t i = 1; i <= 60; ++i)
+        papers.cars[i].code = i <= 10 ? "161005" : i <= 20 ? "232431" : i <= 25 ? "161005, 232431" : i <= 30 ? "433205" : "";
+    for (std::uint64_t i = 26; i <= 30; ++i) papers.cars[i].cargo = sg::car_text(openrts::etsng::classifier().find("433205")->name);
+    papers.revision = 10;
+    dnc.client.take(papers);
     dnc.draw(4);
     dnc.client.take({.train = 5, .part = sg::TrainPapers::Part::locos, .revision = 3, .locos = {{.id = 100, .name = "ЛОК-1", .depot = "ТЧ-1", .metres = 12'300, .trips = {{"2501", "Берёзово", "Липовая", 60, 900, 12'300}}}}});
     dnc.draw(4);

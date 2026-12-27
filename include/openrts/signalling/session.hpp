@@ -321,7 +321,9 @@ public:
 //      compound one each by itself, and asks for none;
 //   7  rules 18: the three yellows. An older console has two there;
 //   8  a train's cars and locomotives for its card (train_papers.hpp), asked for by
-//      the console: an older one never asks, nothing of the state is of it.
+//      the console: an older one never asks, nothing of the state is of it. The
+//      cargoes' ЕТСНГ codes came into it later and need no level: they stand
+//      beside the words, and a program that does not know them reads the words.
 // To a console of an older level the server writes the nearest of what that
 // console knows, in the state, in its changes and in the hash it checks its
 // copy against: such a console works as it did, without the new words. (A

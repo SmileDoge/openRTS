@@ -5,6 +5,7 @@
 #include <openrts/core/core.hpp>
 #include <openrts/core/json5.hpp>
 #include <openrts/core/virtual_path.hpp>
+#include <openrts/etsng/etsng.hpp>
 #include <openrts/formats/signal_config.hpp>
 #include <openrts/net/v2/signalling.hpp>
 #include <openrts/server/game_server.hpp>
@@ -1179,8 +1180,18 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
             // named it on: theirs from now on, not words over it (cargo.md,
             // "The loaded file's own cargo").
             auto words = ask;
+            name_by_code(words);
             if (ask.what == What::write_cars && ask.field == sg::CarField::cargo) {
-                if (const auto named = game.name_own_cargo(static_cast<std::uint32_t>(ask.train), ask.ids, ask.text); !named.empty()) {
+                // By a code: the kinds it is of, those of the cars that take them.
+                std::vector<std::string> cargoes{words.text};
+                if (!words.code.empty()) {
+                    const auto kinds = etsng::kinds_of_code(words.code);
+                    cargoes.assign(kinds.begin(), kinds.end());
+                }
+                for (const auto& cargo : cargoes) {
+                    if (words.ids.empty()) break;
+                    const auto named = game.name_own_cargo(static_cast<std::uint32_t>(ask.train), words.ids, cargo);
+                    if (named.empty()) continue;
                     auto off = ask;
                     off.ids = named;
                     off.text.clear();
@@ -1194,7 +1205,9 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
             if (!error.empty()) game.log_line(trf("signalling: %s: not written for train %llu (%s)", asked.name.c_str(), train, error.c_str()));
             else if (ask.what == What::write_ends)
                 game.log_line(trf("signalling: %s: train %llu goes from «%s» to «%s»", asked.name.c_str(), train, ask.from.c_str(), ask.to.c_str()));
-            else game.log_line(trf("signalling: %s: train %llu, cars %zu: «%s» written", asked.name.c_str(), train, ask.ids.size(), ask.text.c_str()));
+            else
+                game.log_line(trf("signalling: %s: train %llu, cars %zu: «%s» written", asked.name.c_str(), train, ask.ids.size(),
+                                  (words.code.empty() ? words.text : words.code + " " + words.text).c_str()));
         }
         sg::TrainPapers answer;
         if (ask.what == What::locos || ask.what == What::write_depot) {

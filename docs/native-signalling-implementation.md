@@ -2373,7 +2373,11 @@ decide; nothing is drawn before his photos of ДУ-61 and ДУ-50 come.
     normative graph's time of it and the deviation, the source (the
     plan's first station → where the train is → the plan's last), in
     green; the mass, the length in conventional cars, the cars without
-    locomotives, the length in metres, the passenger cars, the axles, tonnes per axle;
+    locomotives, the length in metres, its state, the passenger cars, the
+    axles, tonnes per axle (the mass is with the cargo; the state is
+    «гружёный», «порожний» or «гружёных N, порожних M» by each car's cargo,
+    with «неизвестно K» of those not known; a passenger train and the trainer
+    have «—»);
     the locomotive, the vehicles with traction, the driver (the speed and
     the stretch's track were taken out: the dispatcher needs neither
     there). Below it are buttons, each of which opens its part
@@ -2393,7 +2397,8 @@ decide; nothing is drawn before his photos of ДУ-61 and ДУ-50 come.
     `graph.page:<schedule, warnings, locomotive, destinations, consist or
     cargo>`; for a real train's `graph.paper.mark:<from>-<to>`,
     `graph.paper.<destination, consignee, oversize, dangerous, note or
-    cargo>:<words>`, `graph.paper.ends:<from>|<to>`,
+    cargo>:<words>` (a cargo's code too), `graph.paper.find:<words>` (a
+    cargo typed and not yet written), `graph.paper.ends:<from>|<to>`,
     `graph.paper.depot:<words>`.
 
     **The cars' windows** (2026-12-27; what they hold and in what order is
@@ -2405,8 +2410,8 @@ decide; nothing is drawn before his photos of ДУ-61 and ДУ-50 come.
     and the windows say so.
     - «Натурный лист»: a row a car from the head: its number in the train,
       «Номер вагона», «Род вагона», «Вес груза, т», «Тара, т», «Станция
-      назначения», «Получатель», «Негабаритность», «Опасный груз»,
-      «Примечание»; a locomotive has no number in the train and is named in
+      назначения», «Код», «Груз», «Получатель», «Негабаритность», «Опасный
+      груз», «Примечание»; a locomotive has no number in the train and is named in
       the number's place. The number is the eight figures in the car's
       file or name, where there are any. The kind: a vehicle's own type,
       then for a freight car the word in its file (hopper, gondola,
@@ -2417,7 +2422,9 @@ decide; nothing is drawn before his photos of ДУ-61 and ДУ-50 come.
       destination is the place its cargo is worked at (`cargo.md`,
       «Destinations»), and the note says for what and on which tracks. A
       cargo is dangerous by itself only where its name leaves no doubt
-      (oil, its products, gas, spirit, methanol, ammonia).
+      (oil, its products, gas, spirit, methanol, ammonia). «Код» is the
+      cargo's code in the ЕТСНГ classifier (`cargo.md`, "The ЕТСНГ codes"),
+      beside the game's name of it.
     - What the game does not know a ДСП or a ДНЦ writes: the cars are
       marked by clicks (Ctrl and Shift as in any list), a column is chosen,
       the words are typed (a station also from the list) and «Записать»
@@ -2425,15 +2432,31 @@ decide; nothing is drawn before his photos of ДУ-61 and ДУ-50 come.
       taken off, and the game's are back. A cargo the game knows ("Coal",
       "Gravel") is not words on the loaded cars it suits: it becomes their
       cargo for everybody (`cargo.md`, "The loaded file's own cargo"); "not
-      named" takes it off. The train's stations of
+      named" takes it off. For «Груз» the beginning of a code or words of a
+      name are typed, and under them is the list of the classifier's cargoes
+      with their groups, the likeliest first: a click writes the code to the
+      marked cars, and the name is the classifier's. A code of a kind the
+      game has is that kind for the cars that take it. A whole code typed is
+      written as one (without the zero before it too), any other words are
+      the dispatcher's own and have no code. The train's stations of
       formation and destination are written above the table. What is
       written is the server's, all the consoles see it, it goes with the
       car into another train, and it lasts as long as the session, as the
       graph's marks do; a car away from the track for 10 minutes loses it.
       The journal has a line of each.
+    - Over the network a cargo's code goes beside the words, the sixteenth
+      thing of a car's row and `code` in what is written, and the console
+      takes the name (up to 150 characters) from the classifier in itself;
+      the words are the name's first 60 characters. Programs of 0.80.1 and
+      older read and write the words as they did, with no code, so the
+      console's level is the same (8). A code typed there as words is one to
+      a newer server.
     - «Назначение вагонов» and «Груз» add the same cars up: by station, by
       cargo (the empty ones apart), how many, the cargo's weight and the
-      weight with the tare. Locomotives are not counted. Where some of the
+      weight with the tare. The cargoes stand by the classifier's groups,
+      each with its sum, under their codes; those of no code are the group
+      «без кода», a car with cargoes of two groups is under «прочие».
+      Locomotives are not counted. Where some of the
       weights are not known the sum says «более».
     - «Локомотив»: the vehicles with traction, the driver;
       then each locomotive with its home depot (written there) and what it
@@ -2444,7 +2467,8 @@ decide; nothing is drawn before his photos of ДУ-61 and ДУ-50 come.
       track and by the graph's events; nothing is kept past the session,
       because a locomotive has no lasting name between two sessions, and a
       run under 100 m is not shown.
-    Checks: `tests/train_sheets_test.cpp`, `test_papers` in
+    Checks: `tests/train_sheets_test.cpp`, `tests/etsng_test.cpp`,
+    `tests/dispatch_graph_layout_test.cpp`, `test_papers` in
     `tests/signalling_net_test.cpp`, `tests/signalling_server_test.cpp`
     (on the installation's Kuban).
 

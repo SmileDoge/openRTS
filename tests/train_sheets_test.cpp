@@ -135,6 +135,42 @@ void test_cars() {
     c = sheets.cars(7, cars);
     check(c.cars[2].destination == "Завод" && c.cars[2].action == 2, "the game's is back");
 
+    // The ЕТСНГ codes: of the game's kinds, and of what is written by one.
+    check(c.cars[2].code == "201005" && c.cars[1].code.empty() && c.cars[3].code.empty(), "oil has its code; an empty car and the dispatcher's own words have none: " + c.cars[2].code);
+    auto two = cars;
+    two[2].loads = {{"coal", "Уголь", 1000.0}, {"ore", "Руда", 1000.0}, {"coal", "Уголь", 500.0}};
+    check(sheets.cars(7, two).cars[2].cargo == "Уголь, Руда" && sheets.cars(7, two).cars[2].code == "161005, \xE2\x80\x94", "two cargoes, one of no code: " + sheets.cars(7, two).cars[2].code);
+    two[2].loads = {{"ore", "Руда", 1000.0}};
+    check(sheets.cars(7, two).cars[2].code.empty(), "none of its cargoes has a code");
+    const auto written = [&](const std::string& text, const std::string& code) {
+        sg::PapersAsk ask{.train = 7, .what = What::write_cars, .ids = {4}, .field = sg::CarField::cargo, .text = text, .code = code};
+        server::name_by_code(ask);
+        check(sheets.write(ask, cars, 3.0).empty(), "written: " + text + " " + code);
+        const auto row = sheets.cars(7, cars).cars[3];
+        return row.code + " " + row.cargo;
+    };
+    check(written("УГОЛЬ", "161005") == "161005 УГОЛЬ КАМЕННЫЙ", "by a code: under the classifier's name");
+    check(written("11005", "") == "011005 ПШЕНИЦА" && written("281000", "") == "281000 ЦЕМЕНТ", "a code as words, of a console that knows none");
+    check(written("Пшеница", "") == " Пшеница" && written("20", "") == " 20", "the dispatcher's own words have no code");
+    // 999993 is no cargo of this edition, though its last figure is right.
+    check(written("Нечто новое", "999993") == "999993 Нечто новое" && written("", "999993") == "999993 999993" && written("Слова", "161006") == " Слова",
+          "a code of a newer edition keeps the console's words; what is no code is dropped");
+    const auto long_one = written("", "433205");
+    check(long_one.starts_with("433205 УДОБРЕНИЯ АММИАЧНО-НИТРАТНЫЕ") && sg::car_text(long_one.substr(7)) == long_one.substr(7), "of a long name its beginning: " + long_one);
+    check(written("", "") == " ", "taken off with its code");
+    sg::PapersAsk elsewhere{.train = 7, .what = What::write_cars, .ids = {4}, .field = sg::CarField::consignee, .text = "161005", .code = "161005"};
+    server::name_by_code(elsewhere);
+    check(elsewhere.text == "161005" && elsewhere.code.empty(), "a code is of a cargo alone");
+
+    c = sheets.cars(7, cars);
+    // Loaded or empty: neither the locomotive nor the passengers' cars, and one not known is neither.
+    std::vector<sg::PaperCar> mixed(6);
+    mixed[0].traction = true;
+    mixed[1].load_kg = 60'000;
+    mixed[2].load_kg = 1;
+    mixed[3].load_kg = 0;
+    mixed[5].kind = "passenger";
+    check(sg::cars_load(mixed) == sg::CarsLoad{.loaded = 2, .empty = 1, .unknown = 1} && sg::cars_load({}) == sg::CarsLoad{}, "which cars are loaded");
     const auto was = server::papers_revision(c);
     check(was == server::papers_revision(sheets.cars(7, cars)) && was != 0, "nothing has changed: the same revision");
     check(sheets.write({.train = 7, .what = What::write_cars, .ids = {2}, .field = sg::CarField::note, .text = "в голову"}, cars, 3.0).empty(), "a note");
@@ -212,15 +248,18 @@ void test_runs() {
 void test_texts() {
     using What = sg::PapersAsk::What;
     for (const auto what : {What::cars, What::locos, What::write_cars, What::write_ends, What::write_depot}) {
-        const sg::PapersAsk ask{.train = 7, .what = what, .seen = 123, .ids = {5, 6}, .field = sg::CarField::oversize, .text = "Н 1200", .from = "А", .to = "Б \"В\""};
+        const sg::PapersAsk ask{.train = 7, .what = what, .seen = 123, .ids = {5, 6}, .field = sg::CarField::oversize, .text = "Н 1200", .from = "А", .to = "Б \"В\"", .code = "011005"};
         sg::PapersAsk got;
         check(sg::papers_ask_from(sg::papers_ask_text(ask), got).empty() && got.train == 7 && got.what == what, "an ask there and back");
         if (!ask.writes()) check(got.seen == 123, "with what the console has seen");
-        if (what == What::write_cars) check(got.ids == ask.ids && got.field == ask.field && got.text == ask.text, "with what is to be written");
+        if (what == What::write_cars) check(got.ids == ask.ids && got.field == ask.field && got.text == ask.text && got.code == ask.code, "with what is to be written");
         if (what == What::write_ends) check(got.from == ask.from && got.to == ask.to, "with the train's ends");
         if (what == What::write_depot) check(got.ids == ask.ids && got.text == ask.text, "with the locomotive's depot");
     }
     sg::PapersAsk got;
+    check(sg::papers_ask_from("{what: \"write_cars\", train: 7, ids: [1], field: \"cargo\", text: \"Уголь\", code: \"11005\"}", got).empty() && got.text == "Уголь" && got.code.empty() &&
+              sg::papers_ask_from("{what: \"write_cars\", train: 7, ids: [1], field: \"cargo\", text: \"Уголь\"}", got).empty() && got.code.empty(),
+          "no code, or something else in its place: the words alone");
     check(!sg::papers_ask_from("{", got).empty() && !sg::papers_ask_from("{what: \"timetable\", train: 7}", got).empty() &&
               !sg::papers_ask_from("{what: \"write_cars\", train: 7, ids: [1], field: \"colour\"}", got).empty(),
           "what is not one: an error");
@@ -231,11 +270,18 @@ void test_texts() {
 
     sg::TrainPapers c{.train = 7, .part = sg::TrainPapers::Part::cars, .revision = 42, .from = "А", .to = "Б"};
     c.cars = {{.id = 4000000000000ull, .number = "12345678", .name = "Цистерна", .kind = "tanker", .dangerous = true, .tare_kg = 24000, .load_kg = 35000, .cargo = "Нефть", .destination = "Завод",
-               .tracks = "4", .action = 2, .consignee = "п", .oversize = "Н", .danger = "3", .note = "«к»"},
+               .tracks = "4", .action = 2, .consignee = "п", .oversize = "Н", .danger = "3", .note = "«к»", .code = "201005"},
               {.id = 2, .traction = true}};
     sg::TrainPapers back;
     check(sg::papers_from(sg::papers_text(c), back).empty() && back.train == 7 && back.revision == 42 && back.from == "А" && back.to == "Б" && back.cars == c.cars && !back.same,
           "the cars there and back");
+    // What the programs before the codes read and write: fifteen things of a car.
+    const auto text = sg::papers_text(c);
+    const auto at = text.find("201005");
+    check(at != std::string::npos && text.find("«к»") < at, "the code stands after what they read");
+    check(sg::papers_from("{what: \"cars\", train: 7, revision: 1, cars: [[5, \"\", \"Вагон\", \"gondola\", 0, 1, 2, \"Уголь\", \"\", \"\", 0, \"\", \"\", \"\", \"\"]]}", back).empty() &&
+              back.cars.size() == 1 && back.cars[0].cargo == "Уголь" && back.cars[0].code.empty(),
+          "a server's that knows no codes");
     sg::TrainPapers l{.train = 7, .part = sg::TrainPapers::Part::locos, .revision = 43};
     l.locos = {{.id = 1, .name = "ЛОК-1", .depot = "ТЧ-1", .metres = 5000000000ll, .trips = {{"2001", "А", "Б", 300, 900, 12500}}}};
     check(sg::papers_from(sg::papers_text(l), back).empty() && back.part == sg::TrainPapers::Part::locos && back.locos == l.locos, "the locomotives there and back");

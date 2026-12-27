@@ -261,7 +261,8 @@ masses**, and the pickups work it:
   from the head that take the cargo, the rest not named. A named one is as any
   cargo of that kind: its name in "Cargo information", the loading window, the
   train sheet and the cargo statistics, its own places to be unloaded. Group
-  by group: the train sheet, its cars chosen and the cargo's name written.
+  by group: the train sheet, its cars chosen and the cargo's name or its ЕТСНГ
+  code written.
 - **A mix is picked once,** where the consist is put, by the train's number
   and the car's place in it (`simulation::name_own_cargoes`): the same train
   gets the same cargoes. The server and the players get each car's kind as if
@@ -427,6 +428,39 @@ to its places on the track.
   (with its `.openrts` side file's rates, "Several points"). A pickup's
   stock is its CargoTable's mass of its cargo, else unlimited; its points
   share it.
+
+## The ЕТСНГ codes
+
+**openRTS's own** (2026-12-27): the railways' cargo classifier, 5019 cargoes
+with codes of six figures in 40 groups, the edition of 17.08.2022 the testers
+gave. The dispatcher's train sheet writes and shows by it
+(`native-signalling-implementation.md`, "The cars' windows"). It is a module
+of its own, `etsng/` (`openrts/etsng/etsng.hpp`), built into the consoles and
+the server: there is no file of it beside the programs.
+
+- **The table** is `etsng/data/etsng.tsv`: the edition, then each group with
+  its codes. A new edition: `python tools/etsng/make_etsng.py <table>
+  <date>` from a text with tabs (the group, the code, the name), then a build.
+  It puts back the zeros a spreadsheet drops before a code, checks the last
+  figure of each by the first five, and writes nothing of a table with an
+  error.
+- **The search**: by the beginning of a code, or by words of the name in any
+  order, whole or not, any case, ё or е. First the cargo called just so, then
+  those that begin so, then the others.
+- **The game's kinds:** 38 of the 47 have a code (`etsng.cpp`, `kind_codes`):
+  coal is 161005, cement 281000. Where the classifier has no item of just that
+  name, it is its "not named elsewhere": grain 018057, gravel 232431. Without a
+  code are ore (of what metal is not said), ore-bearing rock, resin, and what
+  is no cargo of the classifier: electricity, mail, food, luggage, a message;
+  a container goes by what is in it.
+- A car's code comes from the server with its cargo
+  (`signalling::PaperCar::code`); its group is by the code
+  (`Classifier::group_of`), in the server and in a console alike.
+- What the classifier does not say is not read into it: neither a cargo's
+  danger nor its gauge nor a tariff. The pickups and the destinations do not
+  know the codes.
+
+Checked by `tests/etsng_test.cpp`: each code, the search, each kind's code.
 
 ## Drawing
 

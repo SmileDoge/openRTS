@@ -327,6 +327,8 @@ add_subdirectory(compat)
 add_subdirectory(net)
 # Train timetables (docs/timetables.md): no interlocking, no simulation, no ImGui.
 add_subdirectory(timetables)
+# The ЕТСНГ cargo classifier (docs/cargo.md): no RTS file, no network, no ImGui.
+add_subdirectory(etsng)
 # The interlocking (docs/native-signalling-implementation.md): no ImGui.
 add_subdirectory(signalling)
 # The route's industries and the cars' destinations (docs/cargo.md): no ImGui, no network.
@@ -457,7 +459,7 @@ if(OPENRTS_BUILD_VIEWER)
         # server/src/signalling_route_host.cpp).
         target_sources(openrts_server PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/server/src/signalling_route_host.cpp"
                                               "${CMAKE_CURRENT_SOURCE_DIR}/server/src/train_sheets.cpp")
-        target_link_libraries(openrts_server PRIVATE openrts_signalling_route)
+        target_link_libraries(openrts_server PRIVATE openrts_signalling_route openrts_etsng)
         target_compile_definitions(openrts_server PRIVATE OPENRTS_SERVER_SIGNALLING=1)
         add_subdirectory(dispatch)
         add_subdirectory(arm)

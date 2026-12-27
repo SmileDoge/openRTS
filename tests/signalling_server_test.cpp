@@ -736,6 +736,30 @@ void run(const std::filesystem::path& root) {
                 check(told.size() == 2 && told.back().error.empty() && told.back().cars.size() == was.cars.size() && told.back().cars[2].consignee == "Завод" &&
                           told.back().cars[3].consignee == "Завод" && told.back().cars[1].consignee.empty() && told.back().from == "А" && told.back().to == "Б",
                       "the seated DSP's words are written and told back");
+                // A cargo by its ЕТСНГ code: coal becomes the cargo of the loaded cars that take it, under the
+                // game's name for it; what the game has none for, and that of the others, stays as it is written.
+                std::vector<std::uint64_t> wagons;
+                for (const auto& c : was.cars)
+                    if (!c.traction) wagons.push_back(c.id);
+                const auto with = [&](const std::string& code, const std::string& text) {
+                    dsp.link.ask_papers({.train = *freight, .what = What::write_cars, .ids = wagons, .field = sg::CarField::cargo, .text = text, .code = code});
+                    talk(1.0, &dnc);
+                    std::map<std::string, int> seen;
+                    const auto back = dsp.link.take_papers();
+                    if (back.size() == 1)
+                        for (const auto& c : back[0].cars)
+                            if (std::find(wagons.begin(), wagons.end(), c.id) != wagons.end()) ++seen[c.code + " " + c.cargo];
+                    return seen;
+                };
+                const auto coal = with("161005", "УГОЛЬ КАМЕННЫЙ"), wheat = with("", "11005"), off = with("", "");
+                for (const auto* seen : {&coal, &wheat, &off})
+                    for (const auto& [cargo, cars] : *seen) std::cout << "signalling server: " << freight_name << ": " << cars << " cars of «" << cargo << "»\n";
+                const auto kind = "161005 " + game.cargo_name("coal");
+                int coded = 0;
+                for (const auto& [cargo, cars] : coal) coded += cargo.starts_with("161005 ") ? cars : 0;
+                check(!wagons.empty() && coded == static_cast<int>(wagons.size()), "coal by its code, in every car: " + std::to_string(coded));
+                check(wheat.size() == 1 && wheat.begin()->first == "011005 ПШЕНИЦА", "wheat by a code typed as words: written over the cars' own");
+                check(!off.contains("011005 ПШЕНИЦА") && (!coal.contains(kind) || off.contains(kind)), "taken off: the cars have their own cargo again");
             }
             // The train that ran in: what its locomotive has run in the session. It has come to the
             // station once the graph has its arrival (a stand of some seconds).
