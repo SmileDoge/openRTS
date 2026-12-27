@@ -4711,6 +4711,25 @@ numbers and the infrastructure hash stay as they were.
       `openrts-signalling --layout <station> --console` prints the lines by
       their tracks and the switches where one turns; `--all` a line of
       counts for each station.
+- *No way climbs higher than it must* (2026-12-28; a dispatcher among the
+  testers, on Околицы's way from switch 67 by М33 and М37 to 73, five rows
+  over its neighbours with nothing under it: «зачем такое корыто»; another:
+  «такое корыто я видел на многих станциях, как и длинный съезд 73/75»;
+  `near_rows.cpp`, `close_climbs`). The rows were found from the pairs of
+  lines side by side: a line with nothing near it on its lower side stayed
+  where an earlier pass had put it. Now each row over one that a way climbs
+  between the lines at its ends costs 40 metre-rows, in the same sum as the
+  empty rows between near neighbours; a switch with no level line of its own
+  goes where its ways are the shortest. The main lines step no more than
+  before. It is the last pass over the rows, kept where the drawing has no
+  more extra crossings, bad switches, overlaps, labels over one another or
+  metres of empty rows. Over the 259 stations of 8 routes 27 changed: the
+  rows climbed over one 4748 → 4521, extra crossings 129 → 125, overlaps
+  82 → 77, bad switches 17 → 16, rows summed 2602 → 2594, columns 16181 →
+  16081, empty rows between near neighbours 131 → 126 km; nothing worse at
+  any station; the building's time 9.2 → 11.1 s in all. What stays high has
+  lines under it: Околицы's 42–38 goes over track 65 and the double slip.
+  `Report::climbs`; `--layout` and `--all` print it.
 - *Labels over one another on a console, as a fault* (all routes'
   consoles against v0.77.0, `openrts-signalling --all --console`, the
   window's overlapping labels: 15 → 17; worse Краснодар-1 0 → 1,

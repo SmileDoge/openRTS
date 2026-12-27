@@ -347,6 +347,14 @@ struct NearRuns {
     double metres = 0.0;
 };
 [[nodiscard]] std::vector<NearRuns> near_runs(const Work& w);
+// The ways between the lines no higher than they must be (a dispatcher among the testers, 2026-12-27, on
+// Околицы's 67-73: «зачем такое корыто»): the rows as close_near_gaps finds them, and each row over one that
+// a way climbs between the lines at its ends costs too. A line held up, or down, by nothing comes to
+// its neighbours. nullopt: no line moves.
+[[nodiscard]] std::optional<Work> close_climbs(const Work& from, const std::vector<NearRuns>& near, NearGapMoves& moves, const HeldFaults& held,
+                                               const std::vector<std::vector<std::uint32_t>>& mains);
+// The rows the ways climb on a drawing, the first of each not counted (Report::Climbs).
+[[nodiscard]] std::size_t climbs(const Work& w);
 // Why each gap left is there (SpacingGap::why, `by`): what the rows found from `from` with `held`
 // would pay with that pair closed; `kept`: the drawing on them is the one the gaps are of.
 void near_gap_reasons(const Work& from, const std::vector<NearRuns>& near, const HeldFaults& held, bool kept, std::vector<SpacingGap>& gaps);

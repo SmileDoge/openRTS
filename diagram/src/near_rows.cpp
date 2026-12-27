@@ -40,6 +40,7 @@ constexpr Cost most_cost = never << 8; // one arc's at most: over it all the sam
 constexpr Cost main_step = Cost{1} << 28; // a main line's step: over all the metres, under what may not be
 constexpr Cost main_bend = 1500;   // its step where that brings its neighbours closer: a bend between its switches
 constexpr int taller = 24;                // the rows the station may grow by for its main lines, each way
+constexpr Cost climb_cost = 40;           // a way's row over the first between the lines at its ends, metre-rows
 
 constexpr double near_least = 2.5, near_side = 8.0; // metres across (spacing_gaps')
 
@@ -223,6 +224,11 @@ struct Rows {
     [[nodiscard]] static Cost value(const Pair& p, int apart);
     // The set whose move by `dir` lowers the sum most, and by how much.
     [[nodiscard]] Cost best_move(const std::vector<int>& row, int dir, std::vector<char>& moved) const;
+    // The ways between the lines (close_climbs): at a switch the lines that meet there, and over a short
+    // way the ones at its two ends, a row apart free, each row more climb_cost. A switch with no line of
+    // its own is a piece too, with no runs: it goes where its ways are the shortest. The main lines step
+    // no more than now, whatever that would save.
+    void add_climbs(const Work& from, const std::vector<std::vector<std::uint32_t>>& mains);
     // The least sum's rows from `row`; the moves of a row it took. A line's short stretch over
     // both its neighbours, or under both (a hump a throat long), goes with one of them, and the
     // rows are found again.
@@ -483,6 +489,64 @@ Rows::Rows(const Work& from, const std::vector<NearRuns>& near, const HeldFaults
     for (auto& [key, p] : pairs) terms.push_back(std::move(p));
 }
 
+void Rows::add_climbs(const Work& from, const std::vector<std::vector<std::uint32_t>>& mains) {
+    for (const auto& line : mains) {
+        int last = -1;
+        for (const auto r : line) {
+            const int k = piece_of[r];
+            if (k < 0 || k == last) continue;
+            if (last >= 0) {
+                Pair p;
+                p.below = last;
+                p.above = k;
+                p.order = false;
+                p.step.emplace_back(std::abs(pieces[static_cast<std::size_t>(k)].row - pieces[static_cast<std::size_t>(last)].row), main_step);
+                terms.push_back(std::move(p));
+            }
+            last = k;
+        }
+    }
+    // The line a switch stands on: by the plus, by the stem, else the one that turns off there.
+    std::vector<int> stands(from.nodes.size(), -1);
+    for (std::uint32_t v = 0; v < from.nodes.size(); ++v) {
+        const auto& n = from.nodes[v];
+        if (n.kind != Node::Kind::switch_) continue;
+        for (const int port : {1, 0, 2}) {
+            if (stands[v] >= 0 || n.ports[port] == none) continue;
+            if (const auto r = from.edges[n.ports[port]].run; r != none) stands[v] = piece_of[r];
+        }
+        if (stands[v] >= 0) continue;
+        Piece own;
+        own.unit = -1;
+        own.s_lo = own.s_hi = own.own_lo = own.own_hi = n.s;
+        own.row = n.row;
+        stands[v] = static_cast<int>(pieces.size());
+        pieces.push_back(std::move(own));
+    }
+    std::map<std::pair<int, int>, Cost> ways;
+    const auto way = [&](const int a, const int b) {
+        if (a >= 0 && b >= 0 && a != b) ways[{std::min(a, b), std::max(a, b)}] += climb_cost;
+    };
+    for (std::uint32_t r = 0; r < from.runs.size(); ++r) {
+        const auto& R = from.runs[r];
+        const int at_first = stands[R.first], at_last = stands[R.last];
+        if (piece_of[r] < 0) {
+            way(at_first, at_last);
+            continue;
+        }
+        way(piece_of[r], at_first);
+        way(piece_of[r], at_last);
+    }
+    for (const auto& [pair, cost] : ways) {
+        Pair p;
+        p.below = pair.first;
+        p.above = pair.second;
+        p.order = false;
+        p.step.emplace_back(1, cost);
+        terms.push_back(std::move(p));
+    }
+}
+
 Cost Rows::value(const Pair& p, const int d) {
     Cost c = 0;
     if (p.order && d < p.least) c += never * (p.least - d);
@@ -645,6 +709,36 @@ std::optional<Work> straighten_mains(const Work& from, const std::vector<NearRun
     return w;
 }
 
+std::optional<Work> close_climbs(const Work& from, const std::vector<NearRuns>& near, NearGapMoves& moves, const HeldFaults& held,
+                                 const std::vector<std::vector<std::uint32_t>>& mains) {
+    moves = {};
+    Rows rows(from, near, held, mains, false);
+    rows.add_climbs(from, mains);
+    std::vector<int> row;
+    for (const auto& p : rows.pieces) row.push_back(p.row);
+    const auto was = row;
+    moves.moves = rows.solve(row);
+    // Only the switches with no line of their own moved: nothing to draw.
+    if (std::equal(was.begin(), was.begin() + static_cast<std::ptrdiff_t>(rows.under.size()), row.begin())) return std::nullopt;
+    return on_units(from, rows, row, moves);
+}
+
+std::size_t climbs(const Work& w) {
+    std::size_t sum = 0;
+    const auto over = [&](const int a, const int b) { sum += static_cast<std::size_t>(std::max(0, std::abs(a - b) - 1)); };
+    for (const auto& r : w.runs) {
+        const auto &a = w.nodes[r.first], &b = w.nodes[r.last];
+        if (r.unit < 0) {
+            over(a.row, b.row);
+            continue;
+        }
+        const int row = w.units[static_cast<std::size_t>(r.unit)].row;
+        over(a.row, row);
+        over(b.row, row);
+    }
+    return sum;
+}
+
 namespace {
 
 Work on_units(const Work& from, const Rows& rows, const std::vector<int>& row, NearGapMoves& moves) {
@@ -652,7 +746,7 @@ Work on_units(const Work& from, const Rows& rows, const std::vector<int>& row, N
     const auto& of_unit = rows.of_unit;
     const auto& under = rows.under;
     const auto& platform_piece = rows.platform_piece;
-    const std::size_t N = pieces.size();
+    const std::size_t N = under.size(); // the lines' pieces (add_climbs: past them the switches with none)
     Work w = from;
     std::vector<int> unit_of(N, -1);
     for (std::size_t u = 0; u < of_unit.size(); ++u) {

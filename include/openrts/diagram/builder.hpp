@@ -314,6 +314,24 @@ struct Report {
         std::vector<std::vector<std::string>> tracks; // each line's tracks, by number, in order
     };
     MainLines main_lines;
+    // The ways that climbed higher than they had to (a dispatcher among the testers, 2026-12-27, on
+    // Околицы's 67-73: «зачем такое корыто»; near_rows.cpp, close_climbs): the rows climbed over one, over
+    // all the ways between the lines, on the drawing before and on this one; the drawings tried, what
+    // decided the last.
+    struct Climbs {
+        enum class Result {
+            none, // no such way, or nothing to move
+            kept,
+            more_faults,   // its drawing has more extra crossings, bad switches or overlaps
+            more_labels,   // a console's: its drawing has more labels over one another in its window
+            wider_islands, // more of its islands over one row
+            farther,       // more metres of near neighbours with an empty row between them
+            no_lower,
+        };
+        Result result = Result::none;
+        std::size_t rows = 0, rows_left = 0, tries = 0;
+    };
+    Climbs climbs;
 };
 
 // What each drawn thing stands for: the keys stage 1 joins its sections,

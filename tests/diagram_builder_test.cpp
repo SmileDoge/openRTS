@@ -1304,6 +1304,14 @@ void okolicy_mains(core::Vfs& vfs) {
     // перенести и не делать его таким длинным»).
     const auto *s63 = built.layout.find_switch("63"), *s69 = built.layout.find_switch("69");
     check(s63 && s69 && std::abs(s63->at.y - s69->at.y) < 1.5, "Околицы: switches 63 and 69 on rows side by side");
+    // The way from 67 to 73 by its neighbours, not five rows up over nothing and down again («зачем
+    // такое корыто»), and the crossover 73/75 no longer than from a row to the next.
+    const auto *s67 = built.layout.find_switch("67"), *s73 = built.layout.find_switch("73"), *s75 = built.layout.find_switch("75");
+    check(s67 && s73 && std::abs(s67->at.y - s73->at.y) < 1.5, "Околицы: switches 67 and 73 on rows side by side");
+    check(s73 && s75 && std::abs(s73->at.y - s75->at.y) < 1.5, "Околицы: switches 73 and 75 on rows side by side");
+    const auto& c = built.report.climbs;
+    std::printf("Околицы: the ways climb %zu rows over one, %zu now\n", c.rows, c.rows_left);
+    check(c.result == diagram::Report::Climbs::Result::kept && c.rows_left < c.rows, "Околицы: its ways climb less");
 }
 
 void content(const std::string& root) {

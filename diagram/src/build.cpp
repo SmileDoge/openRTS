@@ -8,6 +8,8 @@
 #include <openrts/ui/text.hpp>
 
 #include <algorithm>
+#include <cstdio>
+#include <cstdlib>
 #include <chrono>
 #include <cmath>
 #include <map>
@@ -1245,6 +1247,8 @@ BuildResult build(const Slice& slice, const std::span<const Edit> edits, const B
         ng.metres = ng.metres_left = before.second;
         detail::HeldFaults held;
         const auto near = before.first > 0 ? detail::near_runs(rows_kept) : std::vector<detail::NearRuns>{};
+        std::optional<Work> near_kept, climbed; // the rows of the drawing kept, before it was drawn
+        Report near_kept_rep;
         for (int attempt = 0; attempt < 6 && before.first > 0; ++attempt) {
             detail::NearGapMoves moves;
             auto moved = detail::close_near_gaps(rows_kept, near, moves, held, mains);
@@ -1252,6 +1256,8 @@ BuildResult build(const Slice& slice, const std::span<const Edit> edits, const B
             Report g_rep = rows_kept_rep;
             Work& g = *moved;
             g.report = &g_rep;
+            Work g_rows = g;
+            Report g_rows_rep = g_rep;
             const std::size_t islands_over = detail::wide_islands(g);
             const Faults most = faults(w);
             const bool laid_out = lay_out(g, g_rep, &most);
@@ -1281,7 +1287,63 @@ BuildResult build(const Slice& slice, const std::span<const Edit> edits, const B
             rep.platform_gaps = was.platform_gaps;
             rep.island_gaps = was.island_gaps;
             rep.main_lines = was.main_lines;
+            near_kept = std::move(g_rows);
+            near_kept_rep = std::move(g_rows_rep);
             break;
+        }
+        // Then the ways no higher than they must be (near_rows.cpp, close_climbs), from the rows drawn now:
+        // kept where that drawing is no worse by the same tests, no more metres of near neighbours have
+        // an empty row between them, and its ways climb less.
+        {
+            using ClimbResult = Report::Climbs::Result;
+            Report::Climbs cl;
+            Work& start = near_kept ? *near_kept : rows_kept;
+            const Report& start_rep = near_kept ? near_kept_rep : rows_kept_rep;
+            cl.rows = cl.rows_left = detail::climbs(w);
+            detail::HeldFaults held_climbs;
+            const auto beside = cl.rows > 0 ? detail::near_runs(start) : std::vector<detail::NearRuns>{};
+            const double metres = ng.metres_left;
+            for (int attempt = 0; attempt < 6 && cl.rows > 0; ++attempt) {
+                detail::NearGapMoves moves;
+                auto moved = detail::close_climbs(start, beside, moves, held_climbs, mains);
+                if (!moved) break;
+                Report g_rep = start_rep;
+                Work& g = *moved;
+                g.report = &g_rep;
+                Work g_rows = g;
+                const std::size_t islands_over = detail::wide_islands(g);
+                const Faults most = faults(w);
+                const bool laid_out = lay_out(g, g_rep, &most);
+                const bool more = !laid_out || !no_worse(faults(g), most);
+                const auto after = more ? before : empty_rows(g);
+                const std::size_t left = more ? cl.rows : detail::climbs(g);
+                ++cl.tries;
+                cl.result = more                                         ? ClimbResult::more_faults
+                            : g_rep.labels_last > rep.labels_last       ? ClimbResult::more_labels
+                            : islands_over > detail::wide_islands(start) ? ClimbResult::wider_islands
+                            : after.second > metres + 1.0                ? ClimbResult::farther
+                            : left >= cl.rows                            ? ClimbResult::no_lower
+                                                                         : ClimbResult::kept;
+                if (cl.result == ClimbResult::more_faults) {
+                    if (!hold_new(g, held_climbs)) break;
+                    continue;
+                }
+                if (cl.result != ClimbResult::kept) break;
+                cl.rows_left = left;
+                ng.left = after.first;
+                ng.metres_left = after.second;
+                const Report was = rep;
+                w = std::move(g);
+                rep = std::move(g_rep);
+                w.report = &rep;
+                rep.soft_rows = was.soft_rows;
+                rep.platform_gaps = was.platform_gaps;
+                rep.island_gaps = was.island_gaps;
+                rep.main_lines = was.main_lines;
+                climbed = std::move(g_rows);
+                break;
+            }
+            rep.climbs = cl;
         }
         rep.near_gaps = ng;
         if (options.explain && before.first > 0) {
@@ -1291,7 +1353,8 @@ BuildResult build(const Slice& slice, const std::span<const Edit> edits, const B
             LayoutSource source;
             emit(x, layout, source);
             rep.near_gaps.gaps = spacing_gaps(slice, layout, source);
-            detail::near_gap_reasons(rows_kept, near, held, ng.result == GapResult::kept, rep.near_gaps.gaps);
+            if (climbed) detail::near_gap_reasons(*climbed, near, {}, false, rep.near_gaps.gaps);
+            else detail::near_gap_reasons(rows_kept, near, held, ng.result == GapResult::kept, rep.near_gaps.gaps);
         }
     }
     rep.main_lines.steps_left = detail::main_steps(w, mains);

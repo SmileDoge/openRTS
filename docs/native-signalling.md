@@ -405,7 +405,8 @@ station's topology:
   вот стрелками и по стрелкам ломать нельзя!!!»); it bends only between
   two switches. A crossover is short, between rows side by side, never
   drawn across the whole park (Околицы's 63/69: «можно левее перенести и
-  не делать его таким длинным»). What is done and what is left:
+  не делать его таким длинным»). A way goes beside its neighbours, with no
+  needless climb over empty rows («зачем такое корыто», 2026-12-28). What is done and what is left:
   native-signalling-implementation.md, "The main lines straight over
   their switches".
 - **What it shows**, as a workstation's diagram (a dispatcher among the
