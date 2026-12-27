@@ -1584,7 +1584,16 @@ void place_free_nodes(Work& w) {
     // A switch a main line passes stands on the line's row, whatever its branch leads to; where the
     // line goes from one row to another there, on the one its branch does not have, so that the
     // branch turns off at it and not the line («стрелками и по стрелкам ломать нельзя», a
-    // dispatcher among the testers, 2026-12-27: Околицы's switch 66, Апрелевка's 10).
+    // dispatcher among the testers, 2026-12-27: Околицы's switch 66, Апрелевка's 10). A crossover's
+    // switch there, on the line's row nearer to the crossover's other switch: the line goes to its
+    // other row past it, not the crossover down across the station («Съезд 63/69 можно левее перенести
+    // и не делать его таким длинным», the same dispatcher).
+    struct Turned {
+        std::uint32_t node;
+        std::uint32_t far; // the crossover's other switch
+        std::pair<int, bool> units[2];
+    };
+    std::vector<Turned> turned;
     for (std::uint32_t v = 0; v < N; ++v) {
         const int p = main_port(w, v);
         if (p == 0) continue;
@@ -1622,6 +1631,19 @@ void place_free_nodes(Work& w) {
         n.row = row_of(line.first);
         n.unit = line.second ? line.first : -1;
         w.placed[v] = true;
+        if (branch >= 0 || on.first < 0 || back.first < 0 || row_of(on.first) == row_of(back.first) || be == none || w.edges[be].run == none) continue;
+        const auto& r = w.runs[w.edges[be].run];
+        const auto far = r.first == v ? r.last : r.first;
+        if (far != v && main_port(w, far) != 0 && !w.main_edges[be]) turned.push_back({v, far, {on, back}});
+    }
+    for (const auto& t : turned) {
+        const auto apart = [&](const std::pair<int, bool>& u) { return std::abs(w.units[static_cast<std::size_t>(u.first)].row - w.nodes[t.far].row); };
+        auto& n = w.nodes[t.node];
+        for (const auto& u : t.units)
+            if (apart(u) < std::abs(n.row - w.nodes[t.far].row)) {
+                n.row = w.units[static_cast<std::size_t>(u.first)].row;
+                n.unit = u.second ? u.first : -1;
+            }
     }
     // A switch in line with a body through short runs (stem to plus): its row.
     for (std::uint32_t v = 0; v < N; ++v) {

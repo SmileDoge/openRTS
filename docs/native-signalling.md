@@ -383,6 +383,16 @@ station's topology:
   holds empty rows across the whole of it; kept only where no crossing,
   overlap or bad switch is added (on a console, no label over another
   either).
+- **Main tracks straight, crossovers short, at every station** (a
+  dispatcher among the testers, 2026-12-27, by a photo of a real panel):
+  a main track goes straight at a switch and over switches, the branch is
+  what turns off («Сверху 1 и 2 главные пути изломаны. Это нормально… а
+  вот стрелками и по стрелкам ломать нельзя!!!»); it bends only between
+  two switches. A crossover is short, between rows side by side, never
+  drawn across the whole park (Околицы's 63/69: «можно левее перенести и
+  не делать его таким длинным»). What is done and what is left:
+  native-signalling-implementation.md, "The main lines straight over
+  their switches".
 - **What it shows**, as a workstation's diagram (a dispatcher among the
   testers, 2026-12-13): a train route set green, a shunting route yellow,
   a track or section occupied red, free grey, an occupancy shown within

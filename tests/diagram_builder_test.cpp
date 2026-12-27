@@ -1300,6 +1300,10 @@ void okolicy_mains(core::Vfs& vfs) {
     check(m.turns == 0, "Околицы: no main line turns at a switch (" + std::to_string(m.turns) + ")");
     const auto rI = track_row(built.layout, "I"), rII = track_row(built.layout, "II");
     check(rI && rII && std::abs(*rII - *rI) < 1.5, "Околицы: I and II side by side");
+    // Its crossover 63/69 between the two there, not down across the park to 1БВ's row («можно левее
+    // перенести и не делать его таким длинным»).
+    const auto *s63 = built.layout.find_switch("63"), *s69 = built.layout.find_switch("69");
+    check(s63 && s69 && std::abs(s63->at.y - s69->at.y) < 1.5, "Околицы: switches 63 and 69 on rows side by side");
 }
 
 void content(const std::string& root) {

@@ -4691,7 +4691,11 @@ numbers and the infrastructure hash stay as they were.
     - *At the switches* (`place_free_nodes`, `choose_drawing`). A switch a
       main line passes stands on the line's row, and where the line changes
       rows there, on the one its branch does not have; the line leaves it
-      level, two columns at least before its bend, one by a signal. Where a
+      level, two columns at least before its bend, one by a signal. A
+      crossover's switch there stands on the line's row nearer to the
+      crossover's other switch, and the line goes to its other row past it
+      (Околицы's 63/69 was drawn down across the whole park: «можно левее
+      перенести и не делать его таким длинным»). Where a
       second main line turns off the first, the first is the straight one.
     - *Over the 259 stations of 8 routes* (the consoles' layouts): 447
       lines, the rows they step 162 → 57, 16 places where one still turns
@@ -4700,7 +4704,7 @@ numbers and the infrastructure hash stay as they were.
       its own on the line's row (Солнечная's 18; Староминская-Тимашевская's
       66, where IV goes to II and 36 on along IV's row). Against the drawings before: extra
       crossings 144 → 129, overlaps 96 → 82, bad switches 14 → 17, rows
-      summed 2570 → 2602, columns 16109 → 16197, empty rows between near
+      summed 2570 → 2602, columns 16109 → 16181, empty rows between near
       neighbours 110 → 131 km, in the same time. The «before» is of the
       same day's build without the park of a works' base joined to its
       station (Берёзка's three more bad switches and overlaps are that).
