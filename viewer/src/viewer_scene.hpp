@@ -36,6 +36,7 @@
 #include <openrts/renderer/scene_effects.hpp>
 
 #include "key_repeat.hpp"
+#include "weather_cycle.hpp"
 
 #include "camera.hpp"
 
@@ -612,6 +613,8 @@ public:
     [[nodiscard]] virtual bool has_track_control() const { return false; }
     virtual void open_track_control() {}
     virtual void apply_brake_settings(const BrakeSettings& /*settings*/) {}
+    [[nodiscard]] virtual SceneWeatherSettings weather_settings() const { return {}; }
+    virtual void apply_weather_settings(const SceneWeatherSettings& /*settings*/) {}
     // --capture-menu: pick an item of the open car menu; the menu as text.
     virtual void choose_car_menu_item(int) {}
     // --capture-uncouple: uncouple the driven train before car `index` (from 0).

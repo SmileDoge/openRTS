@@ -1098,6 +1098,7 @@ struct PanelState {
     bool track_control_request = false;
     bool desks_request = false;
     std::optional<BrakeSettings> brake_request;
+    std::optional<SceneWeatherSettings> weather_request;
     GameMenuResult::Exit exit_request = GameMenuResult::Exit::none;
     std::optional<int> exit_code; // the window closed by the menu: the run's code
 };
@@ -1523,7 +1524,11 @@ private:
                              .season = clock.season,
                              .weather = clock.weather,
                              .networked = scene.networked(),
-                             .fixed_light = !time_of_day_applies};
+                             .fixed_light = !time_of_day_applies,
+                             .native_sky = panel.native_sky,
+                             .cloud_cover_weather = panel.cloud_cover_weather,
+                             .cloud_cover = panel.cloud_cover,
+                             .effects = scene.weather_settings()};
         const auto result = draw_game_menu(panel.game_menu, scene, frame);
         if (result.environment && !scene.networked()) {
             clock.time_of_day = frame.environment.time_of_day;
@@ -1531,6 +1536,15 @@ private:
             clock.season = frame.environment.season;
             clock.weather = frame.environment.weather;
         }
+        if (result.cloud_cover) {
+            panel.cloud_cover_weather = frame.environment.cloud_cover_weather;
+            panel.cloud_cover = std::clamp(frame.environment.cloud_cover, 0.0f, 100.0f);
+            panel.kept_graphics.cloud_cover_weather = panel.cloud_cover_weather;
+            panel.kept_graphics.cloud_cover = panel.cloud_cover;
+            remember("cloud_cover_weather", panel.cloud_cover_weather ? "1" : "0");
+            remember("cloud_cover", std::to_string(panel.cloud_cover));
+        }
+        if (result.weather_effects) panel.weather_request = frame.environment.effects;
         if (result.graphics) {
             // As a preset of the panel's: kept for the next start too.
             save_graphics_settings(frame.graphics, graphics);
@@ -6798,6 +6812,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
             if (std::exchange(panel.track_control_request, false)) scene.open_track_control();
             if (std::exchange(panel.desks_request, false)) scene.open_desks();
             if (panel.brake_request) scene.apply_brake_settings(*std::exchange(panel.brake_request, std::nullopt));
+            if (panel.weather_request) scene.apply_weather_settings(*std::exchange(panel.weather_request, std::nullopt));
             if (panel.load_request) {
                 const auto file = *std::exchange(panel.load_request, std::nullopt);
                 const auto error = scene.load_game(file);
