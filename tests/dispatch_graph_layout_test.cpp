@@ -1220,7 +1220,7 @@ void variant_names_on(const std::filesystem::path& root, const std::string& rout
     const auto built = sg::build_route_line(*network, openrts::formats::load_route_database(vfs, *path));
     check(built.ok(), route + " builds: " + built.error);
     if (!built.ok()) return;
-    auto files = sg::console_files(*built.line, route, route, {});
+    auto files = sg::console_files(*built.line, route, route, sg::RouteBuildOptions{}.search); // as the server and the console take it
     sim::LineFiles texts;
     texts.main = std::move(files.main);
     texts.texts = std::move(files.texts);
@@ -1364,7 +1364,7 @@ int main(int argc, char** argv) {
 
 #ifdef OPENRTS_WITH_ROUTES
     if (argc > 1) { // a game folder: its routes' stations
-        for (const char* route : {"Kuban_RTS", "Pavlovsk_RTS", "Novokuznetsk", "Kievskij_hod_RTS", "Chernyshevsk_RTS", "Stepy_Priazovya"}) variant_names_on(openrts::core::utf8_path(argv[1]), route);
+        for (const char* route : {"Kuban_RTS", "Pavlovsk_RTS", "Novokuznetsk", "Kievskij_hod_RTS", "Chernyshevsk_RTS", "Stepy_Priazovya", "Uspensk_RTS"}) variant_names_on(openrts::core::utf8_path(argv[1]), route);
         ImGui::DestroyContext();
         return failures == 0 ? 0 : 1;
     }

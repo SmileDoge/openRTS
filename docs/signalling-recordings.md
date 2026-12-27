@@ -471,6 +471,15 @@ states of rules 17 and keep their files. The rule's own check is
 `test_three_yellows` in `tests/signalling_test.cpp`,
 `tests/signalling_net_test.cpp` and `tests/signalling_route_test.cpp`.
 
+### Rules 19 and these recordings
+
+Rules 19 change what a mast without a green or a yellow lens shows
+(`native-signalling.md`, "A mast opens with the lights it has"). Every mast of
+the made-up line has both, so the recordings end in their states of rules 18
+and keep their files. The rule's own checks are in `tests/signalling_test.cpp`
+(the same line with other lenses) and `masts_shown` in
+`tests/signalling_route_test.cpp`.
+
 ## Pictures of a moment
 
 For the documents and for a bug report a still picture of a recording's

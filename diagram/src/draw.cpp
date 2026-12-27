@@ -936,18 +936,24 @@ Geometry draw(ImDrawList* list, const ImRect& rect, const Layout& layout, const 
             if (total <= 0.0f) continue;
             // Past its ends, as far as the line goes straight on: how many pixels of it are there.
             const float room = U * 2.2f;
-            const auto goes_on = [&](Point at, const ImVec2 u) {
+            const auto goes_on = [&](const Point from, const ImVec2 u) {
                 float got = 0.0f;
+                ImVec2 at = G(from);
                 for (bool more = true; more && got < room;) {
                     more = false;
                     for (const auto& piece : layout.pieces) {
-                        const bool here = distance(piece.a, at) < 1e-6, there = distance(piece.b, at) < 1e-6;
-                        if (here == there || piece.stretch_dir != 0) continue;
-                        const ImVec2 d = G(here ? piece.b : piece.a) - G(at);
-                        const float l = length(d);
-                        if (l <= 0.0f || (d.x * u.x + d.y * u.y) / l < 0.9999f) continue;
-                        got += l;
-                        at = here ? piece.b : piece.a;
+                        // The piece the point is on, from its end or from its middle: a way's ends are the
+                        // track's joints, not always the drawing's.
+                        if (piece.stretch_dir != 0) continue;
+                        ImVec2 a = G(piece.a), b = G(piece.b);
+                        if ((b.x - a.x) * u.x + (b.y - a.y) * u.y < 0.0f) std::swap(a, b);
+                        const float l = length(b - a);
+                        if (l <= 0.0f || ((b.x - a.x) * u.x + (b.y - a.y) * u.y) / l < 0.9999f) continue;
+                        const ImVec2 d = at - a;
+                        const float t = d.x * u.x + d.y * u.y;
+                        if (t < -0.5f || t > l - 0.5f || std::abs(d.x * u.y - d.y * u.x) > 0.5f) continue;
+                        got += l - t;
+                        at = b;
                         more = true;
                         break;
                     }
@@ -1064,7 +1070,7 @@ Geometry draw(ImDrawList* list, const ImRect& rect, const Layout& layout, const 
                 ImVec2 up{u.y, -u.x};
                 if (up.y > 0.0f || (up.y == 0.0f && up.x > 0.0f)) up = up * -1.0f;
                 for (const float side : {1.0f, -1.0f})
-                    for (const float farther : {1.0f, 1.65f, 2.5f, 3.3f}) {
+                    for (const float farther : {1.0f, 1.65f, 2.5f, 3.3f, 4.2f}) {
                         float stands = moved + (side < 0.0f ? 0.9f : 0.0f) + (farther - 1.0f) * 0.8f;
                         if (stands >= least) continue;
                         const ImVec2 c = foot + up * (off * farther * side);

@@ -743,6 +743,24 @@ void test_variants() {
     m.track(station, "I", last0, 300, 1300);
     m.track(station, "II", last1, 300, 1300);
     sg::RouteBuildOptions options;
+    {
+        // By default every way with up to two crossovers more than the best one is kept, and nothing found is left out.
+        const auto t = std::chrono::steady_clock::now();
+        const auto all = sg::build_route(m.t, m.rs, {}, options);
+        const double took = since(t);
+        check(all.ok(), "the ladder builds with every way kept: " + all.error);
+        if (all.ok()) {
+            const auto& c = all.report.search.stations[0];
+            check(c.variants_dropped == 0 && c.most_ways > 6, "every way found is kept (" + std::to_string(c.most_ways) + " between two ends, " + std::to_string(c.variants_dropped) + " left out)");
+            check(has_route(*all.infra, "В:Н-IП в2"), "a way off the straight track and back is one of them");
+            check(all.infra->routes.size() < 400, "the table stays small (" + std::to_string(all.infra->routes.size()) + " routes)");
+            check(took < 1000.0, "and builds fast (" + std::to_string(took) + " ms)");
+            variant_buttons(*all.infra, "the ladder, every way");
+        }
+    }
+    // What a limit does: the best three, one crossover more at most.
+    options.search.max_variants = 3;
+    options.search.variant_slack = 2;
     const auto t0 = std::chrono::steady_clock::now();
     const auto built = sg::build_route(m.t, m.rs, {}, options);
     const double ms = since(t0);
@@ -782,8 +800,8 @@ void test_variants() {
         }
     }
     variant_buttons(in, "the ladder");
-    // A way off the straight track and back costs four switches on the minus: not kept by default.
-    check(!has_route(in, "В:Н-IП в2"), "no detour from the straight way by default:" + text);
+    // A way off the straight track and back costs four switches on the minus: more than two allowed.
+    check(!has_route(in, "В:Н-IП в2"), "no detour from the straight way within the limit:" + text);
     if (const auto id = in.route("В:Н-IП"); id != sg::RouteId::none) check(!in.at(id).diverging, "the main way Н → IП is the straight one");
     check(counts.most_ways > 3 && counts.variants_dropped > 0, "more ways were found than kept (" + std::to_string(counts.most_ways) + ")");
     check(counts.walks_dropped > 0, "walks with too many switches on the minus were cut (" + std::to_string(counts.walks_dropped) + ")");
@@ -926,6 +944,34 @@ void test_repairs() {
     check(built.report.areas_trimmed == 1, "the area is cut at Н (" + std::to_string(built.report.areas_trimmed) + ")");
     check(built.report.signals_repeaters == 1, "the repeater is left out");
     check(built.infra->hash == plain.infra->hash, "and the station is the same as without them");
+    // A repeater by its lights, whatever its name (Kuban's Ведмидивка: «НЧ1»): the track stays one section.
+    l.m.signal(l.p_3, 700, -1, "НЧ3", sg::SignalFunction::block);
+    l.m.t.signals.back().lenses = "З";
+    const auto lit = sg::build_route(l.m.t, l.m.rs);
+    check(lit.ok() && lit.report.signals_repeaters == 2 && lit.infra->hash == plain.infra->hash, "a green light alone ends no section");
+    // With a red lens it is a signal that can stop a train: a joint.
+    l.m.t.signals.back().lenses = "ЖЗК";
+    const auto stops = sg::build_route(l.m.t, l.m.rs);
+    check(stops.ok() && stops.report.signals_repeaters == 1 && stops.infra->hash != plain.infra->hash, "with a red one it does");
+}
+
+// Two stations' areas that lie over one another: the end of one inside the other cuts no track in two.
+void test_overlapping_areas() {
+    Maker m;
+    const auto a = m.station("А"), b = m.station("Б");
+    const auto west = m.end(0, 0), east = m.end(4000, 0);
+    const auto p = m.piece(west, 0, east, 0);
+    m.track(a, "I", p, 300, 1900);
+    m.signal(p, 200, +1, "Н", sg::SignalFunction::entry);
+    m.signal(p, 2000, +1, "НI", sg::SignalFunction::exit);
+    m.area(a, p, 200, 2000);
+    m.area(b, p, 1200, 2000); // inside А's
+    const auto built = sg::build_route(m.t, m.rs);
+    check(built.ok(), "the line with areas over one another builds: " + built.error);
+    if (!built.ok()) return;
+    std::size_t tracks = 0;
+    for (const auto& s : built.infra->sections) tracks += s.name.starts_with("IП") ? 1 : 0;
+    check(tracks == 1, "track I is one section (" + std::to_string(tracks) + ")");
 }
 
 // The author's names: a section renamed, two under one name made one; the diagram's numbers.
@@ -2362,6 +2408,39 @@ void three_yellows_shown(const sg::RouteLine& line) {
     }
 }
 
+// The masts of Krasnodar-1 with no green lens (rules 19) show what the game's own signal does: НII from its side
+// two yellows, the upper one flashing (a dispatcher among the testers, 2026-12-27: no lamp lit on the console), НД
+// with its yellow, red, yellow two yellows straight, НМ1АП of one yellow and a blue the yellow.
+void masts_shown(const sg::RouteLine& line) {
+    const auto& in = *line.infra;
+    const auto station = in.station("Краснодар-1");
+    if (station == sg::StationId::none) return;
+    for (const auto& [from, to, wanted] : {std::tuple{"НII", "Краснодар-2", sg::Aspect::two_yellow_flashing}, std::tuple{"НД", "IIАП", sg::Aspect::two_yellow},
+                                           std::tuple{"НМ1АП", "1БП", sg::Aspect::yellow}}) {
+        const auto start = in.signal(std::string("Краснодар-1:") + from);
+        const auto id = in.route(std::string("Краснодар-1:") + from + "-" + to);
+        check(start != sg::SignalId::none && id != sg::RouteId::none, std::string("Краснодар-1 has its route ") + from + " → " + to);
+        if (start == sg::SignalId::none || id == sg::RouteId::none) continue;
+        sg::World world(line.infra, sg::game_settings(), 1);
+        world.set_control(station, sg::Control::dsp, 1);
+        sg::Field field;
+        sg::TickOutput out;
+        world.tick(field, out);
+        sg::Command command;
+        command.id = 1;
+        command.actor = sg::Actor{1, 1, sg::Role::dsp};
+        sg::SetRoute ask;
+        ask.start = start;
+        ask.kind = sg::RouteKind::train;
+        ask.route = id;
+        command.body = ask;
+        world.submit(command);
+        for (int i = 0; i < 1200 && world.state().signals[ix(start)].shown == sg::Aspect::red; ++i) world.tick(field, out);
+        const auto shown = world.state().signals[ix(start)].shown;
+        check(shown == wanted, std::string("Краснодар-1: ") + from + " (" + in.at(start).lenses + ") → " + to + " opens as its mast can; it shows " + std::to_string(static_cast<int>(shown)));
+    }
+}
+
 // A station's own signals the route's files leave on automatic block (UnitFlags 4) are its route and
 // exit signals, not a stretch's: Околицы's on its main tracks, with the routes from them and no route
 // that runs past them (testers 2026-12-27: none on 2А, 2БВ on the console). The repeaters stay out.
@@ -2378,6 +2457,87 @@ void automatic_station_signals(const sg::Infrastructure& in) {
         check(has_route(in, std::string("Околицы:") + key), std::string("Околицы: ") + key + " is a route");
     for (const char* key : {"Ч-IIП", "Н-2БВП", "НМ2-Немцово"})
         check(!has_route(in, std::string("Околицы:") + key), std::string("Околицы: ") + key + " would run past a signal of the station");
+}
+
+// A track between its own signals is one section on every installed route: a signal with no red or blue lens (a
+// repeater: Ведмидивка's «НЧ1», Ростов-Западный's «ПЧ4») ends none and no route, and no joint stands inside a
+// track with nothing at it. Every way the search finds is in the table.
+void tracks_whole(const std::string& route, const sg::RouteLine& line) {
+    const auto& in = *line.infra;
+    std::string wrong;
+    std::size_t count = 0;
+    for (const auto& s : in.signals) {
+        const auto has = [&](const char* lens) { return s.lenses.find(lens) != std::string::npos; };
+        if (s.station == sg::StationId::none || s.kind == sg::SignalKind::shunt || s.lenses.empty() || has("К") || has("С")) continue;
+        if (s.ahead == sg::SectionId::none || s.behind == sg::SectionId::none) continue;
+        if (in.at(s.ahead).kind != sg::SectionKind::track || in.at(s.behind).kind != sg::SectionKind::track) continue;
+        ++count;
+        wrong += " " + s.key;
+    }
+    check(count == 0, route + ": no repeater stands between two parts of a track:" + wrong);
+    // Nor does a route begin or end at one (Ростов-Западный's track 4, «ПЧ4» and «ПН4»; the testers, 2026-12-27-17).
+    count = 0;
+    wrong.clear();
+    for (const auto& r : in.routes)
+        for (const auto id : {r.start, sg::end_of(r).signal}) {
+            if (id == sg::SignalId::none) continue;
+            const auto& s = in.at(id);
+            if (s.kind == sg::SignalKind::shunt || s.lenses.empty() || s.lenses.find("К") != std::string::npos || s.lenses.find("С") != std::string::npos) continue;
+            if (++count <= 8) wrong += " " + r.key;
+        }
+    check(count == 0, route + ": no route begins or ends at a repeater (" + std::to_string(count) + "):" + wrong);
+    std::set<std::uint32_t> stands;
+    for (const auto& s : in.signals) stands.insert(s.node);
+    const auto base = [](const std::string& name) { return name.substr(0, name.find('(')); };
+    count = 0;
+    wrong.clear();
+    for (std::uint32_t n = 0; n < in.nodes.size(); ++n) {
+        const auto *odd = in.out(n, +1), *even = in.out(n, -1);
+        if (stands.contains(n) || odd[0] == sg::no_edge || even[0] == sg::no_edge || odd[1] != sg::no_edge || even[1] != sg::no_edge) continue;
+        const auto &x = in.at(in.edges[even[0]].section), &y = in.at(in.edges[odd[0]].section);
+        if (&x == &y || x.station != y.station || x.track.empty() == y.track.empty() || base(x.name) != base(y.name)) continue;
+        ++count;
+        wrong += " " + x.key + "|" + y.name;
+    }
+    check(count == 0, route + ": no joint inside a track with no signal at it:" + wrong);
+    std::size_t dropped = 0;
+    for (const auto& s : line.report.search.stations) dropped += s.variants_dropped;
+    check(dropped == 0, route + ": every way found is in the table (" + std::to_string(dropped) + " are not)");
+}
+
+// The dispatchers' ways on Kuban (testers 2026-12-27): the switches on the minus, in the train's order, of a way
+// the table must have; and its buttons give it.
+void ways_of_the_dispatchers(const sg::Infrastructure& in) {
+    struct Way {
+        const char* from;
+        const char* to; // a part of the route's name
+        std::vector<std::string> minus;
+    };
+    const std::vector<Way> wanted{{"Краснодар-1:НМ5БП", "→ 1П", {"122", "100", "50", "44"}},
+                                  {"Краснодар-1:НМ5БП", "→ 1П", {"122", "100", "82", "76"}},
+                                  {"Ведмидивка:Н5", "→ Тимашевский обход", {"30", "24", "22", "20"}}};
+    for (const auto& w : wanted) {
+        const auto start = in.signal(w.from);
+        const sg::Route* found = nullptr;
+        if (start != sg::SignalId::none)
+            for (const auto id : in.routes_from(start)) {
+                const auto& r = in.at(id);
+                std::vector<std::string> minus;
+                for (const auto& s : r.switches)
+                    if (s.minus && !s.flank) minus.push_back(in.at(s.sw).number);
+                if (r.kind == sg::RouteKind::train && r.name.find(w.to) != std::string::npos && minus == w.minus) found = &r;
+            }
+        const std::string what = std::string(w.from) + " " + w.to + " by " + w.minus.front() + ", " + w.minus[1];
+        check(found != nullptr && !found->via.empty(), what + " is in the table, by its buttons");
+        if (!found) continue;
+        const auto end = sg::end_of(*found);
+        check(sg::find_route(in, start, found->via, end.signal, end.section, found->kind) == found, what + ": the start, " + sg::variant_names(in, found->via) + " and the end give it");
+    }
+    const auto whole = in.station("Ведмидивка");
+    for (const auto* track : {"IП", "IIП", "3П", "4П", "5П", "6П"})
+        check(in.section(std::string("Ведмидивка:") + track) != sg::SectionId::none && in.section(std::string("Ведмидивка:") + track + "(2)") == sg::SectionId::none,
+              std::string("Ведмидивка's ") + track + " is one section");
+    check(whole != sg::StationId::none, "Ведмидивка is a station of the line");
 }
 
 // The receptions with three yellows on the installed routes: Krasnodar-1's onto the parts Б by its ЧМI and ЧМII,
@@ -2477,6 +2637,8 @@ void content(const std::filesystem::path& root) {
     }
     compound_on_route(line, "Краснодар-1");
     three_yellows_shown(line);
+    masts_shown(line);
+    ways_of_the_dispatchers(in);
     const auto timing = time_world(line);
     check(timing.tick_busy_us < 2000.0, "a tick of the World takes under 2 ms (" + std::to_string(timing.tick_busy_us) + " us)");
     check(timing.routes_set > 0, "receptions lock on the real stations (" + std::to_string(timing.routes_set) + " of " + std::to_string(timing.routes_asked) + ")");
@@ -2758,6 +2920,7 @@ void no_stretch_to_itself(const std::filesystem::path& root) {
         check(twice == 0, name + ": each station's section names and every key once (" + std::to_string(twice) + " twice)");
         parks_by_name(name, *loaded.line);
         three_yellows_on_route(name, *loaded.line->infra);
+        tracks_whole(name, *loaded.line);
         if (std::string(name) == "Pavlovsk_RTS") automatic_station_signals(*loaded.line->infra);
         variant_buttons(*loaded.line->infra, name);
     }
@@ -3104,6 +3267,7 @@ int main(int argc, char** argv) {
     test_wye();
     test_wye_by_names();
     test_repairs();
+    test_overlapping_areas();
     test_names();
     test_world();
     test_occupancy();

@@ -324,7 +324,9 @@ private:
 
 // The route's signal shows two yellows for it (the upper one flashing with the next signal open): a
 // train route over a switch's minus, but not a departure from a side track, whose exit signal has one
-// yellow and the green for that way too (РУ-56-2018, pp. 13, 21).
+// yellow and the green for that way too (РУ-56-2018, pp. 13, 21). Its mast's lenses come before both
+// (rules 19): two yellows and no green one open with the two yellows whatever the way (an additional
+// entry signal «Ж К Ж», Краснодар-1's НII), a mast with no yellow lens never does.
 [[nodiscard]] bool two_yellows(const Infrastructure& in, const Route& route);
 
 // The lenses a signal's picture needs, top to bottom: its own, and a second yellow below the red where

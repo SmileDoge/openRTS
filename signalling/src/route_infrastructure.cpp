@@ -720,11 +720,15 @@ struct Builder {
     // ---------------------------------------------------------------- the joints
 
     // The track's signals the interlocking takes, by piece.
-    // A repeater («ПНI» before НI, «ПЧМ2» before ЧМ2): it shows another signal's aspect and ends
-    // no section. The files give it a block signal's function; it stands inside a station.
+    // A repeater («ПНI» before НI, «ПЧМ2» before ЧМ2, Ведмидивка's «НЧ1»): it shows another signal's
+    // aspect and ends no section. The files give it a block signal's function; it stands inside a
+    // station. Known by its lights, whatever its name (a dispatcher among the testers, 2026-12-27: six
+    // tracks in two sections each): with no red or blue lens it stops nobody; else by its name.
     [[nodiscard]] bool repeater(const RouteTrack::Signal& s) const {
-        if (s.function != SignalFunction::block || !s.name.starts_with("П")) return false;
-        if (odd_even(std::string_view(s.name).substr(std::string_view("П").size())) == 0) return false;
+        if (s.function != SignalFunction::block) return false;
+        const auto has = [&](const std::string_view lens) { return s.lenses.find(lens) != std::string::npos; };
+        const bool stops_nobody = !s.lenses.empty() && !has("К") && !has("С");
+        if (!stops_nobody && (!s.name.starts_with("П") || odd_even(std::string_view(s.name).substr(std::string_view("П").size())) == 0)) return false;
         return station_at(s.piece, std::clamp(s.offset, 0.0, t.pieces[s.piece].length)) != StationId::none;
     }
 
@@ -758,9 +762,14 @@ struct Builder {
             };
             std::vector<Mark> marks;
             for (const auto si : by_piece[p]) marks.push_back({std::clamp(t.signals[si].offset, 0.0, len), si});
+            // Where two areas lie over one another, the end of one inside the other is no border: the track
+            // on both its sides is one station's.
+            const auto border = [&](const double at) {
+                if (at > 0.5 && at < len - 0.5 && station_at(p, at - 0.25) != station_at(p, at + 0.25)) marks.push_back({at, none32});
+            };
             for (const auto& c : claims[p]) {
-                if (c.lo > 0.5) marks.push_back({c.lo, none32});
-                if (c.hi < len - 0.5) marks.push_back({c.hi, none32});
+                border(c.lo);
+                border(c.hi);
             }
             std::sort(marks.begin(), marks.end(), [](const Mark& a, const Mark& b) { return std::tie(a.at, a.signal) < std::tie(b.at, b.signal); });
             struct Cluster {

@@ -411,6 +411,64 @@ void test_aspects(const std::shared_ptr<const sim::Line>& line) {
         check(lenses_shown(in, in.signal("Берёзово:М1")) == in.at(in.signal("Берёзово:М1")).lenses, "a shunting signal is as it was");
     }
     {
+        // Rules 19: a mast opens with the lights it has.
+        const auto masts = [&](const std::vector<std::pair<std::string, std::string>>& lenses) {
+            auto infra = std::make_shared<Infrastructure>(*line->infra);
+            for (const auto& [signal, own] : lenses) infra->signals[ix(infra->signal("Берёзово:" + signal))].lenses = own;
+            infra->finish();
+            auto other = std::make_shared<sim::Line>(*line);
+            other->infra = infra;
+            return std::shared_ptr<const sim::Line>(other);
+        };
+        const auto shows = [&](Rig& rig, const std::string& signal, const Aspect wanted, const std::string& what) {
+            check(rig.shown(signal) == wanted, what + ": " + signal + " (" + rig.in().at(rig.signal(signal)).lenses + ") shows " + name(rig.shown(signal)) + ", " + name(wanted) + " wanted");
+        };
+        const auto one_block = [](Rig& rig, const char* past) {
+            rig.sim->act({sim::SimAction::Kind::false_occupancy, std::string("Берёзово:") + past, true});
+            rig.run(5);
+        };
+        // Two yellows and no green (Краснодар-1's НII): over the minus from a side track.
+        Rig two(masts({{"Н3", "БКЖЖ"}, {"НД", "ЖКЖ"}, {"НII", "ЖЖБК"}}));
+        two.run(5);
+        set(two, "Н3", "Пр-I-1");
+        shows(two, "Н3", Aspect::two_yellow_flashing, "two yellows, no green, two blocks free");
+        one_block(two, "Пр-I-2");
+        shows(two, "Н3", Aspect::two_yellow, "one block free");
+        // An additional entry signal, straight.
+        set(two, "НД", "IIП");
+        shows(two, "НД", Aspect::two_yellow, "yellow, red, yellow by the straight way");
+        // Onto the wrong track: its yellow and the white.
+        turn(two, "Берёзово — Липовая", "II");
+        set(two, "НII", "Пр-II-1");
+        shows(two, "НII", Aspect::yellow_white, "onto the wrong track");
+        shows(two, "НД", Aspect::two_yellow_flashing, "the next signal open");
+        // One yellow with a blue: it flashes with the next signal open.
+        Rig one(masts({{"Н3", "ЖСКБ"}, {"НI", "ЖБК"}}));
+        one.run(5);
+        set(one, "Н3", "Пр-I-1");
+        shows(one, "Н3", Aspect::yellow_flashing, "one yellow, no green, two blocks free");
+        one_block(one, "Пр-I-2");
+        shows(one, "Н3", Aspect::yellow, "one block free");
+        // A yellow and the white have one light between them.
+        Rig pair(masts({{"НI", "ЖБК"}}));
+        pair.run(5);
+        set(pair, "НI", "Пр-I-1");
+        shows(pair, "НI", Aspect::yellow_white, "a yellow and the white");
+        // A green alone: whatever is ahead, over the minus from a main track too, with no lens added.
+        Rig green(masts({{"НII", "БЗК"}, {"Н4", "ЗБК"}}));
+        green.run(5);
+        set(green, "НII", "Пр-I-1");
+        shows(green, "НII", Aspect::green, "a green, no yellow");
+        one_block(green, "Пр-I-2");
+        shows(green, "НII", Aspect::green, "one block free");
+        check(lenses_shown(green.in(), green.signal("НII")) == "БЗК", "no yellow lens is drawn on it: " + lenses_shown(green.in(), green.signal("НII")));
+        Rig wrong(masts({{"Н4", "ЗБК"}}));
+        wrong.run(5);
+        turn(wrong, "Берёзово — Липовая", "II");
+        set(wrong, "Н4", "Пр-II-1");
+        shows(wrong, "Н4", Aspect::green_white, "a green, onto the wrong track");
+    }
+    {
         // No invitation for a departure onto the wrong track (3.2.4, p. 7; 9.2, p. 11); onto the right one it is asked as before.
         Rig rig(line);
         rig.run(5);

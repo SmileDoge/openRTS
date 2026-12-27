@@ -260,6 +260,18 @@ dividing signal") and the third, which is what a straight reception
 shows anyway. The first, a train route through the dividing signal with
 its blue, is not built.
 
+**A mast opens with the lights it has** (rules 19, 2026-12-27; a dispatcher
+among the testers: Краснодар-1's НII onto the stretch, two yellows with the
+upper one flashing in the game and not one lamp lit on the console's diagram).
+The rules above are for a mast with every lens they speak of; the routes'
+authors stand masts with fewer, and the game's own head draws only what it has:
+- two yellows and no green (НII, ЧМI; an additional entry signal «Ж К Ж»): two
+  yellows whatever the way, the upper one flashing with the next signal open;
+  onto the wrong track the yellow and the lunar white;
+- one yellow and no green: the yellow, flashing with the next signal open; with
+  a lunar white and no blue, the two together;
+- a green and no yellow: the green, whatever is ahead.
+
 **Luau:** a rules module may be Luau (a pure function, no writes to the
 world, a time budget), for other countries. The CIS module is C++ with
 tables. The automation (a dispatcher algorithm, an LLM on top) is a

@@ -691,8 +691,12 @@ what it did.
 
 ### Variant routes
 
-The table keeps up to three ways between the same two ends
-(`RouteSearch::max_variants`), the main one first. The others are taken by
+The table keeps every way between the same two ends that takes at most four
+switches on the minus more than the best one (two crossovers;
+`RouteSearch::variant_slack`), the main one first. (Until 2026-12-27 the best
+three with one crossover more: a dispatcher among the testers found buttons on
+the diagram that led nowhere, В6 from Краснодар-1's НМ5БП by switches 122 and
+100, and no way from Ведмидивка's Н5 by 30, 24, 22 and 20.) The others are taken by
 **variant buttons**: small white dots «В1», «В2»… beside the tracks of the
 station's diagram (`include/openrts/signalling/variants.hpp`).
 
@@ -722,8 +726,8 @@ that room is taken the button moves along its piece, a little farther off,
 under the line (the name then under the dot) or, when the piece is a few
 pixels between two switches, just past its end along the same straight
 line. The dot is nearer to its own track than to any other; where no such
-place is left, a thin line joins the two. Of the 235 buttons of six
-installed routes nine need that line, and none lies over anything
+place is left, a thin line joins the two. Of the buttons of seven
+installed routes one in eighteen needs that line, and none lies over anything
 (`openrts.content.variant_buttons` counts it on every station). The place
 to click is larger than the drawing: a few pixels round the dot and the
 name are the button's too, but not where a signal, a switch, a train or a
@@ -747,10 +751,14 @@ main way keeps the plain name. The keys stay «… в2», «… в3», the way's
 number in the table, not the button's.
 
 **Measured** (`openrts-signalling --route "*" --variants`, the nine routes
-of the test installation): 74 stations have other ways, 2 248 of them; 257
-buttons serve them all. Krasnodar-1 has 14, the most is 21 (Междуреченск of
-Novokuznetsk). So there is no setting that hides them. Берёзово has no two
-ways between the same ends and so no button.
+of the test installation): 143 stations have other ways, 7 757 of them; 573
+buttons serve them all. Krasnodar-1 has 24, the most is 27 (Междуреченск of
+Novokuznetsk); the most ways between two ends is 36 (Нижневолжск of
+Chernyshevsk). So there is no setting that hides them. Берёзово has no two
+ways between the same ends and so no button. `--missed` lists the buttons a
+way with still more crossovers runs over and the table has none by: none on
+Kuban and Stepy, 25 and 82 on Pavlovsk's and Kievskij's routes; `--ways <signal>
+<end signal>` lists the ways between two signals with their switches.
 
 ### Occupancy
 
@@ -2885,7 +2893,14 @@ game and the consoles behave as before.
   nothing nearer says (a quarter of the piece between two switches, half of
   a short one): the files have no insulated joints and no fouling points.
   Unnamed signals (logical heads, markers) and repeaters inside a station
-  («ПНI») end no section.
+  («ПНI») end no section. A repeater is known by its lights: a mast for
+  trains with no red and no blue lens stops nobody, whatever its name
+  (2026-12-27: Ведмидивка's «НЧ1»…«НЧ6» cut its six tracks in two sections
+  each, «6П» and «6П(2)», and «ПЧ4», «ПН8» on Stepy's stations were read as
+  exit signals, with routes from them and up to them: Калачи's track 4). Where two stations' areas lie over
+  one another, the end of one inside the other is no joint either.
+  `openrts-signalling --split` lists the joints inside one track with what
+  stands at each: those left are route and shunting signals.
 - *Sections.* A switch has its own, «nСП»; a track's part between its
   signals is «NП» (a second part of the same track is «NП(2)»); the piece
   between an entry signal and the throat is «<entry>П»; the rest «К<tdb>».
@@ -2909,10 +2924,10 @@ game and the consoles behave as before.
   is no route where none stands). New: between the same two ends the ways
   are sorted by switches on the minus, then by length; the first is the
   main one and keeps the plain name, the next are named by their variant
-  buttons, «через В2» ("Variant routes" above; `RouteSearch::max_variants`,
-  3). A walk is dropped as soon as it has
-  taken more switches on the minus than the best way to the same place
-  plus `variant_slack` (2: one more crossover).
+  buttons, «через В2» ("Variant routes" above). A walk is dropped as soon as
+  it has taken more switches on the minus than the best way to the same place
+  plus `variant_slack` (4 since 2026-12-27: two more crossovers; 2 before);
+  `RouteSearch::max_variants` (64; 3 before) is only a guard.
 - *Kuban, measured.* 610 km of track; 14 stations, 16 stretches with 30
   tracks; 2 224 nodes, 2 415 edges, 1 305 sections (467 of tracks, 555 of
   switches, 281 blocks), 555 switches (123 crossovers), 1 135 signals (886
@@ -2941,10 +2956,11 @@ game and the consoles behave as before.
 
   A train route from one route signal to the next counts as a reception,
   so a long station with route signals (Придорожная, Краснодар-1) has few
-  departures. Краснодар-1: 676 routes; the most ways between two ends is 9
-  and 104 ways past the third were dropped. With `variant_slack` 4 it has
-  777 routes, with a slack of 8 and 50 ways kept 1 066 (3 099 on the whole line): the
-  route signals keep the table small, the limit is there for other routes.
+  departures. The table above is of the limits before 2026-12-27. With every
+  way kept Краснодар-1 has 998 routes, 426 of them variants, up to 13 ways
+  between two ends, and the whole line 3 002: 26 ms to build with the
+  infrastructure, a tick of the `World` 7 µs idle and 24 µs with 39 trains.
+  The route signals keep the table small.
 - *Known gaps.*
   - Diamonds: closed 2026-12-20, two routes over one exclude each other
     («State (2026-12-20): diamond crossings», below).

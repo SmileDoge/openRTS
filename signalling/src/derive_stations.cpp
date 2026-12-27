@@ -222,6 +222,9 @@ SignalFunction classify(const std::string& raw, const std::uint32_t flags, const
         wrong_track = (first == "Н" || first == "Ч") && (second == "Д" || second == "д" || (second == "Н" && lead + 2 < l.size() && l[lead + 2] == "Д"));
         return SignalFunction::entry;
     }
+    // A mast for trains with no red or blue lens stops nobody: a repeater, or a distant signal out on the
+    // line. By its name alone «ПЧ8» was an exit signal, with routes from it and to it.
+    if (train_lenses && lenses.find("К") == std::string::npos && lenses.find("С") == std::string::npos) return SignalFunction::block;
     // 4 is only the mode a signal starts in, automatic block. A stretch's signals have it, and so do
     // the station signals on the main tracks where the route's author left trains to run through
     // (Pavlovsk's Околицы: ЧМ2А, ЧМ2Б, ЧМ2В, НМ1; testers 2026-12-27). By the name and a red lens

@@ -690,10 +690,56 @@ bool World::Impl::reduced(SignalId id) const {
     return two_yellows(in, r) || (r.three_yellows && !permits(r.next_signal));
 }
 
+static std::size_t lens_count(const Signal& s, const std::string_view lens) {
+    std::size_t n = 0;
+    for (auto at = s.lenses.find(lens); at != std::string::npos; at = s.lenses.find(lens, at + lens.size())) ++n;
+    return n;
+}
+
+// A departure onto the wrong track: of a stretch with two tracks or more (a single track has none).
+static bool leaves_wrong_way(const Infrastructure& in, const Route& r) {
+    return r.cls == RouteClass::departure && r.wrong_track && r.stretch != StretchId::none && in.at(r.stretch).tracks.size() >= 2;
+}
+
+// ... where no block signal stands for that way: the train runs there by its cab signal, and the
+// exit signal says so with the lunar white (РУ-56-2018, 3.2.4, p. 7). With masts both ways (a
+// two-way automatic block, p. 24) the exit signal shows its ordinary aspects.
+static bool leaves_by_cab_signal(const Infrastructure& in, const Route& r) {
+    if (!leaves_wrong_way(in, r) || r.stretch_track >= in.at(r.stretch).tracks.size()) return false;
+    for (const auto id : in.at(r.stretch).tracks[r.stretch_track].signals) {
+        const auto& g = in.at(id);
+        if (g.kind == SignalKind::block && g.dir == r.dir && !g.als_only) return false;
+    }
+    return true;
+}
+
 bool two_yellows(const Infrastructure& in, const Route& r) {
-    if (r.kind != RouteKind::train || !r.diverging || r.start == SignalId::none) return false;
+    if (r.kind != RouteKind::train || r.start == SignalId::none) return false;
     const auto& s = in.at(r.start);
+    // A mast with lenses for trains and no yellow one never does; one with two yellows and no green has
+    // nothing else to open with (rules 19), but for the yellow and the white onto the wrong track.
+    const auto yellows = lens_count(s, "Ж"), greens = lens_count(s, "З");
+    if (yellows == 0 && greens > 0) return false;
+    if (yellows >= 2 && greens == 0 && !leaves_by_cab_signal(in, r)) return true;
+    if (!r.diverging) return false;
     return !(r.cls == RouteClass::departure && s.behind != SectionId::none && side_track(in.at(s.behind)));
+}
+
+// The aspect as the signal's own mast can light it (rules 19). The document's aspects are those of a mast
+// with every lens it speaks of; the routes' authors stand masts with fewer: one of a green alone, one of a
+// yellow with the blue that divides a track, one of a yellow and the white for the wrong track. Such a
+// mast opens with what it has, as the game's own signal does, and never with a light it has not.
+static Aspect on_mast(const Signal& s, const Aspect a, const bool next_open) {
+    const auto yellows = lens_count(s, "Ж"), greens = lens_count(s, "З");
+    if (yellows > 0 && greens > 0) return a;
+    const bool plain = a == Aspect::green || a == Aspect::yellow || a == Aspect::yellow_flashing;
+    const bool white = a == Aspect::green_white || a == Aspect::yellow_white;
+    if (!plain && !white) return a;
+    if (greens > 0) return white ? Aspect::green_white : Aspect::green;
+    if (yellows == 0) return a; // its lenses are not known
+    if (white) return Aspect::yellow_white;
+    if (lens_count(s, "С") == 0 && lens_count(s, "Б") > 0) return Aspect::yellow_white;
+    return next_open ? Aspect::yellow_flashing : Aspect::yellow;
 }
 
 std::string lenses_shown(const Infrastructure& in, const SignalId signal) {
@@ -716,22 +762,9 @@ std::string lenses_shown(const Infrastructure& in, const SignalId signal) {
 
 bool invitation_light(const Signal& signal) { return signal.lenses.empty() || signal.lenses.find("Б") != std::string::npos; }
 
-// A departure onto the wrong track: of a stretch with two tracks or more (a single track has none).
-bool World::Impl::wrong_way(const Route& r) const {
-    return r.cls == RouteClass::departure && r.wrong_track && r.stretch != StretchId::none && in.at(r.stretch).tracks.size() >= 2;
-}
+bool World::Impl::wrong_way(const Route& r) const { return leaves_wrong_way(in, r); }
 
-// ... where no block signal stands for that way: the train runs there by its cab signal, and the
-// exit signal says so with the lunar white (РУ-56-2018, 3.2.4, p. 7). With masts both ways (a
-// two-way automatic block, p. 24) the exit signal shows its ordinary aspects.
-bool World::Impl::by_cab_signal(const Route& r) const {
-    if (!wrong_way(r) || r.stretch_track >= in.at(r.stretch).tracks.size()) return false;
-    for (const auto id : in.at(r.stretch).tracks[r.stretch_track].signals) {
-        const auto& g = in.at(id);
-        if (g.kind == SignalKind::block && g.dir == r.dir && !g.als_only) return false;
-    }
-    return true;
-}
+bool World::Impl::by_cab_signal(const Route& r) const { return leaves_by_cab_signal(in, r); }
 
 // An exit signal has an invitation only onto a double-track stretch with an automatic block, with
 // masts or by the cab signal alone (АЛСО) (РУ-56-2018, 9.2, p. 11; the dispatchers among the
@@ -785,13 +818,15 @@ Aspect World::Impl::aspect(SignalId id) const {
                 // the green, and the yellow flashing when the next signal is open with two yellows
                 // (p. 13). A departure onto the wrong track, run there by the cab signal: the same
                 // with the lunar white (3.2.4, p. 7; pp. 14, 21, 66). Onto a part of a track up to the
-                // closed signal that divides it: three yellows (docs/native-signalling.md).
+                // closed signal that divides it: three yellows (docs/native-signalling.md). A mast
+                // without a green or a yellow lens: what it has (on_mast).
                 const bool next_open = permits(r.next_signal);
                 if (r.three_yellows && !next_open) a = Aspect::three_yellow;
                 else if (two_yellows(in, r)) a = next_open ? Aspect::two_yellow_flashing : Aspect::two_yellow;
                 else if (!next_open) a = Aspect::yellow;
                 else a = reduced(r.next_signal) ? Aspect::yellow_flashing : Aspect::green;
                 if (by_cab_signal(r)) a = with_white(a);
+                a = on_mast(s, a, next_open);
             }
         }
     }

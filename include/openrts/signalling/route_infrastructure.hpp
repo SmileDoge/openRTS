@@ -69,7 +69,10 @@ struct RouteBuildOptions {
     // The diamond crossings (RouteTrack::diamonds): over one only one route at a time (Infrastructure::
     // crossings). Off: none (only for comparing).
     bool diamonds = true;
-    RouteSearch search{.max_edges = 400, .max_variants = 3, .variant_slack = 2, .max_visits = 64, .max_crossover_mm = 150000};
+    // Every way with up to two crossovers more than the best one (dispatchers among the testers, 2026-12-27:
+    // Ведмидивка's Н5 by 30-24-22-20, Краснодар-1's НМ5БП by 122-100, buttons with no way behind them); the
+    // most between two ends of the installed routes is 36.
+    RouteSearch search{.max_edges = 400, .max_variants = 64, .variant_slack = 4, .max_visits = 64, .max_crossover_mm = 150000};
 };
 
 // What ties the graph to the game's track: where a train's place (a TDB
@@ -99,7 +102,7 @@ struct RouteReport {
     std::size_t signals_named = 0;     // the track's signals with a name and a function
     std::size_t signals_unnamed = 0;   // left out: no name (a logical head, a marker)
     std::size_t signals_other = 0;     // left out: a name, no function found
-    std::size_t signals_repeaters = 0; // left out: a repeater inside a station («ПНI»)
+    std::size_t signals_repeaters = 0; // left out: a repeater inside a station («ПНI», «НЧ1»)
     std::size_t signals_doubled = 0;   // left out: a second one the same way at one joint
     std::size_t signals_made = 0;      // made here: a block's border against the stretch's direction
     std::size_t signals_off_station = 0; // an exit, route or shunting signal outside every station: it stands, no route starts at it

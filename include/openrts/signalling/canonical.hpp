@@ -145,8 +145,17 @@ namespace openrts::signalling {
 // database marks the way so and the signal at its end is a route signal
 // (infrastructure.hpp, Infrastructure::three_yellows): a line without such
 // marks, the made-up one among them, ends as before.
+// Rules 19 (2026-12-27): a signal opens with the lights its mast has. With two
+// yellows and no green: two yellows, the upper one flashing with the next
+// signal open, over a minus or straight, from a side track too (rules 1 to 18:
+// the green or one yellow, so a console lit nothing or half of it while the
+// game's own signal showed two yellows); with a green and no yellow: the green;
+// with one yellow and no green: the yellow, flashing with the next signal open,
+// or with the lunar white where the mast has it for the wrong track. A mast
+// with a green and a yellow, or with its lenses not written (the made-up line's
+// are whole), shows what it did.
 inline constexpr int format_version = 3;
-inline constexpr int rules_version = 18;
+inline constexpr int rules_version = 19;
 
 [[nodiscard]] core::json5::Value state_value(const State& state, const Infrastructure& infra);
 // Empty on success, else what is wrong.
