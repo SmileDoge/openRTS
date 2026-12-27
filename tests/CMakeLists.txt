@@ -1643,7 +1643,7 @@ if(TARGET openrts_editor)
     # Its map overlays (docs/editor.md 3.4): images, map tiles, their cache.
     add_executable(openrts_editor_overlay_test editor_overlay_test.cpp)
     openrts_configure_target(openrts_editor_overlay_test)
-    target_link_libraries(openrts_editor_overlay_test PRIVATE openrts_editor openrts_project openrts_formats openrts_platform openrts_core)
+    target_link_libraries(openrts_editor_overlay_test PRIVATE openrts_editor openrts_project openrts_formats openrts_platform openrts_ui openrts_imgui openrts_core)
     target_include_directories(openrts_editor_overlay_test PRIVATE ${PROJECT_SOURCE_DIR}/editor/src)
     add_test(NAME openrts.editor_overlay COMMAND openrts_editor_overlay_test)
     # Relief from geodata (docs/editor.md stage 7): HGT, GeoTIFF, UTM, the cache, the tiles.

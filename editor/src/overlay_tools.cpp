@@ -456,7 +456,8 @@ void OverlayTools::add_ui() {
     }
     label_line(tr("Opacity"));
     ImGui::SliderFloat("##overlay_opacity", &a.opacity, 0.05f, 1.0f, "%.2f");
-    if (ImGui::Button(tr("Add the overlay"))) {
+    // In Russian it reads as the header above it: an id of its own, else the click is the header's.
+    if (ImGui::Button((std::string(tr("Add the overlay")) + "###add_overlay").c_str())) {
         Overlay o;
         o.name = a.name;
         o.kind = a.kind == 0 ? OverlayKind::image : OverlayKind::tiles;

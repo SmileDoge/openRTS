@@ -30,6 +30,10 @@
 #include <openrts/platform/http.hpp>
 #include <openrts/project/build.hpp>
 #include <openrts/project/project.hpp>
+#include <openrts/ui/text.hpp>
+
+#include <imgui.h>
+#include <imgui_internal.h>
 
 #include "overlay_tools.hpp"
 
@@ -459,6 +463,72 @@ void in_a_project() {
     fs::remove_all(work, ec);
 }
 
+// The window with a mouse, in Russian: "Add an overlay" (its header) and "Add the overlay" (its
+// button) read the same there, had one id, and the click was the header's (testers 2026-12-27).
+void window_in_russian() {
+    std::error_code ec;
+    const auto work = fs::temp_directory_path(ec) / "openrts_editor_overlay_window_test";
+    fs::remove_all(work, ec);
+    std::string error;
+    const auto made = project::create_project(work / "p", "Window", "Window_test", error);
+    check(made.has_value(), "a project: " + error);
+    if (!made) return;
+    ui::set_ui_language(ui::UiLanguage::russian);
+    ImGui::CreateContext();
+    auto& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.DisplaySize = {800.0f, 900.0f};
+    unsigned char* pixels = nullptr;
+    int width = 0, height = 0;
+    io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
+    {
+        OverlayTools tools(work / "cache", [](const platform::HttpRequest&) { return platform::HttpResponse{.status = 404}; }, false);
+        FrameState frame;
+        tools.update({.frame = &frame, .project = &*made, .shown = true});
+        tools.open_window();
+        const auto draw = [&] {
+            io.DeltaTime = 1.0f / 60.0f;
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos({0.0f, 0.0f});
+            ImGui::SetNextWindowSize({380.0f, 880.0f});
+            tools.draw_window();
+            ImGui::Render();
+        };
+        draw();
+        auto* window = ImGui::FindWindowByName("###editor_overlays");
+        check(window != nullptr, "the window is drawn");
+        if (window) {
+            const std::string header = ui::tr("Add an overlay");
+            window->StateStorage.SetInt(window->GetID(header.c_str()), 1); // open
+            draw();
+            // The mouse over every line of it: no two things of one id.
+            const auto button = window->GetID((std::string(ui::tr("Add the overlay")) + "###add_overlay").c_str());
+            float button_y = -1.0f;
+            int twice = 0;
+            for (float y = 24.0f; y < 870.0f; y += 3.0f) {
+                io.AddMousePosEvent(60.0f, y);
+                draw();
+                draw();
+                const auto& g = *ImGui::GetCurrentContext();
+                twice += g.HoveredIdPreviousFrameItemCount > 1 ? 1 : 0;
+                if (g.HoveredId == button && button_y < 0.0f) button_y = y + 3.0f;
+            }
+            check(twice == 0, "two things of one id under the mouse at " + std::to_string(twice) + " heights");
+            check(button_y > 0.0f, "the button is found");
+            io.AddMousePosEvent(60.0f, button_y);
+            draw();
+            io.AddMouseButtonEvent(0, true);
+            draw();
+            io.AddMouseButtonEvent(0, false);
+            draw();
+            check(tools.overlays().size() == 1, "a click on the button adds the overlay: " + std::to_string(tools.overlays().size()));
+        }
+    }
+    ImGui::DestroyContext();
+    ui::set_ui_language(ui::UiLanguage::english);
+    fs::remove_all(work, ec);
+}
+
 } // namespace
 
 int main() {
@@ -468,6 +538,7 @@ int main() {
     views();
     pictures();
     in_a_project();
+    window_in_russian();
     if (failures) {
         std::cerr << failures << " failure(s)\n";
         return 1;
