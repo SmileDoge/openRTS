@@ -1569,25 +1569,30 @@ int main(int argc, char* argv[]) {
                     check(before != "Н2" && b1 == "Н2" && b101 == "Н1", "Базарово on 2: 1 its own Н2 with the corrections, 101 Н1 (Chernyshevsk_RTS)");
                     check(n1 == "НМ2С" && n2 == "НМ1С", "Нижневолжск on 2С: 1 НМ2С, 2 НМ1С (Chernyshevsk_RTS)");
                     check(p1 == "НМ2" && p2 == "НМ1", "Промышленная on 2А: 1 НМ2, 2 НМ1 (Chernyshevsk_RTS)");
-                    // Бахметьево-1's fork (testers 2026-12-28): out of 4 straight on to Базарово, by К1 to Бахметьево-2.
-                    if (const auto fork = at_start("Бахметьево-1", "Н4 => Н Базарово")) {
+                    // The triangle's forks (testers 2026-12-28): out of Бахметьево-1's 4 straight on to Базарово, by К1 to
+                    // Бахметьево-2; out of Бахметьево-2's 3, whose main route goes to Бахметьево-1, to Базарово too, by К1 there;
+                    // out of Базарово to Бахметьево-1, by К1 to Бахметьево-2.
+                    const auto fork_check = [&](const std::string& station, const std::string& route, const std::string& main, const std::string& other) {
+                        const auto fork = at_start(station.c_str(), route.c_str());
+                        if (!fork) return check(false, station + "'s route " + route + " (Chernyshevsk_RTS)");
                         simulation::EkState state;
                         (void)ek.map.update(state, *ek.net, fork->node, fork->offset, fork->forward, 2, {});
                         const auto leads = [&] {
                             std::string to;
                             for (const auto r : state.chain)
-                                if (ek.map.routes()[r].station == "Бахметьево-1" && ek.map.routes()[r].to_line)
+                                if (ek.map.routes()[r].station == station && ek.map.routes()[r].to_line)
                                     for (const auto& name : ek.map.routes()[r].toward) to += (to.empty() ? "" : ", ") + name;
                             return to;
                         };
                         const auto straight = leads();
                         state.branch_requests = 1;
                         const auto k1 = ek.map.update(state, *ek.net, fork->node, fork->offset, fork->forward, 2, {});
-                        check(straight == "Базарово" && k1.branch == simulation::EkBranch::taken && k1.branch_to == "Бахметьево-2" && leads() == "Бахметьево-2",
-                              "Бахметьево-1 out of 4: straight on to Базарово, by К1 to Бахметьево-2, got " + straight + ", then " + k1.branch_to + ", " + leads());
-                    } else {
-                        check(false, "Бахметьево-1's route Н4 => Н Базарово (Chernyshevsk_RTS)");
-                    }
+                        check(straight == main && k1.branch == simulation::EkBranch::taken && k1.branch_to == other && leads() == other,
+                              station + ", " + route + ": straight on to " + main + ", by К1 to " + other + ", got " + straight + ", then " + k1.branch_to + ", " + leads());
+                    };
+                    fork_check("Бахметьево-1", "Н4 => Н Базарово", "Базарово", "Бахметьево-2");
+                    fork_check("Бахметьево-2", "Н3 => ЧМ Бахметьево-1", "Базарово", "Бахметьево-1");
+                    fork_check("Базарово", "Ч1 => ЧБ Бахметьево-1", "Бахметьево-1", "Бахметьево-2");
                     // Лесной Посёлок's 1 along its 2 by the corrections, 2 along
                     // it as ever: in the station both the same, and on the
                     // single line past it 1 with the ЭК on, 2 up to 10 (testers

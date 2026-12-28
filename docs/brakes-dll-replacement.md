@@ -909,7 +909,11 @@ Brakes.dll's way above.
   parks and the signals abreast; a number it does not list, the other
   stations and the lines as without the file. `codes`: a number entered
   standing for another on the line and at the stations not listing it
-  (101 for 1: a station's own track 1 where 1 leads along another).
+  (101 for 1: a station's own track 1 where 1 leads along another). One
+  code for a whole line whose stations' main tracks change between 1 and
+  2: `codes` gives the number of its stretches (`"111": 1`), and each
+  station whose main track is another lists it (`"Казарка": { "111":
+  "2" }`); a number of 1 to 98 is a track's and is not taken as a code.
 
   ```json5
   {
@@ -981,9 +985,10 @@ Brakes.dll's way above.
   test-only fork (reach 200 m): К1 three times on track 1 (Новоданилово,
   Краснодарская, Новоданилово), Ч16 past Ч1 for the branch, not taken
   300 m past Ч1, out the other way or "без ЭК". In `packs/ek`:
-  Chernyshevsk_RTS's Бахметьево-1, main Базарово, К1 to Бахметьево-2
-  (testers 2026-12-28; before, with 1 entered, the ЭК took the line to
-  Бахметьево-2 by itself).
+  Chernyshevsk_RTS's triangle (testers 2026-12-28): Бахметьево-1, main
+  Базарово, К1 to Бахметьево-2 (before, with 1 entered, the ЭК took the
+  line to Бахметьево-2 by itself); Бахметьево-2, main Базарово, К1 to
+  Бахметьево-1; Базарово, main Бахметьево-1, К1 to Бахметьево-2.
 - **"Без ЭК":** no number, 99 (the instructions' way into it), a number no
   station of the route has; the entry signal of a station without the
   entered track passed; a main track's number on a stretch without that
