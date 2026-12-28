@@ -306,6 +306,35 @@ void test_screens() {
         check(same_batches(of_screen(plain, 3), of_screen(lit, 3)), "a third display: as it was");
         check(same_batches(plain, build(std::nullopt)), "turned off again: as the cab has it");
         check(same_batches(plain, build(502)), "its font cannot be read: as the cab has it");
+
+        // A screen turned about by its texts' parent (ParentSub, area 1 1 0 0), as
+        // the ЭД4М's cab has the САВПЭ's: the light where the letters are.
+        auto turned = display(499, "font.ace");
+        auto parent = turned.screen.objects[0];
+        parent.area = {1.0f, 1.0f, 0.0f, 0.0f};
+        for (const std::size_t k : {std::size_t{1}, std::size_t{3}, std::size_t{5}}) turned.screen.objects[k].parent = 6;
+        turned.screen.objects.push_back(parent);
+        cab.displays = {turned};
+        out.screens = {shown(turned)};
+        viewer::CabScreens about(cab, *shape, &vfs);
+        about.set_glow(499);
+        std::vector<ScreenBatch> batches;
+        about.build(&out, 0.0f, batches, nullptr, nullptr);
+        const auto light = std::find_if(batches.begin(), batches.end(), [](const auto& b) { return b.image && b.image->halo; });
+        const auto dots = std::find_if(batches.begin(), batches.end(), [](const auto& b) { return b.image && !b.image->halo; });
+        check(light != batches.end() && dots != batches.end() && light->vertices.size() == 24 && dots->vertices.size() == 24,
+              "a screen turned about: a halo for each glyph");
+        if (light != batches.end() && dots != batches.end() && light->vertices.size() == 24 && dots->vertices.size() == 24) {
+            const auto font = viewer::glow_font(dot_grid(), dot_font(), "x");
+            const auto uv = font ? font->halo_uv(0) : std::array<float, 4>{};
+            // Corner 0 is the near one of the light, the far one of the letter.
+            const auto &l = light->vertices, &d = dots->vertices;
+            check(font && near_to(l[0].local.x, d[2].local.x - 0.1f * font->reach_x) && near_to(l[0].local.y, d[2].local.y - 0.2f * font->reach_y) &&
+                      near_to(l[2].local.x, d[0].local.x + 0.1f * font->reach_x) && near_to(l[2].local.y, d[0].local.y + 0.2f * font->reach_y),
+                  "a screen turned about: the halo round its letter");
+            check(near_to(l[0].uv.x, uv[2]) && near_to(l[0].uv.y, uv[3]) && near_to(l[2].uv.x, uv[0]) && near_to(l[2].uv.y, uv[1]),
+                  "a screen turned about: the halo turned with it");
+        }
     }
     fs::remove_all(folder, error);
 }

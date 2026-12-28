@@ -63,8 +63,12 @@ public:
         vertex(r.x1, r.y1, t.x1, t.y1);
         vertex(r.x1, r.y0, t.x1, t.y0);
     }
-    // The part of it on the screen: light past its edge is not seen.
+    // The part of it on the screen: light past its edge is not seen. A screen
+    // turned about by its objects' parent (the САВПЭ of the ЭД4М's cab: 1 1 0 0)
+    // has its rects from the far edge to the near one.
     void quad_within(Rect r, Rect t) {
+        if (r.x1 < r.x0) std::swap(r.x0, r.x1), std::swap(t.x0, t.x1);
+        if (r.y1 < r.y0) std::swap(r.y0, r.y1), std::swap(t.y0, t.y1);
         const auto cut = [](float& a, float& b, float& from, float& to) {
             const float per = (to - from) / (b - a);
             if (a < 0.0f) from -= a * per, a = 0.0f;
