@@ -20,17 +20,25 @@
 // The joints. A signal with a name is an insulated joint (signals within
 // 3 m share one); so is a station's border. Where no signal stands, a joint
 // is assumed at the fouling point: 50 m from a switch on a track that has a
-// label, the middle between two switches.
+// label, the middle between two switches. A long piece with no label (between
+// two switches, a switch and a signal, a switch and a buffer) has its joints
+// where the track's shape puts them: on a switch's branch 3.5 m past the
+// place where the two branches' axes are 4.1 m apart, never nearer than 50 m;
+// 50 m from a switch's points. Between them is a section with no switch, when
+// it is 50 m long or more; a shorter piece is its switches' as before.
 //
 // The sections, named as the station diagrams' builder names them
 // (diagram/builder.hpp), so that the author's file renames both alike:
 // - «nСП»: a switch with its three ways up to the nearest joints;
+// - «К<tdb>», of the throat (Section::plain): the part of a long piece with
+//   no label past its switches' joints. Shunting routes run over it as over a
+//   switch's section; cars standing there hold no switch;
 // - «NП»: a station's track by its label («3П», «IП»); a second piece of it
 //   behind a signal is «3П(2)»;
 // - «<входной>П»: the track between an entry signal and the throat («НП»,
 //   «ЧДП»); it is what a shunting move toward the stretch must not take
 //   without a shunting signal (rules 5);
-// - «К<tdb>»: any other track, by its TDB node;
+// - «К<tdb>», a track: any other one, by its TDB node;
 // - a stretch's block sections next to a station, as its diagram's stubs:
 //   «<входной>-1», «<входной>-2»; the ones between, «I/3» under the
 //   stretch's name.
@@ -65,6 +73,12 @@ struct RouteNames {
 
 struct RouteBuildOptions {
     double fouling_m = 50.0; // from a switch to the joint assumed on its way
+    // A long piece of a throat with no label: its part past the switches' joints is a section of its own from
+    // this length on (0: never), a locomotive with a couple of cars. Its joint on a branch stands post_m past
+    // the place where the branches' axes are spacing_m apart (the fouling post's: simulation/diamonds.hpp).
+    double plain_m = 50.0;
+    double spacing_m = 4.1;
+    double post_m = 3.5;
     double joint_m = 3.0;    // signals this close stand at one joint
     double block_end_m = 100.0; // a head this far from a joint between two blocks still ends the block there
     // The diamond crossings (RouteTrack::diamonds): over one only one route at a time (Infrastructure::
@@ -100,6 +114,7 @@ struct RouteBinding {
 struct RouteReport {
     std::size_t nodes = 0, edges = 0, sections = 0, switches = 0, signals = 0, routes = 0, stations = 0, stretches = 0;
     std::size_t track_sections = 0, switch_sections = 0, block_sections = 0;
+    std::size_t plain_sections = 0;    // of a throat, with no switch (Section::plain)
     std::size_t signals_named = 0;     // the track's signals with a name and a function
     std::size_t signals_unnamed = 0;   // left out: no name (a logical head, a marker)
     std::size_t signals_other = 0;     // left out: a name, no function found

@@ -78,6 +78,9 @@ struct Section {
     // Other keys it answers to: a stretch's block next to two stations is on both their diagrams,
     // under each one's name for it.
     std::vector<std::string> also;
+    // A part of a throat past its switches' fouling points («К4102», бесстрелочный участок): a route
+    // runs over it as over a switch's section, cars standing on it hold no switch.
+    [[nodiscard]] bool plain() const noexcept { return kind == SectionKind::switch_area && switches.empty(); }
 };
 
 struct Switch {

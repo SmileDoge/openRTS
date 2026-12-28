@@ -24,7 +24,10 @@ function to the first version.
 The words the code, the interface and `tr()` use, one meaning each:
 
 - **Section** (секция): a detection section, bounded by joints; occupied or
-  free as a whole. Kinds: track, switch, block. A diamond crossing is no
+  free as a whole. Kinds: track, switch, block. A part of a throat past its
+  switches' fouling points is of the switches' kind with no switch in it
+  (`Section::plain`; "Cars past the fouling point hold no switch" below).
+  A diamond crossing is no
   kind of its own: the spans of its two tracks exclude each other (a
   **crossing**, «State (2026-12-20): diamond crossings»).
 - **Joint** (изостык): a section boundary: at a signal (not at logical
@@ -571,7 +574,8 @@ A route's life, each step a function with its test:
    direction; switches free or right and not blocked; flank switches
    settable; out-of-gauge sections free; no conflicting route set; the
    stretch's direction; occupancy by kind (train: free to the end;
-   shunting: may be occupied beyond the first section; invitation: the
+   shunting: may be occupied beyond the first section, or the first two
+   where the first has no switch; invitation: the
    receiving track may be occupied). Something will free: `waiting` with
    the reasons and an estimate; never possible: `refused`.
 3. **Lock** (`lock_route`), all resources at once or none: `preliminary` if
@@ -2892,6 +2896,9 @@ game and the consoles behave as before.
   one joint), at a station's border, and 50 m from a switch's point where
   nothing nearer says (a quarter of the piece between two switches, half of
   a short one): the files have no insulated joints and no fouling points.
+  So on a track with a label. On a long piece of a throat with none the
+  joints are at the fouling points, by the track's shape (2026-12-28; the
+  item "Cars past the fouling point hold no switch" below).
   Unnamed signals (logical heads, markers) and repeaters inside a station
   («ПНI») end no section. A repeater is known by its lights: a mast for
   trains with no red and no blue lens stops nobody, whatever its name
@@ -2903,7 +2910,8 @@ game and the consoles behave as before.
   stands at each: those left are route and shunting signals.
 - *Sections.* A switch has its own, «nСП»; a track's part between its
   signals is «NП» (a second part of the same track is «NП(2)»); the piece
-  between an entry signal and the throat is «<entry>П»; the rest «К<tdb>».
+  between an entry signal and the throat is «<entry>П»; the rest «К<tdb>»,
+  a throat's part with no switch among them.
   These are the diagram builder's name patterns, but the borders are the
   interlocking's (signals and fouling points), not the drawing's, so a
   diagram's pieces take their sections from the infrastructure through
@@ -5598,6 +5606,45 @@ and the login are what remains of this stage.
   `openrts-signalling --route "*" --signals [--list]` lists the named
   signals, those on no console and the access joints.
   Checks: `test_access_track` in `tests/signalling_route_test.cpp`.
+- **Cars past the fouling point hold no switch** (2026-12-28; testers,
+  Kievskij hod's Сухиничи-Главные: no shunting route over switches 56 and
+  36, "occupied" by two cars that stand on neither). Between those two
+  switches lie two tracks of 250 m with no signal, and the label of one
+  («Депо … путь 17») is not a station track's. With nothing to go by, the
+  one joint was assumed in the middle, 125 m from either switch: 33 m of
+  cars there stood over it and held both. In life the joints are at the
+  fouling posts, and between them is a section with no switch.
+  *Where.* A piece of a throat with no label, between two switches, a
+  switch and a signal, a switch and a buffer. The joint on a branch stands
+  3.5 m past the place where its axis is 4.1 m from the other branch's (the
+  rule of the diamond crossings), found on the track's shape and never
+  nearer than 50 m; before a switch's points, 50 m from them. What is left
+  between is a section of its own when it is 50 m long or more
+  (`RouteBuildOptions::plain_m`, 0 for none). A shorter piece, a crossover,
+  a piece the branches never part on and one cut by a wye's twist are as
+  before.
+  *What it is.* `Section::plain`: the switches' kind with no switch in it,
+  «К<tdb>», so a route runs over it to the ends it had, locks it and
+  releases it in its turn, and older consoles read it. A shunting route
+  that begins on one needs the switch's section behind it free too; a
+  signal's approach reaches as far as it did (`Signal::approach` has both);
+  a move that turned back over one lets its route go. Two switches' sections
+  under one name (the author's `section:`) take the part between them along.
+  *The drawing.* Its joints are drawn 0.8 of a column from the switches at
+  least, wherever the metres put them, so that a switch keeps its lit
+  piece on a long track. The console calls it «бесстрелочный участок».
+  *Changed with it.* Every route with such a part has another graph hash,
+  so the trainer's recordings on it do not run over. A shunting route to a
+  buffer past such a part is named by it, «К<tdb>» and not «nСП». About
+  1330 parts at 186 stations by a count on the diagrams made before it
+  (`openrts_signalling_route_test --report` prints a route's own number):
+  Kievskij 499, Chernyshevsk 256, Novokuznetsk 248, Pavlovsk 116, Stepy 71,
+  Uspensk 65, Kuban 64, TestRoute 10.
+  *Left.* A labelled track keeps its joint 50 m from the switch, which is
+  up to the fouling point and not past it on most branches (the axes are
+  4.1 m apart at 50–55 m, on the flat ones at 70 m and more). Labels that
+  name no station's track by the pattern stay unread.
+  Checks: `test_plain_sections` in `tests/signalling_route_test.cpp`.
 - **A reception route by the ПТЭ and the ИДП: checked** (2026-12-19;
   `test_reception_rule`). The dispatchers among the testers gave the
   base rule: for a train's reception route the switches must stand as

@@ -7,6 +7,7 @@
 #include <openrts/signalling/chain.hpp>
 #include <openrts/signalling/world.hpp>
 
+#include <algorithm>
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -64,6 +65,11 @@ struct World::Impl {
     bool step_instance(RouteInstance& instance); // true: it has ended
     void release(RouteInstance& instance, std::size_t index);
     void unlock_all(RouteInstance& instance);
+    // How many of a shunting route's sections are to be free for it, from its signal: the first one, and where
+    // that is a throat's part with no switch (Section::plain) the switch's section it was cut off.
+    [[nodiscard]] std::size_t first_sections(const Route& r) const {
+        return r.sections.size() > 1 && in.at(r.sections.front()).plain() ? 2 : std::min<std::size_t>(r.sections.size(), 1);
+    }
     // The signal by which the move of a shunting route has turned back and left it, wholly past that
     // signal (rules 16); none: it has not.
     [[nodiscard]] SignalId turned_back_by(const RouteInstance& instance) const;

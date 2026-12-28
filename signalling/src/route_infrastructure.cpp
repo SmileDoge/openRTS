@@ -178,6 +178,7 @@ struct Builder {
         std::string name;
         SectionKind kind = SectionKind::track;
         std::string track; // a station track's number
+        bool plain = false; // a throat's part with no switch (Section::plain)
         std::uint32_t tdb = 0;
         double at = 0.0;
         double length = 0.0;
@@ -876,6 +877,73 @@ struct Builder {
         return best ? best->name + "П" : "К" + std::to_string(tdb);
     }
 
+    // How far from a switch the joint on one of its ways stands (RouteBuildOptions::fouling_m, spacing_m,
+    // post_m), `end` the piece's end at the switch; nothing: not within `within` metres. A branch is clear of
+    // the other one, and of what that runs on to past its own end, where their axes are spacing_m apart.
+    std::optional<double> clear_at(const std::uint32_t track_node, const std::uint32_t p, const int end, const double within) const {
+        const auto& own = legs[track_node];
+        int k = 0;
+        while (k < 3 && (own[k].piece != p || own[k].end != end)) ++k;
+        if (k == 3) return std::nullopt;
+        if (k == 0) return opt.fouling_m; // before its points
+        const Leg other = own[3 - k];
+        if (other.piece == p) return std::nullopt; // a loop from one branch to the other
+        const auto& piece = t.pieces[p];
+        if (piece.line.size() < 2 || t.pieces[other.piece].line.size() < 2) return opt.fouling_m; // no shape to tell by
+        const double reach = std::min(within, 250.0);
+        std::vector<std::array<std::array<double, 2>, 2>> lines;
+        std::vector<std::pair<Leg, double>> open{{other, 0.0}};
+        std::set<std::pair<std::uint32_t, int>> seen;
+        while (!open.empty()) {
+            const auto [leg, from] = open.back();
+            open.pop_back();
+            if (leg.piece == p || !seen.insert({leg.piece, leg.end}).second) continue;
+            const auto& way_on = t.pieces[leg.piece];
+            for (std::size_t i = 1; i < way_on.line.size() && i < way_on.offsets.size(); ++i)
+                if (from + (leg.end == 0 ? way_on.offsets[i - 1] : way_on.length - way_on.offsets[i]) <= reach + 20.0)
+                    lines.push_back({way_on.line[i - 1], way_on.line[i]});
+            const double done = from + way_on.length;
+            const auto v = leg.end == 0 ? way_on.b : way_on.a;
+            if (done > reach + 20.0 || !t.nodes[v].junction) continue;
+            const auto& on = legs[v];
+            if (on[0].piece == leg.piece && on[0].end != leg.end) {
+                for (const int n : {1, 2})
+                    if (on[n].ok()) open.push_back({on[n], done});
+            } else if (on[0].ok()) {
+                open.push_back({on[0], done});
+            }
+        }
+        const auto fouls = [&](const std::array<double, 2>& q) {
+            return std::any_of(lines.begin(), lines.end(), [&](const auto& l) {
+                const double ux = l[1][0] - l[0][0], uz = l[1][1] - l[0][1], qx = q[0] - l[0][0], qz = q[1] - l[0][1];
+                const double whole = ux * ux + uz * uz;
+                const double s = whole > 0.0 ? std::clamp((qx * ux + qz * uz) / whole, 0.0, 1.0) : 0.0;
+                return std::hypot(qx - s * ux, qz - s * uz) < opt.spacing_m;
+            });
+        };
+        for (double d = std::max(0.0, opt.fouling_m - opt.post_m); d + opt.post_m <= reach; d += 0.5)
+            if (!fouls(t.point(p, end == 0 ? d : piece.length - d))) return std::max(opt.fouling_m, d + opt.post_m);
+        return std::nullopt;
+    }
+
+    // The section with no switch in a part of a throat with no label (Section::plain): its joints; nothing where
+    // less than plain_m is left past the switches' ones. Not on a crossover: its two halves meet in its middle
+    // (Finder::pairs). Nor on a way cut by a twist: a route from its signal would end at the cut.
+    std::optional<std::array<double, 2>> plain_part(const std::uint32_t p, const double from, const double to, const bool lo_sw, const bool hi_sw) const {
+        const double l = to - from;
+        if (opt.plain_m <= 0.0 || l < opt.plain_m + (lo_sw ? opt.fouling_m : 0.0) + (hi_sw ? opt.fouling_m : 0.0)) return std::nullopt;
+        if (twist[p][0] || twist[p][1]) return std::nullopt;
+        const auto& piece = t.pieces[p];
+        const auto by_minus = [&](const std::uint32_t v, const int end) { return legs[v][2].piece == p && legs[v][2].end == end; };
+        if (lo_sw && hi_sw && by_minus(piece.a, 0) && by_minus(piece.b, 1) &&
+            (opt.search.max_crossover_mm <= 0 || milli(l) <= opt.search.max_crossover_mm))
+            return std::nullopt;
+        const auto lo = lo_sw ? clear_at(piece.a, p, 0, l) : std::optional<double>(0.0);
+        const auto hi = hi_sw ? clear_at(piece.b, p, 1, l) : std::optional<double>(0.0);
+        if (!lo || !hi || l - *lo - *hi < opt.plain_m) return std::nullopt;
+        return std::array<double, 2>{from + *lo, to - *hi};
+    }
+
     // By piece: the diamonds' spans on it (the diamond, from, to); by diamond: its edges on each track.
     std::vector<std::vector<std::tuple<std::uint32_t, double, double>>> diamond_spans;
     std::vector<std::array<std::vector<std::uint32_t>, 2>> diamond_edges;
@@ -973,6 +1041,10 @@ struct Builder {
                     m.name = "К" + std::to_string(piece.tdb);
                     middle = std::move(m);
                 }
+                // The testers (2026-12-28): two cars on a depot's track of 250 m between two switches (Сухиничи-
+                // Главные, 56 and 36), its label not a station track's, stood over the joint assumed in its middle:
+                // both switches occupied, no shunting route over either.
+                const auto plain = inside && !middle ? plain_part(p, lo.at, hi.at, lo_sw, hi_sw) : std::nullopt;
                 const auto add_middle = [&](const double from, const double to) {
                     Proto m = *middle;
                     m.tdb = piece.tdb;
@@ -980,7 +1052,18 @@ struct Builder {
                     m.length = to - from;
                     parts.push_back({from, to, proto(std::move(m))});
                 };
-                if (lo_sw && hi_sw) {
+                if (plain) {
+                    const auto [from, to] = *plain;
+                    Proto m;
+                    m.station = station;
+                    m.name = "К" + std::to_string(piece.tdb);
+                    m.kind = SectionKind::switch_area;
+                    m.plain = true;
+                    middle = std::move(m);
+                    if (lo_sw) parts.push_back({lo.at, from, switch_proto(piece.a)});
+                    add_middle(from, to);
+                    if (hi_sw) parts.push_back({to, hi.at, switch_proto(piece.b)});
+                } else if (lo_sw && hi_sw) {
                     if (middle && l >= 8.0) {
                         const double f = std::min(opt.fouling_m, l / 4);
                         parts.push_back({lo.at, lo.at + f, switch_proto(piece.a)});
@@ -1274,7 +1357,7 @@ struct Builder {
     std::vector<SectionId> section_of_proto;
 
     void sections() {
-        // A name twice at a station: the longest keeps it, the rest are numbered.
+        // A name twice at a station: the longest keeps it (a track before a throat's part), the rest are numbered.
         std::map<std::pair<StationId, std::string>, std::vector<std::uint32_t>> by_name;
         for (std::uint32_t i = 0; i < protos.size(); ++i) {
             const auto& p = protos[i];
@@ -1284,7 +1367,8 @@ struct Builder {
         for (auto& [key, list] : by_name) {
             if (list.size() < 2) continue;
             std::stable_sort(list.begin(), list.end(), [&](const std::uint32_t a, const std::uint32_t b) {
-                return std::tie(protos[b].length, protos[a].tdb, protos[a].at) < std::tie(protos[a].length, protos[b].tdb, protos[b].at);
+                return std::tie(protos[a].plain, protos[b].length, protos[a].tdb, protos[a].at) <
+                       std::tie(protos[b].plain, protos[a].length, protos[b].tdb, protos[b].at);
             });
             for (std::size_t n = 1; n < list.size(); ++n) {
                 auto& p = protos[list[n]];
@@ -1322,11 +1406,32 @@ struct Builder {
             into.edges.insert(into.edges.end(), p.edges.begin(), p.edges.end());
             into.length += p.length;
             if (p.kind == SectionKind::switch_area) into.kind = SectionKind::switch_area;
+            into.plain = into.plain && p.plain;
             p.merged_into = it->second;
             p.edges.clear();
         }
         for (auto& e : edge_proto)
             if (protos[e].merged_into != none32) e = protos[e].merged_into;
+        // Two switches' sections made one so take the part with no switch between them along (the nodes do not
+        // know their edges yet: finish()).
+        std::vector<std::vector<std::uint32_t>> edges_at(in.nodes.size());
+        for (std::uint32_t e = 0; e < in.edges.size(); ++e)
+            for (const auto node : {in.edges[e].a, in.edges[e].b}) edges_at[node].push_back(e);
+        for (std::uint32_t i = 0; i < protos.size(); ++i) {
+            if (!protos[i].plain || protos[i].edges.empty()) continue;
+            std::vector<std::uint32_t> sides;
+            for (const auto e : protos[i].edges)
+                for (const auto node : {in.edges[e].a, in.edges[e].b})
+                    for (const auto other : edges_at[node])
+                        if (edge_proto[other] != i) sides.push_back(edge_proto[other]);
+            if (sides.size() != 2 || sides[0] != sides[1] || protos[sides[0]].kind != SectionKind::switch_area) continue;
+            auto& into = protos[sides[0]];
+            into.edges.insert(into.edges.end(), protos[i].edges.begin(), protos[i].edges.end());
+            into.length += protos[i].length;
+            for (const auto e : protos[i].edges) edge_proto[e] = sides[0];
+            protos[i].merged_into = sides[0];
+            protos[i].edges.clear();
+        }
         // The sections, in the order of their first edges.
         section_of_proto.assign(protos.size(), SectionId::none);
         for (std::uint32_t e = 0; e < in.edges.size(); ++e) {
@@ -1377,6 +1482,11 @@ struct Builder {
                 }
             }
         }
+        for (const auto& s : in.sections)
+            if (s.plain()) {
+                ++report.plain_sections;
+                --report.switch_sections;
+            }
         for (auto& n : in.nodes) n.station = StationId::none;
         for (const auto& e : in.edges) {
             const auto station = in.sections[ix(e.section)].station;

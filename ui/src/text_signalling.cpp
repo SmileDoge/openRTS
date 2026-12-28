@@ -501,6 +501,7 @@ std::span<const TextPair> signalling_texts() {
         {"no data", "нет данных"},
         {"locked · free", "замкнута · свободна"},
         {"a switch section", "стрелочная секция"},
+        {"a section with no switch", "бесстрелочный участок"},
         {"a block section of the stretch", "блок-участок перегона"},
         {"a track", "путь"},
         {"train %s", "поезд %s"},

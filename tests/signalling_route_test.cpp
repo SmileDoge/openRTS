@@ -266,10 +266,11 @@ void test_station() {
     }
     check(section(in, "А:IП") && section(in, "А:IП")->track == "I", "IП is track I's section");
     check(in.at(a).tracks.size() == 3, "the station's three tracks have their sections");
-    std::size_t switch_sections = 0;
+    std::size_t switch_sections = 0, plain_sections = 0;
     for (const auto id : in.at(a).sections)
-        if (in.at(id).kind == sg::SectionKind::switch_area) ++switch_sections;
-    check(switch_sections == 6, "a section a switch (" + std::to_string(switch_sections) + ")");
+        if (in.at(id).kind == sg::SectionKind::switch_area) ++(in.at(id).switches.empty() ? plain_sections : switch_sections);
+    check(switch_sections == 6 && r.switch_sections == 6, "a section a switch (" + std::to_string(switch_sections) + ")");
+    check(plain_sections == 2 && r.plain_sections == 2, "the 200 m between two switches, stem to stem, have a part of their own in each throat (" + std::to_string(plain_sections) + ")");
     for (const auto& w : in.switches) {
         check(w.stem != sg::no_edge && w.plus != sg::no_edge && w.minus != sg::no_edge, "switch " + w.number + " has its three ways");
         for (const auto e : {w.stem, w.plus, w.minus}) check(in.edges[e].section == w.section, "switch " + w.number + ": its ways begin in its own section");
@@ -329,8 +330,8 @@ void test_station() {
         const auto& route = in.at(id);
         check(route.cls == sg::RouteClass::reception && route.diverging && route.track_end, "Н → 3П is a reception over a minus");
         check(route.end_signal == in.signal("А:Ч3") && route.next_signal == in.signal("А:Н3"), "it ends at Ч3 as clicked, Н3 the next signal");
-        check(route.sections.size() == 4 && route.sections.front() == in.section("А:НП") && route.sections.back() == in.section("А:3П"),
-              "it locks НП, two switch sections and 3П (" + std::to_string(route.sections.size()) + ")");
+        check(route.sections.size() == 5 && route.sections.front() == in.section("А:НП") && route.sections.back() == in.section("А:3П"),
+              "it locks НП, two switch sections with the part between them and 3П (" + std::to_string(route.sections.size()) + ")");
     }
     // Rules 5: no shunting signal at the throat's edge, no shunting route toward the stretch.
     std::size_t shunting = 0;
@@ -1009,7 +1010,18 @@ void test_names() {
     if (!merged.ok()) return;
     const auto* joined = section(*merged.infra, "А:1-3СП");
     check(joined && joined->switches.size() == 2 && joined->kind == sg::SectionKind::switch_area, "1-3СП holds both switches");
-    check(merged.infra->sections.size() + 1 == plain.infra->sections.size(), "one section fewer");
+    check(merged.infra->sections.size() + 1 == plain.infra->sections.size() && merged.report.plain_sections == plain.report.plain_sections, "one section fewer");
+    // The two switches of one way, 200 m apart: the part with no switch between them goes along.
+    sg::RouteNames row;
+    row.stations["А"].sections.emplace_back("3СП", "3-5СП");
+    row.stations["А"].sections.emplace_back("5СП", "3-5СП");
+    const auto along = sg::build_route(l.m.t, l.m.rs, row);
+    check(along.ok(), "the line builds with a way's two sections made one: " + along.error);
+    if (!along.ok()) return;
+    const auto* both = section(*along.infra, "А:3-5СП");
+    check(both && both->switches.size() == 2 && !both->plain(), "3-5СП holds both switches");
+    check(along.infra->sections.size() + 2 == plain.infra->sections.size() && along.report.plain_sections + 1 == plain.report.plain_sections,
+          "two sections fewer: the part between the two switches is in it too");
     const auto again = sg::build_route(l.m.t, l.m.rs, merge);
     check(again.ok() && again.infra->hash == merged.infra->hash, "the build is the same each time");
 }
@@ -1214,6 +1226,195 @@ void same_graph(const sg::Infrastructure& in, const sg::RouteSearch& search, con
         if (key == "edges" && !value.items.empty()) value.items.front().items.resize(2);
     std::shared_ptr<sg::Infrastructure> none;
     check(!sg::infrastructure_from(broken, none).empty() && !none, what + ": a broken row is refused");
+}
+
+// A long piece of a throat with no label has its joints by its switches' fouling points, not in its middle (testers
+// 2026-12-28, Kievskij_hod's Сухиничи-Главные: two cars on a depot's track of 250 m between switches 56 and 36 held
+// both, no shunting route over either). Cars past those points stand on a section with no switch; short of them they
+// hold the switch as ever.
+//
+//   ─Н──[1]──М1──<s0>──М3──<s1>────[250 m]────<s2>──М2──[2]──Ч─
+//                  \          \──[the cars]──/
+//                   \──────300 m──────М5/М6──|
+void test_plain_sections() {
+    using F = sg::SignalFunction;
+    Maker m;
+    const auto s0 = m.sw(3000, 0), s1 = m.sw(3100, 0), s2 = m.sw(3350, 0);
+    const auto p_in = m.piece(m.end(0, 0), 0, s0, 0);
+    const auto p_01 = m.piece(s0, 1, s1, 0);
+    const auto p_main = m.piece(s1, 1, s2, 1);
+    const auto p_side = m.piece(s1, 2, s2, 2);
+    const auto p_dead = m.piece(s0, 2, m.end(3398, 40), 0);
+    const auto p_out = m.piece(s2, 0, m.end(6000, 0), 0);
+    {
+        // 5 m aside of the straight one, off it and back by 1/12: the axes are 4.1 m apart 49.4 m from the switch.
+        auto& p = m.t.pieces[p_side];
+        const double slant = std::hypot(60.0, 5.0);
+        p.line = {{3100.0, 0.0}, {3160.0, -5.0}, {3290.0, -5.0}, {3350.0, 0.0}};
+        p.offsets = {0.0, slant, slant + 130.0, 2 * slant + 130.0};
+        p.length = p.offsets.back();
+    }
+    m.signal(p_in, 1000, +1, "1", F::block);
+    m.signal(p_in, 2000, +1, "Н", F::entry);
+    m.signal(p_in, 2960, +1, "М1", F::shunt);
+    m.signal(p_01, 50, -1, "М3", F::shunt);
+    m.signal(p_out, 40, -1, "М2", F::shunt);
+    m.signal(p_out, 1000, -1, "Ч", F::entry);
+    m.signal(p_dead, 300, -1, "М5", F::shunt);
+    m.signal(p_dead, 300, +1, "М6", F::shunt);
+    const auto a = m.station("А");
+    m.area(a, p_in, 2000, 3000);
+    for (const auto p : {p_01, p_main, p_side, p_dead}) m.whole(a, p);
+    m.area(a, p_out, 0, 1000);
+    m.track(a, "1", p_in, 2050, 2950);
+    m.track(a, "2", p_out, 50, 950);
+    const auto built = sg::build_route(m.t, m.rs);
+    check(built.ok(), "plain sections: the yard builds: " + built.error);
+    if (!built.ok()) return;
+    const auto& in = *built.infra;
+    const auto at = [&](const std::uint32_t piece, const double metres) { return in.edges[built.binding.edge_at(m.t.pieces[piece].tdb, metres)].section; };
+    const auto one = in.section("А:1СП"), three = in.section("А:3СП"), two = in.section("А:2СП");
+    const auto straight = at(p_main, 125.0), side = at(p_side, 125.0), dead = at(p_dead, 150.0);
+    check(one != sg::SectionId::none && three != sg::SectionId::none && two != sg::SectionId::none, "plain sections: the switches' sections 1СП, 3СП, 2СП");
+    if (one == sg::SectionId::none || three == sg::SectionId::none || two == sg::SectionId::none) return;
+    for (const auto id : {straight, side, dead})
+        check(in.at(id).switches.empty() && in.at(id).kind == sg::SectionKind::switch_area && in.at(id).track.empty(),
+              "plain sections: the middle of a long piece is no switch's: " + in.at(id).name);
+    check(straight != side && at(p_main, 5.0) == three && at(p_main, 245.0) == two && at(p_side, 5.0) == three && at(p_side, 245.0) == two && at(p_dead, 5.0) == one,
+          "plain sections: a switch's ways begin in its own section");
+    // The joint stands past the fouling point, where the axes are 4.1 m apart, and not far past it.
+    for (const auto& span : built.binding.pieces.at(m.t.pieces[p_side].tdb))
+        if (in.edges[span.edge].section == side)
+            check(std::abs(m.t.point(p_side, span.from)[1]) >= 4.1 && std::abs(m.t.point(p_side, span.to)[1]) >= 4.1 && span.from <= 60.0 &&
+                      m.t.pieces[p_side].length - span.to <= 60.0,
+                  "plain sections: its joints stand past both switches' fouling points (" + std::to_string(span.from) + " to " + std::to_string(span.to) + ")");
+    // Shunting routes run over it as over a switch's section, to the ends they had.
+    const auto m1 = in.signal("А:М1"), m2 = in.signal("А:М2"), m3 = in.signal("А:М3"), m6 = in.signal("А:М6");
+    const auto text = routes_of(in, in.station("А"));
+    for (const auto* key : {"А:М1-за М2 м", "А:М1-за М2 м в2", "А:М1-М6 м", "А:М2-М3 м", "А:М3-за М1 м", "А:М5-за М1 м"})
+        check(has_route(in, key), std::string("plain sections: route ") + key + " among:" + text);
+    const auto* over = in.find_route(m1, m2, sg::SectionId::none, sg::RouteKind::shunting);
+    const auto* back = in.find_route(m3, m1, sg::SectionId::none, sg::RouteKind::shunting);
+    const auto* from_dead = in.find_route(in.signal("А:М5"), m1, sg::SectionId::none, sg::RouteKind::shunting);
+    check(over && back && from_dead, "plain sections: М1 → за М2, М3 → за М1 and М5 → за М1 by their ends");
+    if (!over || !back || !from_dead) return;
+    check(over->sections == std::vector<sg::SectionId>{one, three, straight, two}, "plain sections: М1 → за М2 locks it in its place");
+    // The approach of a signal is no shorter for it: a cancel's time delay is reckoned by both.
+    check(in.at(m6).approach == std::vector<sg::SectionId>{dead, one}, "plain sections: before М6 lie the section and the switch's behind it");
+    same_graph(in, sg::RouteBuildOptions{}.search, "plain sections");
+
+    const sg::OccupancyBuilder builder(in, built.binding);
+    using Spans = std::vector<sg::TrainPlace::Span>;
+    const auto cars = [&](Spans spans, const bool rear_first = false) {
+        sg::TrainPlace p;
+        p.train = sg::TrainId{101};
+        p.number = "101";
+        p.kind = 3;
+        p.standing = true;
+        p.rear_first = rear_first;
+        p.spans = std::move(spans);
+        return p;
+    };
+    const auto on = [&](const std::uint32_t piece, const double low, const double high) { return cars({{m.t.pieces[piece].tdb, low, high, true}}); };
+    struct Yard {
+        std::unique_ptr<sg::World> world;
+        sg::Field field;
+        sg::TickOutput out;
+        std::uint64_t next = 1;
+    };
+    // The yard with the cars standing, its switches the other way than the route asked wants them.
+    const auto yard = [&](const sg::TrainPlace& place, const sg::Route& r) {
+        Yard y;
+        y.world = std::make_unique<sg::World>(built.infra, sg::game_settings(), 11);
+        y.world->set_control(in.station("А"), sg::Control::dsp, 1);
+        for (const auto& w : r.switches) y.world->set_switch(w.sw, !w.minus);
+        builder.build(std::vector<sg::TrainPlace>{place}, y.field);
+        y.world->tick(y.field, y.out);
+        return y;
+    };
+    const auto set = [&](Yard& y, const sg::Route& r) {
+        sg::Command c;
+        c.id = y.next++;
+        c.actor = sg::Actor{1, 1, sg::Role::dsp};
+        c.body = sg::SetRoute{r.start, sg::RouteEnd{r.end_signal, sg::SectionId::none}, sg::RouteKind::shunting, true, false};
+        y.world->submit(c);
+        y.world->tick(y.field, y.out);
+        const auto reply = y.out.replies.empty() ? sg::Reply{} : y.out.replies[0];
+        for (int i = 0; i < 60; ++i) y.world->tick(y.field, y.out);
+        return reply;
+    };
+    const auto busy = [&](const Yard& y, const sg::SectionId s) { return y.world->state().sections[ix(s)].occupancy != sg::Occupancy::free; };
+    const auto why = [&](const Yard& y, const sg::Reply& reply) { return sg::describe(reply.reasons, in, &y.world->state()); };
+    {
+        // The testers' cars: 33 m over the middle of the side way.
+        auto y = yard(on(p_side, 109.0, 142.0), *over);
+        check(busy(y, side) && !busy(y, three) && !busy(y, two), "plain sections: cars in the middle of the way hold neither switch");
+        const auto reply = set(y, *over);
+        check(reply.outcome == sg::Outcome::done && y.world->state().signals[ix(m1)].shown == sg::Aspect::white,
+              "plain sections: both switches are thrown past them, М1 → за М2 is set: " + why(y, reply));
+    }
+    for (const auto& [low, high] : {std::pair{5.0, 38.0}, std::pair{49.0, 82.0}}) {
+        // With an end short of the fouling point they hold the switch.
+        auto y = yard(on(p_side, low, high), *over);
+        check(busy(y, three), "plain sections: cars short of the fouling point hold switch 3 (from " + std::to_string(low) + " m)");
+        const auto reply = set(y, *over);
+        check(reply.outcome == sg::Outcome::refused, "plain sections: it is not thrown under them: " + why(y, reply));
+    }
+    {
+        // The joint in the piece's middle, as it was: the cars over it hold both switches.
+        sg::RouteBuildOptions whole;
+        whole.plain_m = 0.0;
+        const auto old = sg::build_route(m.t, m.rs, {}, whole);
+        check(old.ok() && old.report.plain_sections == 0, "plain sections: none with plain_m 0: " + old.error);
+        if (old.ok()) {
+            const auto e = sg::OccupancyBuilder(*old.infra, old.binding).extent(on(p_side, 109.0, 142.0));
+            std::set<std::string> under;
+            for (const auto edge : e.edges) under.insert(old.infra->at(old.infra->edges[edge].section).name);
+            check(under == std::set<std::string>{"2СП", "3СП"}, "plain sections: and the same cars stand on both switches' sections there");
+        }
+    }
+    {
+        // On the way to М6 past switch 1: the way by its plus stays open to others.
+        auto y = yard(on(p_dead, 150.0, 183.0), *over);
+        const auto reply = set(y, *over);
+        check(!busy(y, one) && reply.outcome == sg::Outcome::done, "plain sections: cars 150 m past switch 1 do not hold it: " + why(y, reply));
+    }
+    {
+        // From М5 the first section is the one with no switch, the switch's behind it: free both, as when they were one.
+        auto y = yard(on(p_in, 2962.0, 2995.0), *from_dead);
+        y.world->set_switch(from_dead->switches.front().sw, from_dead->switches.front().minus);
+        const auto reply = set(y, *from_dead);
+        check(busy(y, one) && !busy(y, dead) && reply.outcome == sg::Outcome::refused, "plain sections: М5 opens onto no occupied switch: " + why(y, reply));
+    }
+    {
+        // A move over switch 3 that turns back behind М3 lets go what it never came to.
+        auto y = yard(on(p_in, 2900.0, 2933.0), *over);
+        const auto reply = set(y, *over);
+        check(reply.outcome == sg::Outcome::done, "plain sections: М1 → за М2 for the move: " + why(y, reply));
+        const std::vector<std::uint32_t> way{p_in, p_01, p_main};
+        const auto run = [&](const double tail, const bool rear_first) {
+            Spans spans;
+            double from = 0.0;
+            for (const auto p : way) {
+                const double len = m.t.pieces[p].length, low = std::max(tail - from, 0.0), high = std::min(tail + 33.0 - from, len);
+                if (high > low) spans.push_back({m.t.pieces[p].tdb, low, high, true});
+                from += len;
+            }
+            auto place = cars(std::move(spans), rear_first);
+            place.standing = false;
+            builder.build(std::vector<sg::TrainPlace>{place}, y.field);
+            y.world->tick(y.field, y.out);
+        };
+        const auto locked = [&](const sg::SectionId s) { return y.world->state().sections[ix(s)].locked_by != sg::RouteInstanceId::none; };
+        for (double tail = 2900.0; tail <= 3160.0; tail += 5.0) run(tail, false);
+        for (int i = 0; i < 5; ++i) run(3160.0, true);
+        check(!locked(one) && !locked(three) && locked(straight) && locked(two), "plain sections: the switch behind the move is released, the rest is its route's");
+        const auto returned = set(y, *back);
+        check(returned.outcome == sg::Outcome::done && y.world->state().signals[ix(m3)].shown == sg::Aspect::white, "plain sections: М3 → за М1 brings it back: " + why(y, returned));
+        for (double tail = 3160.0; tail >= 2900.0; tail -= 5.0) run(tail, true);
+        for (int i = 0; i < 20; ++i) run(2900.0, true);
+        check(!locked(straight) && !locked(two) && y.world->state().routes.empty(), "plain sections: gone back past М3, the move leaves nothing locked");
+    }
 }
 
 void test_text() {
@@ -1916,7 +2117,9 @@ void test_occupancy() {
         const auto right = builder.extent(place(2500.0, 100.0, true)), front = builder.extent(place(2560.0, 40.0, false));
         check(behind.at_mm < left.at_mm && left.at_mm < right.at_mm && right.at_mm < front.at_mm,
               "occupancy: trains on one track are placed in the order they stand");
-        check(std::llabs(right.at_mm - left.at_mm - 100000) <= 2000, "occupancy: and as far from each other as they are (" + std::to_string(right.at_mm - left.at_mm) + " mm)");
+        // On track 3, no joint between them (over one a place is the middle of the train's part past it).
+        const auto near = builder.extent(place(2800.0, 100.0, false)), far = builder.extent(place(2900.0, 100.0, true));
+        check(std::llabs(far.at_mm - near.at_mm - 100000) <= 2000, "occupancy: and as far from each other as they are (" + std::to_string(far.at_mm - near.at_mm) + " mm)");
     }
     sg::TrainPlace off;
     off.train = sg::TrainId{7};
@@ -2339,8 +2542,8 @@ void print_report(const Loaded& loaded, const std::string& route_name) {
     const auto& r = line.report;
     std::printf("%s: loaded in %.0f ms; derived in %.0f ms, diagrams in %.0f ms, the infrastructure and its routes in %.0f ms\n", route_name.c_str(),
                 loaded.load_ms, line.derive_ms, line.diagrams_ms, line.build_ms);
-    std::printf("  %.1f km of track; nodes %zu, edges %zu, sections %zu (tracks %zu, switches' %zu, blocks %zu), switches %zu, signals %zu, routes %zu\n",
-                r.total_km, r.nodes, r.edges, r.sections, r.track_sections, r.switch_sections, r.block_sections, r.switches, r.signals, r.routes);
+    std::printf("  %.1f km of track; nodes %zu, edges %zu, sections %zu (tracks %zu, switches' %zu, with no switch %zu, blocks %zu), switches %zu, signals %zu, routes %zu\n",
+                r.total_km, r.nodes, r.edges, r.sections, r.track_sections, r.switch_sections, r.plain_sections, r.block_sections, r.switches, r.signals, r.routes);
     std::printf("  stations %zu (left out %zu), stretches %zu with %zu tracks; crossovers %zu; hash %s\n", r.stations, r.stations_empty, r.stretches,
                 r.stretch_tracks, r.search.pairs, in.hash.c_str());
     std::printf("  signals: taken %zu, no name %zu, no function %zu, repeaters %zu, doubled %zu, renamed %zu, made (ALS borders) %zu, off every station %zu\n",
@@ -3805,6 +4008,7 @@ int main(int argc, char** argv) {
     test_signal_behind_a_switch();
     test_depot_signals();
     test_access_track();
+    test_plain_sections();
     test_diamond();
     test_rules5();
     test_variants();

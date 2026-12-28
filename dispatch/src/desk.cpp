@@ -1864,8 +1864,11 @@ void Desk::build_object() {
                      : s.occupancy == sg::Occupancy::unknown ? Chip{tr("no data"), Tone::nodata, ""}
                      : s.locked_by != sg::RouteInstanceId::none ? Chip{tr("locked · free"), Tone::route, ""}
                      : Chip{tr("free"), Tone::neutral, ""};
-        prop(tr("Kind"), info.kind == sg::SectionKind::switch_area ? tr("a switch section") : info.kind == sg::SectionKind::block ? tr("a block section of the stretch") : tr("a track"));
-        if (info.kind != sg::SectionKind::switch_area) {
+        prop(tr("Kind"), info.plain() ? tr("a section with no switch")
+                         : info.kind == sg::SectionKind::switch_area ? tr("a switch section")
+                         : info.kind == sg::SectionKind::block ? tr("a block section of the stretch")
+                         : tr("a track"));
+        if (info.kind != sg::SectionKind::switch_area || info.plain()) {
             // Joint to joint (a switch section's branches would add up to nothing useful), and how many
             // conventional 14 m cars fit in it (rounded down: what fits).
             std::int64_t mm = 0;

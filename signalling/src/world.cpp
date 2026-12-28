@@ -342,17 +342,27 @@ void World::Impl::unlock_all(RouteInstance& instance) {
 // ("угловой заезд"; testers 2026-12-26) never comes to the rest of its route. The interlocking lets the
 // rest go once the move has gone: every section it came to is free again, and it left by a route set from
 // a signal of those sections facing the other way, its tail past that signal. Gone any other way (by a
-// hand signal), or with cars left standing there, the route waits as before.
+// hand signal), or with cars left standing there, the route waits as before. The signal may stand a throat's
+// part with no switch behind the sections it still had (Section::plain): those next to such a one, released as
+// its tail left them, are looked at too.
 SignalId World::Impl::turned_back_by(const RouteInstance& inst) const {
     const auto& r = in.at(inst.route);
     if (r.kind != RouteKind::shunting || r.beyond_entry || inst.phase != Phase::closed_by_train) return SignalId::none;
     std::vector<SectionId> came;
+    std::size_t first = r.sections.size();
     for (std::size_t i = 0; i < r.sections.size(); ++i) {
         if (inst.progress[i] != 1) continue;
         if (st.sections[ix(r.sections[i])].occupancy != Occupancy::free) return SignalId::none;
         came.push_back(r.sections[i]);
+        first = std::min(first, i);
     }
     if (came.empty()) return SignalId::none;
+    for (; first > 0 && inst.progress[first - 1] == 2; --first) {
+        const auto sec = r.sections[first - 1];
+        if (!in.at(sec).plain() && !in.at(r.sections[first]).plain()) break;
+        if (st.sections[ix(sec)].occupancy != Occupancy::free) break;
+        came.push_back(sec);
+    }
     const auto dir = in.at(r.start).dir;
     for (const auto& other : st.routes) {
         if (other.phase != Phase::closed_by_train || other.invitation || other.id == inst.id) continue;
@@ -609,9 +619,12 @@ bool World::Impl::may_open(const RouteInstance& inst, Reason& why) const {
                 why = Reason{ReasonCode::section_occupied, ref(sec), {}, -1, true};
                 return false;
             }
-    } else if (!in_use && occupied(r.sections.front())) {
-        why = Reason{ReasonCode::section_occupied, ref(r.sections.front()), {}, -1, true};
-        return false;
+    } else if (!in_use) {
+        for (std::size_t k = 0; k < first_sections(r); ++k)
+            if (occupied(r.sections[k])) {
+                why = Reason{ReasonCode::section_occupied, ref(r.sections[k]), {}, -1, true};
+                return false;
+            }
     }
     // A train come onto the other track of a diamond crossing on the way.
     if (r.kind == RouteKind::train || !in_use)

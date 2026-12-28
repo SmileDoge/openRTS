@@ -283,7 +283,7 @@ void World::Impl::check(const Route& r, bool invitation, RouteInstanceId self, s
         if (s.blocked) reasons.push_back(reason(ReasonCode::section_blocked, ref(sec)));
         if (s.closed && r.kind == RouteKind::train) reasons.push_back(reason(ReasonCode::track_closed, ref(sec)));
         // A train route: free to its end; a shunting one: its first section; an invitation: as it is.
-        if (!invitation && (r.kind == RouteKind::train || i == 0) && s.occupancy != Occupancy::free)
+        if (!invitation && (r.kind == RouteKind::train || i < first_sections(r)) && s.occupancy != Occupancy::free)
             reasons.push_back(reason(ReasonCode::section_occupied, ref(sec), {}, true));
     }
     // A route onto the same track from the other end, a reception onto the track a shunting move leads to.

@@ -169,6 +169,8 @@ namespace openrts::signalling {
 // past it (Signal::inward; rules 1 to 20: the white it has not, for its own only);
 // and a shunting route leads onto a way to a works or a depot, a border of two
 // places with no entry signal, whether a signal there brings the move back or not.
+// A shunting route that begins on a throat's part with no switch (Section::plain, on real routes only)
+// needs the switch's section behind it free too.
 inline constexpr int format_version = 3;
 inline constexpr int rules_version = 21;
 

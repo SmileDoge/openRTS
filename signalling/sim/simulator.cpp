@@ -586,6 +586,26 @@ struct Simulator::Impl {
         return sig != SignalId::none && in.at(sig).kind == SignalKind::shunt ? sig : SignalId::none;
     }
 
+    // Where a shunting move stands goes by the switches' sections: a throat's part with no switch
+    // (Section::plain) is a piece of the one it was cut off, of two the one the move comes from. Going dir
+    // from an edge to the next: do both lie in one section so taken?
+    [[nodiscard]] bool one_place(const std::uint32_t from, const std::uint32_t to, const int dir) const {
+        const auto a = in.edges[from].section, b = in.edges[to].section;
+        if (a == b) return true;
+        const auto signalled = [&](const std::uint32_t node) { return in.signal_at(node, dir) != SignalId::none || in.signal_at(node, -dir) != SignalId::none; };
+        const bool into = in.at(b).plain();
+        if (in.at(a).plain() == into || in.at(into ? a : b).switches.empty() || signalled(in.far_node(from, dir))) return false;
+        if (into) return true;
+        // Out of such a part: the switch's own where the part begins at a signal or a buffer.
+        auto node = in.far_node(from, -dir);
+        for (int steps = 0; steps < 16; ++steps) {
+            const auto prev = next_edge(node, -dir);
+            if (prev == no_edge || in.edges[prev].section != a) return prev == no_edge || signalled(node);
+            node = in.far_node(prev, -dir);
+        }
+        return false;
+    }
+
     // The room a move standing behind that signal leaves between its tail and the signal (rules 15): the
     // shunting moves on their way in after it, each with its length and the 10 m a train stands before
     // another. They are looked for back along the track from its tail, over the joints a shunting move may
@@ -639,7 +659,7 @@ struct Simulator::Impl {
         // Where the section of e begins, from the head (behind it: negative).
         std::int64_t entered = -static_cast<std::int64_t>(t.head_mm);
         std::uint32_t back = e;
-        for (std::size_t i = 1; i < t.edges.size() && in.edges[t.edges[i]].section == in.edges[e].section; ++i) {
+        for (std::size_t i = 1; i < t.edges.size() && one_place(t.edges[i], back, t.dir); ++i) {
             back = t.edges[i];
             entered -= length(back);
         }
@@ -650,10 +670,12 @@ struct Simulator::Impl {
         if (back == t.edges.back())
             for (int k = 0; k < 16; ++k) {
                 const auto prev = next_edge(entry, -t.dir);
-                if (prev == no_edge || in.edges[prev].section != in.edges[e].section) break;
+                if (prev == no_edge || !one_place(prev, back, t.dir)) break;
+                back = prev;
                 begun -= length(prev);
                 entry = in.far_node(prev, -t.dir);
             }
+        bool here = true; // still in the section the head is in
         for (int steps = 0; steps < 64 && dist - length(e) < look_ahead_mm; ++steps) {
             const auto node = in.far_node(e, t.dir);
             const auto next = next_edge(node, t.dir);
@@ -681,7 +703,7 @@ struct Simulator::Impl {
                     const auto [room, after] = t.held ? std::pair<std::int64_t, TrainId>{0, TrainId::none} : room_behind(t);
                     l.stop = std::max<std::int64_t>(0, dist - std::max<std::int64_t>(least, dist - begun - t.length_mm - tail_clear - room));
                     l.behind = behind;
-                    if (in.edges[t.edges.front()].section == in.edges[e].section) l.room_for = after;
+                    if (here) l.room_for = after;
                     return l;
                 }
             }
@@ -707,7 +729,8 @@ struct Simulator::Impl {
                 return l;
             }
             if (l.slow == nowhere && minus_way(next)) l.slow = dist;
-            if (in.edges[next].section != in.edges[e].section) {
+            if (!one_place(e, next, t.dir)) {
+                here = false;
                 entered = dist;
                 begun = dist;
                 entry = node;

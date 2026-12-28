@@ -149,16 +149,20 @@ struct Finder {
             s.behind = first_section(s.node, -s.dir);
             s.approach.clear();
             s.next = SignalId::none;
-            // Before it: the track for an exit, two block sections for an entry.
+            // Before it: the track for an exit, two block sections for an entry. A throat's part with no switch
+            // stands with the section it was cut off, and counts for none: the approach is no shorter for it.
             const std::size_t wanted = s.kind == SignalKind::entry || s.kind == SignalKind::block ? 2 : 1;
+            std::size_t found = 0;
             auto at = s.node;
-            for (int step = 0; step < 8 && s.approach.size() <= wanted; ++step) {
+            for (int step = 0; step < 8; ++step) {
                 const auto* out = in.out(at, -s.dir);
                 if (out[0] == no_edge || out[1] != no_edge) break;
                 const auto sec = in.edges[out[0]].section;
                 if (s.approach.empty() || s.approach.back() != sec) {
-                    if (s.approach.size() == wanted) break;
+                    const bool plain = in.sections[ix(sec)].plain();
+                    if (found == wanted && !plain) break;
                     s.approach.push_back(sec);
+                    if (!plain) ++found;
                 }
                 at = in.far_node(out[0], -s.dir);
             }
