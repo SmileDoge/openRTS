@@ -500,7 +500,7 @@ LabelCount count_texts(const Layout& layout, const LabelView& view, std::vector<
     for (const auto& s : layout.switches) {
         const auto at = G(s.at);
         const auto plus = G(s.plus);
-        const auto minus = G(s.minus);
+        const auto minus = G(layout.number_away_from(s));
         const double lp = std::max(1e-6, std::hypot(plus[0] - at[0], plus[1] - at[1]));
         const double ux = (plus[0] - at[0]) / lp, uy = (plus[1] - at[1]) / lp;
         double nx = -uy, ny = ux;

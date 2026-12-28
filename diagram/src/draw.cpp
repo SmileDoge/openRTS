@@ -845,7 +845,7 @@ Geometry draw(ImDrawList* list, const ImRect& rect, const Layout& layout, const 
         if (nd) col = named("nodata");
         if (state.local) col = named("local");
         const ImVec2 plus = G(s.plus);
-        const ImVec2 minus = G(s.minus);
+        const ImVec2 minus = G(layout.number_away_from(s));
         const float lp = std::max(1e-6f, length(plus - at));
         const ImVec2 u = (plus - at) * (1.0f / lp);
         ImVec2 n{-u.y, u.x};

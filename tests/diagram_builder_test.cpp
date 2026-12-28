@@ -1329,6 +1329,15 @@ void okolicy_mains(core::Vfs& vfs) {
         const auto* sw = built.layout.find_switch(number);
         check(s42 && sw && std::abs(sw->at.y - s42->at.y) < 0.5, std::string("Околицы: switch ") + number + " level with 42");
     }
+    // A slip's numbers in its wide angles: each away from the other line's switch at its end, not on the
+    // side a rounding error took (112 over 110's mark in one scale, by its own line in another).
+    for (const auto& [one, other] : {std::pair{"110", "112"}, std::pair{"122", "120"}, std::pair{"108", "106"}, std::pair{"124", "118"}, std::pair{"26", "24"},
+                                     std::pair{"34", "32"}}) {
+        const auto *a = built.layout.find_switch(one), *b = built.layout.find_switch(other);
+        const auto same = [](const diagram::Point p, const diagram::Point q) { return std::hypot(p.x - q.x, p.y - q.y) < 1e-6; };
+        check(a && b && same(built.layout.number_away_from(*a), b->at) && same(built.layout.number_away_from(*b), a->at),
+              std::string("Околицы: the numbers of the slip's ") + one + " and " + other + " away from one another");
+    }
 }
 
 void content(const std::string& root) {

@@ -55,6 +55,17 @@ const SwitchGlyph* Layout::switch_at(const Point p) const noexcept {
     return nullptr;
 }
 
+Point Layout::number_away_from(const SwitchGlyph& sw) const noexcept {
+    constexpr double eps = 1e-6;
+    const auto side = [&](const Point p) { return (sw.plus.x - sw.at.x) * (p.y - sw.at.y) - (sw.plus.y - sw.at.y) * (p.x - sw.at.x); };
+    if (std::abs(side(sw.minus)) > eps) return sw.minus;
+    for (const auto& other : switches)
+        if (std::hypot(other.minus.x - sw.minus.x, other.minus.y - sw.minus.y) < eps && (other.at.x - sw.minus.x) * (sw.at.x - sw.minus.x) > 0.0 &&
+            std::abs(side(other.at)) > eps)
+            return other.at;
+    return sw.minus;
+}
+
 Branch Layout::branch_of(const SwitchGlyph& sw, const Point from, const Point to) noexcept {
     const double dx = to.x - from.x;
     const double dy = to.y - from.y;

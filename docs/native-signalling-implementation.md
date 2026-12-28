@@ -4749,7 +4749,11 @@ numbers and the infrastructure hash stay as they were.
   14, rows climbed over one 4521 → 4454, main lines' steps 57 as before. A
   route loads longer by it, by 0.5 to 2.1 s of all its stations' time; the
   slowest station takes 2.9 s instead of 1.5. `Report::slips`,
-  `Report::Climbs::humps`; `--layout` and `--all` print them.
+  `Report::Climbs::humps`; `--layout` and `--all` print them. A slip's four
+  numbers stand in its two wide angles, each away from the other line's
+  switch at the same end (`Layout::number_away_from`): a slip's minus way
+  runs along the plus one to its middle, and a rounding error chose the side
+  before. Texts over a line on the 259 consoles: 118 → 61.
 - *Labels over one another on a console, as a fault* (all routes'
   consoles against v0.77.0, `openrts-signalling --all --console`, the
   window's overlapping labels: 15 → 17; worse Краснодар-1 0 → 1,
