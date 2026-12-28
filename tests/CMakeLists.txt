@@ -887,6 +887,16 @@ if(TARGET openrts_signalling_route AND TARGET openrts_server)
         add_test(NAME openrts.content.signalling_server COMMAND openrts_signalling_server_test "${OPENRTS_TEST_ROOT}")
     endif()
 endif()
+# The route's own signals compared with the interlocking's (server/src/signalling_compare.cpp).
+if(TARGET openrts_signalling_route AND TARGET openrts_server)
+    add_executable(openrts_signalling_compare_test signalling_compare_test.cpp)
+    openrts_configure_target(openrts_signalling_compare_test)
+    target_link_libraries(openrts_signalling_compare_test PRIVATE openrts_server openrts_signalling_route openrts_signalling_sim openrts_simulation openrts_formats openrts_core openrts_text)
+    add_test(NAME openrts.signalling_compare COMMAND openrts_signalling_compare_test)
+    if(OPENRTS_TEST_ROOT)
+        add_test(NAME openrts.content.signalling_compare COMMAND openrts_signalling_compare_test "${OPENRTS_TEST_ROOT}")
+    endif()
+endif()
 
 # The legacy DLL host end to end with its fake locomotive DLL (no RTS content needed).
 if(TARGET openrts_dllhost32)

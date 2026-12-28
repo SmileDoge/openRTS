@@ -65,6 +65,7 @@ class Room;
 namespace openrts::server {
 
 class GameServer;
+class SignallingCompare;
 
 class SignallingRouteHost {
 public:
@@ -134,6 +135,11 @@ public:
     void detach_console(std::uint32_t user);
     [[nodiscard]] std::size_t switches_bound() const noexcept;
     [[nodiscard]] std::size_t signals_bound() const noexcept;
+    // The route's own signals compared with the interlocking's (signalling_compare.hpp;
+    // --signalling-compare, console: signalling compare): off until asked for, and it only looks.
+    // The answer is for the console.
+    std::string compare(bool on);
+    [[nodiscard]] const SignallingCompare* comparison() const noexcept; // null: off
     // A step's time: the mean and the longest, ms.
     [[nodiscard]] std::pair<double, double> step_ms() const noexcept;
 

@@ -458,6 +458,7 @@ if(OPENRTS_BUILD_VIEWER)
         # And the interlocking on its own route (--signalling-route,
         # server/src/signalling_route_host.cpp).
         target_sources(openrts_server PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/server/src/signalling_route_host.cpp"
+                                              "${CMAKE_CURRENT_SOURCE_DIR}/server/src/signalling_compare.cpp"
                                               "${CMAKE_CURRENT_SOURCE_DIR}/server/src/train_sheets.cpp")
         target_link_libraries(openrts_server PRIVATE openrts_signalling_route openrts_etsng)
         target_compile_definitions(openrts_server PRIVATE OPENRTS_SERVER_SIGNALLING=1)

@@ -2093,6 +2093,20 @@ bool SignalSystem::unit_pinned(const std::uint32_t unit) const {
     return dispatched_ && unit < d.pinned.size() && d.pinned[unit];
 }
 
+bool SignalSystem::unit_held(const std::uint32_t unit) const {
+    const auto& d = impl_->dispatch;
+    return dispatched_ && unit < d.held.size() && d.held[unit] != 0;
+}
+
+std::optional<std::uint32_t> SignalSystem::unit_next(const std::uint32_t unit) const {
+    const auto& d = impl_->dispatch;
+    if (!dispatched_ || unit >= d.chains.size()) return std::nullopt;
+    const auto& chain = d.chains[unit];
+    for (std::size_t k = 1; k < chain.size(); ++k)
+        if (chain[k].min_function == static_cast<int>(formats::SignalFunction::normal)) return chain[k].object;
+    return std::nullopt;
+}
+
 void SignalSystem::set_unit_mode(const std::uint32_t unit, const UnitMode mode) {
     auto& d = impl_->dispatch;
     if (!dispatched_ || unit >= d.mode.size()) return;

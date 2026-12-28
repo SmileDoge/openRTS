@@ -6034,6 +6034,16 @@ handshake and framing on the server's side), `docs/arm-web.md`. Changed:
 
 ### Stage 5: native signals in play
 
+**Built 2026-12-28, the first step: the comparison.** Before the
+interlocking lights anything by itself, `--signalling-compare` writes down
+where the route's signals and its own differ, with the cause and what each
+of them saw (server.md, "The two signallings compared"). It only looks. An
+hour of game time on three routes with trains, shunting, cancels and
+stretches turned (seed 28): of the pictures that stood 2 s the same were
+79 % on Kuban, 83 % on Novokuznetsk, 71 % on Kievskij hod. Most of the
+rest are the route's block signals lit against the stretch's direction.
+Neither side counts as the right one.
+
 **Builds.** A route in native mode (the whole route: `signalling.json5`
 with `mode: openrts`), signals opened only by the interlocking, AB-3, AB-4,
 ALSO, stretches with directions, ALS codes by section, invitation (route and

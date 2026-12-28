@@ -3306,6 +3306,7 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"The interlocking on the route, for the dispatchers' АРМ (experimental)", "Централизация на сервере для пульта ДСП и ДНЦ (АРМ, пробная)"},
         {"The server itself keeps the stations' routes, switches and signals under the players' trains. Needed for the dispatchers' console (АРМ) to show the stations.",
          "Маршруты, стрелки и светофоры станций под поездами игроков держит сам сервер. Нужно, чтобы пульт ДСП и ДНЦ (АРМ) показывал станции."},
+        {"Compare the route's signals with openRTS's and keep a journal (for testers)", "Сравнивать светофоры карты и openRTS, вести журнал (для тестеров)"},
         {"Off: signals and routes work as in RTS; the dispatchers' console (АРМ) shows no stations.",
          "Выключено: светофоры и маршруты работают как в RTS, пульт ДСП и ДНЦ (АРМ) станций не покажет."},
         {"Log", "Журнал"},

@@ -312,6 +312,11 @@ public:
     [[nodiscard]] formats::SignalAspect unit_aspect(std::uint32_t unit) const;
     // The dispatcher chose its aspect (RTS +17): a route does not open it.
     [[nodiscard]] bool unit_pinned(std::uint32_t unit) const;
+    // An aspect is held on it (hold_aspect): no script of it runs.
+    [[nodiscard]] bool unit_held(std::uint32_t unit) const;
+    // The unit whose aspect its scripts read as the next train signal's
+    // (next_sig_lr of NORMAL) as the junctions stand; nothing: none ahead.
+    [[nodiscard]] std::optional<std::uint32_t> unit_next(std::uint32_t unit) const;
     // A mode (the console's "open" / "automatic block", a route, a type's
     // switch): its heads run at once with it (0x40CD40); manual then holds
     // what they give with `enabled` 0. Unpins it. A manual unit that only

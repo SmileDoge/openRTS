@@ -2,6 +2,7 @@
 
 #include <openrts/server/signalling_route_host.hpp>
 
+#include <openrts/server/signalling_compare.hpp>
 #include <openrts/core/core.hpp>
 #include <openrts/core/json5.hpp>
 #include <openrts/core/virtual_path.hpp>
@@ -66,11 +67,15 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
     simulation::SignalSystem* signals = nullptr;
     std::filesystem::path data;
 
+    std::string route; // its folder's name
+
     std::shared_ptr<const sg::RouteLine> line;
     // The line as the consoles take it, and its room: the interlocking (the room's simulator
     // keeps the World, its field given here), the seats, each console's session.
     std::shared_ptr<const sim::Line> console_line;
     std::unique_ptr<sim::Room> room;
+    // The route's signals beside the interlocking's; null: not compared. After the room: it looks at its World.
+    std::unique_ptr<SignallingCompare> comparison;
     std::unique_ptr<sg::OccupancyBuilder> occupancy;
     sg::Field field;
     std::vector<sim::LineTrain> trains;
@@ -1048,6 +1053,7 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
             }
             step_ways();
             write_game();
+            if (comparison) comparison->look(start_s);
         } else if (room->step_wanted()) {
             // A seat taken or left while the game stands takes its tick.
             read_field();
@@ -1363,13 +1369,6 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
     }
 
     [[nodiscard]] std::string snapshot() {
-        namespace canon = sg::canon;
-        auto v = canon::object();
-        canon::put(v, "format", canon::number(sg::format_version));
-        canon::put(v, "rules", canon::number(sg::rules_version));
-        canon::put(v, "infra", canon::text(infra().hash));
-        canon::put(v, "time", canon::text(sg::clock_text(state().tick, start_s)));
-        canon::put(v, "world", world().save());
         const std::time_t at = std::time(nullptr);
         std::tm local{};
 #ifdef _WIN32
@@ -1384,10 +1383,27 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
         std::filesystem::create_directories(folder, ec);
         const auto file = folder / name;
         std::ofstream f(file, std::ios::binary);
-        const auto text = sg::canonical_text(v);
+        const auto text = snapshot_text(world(), start_s);
         f.write(text.data(), static_cast<std::streamsize>(text.size()));
         if (!f) return trf("the interlocking's snapshot is not written: %s", core::path_text(file).c_str());
         return trf("the interlocking's snapshot: %s (%.1f kB)", core::path_text(file).c_str(), static_cast<double>(text.size()) / 1000.0);
+    }
+
+    // The route's own signals beside the interlocking's (signalling_compare.hpp).
+    [[nodiscard]] std::string compare(const bool on) {
+        if (!on) {
+            if (!comparison) return tr("the two signallings are not compared");
+            comparison->finish();
+            const auto text = comparison->status();
+            comparison.reset();
+            return text + '\n' + tr("the comparison is over");
+        }
+        if (comparison) return comparison->status();
+        if (!signals || !signals->dispatched())
+            return tr("the interlocking on the route: the route's signals are not the server's to run, the game's signals stay as they are");
+        comparison = std::make_unique<SignallingCompare>(world(), line->binding, *signals, data / "signalling", route, SignallingCompare::Options{});
+        return trf("the route's signals and the interlocking's are compared: %zu signals; the journal of the differences: %s",
+                   comparison->totals().signals, core::path_text(comparison->journal()).c_str());
     }
 
     [[nodiscard]] std::string command(const std::vector<std::string>& words) {
@@ -1396,11 +1412,18 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
         const auto word = words.size() > 1 ? core::fold_case(words[1]) : std::string();
         const auto help = [] {
             return std::string(tr("signalling [stations | trains | routes <station> [<signal>] | route <station> <signal> <end> [shunt] [В1 …] | cancel <station> "
-                                  "<signal> | switch <station> <number> plus|minus | seats | free <name> | auto <station>|all on|off | far <station>|all on|off | snapshot]: "
+                                  "<signal> | switch <station> <number> plus|minus | seats | free <name> | auto <station>|all on|off | far <station>|all on|off | snapshot | compare [on|off|report]]: "
                                   "the interlocking on the route; a station by its name, its beginning or its number in `signalling stations`"));
         };
         if (word.empty()) return status();
         if (word == "snapshot") return snapshot();
+        if (word == "compare") {
+            const auto what = words.size() > 2 ? core::fold_case(words[2]) : std::string();
+            if (what == "on" || what == "off") return compare(what == "on");
+            if (what == "report") return comparison ? comparison->report() : std::string(tr("the two signallings are not compared"));
+            if (!what.empty()) return help();
+            return comparison ? comparison->status() : std::string(tr("the two signallings are not compared"));
+        }
         if (word == "seats") return seats();
         if (word == "free" && words.size() >= 3) {
             for (const auto& p : room->people()) {
@@ -1708,6 +1731,7 @@ std::unique_ptr<SignallingRouteHost> SignallingRouteHost::start(GameServer& game
     auto& impl = *host->impl_;
     impl.signals = signals;
     impl.data = data;
+    impl.route = route;
     impl.line = built.line;
     const auto& in = impl.infra();
     // The line as the consoles take it: the same texts a console will read are read here first.
@@ -1813,6 +1837,14 @@ std::size_t SignallingRouteHost::switches_bound() const noexcept {
 
 std::size_t SignallingRouteHost::signals_bound() const noexcept {
     return impl_->lamps_bound;
+}
+
+std::string SignallingRouteHost::compare(const bool on) {
+    return impl_->compare(on);
+}
+
+const SignallingCompare* SignallingRouteHost::comparison() const noexcept {
+    return impl_->comparison.get();
 }
 
 std::pair<double, double> SignallingRouteHost::step_ms() const noexcept {
