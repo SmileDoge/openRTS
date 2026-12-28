@@ -173,6 +173,8 @@ struct Layout {
     // switches have theirs along the plus one as far as the slip's middle, to no side of it: there the other
     // line's switch at the same end, so that each number stands in one of the two wide angles.
     [[nodiscard]] Point number_away_from(const SwitchGlyph& sw) const noexcept;
+    // A double slip's switch: the other line's switch at the same end of it; else none.
+    [[nodiscard]] const SwitchGlyph* slip_partner(const SwitchGlyph& sw) const noexcept;
     // Which way of switch `sw` a piece from `from` (its point) towards `to` takes.
     [[nodiscard]] static Branch branch_of(const SwitchGlyph& sw, Point from, Point to) noexcept;
     // The track's direction at p (unit, x >= 0), from the pieces it lies on:

@@ -92,7 +92,10 @@ struct Edge {
 // curve to the line across. Laid out as one symbol: the level line's two
 // switches on its row, the other line's a row over it at one end and a row
 // under it at the other, its two pieces crossing as an X, the two ends
-// each in one column.
+// each in one column. The crossing line runs a step along the level one in
+// the middle, as a console on site has it: a slip, not a crossing without
+// switches (a photograph from the author of the consoles' rules, 2026-12-28).
+inline constexpr double slip_step = 0.4; // columns
 struct Slip {
     std::uint32_t lw = 0xFFFFFFFFu, le = 0xFFFFFFFFu; // the level line's switches, low s and high s
     std::uint32_t dw = 0xFFFFFFFFu, de = 0xFFFFFFFFu; // the crossing line's
@@ -407,7 +410,9 @@ struct Polyline {
     std::uint32_t edge = 0;
     std::vector<Point> points;
 };
-[[nodiscard]] std::vector<Polyline> drawn_edges(const Work& w);
+// With `slip_steps` a double slip's slanting line has its step (slip_step): the finished drawing's. The
+// faults are counted without it (a third line over a slip crosses the slanting one there, not lies on it).
+[[nodiscard]] std::vector<Polyline> drawn_edges(const Work& w, bool slip_steps = false);
 // The pairs of edges (the lower first) whose lines cross on site: the plan's lines, the same for
 // every drawing of the station (Work::real_edge_pairs).
 [[nodiscard]] std::set<std::pair<std::uint32_t, std::uint32_t>> real_crossing_edges(const Work& w);

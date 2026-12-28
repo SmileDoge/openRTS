@@ -55,15 +55,24 @@ const SwitchGlyph* Layout::switch_at(const Point p) const noexcept {
     return nullptr;
 }
 
-Point Layout::number_away_from(const SwitchGlyph& sw) const noexcept {
-    constexpr double eps = 1e-6;
-    const auto side = [&](const Point p) { return (sw.plus.x - sw.at.x) * (p.y - sw.at.y) - (sw.plus.y - sw.at.y) * (p.x - sw.at.x); };
-    if (std::abs(side(sw.minus)) > eps) return sw.minus;
+const SwitchGlyph* Layout::slip_partner(const SwitchGlyph& sw) const noexcept {
+    // Its minus way leaves it along its plus way; the other line's switch is a row off in its column, its ways
+    // so too, one of the two going to the other's row (another slip's switch may stand a row off as well).
+    const auto along_plus = [](const SwitchGlyph& s) {
+        const double px = s.plus.x - s.at.x, py = s.plus.y - s.at.y, mx = s.minus.x - s.at.x, my = s.minus.y - s.at.y;
+        return std::abs(px * my - py * mx) < 1e-6 && px * mx + py * my > 1e-6;
+    };
+    if (!along_plus(sw)) return nullptr;
     for (const auto& other : switches)
-        if (std::hypot(other.minus.x - sw.minus.x, other.minus.y - sw.minus.y) < eps && (other.at.x - sw.minus.x) * (sw.at.x - sw.minus.x) > 0.0 &&
-            std::abs(side(other.at)) > eps)
-            return other.at;
-    return sw.minus;
+        if (std::abs(other.at.x - sw.at.x) < 1e-6 && std::abs(std::abs(other.at.y - sw.at.y) - 1.0) < 1e-6 && (other.plus.x - other.at.x) * (sw.plus.x - sw.at.x) > 0.0 &&
+            (std::abs(sw.plus.y - other.at.y) < 1e-6 || std::abs(other.plus.y - sw.at.y) < 1e-6) && along_plus(other))
+            return &other;
+    return nullptr;
+}
+
+Point Layout::number_away_from(const SwitchGlyph& sw) const noexcept {
+    const auto* other = slip_partner(sw);
+    return other ? other->at : sw.minus;
 }
 
 Branch Layout::branch_of(const SwitchGlyph& sw, const Point from, const Point to) noexcept {
@@ -170,10 +179,8 @@ void Layout::finish() {
     // Inside a double slip its four switches' sections meet only on the drawing: no joint is there
     // (a console's photograph from a dispatcher among the testers, 2026-12-28).
     std::vector<const SwitchGlyph*> of_slips;
-    for (const auto& s : switches) {
-        const auto [m, aside] = along(s.minus, s.at, s.plus); // its minus way along its plus one, to the slip's middle
-        if (aside < 1e-6 && m > 1e-6 && m < 1.0 - 1e-6 && distance(number_away_from(s), s.minus) > 1e-9) of_slips.push_back(&s);
-    }
+    for (const auto& s : switches)
+        if (slip_partner(s)) of_slips.push_back(&s);
     const auto in_slip = [&](const Point p) {
         return std::any_of(of_slips.begin(), of_slips.end(), [&](const SwitchGlyph* s) {
             const auto [t, off] = along(p, s->at, s->minus);

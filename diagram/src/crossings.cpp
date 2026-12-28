@@ -115,7 +115,7 @@ void contacts(const Work& w, const Lines& l, const double eps, std::set<std::pai
 
 } // namespace
 
-std::vector<Polyline> drawn_edges(const Work& w) {
+std::vector<Polyline> drawn_edges(const Work& w, const bool slip_steps) {
     std::vector<Polyline> out;
     out.reserve(w.edges.size());
     for (std::uint32_t e = 0; e < w.edges.size(); ++e) {
@@ -135,9 +135,15 @@ std::vector<Polyline> drawn_edges(const Work& w) {
             const double xb = w.x[E.bend];
             push({xb, yl});
             push({xb + std::abs(yh - yl), yh});
+        } else if (slip_steps && E.slip_cross && std::abs(xh - xl - 2.0) < 1e-6 && std::abs(std::abs(yh - yl) - 2.0) < 1e-6) {
+            // A double slip's slanting line: a step along the level one in the middle (Slip).
+            push({xl + 1.0 - slip_step / 2, (yl + yh) / 2});
+            push({xh - 1.0 + slip_step / 2, (yl + yh) / 2});
         } else {
-            if (c1 > 0) push({xl + c1, h});
-            if (c2 > 0) push({xh - c2, h});
+            // Its curves: from the level line at the step's ends.
+            const double step = slip_steps && E.slip_curve && std::abs(xh - xl - 2.0) < 1e-6 && c1 <= 1.0 && c2 <= 1.0 ? slip_step / 2 : 0.0;
+            if (c1 > 0) push({xl + c1 - step, h});
+            if (c2 > 0) push({xh - c2 + step, h});
         }
         push({xh, yh});
         if (pl.points.size() == 1) pl.points.push_back(pl.points.front());

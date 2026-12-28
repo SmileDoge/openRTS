@@ -4758,7 +4758,8 @@ numbers and the infrastructure hash stay as they were.
   from the author of the consoles' rules). Where two crossovers cross, their
   switches' sections meet there, and an upright gap parts the two halves
   (`Layout::crossings`): no line over another, no strokes. Inside a double
-  slip no joint is drawn, only the level line and the slanting one. A
+  slip no joint is drawn, only the level line and the slanting one, which
+  runs a step along it in the middle (`slip_step`): a slip, not a crossing. A
   section's joint in a bent part of a line was drawn once on each of its
   stretches; now each stretch has its own metres (`LayoutSource::Piece`).
 - *Labels over one another on a console, as a fault* (all routes'

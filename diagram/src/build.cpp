@@ -539,7 +539,7 @@ void emit(Work& w, Layout& layout, LayoutSource& source) {
     layout = Layout{};
     source = LayoutSource{};
     layout.station = sl.station;
-    const auto lines = detail::drawn_edges(w);
+    const auto lines = detail::drawn_edges(w, true);
     const auto sw_section = [&](const std::uint32_t v) { return w.nodes[v].number + "СП"; };
     const auto is_switch = [&](const std::uint32_t v) { return w.nodes[v].kind == Node::Kind::switch_; };
     // A crossover that crosses another one on site: its two switches' sections meet at the crossing, there

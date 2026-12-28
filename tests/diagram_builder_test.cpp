@@ -300,6 +300,7 @@ struct SlipStation {
     Maker m;
     std::uint32_t lw = 0, le = 0, dw = 0, de = 0, s = 0;
     std::uint32_t level_west = 0; // the piece S–Lw
+    std::uint32_t across = 0;     // the crossing line's piece Dw–De
 };
 
 SlipStation slip_station() {
@@ -329,7 +330,7 @@ SlipStation slip_station() {
     st.level_west = m.edge(st.s, 2, st.lw, 0);
     // The slip: its through pieces (plus to plus), its curves (minus to minus).
     m.edge(st.lw, 1, st.le, 1);
-    m.edge(st.dw, 1, st.de, 1);
+    st.across = m.edge(st.dw, 1, st.de, 1);
     m.edge(st.lw, 2, st.de, 2);
     m.edge(st.dw, 2, st.le, 2);
     m.edge(st.le, 0, end5, 0, t5);
@@ -636,6 +637,15 @@ void synthetic() {
                   name + ": the crossing line a row under it at the west end (it comes from track 7), over it at the east");
             check(std::abs(dw->x - lw->x) < 1e-6 && std::abs(de->x - le->x) < 1e-6, name + ": each end's two switches in one column");
             check(le->x > lw->x, name + ": its ends apart, the X between them");
+            // The crossing line runs a step along the level one in the middle (a slip, not a crossing).
+            double step = 0.0;
+            for (std::size_t i = 0; i < built.layout.tracks.size(); ++i) {
+                const auto& t = built.layout.tracks[i];
+                if (built.source.pieces[i].edge != st.across || std::abs(t.a.y - lw->y) > 1e-6 || std::abs(t.b.y - lw->y) > 1e-6) continue;
+                step += std::abs(t.b.x - t.a.x);
+                check(std::abs((t.a.x + t.b.x) / 2 - (lw->x + le->x) / 2) < 0.21, name + ": the crossing line's step in its middle");
+            }
+            check(step > 0.3 && step < 0.5, name + ": the crossing line a step along the level one (" + std::to_string(step) + " columns)");
             // The level piece behind it: on the level line's row, S on it, joined at both its ends.
             check(std::abs(sw->y - lw->y) < 1e-6, name + ": S on the level line's row (the piece S–slip level)");
             bool from_s = false, to_slip = false, level = true;
