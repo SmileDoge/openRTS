@@ -26,6 +26,7 @@ struct Atom {
     double s_lo = 0.0, s_hi = 0.0;
     double mid = 0.0; // its piece's middle along the station (a node: its own s)
     std::uint32_t touch[2] = {none, none};
+    std::uint32_t run = none; // the line it is a piece of (none: a node)
 };
 
 bool shares(const Atom& a, const Atom& b) {
@@ -299,6 +300,15 @@ void assign_columns(Work& w, const std::vector<double>* order) {
         } else
             piece_ends.emplace(w.low(E), w.high(E));
     }
+    // Lines that cross on site have no order between them on a row they share, they meet somewhere there:
+    // in the drawings tried so (build.cpp).
+    std::set<std::pair<std::uint32_t, std::uint32_t>> crossing;
+    if (w.free_crossings && w.real_edge_pairs)
+        for (const auto& [a, b] : *w.real_edge_pairs)
+            if (const auto ra = w.edges[a].run, rb = w.edges[b].run; ra != rb) crossing.insert({std::min(ra, rb), std::max(ra, rb)});
+    const auto cross_on_site = [&](const Atom& a, const Atom& b) {
+        return a.run != none && b.run != none && crossing.contains({std::min(a.run, b.run), std::max(a.run, b.run)});
+    };
     std::map<int, std::vector<Atom>> rows;
     for (std::uint32_t v = 0; v < N; ++v) {
         const auto& n = w.nodes[v];
@@ -319,6 +329,7 @@ void assign_columns(Work& w, const std::vector<double>* order) {
         if (E.bend != none) {
             const int d = std::abs(rh - rl);
             Atom first;
+            first.run = E.run;
             first.var_lo = L;
             first.var_hi = E.bend;
             first.s_lo = w.nodes[L].s;
@@ -329,6 +340,7 @@ void assign_columns(Work& w, const std::vector<double>* order) {
             rows[rl].push_back(first);
             for (int j = 1; j < d; ++j) {
                 Atom a;
+                a.run = E.run;
                 a.var_lo = a.var_hi = E.bend;
                 a.c_lo = a.c_hi = j;
                 a.s_lo = a.s_hi = E.bend_s;
@@ -336,6 +348,7 @@ void assign_columns(Work& w, const std::vector<double>* order) {
                 rows[rl + (rh > rl ? j : -j)].push_back(a);
             }
             Atom last;
+            last.run = E.run;
             last.var_lo = E.bend;
             last.c_lo = d;
             last.var_hi = H;
@@ -351,6 +364,7 @@ void assign_columns(Work& w, const std::vector<double>* order) {
         if (E.slip_cross || E.slip_curve) continue;
         const int c1 = std::abs(rl - E.home), c2 = std::abs(rh - E.home);
         Atom level;
+        level.run = E.run;
         level.var_lo = L;
         level.c_lo = c1;
         level.var_hi = H;
@@ -364,6 +378,7 @@ void assign_columns(Work& w, const std::vector<double>* order) {
         const int d1 = E.home > rl ? 1 : -1;
         for (int j = 1; j < c1; ++j) {
             Atom a;
+            a.run = E.run;
             a.var_lo = a.var_hi = L;
             a.c_lo = a.c_hi = j;
             a.s_lo = a.s_hi = w.nodes[L].s + 0.001 * j;
@@ -373,6 +388,7 @@ void assign_columns(Work& w, const std::vector<double>* order) {
         const int d2 = rh > E.home ? 1 : -1;
         for (int j = 1; j < c2; ++j) {
             Atom a;
+            a.run = E.run;
             a.var_lo = a.var_hi = H;
             a.c_lo = a.c_hi = -c2 + j;
             a.s_lo = a.s_hi = w.nodes[H].s - 0.001 * (c2 - j);
@@ -424,17 +440,41 @@ void assign_columns(Work& w, const std::vector<double>* order) {
             }
             if (!moved) break;
         }
-        for (std::size_t i = 0; i + 1 < atoms.size(); ++i) {
-            const auto& a = atoms[i];
-            const auto& b = atoms[i + 1];
+        const auto in_order = [&](const Atom& a, const Atom& b) {
             const double gap = shares(a, b) ? 0.0 : 1.0;
-            if (a.var_hi == b.var_lo) continue;
+            if (a.var_hi == b.var_lo) return;
             // Two ways into one switch on its row (the level one and a
             // diagonal's end): the level piece does not begin after the
             // switch it ends at. Such an order contradicted the piece itself,
             // and the labels' room between its ends was dropped with it.
-            if (piece_ends.contains({b.var_lo, a.var_hi})) continue;
+            if (piece_ends.contains({b.var_lo, a.var_hi})) return;
             add(a.var_hi, b.var_lo, a.c_hi - b.c_lo + gap, 1);
+        };
+        // Each before the next one; past the ones it crosses on site, before the first it does not.
+        for (std::size_t i = 0; i + 1 < atoms.size(); ++i) {
+            std::size_t j = i + 1;
+            while (j < atoms.size() && cross_on_site(atoms[i], atoms[j])) ++j;
+            if (j < atoms.size()) in_order(atoms[i], atoms[j]);
+            if (j == i + 1) continue;
+            std::size_t k = i + 1; // and the next one after the last before it that it does not cross
+            while (k > 0 && cross_on_site(atoms[k - 1], atoms[i + 1])) --k;
+            if (k > 0) in_order(atoms[k - 1], atoms[i + 1]);
+        }
+        // A diagonal among others on its way over the row: before the next line or node there past those
+        // diagonals too, and after the last one before them. The order of two diagonals side by side may
+        // contradict another row's and be dropped, their room to what stands beyond them with it
+        // (Околицы: the buffer of ТЧэ 59 on the way from 65 to 71).
+        if (w.free_crossings) {
+            const auto passing = [](const Atom& a) { return a.var_lo == a.var_hi && a.c_lo == a.c_hi && a.c_lo != 0.0; };
+            for (std::size_t i = 0; i < atoms.size(); ++i) {
+                if (!passing(atoms[i])) continue;
+                std::size_t next = i + 1;
+                while (next < atoms.size() && passing(atoms[next])) ++next;
+                if (next > i + 1 && next < atoms.size() && !cross_on_site(atoms[i], atoms[next])) in_order(atoms[i], atoms[next]);
+                std::size_t last = i;
+                while (last > 0 && passing(atoms[last - 1])) --last;
+                if (last < i && last > 0 && !cross_on_site(atoms[last - 1], atoms[i])) in_order(atoms[last - 1], atoms[i]);
+            }
         }
     }
     // A unit moved off a cut's row past the cut (rows.cpp) is still past it:

@@ -175,31 +175,109 @@ std::array<double, 2> leaving(const Work& w, const std::uint32_t e, const std::u
     return unit_vec(l.front(), along_line(l, d));
 }
 
-// The unit of the line a switch's stem leads on to, through the straight
-// ways (stem and plus) of the switches between, up to 160 m; -1 none.
-int line_unit(const Work& w, const std::uint32_t v) {
+// The run the line a switch's stem leads on to is (`is`), through the straight
+// ways (stem and plus) of the switches between, up to 160 m; none.
+template <class Is>
+std::uint32_t line_run(const Work& w, const std::uint32_t v, const Is& is) {
     std::uint32_t node = v;
     std::uint32_t next = w.nodes[v].ports[0];
     double walked = 0.0;
     for (int step = 0; step < 10 && next != none; ++step) {
         const auto r = w.edges[next].run;
-        if (r == none) return -1;
+        if (r == none) return none;
         const auto& R = w.runs[r];
-        if (R.unit >= 0) return R.unit;
+        if (is(R)) return r;
         walked += R.length;
-        if (walked > through_limit) return -1;
+        if (walked > through_limit) return none;
         const auto far = R.first == node ? R.last : R.first;
-        if (w.nodes[far].kind != Node::Kind::switch_) return -1;
+        if (w.nodes[far].kind != Node::Kind::switch_) return none;
         const auto e_far = R.first == node ? R.edges.back() : R.edges.front();
         const int p = port_of(w.nodes[far], e_far);
-        if (p != 0 && p != 1) return -1;
+        if (p != 0 && p != 1) return none;
         node = far;
         next = w.nodes[far].ports[p == 0 ? 1 : 0];
     }
-    return -1;
+    return none;
+}
+
+// Its unit; -1 none.
+int line_unit(const Work& w, const std::uint32_t v) {
+    const auto r = line_run(w, v, [](const Run& R) { return R.unit >= 0; });
+    return r == none ? -1 : w.runs[r].unit;
 }
 
 } // namespace
+
+std::size_t humps(const Work& w, const double metres) {
+    // The through piece of each slip's switch.
+    std::map<std::uint32_t, std::uint32_t> through;
+    for (const auto& sp : w.slips) {
+        through[sp.lw] = through[sp.le] = sp.level;
+        through[sp.dw] = through[sp.de] = sp.cross;
+    }
+    // The way on from switch v, straight, for one that comes by edge e.
+    const auto on = [&](const std::uint32_t v, const std::uint32_t e) -> std::uint32_t {
+        const auto& n = w.nodes[v];
+        if (n.kind != Node::Kind::switch_) return none;
+        const int p = port_of(n, e);
+        if (const auto t = through.find(v); t != through.end()) return p == 0 ? t->second : e == t->second ? n.ports[0] : none;
+        return p == 0 ? n.ports[1] : p == 1 ? n.ports[0] : none;
+    };
+    const auto row_past = [&](std::uint32_t v, std::uint32_t e, const int unit) -> std::optional<int> {
+        double walked = 0.0;
+        for (int step = 0; step < 10; ++step) {
+            const auto next = on(v, e);
+            if (next == none || w.edges[next].run == none) return std::nullopt;
+            const auto& R = w.runs[w.edges[next].run];
+            if (R.unit == unit) return std::nullopt;
+            if (R.unit >= 0) return w.units[static_cast<std::size_t>(R.unit)].row;
+            walked += R.length;
+            if (walked > through_limit) return std::nullopt;
+            const bool first = R.first == v;
+            e = first ? R.edges.back() : R.edges.front();
+            v = first ? R.last : R.first;
+        }
+        return std::nullopt;
+    };
+    std::size_t sum = 0;
+    for (std::size_t u = 0; u < w.units.size(); ++u) {
+        const auto& U = w.units[u];
+        if (U.s_hi - U.s_lo >= metres) continue;
+        std::optional<int> west, east;
+        double s_west = 1e300, s_east = -1e300;
+        for (const auto r : U.runs) {
+            const auto& R = w.runs[r];
+            if (R.first == R.last) continue;
+            for (const bool first : {true, false}) {
+                const auto v = first ? R.first : R.last;
+                const double s = w.nodes[v].s;
+                const auto row = row_past(v, end_edge(R, v, first), static_cast<int>(u));
+                if (!row) continue;
+                if (s <= w.nodes[first ? R.last : R.first].s) {
+                    if (s < s_west) {
+                        s_west = s;
+                        west = row;
+                    }
+                } else if (s > s_east) {
+                    s_east = s;
+                    east = row;
+                }
+            }
+        }
+        if (!west || !east) continue;
+        const int a = U.row - *west, b = U.row - *east;
+        if (a * b > 0) sum += static_cast<std::size_t>(std::min(std::abs(a), std::abs(b)));
+    }
+    // A line that goes over a slip's level line to cross it from there, with no stretch of its own on the row
+    // over it (Матвеев Курган's 7-3 up over 6 and down again at 17-21): what it goes too far at either end.
+    for (const auto& sp : w.slips) {
+        if (sp.unit < 0) continue;
+        const int level = w.units[static_cast<std::size_t>(sp.unit)].row;
+        if (const auto west = row_past(sp.dw, sp.cross, -2)) sum += static_cast<std::size_t>(std::max(0, sp.side * (level + sp.side - *west)));
+        if (const auto east = row_past(sp.de, sp.cross, -2)) sum += static_cast<std::size_t>(std::max(0, sp.side * (*east - level + sp.side)));
+    }
+    return sum;
+}
 
 double geo_row(const Work& w, const std::array<double, 2>& p, const double s) {
     struct Cand {
@@ -308,6 +386,41 @@ void find_runs(Work& w) {
     }
 }
 
+void set_slip_lines(Work& w, Slip& sp, const std::uint32_t level, const std::uint32_t crossing) {
+    sp.level = level;
+    sp.cross = crossing;
+    const auto& EL = w.edges[level];
+    const auto& ED = w.edges[crossing];
+    sp.lw = w.low(EL);
+    sp.le = w.high(EL);
+    sp.dw = w.low(ED);
+    sp.de = w.high(ED);
+    // Where the crossing line's low end lies from the level line: over it, a row up.
+    const auto& lw = w.nodes[sp.lw];
+    const auto& le = w.nodes[sp.le];
+    const auto& dw = w.nodes[sp.dw];
+    const auto t = unit_vec({lw.x, lw.z}, {le.x, le.z});
+    sp.side = cross(t, {dw.x - lw.x, dw.z - lw.z}) >= 0.0 ? +1 : -1;
+    w.edges[level].slip_cross = false;
+    w.edges[crossing].slip_cross = true;
+}
+
+bool slip_ways_cross(const Work& w, const Slip& a, const Slip& b) {
+    if (!w.real_edge_pairs) return false;
+    const auto ways = [&](const Slip& sp) {
+        std::array<std::uint32_t, 2> out{none, none};
+        for (const int k : {0, 1})
+            if (const auto e = w.nodes[k == 0 ? sp.dw : sp.de].ports[0]; e != none) out[static_cast<std::size_t>(k)] = w.edges[e].run;
+        return out;
+    };
+    const auto of_a = ways(a), of_b = ways(b);
+    const auto in = [](const std::array<std::uint32_t, 2>& runs, const std::uint32_t r) { return r != none && (runs[0] == r || runs[1] == r); };
+    return std::any_of(w.real_edge_pairs->begin(), w.real_edge_pairs->end(), [&](const auto& p) {
+        const auto r1 = w.edges[p.first].run, r2 = w.edges[p.second].run;
+        return (in(of_a, r1) && in(of_b, r2)) || (in(of_a, r2) && in(of_b, r1));
+    });
+}
+
 void find_slips(Work& w) {
     w.slips.clear();
     for (auto& e : w.edges) e.slip_cross = e.slip_curve = false;
@@ -405,27 +518,13 @@ void find_slips(Work& w) {
             if (t2 < t1) std::swap(level, crossing);
         }
         Slip sp;
-        sp.level = level;
-        sp.cross = crossing;
         // The other two pieces: the slip's curves.
         int k = 0;
         for (const auto e : {va, vb, ua, ub})
             if (e != p1 && e != p2 && k < 2) sp.curves[k++] = e;
-        const auto& EL = w.edges[level];
-        const auto& ED = w.edges[crossing];
-        sp.lw = w.low(EL);
-        sp.le = w.high(EL);
-        sp.dw = w.low(ED);
-        sp.de = w.high(ED);
-        // Where the crossing line's low end lies from the level line: over it, a row up.
-        const auto& lw = w.nodes[sp.lw];
-        const auto& le = w.nodes[sp.le];
-        const auto& dw = w.nodes[sp.dw];
-        const auto t = unit_vec({lw.x, lw.z}, {le.x, le.z});
-        sp.side = cross(t, {dw.x - lw.x, dw.z - lw.z}) >= 0.0 ? +1 : -1;
+        set_slip_lines(w, sp, level, crossing);
         sp.s_lo = std::min({w.nodes[v].s, w.nodes[a].s, w.nodes[b].s, w.nodes[u].s});
         sp.s_hi = std::max({w.nodes[v].s, w.nodes[a].s, w.nodes[b].s, w.nodes[u].s});
-        w.edges[crossing].slip_cross = true;
         for (const auto c : sp.curves)
             if (c != none) w.edges[c].slip_curve = true;
         for (const auto x : {v, a, b, u}) taken[x] = 1;
@@ -1013,6 +1112,27 @@ void assign_rows(Work& w) {
         }
     }
     }
+    // A double slip's level line goes straight on through it, whatever the two lines at its sides are
+    // (Околицы 2026-12-28: 43 and 64 at 122-110, two tracks; the slip drawn as a crossover then, and its
+    // other line, 128-112, over the first one a second time, where nothing crosses it on site).
+    // Where no line runs on from it, its other line is the level one.
+    if (w.join_slips)
+        for (auto& sp : w.slips) {
+            const auto body = [&](const std::uint32_t v) { return line_run(w, v, [](const Run& R) { return R.body; }); };
+            auto west = body(sp.lw), east = body(sp.le);
+            if (west == none && east == none) {
+                west = body(sp.dw);
+                east = body(sp.de);
+                if (west == none && east == none) continue;
+                set_slip_lines(w, sp, sp.cross, sp.level);
+            }
+            if (west == none || east == none) continue;
+            const auto a = find(west), b = find(east);
+            if (a == b || !overlap_ok(a, b)) continue;
+            parent[a] = b;
+            members[b].insert(members[b].end(), members[a].begin(), members[a].end());
+            members[a].clear();
+        }
     w.units.clear();
     std::map<std::uint32_t, int> unit_of_root;
     for (std::uint32_t ri = 0; ri < w.runs.size(); ++ri) {
@@ -1242,10 +1362,14 @@ void assign_rows(Work& w) {
             if (static_cast<int>(o) == sp.unit) continue;
             const auto& O = w.units[o];
             if (O.s_hi <= sp.s_lo + 1.0 || O.s_lo >= sp.s_hi - 1.0) continue;
+            // Another slip's level line, their ways crossing: a row more.
+            const bool pair = w.join_slips && std::any_of(w.slips.begin(), w.slips.end(), [&](const Slip& other) {
+                return other.unit == static_cast<int>(o) && slip_ways_cross(w, sp, other);
+            });
             bool found = false;
             for (auto& c : candidates)
                 if ((c.below == sp.unit && c.above == static_cast<int>(o)) || (c.above == sp.unit && c.below == static_cast<int>(o))) {
-                    c.gap = 2;
+                    c.gap = std::max(c.gap, pair ? 3 : 2);
                     found = true;
                 }
             if (found) continue;
@@ -1259,7 +1383,7 @@ void assign_rows(Work& w) {
             cand.distance = std::abs(c);
             cand.strength = 1.0;
             cand.weak = false;
-            cand.gap = 2;
+            cand.gap = pair ? 3 : 2;
             candidates.push_back(cand);
         }
     }

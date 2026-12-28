@@ -42,6 +42,8 @@ constexpr Cost main_bend = 1500;   // its step where that brings its neighbours 
 constexpr int taller = 24;                // the rows the station may grow by for its main lines, each way
 constexpr Cost climb_cost = 40;           // a way's row over the first between the lines at its ends, metre-rows
 
+constexpr Cost hump_cost = 400;           // a row of a hump (humps), metre-rows
+
 constexpr double near_least = 2.5, near_side = 8.0; // metres across (spacing_gaps')
 
 } // namespace
@@ -276,6 +278,12 @@ Rows::Rows(const Work& from, const std::vector<NearRuns>& near, const HeldFaults
         return p;
     };
     // The order: pieces beside each other over 15 m (rows.cpp, the relations) keep who is above whom; two rows by a slip.
+    // Three between two slips' lines whose ways cross.
+    std::vector<std::pair<const Slip*, const Slip*>> slip_pairs;
+    if (from.join_slips)
+        for (std::size_t i = 0; i < from.slips.size(); ++i)
+            for (std::size_t j = i + 1; j < from.slips.size(); ++j)
+                if (from.slips[i].unit != from.slips[j].unit && slip_ways_cross(from, from.slips[i], from.slips[j])) slip_pairs.emplace_back(&from.slips[i], &from.slips[j]);
     under.assign(N, std::vector<char>(N, 0));
     for (std::size_t i = 0; i < N; ++i)
         for (std::size_t j = 0; j < N; ++j) {
@@ -286,6 +294,9 @@ Rows::Rows(const Work& from, const std::vector<NearRuns>& near, const HeldFaults
                 if ((sp.unit == a.unit || sp.unit == b.unit) && b.row - a.row >= 2 && overlap(a.s_lo, a.s_hi, sp.s_lo, sp.s_hi) > -1.0 &&
                     overlap(b.s_lo, b.s_hi, sp.s_lo, sp.s_hi) > -1.0)
                     least = 2;
+            const auto holds = [&](const Piece& piece, const Slip& sp) { return piece.unit == sp.unit && overlap(piece.s_lo, piece.s_hi, sp.s_lo, sp.s_hi) > -1.0; };
+            for (const auto& [p, q] : slip_pairs)
+                if (b.row - a.row >= 3 && ((holds(a, *p) && holds(b, *q)) || (holds(a, *q) && holds(b, *p)))) least = 3;
             under[i][j] = static_cast<char>(least);
         }
     // And the units ordered though nowhere beside each other (a switch's two branches, a line past a cut).
@@ -422,6 +433,7 @@ Rows::Rows(const Work& from, const std::vector<NearRuns>& near, const HeldFaults
                 if (fresh) p.order = false;
                 const int was = std::abs(pieces[static_cast<std::size_t>(k)].row - pieces[static_cast<std::size_t>(last)].row);
                 p.step.emplace_back(level ? 0 : was, straighten ? main_step : main_bend);
+                if (from.main_joints && !from.main_joints->contains({static_cast<std::uint32_t>(l), static_cast<std::uint32_t>(n)})) p.step.emplace_back(was, main_step);
             }
             last = k;
         }
@@ -721,6 +733,14 @@ std::optional<Work> close_climbs(const Work& from, const std::vector<NearRuns>& 
     // Only the switches with no line of their own moved: nothing to draw.
     if (std::equal(was.begin(), was.begin() + static_cast<std::ptrdiff_t>(rows.under.size()), row.begin())) return std::nullopt;
     return on_units(from, rows, row, moves);
+}
+
+long long rows_cost(const Work& w, const std::vector<std::vector<std::uint32_t>>& mains) {
+    const auto row_of = [&](const std::uint32_t r) { return w.units[static_cast<std::size_t>(w.runs[r].unit)].row; };
+    double empty = 0.0;
+    for (const auto& n : near_runs(w)) empty += n.metres * std::max(0, row_of(n.above) - row_of(n.below) - 1);
+    return static_cast<Cost>(std::llround(empty)) + climb_cost * static_cast<Cost>(climbs(w)) + main_bend * static_cast<Cost>(main_steps(w, mains)) +
+           hump_cost * static_cast<Cost>(humps(w, shortest_hump));
 }
 
 std::size_t climbs(const Work& w) {

@@ -330,8 +330,16 @@ struct Report {
         };
         Result result = Result::none;
         std::size_t rows = 0, rows_left = 0, tries = 0;
+        std::size_t humps = 0; // of a line that goes up and comes back by its straight ways, or down
     };
     Climbs climbs;
+    // The double slips and which of their two lines is level (a dispatcher among the testers, 2026-12-28,
+    // on Околицы's 24/26/32/34: held by track 65 it took the way from 42 up four rows; build.cpp): `better`
+    // of them would have their rows cost less turned, the drawings tried so, the slips turned on this one.
+    struct Slips {
+        std::size_t found = 0, better = 0, tries = 0, turned = 0;
+    };
+    Slips slips;
 };
 
 // What each drawn thing stands for: the keys stage 1 joins its sections,

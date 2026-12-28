@@ -12,6 +12,7 @@
 #include <cstdlib>
 #include <chrono>
 #include <cmath>
+#include <future>
 #include <map>
 #include <memory>
 #include <optional>
@@ -761,26 +762,28 @@ void emit(Work& w, Layout& layout, LayoutSource& source) {
     layout.finish();
 }
 
-} // namespace
+// A station's drawing, its slips' lines given (build() below: `prepared`, and what its report has so far),
+// and what its rows cost (detail::rows_cost).
+struct Drawing {
+    BuildResult result;
+    long long rows_cost = 0;
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> joints; // where its main lines step (detail::main_steps)
+    std::size_t slips = 0; // drawn as slips
+    bool given_up = false; // left halfway, worse than the faults it had to keep to: nothing of it holds
+};
 
-BuildResult build(const Slice& slice, const std::span<const Edit> edits, const BuildOptions& options) {
-    const auto started = std::chrono::steady_clock::now();
-    BuildResult out;
+// With `most`: extra crossings, bad switches, overlaps. A drawing with more of any before its rows are
+// closed up is given up there: that no longer takes one away (259 stations, 2026-12-28).
+Drawing draw(const Work& prepared, const Report& found, const std::vector<std::vector<std::uint32_t>>& mains, const std::span<const Edit> edits,
+             const std::tuple<std::size_t, std::size_t, std::size_t>* const most_faults = nullptr) {
+    Drawing drawing;
+    BuildResult& out = drawing.result;
+    out.report = found;
     Report& rep = out.report;
-    Work w;
-    w.slice = &slice;
-    w.options = options;
+    Work w = prepared;
     w.report = &rep;
-    detail::prepare(w);
-    // The plan's crossings, the same for every drawing tried below (crossings.cpp): worked out once.
-    w.real_edge_pairs = std::make_shared<std::set<std::pair<std::uint32_t, std::uint32_t>>>(detail::real_crossing_edges(w));
-    detail::find_runs(w);
-    detail::find_slips(w);
-    const auto mains = detail::main_lines(w);
-    w.main_edges.assign(w.edges.size(), 0);
-    for (std::size_t e = 0; e < w.edges.size(); ++e)
-        for (const auto& line : mains)
-            if (w.edges[e].run != detail::none && std::find(line.begin(), line.end(), w.edges[e].run) != line.end()) w.main_edges[e] = 1;
+    const Slice& slice = *w.slice;
+    const BuildOptions options = w.options;
     // The rows two ways (dispatchers 2026-12-24, «Что происходит с
     // междупутьем?»): every line kept whole, and lines that may step a row at
     // a dead end's tail or a piece that curves away (rows.cpp, soft_joins:
@@ -1004,7 +1007,18 @@ BuildResult build(const Slice& slice, const std::span<const Edit> edits, const B
     // The rows kept, as they stood before their drawing: what the last step below starts from.
     Work rows_kept = w;
     Report rows_kept_rep = rep;
-    lay_out(w, rep);
+    if (most_faults) {
+        // Some go with the choice of the rows and the platforms' gaps, below: up to two of each here. Where
+        // many lines cross already (Нижневолжск: 32) none, its drawing takes a second and more.
+        const auto& [extra, bad, over] = *most_faults;
+        const Faults first{extra + (extra < 8 ? 2 : 0), bad + 2, over + 2};
+        if (!lay_out(w, rep, &first)) {
+            drawing.given_up = true;
+            return drawing;
+        }
+    } else {
+        lay_out(w, rep);
+    }
     if (try_soft) {
         std::tie(sr.extra_whole, sr.bad_whole, sr.overlaps_whole) = faults(w);
         soft_closed = detail::close_platform_gaps(soft, soft_gaps);
@@ -1225,6 +1239,10 @@ BuildResult build(const Slice& slice, const std::span<const Edit> edits, const B
     // fewer metres of near neighbours have an empty row between them (spacing_gaps). Where it has
     // faults the drawing kept has not, the lines at those keep the rows between them and the rows
     // are found again, six drawings at most.
+    if (most_faults && !no_worse(faults(w), *most_faults)) {
+        drawing.given_up = true;
+        return drawing;
+    }
     {
         using GapResult = Report::NearGaps::Result;
         Report::NearGaps ng;
@@ -1344,6 +1362,7 @@ BuildResult build(const Slice& slice, const std::span<const Edit> edits, const B
                 break;
             }
             rep.climbs = cl;
+            rep.climbs.humps = detail::humps(w, 300.0);
         }
         rep.near_gaps = ng;
         if (options.explain && before.first > 0) {
@@ -1357,14 +1376,15 @@ BuildResult build(const Slice& slice, const std::span<const Edit> edits, const B
             else detail::near_gap_reasons(rows_kept, near, held, ng.result == GapResult::kept, rep.near_gaps.gaps);
         }
     }
-    rep.main_lines.steps_left = detail::main_steps(w, mains);
+    drawing.rows_cost = detail::rows_cost(w, mains);
+    rep.main_lines.steps_left = detail::main_steps(w, mains, &drawing.joints);
+    drawing.slips = w.slips.size();
     rep.main_lines.turns = detail::main_turns(w, &rep.main_lines.turns_at);
     detail::count_crossings(w, rep);
     emit(w, out.layout, out.source);
     clear_platforms(out.layout, whole_view(out.layout, options));
     keep_label_sides(out, slice, options);
     if (options.spaced()) ease_label_pairs(out.layout, whole_view(out.layout, options));
-    rep.milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
 
     for (const auto& n : slice.nodes)
         if (n.kind == Slice::Node::Kind::switch_) ++rep.switches;
@@ -1395,7 +1415,126 @@ BuildResult build(const Slice& slice, const std::span<const Edit> edits, const B
     for (const auto& t : slice.tracks)
         if (!placed.contains(t.number) && !by_parts(t.number))
             rep.lines.push_back(ui::trf("track %s has no piece of its own on the diagram", t.number.c_str()));
+    return drawing;
+}
+
+// These of the station's double slips with their other line level.
+void turn_slips(Work& w, const std::vector<std::size_t>& turned) {
+    for (const auto k : turned) detail::set_slip_lines(w, w.slips[k], w.slips[k].cross, w.slips[k].level);
+}
+
+// The double slips' lines to try level (each: the slips turned): the slip whose rows cost the least
+// with its other line level, the second one, and as many of them together as cost less so; `better`: the
+// slips that cost less each by itself. By the rows as they are found (assign_rows), no columns: some
+// milliseconds each.
+std::vector<std::vector<std::size_t>> slips_to_turn(const Work& prepared, const std::vector<std::vector<std::uint32_t>>& mains, std::size_t& better) {
+    better = 0;
+    std::vector<std::vector<std::size_t>> out;
+    if (prepared.slips.empty()) return out;
+    const auto cost = [&](const std::vector<std::size_t>& turned) {
+        Work w = prepared;
+        w.report = nullptr;
+        w.join_slips = true;
+        turn_slips(w, turned);
+        detail::assign_rows(w);
+        detail::place_free_nodes(w);
+        return detail::rows_cost(w, mains);
+    };
+    const long long as_is = cost({});
+    std::vector<std::pair<long long, std::size_t>> each;
+    for (std::size_t k = 0; k < prepared.slips.size(); ++k)
+        if (const auto c = cost({k}); c < as_is) each.emplace_back(c, k);
+    std::sort(each.begin(), each.end());
+    better = each.size();
+    for (std::size_t k = 0; k < each.size() && k < 2; ++k) out.push_back({each[k].second});
+    if (each.size() < 2) return out;
+    std::vector<std::size_t> together{each.front().second};
+    long long least = each.front().first;
+    for (std::size_t k = 1; k < each.size(); ++k) {
+        together.push_back(each[k].second);
+        if (const auto c = cost(together); c < least) least = c;
+        else together.pop_back();
+    }
+    if (together.size() > 1) out.push_back(std::move(together));
     return out;
+}
+
+} // namespace
+
+BuildResult build(const Slice& slice, const std::span<const Edit> edits, const BuildOptions& options) {
+    const auto started = std::chrono::steady_clock::now();
+    Report found;
+    Work w;
+    w.slice = &slice;
+    w.options = options;
+    w.report = &found;
+    detail::prepare(w);
+    // The plan's crossings, the same for every drawing tried below (crossings.cpp): worked out once.
+    w.real_edge_pairs = std::make_shared<std::set<std::pair<std::uint32_t, std::uint32_t>>>(detail::real_crossing_edges(w));
+    detail::find_runs(w);
+    detail::find_slips(w);
+    const auto mains = detail::main_lines(w);
+    w.main_edges.assign(w.edges.size(), 0);
+    for (std::size_t e = 0; e < w.edges.size(); ++e)
+        for (const auto& line : mains)
+            if (w.edges[e].run != detail::none && std::find(line.begin(), line.end(), w.edges[e].run) != line.end()) w.main_edges[e] = 1;
+    // A double slip's level line is the one along the station's way there; the other one where the station
+    // lies better so (a dispatcher among the testers, 2026-12-28, on Околицы's 38-34: a dead-end track that
+    // must lie over its neighbours held the slip level with it, and the way through it climbed four rows
+    // and came down again). Drawn as they are found first. Then with each of slips_to_turn's turned, and with
+    // none where the first drawing has a slip that is no slip on it: a slip's level line one line through it
+    // (Work::join_slips), the lines that cross on site free of any order (Work::free_crossings: Околицы's
+    // 40-32 kept past 38-28 had switch 28 drawn a column from 40 and their numbers by each other's switch);
+    // side by side (a big station's drawing takes a second), the main lines stepping only where the first one's do.
+    // Of the ones with no more extra crossings, bad switches, overlaps, turns and steps of a main line or
+    // labels over one another than the first has, the one that costs the least, by its rows and those faults.
+    Report::Slips slips;
+    slips.found = w.slips.size();
+    auto sets = slips_to_turn(w, mains, slips.better);
+    Drawing best = draw(w, found, mains, edits);
+    bool pair = false; // two slips whose ways cross (slip_ways_cross)
+    for (std::size_t i = 0; i < w.slips.size(); ++i)
+        for (std::size_t j = i + 1; j < w.slips.size(); ++j) pair = pair || detail::slip_ways_cross(w, w.slips[i], w.slips[j]);
+    if (best.slips < w.slips.size() || pair) sets.emplace_back();
+    slips.tries = sets.size();
+    const std::set<std::pair<std::uint32_t, std::uint32_t>> joints(best.joints.begin(), best.joints.end());
+    const auto most_faults = std::make_tuple(best.result.report.extra_crossings, best.result.report.bad_switches, best.result.report.overlaps);
+    std::vector<std::future<Drawing>> others;
+    for (std::size_t k = 0; k < sets.size(); ++k) {
+        const auto& set = sets[k];
+        others.push_back(std::async(std::launch::async, [&w, &found, &mains, &joints, &most_faults, edits, &set] {
+            Work t = w;
+            turn_slips(t, set);
+            t.main_joints = joints;
+            t.free_crossings = true;
+            t.join_slips = true;
+            return draw(t, found, mains, edits, &most_faults);
+        }));
+    }
+    {
+        const Report as_is = best.result.report;
+        const auto cost = [&](const Drawing& d) {
+            constexpr long long fault = 2000; // metre-rows
+            const Report& r = d.result.report;
+            return d.rows_cost + fault * static_cast<long long>(r.extra_crossings + r.bad_switches + r.overlaps);
+        };
+        long long least = cost(best);
+        for (std::size_t k = 0; k < others.size(); ++k) {
+            Drawing other = others[k].get();
+            if (other.given_up) continue;
+            const Report& r = other.result.report;
+            if (r.extra_crossings > as_is.extra_crossings || r.bad_switches > as_is.bad_switches || r.overlaps > as_is.overlaps ||
+                r.main_lines.turns > as_is.main_lines.turns || r.labels_last > as_is.labels_last || r.whole.overlaps > as_is.whole.overlaps ||
+                other.joints.size() > joints.size() || cost(other) >= least)
+                continue;
+            least = cost(other);
+            best = std::move(other);
+            slips.turned = sets[k].size();
+        }
+    }
+    best.result.report.slips = slips;
+    best.result.report.milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+    return std::move(best.result);
 }
 
 Layout park_view(const BuildResult& built, const Slice& slice, const std::string_view park) {

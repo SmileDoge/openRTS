@@ -4728,8 +4728,28 @@ numbers and the infrastructure hash stay as they were.
   82 → 77, bad switches 17 → 16, rows summed 2602 → 2594, columns 16181 →
   16081, empty rows between near neighbours 131 → 126 km; nothing worse at
   any station; the building's time 9.2 → 11.1 s in all. What stays high has
-  lines under it: Околицы's 42–38 goes over track 65 and the double slip.
-  `Report::climbs`; `--layout` and `--all` print it.
+  lines under it. `Report::climbs`; `--layout` and `--all` print it.
+- *A double slip is one symbol, crossings only where the site has them*
+  (2026-12-28; a dispatcher among the testers, on Околицы: the way from
+  switch 128 to 112 crossed the track by 126, on site nothing crosses there;
+  and the way 42–38–34 four rows up over 22 and down again; `build.cpp`,
+  `rows.cpp`). A slip whose level line had two different tracks at its sides
+  lost its symbol: drawn as a crossover between two level lines, with the
+  real crossing beside it, a false one. About 60 of 200 were so. Now the
+  station is drawn as before, then up to four times more: a slip's level
+  line is one line through it; the other of its two lines is the level one
+  where the rows cost less so; two slips whose ways cross on site keep three
+  rows between them; lines that cross on site have no order between them on a
+  row. A stretch under 300 m that goes over both its neighbours and comes
+  back (a *hump*) costs 400 metre-rows a row. Of these drawings the cheapest
+  stays, if it has no more extra crossings, bad switches, overlaps, labels
+  over one another, or turns and steps of a main line than the first. They
+  are made side by side, a worse one is given up early. Over the 259
+  stations: extra crossings 125 → 102, overlaps 77 → 49, bad switches 16 →
+  14, rows climbed over one 4521 → 4454, main lines' steps 57 as before. A
+  route loads longer by it, by 0.5 to 2.1 s of all its stations' time; the
+  slowest station takes 2.9 s instead of 1.5. `Report::slips`,
+  `Report::Climbs::humps`; `--layout` and `--all` print them.
 - *Labels over one another on a console, as a fault* (all routes'
   consoles against v0.77.0, `openrts-signalling --all --console`, the
   window's overlapping labels: 15 → 17; worse Краснодар-1 0 → 1,

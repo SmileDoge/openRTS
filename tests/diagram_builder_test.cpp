@@ -1304,14 +1304,31 @@ void okolicy_mains(core::Vfs& vfs) {
     // перенести и не делать его таким длинным»).
     const auto *s63 = built.layout.find_switch("63"), *s69 = built.layout.find_switch("69");
     check(s63 && s69 && std::abs(s63->at.y - s69->at.y) < 1.5, "Околицы: switches 63 and 69 on rows side by side");
-    // The way from 67 to 73 by its neighbours, not five rows up over nothing and down again («зачем
-    // такое корыто»), and the crossover 73/75 no longer than from a row to the next.
+    // The ways from 67 and 65 go up once, to the rows of the tracks 30 and 32 they lead to, not up over
+    // nothing and down again («зачем такое корыто»), and the crossover 73/75 is no longer than from a row
+    // to the next.
     const auto *s67 = built.layout.find_switch("67"), *s73 = built.layout.find_switch("73"), *s75 = built.layout.find_switch("75");
-    check(s67 && s73 && std::abs(s67->at.y - s73->at.y) < 1.5, "Околицы: switches 67 and 73 on rows side by side");
+    const auto r30 = track_row(built.layout, "30"), r32 = track_row(built.layout, "32");
+    check(s67 && s73 && r30 && std::abs(s73->at.y - *r30) < 0.5, "Околицы: switch 73 on track 30's row");
+    check(s75 && r32 && std::abs(s75->at.y - *r32) < 0.5, "Околицы: switch 75 on track 32's row");
     check(s73 && s75 && std::abs(s73->at.y - s75->at.y) < 1.5, "Околицы: switches 73 and 75 on rows side by side");
     const auto& c = built.report.climbs;
     std::printf("Околицы: the ways climb %zu rows over one, %zu now\n", c.rows, c.rows_left);
     check(c.result == diagram::Report::Climbs::Result::kept && c.rows_left < c.rows, "Околицы: its ways climb less");
+    // «Ход от стрелки 128 к 112 пересекает путь у 126, на местности пересечения нет»: its crossings are
+    // the ones on site, each once. The way 42-38-34-26-20 is one level line through the slip
+    // 24/26/32/34, not four rows up over 22 and down again.
+    const auto& r = built.report;
+    std::printf("Околицы: crossings %zu on site, %zu drawn, %zu more; slips %zu, turned %zu; humps %zu\n", r.real_crossings, r.kept_crossings, r.extra_crossings,
+                r.slips.found, r.slips.turned, c.humps);
+    check(r.real_crossings == 6 && r.kept_crossings == 6 && r.extra_crossings == 0, "Околицы: the crossings on site and no other");
+    check(r.bad_switches == 0 && r.overlaps == 0, "Околицы: no bad switch, no line over another");
+    const auto* s42 = built.layout.find_switch("42");
+    check(s42 != nullptr, "Околицы: switch 42");
+    for (const char* number : {"38", "34", "26", "20"}) {
+        const auto* sw = built.layout.find_switch(number);
+        check(s42 && sw && std::abs(sw->at.y - s42->at.y) < 0.5, std::string("Околицы: switch ") + number + " level with 42");
+    }
 }
 
 void content(const std::string& root) {

@@ -3,7 +3,8 @@
 // a crossing on the diagram that is not on site is an extra one, pieces
 // drawn over one another an overlap, a switch whose two ways leave it the
 // same way a bad switch. Counted by runs (a run's pieces as one line), so a
-// crossing drawn one piece further along is the same crossing.
+// crossing drawn one piece further along is the same crossing; so is one
+// drawn at a point where one of the two bends.
 
 #include "builder_work.hpp"
 
@@ -42,6 +43,23 @@ Contact contact(const P a, const P b, const P c, const P d, const double eps) {
     };
     if ((s1 == 0 && on(a, b, c)) || (s2 == 0 && on(a, b, d)) || (s3 == 0 && on(c, d, a)) || (s4 == 0 && on(c, d, b))) return Contact::touch;
     return Contact::none;
+}
+
+// Two lines with a stretch in common, not a point only.
+bool share_a_stretch(const std::vector<P>& a, const std::vector<P>& b) {
+    constexpr double eps = 1e-9, least = 1e-6;
+    for (std::size_t i = 0; i + 1 < a.size(); ++i) {
+        const P p = a[i], q = a[i + 1];
+        const double l = std::hypot(q.x - p.x, q.y - p.y);
+        if (l < least) continue;
+        const auto along = [&](const P r) { return ((r.x - p.x) * (q.x - p.x) + (r.y - p.y) * (q.y - p.y)) / l; };
+        for (std::size_t j = 0; j + 1 < b.size(); ++j) {
+            if (std::abs(orient(p, q, b[j])) > eps || std::abs(orient(p, q, b[j + 1])) > eps) continue;
+            const double t0 = along(b[j]), t1 = along(b[j + 1]);
+            if (std::min(l, std::max(t0, t1)) - std::max(0.0, std::min(t0, t1)) > least) return true;
+        }
+    }
+    return false;
 }
 
 struct Lines {
@@ -159,7 +177,8 @@ void count_crossings(const Work& w, Report& report, DrawnFaults* faults) {
         drawn.push_back(std::move(l));
     }
     std::set<std::pair<std::uint32_t, std::uint32_t>> drawn_edges_x, touching;
-    contacts(w, boxes_of(std::move(drawn)), 1e-9, drawn_edges_x, &touching);
+    const auto boxes = boxes_of(std::move(drawn));
+    contacts(w, boxes, 1e-9, drawn_edges_x, &touching);
     const auto by_run = [&](const std::set<std::pair<std::uint32_t, std::uint32_t>>& pairs) {
         std::set<std::pair<std::uint32_t, std::uint32_t>> out;
         for (const auto& [a, b] : pairs) {
@@ -170,6 +189,13 @@ void count_crossings(const Work& w, Report& report, DrawnFaults* faults) {
         return out;
     };
     const auto real = by_run(real_edges);
+    // Lines that cross on site and meet in a point where one of them bends: their crossing, drawn there.
+    std::erase_if(touching, [&](const auto& p) {
+        const auto ra = w.edges[p.first].run, rb = w.edges[p.second].run;
+        if (!real.contains({std::min(ra, rb), std::max(ra, rb)}) || share_a_stretch(boxes.lines[p.first], boxes.lines[p.second])) return false;
+        drawn_edges_x.insert(p);
+        return true;
+    });
     const auto schematic = by_run(drawn_edges_x);
     report.real_crossings = real.size();
     report.kept_crossings = 0;

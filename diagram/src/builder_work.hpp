@@ -177,6 +177,11 @@ struct Work {
     std::vector<std::pair<int, int>> row_edits;    // unit, amount
     std::vector<std::pair<std::uint32_t, int>> column_edits; // node, amount
     bool keep_blocks = false; // a node's block on its row kept whole (columns.cpp)
+    // Where the main lines may step a row (main_steps' joints), in the drawings held against one that is
+    // there already (build.cpp); anywhere at a switch without.
+    std::optional<std::set<std::pair<std::uint32_t, std::uint32_t>>> main_joints;
+    bool join_slips = false; // a double slip's level line one line through it, whatever its two sides are (rows.cpp)
+    bool free_crossings = false; // lines that cross on site have no order between them on a row they share (columns.cpp)
     // Every numbered track at the station's scale (columns.cpp; build.cpp sets it for the
     // finished drawing's last solution only).
     bool length_rule = false;
@@ -272,6 +277,13 @@ void find_runs(Work& w);
 // The double slips: four switches whose through pieces cross (found by the
 // geometry, told from a scissors crossover by which pieces go straight on).
 void find_slips(Work& w);
+// Which of a slip's two through pieces is its level line: `level`, and `crossing` across it. find_slips
+// takes the one along the station's way there; build() turns a slip where the station lies better so.
+// The ways to two slips' crossing lines cross on site (Околицы's 126-118 and 128-120, to the slips of
+// the tracks 43-64 and 42-63): their level lines three rows apart, a row for each slip's half and one
+// for that crossing.
+[[nodiscard]] bool slip_ways_cross(const Work& w, const Slip& a, const Slip& b);
+void set_slip_lines(Work& w, Slip& sp, std::uint32_t level, std::uint32_t crossing);
 void assign_rows(Work& w);
 // The rows' empty rows between neighbours: over the relations, (the empty rows between the
 // two)² / (1 + metres across / 6)², as the rows' descent weighs them.
@@ -355,6 +367,12 @@ struct NearRuns {
                                                const std::vector<std::vector<std::uint32_t>>& mains);
 // The rows the ways climb on a drawing, the first of each not counted (Report::Climbs).
 [[nodiscard]] std::size_t climbs(const Work& w);
+// The rows a line goes up over what it leads to on both its sides, or down under it, and comes back by the
+// straight ways («корыто»: Околицы's 38-34 four rows over 22 and М5's track): of stretches shorter than `metres`.
+[[nodiscard]] std::size_t humps(const Work& w, double metres);
+// What the rows cost by the terms of near_rows.cpp's sums, in metre-rows: the empty ones between near
+// neighbours, the ones the ways climb, the ones the main lines step; and the humps.
+[[nodiscard]] long long rows_cost(const Work& w, const std::vector<std::vector<std::uint32_t>>& mains);
 // Why each gap left is there (SpacingGap::why, `by`): what the rows found from `from` with `held`
 // would pay with that pair closed; `kept`: the drawing on them is the one the gaps are of.
 void near_gap_reasons(const Work& from, const std::vector<NearRuns>& near, const HeldFaults& held, bool kept, std::vector<SpacingGap>& gaps);
