@@ -260,6 +260,28 @@ SignalConfig parse_signal_config(const std::string_view bytes) {
     return config;
 }
 
+std::vector<std::size_t> fitting_signal_types(const SignalConfig& config, const std::string_view own) {
+    const auto* mine = config.find_type(own);
+    std::vector<std::size_t> out;
+    const auto near = [](const SignalLight& a, const SignalLight& b) {
+        for (std::size_t i = 0; i < 3; ++i)
+            if (std::abs(a.position[i] - b.position[i]) > 0.03f) return false;
+        return true;
+    };
+    for (std::size_t t = 0; t < config.types.size(); ++t) {
+        const auto& type = config.types[t];
+        if (mine) {
+            if (type.function != mine->function || type.lights.empty() != mine->lights.empty()) continue;
+            const bool lamps = std::all_of(type.lights.begin(), type.lights.end(), [&](const SignalLight& light) {
+                return std::any_of(mine->lights.begin(), mine->lights.end(), [&](const SignalLight& lamp) { return near(light, lamp); });
+            });
+            if (!lamps) continue;
+        }
+        out.push_back(t);
+    }
+    return out;
+}
+
 SignalConfig load_signal_config(const core::Vfs& vfs, const core::VirtualPath& route) {
     const auto path = route.resolve(std::string_view("sigcfg.dat"));
     if (!path) return {.error = "bad route path"};

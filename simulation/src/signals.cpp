@@ -1980,20 +1980,18 @@ std::vector<std::int32_t> rts_signal_records(const std::vector<RtsSignalObject>&
     return records;
 }
 
-std::vector<std::vector<std::uint32_t>> rts_signal_name_items(const TrackNetwork& network, const formats::RouteDatabase& database,
-                                                              TrackNetwork* const walk_on) {
-    const auto objects = rts_signal_objects(network.database());
-    std::vector<std::optional<TrackPoint>> places(objects.size());
+RtsObjectUnits rts_object_units(const TrackNetwork& network, const formats::RouteDatabase& database, TrackNetwork* const walk_on) {
+    RtsObjectUnits out;
+    out.objects = rts_signal_objects(network.database());
+    const auto& objects = out.objects;
+    auto& places = out.places;
+    places.resize(objects.size());
     for (std::size_t o = 0; o < objects.size(); ++o) places[o] = rts_object_place(network, objects[o], walk_on);
-    const auto records = rts_signal_records(objects, places, database);
-    std::vector<std::vector<std::uint32_t>> out(database.signal_units.size());
+    out.units = rts_signal_records(objects, places, database);
+    auto& records = out.units;
     std::vector<char> done(database.signal_units.size(), 0);
-    for (std::size_t o = 0; o < objects.size(); ++o) {
-        const auto r = records[o];
-        if (r < 0 || static_cast<std::size_t>(r) >= out.size()) continue;
-        done[static_cast<std::size_t>(r)] = 1;
-        if (!database.signal_units[static_cast<std::size_t>(r)].name.empty()) out[static_cast<std::size_t>(r)] = objects[o].items;
-    }
+    for (const auto r : records)
+        if (r >= 0 && static_cast<std::size_t>(r) < done.size()) done[static_cast<std::size_t>(r)] = 1;
     // openRTS: a named unit still without an object (its place computed a
     // little off RTS's, or past the objects' count) takes the nearest object
     // no unit has whose place is within 3 m: never a neighbour's, the other
@@ -2030,7 +2028,18 @@ std::vector<std::vector<std::uint32_t>> rts_signal_name_items(const TrackNetwork
         if (done[u] || taken[o]) continue;
         done[u] = 1;
         taken[o] = 1;
-        out[u] = objects[o].items;
+        records[o] = static_cast<std::int32_t>(u);
+    }
+    return out;
+}
+
+std::vector<std::vector<std::uint32_t>> rts_signal_name_items(const TrackNetwork& network, const formats::RouteDatabase& database,
+                                                              TrackNetwork* const walk_on) {
+    const auto on = rts_object_units(network, database, walk_on);
+    std::vector<std::vector<std::uint32_t>> out(database.signal_units.size());
+    for (std::size_t o = 0; o < on.objects.size(); ++o) {
+        const auto r = static_cast<std::size_t>(on.units[o]);
+        if (on.units[o] >= 0 && r < out.size() && !database.signal_units[r].name.empty()) out[r] = on.objects[o].items;
     }
     return out;
 }

@@ -396,6 +396,10 @@ const std::set<std::string> not_files{
     "TrackPlatform.station",
     "TrackSiding.name",
     "TrackSignal.heads[].type", // of the route's sigcfg
+    "TrackSignal.unit.default_aspect", // RTS's words
+    "TrackSignal.unit.name",           // its letter
+    "TrackSignal.unit_back.default_aspect",
+    "TrackSignal.unit_back.name",
     "TrackTrainPath.end_name",
     "TrackTrainPath.file", // the .pat the build writes
     "TrackTrainPath.start_name",

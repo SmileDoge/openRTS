@@ -896,8 +896,9 @@ TEXTURES with the seasons and night, TERRTEX, ENVFILES, SOUND, MATERIALS.
 - terrain `.t`, `_y.raw`, `_f.raw`, until stage 3;
 - `.tdb`, `.rdb` and the route's `tsection.dat`, until stage 4;
 - `sigcfg.dat` and `sigscr.dat`, which stay (settled, 9);
-- PATHS, ACTIVITIES, `.rtsdb`, electrification, `ttype`, `speedpost`,
-  `carspawn` and the other `.dat` files.
+- PATHS, ACTIVITIES, `.rtsdb` (its signals' part is the track scene's
+  since 2026-12-28: stage 5, part 10), electrification, `ttype`,
+  `speedpost`, `carspawn` and the other `.dat` files.
 
 **Checks:** `route_convert_test` and a script for installed routes.
 - Every `.w` object is accounted for by kind.
@@ -3811,6 +3812,70 @@ the ground):**
   built: current under the wire, none past its end; the project's own
   files left alone).
 
+**Built 2026-12-28, part 10 (a signal's RTS values):**
+
+- **What a signal keeps**: its `.rtsdb` unit, `TrackSignal::unit` (and
+  `unit_back`, for its heads that face the other way, which are a signal
+  of their own to RTS): the name (the letter a console and the game
+  show), `UnitFlags`, `DefaultAspect`. The converter takes each unit to
+  its signal the way the game does (docs/reverse/dispatcher.md): Kuban's
+  1405 units and 901 names all land on a signal.
+- **"Not told"**: a field the scene does not have. It is then as the
+  project's own `.rtsdb` (in `Content/`) says for that signal, and with
+  none there no name, 0 and `STOP`. So a project converted before this
+  day opens as before and loses nothing. What the scene tells wins over
+  the file: a unit edited by hand in `Content/` is not seen once the
+  scene tells its field.
+- **The build** writes the units into the built route's `.rtsdb`: a moved
+  signal keeps its name at its new place, a new one gets a unit, a
+  removed one's goes. The rest (route points, station routes, segments,
+  blocks openRTS does not know) stays byte for byte, and with nothing
+  changed the whole file does. With no `.rtsdb` in the project one is
+  written once a signal of the scene says something. Names saved by a
+  console into the built route are not taken into the project: the file
+  is put aside as `Library/<name>.built.rtsdb` and the build says so.
+- **Route points and station routes stay where they are**: they lie on
+  the track, not on signals. Those a changed track has left are told in
+  Problems, not guessed.
+- **The window** (Track objects, a signal chosen): "Letter", "Type"
+  (the sigcfg shape), "Default aspect", the ticks "Entry signal"
+  (`UnitFlags` 1), "Open from the start" (2) and "Automatic block" (4);
+  other bits are kept and shown as a number. 2 and 4 are CONFIRMED
+  (docs/reverse/dispatcher.md); 1 as an entry signal is PROBABLE, by the
+  data: on the installed routes nearly all with it have an entry signal's
+  name (Kuban all 56), a few such names are without it, and the code only
+  marks it red on the console's map. `DefaultAspect` is written, but RTS
+  holds no aspect by it at the route's load (CONFIRMED, the same page).
+  Then each head's type, of those that fit its
+  part, and its way. "Raw RTS values", closed: `UnitFlags` whole,
+  `StaticFlags`, `CollideFlags`, a head's flags and angle; its TDB item
+  is only shown. Several signals at once: a value they differ in is
+  shown as mixed, a change is one step for all.
+- **Placing**: after the click the letter is typed at once. Enter in the
+  empty field takes the name offered there: the next odd number after М
+  and plain numbers, the next number after the others, or the last two
+  names' own step. A click in the picture gives the name typed so far;
+  Esc drops it. A copied signal has no letter.
+- **Letters are drawn** beside the signals' marks (within 350 m) and on
+  the Track map when it is near enough to read them.
+- **Problems**, the kind "Signals' letters": two signals of one station
+  with one name (Kuban has 5 such names of its own), two at one place, a
+  unit with no signal, route points off the track. Worked out in the
+  background: the stations take up to 1.3 s on a big route.
+- **What the installed routes show** (all of them counted): every head
+  has the type its shape names for that part, so a signal's type is
+  chosen as a shape first. A part marked `BACK_FACING` always has its
+  item facing the other way (1724 of 1724 signals facing both ways): a
+  head shown on such a part now governs the trains the other way.
+- **MCP:** `track_signal_values` (one or several; read or set),
+  `track_place_signal` with `letter`, `track_signal_head` with `type`.
+- **Not done**: a head's links and its TDB item by hand (its way sets the
+  links); moving a route point or a station route.
+- Tests: `signal_units` (the converter, the scene's file, the build:
+  the rest byte for byte), `editor_signal` (the window, the undo, MCP,
+  Problems), `track_scene` with a content root (every installed route's
+  units there and back).
+
 ## Before stage 6: a small acceptance run (plan, 2026-12-20)
 
 Stages 1–5 were built in two weeks and checked by tests and captures; no
@@ -5129,7 +5194,8 @@ by stage 3 (when the tools edit):
   `track_check`, `track_limits`;
 - stage 5: an object onto the track, a signal's type, making pickets.
   Built (2026-12-18): `track_signal_shapes`, `track_place_signal`,
-  `track_object_attach`, `track_signal_head`, `track_check_signals`;
+  `track_object_attach`, `track_signal_head`, `track_check_signals`,
+  `track_signal_values` (2026-12-28);
   `track_speed_post_models`, `track_place_speed_post`,
   `track_speed_post`, `track_chainage` (part 3); `track_place_platform`,
   `track_platform`, `track_level_crossing_models`,
@@ -5280,6 +5346,8 @@ splines.
   `track/src/catenary.cpp`, `catenary_lay.cpp`, `way.cpp`,
   `renderer/src/catenary_shape.cpp`, `project/src/catenary_power.cpp` and
   `editor/src/catenary_tools.cpp`: the contact line (part 9).
+  `project/src/signal_units.cpp` and
+  `editor/src/track_signal_values.cpp`: a signal's RTS values (part 10).
 - `assets/src/scatter.cpp`, `editor/src/scatter.cpp`,
   `editor/src/fill_row.cpp`, `editor/src/fill_tools.cpp`: the scatter
   brush and the rows of objects (stage 8, parts 1 and 2);

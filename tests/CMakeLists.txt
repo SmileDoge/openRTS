@@ -1655,6 +1655,13 @@ if(TARGET openrts_editor)
     target_include_directories(openrts_editor_track_ground_test PRIVATE ${PROJECT_SOURCE_DIR}/editor/src)
     add_test(NAME openrts.editor_track_ground COMMAND openrts_editor_track_ground_test)
 
+    # Its signals (docs/editor.md, 2026-12-28): their letters, flags, types, the window, the build.
+    add_executable(openrts_editor_signal_test editor_signal_test.cpp)
+    openrts_configure_target(openrts_editor_signal_test)
+    target_link_libraries(openrts_editor_signal_test PRIVATE openrts_editor openrts_ui openrts_track openrts_project openrts_simulation openrts_assets openrts_formats openrts_scene openrts_core)
+    target_include_directories(openrts_editor_signal_test PRIVATE ${PROJECT_SOURCE_DIR}/editor/src)
+    add_test(NAME openrts.editor_signal COMMAND openrts_editor_signal_test)
+
     # Its contact lines (docs/editor.md, "Contact line"): laid, changed, checked, built, their current.
     add_executable(openrts_editor_catenary_test editor_catenary_test.cpp)
     openrts_configure_target(openrts_editor_catenary_test)
@@ -1802,7 +1809,7 @@ target_link_libraries(openrts_track_build_test PRIVATE openrts_track openrts_sim
 add_test(NAME openrts.track_build COMMAND openrts_track_build_test)
 add_executable(openrts_track_scene_test track_scene_test.cpp)
 openrts_configure_target(openrts_track_scene_test)
-target_link_libraries(openrts_track_scene_test PRIVATE openrts_track openrts_assets openrts_simulation openrts_formats openrts_core)
+target_link_libraries(openrts_track_scene_test PRIVATE openrts_project openrts_track openrts_assets openrts_simulation openrts_formats openrts_core)
 if(OPENRTS_TEST_ROOT)
     add_test(NAME openrts.content.track_scene COMMAND openrts_track_scene_test "${OPENRTS_TEST_ROOT}")
 endif()
@@ -1837,6 +1844,11 @@ add_executable(openrts_project_build_test project_build_test.cpp)
 openrts_configure_target(openrts_project_build_test)
 target_link_libraries(openrts_project_build_test PRIVATE openrts_project)
 add_test(NAME openrts.project_build COMMAND openrts_project_build_test)
+# The signals' names and flags in the .rtsdb (docs/editor.md, 2026-12-28).
+add_executable(openrts_signal_units_test signal_units_test.cpp)
+openrts_configure_target(openrts_signal_units_test)
+target_link_libraries(openrts_signal_units_test PRIVATE openrts_project openrts_track openrts_simulation openrts_scene)
+add_test(NAME openrts.signal_units COMMAND openrts_signal_units_test)
 # A project's consists and cars' data in its built route, for the game and the server.
 add_executable(openrts_project_trains_test project_trains_test.cpp)
 openrts_configure_target(openrts_project_trains_test)

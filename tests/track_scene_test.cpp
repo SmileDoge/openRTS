@@ -9,7 +9,8 @@
 // signals go on the track scene's objects too (stage 5): built back, each
 // head's item where the TDB had it, and the signals the game makes of the
 // built track (the heads, placed, their nodes, offsets and ways) the same
-// as of the TDB.
+// as of the TDB. Their names and flags go through the scene and back into
+// the route's .rtsdb byte for byte.
 //
 //   openrts_track_scene_test <RTS installation>
 //
@@ -37,9 +38,13 @@
 
 #include <openrts/assets/world_scene.hpp>
 #include <openrts/core/vfs.hpp>
+#include <openrts/formats/route_database.hpp>
 #include <openrts/formats/route_world.hpp>
 #include <openrts/formats/track_database.hpp>
 #include <openrts/formats/track_sections.hpp>
+#include <openrts/project/signal_units.hpp>
+#include <openrts/project/build.hpp>
+#include <openrts/project/train_paths.hpp>
 #include <openrts/scene/components.hpp>
 #include <openrts/scene/scene_file.hpp>
 #include <openrts/formats/signal_config.hpp>
@@ -355,7 +360,101 @@ void span_checks(const std::string& name, const scene::Scene& scene, const forma
     check(placed == world && placed_same == world, name + ": every world level crossing placed from the track scene as it was");
 }
 
-void build_checks(const std::string& name, const scene::Scene& scene, const formats::TrackDatabase& tdb, const formats::TrackSectionLibrary& sections,
+// The route's .rtsdb built back from the scene (project/signal_units.hpp):
+// nothing changed, byte for byte, whether the scene tells its signals' units
+// or (a project from before) none; a signal renamed, that name alone; one
+// moved, the game finds its name on it still.
+void unit_checks(const std::string& name, scene::Scene& scene, const formats::TrackDatabase& tdb, const formats::TrackSectionLibrary& sections,
+                 const core::Vfs& vfs, const core::VirtualPath& route, const track::BuiltTrack& built) {
+    const auto file = formats::route_database_file(vfs, route);
+    const auto bytes = file ? vfs.read(*file) : std::nullopt;
+    if (!bytes) return;
+    project::TrackInputs inputs;
+    inputs.sections = std::make_shared<const formats::TrackSectionLibrary>(sections);
+    inputs.original = std::make_shared<const formats::TrackDatabase>(tdb);
+    inputs.database_name = name + ".tdb";
+    inputs.signal_database = {.name = std::string(file->filename()), .there = true, .bytes = *bytes};
+    const auto began = std::chrono::steady_clock::now();
+    const auto original = project::original_signal_units(inputs);
+    const auto network = project::built_track_network(inputs, built);
+    check(original && network, name + ": the .rtsdb and the track read");
+    if (!original || !network) return;
+    const auto from = std::chrono::steady_clock::now();
+    const auto same = project::build_signal_units(project::scene_signal_units(scene, built), inputs, *network, original.get());
+    const auto ended = std::chrono::steady_clock::now();
+    const auto points = project::route_point_issues(inputs, built, *network, *original);
+    const auto ms = [](const auto a, const auto b) { return std::chrono::duration<double, std::milli>(b - a).count(); };
+    std::printf("  %s .rtsdb: %zu units, on a signal %zu, named %zu (on a signal %zu); built back: the same %zu, changed %zu, new %zu, gone %zu, on no signal %zu; "
+                "notes %zu; route points lost %zu; read %.0f ms, built %.0f ms, points %.0f ms\n",
+                name.c_str(), original->database.signal_units.size(), original->matched, original->named, original->named_matched, same.same, same.changed,
+                same.added, same.removed, same.loose, same.issues.size(), points.size(), ms(began, from), ms(from, ended), ms(ended, std::chrono::steady_clock::now()));
+    for (const auto& issue : points) std::printf("    %s\n", track::track_build_issue_message(issue).c_str());
+    // Where the build had to number a node anew (a TDB link the converter did
+    // not join), RTS's order of the signals is another, and the units' with
+    // it: each at its signal's index then.
+    const auto on = simulation::rts_object_units(*network, original->database, network.get());
+    const bool same_order = on.objects.size() == original->on.objects.size()
+                            && std::equal(on.objects.begin(), on.objects.end(), original->on.objects.begin(), [](const auto& a, const auto& b) { return a.items == b.items; });
+    const auto as_it_was = [&](const std::string& now) {
+        if (same_order) return now == *bytes;
+        const auto database = formats::parse_route_database(now);
+        const auto records = simulation::rts_signal_records(on.objects, on.places, database);
+        std::size_t own = 0, had = 0;
+        for (std::size_t o = 0; o < records.size(); ++o) own += records[o] == static_cast<std::int32_t>(o), had += records[o] >= 0;
+        std::printf("    another order of the signals: %zu units of %zu at their own index\n", own, had);
+        return own == had && had + same.removed == original->matched && database.signal_units.size() + same.removed == original->database.signal_units.size();
+    };
+    check(as_it_was(same.bytes), name + ": nothing changed, the .rtsdb byte for byte");
+    if (same_order) check(points.empty(), name + ": no route point lost");
+    if (name == "Kuban_RTS") check(original->matched == original->database.signal_units.size() && same.issues.empty(), name + ": every unit on a signal");
+
+    // One renamed, one moved 30 m along its track.
+    struct Kept {
+        track::TrackSignal* signal;
+        track::SignalUnit unit, back;
+    };
+    std::vector<Kept> kept;
+    scene::Object *renamed = nullptr, *moved = nullptr;
+    for (auto* o : scene.ordered()) {
+        auto* signal = o->get<track::TrackSignal>();
+        if (!signal) continue;
+        kept.push_back({signal, signal->unit, signal->unit_back});
+        if (!signal->unit.name || signal->unit.name->empty() || !o->get<track::TrackAttachment>()) continue;
+        if (!renamed) renamed = o;
+        else if (!moved && *signal->unit.name != *renamed->get<track::TrackSignal>()->unit.name && o->get<track::TrackAttachment>()->distance > 0.0) moved = o;
+    }
+    if (renamed && moved) {
+        auto& unit = renamed->get<track::TrackSignal>()->unit;
+        const auto was = *unit.name;
+        unit.name = "Ж" + was;
+        const auto now = project::build_signal_units(project::scene_signal_units(scene, built), inputs, *network, original.get());
+        check(now.changed <= same.changed + 1 && now.bytes.size() == same.bytes.size() + 2, name + ": one renamed, its name alone longer");
+        unit.name = was;
+        auto& at = *moved->get<track::TrackAttachment>();
+        const double distance = at.distance;
+        at.distance = std::abs(distance - 0.3) > 0.1 ? 0.3 : 0.9;
+        const auto pieces = track::msts_piece_source(inputs.sections);
+        const auto again = track::build_track({.scene = &scene, .pieces = pieces, .sections = &sections, .original = &tdb, .ids = built.ids});
+        const auto after = project::built_track_network(inputs, again);
+        const auto file_now = after ? project::build_signal_units(project::scene_signal_units(scene, again), inputs, *after, original.get()) : project::BuiltSignalUnits{};
+        std::string found;
+        if (after) {
+            const auto names = simulation::rts_signal_names(*after, formats::parse_route_database(file_now.bytes), after.get());
+            for (const auto& head : moved->get<track::TrackSignal>()->heads)
+                if (const auto it = head.item && !head.backward ? names.find(*head.item) : names.end(); it != names.end()) found = it->second;
+        }
+        check(found == *moved->get<track::TrackSignal>()->unit.name && file_now.removed == same.removed && file_now.added == 0,
+              name + ": \"" + *moved->get<track::TrackSignal>()->unit.name + "\" moved: the game finds \"" + found + "\" on it");
+        at.distance = distance;
+    }
+    // A project from before the units: nothing told.
+    for (auto& k : kept) k.signal->unit = {}, k.signal->unit_back = {};
+    const auto untold = project::build_signal_units(project::scene_signal_units(scene, built), inputs, *network, original.get());
+    check(untold.bytes == same.bytes, name + ": nothing told, the same file");
+    for (auto& k : kept) k.signal->unit = std::move(k.unit), k.signal->unit_back = std::move(k.back);
+}
+
+void build_checks(const std::string& name, scene::Scene& scene, const formats::TrackDatabase& tdb, const formats::TrackSectionLibrary& sections,
                   const core::Vfs& vfs, const core::VirtualPath& route, const std::map<track::WorldKey, formats::WorldObjectPlacement>& signals) {
     const auto started = std::chrono::steady_clock::now();
     auto shared = std::make_shared<const formats::TrackSectionLibrary>(sections);
@@ -441,6 +540,7 @@ void build_checks(const std::string& name, const scene::Scene& scene, const form
     signal_checks(name, vfs, route, scene, tdb, sections, built, library, signals, track::msts_piece_source(shared));
     speed_post_checks(name, scene, tdb, built);
     span_checks(name, scene, tdb, built, signals, track::msts_piece_source(shared));
+    unit_checks(name, scene, tdb, sections, vfs, route, built);
     const auto text = formats::write_track_database(db);
     const auto back = formats::parse_track_database(text);
     check(back.ok() && formats::write_track_database(back) == text, name + ": the built database's text read back the same");
@@ -525,7 +625,13 @@ void route_checks(const fs::path& root, const std::string& name, const bool roun
         work();
     }
 
-    const auto converted = track::track_scene_from_msts(tdb, sections, objects, signals);
+    // Its signals' units, each found as the game finds it.
+    std::map<std::uint32_t, track::SignalUnit> units;
+    if (auto database = formats::load_route_database(vfs, route); database.ok() && !database.signal_units.empty()) {
+        simulation::TrackNetwork network(tdb, sections);
+        units = project::route_signal_units(network, std::move(database)).by_item();
+    }
+    const auto converted = track::track_scene_from_msts(tdb, sections, objects, signals, units);
     std::printf("  %s: %zu signals made, %zu heads on the track, %zu kept as the TDB has them, %zu given a way, RTS's links not to a "
                 "switch ahead %zu\n",
                 name.c_str(), converted.signals, converted.signal_heads, converted.signal_heads_kept, converted.signal_ways,
@@ -541,7 +647,7 @@ void route_checks(const fs::path& root, const std::string& name, const bool roun
                 name.c_str(), converted.platforms, converted.sidings, converted.spans_kept, converted.crossings, converted.crossing_items,
                 converted.crossing_items_kept);
     check(converted.crossings == world_count(formats::WorldObjectKind::level_crossing), name + ": every world level crossing made");
-    const auto& scene = *converted.scene;
+    auto& scene = *converted.scene;
     check(converted.pieces + converted.alignments > 0, name + ": track made");
 
     // Each object by its world key; alignments by the node and section they start at.

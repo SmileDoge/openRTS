@@ -413,6 +413,15 @@ struct RtsSignalObject {
 [[nodiscard]] std::vector<std::int32_t> rts_signal_records(const std::vector<RtsSignalObject>& objects,
                                                            const std::vector<std::optional<TrackPoint>>& places,
                                                            const formats::RouteDatabase& database);
+// Those objects with the route database's units on them: by object its
+// place and its unit's index (-1 none): rts_signal_records, then openRTS's
+// own for the named units still without an object (rts_signal_name_items).
+struct RtsObjectUnits {
+    std::vector<RtsSignalObject> objects;
+    std::vector<std::optional<TrackPoint>> places;
+    std::vector<std::int32_t> units;
+};
+[[nodiscard]] RtsObjectUnits rts_object_units(const TrackNetwork& network, const formats::RouteDatabase& database, TrackNetwork* walk_on = nullptr);
 // The signals' names ("литеры") as rts_server.exe's console has them: each
 // named SignalUnit on its object (rts_signal_records), then openRTS's own,
 // a named unit still without one on the nearest object without a unit whose

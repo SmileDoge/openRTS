@@ -1296,7 +1296,6 @@ constexpr TextPair texts[] = {
     {"Show a signal's sub-object", "Показать часть светофора"},
     {"Hide a signal's sub-object", "Скрыть часть светофора"},
     {"Heads", "Головки"},
-    {"Head %u %s: %s; item %s", "Головка %u %s: %s; объект пути %s"},
     {"(the build gives one)", "(номер даст сборка)"},
     {"its way: none (no link)", "маршрут: нет (без связи со стрелкой)"},
     {"its way: %s, path %u (the build works its link out)", "маршрут: %s, ветвь %u (связь со стрелкой выведет сборка)"},

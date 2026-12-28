@@ -1659,11 +1659,15 @@ std::vector<ObjectKey> World::duplicate(const std::span<const ObjectKey> keys, c
                     for (auto& t : bundle->tracks) t.start = t.end = {};
                 // A signal's copy: its heads' items new ones (the build's);
                 // a speed post's likewise.
-                if (auto* signal = o->get<track::TrackSignal>())
+                if (auto* signal = o->get<track::TrackSignal>()) {
                     for (auto& head : signal->heads) {
                         head.item.reset();
                         head.kept = false;
                     }
+                    // Its letter is the original's.
+                    signal->unit.name = std::string();
+                    if (signal->unit_back.name) signal->unit_back.name = std::string();
+                }
                 if (auto* post = o->get<track::TrackSpeedPost>())
                     for (auto& item : post->items) {
                         item.item.reset();

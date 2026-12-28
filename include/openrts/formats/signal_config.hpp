@@ -126,6 +126,12 @@ struct SignalConfig {
     [[nodiscard]] const SignalLightTexture* find_texture(std::string_view name) const;
 };
 
+// The types a shape's part may have in place of its own (`own`): of its
+// function, each light where one of its own type's lamps is (3 cm), none
+// only for one with none. By index, in the file's order, its own among
+// them; every type when the file does not know `own`.
+[[nodiscard]] std::vector<std::size_t> fitting_signal_types(const SignalConfig& config, std::string_view own);
+
 [[nodiscard]] SignalConfig parse_signal_config(std::string_view bytes);
 // ROUTES/<route>/sigcfg.dat.
 [[nodiscard]] SignalConfig load_signal_config(const core::Vfs& vfs, const core::VirtualPath& route);

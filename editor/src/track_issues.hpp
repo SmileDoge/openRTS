@@ -68,6 +68,8 @@ public:
     // The holes' search: none asked (or no route's files), under way, done.
     enum class HolesState : std::uint8_t { none, looking, done };
     [[nodiscard]] HolesState holes_state() const noexcept { return holes_state_; }
+    // The signals' part of the last check, waited for (MCP, the tests).
+    void finish_signals() { take_signals(true); }
     // What the last build says of the project's trains; `open`: one of them
     // clicked (the host opens its consist).
     void set_trains(std::vector<project::TrainProblem> problems, std::function<void(const project::TrainProblem&)> open);
@@ -118,6 +120,14 @@ private:
     double build_ms_ = 0.0;
     bool built_once_ = false;
     void check_build();
+    // The signals' names and the route points, on copies in the background
+    // (seconds on a big route): asked again when a check came meanwhile.
+    std::future<std::vector<track::TrackIssue>> signals_job_;
+    std::atomic<bool> signals_cancel_{false};
+    std::vector<track::TrackIssue> signals_;
+    std::uint64_t signals_asked_ = 0, signals_begun_ = 0; // checks counted
+    void check_signals();
+    void take_signals(bool wait);
     // The trains' problems, and the lines they make in the list.
     std::vector<project::TrainProblem> trains_;
     std::vector<track::TrackIssue> train_lines_;
