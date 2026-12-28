@@ -199,6 +199,12 @@ void assign_columns(Work& w, const std::vector<double>* order) {
     // with no number reads as a track, not a stub hanging off its switch.
     std::vector<char> middle(w.edges.size(), 0);
     std::vector<double> dead_end(w.edges.size(), 0.0);
+    // From one switch of a ladder on to its next (streets.cpp): a piece of its slant, no dead end.
+    const auto on_ladder = [&](const Run& R) {
+        const auto by = [&](const std::uint32_t v) { return v < w.street_side.size() ? static_cast<std::size_t>(w.street_side[v]) : 0; };
+        const auto on = [&](const std::uint32_t v, const std::uint32_t e) { return by(v) != 0 && w.nodes[v].ports[0] != e && w.nodes[v].ports[by(v)] != e; };
+        return R.track < 0 && by(R.first) != 0 && by(R.last) != 0 && (on(R.first, R.edges.front()) || on(R.last, R.edges.back()));
+    };
     for (const auto& R : w.runs) {
         if (R.unit < 0) continue;
         double acc = 0.0;
@@ -207,12 +213,19 @@ void assign_columns(Work& w, const std::vector<double>* order) {
             if (acc + l >= R.length / 2) {
                 middle[e] = 1;
                 if (w.nodes[R.first].kind == Node::Kind::end || w.nodes[R.last].kind == Node::Kind::end ||
-                    access[R.first] != none || access[R.last] != none)
+                    ((access[R.first] != none || access[R.last] != none) && !on_ladder(R)))
                     dead_end[e] = std::clamp(std::round(R.length / 90.0), 1.0, 5.0);
                 break;
             }
             acc += l;
         }
+    }
+    // The first switch of a fan a ladder sends off: its other side has the ladder's slant a column away.
+    std::vector<char> by_slant(N, 0);
+    for (std::uint32_t v = 0; v < N && v < w.street_side.size(); ++v) {
+        if (w.street_side[v] == 0) continue;
+        const auto r = w.edges[w.nodes[v].ports[static_cast<std::size_t>(w.street_side[v])]].run;
+        if (r != none) by_slant[w.runs[r].first == v ? w.runs[r].last : w.runs[r].first] = 1;
     }
     std::vector<double> min_len(w.edges.size(), 0.0);
     for (std::uint32_t e = 0; e < w.edges.size(); ++e) {
@@ -240,6 +253,9 @@ void assign_columns(Work& w, const std::vector<double>* order) {
         const bool free_end = w.nodes[L].kind != Node::Kind::switch_ || w.nodes[H].kind != Node::Kind::switch_;
         double hmin = (c1 == 0 && c2 == 0) || free_end ? 1.0 : 0.0;
         if ((c1 == 0 && c2 > 0 && branch_at(L, e)) || (c2 == 0 && c1 > 0 && branch_at(H, e))) hmin = 1.0;
+        // A way over its row and back beside a ladder's slant: a column level, or its variant's button
+        // (draw.cpp) has no place there (Брянск-Льговский's В8 at 149-88, on the slant of 139-151).
+        if (c1 > 0 && c2 > 0 && (by_slant[L] || by_slant[H])) hmin = 1.0;
         // A body's middle (between two signals, or all of it): long enough to read as a track.
         const bool body = E.run != none && w.runs[E.run].unit >= 0;
         if (body && w.nodes[L].kind != Node::Kind::switch_ && w.nodes[H].kind != Node::Kind::switch_) hmin = E.track >= 0 ? 3.0 : 2.0;

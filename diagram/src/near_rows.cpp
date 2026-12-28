@@ -42,6 +42,8 @@ constexpr Cost main_bend = 1500;   // its step where that brings its neighbours 
 constexpr int taller = 24;                // the rows the station may grow by for its main lines, each way
 constexpr Cost climb_cost = 40;           // a way's row over the first between the lines at its ends, metre-rows
 
+constexpr Cost street_cost = Cost{1} << 26; // a ladder's switch off its row: over all the metres, under a main line's step
+
 constexpr Cost hump_cost = 400;           // a row of a hump (humps), metre-rows
 
 constexpr double near_least = 2.5, near_side = 8.0; // metres across (spacing_gaps')
@@ -217,6 +219,13 @@ struct Rows {
     std::vector<std::vector<char>> under;    // under[a][b]: a under b, the rows at least
     std::vector<int> platform_piece;         // by platform place
     std::vector<Pair> terms;
+    struct StreetTerm {
+        std::size_t street = 0;
+        int before = 0, after = 0; // pieces: `after` at least `least` rows on from `before`, the ladder's way
+        int least = 0, dir = 0;
+    };
+    std::vector<StreetTerm> street_terms;
+    std::vector<int> stands; // by node: the piece a switch stands on (add_climbs)
     int lowest = 1 << 30, highest = -(1 << 30);
 
     // `mains`: the main lines, stepping no more than now; `straighten`: level all along, at any price
@@ -231,6 +240,10 @@ struct Rows {
     // its own is a piece too, with no runs: it goes where its ways are the shortest. The main lines step
     // no more than now, whatever that would save.
     void add_climbs(const Work& from, const std::vector<std::vector<std::uint32_t>>& mains);
+    // The ladders of from.streets, their switches on the rows of the ways they send off (after add_climbs).
+    void add_streets(const Work& from);
+    // Has this ladder its room on these rows (add_streets' terms, none of them paid)?
+    [[nodiscard]] bool holds(const std::vector<int>& row, std::size_t street) const;
     // The least sum's rows from `row`; the moves of a row it took. A line's short stretch over
     // both its neighbours, or under both (a hump a throat long), goes with one of them, and the
     // rows are found again.
@@ -519,10 +532,12 @@ void Rows::add_climbs(const Work& from, const std::vector<std::vector<std::uint3
         }
     }
     // The line a switch stands on: by the plus, by the stem, else the one that turns off there.
-    std::vector<int> stands(from.nodes.size(), -1);
+    stands.assign(from.nodes.size(), -1);
+    for (const auto& street : from.streets) // a ladder's: on the way it sends off
+        for (const auto& s : street.switches) stands[s.node] = piece_of[s.run];
     for (std::uint32_t v = 0; v < from.nodes.size(); ++v) {
         const auto& n = from.nodes[v];
-        if (n.kind != Node::Kind::switch_) continue;
+        if (n.kind != Node::Kind::switch_ || stands[v] >= 0) continue;
         for (const int port : {1, 0, 2}) {
             if (stands[v] >= 0 || n.ports[port] == none) continue;
             if (const auto r = from.edges[n.ports[port]].run; r != none) stands[v] = piece_of[r];
@@ -557,6 +572,78 @@ void Rows::add_climbs(const Work& from, const std::vector<std::vector<std::uint3
         p.step.emplace_back(1, cost);
         terms.push_back(std::move(p));
     }
+}
+
+void Rows::add_streets(const Work& from) {
+    const auto on = [&](const std::size_t street, const int before, const int after, const int least) {
+        if (before < 0 || after < 0 || before == after) return;
+        const int dir = from.streets[street].dir;
+        street_terms.push_back({street, before, after, least, dir});
+        // Over -least from the farther one to the nearer one it costs.
+        Pair p;
+        p.below = dir > 0 ? after : before;
+        p.above = dir > 0 ? before : after;
+        p.order = false;
+        p.over.emplace_back(-least, street_cost);
+        terms.push_back(std::move(p));
+    };
+    for (std::size_t k = 0; k < from.streets.size(); ++k) {
+        const auto& street = from.streets[k];
+        // What leads to it (a line, or the switch at the near end of a short way) comes the ladder's own way,
+        // not over it and back; one that leaves a line which goes straight over its first switch may.
+        const auto& first = street.switches.front();
+        if (const auto e = from.nodes[first.node].ports[0]; first.side != 1 && e != none && from.edges[e].run != none) {
+            const auto r = from.edges[e].run;
+            const auto& R = from.runs[r];
+            on(k, piece_of[r] >= 0 ? piece_of[r] : stands[R.first == first.node ? R.last : R.first], piece_of[first.run], 0);
+        }
+        for (std::size_t i = 0; i < street.switches.size(); ++i) {
+            const auto& s = street.switches[i];
+            const int here = piece_of[s.run], next = piece_of[i + 1 < street.switches.size() ? street.switches[i + 1].run : street.last];
+            on(k, here, next, 1);
+            // A line of its own between two of its switches: turned off the first, level into the next.
+            const auto r = from.edges[from.nodes[s.node].ports[3 - s.side]].run;
+            if (i + 1 == street.switches.size() || piece_of[r] < 0) continue;
+            on(k, here, piece_of[r], 1);
+            on(k, piece_of[r], next, 0);
+            Pair p;
+            p.below = piece_of[r];
+            p.above = next;
+            p.order = false;
+            p.step.emplace_back(0, 1);
+            terms.push_back(std::move(p));
+        }
+    }
+    // Of rows that cost the same, the ones with the crossovers short: a line steps past one, not at it
+    // (Краснодар-1's scissors 26-32, with a hump's lead by each of its lines).
+    for (const auto& R : from.runs) {
+        const auto turns = [&](const std::uint32_t v, const std::uint32_t e) {
+            const auto& n = from.nodes[v];
+            return n.kind == Node::Kind::switch_ && (n.ports[1] == e || n.ports[2] == e);
+        };
+        const auto drawn = [&](const std::uint32_t v) { // on its stem's line first (rows.cpp, place_free_nodes)
+            const auto e = from.nodes[v].ports[0];
+            const int stem = e == none || from.edges[e].run == none ? -1 : piece_of[from.edges[e].run];
+            const bool ladder = std::any_of(from.streets.begin(), from.streets.end(), [&](const Street& s) {
+                return std::any_of(s.switches.begin(), s.switches.end(), [&](const auto& x) { return x.node == v; });
+            });
+            return stem >= 0 && !ladder ? stem : stands[v];
+        };
+        const int a = drawn(R.first), b = drawn(R.last);
+        if (R.unit >= 0 || a < 0 || b < 0 || a == b || !turns(R.first, R.edges.front()) || !turns(R.last, R.edges.back())) continue;
+        Pair p;
+        p.below = a;
+        p.above = b;
+        p.order = false;
+        p.step.emplace_back(1, 1);
+        terms.push_back(std::move(p));
+    }
+}
+
+bool Rows::holds(const std::vector<int>& row, const std::size_t street) const {
+    return std::none_of(street_terms.begin(), street_terms.end(), [&](const StreetTerm& t) {
+        return t.street == street && (row[static_cast<std::size_t>(t.after)] - row[static_cast<std::size_t>(t.before)]) * t.dir < t.least;
+    });
 }
 
 Cost Rows::value(const Pair& p, const int d) {
@@ -733,6 +820,34 @@ std::optional<Work> close_climbs(const Work& from, const std::vector<NearRuns>& 
     // Only the switches with no line of their own moved: nothing to draw.
     if (std::equal(was.begin(), was.begin() + static_cast<std::ptrdiff_t>(rows.under.size()), row.begin())) return std::nullopt;
     return on_units(from, rows, row, moves);
+}
+
+std::optional<Work> straighten_streets(const Work& from, const std::vector<NearRuns>& near, NearGapMoves& moves, const HeldFaults& held,
+                                       const std::vector<std::vector<std::uint32_t>>& mains, std::vector<Street> streets) {
+    Work base = from;
+    while (!streets.empty()) {
+        moves = {};
+        base.streets = std::move(streets);
+        Rows rows(base, near, held, mains, false);
+        rows.add_climbs(base, mains);
+        rows.add_streets(base);
+        std::vector<int> row;
+        for (const auto& p : rows.pieces) row.push_back(p.row);
+        moves.moves = rows.solve(row);
+        streets.clear();
+        bool all = true;
+        for (std::size_t k = 0; k < base.streets.size(); ++k) {
+            auto street = base.streets[k];
+            if (!rows.holds(row, k)) {
+                all = false;
+                street.switches.erase(street.switches.begin()); // from its next switch on
+                if (street.switches.size() < least_ladder) continue;
+            }
+            streets.push_back(std::move(street));
+        }
+        if (all) return on_units(base, rows, row, moves);
+    }
+    return std::nullopt;
 }
 
 long long rows_cost(const Work& w, const std::vector<std::vector<std::uint32_t>>& mains) {

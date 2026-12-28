@@ -4820,6 +4820,38 @@ numbers and the infrastructure hash stay as they were.
   switch at the same end (`Layout::number_away_from`): a slip's minus way
   runs along the plus one to its middle, and a rounding error chose the side
   before. Texts over a line on the 259 consoles: 118 → 61.
+- *A ladder of switches is one slanting line* (2026-12-28; a tester, on
+  Краснодар-1: tracks 13–18 leave one slant, «done perfectly», tracks 7–12
+  beside them climbed each by a step of its own; `streets.cpp`,
+  `near_rows.cpp`, `straighten_streets`). A switch took the row of the line
+  at its stem first. In that throat the links 25–37 (258 m, М25) and 39–45
+  (152 m, М37) are long enough to be lines of their own (140 m), so
+  switches 37, 39 and 45 stood on one row, and the ways to the fans of 41
+  and 43 climbed five rows and three; the links between 47, 49, 51 and 53
+  are of 45 m, no lines, and each of those switches stood on its track's
+  row. Now a *ladder* is found from the plan: three switches or more, each
+  entered by its stem from the one before it over at most 200 m without a
+  number, each sending a track (or a smaller fan) off to the same side, no
+  main line and no double slip on the way along it. Each of its switches
+  stands on the row of the way it sends off, and the way on is a slant, a
+  column to a row; at a signal between two switches there is a level step
+  for it. The rows are solved once more with the ladders' tracks one after
+  another, all ladders at once, then, where that drawing is worse, one by
+  one, the longest first, twelve drawings at most. A drawing is kept where
+  it has no more extra crossings, bad switches, overlaps, labels over one
+  another or over a signal's lamps, main lines' turns and steps, no wider
+  islands, and its rows cost no more. A console's drawing only, not the
+  overview's. Over the consoles of 263 stations of 11 routes 108 changed:
+  383 ladders found, on one line 43 → 303; rows climbed over one 4535 →
+  3768, columns 16125 → 15833, rows summed 2611 → 2601, extra crossings
+  104 → 97, overlaps 53 → 51, bad switches 15 → 14, main lines' steps 57
+  as before, humps 28 → 31; at no station more faults, the widest growth 4
+  columns. The other ladders have no room for their slant beside other
+  lines, or it costs a crossing. The slowest station (Успенская) takes
+  5.8 s instead of 2.9, a route's stations 0.4 to 3.1 s more in all.
+  `Report::streets`; `--layout` prints each ladder, `--all` the counts. A
+  switch's number over a signal's lamps now goes to its switch's other side
+  (`ease_label_pairs`): 65 → 4 such texts on all consoles.
 - *Crossings as a console on site has them* (2026-12-28; photographs of one
   from the author of the consoles' rules). Where two crossovers cross, their
   switches' sections meet there, and an upright gap parts the two halves
@@ -4872,7 +4904,10 @@ numbers and the infrastructure hash stay as they were.
   190 / 174, 174 / М125, 170 / 164 and Павловск-I's Ч9Б / 9Б on the first
   way's rows, from the last solution. Where a console's second way has
   more, the console keeps the first way's rows.
-- *Checks.* `openrts.diagram_builder`: the hump's bowl, its six tracks
+- *Checks.* `openrts.diagram_builder`: a throat off a main line, a ladder
+  of five switches with a long link and a signal in it, on a console each
+  switch on its track's row, the tracks on rows one after another, a column
+  to a row between the switches; the hump's bowl, its six tracks
   880–1100 m, each at least floor(0.75 × metres / 90) − 1 columns along
   its level line in the overview and a console's layout, with no extra
   crossing, overlap or bad switch; `openrts.content.diagram_builder`:

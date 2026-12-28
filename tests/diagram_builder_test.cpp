@@ -271,6 +271,40 @@ Maker hump_station() {
     return m;
 }
 
+// A throat off a main line, as Краснодар-1's 25 and 37-55: a way of 255 m with a signal to a ladder of
+// five switches, each sending a track off by its minus and going on by its plus, 45 m apart but for the
+// third, 152 m past the second with a signal between them (a line of its own by its length).
+struct LadderStation {
+    Maker m;
+    std::vector<std::uint32_t> ladder; // its switches' nodes, in order
+    std::uint32_t joint = 1;           // the signal between two of them is past this one (by number, from 0)
+};
+
+LadderStation ladder_station() {
+    LadderStation st;
+    auto& m = st.m;
+    const int tI = m.track("I", true);
+    const auto cw = m.cut(-900, 0, "Западная"), ce = m.cut(1500, 0, "Восточная");
+    const auto a = m.sw(-700, 0);
+    const auto ew = m.edge(cw, 0, a, 0);
+    m.edge(a, 1, ce, 0, tI);
+    const double xs[5] = {-445, -400, -248, -203, -158};
+    std::uint32_t before = a;
+    for (int k = 0; k < 5; ++k) {
+        const auto s = m.sw(xs[k], -5.0 * (k + 1));
+        const auto link = m.edge(before, k == 0 ? 2 : 1, s, 0);
+        if (k == 0) m.signal(link, 60, +1, "М25", SignalKind::shunt, "БС");
+        if (k == 2) m.signal(link, 70, +1, "М37", SignalKind::shunt, "БС");
+        m.edge(s, 2, m.end(1100, -5.0 * (k + 1)), 0, m.track(std::to_string(k + 2)));
+        st.ladder.push_back(s);
+        before = s;
+    }
+    m.edge(before, 1, m.end(1100, -30), 0, m.track("7"), {{-113, -30}});
+    m.signal(ew, 10, +1, "Н", SignalKind::entry);
+    m.s.nodes[cw].signal = 0;
+    return st;
+}
+
 // Two parks one after the other on a line: park А with tracks 1 and 2, then
 // park Б with tracks 3 and 4.
 Maker two_parks() {
@@ -710,6 +744,38 @@ void synthetic() {
                                           std::to_string(level) + ")");
             }
         }
+    }
+    {
+        // On a console a ladder of switches is one slanting line, its tracks on rows one after another from
+        // it (a tester, 2026-12-28, Краснодар-1's west throat: tracks 13-18 were drawn so, 7-12 climbed each
+        // by a step of its own from switches on one row; streets.cpp).
+        const std::string name = "a ladder of switches, a console's layout";
+        const auto st = ladder_station();
+        const auto built = diagram::build(st.m.s, {}, diagram::console_spacing);
+        expect_clean(built, name);
+        const auto& r = built.report.streets;
+        check(r.found == 1 && r.before == 0 && r.straight == 1 && r.result == diagram::Report::Streets::Result::kept,
+              name + ": one found, level before, one line now (" + std::to_string(r.found) + ", " + std::to_string(r.before) + ", " +
+                  std::to_string(r.straight) + ")");
+        std::vector<diagram::Point> at;
+        for (const auto v : st.ladder)
+            for (std::size_t i = 0; i < built.source.switches.size(); ++i)
+                if (built.source.switches[i].node == v) at.push_back(built.layout.switches[i].at);
+        check(at.size() == st.ladder.size(), name + ": its switches drawn");
+        for (std::size_t k = 0; k < at.size(); ++k) {
+            const auto own = track_row(built.layout, std::to_string(k + 2)), next = track_row(built.layout, std::to_string(k + 3));
+            check(own && std::abs(at[k].y - *own) < 1e-9,
+                  name + ": switch " + std::to_string(k + 1) + " on the row of track " + std::to_string(k + 2) + " (" + std::to_string(at[k].y) + ", " +
+                      std::to_string(own.value_or(-1.0)) + ")");
+            check(own && next && std::abs(*own - *next - 1.0) < 1e-9, name + ": track " + std::to_string(k + 3) + " on the next row");
+            if (k == 0) continue;
+            const double dx = at[k].x - at[k - 1].x, dy = at[k - 1].y - at[k].y;
+            // A column to a row; at the signal between two of them a level step for it.
+            check(k - 1 == st.joint ? dx > dy : std::abs(dx - dy) < 1e-9,
+                  name + ": from switch " + std::to_string(k) + " on by the slanting line (" + std::to_string(dx) + ", " + std::to_string(dy) + ")");
+        }
+        check(built.report.climbs.rows_left == 0, name + ": no track climbs to its row (" + std::to_string(built.report.climbs.rows_left) + ")");
+        check(built.report.main_lines.steps_left == 0 && built.report.main_lines.turns == 0, name + ": the main line level");
     }
     {
         const auto m = two_parks();

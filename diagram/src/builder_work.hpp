@@ -147,6 +147,22 @@ struct BandItem {
     int half = 0;
 };
 
+// A ladder of switches (стрелочная улица): each sends a track off to one side, the same one all along, and
+// the line goes on to the next switch by its other way. Drawn as one slanting line, each switch on the row
+// of the track it sends off (testers 2026-12-28, Краснодар-1's 37, 39, 45 and 59-75: some lay level, and
+// their tracks climbed from them one after another; its 47-53 «сделаны отлично»). streets.cpp.
+inline constexpr std::size_t least_ladder = 3; // its switches: four tracks
+struct Street {
+    struct Switch {
+        std::uint32_t node = 0;
+        int side = 0;                    // the port of the way it sends off
+        std::uint32_t run = 0xFFFFFFFFu; // the body run whose row that way lies on
+    };
+    int dir = 0; // the way its rows go from the first switch (entered by its stem) to the last: +1 up, -1 down
+    std::vector<Switch> switches;
+    std::uint32_t last = 0xFFFFFFFFu; // the run the last switch's other way leads to
+};
+
 struct Work {
     const Slice* slice = nullptr;
     BuildOptions options;
@@ -250,6 +266,10 @@ struct Work {
     // them (null: count_crossings works them out itself).
     std::shared_ptr<const std::set<std::pair<std::uint32_t, std::uint32_t>>> real_edge_pairs;
     std::vector<std::vector<std::uint32_t>> adjacent; // node -> edges
+    // The ladders drawn as slanting lines (find_streets; build.cpp), and by node the port of the way that
+    // leaves its switch level there, 0 none (place_free_nodes).
+    std::vector<Street> streets;
+    std::vector<char> street_side;
     // The edges of the main lines (main_lines.cpp): level at the switches they pass, a bend only
     // between them (choose_drawing). Empty: none.
     std::vector<char> main_edges;
@@ -405,6 +425,21 @@ void near_gap_reasons(const Work& from, const std::vector<NearRuns>& near, const
 [[nodiscard]] std::size_t main_steps(const Work& w, const std::vector<std::vector<std::uint32_t>>& lines,
                                      std::vector<std::pair<std::uint32_t, std::uint32_t>>* joints = nullptr);
 
+// streets.cpp
+// The station's ladders by the rows as they stand: three switches or more, the tracks they send off and
+// what is past the last one on rows one after another; no main line along one, no double slip in it.
+[[nodiscard]] std::vector<Street> find_streets(const Work& w);
+// The row a ladder's switch takes: of the way it sends off.
+[[nodiscard]] int street_row(const Work& w, const Street::Switch& s);
+// Its rows go one way all along, past the last switch too.
+[[nodiscard]] bool street_in_order(const Work& w, const Street& street);
+// near_rows.cpp
+// The rows as close_climbs finds them, with these ladders' switches on the rows of the ways they send off
+// and what leads to a ladder not past its first row; a ladder with no room for that is left out
+// (Work::streets has the ones kept). nullopt: none is left.
+[[nodiscard]] std::optional<Work> straighten_streets(const Work& from, const std::vector<NearRuns>& near, NearGapMoves& moves, const HeldFaults& held,
+                                                     const std::vector<std::vector<std::uint32_t>>& mains, std::vector<Street> streets);
+
 // crossings.cpp
 struct Polyline {
     std::uint32_t edge = 0;
@@ -436,6 +471,8 @@ void label_items(Work& w);
 // The pairs of overlapping texts count_labels counts, by their labels' names (a switch's number by
 // its number and place, a section's "c", a neighbour's name "e" and its text).
 [[nodiscard]] std::vector<std::pair<std::string, std::string>> overlapping_labels(const Layout& layout, const LabelView& view);
+// The labels over a signal's lamps in a view (count_labels' over_lamps), by the same names.
+[[nodiscard]] std::vector<std::string> labels_over_lamps(const Layout& layout, const LabelView& view);
 
 // edits.cpp
 void read_edits(Work& w, std::span<const Edit> edits, Report& report);

@@ -1769,6 +1769,23 @@ void place_free_nodes(Work& w) {
                 n.unit = u.second ? u.first : -1;
             }
     }
+    // A ladder's switches on the rows of the ways they send off (streets.cpp), unless an edit put those out
+    // of their order; its first fans' too, which stand there by what is above.
+    w.street_side.assign(N, 0);
+    std::vector<char> by_street(N, 0); // a ladder's switch, or the first one of a fan it sends off
+    for (const auto& street : w.streets) {
+        if (!street_in_order(w, street)) continue;
+        for (const auto& s : street.switches) {
+            auto& n = w.nodes[s.node];
+            const auto r = w.edges[n.ports[s.side]].run;
+            n.row = street_row(w, s);
+            n.unit = r == s.run ? w.runs[r].unit : -1;
+            w.placed[s.node] = true;
+            w.street_side[s.node] = static_cast<char>(s.side);
+            by_street[s.node] = 1;
+            if (r != s.run) by_street[w.runs[r].first == s.node ? w.runs[r].last : w.runs[r].first] = 1;
+        }
+    }
     // A switch in line with a body through short runs (stem to plus): its row.
     for (std::uint32_t v = 0; v < N; ++v) {
         if (w.placed[v] || w.nodes[v].kind != Node::Kind::switch_) continue;
@@ -1778,6 +1795,7 @@ void place_free_nodes(Work& w) {
         for (const int start_port : {0, 1}) {
             std::uint32_t node = v;
             std::uint32_t next = w.nodes[v].ports[start_port];
+            std::uint32_t ladder = none; // the first switch of one on the way
             double walked = 0.0;
             for (int step = 0; step < 10 && next != none; ++step) {
                 const auto r2 = w.edges[next].run;
@@ -1788,7 +1806,7 @@ void place_free_nodes(Work& w) {
                     const double lat = lateral_past_end(w, R2, near_node, {w.nodes[v].x, w.nodes[v].z});
                     if (std::abs(lat) < 2.5 && walked < best_walk) {
                         best_walk = walked;
-                        best_row = w.units[static_cast<std::size_t>(R2.unit)].row;
+                        best_row = ladder != none ? w.nodes[ladder].row : w.units[static_cast<std::size_t>(R2.unit)].row;
                         found = true;
                     }
                     break;
@@ -1800,6 +1818,7 @@ void place_free_nodes(Work& w) {
                 const auto e_far = R2.first == node ? R2.edges.back() : R2.edges.front();
                 const int p2 = port_of(w.nodes[far], e_far);
                 if (p2 != 0 && p2 != 1) break;
+                if (ladder == none && w.street_side[far] != 0) ladder = far;
                 node = far;
                 next = w.nodes[far].ports[p2 == 0 ? 1 : 0];
             }
@@ -1927,6 +1946,16 @@ void place_free_nodes(Work& w) {
                         const int ds = srow - sw.row, dr = far_row - sw.row;
                         return ds == 0 || ((ds > 0) == (dr > 0) && std::abs(ds) < std::abs(dr));
                     };
+                    // On a ladder's way on: past the diagonal, by its next switch.
+                    const auto leaves = [&](const std::uint32_t end, const std::uint32_t edge) {
+                        const int p = w.street_side[end] != 0 ? port_of(w.nodes[end], edge) : 0;
+                        return p > 0 && p != w.street_side[end];
+                    };
+                    if (const bool first = leaves(R.first, R.edges.front()); R.first != R.last && first != leaves(R.last, R.edges.back())) {
+                        w.nodes[v].row = w.nodes[first ? R.last : R.first].row;
+                        w.placed[v] = true;
+                        continue;
+                    }
                     const int rn = w.nodes[nearer].row, rf = w.nodes[farther].row;
                     int row = rn;
                     const bool main = !w.main_edges.empty() && w.main_edges[n.ports[0]];
@@ -2020,7 +2049,7 @@ void place_free_nodes(Work& w) {
     // (testers 2026-12-21: on 47's row the branches of 49 and 53 crossed 2Д).
     for (std::uint32_t v = 0; v < N; ++v) {
         const auto& n = w.nodes[v];
-        if (n.kind != Node::Kind::switch_ || slip_node[v] || main_port(w, v) != 0 || std::get<0>(best[v]) != 2 || n.row != std::get<2>(best[v])) continue;
+        if (n.kind != Node::Kind::switch_ || slip_node[v] || by_street[v] || main_port(w, v) != 0 || std::get<0>(best[v]) != 2 || n.row != std::get<2>(best[v])) continue;
         int rows[2] = {0, 0};
         bool ok = true;
         for (const int k : {0, 1}) {
@@ -2178,6 +2207,9 @@ void choose_drawing(Work& w, const bool level_branches) {
         level[v] = p;
         main_level[v] = 1;
     }
+    // A ladder's switch sends its way off level and goes on by the diagonal.
+    for (std::uint32_t v = 0; v < w.nodes.size() && v < w.street_side.size(); ++v)
+        if (const int p = w.street_side[v]; p != 0 && target(v, w.nodes[v].ports[p]) == w.nodes[v].row) level[v] = p;
     const auto port_of_edge = [&](const std::uint32_t v, const std::uint32_t e) {
         const auto& n = w.nodes[v];
         if (n.kind != Node::Kind::switch_) return -1;

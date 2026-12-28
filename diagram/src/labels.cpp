@@ -420,8 +420,9 @@ std::string track_label_id(const Label& l) {
 namespace {
 
 // count_labels; `who`: each overlapping pair by its labels' names (overlapping_labels: only these,
-// no texts over lines counted then).
-LabelCount count_texts(const Layout& layout, const LabelView& view, std::vector<std::pair<std::string, std::string>>* who) {
+// no texts over lines counted then); `on_lamps`: each text over lamps, by its name, with `who` only.
+LabelCount count_texts(const Layout& layout, const LabelView& view, std::vector<std::pair<std::string, std::string>>* who,
+                       std::vector<std::string>* on_lamps = nullptr) {
     LabelCount out;
     const std::array<double, 4> v = view.view.value_or(std::array<double, 4>{layout.view[0], layout.view[1], layout.view[2], layout.view[3]});
     const double vx = v[2] - v[0], vy = v[3] - v[1];
@@ -601,6 +602,7 @@ LabelCount count_texts(const Layout& layout, const LabelView& view, std::vector<
         for (const auto& l : lamps)
             if (texts[i].box.overlaps(l, 1.0)) {
                 ++out.over_lamps;
+                if (on_lamps) on_lamps->push_back(texts[i].id);
                 break;
             }
     }
@@ -617,6 +619,13 @@ std::vector<std::pair<std::string, std::string>> overlapping_labels(const Layout
     std::vector<std::pair<std::string, std::string>> who;
     (void)count_texts(layout, view, &who);
     return who;
+}
+
+std::vector<std::string> labels_over_lamps(const Layout& layout, const LabelView& view) {
+    std::vector<std::pair<std::string, std::string>> who;
+    std::vector<std::string> on_lamps;
+    (void)count_texts(layout, view, &who, &on_lamps);
+    return on_lamps;
 }
 
 } // namespace detail

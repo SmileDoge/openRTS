@@ -335,6 +335,29 @@ struct Report {
         std::size_t humps = 0; // of a line that goes up and comes back by its straight ways, or down
     };
     Climbs climbs;
+    // The ladders of switches, each sending a track off to one side, three switches or more (testers
+    // 2026-12-28, Краснодар-1's tracks 7-12 «ёлочкой», «как у 13–18»; streets.cpp, near_rows.cpp's
+    // straighten_streets): the ones found on the rows drawn before, of them already one slanting line, the
+    // ones on this drawing; the drawings tried, what decided the last.
+    struct Streets {
+        enum class Result {
+            none,          // no ladder, or all of them drawn so already
+            kept,
+            no_room,       // what is above what leaves none for one
+            more_faults,   // its drawing has more extra crossings, bad switches or overlaps, a main line's step or turn more
+            more_labels,   // a console's: its drawing has more labels over one another in its window, or over lamps
+            wider_islands, // more of its islands over one row
+            dearer,        // its rows cost more (near_rows.cpp, rows_cost)
+        };
+        Result result = Result::none;
+        std::size_t found = 0, before = 0, straight = 0, tries = 0;
+        struct Ladder {
+            std::string switches; // their numbers, «37-39-45»
+            std::size_t count = 0, on_line = 0; // of them, on one line up to its last one
+        };
+        std::vector<Ladder> ladders;
+    };
+    Streets streets;
     // The double slips and which of their two lines is level (a dispatcher among the testers, 2026-12-28,
     // on Околицы's 24/26/32/34: held by track 65 it took the way from 42 up four rows; build.cpp): `better`
     // of them would have their rows cost less turned, the drawings tried so, the slips turned on this one.

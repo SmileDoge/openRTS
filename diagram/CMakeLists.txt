@@ -10,6 +10,7 @@ add_library(openrts_diagram STATIC
     src/rows.cpp
     src/main_lines.cpp
     src/near_rows.cpp
+    src/streets.cpp
     src/columns.cpp
     src/crossings.cpp
     src/edits.cpp
