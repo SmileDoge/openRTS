@@ -454,6 +454,11 @@ void test_aspects(const std::shared_ptr<const sim::Line>& line) {
         pair.run(5);
         set(pair, "НI", "Пр-I-1");
         shows(pair, "НI", Aspect::yellow_white, "a yellow and the white");
+        // On a way into the station the white is not lit beside it (Немцово's НМ2А onto its track II).
+        Rig inside(masts({{"Н", "ЖКБ"}}));
+        inside.run(5);
+        set(inside, "Н", "IП");
+        shows(inside, "Н", Aspect::yellow, "a yellow and the white, a reception");
         // A green alone: whatever is ahead, over the minus from a main track too, with no lens added.
         Rig green(masts({{"НII", "БЗК"}, {"Н4", "ЗБК"}}));
         green.run(5);

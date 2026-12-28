@@ -151,7 +151,8 @@ namespace openrts::signalling {
 // the green or one yellow, so a console lit nothing or half of it while the
 // game's own signal showed two yellows); with a green and no yellow: the green;
 // with one yellow and no green: the yellow, flashing with the next signal open,
-// or with the lunar white where the mast has it for the wrong track. A mast
+// or for a departure with the lunar white where the mast has it for the wrong
+// track. A mast
 // with a green and a yellow, or with its lenses not written (the made-up line's
 // are whole), shows what it did.
 // Rules 20 (2026-12-27): a stretch's block ends where the game's own does, at a

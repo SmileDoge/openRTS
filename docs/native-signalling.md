@@ -268,8 +268,11 @@ authors stand masts with fewer, and the game's own head draws only what it has:
 - two yellows and no green (НII, ЧМI; an additional entry signal «Ж К Ж»): two
   yellows whatever the way, the upper one flashing with the next signal open;
   onto the wrong track the yellow and the lunar white;
-- one yellow and no green: the yellow, flashing with the next signal open; with
-  a lunar white and no blue, the two together;
+- one yellow and no green: the yellow, flashing with the next signal open; for a
+  departure from a mast with a lunar white and no blue, the two together. A
+  route signal with such a mast shows one yellow (Немцово's НМ2А onto track II,
+  2026-12-28, a dispatcher among the testers), its white being the invitation
+  and the shunting;
 - a green and no yellow: the green, whatever is ahead.
 
 **A block ends where the game's does** (rules 20, 2026-12-27; a dispatcher among

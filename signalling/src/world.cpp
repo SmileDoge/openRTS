@@ -740,8 +740,10 @@ bool two_yellows(const Infrastructure& in, const Route& r) {
 // The aspect as the signal's own mast can light it (rules 19). The document's aspects are those of a mast
 // with every lens it speaks of; the routes' authors stand masts with fewer: one of a green alone, one of a
 // yellow with the blue that divides a track, one of a yellow and the white for the wrong track. Such a
-// mast opens with what it has, as the game's own signal does, and never with a light it has not.
-static Aspect on_mast(const Signal& s, const Aspect a, const bool next_open) {
+// mast opens with what it has, as the game's own signal does, and never with a light it has not. The white
+// beside the yellow is a departure's alone: a route signal's on such a mast (Немцово's НМ2А onto its track
+// II) is one yellow, and its white is its invitation and the shunting.
+static Aspect on_mast(const Signal& s, const Route& r, const Aspect a, const bool next_open) {
     const auto yellows = lens_count(s, "Ж"), greens = lens_count(s, "З");
     if (yellows > 0 && greens > 0) return a;
     const bool plain = a == Aspect::green || a == Aspect::yellow || a == Aspect::yellow_flashing;
@@ -750,7 +752,7 @@ static Aspect on_mast(const Signal& s, const Aspect a, const bool next_open) {
     if (greens > 0) return white ? Aspect::green_white : Aspect::green;
     if (yellows == 0) return a; // its lenses are not known
     if (white) return Aspect::yellow_white;
-    if (lens_count(s, "С") == 0 && lens_count(s, "Б") > 0) return Aspect::yellow_white;
+    if (r.cls == RouteClass::departure && lens_count(s, "С") == 0 && lens_count(s, "Б") > 0) return Aspect::yellow_white;
     return next_open ? Aspect::yellow_flashing : Aspect::yellow;
 }
 
@@ -849,7 +851,7 @@ Aspect World::Impl::aspect(SignalId id) const {
                 else if (!next_open) a = Aspect::yellow;
                 else a = reduced(r.block_signal) ? Aspect::yellow_flashing : Aspect::green;
                 if (by_cab_signal(r)) a = with_white(a);
-                a = on_mast(s, a, next_open);
+                a = on_mast(s, r, a, next_open);
             }
         }
     }
