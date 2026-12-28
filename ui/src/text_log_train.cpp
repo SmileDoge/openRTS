@@ -389,6 +389,7 @@ constexpr TextPair texts[] = {
      "САВПЭ: поезд %u: конечная объявляется у края платформы и после остановки, не заранее"},
     {"the file перед конечной.wav (or before_terminus.wav, перед кінцевою.wav) in %s",
      "файла перед конечной.wav (или before_terminus.wav, перед кінцевою.wav) в %s"},
+    {"the file конечная.wav (or terminus.wav, кінцева.wav) in %s", "файла конечная.wav (или terminus.wav, кінцева.wav) в %s"},
     {"the file вещи.wav (or belongings.wav, речі.wav) in %s", "файла вещи.wav (или belongings.wav, речі.wav) в %s"},
     {"САВПЭ: the last stop is announced without what is missing: %s", "САВПЭ: конечная объявляется без того, чего нет: %s"},
     {"Ctrl+F11 opens and closes it.", "Ctrl+F11 открывает и закрывает это окно."},

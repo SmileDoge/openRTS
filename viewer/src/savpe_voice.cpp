@@ -368,6 +368,8 @@ void SavpeVoice::make(const Setup& setup, const simulation::TrackNetwork& networ
         std::string what;
         if (phrases.before_terminus.empty() && (!timetable || timetable->terminus_ahead))
             what = ui::trf("the file перед конечной.wav (or before_terminus.wav, перед кінцевою.wav) in %s", own_folder.c_str());
+        if (phrases.terminus.empty())
+            what += (what.empty() ? "" : "; ") + ui::trf("the file конечная.wav (or terminus.wav, кінцева.wav) in %s", own_folder.c_str());
         if (phrases.belongings.empty())
             what += (what.empty() ? "" : "; ") + ui::trf("the file вещи.wav (or belongings.wav, речі.wav) in %s", own_folder.c_str());
         if (!what.empty()) log += "\n" + ui::trf("САВПЭ: the last stop is announced without what is missing: %s", what.c_str());
