@@ -1186,15 +1186,32 @@ its own) are one crossing. The routes make a depot's gates and a retarder of
 the same object: those are told by the model's file (`crossing_model`:
 «vorota», «zamedl») and are not drawn.
 
-On the diagram the road meets a track between the same joints, signals and
-switches as on site; along that stretch it moves off the lamps and the
-names. Tracks up to three rows apart take one column where their stretches
-have one in common, and the road goes on from one to the next; up to a
-column and a half apart it goes on aslant (`diagram::LevelCrossing::
-goes_on`); farther, or with a name, a signal, a platform or another track
-between, each track has its own piece of the road, and the word is still
-one. So at Немцово, whose crossing lies over 1А, 2А, 3А and the track to the
-military unit, each between its own signals far apart along the diagram.
+On the diagram the road meets a track between the same signals and switches
+as on site, and is one straight line over all its tracks (the same tester
+on the first picture, Немцово's crossing over 1А, 2А, 3А and the track to
+the military unit in four pieces far apart: «Переезд должен быть в одну
+линию»). For that the builder knows the roads (`Slice::roads`,
+`crossing_roads`): on the finished drawing's columns it solves once more
+with a column for each road (`assign_columns`, `road_rule`), what stands
+before the road on each of its tracks drawn before that column and what
+stands past it after, the labels and the other lines between kept off it.
+Road by road it is kept only where no other constraint is dropped for it and
+the drawing has no more extra crossings, bad switches, overlaps, turns of a
+main line and labels over one another, over lamps or over a line; else
+without the labels' room; else for the most of its tracks beside one
+another. `Report::roads` counts them: over the installed routes 59 of the 63
+crossings over two tracks and more are one line, for 82 columns more in all;
+the other four are Нижневолжск's. A joint is passed over where the road needs
+that: drawn in the middle of a piece it says nothing of the place. The line
+goes on however far apart its tracks are drawn, over a slant too, broken only
+where a name, a signal, a platform or a track it does not cross is in its way.
+
+A road with no such column stays in pieces: tracks up to three rows apart
+take one column where their stretches between the joints, signals and
+switches have one in common, and the road goes on from one to the next; up to
+a column and a half apart it goes on aslant (`diagram::LevelCrossing::
+goes_on`); farther, or with something between, each track has its own piece
+of the road, and the word is still one.
 
 The state is the game's own rule (`simulation::CrossingSystem`, the approach
 sections: docs/world-objects.md, "Level crossings"), not a second one:
@@ -4482,6 +4499,15 @@ numbers and the infrastructure hash stay as they were.
     names the labels of each pair for it (`overlapping_labels`: a signal
     by its name and place, a track's number by its section, text and
     row).
+  - *Two tracks of one number* (`labels.cpp`, `Work::numbers`;
+    2026-12-28). Some stations have a number twice, a yard's track and a
+    depot's (Успенская's 43, 44, 48-50). The number stood over the
+    longer of them only. On a console each that lies on a line of its
+    own, 30 m and longer, and meets the other nowhere now has it. It is
+    done on the finished drawing's columns and kept only where the
+    drawing gets no worse by it (the crossings' rule above): 124 numbers
+    more over the installed routes. The label's section is the one it
+    stands over.
   - *A signal's name in a clash in a park's view* (`build.cpp`,
     `park_view`). After the track numbers slide along their lines, a
     signal's name still in a clash goes to the other side of its line

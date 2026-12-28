@@ -2419,6 +2419,39 @@ void test_level_crossings() {
         check(!diagram::LevelCrossing::goes_on(at[1], at[2]), "far along the diagram the road is another piece:" + where);
     }
     check(signs[1].at.size() == 1 && std::abs(signs[1].at[0].x - 3.849) < 0.01 && signs[1].at[0].y == 3.0, "a piece with a corner is one stretch of the track");
+
+    // One straight road over tracks with a column in common past the joints, however far apart, over a slant
+    // too; a signal between its places is never passed.
+    diagram::BuildResult wide;
+    std::swap(built, wide);
+    draw_piece({0, 9}, {4, 9}, 1, 0.0, 400.0);
+    draw_piece({4, 9}, {10, 9}, 1, 400.0, 1000.0); // the other side of a joint at 4
+    draw_piece({0, 0}, {10, 0}, 2, 0.0, 1000.0);
+    draw_piece({3, 3}, {9, 6}, 3, 0.0, 100.0);
+    std::swap(built, wide);
+    auto drawn = wide.layout;
+    drawn.xscale = 1.5;
+    drawn.yscale = 2.2;
+    drawn.unit = 20.0;
+    drawn.joints = {{4, 9}, {5, 0}};
+    std::vector<sg::RouteCrossing> road(1);
+    road[0].places = {{1, 300.0}, {2, 600.0}, {3, 50.0}};
+    auto one = sg::crossing_signs(wide, drawn, road);
+    check(one.size() == 1 && one[0].at.size() == 3, "a road over three tracks");
+    if (one.size() == 1 && one[0].at.size() == 3) {
+        const auto& p = one[0].at;
+        check(std::abs(p[0].x - p[1].x) < 1e-9 && std::abs(p[1].x - p[2].x) < 1e-9, "one straight line, the joints passed");
+        check(p[0].y == 9.0 && p[2].y == 0.0 && std::abs(p[1].y - (3.0 + (p[1].x - 3.0) / 2.0)) < 1e-9, "on the slant it lies on the track's line there");
+    }
+    diagram::SignalGlyph between = m1;
+    between.at = {4.5, 9};
+    drawn.signals.push_back(between);
+    between.name = "М2";
+    between.at = {5.2, 0};
+    between.dir = 1;
+    drawn.signals.push_back(between);
+    one = sg::crossing_signs(wide, drawn, road);
+    check(one.size() == 1 && one[0].at.size() == 3 && one[0].at.front().x < 4.5 && one[0].at.back().x > 5.2, "each place stays on its side of a signal");
 }
 
 // Whether a crossing is closed, for the consoles (signalling/crossing_watch.hpp, 2026-12-28): the game's rule
@@ -3542,6 +3575,8 @@ void crossing_of_nemtsovo(const sg::RouteLine& line) {
         check(layout.level_crossings.size() == 1 && layout.level_crossings[0].at.size() == 4,
               "Немцово has one level crossing, over four tracks (" + std::to_string(layout.level_crossings.size()) + ")");
         if (layout.level_crossings.empty()) return;
+        const auto& places = layout.level_crossings[0].at;
+        check(std::all_of(places.begin(), places.end(), [&](const diagram::Point p) { return std::abs(p.x - places.front().x) < 1e-6; }), "Немцово: its road is one straight line");
         for (const auto& [a, b] : {std::pair{"М7", "М11"}, std::pair{"М5", "М23"}, std::pair{"М1", "Ч1А"}, std::pair{"М3", "Ч2А"}}) {
             const auto *from = layout.find_signal(a), *to = layout.find_signal(b);
             check(from && to, std::string("Немцово: ") + a + " and " + b + " are on the diagram");

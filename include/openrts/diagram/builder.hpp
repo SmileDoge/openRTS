@@ -107,6 +107,17 @@ struct Slice {
         std::vector<Span> spans;
         std::size_t mark = 0; // its RouteTrack mark
     };
+    // A level crossing's road: where it meets the tracks of the route (those not of this station are passed
+    // over). On a console it is drawn across them in one column where the diagram takes that (a tester,
+    // 2026-12-28, on Немцово's four pieces of a road: «переезд должен быть в одну линию»). slice() leaves
+    // these empty; signalling/route_crossings.hpp has them.
+    struct Road {
+        struct Place {
+            std::uint32_t tdb = 0; // a TDB vector node
+            double metres = 0.0;   // along it
+        };
+        std::vector<Place> places;
+    };
     std::string station;
     std::vector<Node> nodes;
     std::vector<Edge> edges;
@@ -114,6 +125,7 @@ struct Slice {
     std::vector<Track> tracks;
     std::vector<std::string> parks;
     std::vector<Platform> platforms;
+    std::vector<Road> roads;
 };
 
 // A station of the route's derivation cut out at its entry signals.
@@ -365,6 +377,13 @@ struct Report {
         std::size_t found = 0, better = 0, tries = 0, turned = 0;
     };
     Slips slips;
+    // A console's: the level crossings over two tracks and more (Slice::roads), those whose road is one
+    // straight line over all of them, whether the drawing with those columns was kept (columns.cpp).
+    struct Roads {
+        std::size_t found = 0, straight = 0;
+        bool kept = false;
+    };
+    Roads roads;
 };
 
 // What each drawn thing stands for: the keys stage 1 joins its sections,

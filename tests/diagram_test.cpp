@@ -209,7 +209,8 @@ int main() {
         // of it at a track far along; green bars beside each track, red ones past the ends while it is closed; the
         // word once each.
         check(LevelCrossing::goes_on({5, 1}, {5, 0}) && LevelCrossing::goes_on({5, 1}, {6.5, -2}), "a road goes on to a track near, straight or aslant");
-        check(!LevelCrossing::goes_on({5, 0}, {5, 1}) && !LevelCrossing::goes_on({5, 1}, {7, 0}) && !LevelCrossing::goes_on({5, 1}, {5, -3}), "not up, not far aside, not far down");
+        check(!LevelCrossing::goes_on({5, 0}, {5, 1}) && !LevelCrossing::goes_on({5, 1}, {7, 0}) && !LevelCrossing::goes_on({5, 1}, {6, -3}), "not up, not far aside, aslant not far down");
+        check(LevelCrossing::goes_on({5, 1}, {5, -9}) && LevelCrossing::straight({5, 1}, {5, -9}) && !LevelCrossing::straight({5, 1}, {5.2, 0}), "straight down however far");
         const auto crossed = parse_layout("{ station: 'С', tracks: [ { section: '1П', a: [0, 1], b: [10, 1] }, { section: '3П', a: [0, 0], b: [10, 0] },"
                                           " { section: '5П', a: [0, -3], b: [20, -3] } ], level_crossings: [ { id: 4, at: [[5, 1], [5, 0], [12, -3]] },"
                                           " { at: [[16, -3]], text: 'км 5' } ] }");

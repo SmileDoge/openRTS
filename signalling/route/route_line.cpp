@@ -249,7 +249,16 @@ diagram::Layout console_layout(const RouteLine& line, const std::size_t station,
         if (text_too && label.text == label.section) label.text = best->first;
         label.section = best->first;
     };
-    for (auto& l : out.track_labels) follow(l, false);
+    for (auto& l : out.track_labels) {
+        const auto was = l.section;
+        follow(l, false);
+        // Of two tracks of one number each label has its own one's section, the one it stands over.
+        if (std::count_if(built.layout.track_labels.begin(), built.layout.track_labels.end(), [&](const diagram::Label& o) { return o.section == was; }) < 2) continue;
+        const auto under = std::find_if(out.tracks.begin(), out.tracks.end(), [&](const diagram::TrackPiece& t) {
+            return std::abs(t.a.y - l.at.y) < 1e-6 && std::abs(t.b.y - l.at.y) < 1e-6 && std::min(t.a.x, t.b.x) <= l.at.x && std::max(t.a.x, t.b.x) >= l.at.x;
+        });
+        if (under != out.tracks.end() && renamed[was].contains(under->section)) l.section = under->section;
+    }
     for (auto& l : out.section_labels) follow(l, true);
     // The switches by their junctions.
     std::map<std::uint32_t, SwitchId> by_junction;
@@ -492,6 +501,7 @@ RouteLineResult build_route_line(const simulation::TrackNetwork& network, const 
         try {
             d.slice = diagram::slice(line->track, line->stations.stations[i]);
             if (d.slice.edges.empty()) return;
+            d.slice.roads = crossing_roads(line->crossings);
             // For the ДСП's console: its own spacing (the testers on the first real station:
             // the switches and the signals were pressed into one another).
             d.built = diagram::build(d.slice, edits, diagram::console_spacing);

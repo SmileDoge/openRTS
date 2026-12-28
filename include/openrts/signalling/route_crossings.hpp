@@ -48,11 +48,16 @@ inline constexpr double crossing_width = 15.0;
 // The crossings by the world's LevelCr objects (the others in `objects` are passed over).
 [[nodiscard]] std::vector<RouteCrossing> route_crossings(const formats::TrackDatabase& tdb, std::span<const formats::WorldObjectPlacement> objects);
 
+// The same for the diagram's builder (Slice::roads): it draws a station's columns so that a road over several
+// tracks can be one straight line.
+[[nodiscard]] std::vector<diagram::Slice::Road> crossing_roads(std::span<const RouteCrossing> crossings);
+
 // The crossings' signs on a drawn station: `built` has the places of its pieces on the track, `shown` is the
-// diagram as the console draws it. The road meets a track between the same joints, signals and switches as on
-// the ground; along that stretch it keeps off the signals and the names, and on tracks near one another it takes
-// one column where the stretches allow, or leans to the next one's (diagram::LevelCrossing::goes_on). A sign's
-// `id` is the crossing's place in `crossings`.
+// diagram as the console draws it. The road meets a track between the same signals and switches as on the
+// ground; along that stretch it keeps off the signals and the names. It is one straight line over all its
+// tracks where their stretches have a column in common, joints passed over where it needs that; else, the
+// joints kept to, on tracks near one another it takes one column where the stretches allow, or leans to the
+// next one's (diagram::LevelCrossing::goes_on). A sign's `id` is the crossing's place in `crossings`.
 [[nodiscard]] std::vector<diagram::LevelCrossing> crossing_signs(const diagram::BuildResult& built, const diagram::Layout& shown,
                                                                   std::span<const RouteCrossing> crossings);
 

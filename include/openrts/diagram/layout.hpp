@@ -127,12 +127,16 @@ struct LevelCrossing {
     int id = -1;           // its number in what the server tells of the crossings' states; -1: none is told
     std::string text;      // its name; empty: the console's own word for one
     std::vector<Point> at; // on each track it crosses
-    // From one of its places to the next in the list the road goes on, straight or aslant: the second is
-    // under the first, no farther than this.
+    // From one of its places to the next in the list the road goes on, the second under the first: straight
+    // down however far, or aslant no farther than this.
     static constexpr double rows = 3.0, least_rows = 0.4, columns = 1.5;
+    [[nodiscard]] static bool straight(const Point upper, const Point lower) noexcept {
+        const double aside = upper.x - lower.x;
+        return upper.y - lower.y > least_rows - 1e-6 && aside < 1e-3 && aside > -1e-3;
+    }
     [[nodiscard]] static bool goes_on(const Point upper, const Point lower) noexcept {
         const double down = upper.y - lower.y, aside = upper.x - lower.x;
-        return down > least_rows - 1e-6 && down < rows + 1e-6 && aside < columns + 1e-6 && aside > -columns - 1e-6;
+        return straight(upper, lower) || (down > least_rows - 1e-6 && down < rows + 1e-6 && aside < columns + 1e-6 && aside > -columns - 1e-6);
     }
 };
 // What its road shows (a dispatcher among the testers, 2026-12-28): no red bars at its ends, open; flashing,

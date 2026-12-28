@@ -193,6 +193,11 @@ struct Work {
         bool below = false; // under its line: a platform's bar over it (labels_off_platforms)
     };
     std::vector<TrackLabel> track_labels;
+    // Two tracks of one number, each on a line of its own: the number over the longest only, over those with a
+    // level piece between two nodes of their row too, over all of them (labels.cpp; build.cpp, on the finished
+    // drawing).
+    enum class Numbers : std::uint8_t { one, level, each };
+    Numbers numbers = Numbers::one;
     std::vector<std::pair<int, int>> row_edits;    // unit, amount
     std::vector<std::pair<std::uint32_t, int>> column_edits; // node, amount
     bool keep_blocks = false; // a node's block on its row kept whole (columns.cpp)
@@ -208,6 +213,13 @@ struct Work {
     // in its window on the drawing as the columns stand; each try of the length rule kept only where
     // this does not grow, as its faults.
     std::function<std::size_t(Work&)> label_pairs;
+    // The level crossings' roads each in one column, on the finished drawing's columns (columns.cpp; build.cpp
+    // sets it for one more solution). By the slice's road: the tracks it meets here, those in its column.
+    bool road_rule = false;
+    struct RoadDrawn {
+        std::size_t tracks = 0, in_line = 0;
+    };
+    std::vector<RoadDrawn> roads_drawn;
     // The labels' order along each row the finished drawing's columns were solved with (build.cpp).
     std::vector<double> column_order;
     // A track's labels on the side of its line with no platform's bar near it (labels.cpp,

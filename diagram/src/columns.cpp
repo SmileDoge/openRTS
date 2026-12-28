@@ -123,8 +123,11 @@ void assign_columns(Work& w, const std::vector<double>* order) {
     const std::size_t B = w.bend_count;
     const std::size_t T = w.track_labels.size();
     const bool editing = !w.column_edits.empty();
-    const std::uint32_t anchor = static_cast<std::uint32_t>(N + B + T);
-    w.vars = N + B + T + (editing ? 1 : 0);
+    // The roads of the level crossings (road_rule, below): a column each, of no whole number.
+    const std::size_t roads = w.road_rule && w.slice ? w.slice->roads.size() : 0;
+    std::vector<std::vector<std::pair<std::uint32_t, double>>> road_at(roads); // the pieces it meets, and where along each (0 its low end, 1 its high one)
+    const std::uint32_t anchor = static_cast<std::uint32_t>(N + B + T + roads);
+    w.vars = N + B + T + roads + (editing ? 1 : 0);
     auto& cs = w.constraints;
     cs.clear();
     const auto is_node = [&](const std::uint32_t v) { return v < N + B; };
@@ -709,6 +712,13 @@ void assign_columns(Work& w, const std::vector<double>* order) {
                     const double c1 = std::abs(w.nodes[tl.left].row - tl.row), c2 = std::abs(w.nodes[tl.right].row - tl.row);
                     num = (w.x[tl.left] + c1 + w.x[tl.right] - c2) / 2;
                     den = 1.0;
+                } else if (v < N + B + T + roads) {
+                    // A road: amid its places on the tracks as they are drawn.
+                    for (const auto& [e, along] : road_at[v - N - B - T]) {
+                        const auto& E = w.edges[e];
+                        num += w.x[w.low(E)] + along * (w.x[w.high(E)] - w.x[w.low(E)]);
+                        den += 1.0;
+                    }
                 }
                 if (den <= 0.0) continue;
                 double target = num / den;
@@ -961,6 +971,129 @@ void assign_columns(Work& w, const std::vector<double>* order) {
                     todo.emplace_back(range.first, mid);
                 }
             }
+        }
+    }
+
+    // The level crossings (a tester, 2026-12-28, Немцово's: «переезд должен быть в одну линию»): a road that
+    // crosses several tracks at one place on the ground met them in columns far apart, each track being laid
+    // out by its own things. Now what stands before the road on each of its tracks (a signal, a switch) is
+    // drawn before one column and what stands past it after that column, and in the bands between them the
+    // labels and the other lines are kept off it. Road by road, of the weakest kind: kept where nothing else
+    // is dropped for it, the drawing has no more faults and, on a console, no more labels over one another;
+    // else with no room from the labels; else for the tracks beside one another that take it, the most of
+    // them; else its pieces stay where they are (signalling/route_crossings.cpp draws them).
+    if (roads > 0) {
+        constexpr double margin = 0.35;      // columns from a signal, a switch (route_crossings.cpp, end_margin)
+        constexpr double half_road = 0.45;   // the road with its red bars, and a little
+        w.roads_drawn.assign(roads, {});
+        struct Meet {
+            std::uint32_t edge = 0;
+            double along = 0.0; // of its length from its low end
+            double s = 0.0;
+            int row = 0;
+            double before = 0.0, after = 0.0; // the columns of its slants at its low end and its high end
+            bool level = false;
+        };
+        const auto no_worse = [](const auto& a, const auto& b) {
+            return std::get<0>(a) <= std::get<0>(b) && std::get<1>(a) <= std::get<1>(b) && std::get<2>(a) <= std::get<2>(b);
+        };
+        auto best = faults();
+        std::size_t best_labels = w.label_pairs ? w.label_pairs(w) : 0;
+        for (std::size_t r = 0; r < roads; ++r) {
+            std::vector<Meet> meets;
+            for (const auto& place : w.slice->roads[r].places)
+                for (std::uint32_t e = 0; e < w.edges.size(); ++e) {
+                    const auto& E = w.edges[e];
+                    if (E.a == E.b || E.slice_edge >= w.slice->edges.size()) continue;
+                    const auto& se = w.slice->edges[E.slice_edge];
+                    if (se.tdb != place.tdb || E.to - E.from < 1e-6) continue;
+                    const double at = (se.to >= se.from ? place.metres - se.from : se.from - place.metres);
+                    if (at < E.from || at > E.to) continue;
+                    const auto L = w.low(E), H = w.high(E);
+                    Meet m;
+                    m.edge = e;
+                    m.along = (at - E.from) / (E.to - E.from);
+                    if (L != E.a) m.along = 1.0 - m.along;
+                    m.s = w.nodes[L].s + m.along * (w.nodes[H].s - w.nodes[L].s);
+                    m.level = E.bend == none && !E.pure;
+                    m.row = m.level ? E.home : w.nodes[m.along < 0.5 ? L : H].row;
+                    if (m.level) {
+                        m.before = std::abs(w.nodes[L].row - E.home);
+                        m.after = std::abs(w.nodes[H].row - E.home);
+                    }
+                    meets.push_back(m);
+                    break;
+                }
+            w.roads_drawn[r].tracks = meets.size();
+            if (meets.size() < 2) continue;
+            std::stable_sort(meets.begin(), meets.end(), [](const Meet& a, const Meet& b) { return a.row < b.row; });
+            const auto column = static_cast<std::uint32_t>(N + B + T + r);
+            const auto attempt = [&](const std::size_t from, const std::size_t count, const bool labels) {
+                const std::vector<Meet> part(meets.begin() + static_cast<std::ptrdiff_t>(from), meets.begin() + static_cast<std::ptrdiff_t>(from + count));
+                const auto x_was = w.x;
+                const auto on_was = on;
+                const auto at_was = road_at[r];
+                const std::size_t cs_was = cs.size(), dropped_was = dropped;
+                road_at[r].clear();
+                for (const auto& m : part) {
+                    const auto& E = w.edges[m.edge];
+                    add(w.low(E), column, m.before + margin, 5, 0.25);
+                    add(column, w.high(E), m.after + margin, 5, 0.25);
+                    road_at[r].emplace_back(m.edge, m.along);
+                }
+                if (labels) {
+                    const int bottom = part.front().row, top = part.back().row;
+                    const auto s_on = [&](const int row) { // where the road is along the station by that row
+                        const auto near = std::min_element(part.begin(), part.end(), [&](const Meet& a, const Meet& b) { return std::abs(a.row - row) < std::abs(b.row - row); });
+                        return near->s;
+                    };
+                    const auto own = [&](const std::uint32_t var) { // a slant the road itself crosses
+                        return std::any_of(part.begin(), part.end(), [&](const Meet& m) {
+                            const auto& E = w.edges[m.edge];
+                            return !m.level && (E.a == var || E.b == var || E.bend == var);
+                        });
+                    };
+                    for (const auto& [band, items] : bands) {
+                        if (band < bottom - 1 || band > top) continue;
+                        for (const int part_of : {-1, +1}) {
+                            if ((band == bottom - 1 && part_of < 0) || (band == top && part_of > 0)) continue; // past the road's ends
+                            const double s = s_on(part_of < 0 ? band : band + 1);
+                            const BandItem *before = nullptr, *after = nullptr;
+                            for (const auto* it : items) {
+                                if ((it->half != 0 && it->half != part_of) || (it->owner == -2 && own(it->var))) continue;
+                                if (it->s < s) {
+                                    if (!before || w.x[it->var] + it->hi > w.x[before->var] + before->hi) before = it;
+                                } else if (!after || w.x[it->var] + it->lo < w.x[after->var] + after->lo)
+                                    after = it;
+                            }
+                            if (before && after && w.x[before->var] + before->hi > w.x[after->var] + after->lo) continue; // no order between them here
+                            if (before) add(before->var, column, before->hi + half_road, 5, 0.25);
+                            if (after) add(column, after->var, half_road - after->lo, 5, 0.25);
+                        }
+                    }
+                }
+                solve();
+                compact();
+                if (dropped == dropped_was)
+                    if (const auto now = faults(); no_worse(now, best))
+                        if (const std::size_t pairs = w.label_pairs ? w.label_pairs(w) : 0; pairs <= best_labels) {
+                            best = now;
+                            best_labels = pairs;
+                            w.roads_drawn[r].in_line = count;
+                            return true;
+                        }
+                w.x = x_was;
+                cs.resize(cs_was);
+                on = on_was;
+                road_at[r] = at_was;
+                dropped = dropped_was;
+                return false;
+            };
+            bool done = false;
+            int tries = 0;
+            for (std::size_t count = meets.size(); count >= 2 && !done; --count)
+                for (std::size_t from = 0; from + count <= meets.size() && !done && tries < 12; ++from, tries += 2)
+                    done = attempt(from, count, true) || attempt(from, count, false);
         }
     }
 

@@ -278,21 +278,51 @@ void label_items(Work& w) {
         it.text = n.number;
         w.band_items.push_back(it);
     }
-    // Track numbers: a variable each, over the longest level stretch of its track.
+    // Track numbers: a variable each, over the longest level stretch of its track. A station may have two
+    // tracks of one number (Успенская's 43, 44, 48-50: one of the yard's, one of the depot's): on the finished
+    // drawing each that lies on a line of its own and meets the other nowhere has the number (Work::numbers).
     w.track_labels.clear();
-    std::vector<std::pair<double, std::uint32_t>> best(sl.tracks.size(), {0.0, none});
+    constexpr double own_track = 30.0; // metres, of the second one
+    struct Stretch {
+        double length = 0.0; // with a million for a level one: those first
+        std::uint32_t edge = none;
+    };
+    std::vector<std::vector<Stretch>> best(sl.tracks.size()); // the longest first
+    std::vector<std::uint32_t> meets(w.nodes.size()); // by node: the first of those its track's pieces join it to
+    const auto root = [&](std::uint32_t v) {
+        while (meets[v] != v) v = meets[v] = meets[meets[v]];
+        return v;
+    };
     for (std::uint32_t e = 0; e < w.edges.size(); ++e) {
         const auto& E = w.edges[e];
         if (E.track < 0) continue;
         const auto L = w.low(E), H = w.high(E);
         // A level piece between its ends first.
         const bool level = w.nodes[L].row == E.home && w.nodes[H].row == E.home;
-        const double len = E.length + (level ? 1e6 : 0.0);
-        if (len > best[static_cast<std::size_t>(E.track)].first) best[static_cast<std::size_t>(E.track)] = {len, e};
+        if (E.length > 0.0) best[static_cast<std::size_t>(E.track)].push_back({E.length + (level ? 1e6 : 0.0), e});
     }
+    std::vector<std::pair<std::size_t, std::uint32_t>> labelled; // by the slice's track: the edges with its number
     for (std::size_t t = 0; t < sl.tracks.size(); ++t) {
-        if (best[t].second == none) continue;
-        const auto& E = w.edges[best[t].second];
+        auto& list = best[t];
+        if (list.empty()) continue;
+        std::stable_sort(list.begin(), list.end(), [](const Stretch& a, const Stretch& b) { return a.length > b.length; });
+        labelled.emplace_back(t, list.front().edge);
+        if (w.numbers == Work::Numbers::one) continue;
+        const std::size_t first = labelled.size() - 1;
+        const auto unit = [&](const std::uint32_t e) { return w.edges[e].run == none ? -1 : w.runs[w.edges[e].run].unit; };
+        if (std::all_of(list.begin(), list.end(), [&](const Stretch& x) { return unit(x.edge) == unit(list.front().edge); })) continue;
+        for (std::uint32_t v = 0; v < meets.size(); ++v) meets[v] = v;
+        for (const auto& x : list) meets[root(w.edges[x.edge].a)] = root(w.edges[x.edge].b);
+        for (const auto& x : list) {
+            if (w.edges[x.edge].length < own_track || unit(x.edge) < 0 || (x.length < 1e6 && w.numbers == Work::Numbers::level)) continue;
+            if (std::none_of(labelled.begin() + static_cast<std::ptrdiff_t>(first), labelled.end(), [&](const auto& l) {
+                    return unit(l.second) == unit(x.edge) || root(w.edges[l.second].a) == root(w.edges[x.edge].a);
+                }))
+                labelled.emplace_back(t, x.edge);
+        }
+    }
+    for (const auto& [t, edge] : labelled) {
+        const auto& E = w.edges[edge];
         Work::TrackLabel tl;
         tl.track = static_cast<int>(t);
         tl.left = w.low(E);

@@ -305,6 +305,27 @@ LadderStation ladder_station() {
     return st;
 }
 
+// A road over a station's two tracks at x -300 (Slice::roads), between two signals of each: on track I the
+// first two past the switch, on track 3 with four more before them. By their own things alone the first pair
+// is drawn at the switch, the other one a dozen columns on.
+Maker crossed_station(const bool road) {
+    Maker m;
+    const int t1 = m.track("I", true), t3 = m.track("3");
+    const auto cw = m.cut(-1500, 0, "Западная"), ce = m.cut(1500, 0, "Восточная");
+    const auto a = m.sw(-900, 0), b = m.sw(900, 0);
+    m.edge(cw, 0, a, 0);
+    const auto one = m.edge(a, 1, b, 1, t1);
+    const auto three = m.edge(a, 2, b, 2, t3, {{-850, -5}, {850, -5}});
+    m.edge(b, 0, ce, 0);
+    m.signal(one, 550, +1, "М1", SignalKind::shunt, "БС");
+    m.signal(one, 650, -1, "М2", SignalKind::shunt, "БС");
+    for (int k = 0; k < 4; ++k) m.signal(three, 150 + 100 * k, +1, "М" + std::to_string(11 + 2 * k), SignalKind::shunt, "БС");
+    m.signal(three, 550, +1, "М3", SignalKind::shunt, "БС");
+    m.signal(three, 650, -1, "М4", SignalKind::shunt, "БС");
+    if (road) m.s.roads.push_back({{{m.s.edges[one].tdb, 600.0}, {m.s.edges[three].tdb, 600.0}, {9999, 5.0}}});
+    return m;
+}
+
 // Two parks one after the other on a line: park А with tracks 1 and 2, then
 // park Б with tracks 3 and 4.
 Maker two_parks() {
@@ -776,6 +797,46 @@ void synthetic() {
         }
         check(built.report.climbs.rows_left == 0, name + ": no track climbs to its row (" + std::to_string(built.report.climbs.rows_left) + ")");
         check(built.report.main_lines.steps_left == 0 && built.report.main_lines.turns == 0, name + ": the main line level");
+    }
+    {
+        // A level crossing's road is one line (a tester, 2026-12-28, on Немцово's four pieces of one: «переезд
+        // должен быть в одну линию»; columns.cpp, road_rule): its signals on every track stand on their sides of
+        // one column.
+        const std::string name = "a road over two tracks, a console's layout";
+        const auto common = [&](const diagram::BuildResult& built) {
+            const auto x = [&](const char* signal) {
+                const auto* g = built.layout.find_signal(signal);
+                check(g != nullptr, name + ": " + signal + " is drawn");
+                return g ? g->at.x : 0.0;
+            };
+            return std::min(x("М2"), x("М4")) - std::max(x("М1"), x("М3"));
+        };
+        const auto apart = diagram::build(crossed_station(false).s, {}, diagram::console_spacing);
+        const auto built = diagram::build(crossed_station(true).s, {}, diagram::console_spacing);
+        expect_clean(built, name);
+        check(common(apart) < 0.0, name + ": with no road the two places have no column in common (" + std::to_string(common(apart)) + ")");
+        check(common(built) > 0.9, name + ": with it they have (" + std::to_string(common(built)) + ")");
+        check(apart.report.roads.found == 0 && built.report.roads.found == 1 && built.report.roads.straight == 1 && built.report.roads.kept, name + ": the report says so");
+        // An overview has no roads and is laid out as ever.
+        check(diagram::write_layout(diagram::build(crossed_station(true).s).layout) == diagram::write_layout(diagram::build(crossed_station(false).s).layout), name + ": an overview is as without it");
+    }
+    {
+        // Two tracks of one number (Успенская's 43: a yard's and a depot's): each line of it has the number.
+        auto m = crossed_station(false);
+        const auto d = m.sw(-1200, 0); // a siding off the line before the station, its track «3» too
+        m.s.edges[0].b = d;
+        m.s.edges[0].line.back() = {-1200, 0};
+        m.s.edges[0].length = m.s.edges[0].to = 300;
+        const std::uint32_t a = 2;
+        m.s.nodes[d].edges[0] = 0;
+        m.edge(d, 1, a, 0);
+        m.edge(d, 2, m.end(-950, 10), 0, 1, {{-1150, 10}});
+        const auto built = diagram::build(m.s, {}, diagram::console_spacing);
+        expect_clean(built, "two tracks of one number");
+        std::vector<double> rows;
+        for (const auto& l : built.layout.track_labels)
+            if (l.text == "3") rows.push_back(l.at.y);
+        check(rows.size() == 2 && rows[0] != rows[1], "two tracks of one number: the number over each (" + std::to_string(rows.size()) + ")");
     }
     {
         const auto m = two_parks();

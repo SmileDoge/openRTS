@@ -2039,9 +2039,11 @@ int main(int argc, char** argv) {
     if (o.all) {
         std::size_t ok = 0, failed = 0, empty = 0;
         double worst_ms = 0.0;
+        const auto roads = signalling::crossing_roads(signalling::route_crossings(network->database(), assets::level_crossing_objects(vfs, *route, network->database())));
         for (const auto& st : stations.stations) {
             try {
-                const auto sl = diagram::slice(track, st);
+                auto sl = diagram::slice(track, st);
+                sl.roads = roads;
                 if (sl.edges.empty()) {
                     ++empty;
                     std::printf("%-32s no track in its area\n", st.name.c_str());
@@ -2052,11 +2054,11 @@ int main(int argc, char** argv) {
                 const bool good = r.switches_placed == r.switches && built.layout.tracks.size() > 0;
                 good ? ++ok : ++failed;
                 worst_ms = std::max(worst_ms, r.milliseconds);
-                std::printf("%-32s %4d x %-3d sw %3zu/%-3zu tr %3zu/%-3zu sig %3zu  cross real %zu kept %zu extra %zu  overlaps %zu bad %zu  labels %zu/%zu on tracks %zu  empty rows %zu (%.0f m)  mains %zu step %zu > %zu turn %zu  climbs %zu > %zu humps %zu  streets %zu straight %zu > %zu tries %zu  slips %zu better %zu tries %zu turned %zu  %.1f ms%s\n",
+                std::printf("%-32s %4d x %-3d sw %3zu/%-3zu tr %3zu/%-3zu sig %3zu  cross real %zu kept %zu extra %zu  overlaps %zu bad %zu  labels %zu/%zu on tracks %zu  empty rows %zu (%.0f m)  mains %zu step %zu > %zu turn %zu  climbs %zu > %zu humps %zu  streets %zu straight %zu > %zu tries %zu  slips %zu better %zu tries %zu turned %zu  roads %zu straight %zu%s  %.1f ms%s\n",
                             st.name.c_str(), r.columns, r.rows, r.switches_placed, r.switches, r.tracks_placed, r.tracks, r.signals_placed,
                             r.real_crossings, r.kept_crossings, r.extra_crossings, r.overlaps, r.bad_switches, r.whole.overlaps, r.whole.labels,
                             r.whole.on_tracks, r.near_gaps.left, r.near_gaps.metres_left, r.main_lines.lines, r.main_lines.steps, r.main_lines.steps_left, r.main_lines.turns,
-                            r.climbs.rows, r.climbs.rows_left, r.climbs.humps, r.streets.found, r.streets.before, r.streets.straight, r.streets.tries, r.slips.found, r.slips.better, r.slips.tries, r.slips.turned, r.milliseconds,
+                            r.climbs.rows, r.climbs.rows_left, r.climbs.humps, r.streets.found, r.streets.before, r.streets.straight, r.streets.tries, r.slips.found, r.slips.better, r.slips.tries, r.slips.turned, r.roads.found, r.roads.straight, r.roads.kept ? " kept" : "", r.milliseconds,
                             good ? "" : "  ERROR");
                 if (!o.png_folder.empty()) {
                     std::filesystem::create_directories(core::utf8_path(o.png_folder));
@@ -2078,7 +2080,9 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "no station %s on %s\n", o.station.c_str(), o.route.c_str());
         return 1;
     }
-    const auto sl = diagram::slice(track, *st);
+    auto sl = diagram::slice(track, *st);
+    const auto crossings = signalling::route_crossings(network->database(), assets::level_crossing_objects(vfs, *route, network->database()));
+    sl.roads = signalling::crossing_roads(crossings);
     std::printf("%s: %zu nodes, %zu pieces, %zu signals, %zu tracks, %zu parks\n", st->name.c_str(), sl.nodes.size(), sl.edges.size(),
                 sl.signals.size(), sl.tracks.size(), sl.parks.size());
     auto options = o.console ? diagram::console_spacing : diagram::BuildOptions{};
@@ -2086,7 +2090,7 @@ int main(int argc, char** argv) {
     const auto built = diagram::build(sl, edits, options);
     // With the level crossings, as its console has them.
     auto shown = built.layout;
-    shown.level_crossings = signalling::crossing_signs(built, shown, signalling::route_crossings(network->database(), assets::level_crossing_objects(vfs, *route, network->database())));
+    shown.level_crossings = signalling::crossing_signs(built, shown, crossings);
     print_report(built.report);
     if (o.console) {
         // In the console's window: the diagram's part of a 1920 × 1080 screen.

@@ -8,6 +8,7 @@
 #include <openrts/ui/text.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <cstdlib>
 #include <chrono>
@@ -956,7 +957,7 @@ Drawing draw(const Work& prepared, const Report& found, const std::vector<std::v
     // A console's labels over one another in its window (Report::whole's count) on a drawing as
     // build() finishes it: emitted, its labels kept from overlaps (keep_label_sides). An overview's
     // labels hide by its zoom (its parks have views of their own): 0.
-    const auto label_pairs = [&](Work& x, std::size_t* const lamps = nullptr) -> std::size_t { // `lamps`: its texts over lamps
+    const auto label_pairs = [&](Work& x, std::size_t* const lamps = nullptr, std::size_t* const lines = nullptr) -> std::size_t { // `lamps`, `lines`: its texts over those
         if (!options.spaced()) return 0;
         Report* const keep = x.report;
         x.report = nullptr; // the edits' remarks: the finished layout's only
@@ -968,6 +969,7 @@ Drawing draw(const Work& prepared, const Report& found, const std::vector<std::v
         ease_label_pairs(trial.layout, view);
         const auto labels = count_labels(trial.layout, view);
         if (lamps) *lamps = labels.over_lamps;
+        if (lines) *lines = labels.on_tracks;
         return labels.overlaps;
     };
     // The same as the labels stand, moved ones included (the length rule's count of each try,
@@ -1573,6 +1575,67 @@ Drawing draw(const Work& prepared, const Report& found, const std::vector<std::v
             if (climbed) detail::near_gap_reasons(*climbed, near, {}, false, rep.near_gaps.gaps);
             else detail::near_gap_reasons(rows_kept, near, held, ng.result == GapResult::kept, rep.near_gaps.gaps);
         }
+    }
+    // The finished drawing's last solution again with the number over each of two tracks that have the same one
+    // (labels.cpp, Work::numbers), kept where it has no more faults and no more labels over one another, over
+    // lamps or over a line: chosen before, such a label more or less took another drawing's rows (Нижневолжск).
+    const auto again = [&](Work& y, Report& y_rep) {
+        y.report = &y_rep;
+        y.length_rule = true;
+        y.label_pairs = drawn_pairs;
+        const std::vector<double> order = y.column_order;
+        detail::assign_columns(y, &order);
+        y.length_rule = false;
+        y.label_pairs = nullptr;
+    };
+    const auto labels_of = [&](Work& x) {
+        std::size_t lamps = 0, lines = 0;
+        const std::size_t pairs = label_pairs(x, &lamps, &lines);
+        return std::array<std::size_t, 3>{pairs, lamps, lines};
+    };
+    const auto as_good = [&](Work& y, const Report& y_rep) {
+        if (!no_worse(faults(y), faults(w)) || y_rep.dropped_constraints > rep.dropped_constraints || detail::main_turns(y) > detail::main_turns(w)) return false;
+        const auto now = labels_of(y), was = labels_of(w);
+        return now[0] <= was[0] && now[1] <= was[1] && now[2] <= was[2];
+    };
+    for (const auto numbers : {Work::Numbers::each, Work::Numbers::level}) {
+        if (!options.spaced()) break;
+        Work y = w;
+        Report y_rep = rep;
+        y.numbers = numbers;
+        detail::label_items(y);
+        if (y.track_labels.size() == w.track_labels.size()) break; // no such tracks
+        again(y, y_rep);
+        if (!as_good(y, y_rep)) continue;
+        rep.dropped_constraints = y_rep.dropped_constraints;
+        w = std::move(y);
+        w.report = &rep;
+        break;
+    }
+    // The level crossings' roads each in one column (columns.cpp, road_rule): the finished drawing's last
+    // solution once more with them, kept where it has no more faults, no more constraints dropped and no more
+    // labels over one another.
+    if (options.spaced() && !slice.roads.empty()) {
+        Work y = w;
+        Report y_rep = rep;
+        y.road_rule = true;
+        again(y, y_rep);
+        y.road_rule = false;
+        rep.roads = {};
+        std::size_t in_line = 0;
+        for (const auto& road : y.roads_drawn) {
+            if (road.tracks < 2) continue;
+            ++rep.roads.found;
+            if (road.in_line > 0) ++in_line;
+            if (road.in_line == road.tracks) ++rep.roads.straight;
+        }
+        if (in_line > 0 && as_good(y, y_rep)) {
+            rep.dropped_constraints = y_rep.dropped_constraints;
+            rep.roads.kept = true;
+            w = std::move(y);
+            w.report = &rep;
+        }
+        if (!rep.roads.kept) rep.roads.straight = 0;
     }
     drawing.rows_cost = detail::rows_cost(w, mains);
     rep.main_lines.steps_left = detail::main_steps(w, mains, &drawing.joints);

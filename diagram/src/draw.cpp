@@ -1286,24 +1286,31 @@ Geometry draw(ImDrawList* list, const ImRect& rect, const Layout& layout, const 
     // The level crossings as a console on site has them (a dispatcher's photograph, 2026-12-28): a road across the
     // tracks, two thin lines of a free track's colour, the tracks over it; a green bar on either side of each
     // track; its ends splayed and past each a bar of red dashes while it is closed (flashing: closing). From a
-    // track to the next the road goes on, straight or aslant (LevelCrossing::goes_on); with something in its way
-    // there, each track has a piece of its own, a short one where a signal or a name is beside the track.
+    // track to the next the road goes on (LevelCrossing::goes_on). Straight down it is one line whatever is
+    // there (a tester, 2026-12-28: «переезд должен быть в одну линию»), broken only at a name, a signal, a
+    // platform or a track it does not cross; aslant with something in its way each track has a piece of its
+    // own, a short one where a signal or a name is beside the track.
     if (!layout.level_crossings.empty()) {
         const auto shade = [&](const char* name) { return nodata_all ? mix(named(name), bg, 0.5f) : named(name); };
         const ImU32 road = shade("track"), deck = shade("ok"), closed = named("error");
         const float k = LW / 4.0f, apart = 4.0f * k, thick = std::max(1.2f, 1.4f * k);
         const float edge = LW / 2 + 2.5f * k; // from the track's middle to the green bar's
-        const float full = std::max(LW * 2.4f, g.unit_y * 0.36f), brief = edge + 2.5f * k; // to the road's end
+        const float full = std::max(LW * 2.4f, g.unit_y * 0.36f); // to the road's end
         const float gap = 3.0f * k, wide = apart * 2.0f + 2.0f * k; // from there to the red bar; half of that one
         struct Place {
-            ImVec2 p, u, down; // along the track to the right, and across it
+            ImVec2 p, u, down; // along the track to the right, and across it: a road straight down several of them, across the screen and down
+            ImVec2 track;      // along the track, whatever the road does
+            float edge = 0.0f; // from the track's middle to the green bar's, the road's way
+            float slope = 0.0f; // of the track across such a road: down it, for each to the right
         };
-        const auto place_of = [&](const Point at) {
-            const Point dir = layout.track_direction(at);
+        const auto place_of = [&](const LevelCrossing& c, const std::size_t i) {
+            const Point at = c.at[i], dir = layout.track_direction(at);
             const ImVec2 p = G(at), along = G({at.x + dir.x * 0.01, at.y + dir.y * 0.01}) - p;
             const float l = length(along);
             const ImVec2 u = l > 1e-6f ? along * (1.0f / l) : ImVec2{1.0f, 0.0f};
-            return Place{p, u, {-u.y, u.x}};
+            const bool straight = (i > 0 && LevelCrossing::straight(c.at[i - 1], c.at[i])) || (i + 1 < c.at.size() && LevelCrossing::straight(c.at[i], c.at[i + 1]));
+            if (straight && std::abs(u.x) > 0.2f) return Place{p, {1.0f, 0.0f}, {0.0f, 1.0f}, u, edge / std::abs(u.x), u.y / u.x};
+            return Place{p, u, {-u.y, u.x}, u, edge, 0.0f};
         };
         const auto box_of = [](const ImVec2 a, const ImVec2 b, const float side) {
             return ImRect{{std::min(a.x, b.x) - side, std::min(a.y, b.y) - side}, {std::max(a.x, b.x) + side, std::max(a.y, b.y) + side}};
@@ -1312,21 +1319,33 @@ Geometry draw(ImDrawList* list, const ImRect& rect, const Layout& layout, const 
             return std::none_of(list_of.begin(), list_of.end(), [&](const ImRect& b) { return b.Overlaps(box); });
         };
         // Nothing on the road's way from a to b: no name, no signal, no platform, no other track.
-        const auto way_clear = [&](const ImVec2 a, const ImVec2 b) {
+        // `parts`: the stretches of it with nothing there, from 0 to 1, whatever is on the others.
+        const auto way_clear = [&](const ImVec2 a, const ImVec2 b, std::vector<std::pair<float, float>>* const parts = nullptr) {
             const ImRect whole = box_of(a, b, apart + thick);
             std::vector<std::pair<ImVec2, ImVec2>> tracks;
             for (const auto& t : layout.tracks)
                 if (crosses(whole, {G(t.a), G(t.b)})) tracks.push_back({G(t.a), G(t.b)});
-            const int steps = std::max(1, static_cast<int>(length(b - a) / 4.0f));
-            for (int i = 0; i <= steps; ++i) {
-                const ImVec2 at = a + (b - a) * (static_cast<float>(i) / static_cast<float>(steps));
+            const int steps = std::max(1, static_cast<int>(length(b - a) / (parts ? 2.0f : 4.0f)));
+            const auto free_at = [&](const float along) {
+                const ImVec2 at = a + (b - a) * along;
                 const ImRect box{at - ImVec2{apart + thick, 1.0f}, at + ImVec2{apart + thick, 1.0f}};
-                if (!clear_of(taken, box)) return false;
-                if (std::any_of(tracks.begin(), tracks.end(), [&](const auto& t) { return crosses(box, t); })) return false;
-                for (const auto& bar : layout.platforms)
-                    if (box_of(G(bar.a), G(bar.b), 0.0f).Overlaps(box)) return false;
+                return clear_of(taken, box) && std::none_of(tracks.begin(), tracks.end(), [&](const auto& t) { return crosses(box, t); }) &&
+                       std::none_of(layout.platforms.begin(), layout.platforms.end(), [&](const auto& bar) { return box_of(G(bar.a), G(bar.b), 0.0f).Overlaps(box); });
+            };
+            bool whole_way = true, was = false;
+            for (int i = 0; i <= steps; ++i) {
+                const float along = static_cast<float>(i) / static_cast<float>(steps);
+                const bool now = free_at(along);
+                whole_way = whole_way && now;
+                if (!parts) {
+                    if (!now) return false;
+                    continue;
+                }
+                if (now && !was) parts->push_back({along, along});
+                if (now) parts->back().second = along;
+                was = now;
             }
-            return true;
+            return whole_way;
         };
         std::vector<ImRect>& roads = g.crossing_roads;
         for (const auto& c : layout.level_crossings) {
@@ -1335,34 +1354,48 @@ Geometry draw(ImDrawList* list, const ImRect& rect, const Layout& layout, const 
             const bool red = state == CrossingState::closed || (state == CrossingState::closing && still_lit(options));
             const auto end = [&](const Place& at, const float side) {
                 const auto to = [&](const float off, const float along) { return at.p + at.down * (side * off) + at.u * along; };
-                const float outer = full + gap + thick;
-                const ImRect box = box_of(to(edge, 0.0f), to(outer, 0.0f), 0.0f);
+                const float brief = at.edge + 2.5f * k, far_end = std::max(full, brief);
+                const float outer = far_end + gap + thick;
+                const ImRect box = box_of(to(at.edge, 0.0f), to(outer, 0.0f), 0.0f);
                 const ImVec2 room{std::abs(at.u.x) * wide, std::abs(at.u.y) * wide};
                 const bool whole = clear_of(taken, {box.Min - room, box.Max + room});
-                const float reach = whole ? full : brief, splay = whole ? 3.0f * k : 0.0f;
+                const float reach = whole ? far_end : brief, splay = whole ? 3.0f * k : 0.0f;
                 for (const float s : {-1.0f, 1.0f}) {
-                    list->AddLine(to(edge, s * apart), to(reach - splay, s * apart), road, thick);
+                    list->AddLine(to(at.edge, s * apart) + ImVec2{0.0f, at.slope * s * apart}, to(reach - splay, s * apart), road, thick);
                     if (whole) list->AddLine(to(reach - splay, s * apart), to(reach, s * (apart + splay)), road, thick);
                 }
                 const float bar = reach + (whole ? gap : 2.0f * k);
                 if (red)
                     for (const float s : {-1.0f, 0.0f, 1.0f}) list->AddLine(to(bar, s * wide * 0.72f - wide * 0.24f), to(bar, s * wide * 0.72f + wide * 0.24f), closed, thick * 1.3f);
-                const ImRect drawn = box_of(to(edge, -wide), to(bar + thick, wide), 0.0f);
+                const ImRect drawn = box_of(to(at.edge, -wide), to(bar + thick, wide), 0.0f);
                 roads.push_back(drawn);
             };
             for (std::size_t i = 0; i < c.at.size(); ++i) {
-                const auto at = place_of(c.at[i]);
+                const auto at = place_of(c, i);
                 for (const float side : {-1.0f, 1.0f}) // the tracks over the road
-                    list->AddLine(at.p + at.down * (side * edge) - at.u * (apart + 2.0f * k), at.p + at.down * (side * edge) + at.u * (apart + 2.0f * k), deck, thick * 1.2f);
+                    list->AddLine(at.p + at.down * (side * at.edge) - at.track * (apart + 2.0f * k), at.p + at.down * (side * at.edge) + at.track * (apart + 2.0f * k), deck, thick * 1.2f);
                 const auto on_to = [&](const std::size_t upper) { // the road goes on from this place to the next one
                     if (upper + 1 >= c.at.size() || !LevelCrossing::goes_on(c.at[upper], c.at[upper + 1])) return false;
-                    const auto a = place_of(c.at[upper]), b = place_of(c.at[upper + 1]);
-                    return way_clear(a.p + a.down * (edge + thick), b.p - b.down * (edge + thick));
+                    if (LevelCrossing::straight(c.at[upper], c.at[upper + 1])) return true;
+                    const auto a = place_of(c, upper), b = place_of(c, upper + 1);
+                    return way_clear(a.p + a.down * (a.edge + thick), b.p - b.down * (b.edge + thick));
                 };
                 if (i == 0 || !on_to(i - 1)) end(at, -1.0f);
                 if (on_to(i)) {
-                    const auto next = place_of(c.at[i + 1]);
-                    const ImVec2 from = at.p + at.down * edge, to = next.p - next.down * edge;
+                    const auto next = place_of(c, i + 1);
+                    const ImVec2 from = at.p + at.down * at.edge, to = next.p - next.down * next.edge;
+                    if (LevelCrossing::straight(c.at[i], c.at[i + 1])) {
+                        std::vector<std::pair<float, float>> parts;
+                        way_clear(from, to, &parts);
+                        for (const auto& [a, b] : parts) {
+                            const ImVec2 pa = from + (to - from) * a, pb = from + (to - from) * b;
+                            if (length(pb - pa) < 3.0f) continue; // a speck between two names
+                            for (const float s : {-apart, apart}) // up to each track's own slant
+                                list->AddLine(pa + ImVec2{s, a <= 0.0f ? at.slope * s : 0.0f}, pb + ImVec2{s, b >= 1.0f ? next.slope * s : 0.0f}, road, thick);
+                            roads.push_back(box_of(pa, pb, apart + thick));
+                        }
+                        continue;
+                    }
                     // Aslant it leaves each track straight across it first.
                     const float straight = std::min(4.0f * k, length(to - from) * 0.25f);
                     const ImVec2 out = from + at.down * straight, in = to - next.down * straight;
