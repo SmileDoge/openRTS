@@ -76,6 +76,12 @@ openrts_copy_wgpu_runtime(openrts_grass_blockers_test)
 target_link_libraries(openrts_grass_blockers_test PRIVATE openrts_renderer)
 add_test(NAME openrts.grass_blockers COMMAND openrts_grass_blockers_test)
 
+add_executable(openrts_grass_growing_test grass_growing_test.cpp)
+openrts_configure_target(openrts_grass_growing_test)
+openrts_copy_wgpu_runtime(openrts_grass_growing_test)
+target_link_libraries(openrts_grass_growing_test PRIVATE openrts_renderer)
+add_test(NAME openrts.grass_growing COMMAND openrts_grass_growing_test)
+
 add_executable(openrts_lightning_test lightning_test.cpp)
 openrts_configure_target(openrts_lightning_test)
 openrts_copy_wgpu_runtime(openrts_lightning_test)
