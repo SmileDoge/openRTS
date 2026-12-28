@@ -160,8 +160,16 @@ namespace openrts::signalling {
 // whole block, and the signals look past the places where none ends
 // (Infrastructure::through), which show nothing. A line without the route's
 // sigcfg, the made-up one among them, has no such places and ends as before.
+// Rules 21 (2026-12-28): a train route leads up to a signal that stands right
+// behind a switch too, that switch's section let go when the train has left it
+// (rules 1 to 20: no route, so nothing past the signal could be reached from
+// before it); a green and red mast that lets trains onto a depot's dead-end track
+// shows its green for a shunting route onto that track, its own or one that comes
+// past it (Signal::inward; rules 1 to 20: the white it has not, for its own only);
+// and a shunting route leads onto a way to a works or a depot, a border of two
+// places with no entry signal, whether a signal there brings the move back or not.
 inline constexpr int format_version = 3;
-inline constexpr int rules_version = 20;
+inline constexpr int rules_version = 21;
 
 [[nodiscard]] core::json5::Value state_value(const State& state, const Infrastructure& infra);
 // Empty on success, else what is wrong.

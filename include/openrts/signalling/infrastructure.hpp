@@ -112,6 +112,11 @@ struct Signal {
     SignalId next = SignalId::none;     // a block signal's: the next train signal the same way
     // No block ends at it (Infrastructure::through): it stands dark, the block runs on past it.
     bool through = false;
+    // It lets a move onto a depot's or a park's tracks and is no exit signal: a mast of a green and a red with
+    // no way on for a train past it (Pavlovsk's П1 to П11 of Околицы, Д3 to Д12 of the depot at Сеченово). No
+    // train route starts from it or comes to it; a shunting route onto the track past it opens it, with its
+    // green (rules 21). Found with the routes.
+    bool inward = false;
     // A block signal's block: the sections up to the next signal a block ends at, and that signal.
     // Found by finish(); where every joint has such a signal, `ahead` and `next`.
     std::vector<SectionId> block;
@@ -142,7 +147,7 @@ struct Route {
     std::vector<SectionId> sections;     // locked, in the train's order
     std::vector<SwitchSetting> switches; // the path's, then the flank ones
     std::vector<std::uint32_t> path;     // its edges in order (the locked ones)
-    bool track_end = false;              // the last section is the receiving track
+    bool track_end = false;              // the last section is the receiving track (but see to_signal)
     SectionId destination = SectionId::none; // the track it leads onto (locked or not)
     SectionId beyond = SectionId::none;      // the first section past the locked ones
     StretchId stretch = StretchId::none;     // a departure's
@@ -159,6 +164,12 @@ struct Route {
     // before, the section not locked. Not the ways out past an entry signal (beyond_entry).
     [[nodiscard]] bool locks_destination() const {
         return kind == RouteKind::shunting && destination != SectionId::none && !track_end && !beyond_entry;
+    }
+    // A reception up to a signal that stands right behind a switch: the last section is that switch's, let go
+    // when the train has left it and not before; `destination` is the station's track before the switch, where
+    // most of the train stands, or none. Asked for and named by the signal («НД → НМ2А»; rules 21).
+    [[nodiscard]] bool to_signal() const {
+        return kind == RouteKind::train && track_end && !sections.empty() && sections.back() != destination;
     }
     // Is a signal or a section (the other none) its end, as a dispatcher picks it?
     [[nodiscard]] bool ends_at(SignalId signal, SectionId section) const;

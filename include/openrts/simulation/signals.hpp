@@ -373,6 +373,9 @@ private:
 // geometry alone is read, safe beside a thread changing the junctions.
 [[nodiscard]] std::optional<TrackPoint> rts_moved_place(const TrackNetwork& network, std::uint32_t node_index, const formats::TrackItem& item,
                                                        TrackNetwork* walk_on = nullptr);
+// The places those 20 m may end at by the track's shape alone, past a switch
+// by every branch of it: one within the node, none where the track ends.
+[[nodiscard]] std::vector<TrackPoint> rts_moved_places(const TrackNetwork& network, std::uint32_t node_index, const formats::TrackItem& item);
 
 // rts_server.exe's signal objects (0x402F80; docs/reverse/dispatcher.md,
 // "Signal modes on the server") from the TDB alone, as SignalSystem's units
@@ -408,7 +411,8 @@ struct RtsSignalObject {
 // The signals' names ("литеры") as rts_server.exe's console has them: each
 // named SignalUnit on its object (rts_signal_records), then openRTS's own,
 // a named unit still without one on the nearest object without a unit whose
-// place is within 3 m of its Position (a place computed a little off). By
+// place is within 3 m of its Position (a place computed a little off; a
+// moved object's 20 m running over a switch: by any branch of it). By
 // SignalUnit (the database's index): its object's TDB signal items, the
 // name belonging to every one of them; empty for a unit without a name or
 // an object. Until 2026-12-13 the names went by the TDB items' own places

@@ -56,6 +56,10 @@
 //       the signals between the stretches' blocks, each way of each track: the
 //       route's own and those made at a joint without one; --list: each track's
 //       blocks with their lengths
+//   openrts-signalling --root <game> --route "*" --signals [--list]
+//       the route's named signals: the names of its database at no signal, those on no
+//       console, those for trains no train route comes to, the joints of two places
+//       with no entry signal at them; --list: each signal and each joint
 //   openrts-signalling --root <game> --route "*" --lamps [--list]
 //       the routes whose signal has no green or no yellow lens to open with, by
 //       the mast's lenses (rules 19: it opens with those it has); --list: each
@@ -153,6 +157,7 @@ struct Options {
     bool lamps = false;        // the train signals told to show what their mast has no lens for
     bool idle = false;
     bool blocks = false;
+    bool signals = false;    // the named signals: on which console each is
     std::optional<std::uint32_t> max_variants, slack; // with --variants: the search's limits, to compare
     std::string from, to;      // with --variants: the ways between two ends
     bool wire = false;         // the stations' tracks with no overhead wire
@@ -179,6 +184,8 @@ void usage() {
                "openrts-signalling --root <game> --route <name or \"*\"> --idle [--list]\n"
                "openrts-signalling --root <game> --route <name or \"*\"> --blocks [--list]\n"
                "  the routes whose signal has no green or no yellow lens, by the mast's lenses; --list: each route\n"
+               "openrts-signalling --root <game> --route <name or \"*\"> --signals [--list]\n"
+               "  the named signals: with no name found, on no console, no train route comes to; the joints of two places\n"
                "openrts-signalling --root <game> --route <name or \"*\"> --wire [--list]\n"
                "  the stations' tracks with no overhead wire, as their consoles hatch them; --list: each track\n",
                stderr);
@@ -1601,6 +1608,95 @@ int blocks_report(core::Vfs& vfs, const std::string& name, const bool list) {
     return 0;
 }
 
+// --signals: every named signal of the route: its kind, its station, the consoles it is drawn on; the
+// signals for trains no train route comes to; the joints of two places with no entry signal at them.
+int signals_report(core::Vfs& vfs, const std::string& name, const bool list) {
+    namespace sg = signalling;
+    const auto route = core::VirtualPath::parse("ROUTES/" + name);
+    std::string error;
+    const auto network = route ? simulation::TrackNetwork::load(vfs, *route, &error) : nullptr;
+    if (!network) return 1;
+    const auto config = formats::load_signal_config(vfs, *route);
+    const auto database = formats::load_route_database(vfs, *route);
+    const auto built = sg::build_route_line(*network, database, {}, {}, config.ok() ? &config : nullptr);
+    if (!built.ok()) return 1;
+    const auto& line = *built.line;
+    const auto& in = *line.infra;
+    std::map<std::uint32_t, sg::SignalId> of_item;
+    for (std::size_t i = 0; i < line.binding.signal_items.size(); ++i)
+        for (const auto item : line.binding.signal_items[i]) of_item.emplace(item, static_cast<sg::SignalId>(i));
+    // By item: the diagrams with it, and those that show it (its station's console).
+    std::map<std::uint32_t, std::string> laid, shown;
+    for (std::size_t d = 0; d < line.diagrams.size(); ++d) {
+        if (!line.diagrams[d].made) continue;
+        const auto station = d < line.binding.stations.size() ? line.binding.stations[d] : sg::StationId::none;
+        for (const auto& g : line.diagrams[d].built.source.signals) {
+            const bool own = std::any_of(g.items.begin(), g.items.end(), [&](const std::uint32_t item) {
+                const auto it = of_item.find(item);
+                return it != of_item.end() && station != sg::StationId::none && in.at(it->second).station == station;
+            });
+            for (const auto item : g.items) {
+                auto& text = own ? shown[item] : laid[item];
+                text += (text.empty() ? "" : ", ") + line.stations.stations[d].name;
+            }
+        }
+    }
+    std::vector<std::size_t> arrivals(in.signals.size(), 0), starts(in.signals.size(), 0);
+    for (std::size_t i = 0; i < in.table_routes(); ++i) {
+        const auto& r = in.routes[i];
+        ++starts[sg::ix(r.start)];
+        if (r.kind == sg::RouteKind::train && r.next_signal != sg::SignalId::none && r.track_end) ++arrivals[sg::ix(r.next_signal)];
+    }
+    std::size_t named = 0, unbound = 0, hidden = 0, stretch = 0, unmet = 0;
+    for (const auto& s : line.track.signals) {
+        if (s.name.empty() || s.items.empty()) continue;
+        ++named;
+        const auto it = of_item.find(s.items.front());
+        const auto* g = it == of_item.end() ? nullptr : &in.at(it->second);
+        const bool drawn = shown.contains(s.items.front());
+        const bool for_trains = g && (g->kind == sg::SignalKind::exit || g->kind == sg::SignalKind::route);
+        const bool lonely = for_trains && g->station != sg::StationId::none && arrivals[sg::ix(it->second)] == 0;
+        unbound += g ? 0 : 1;
+        stretch += g && g->station == sg::StationId::none ? 1 : 0;
+        hidden += g && g->station != sg::StationId::none && !drawn ? 1 : 0;
+        unmet += lonely ? 1 : 0;
+        if (!list) continue;
+        const auto at = line.track.point(s.piece, s.offset);
+        std::printf("signal|%s|%s|%s|%s|%s|%s|%s|%s|%s|%zu|%zu|TDB %u %.0f %s|%.0f %.0f|item %u\n", s.name.c_str(), g && g->inward ? "inward" : sg::to_string(s.function), s.lenses.c_str(),
+                    g ? (g->station == sg::StationId::none ? "stretch" : in.at(g->station).name.c_str()) : "not in the interlocking",
+                    drawn ? shown[s.items.front()].c_str() : "not drawn", laid.contains(s.items.front()) ? laid[s.items.front()].c_str() : "-",
+                    g && g->behind != sg::SectionId::none ? in.at(g->behind).name.c_str() : "-", g && g->ahead != sg::SectionId::none ? in.at(g->ahead).name.c_str() : "-",
+                    lonely ? "no train route comes" : "-", g ? starts[sg::ix(it->second)] : 0, g ? arrivals[sg::ix(it->second)] : 0, line.track.pieces[s.piece].tdb, s.offset,
+                    s.dir > 0 ? "on" : "back", at[0], at[1], s.items.front());
+    }
+    std::size_t joints = 0;
+    for (const auto& st : line.stations.stations)
+        for (const auto& c : st.cuts) {
+            if (c.signal >= 0 || c.beyond.empty()) continue;
+            ++joints;
+            if (!list) continue;
+            const auto at = line.track.point(c.piece, c.at);
+            std::printf("%s|%s|%s|%zu signals|TDB %u %.0f of %.0f, %s|%.0f %.0f\n", c.access ? "access" : "joint", st.name.c_str(), c.beyond.c_str(), st.signals, line.track.pieces[c.piece].tdb, c.at,
+                        line.track.pieces[c.piece].length, c.inward > 0 ? "on" : "back", at[0], at[1]);
+        }
+    std::size_t to_signal = 0, onto_access = 0;
+    for (std::size_t i = 0; i < in.table_routes(); ++i) {
+        const auto& r = in.routes[i];
+        to_signal += r.to_signal() ? 1 : 0;
+        const bool access = r.cls == sg::RouteClass::shunting && !r.behind_signal && r.destination != sg::SectionId::none && in.at(r.destination).track.empty();
+        onto_access += access ? 1 : 0;
+        if (list && r.to_signal()) std::printf("to signal|%s\n", r.key.c_str());
+    }
+    std::printf("%s: routes %zu, receptions up to a signal behind a switch %zu, shunting routes onto a piece of no track %zu\n", name.c_str(), in.table_routes(), to_signal, onto_access);
+    std::size_t with_name = 0;
+    for (const auto& u : database.signal_units) with_name += u.name.empty() ? 0 : 1;
+    const auto lost = with_name > named ? with_name - named : 0;
+    std::printf("%s: named signals %zu, names of the route's database at no signal %zu; not in the interlocking %zu, a stretch's %zu, a station's and on no console %zu; "
+                "for trains and no train route comes to it %zu; joints of two places with no entry signal %zu\n",
+                name.c_str(), named, lost, unbound, stretch, hidden, unmet, joints);
+    return 0;
+}
+
 int main(int argc, char** argv) {
     core::Utf8CommandLine command_line(argc, argv);
     core::utf8_console();
@@ -1633,6 +1729,7 @@ int main(int argc, char** argv) {
         else if (a == "--split") o.split = true;
         else if (a == "--idle") o.idle = true;
         else if (a == "--blocks") o.blocks = true;
+        else if (a == "--signals") o.signals = true;
         else if (a == "--missed") o.missed = true;
         else if (a == "--max-variants" && more) o.max_variants = static_cast<std::uint32_t>(std::atoi(argv[++i]));
         else if (a == "--slack" && more) o.slack = static_cast<std::uint32_t>(std::atoi(argv[++i]));
@@ -1661,7 +1758,7 @@ int main(int argc, char** argv) {
             return 2;
         }
     }
-    if (o.route.empty() || (!o.stations && !o.all && !o.diamonds && !o.stretches && !o.platforms && !o.spacing && !o.invitation && !o.variants && !o.lamps && !o.split && !o.idle && !o.blocks && !o.wire && o.near.empty() && o.station.empty())) {
+    if (o.route.empty() || (!o.stations && !o.all && !o.diamonds && !o.stretches && !o.platforms && !o.spacing && !o.invitation && !o.variants && !o.lamps && !o.split && !o.idle && !o.blocks && !o.signals && !o.wire && o.near.empty() && o.station.empty())) {
         usage();
         return 2;
     }
@@ -1701,9 +1798,9 @@ int main(int argc, char** argv) {
                     all.stations, all.ways, all.buttons, all.most, all.most_at.c_str());
         return failed ? 1 : 0;
     }
-    if (o.lamps || o.split || o.idle || o.blocks) {
+    if (o.lamps || o.split || o.idle || o.blocks || o.signals) {
         const auto report = [&](core::Vfs& files, const std::string& name) {
-            return o.lamps ? lamps_report(files, name, o.list) : o.idle ? idle_report(files, name, o.list) : o.blocks ? blocks_report(files, name, o.list) : split_report(files, name);
+            return o.lamps ? lamps_report(files, name, o.list) : o.idle ? idle_report(files, name, o.list) : o.blocks ? blocks_report(files, name, o.list) : o.signals ? signals_report(files, name, o.list) : split_report(files, name);
         };
         if (o.route != "*") return report(vfs, o.route);
         int failed = 0;

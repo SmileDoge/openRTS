@@ -443,7 +443,7 @@ bool World::Impl::step_instance(RouteInstance& inst) {
         if (inst.progress[i] == 0) break;
         const bool last = i + 1 == n;
         bool go = false;
-        if (last && r.track_end) {
+        if (last && r.track_end && !r.to_signal()) {
             go = true; // the train is on the receiving track, the throat is free behind it
         } else {
             const bool next_entered = last ? (r.beyond == SectionId::none || inst.beyond_entered) : inst.progress[i + 1] != 0;
@@ -817,6 +817,17 @@ Aspect World::Impl::aspect(SignalId id) const {
     } else {
         const auto* inst = st.from_signal(in, id);
         if (inst && inst->lit) return Aspect::invitation;
+        // Onto a depot's track: green for the route that leads there, its own or one that comes past it, till the
+        // move is on the track (rules 21).
+        if (s.inward) {
+            const bool open = (inst && inst->signal_open) || std::any_of(st.routes.begin(), st.routes.end(), [&](const RouteInstance& i) {
+                const auto& r = in.at(i.route);
+                return r.kind == RouteKind::shunting && !r.beyond_entry && r.next_signal == id && i.opened && !i.invitation &&
+                       (i.phase == Phase::open ? i.signal_open : i.phase == Phase::closed_by_train);
+            });
+            a = open ? Aspect::green : Aspect::red;
+            return a == Aspect::red && ss.fault == LampFault::red ? Aspect::off : a;
+        }
         if (!inst || !inst->signal_open) {
             a = s.kind == SignalKind::shunt ? Aspect::blue : Aspect::red;
         } else {

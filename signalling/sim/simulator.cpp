@@ -386,7 +386,7 @@ struct Simulator::Impl {
         : line(std::move(l)), in(*line->infra), world(line->infra, settings, seed), directive_due(in.stations.size(), 0),
           accept_due(in.stations.size(), 0), watch(in, *line), receiving(in.sections.size(), 0) {
         for (const auto& r : in.routes)
-            if (r.kind == RouteKind::train && r.cls == RouteClass::reception && r.destination != SectionId::none)
+            if (r.kind == RouteKind::train && r.cls == RouteClass::reception && r.destination != SectionId::none && !r.to_signal())
                 receiving[ix(r.destination)] |= r.dir > 0 ? 1 : 2;
     }
 
@@ -446,7 +446,7 @@ struct Simulator::Impl {
     [[nodiscard]] bool stops(const Train& t, SignalId id) const {
         const auto& g = in.at(id);
         const auto shown = world.state().signals[ix(id)].shown;
-        if (t.shunting) return shown != Aspect::white;
+        if (t.shunting) return shown != Aspect::white && !(g.inward && shown == Aspect::green);
         if (g.kind == SignalKind::shunt || g.through) return false; // a train route runs past them, a block does
         // A whole line (a scenario with `dynamics`): a block signal that stands inside a station's
         // borders belongs to no stretch, so nothing lights it; a train runs past it by the sections
@@ -1728,7 +1728,8 @@ struct Simulator::Impl {
             SetRoute request;
             request.start = r.start;
             request.kind = r.kind;
-            request.end.section = r.cls == RouteClass::departure ? r.beyond : r.destination;
+            if (r.to_signal()) request.end.signal = r.next_signal;
+            else request.end.section = r.cls == RouteClass::departure ? r.beyond : r.destination;
             request.queue_if_waiting = false;
             request.auto_working = auto_working;
             const auto preview = world.preview(request);

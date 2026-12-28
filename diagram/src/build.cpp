@@ -654,10 +654,30 @@ void emit(Work& w, Layout& layout, LayoutSource& source) {
     }
     emit_platforms(w, lines, layout);
     for (const auto& pp : w.platform_places) source.platform_sides.push_back(pp.side);
-    // The stretches past the cuts: two arrows the way their trains run.
+    // The stretches past the cuts: two arrows the way their trains run. A way to a works or a depot is no
+    // stretch: its track runs on plain, to where the station's part of it ends.
     for (std::uint32_t v = 0; v < w.nodes.size(); ++v) {
         const auto& n = w.nodes[v];
         if (n.stub == 0) continue;
+        if (n.slice_node != none && sl.nodes[n.slice_node].access) {
+            const Point at{n.col, static_cast<double>(n.row)}, end{n.col + n.stub * detail::stub_columns, static_cast<double>(n.row)};
+            const auto touches = [&](const Point& p) { return std::abs(p.x - at.x) < 1e-6 && std::abs(p.y - at.y) < 1e-6; };
+            const auto edge = w.edges[w.adjacent[v].front()].slice_edge;
+            for (std::size_t k = 0; k < layout.tracks.size(); ++k) {
+                const auto t = layout.tracks[k];
+                if (source.pieces[k].edge != edge || (!touches(t.a) && !touches(t.b))) continue;
+                auto p = source.pieces[k];
+                // The last metre of it, the way the piece is drawn: left to right.
+                const double last = touches(t.b) ? p.to : p.from, other = touches(t.b) ? p.from : p.to;
+                const double inner = last + std::clamp(other - last, -1.0, 1.0);
+                p.from = n.stub > 0 ? inner : last;
+                p.to = n.stub > 0 ? last : inner;
+                layout.tracks.push_back({t.section, n.stub > 0 ? at : end, n.stub > 0 ? end : at, 0});
+                source.pieces.push_back(p);
+                break;
+            }
+            continue;
+        }
         int dir = n.stub; // outward: trains leaving
         if (n.slice_node != none) {
             const auto sig = sl.nodes[n.slice_node].signal;

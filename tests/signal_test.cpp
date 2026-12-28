@@ -889,6 +889,48 @@ formats::RouteSignalUnit route_unit(const double z, const std::string& name) {
     return {.position = {.tile_x = 0, .tile_z = 0, .x = 0.0, .y = 0.0, .z = z}, .items = 2, .name = name};
 }
 
+// The second way's object of a mast before a switch: its 20 m run over the switch, and its unit in the
+// route's database stands on the branch the switch lay for when RTS wrote the file (testers 2026-12-28:
+// Pavlovsk's Немцово, М6 had no name). Named by whichever branch, the switch lying the other way.
+void test_signal_name_over_a_switch() {
+    const std::string database =
+        "SIMISA@@@@@@@@@@JINX0T0t______\nTrackDB ( Serial ( 1 ) TrackNodes ( 7\n"
+        "TrackNode ( 1 TrVectorNode ( TrVectorSections ( 2 1 0 0 0 0 1 1 00 0 0 0 0 0 0 0 0 1 0 0 0 0 1 1 00 0 0 0 0 500 0 0 0 ) "
+        "TrItemRefs ( 2 TrItemRef ( 0 ) TrItemRef ( 1 ) ) ) TrPins ( 1 1 TrPin ( 4 1 ) TrPin ( 2 1 ) ) )\n"
+        "TrackNode ( 2 TrJunctionNode ( 0 7 0 ) UiD ( 0 0 9 0 0 0 0 0 1000 0 0 0 ) TrPins ( 1 2 TrPin ( 1 0 ) TrPin ( 3 1 ) TrPin ( 5 1 ) ) )\n"
+        "TrackNode ( 3 TrVectorNode ( TrVectorSections ( 1 1 0 0 0 0 1 1 00 0 0 0 0 1000 0 0 0 ) ) TrPins ( 1 1 TrPin ( 2 0 ) TrPin ( 6 1 ) ) )\n"
+        "TrackNode ( 4 TrEndNode ( 0 ) UiD ( 0 0 0 0 0 0 0 0 0 0 0 0 ) TrPins ( 1 0 TrPin ( 1 1 ) ) )\n"
+        "TrackNode ( 5 TrVectorNode ( TrVectorSections ( 1 1 0 0 0 0 1 1 00 0 0 5 0 1000 0 0 0 ) ) TrPins ( 1 1 TrPin ( 2 0 ) TrPin ( 7 1 ) ) )\n"
+        "TrackNode ( 6 TrEndNode ( 0 ) UiD ( 0 0 0 0 0 0 0 0 0 0 0 0 ) TrPins ( 1 0 TrPin ( 3 0 ) ) )\n"
+        "TrackNode ( 7 TrEndNode ( 0 ) UiD ( 0 0 0 0 0 0 0 0 0 0 0 0 ) TrPins ( 1 0 TrPin ( 5 0 ) ) )\n"
+        ") TrItemTable ( 2\n"
+        "SignalItem ( TrItemId ( 0 ) TrItemSData ( 985 00000002 ) TrItemRData ( 0 0 985 0 0 ) TrSignalType ( 00000000 0 0 TestHead ) )\n"
+        "SignalItem ( TrItemId ( 1 ) TrItemSData ( 985 00000002 ) TrItemRData ( 0 0 985 0 0 ) TrSignalType ( 00000000 1 0 TestHead ) )\n"
+        ") )\n";
+    const std::string sections = "SIMISA@@@@@@@@@@JINX0T0t______\nTrackSections ( 1\n"
+                                 "    TrackSection ( 1 SectionSize ( 1.5 500 ) )\n)\nTrackShapes ( 0 )\n";
+    auto library = formats::parse_track_sections(sections);
+    auto db = formats::parse_track_database(database);
+    check(library.ok() && db.ok(), "the mast before a switch: the track parses");
+    if (!library.ok() || !db.ok()) return;
+    simulation::TrackNetwork network(std::move(db), std::move(library));
+    const auto objects = simulation::rts_signal_objects(network.database());
+    check(objects.size() == 2 && objects[1].moved && objects[1].items == std::vector<std::uint32_t>{1}, "the mast before a switch: the second way's object is moved");
+    if (objects.size() != 2) return;
+    const auto places = simulation::rts_moved_places(network, objects[1].node, network.database().items[1]);
+    check(places.size() == 2 && std::abs(places[0].z - 1005.0) < 0.01 && std::abs(places[1].z - 1005.0) < 0.01 && std::abs(std::abs(places[0].x - places[1].x) - 5.0) < 0.01,
+          "the mast before a switch: a place on either branch (" + std::to_string(places.size()) + ")");
+    for (const double x : {0.0, 5.0}) {
+        formats::RouteDatabase route;
+        route.signal_units = {route_unit(985.0, ""), route_unit(1005.0, "М6")};
+        route.signal_units[1].position.x = x;
+        const auto named = simulation::rts_signal_name_items(network, route);
+        check(named.size() == 2 && named[1] == std::vector<std::uint32_t>{1}, "the mast before a switch: named by the branch at " + std::to_string(x));
+        const auto walked = simulation::rts_signal_name_items(network, route, &network);
+        check(walked.size() == 2 && walked[1] == std::vector<std::uint32_t>{1}, "the mast before a switch: and as the switch lies, at " + std::to_string(x));
+    }
+}
+
 // The signals' names (2026-12-13, testers on Uspensk: М26 shown at М28's
 // mast, М28 at М30's). rts_server.exe's objects are a place and a way; the
 // second way's object of a mast is kept 20 m along the track (from the
@@ -1645,6 +1687,7 @@ int main(int argc, char* argv[]) {
     test_hold_on_the_set_way();
     test_manual_repeater();
     test_signal_names();
+    test_signal_name_over_a_switch();
     test_shunting_lights();
     test_head_lights();
     test_invitation_lamps();

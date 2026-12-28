@@ -5542,6 +5542,60 @@ and the login are what remains of this stage.
   Checks: `test_blocks` and `blocks_on_route` in
   `tests/signalling_route_test.cpp`; on a server with a train on ЧД-2, on
   ЧД-1, past signal 1, and with none.
+- **A reception up to a signal right behind a switch** (rules 21,
+  2026-12-28; a dispatcher among the testers, Pavlovsk's Немцово: "no
+  route from НД to IIП"). НМ2А stands 4 m behind switch 44, so the last
+  section before it is the switch's and not a track's; the search took no
+  such reception, and nothing past the signal could be reached from the
+  entry. Now the route leads up to the signal (`Route::to_signal`): it is
+  asked for by the signal and named by it («НД → НМ2А»), `destination` is
+  the station's track before the switch, where most of the train stands,
+  or none. The switch's section is let go when the train has left it, not
+  when it stands before the signal: its head is on it. Then the route
+  from НМ2А onto IIП, or both at once with «Набор маршрута до дальнего
+  светофора» on; with it off, a click on IIП names the signal on the way.
+  Not made: up to a signal inside a switch's section (the way on would
+  run over the same one), with nothing past it, or onto a depot's track
+  (the next item). On the installed routes 14 such receptions: Novokuznetsk 10,
+  Pavlovsk 3 (Околицы's Н3А and Н4А too), Kievskij 1.
+  Checks: `test_signal_behind_a_switch` and
+  `requests_of_the_dispatchers` in `tests/signalling_route_test.cpp`.
+- **A signal onto a depot's track** (въездной; rules 21, 2026-12-28; a
+  dispatcher among the testers, Pavlovsk's Околицы: П9 stays red on a
+  route that passes it and opens lunar white by its own, a light it has
+  not). An exit signal by the route's data, but its mast has a green and
+  a red and no other lens, and past it no train has a way on: no signal
+  for trains and no border by any switch, and no train route starts from
+  it or comes to it (`Signal::inward`, found with the routes, not sent
+  and not in the hash). It shows its green for a shunting route onto the
+  track past it, its own or one from before it, till that route's move is
+  on the track; a shunting move passes it at green. On a server the
+  signal's head is held at `CLEAR_2`. The console calls it «въездной».
+  On the installed routes 24: Pavlovsk's П1–П4 and П6–П11 of Околицы, П1
+  and П2 of Ильичёвск-II, Д3–Д12 of Сеченово-МВПС; Kuban's Д1 and Д2 of
+  Краснодар-1.
+  Checks: `test_depot_signals` in `tests/signalling_route_test.cpp`; on a
+  server the head's aspect with the route set, cancelled and by its own.
+- **An access track is no stretch** (2026-12-28; a dispatcher among the
+  testers, Pavlovsk's Немцово and its «п/п Мебельный комбинат»). A
+  stretch is where an entry signal stands on at least one side. Where two
+  places meet with none (`StationCut::access`), the track is an access
+  track: the diagram draws it on plain, with the neighbour's name and
+  without arrows, and there is no consent to ask for. The joint also
+  moves: the works' area ran on to the station's throat and took the
+  signal that brings a move back into the station (М10, on no console).
+  A named signal facing into the station, on the plain track before its
+  throat and nearer to it than to the other place, is the station's, and
+  the two part 50 m past the farthest one, or half-way to the next
+  signal. Not where both come out by the same throat (one station under
+  two names) and not across the other place's track. A shunting route
+  leads onto the access track with a signal there to bring it back or
+  without. A joint of two places with no signals at all (a narrow gauge
+  line) keeps its arrows.
+  A mark of the border in the track database is not read yet.
+  `openrts-signalling --route "*" --signals [--list]` lists the named
+  signals, those on no console and the access joints.
+  Checks: `test_access_track` in `tests/signalling_route_test.cpp`.
 - **A reception route by the ПТЭ and the ИДП: checked** (2026-12-19;
   `test_reception_rule`). The dispatchers among the testers gave the
   base rule: for a train's reception route the switches must stand as

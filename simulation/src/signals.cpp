@@ -1818,8 +1818,10 @@ std::vector<TrackPoint> SignalSystem::unit_places(const std::uint32_t unit) cons
     return {};
 }
 
-std::optional<TrackPoint> rts_moved_place(const TrackNetwork& network, const std::uint32_t node_index, const formats::TrackItem& item,
-                                          TrackNetwork* const walk_on) {
+namespace {
+
+// Where 0x429BB4 finds an item on its node, metres from the node's start (rts_moved_place).
+std::optional<double> found_on_node(const TrackNetwork& network, const std::uint32_t node_index, const formats::TrackItem& item) {
     if (!item.has_position) return std::nullopt;
     const TrackPoint at{.tile_x = item.tile_x, .tile_z = item.tile_z, .x = item.x, .y = item.y, .z = item.z};
     // 0x402F80 moves it from where 0x429BB4 finds it on its node: the
@@ -1829,23 +1831,69 @@ std::optional<TrackPoint> rts_moved_place(const TrackNetwork& network, const std
     // node for direction 0, along it for 1 (as the route databases have it).
     const auto* node = network.node(node_index);
     if (!node) return std::nullopt;
-    std::optional<double> found;
     for (const auto& section : node->sections) {
         const auto start = network.point(node_index, section.start);
         if (!start || distance(*start, at) > section.length + 0.1) continue;
-        for (double along = 0.0; along < section.length && !found; along += 5.0) {
+        for (double along = 0.0; along < section.length; along += 5.0) {
             const auto p = network.point(node_index, section.start + along);
-            if (p && distance(*p, at) < 2.6) found = section.start + along;
+            if (p && distance(*p, at) < 2.6) return section.start + along;
         }
-        if (found) break;
     }
+    return std::nullopt;
+}
+
+} // namespace
+
+std::optional<TrackPoint> rts_moved_place(const TrackNetwork& network, const std::uint32_t node_index, const formats::TrackItem& item,
+                                          TrackNetwork* const walk_on) {
+    const auto found = found_on_node(network, node_index, item);
     if (!found) return std::nullopt;
+    const auto* node = network.node(node_index);
     const double to = *found + (item.signal_direction != 0 ? 20.0 : -20.0);
     if (to >= 0.0 && to <= node->length) return network.point(node_index, to);
     if (!walk_on) return std::nullopt;
     TrackTraveller walk(*walk_on, node_index, *found, item.signal_direction != 0);
     if (!walk.move(20.0).ok()) return std::nullopt;
     return walk.pose();
+}
+
+std::vector<TrackPoint> rts_moved_places(const TrackNetwork& network, const std::uint32_t node_index, const formats::TrackItem& item) {
+    std::vector<TrackPoint> places;
+    const auto found = found_on_node(network, node_index, item);
+    if (!found) return places;
+    struct Walk {
+        std::uint32_t node;
+        double offset;
+        bool forward;
+        double left;
+    };
+    std::vector<Walk> walks{{node_index, *found, item.signal_direction != 0, 20.0}};
+    // 20 m have few switches in them; the bound is for a broken database.
+    for (std::size_t i = 0; i < walks.size() && walks.size() < 64; ++i) {
+        const auto w = walks[i];
+        const auto* node = network.node(w.node);
+        const double room = w.forward ? node->length - w.offset : w.offset;
+        if (w.left <= room) {
+            if (const auto p = network.point(w.node, w.offset + (w.forward ? w.left : -w.left))) places.push_back(*p);
+            continue;
+        }
+        // Through the junctions there: a branch onto the trunk, the trunk onto every branch (a pin's
+        // direction to a junction: 1 its trunk; to a vector node: 1 its start).
+        if (node->pins.size() < 2) continue;
+        std::vector<formats::TrackPin> pins{node->pins[w.forward ? 1 : 0]};
+        for (std::size_t k = 0; k < pins.size() && pins.size() < 64; ++k) {
+            const auto pin = pins[k];
+            const auto* next = network.node(pin.node);
+            if (!next) continue;
+            if (next->kind == formats::TrackNodeKind::vector) {
+                walks.push_back({pin.node, pin.direction == 1 ? 0.0 : next->length, pin.direction == 1, w.left - room});
+            } else if (next->kind == formats::TrackNodeKind::junction && next->pins.size() > 1) {
+                if (pin.direction == 1) pins.insert(pins.end(), next->pins.begin() + 1, next->pins.end());
+                else pins.push_back(next->pins.front());
+            }
+        }
+    }
+    return places;
 }
 
 std::vector<RtsSignalObject> rts_signal_objects(const formats::TrackDatabase& db) {
@@ -1949,13 +1997,31 @@ std::vector<std::vector<std::uint32_t>> rts_signal_name_items(const TrackNetwork
     // openRTS: a named unit still without an object (its place computed a
     // little off RTS's, or past the objects' count) takes the nearest object
     // no unit has whose place is within 3 m: never a neighbour's, the other
-    // way's object of a mast standing 20 m off.
+    // way's object of a mast standing 20 m off. A moved object's 20 m may run
+    // over a switch: by whichever branch the unit's place lies on, the switch
+    // where it lay when RTS wrote the file or not (testers 2026-12-28:
+    // Pavlovsk's Немцово, М6 14 m past a switch, had no name and was on no
+    // console).
     std::vector<std::tuple<double, std::size_t, std::size_t>> candidates; // metres, unit, object
+    std::vector<std::vector<TrackPoint>> free_places(objects.size());
+    for (std::size_t o = 0; o < objects.size(); ++o) {
+        if (records[o] >= 0 || objects[o].items.empty()) continue;
+        const auto first = objects[o].items.front();
+        if (objects[o].moved && first < network.database().items.size())
+            free_places[o] = rts_moved_places(network, objects[o].node, network.database().items[first]);
+        if (places[o]) free_places[o].push_back(*places[o]);
+    }
     for (std::size_t u = 0; u < database.signal_units.size(); ++u) {
         if (done[u] || database.signal_units[u].name.empty()) continue;
         for (std::size_t o = 0; o < objects.size(); ++o) {
-            if (records[o] >= 0 || !places[o] || objects[o].items.empty()) continue;
-            if (const double d = metres_between(*places[o], database.signal_units[u]); d <= 3.0) candidates.emplace_back(d, u, o);
+            double nearest = 3.0;
+            bool there = false;
+            for (const auto& p : free_places[o])
+                if (const double d = metres_between(p, database.signal_units[u]); d <= nearest) {
+                    nearest = d;
+                    there = true;
+                }
+            if (there) candidates.emplace_back(nearest, u, o);
         }
     }
     std::sort(candidates.begin(), candidates.end());

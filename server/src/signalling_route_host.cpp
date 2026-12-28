@@ -477,6 +477,10 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
                 if (shown == sg::Aspect::white) {
                     signals->hold_aspect(unit, formats::SignalAspect::restricting, false);
                     lamp.opened = 2;
+                } else if (in.signals[ix(id)].inward) {
+                    // Its green whatever its script would look for: the track ends past it.
+                    signals->hold_aspect(unit, formats::SignalAspect::clear_2, false);
+                    lamp.opened = 2;
                 } else if (shown == sg::Aspect::invitation) {
                     signals->hold_aspect(unit, formats::SignalAspect::stop_and_proceed, false);
                     lamp.opened = 2;
@@ -1576,6 +1580,7 @@ static sg::SetRoute request_of(const sg::Route& r) {
     ask.start = r.start;
     ask.kind = r.kind;
     if (r.cls == sg::RouteClass::departure) ask.end.section = r.beyond;
+    else if (r.to_signal()) ask.end.signal = r.next_signal;
     else if (r.behind_signal || r.destination == sg::SectionId::none) ask.end.signal = r.end_signal != sg::SignalId::none ? r.end_signal : r.next_signal;
     else ask.end.section = r.destination;
     if (ask.end.signal == sg::SignalId::none && ask.end.section == sg::SectionId::none) ask.end.section = r.beyond;

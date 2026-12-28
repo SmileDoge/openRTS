@@ -1122,6 +1122,10 @@ void test_variant_buttons() {
     check(says("нет маршрута от Н через " + b2 + " до ЧП"), "no way over the button to that end: " + strip());
     check(pressed(b2), "and the pick stays");
     desk.perform("desk.drop");
+    signal("Н");
+    track("ЧП");
+    check(says("ЧП — за светофором НII: сначала маршрут до НII, затем от него"), "with no button: the signal on the way there: " + strip());
+    desk.perform("desk.drop");
     desk.perform("desk.click:signal:НД");
     desk.perform("desk.click:variant:" + b1);
     draw(2);

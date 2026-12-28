@@ -160,6 +160,9 @@ struct StationCut {
     int signal = -1;   // the entry signal there (RouteTrack::signals), -1 none
     bool own = true;   // the signal is the station's own entry (faces into it)
     std::string beyond; // the station past it, found by walking on; empty: none (the route's end)
+    // The two places' areas meet here with no entry signal on either side: a way to a works or a depot,
+    // not a stretch (no direction, no consent; a dispatcher among the testers, 2026-12-28).
+    bool access = false;
 };
 
 struct DerivedStation {

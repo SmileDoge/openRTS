@@ -58,6 +58,8 @@ struct Slice {
         // A cut: the entry signal standing there (signals, -1 none), the station past it.
         int signal = -1;
         std::string beyond;
+        // A cut: no stretch past it but a way to a works or a depot (StationCut::access): drawn with no arrows.
+        bool access = false;
         // A switch: its park's junction out on the line (DerivedStation::line_junctions).
         bool line_junction = false;
     };

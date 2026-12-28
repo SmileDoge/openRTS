@@ -488,6 +488,15 @@ has a signal of its own at every joint, so the recordings end in their states of
 rules 19 and keep their files. The rule's own checks are `test_blocks` and
 `blocks_on_route` in `tests/signalling_route_test.cpp`.
 
+### Rules 21 and these recordings
+
+Rules 21 add receptions up to a signal right behind a switch, the green of a signal
+onto a depot's track and shunting routes onto an access track
+(`native-signalling-implementation.md`). The made-up line has none of the three, so
+the recordings end in their states of rules 20 and keep their files. The rules' own
+checks are `test_signal_behind_a_switch`, `test_depot_signals` and
+`test_access_track` in `tests/signalling_route_test.cpp`.
+
 ## Pictures of a moment
 
 For the documents and for a bug report a still picture of a recording's

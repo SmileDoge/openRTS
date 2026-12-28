@@ -93,6 +93,7 @@ bool permissive(const sg::Aspect a) {
 }
 
 const char* signal_kind_text(const sg::Signal& s) {
+    if (s.inward) return tr("signal onto a depot's track");
     switch (s.kind) {
     case sg::SignalKind::entry: return s.wrong_track ? tr("entry signal from the wrong track") : tr("entry signal");
     case sg::SignalKind::exit: return tr("exit signal");
@@ -716,6 +717,14 @@ void Desk::click(const diagram::Pick& pick) {
                                          Tone::warn, {}, time_ + 8.0};
                         return;
                     }
+            // Past a signal on the way, a route at a time asked for: the signal the first one leads up to.
+            if (kind == sg::RouteKind::train && directive_ != Directive::invitation && !compound() && pending_.through.empty() && (signal == sg::SignalId::none || !any_route_from(in, signal, kind)))
+                if (const auto chains = sg::find_chains(in, pending_.start, end.signal, end.section, 1); !chains.empty() && chains.front().size() > 1) {
+                    const auto& by = in.at(in.at(chains.front()[1]).start).name;
+                    notice_ = Notice{tr("No such route:"), trf("%s is past signal %s: a route up to %s, then one from it", pick.key.c_str(), by.c_str(), by.c_str()),
+                                     Tone::warn, {}, time_ + 8.0};
+                    return;
+                }
             if (signal == sg::SignalId::none || !any_route_from(in, signal, kind)) {
                 notice_ = Notice{tr("No such route:"),
                                  trf("no route from %s to %s", start_name().c_str(), pick.key.c_str()), Tone::warn, {}, time_ + 5.0};
@@ -730,7 +739,8 @@ void Desk::click(const diagram::Pick& pick) {
                 // Its route stands already: only the hold.
                 const auto& r = in.at(inst->route);
                 sg::RouteEnd end;
-                end.section = r.destination != sg::SectionId::none ? r.destination : r.beyond;
+                if (r.to_signal()) end.signal = r.next_signal;
+                else end.section = r.destination != sg::SectionId::none ? r.destination : r.beyond;
                 hold_ = Hold{signal, end, 0, false};
                 return;
             }
@@ -911,7 +921,8 @@ void Desk::act(const std::string& action) {
         if (const auto* inst = instance_from(signal, false); inst && inst->invitation) {
             const auto& r = in.at(inst->route);
             sg::RouteEnd end;
-            end.section = r.destination != sg::SectionId::none ? r.destination : r.beyond;
+            if (r.to_signal()) end.signal = r.next_signal;
+            else end.section = r.destination != sg::SectionId::none ? r.destination : r.beyond;
             hold_ = Hold{signal, end, 0, false};
         } else if (signal != sg::SignalId::none && !sg::invitation_light(in.at(signal))) {
             // The menu's line is greyed there; a script's way here ends the same.
@@ -1267,6 +1278,7 @@ void Desk::build_state() {
     } else if (picking && hint_ends) {
         const auto ends_of = [&](const sg::Route& r) {
             if (r.end_signal != sg::SignalId::none && in.at(r.end_signal).station == station_) live.candidate_signals.insert(in.at(r.end_signal).name);
+            if (r.to_signal() && in.at(r.next_signal).station == station_) live.candidate_signals.insert(in.at(r.next_signal).name);
             const auto target = r.destination != sg::SectionId::none ? r.destination : r.beyond;
             if (target != sg::SectionId::none && !r.behind_signal && in.at(target).station == station_)
                 live.candidate_tracks.insert(in.at(target).name);

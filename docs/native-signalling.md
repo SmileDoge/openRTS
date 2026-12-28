@@ -287,6 +287,13 @@ opened on the console with a train still on ЧД-2.
   none: the block runs on past them, and the console shows such a signal dark.
 - A route whose sigcfg does not read keeps a border at every joint.
 
+**A green and red mast onto a depot's track** (въездной, rules 21, 2026-12-28; a
+dispatcher among the testers). Where such a mast stands before a depot's or a park's
+tracks and no train has a way on past it, it is no exit signal: it shows green for a
+shunting route onto the track past it, whichever signal that route starts from, and
+red otherwise. How it is told from an exit signal is in
+`native-signalling-implementation.md`, "A signal onto a depot's track".
+
 **Luau:** a rules module may be Luau (a pure function, no writes to the
 world, a time budget), for other countries. The CIS module is C++ with
 tables. The automation (a dispatcher algorithm, an LLM on top) is a

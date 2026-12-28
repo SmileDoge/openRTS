@@ -1011,6 +1011,9 @@ RouteStations derive(const RouteTrack& t, const simulation::StationRoutes& route
     // up to the entry signals; at most `reach` metres past a track. Laid
     // again once the places that are no stations have gone.
     std::set<std::pair<std::uint32_t, std::uint32_t>> touching; // two places' areas meet, no entry signal between
+    // By piece: where two places with no entry signal between them part, past the signals that lead into one of
+    // them (found below, once the areas are laid: part_by_signals).
+    std::map<std::uint32_t, std::vector<double>> partings;
     const auto lay_areas = [&]() {
     for (auto& st : out.stations) {
         st.area.clear();
@@ -1183,10 +1186,20 @@ RouteStations derive(const RouteTrack& t, const simulation::StationRoutes& route
             }
             if (w.dir < 0 && e.first < w.at - 0.01) stop = e;
         }
+        std::optional<double> parting;
+        if (const auto at = partings.find(w.piece); at != partings.end())
+            for (const double p : at->second)
+                if ((w.dir > 0 ? p > w.at + 0.01 : p < w.at - 0.01) && (!parting || (w.dir > 0 ? p < *parting : p > *parting))) parting = p;
+        const auto before = [&](const std::optional<std::pair<double, std::uint32_t>>& x) { return !x || (w.dir > 0 ? *parting <= x->first : *parting >= x->first); };
+        if (parting && before(other) && before(stop)) {
+            claim(w.piece, w.station, w.at, *parting);
+            cuts[w.station].push_back({w.piece, *parting, -w.dir, -1, false, {}, true});
+            continue;
+        }
         if (other && (!stop || (w.dir > 0 ? other->first <= stop->first : other->first >= stop->first))) {
             touching.insert({std::min(w.station, other->second), std::max(w.station, other->second)});
             claim(w.piece, w.station, w.at, other->first);
-            cuts[w.station].push_back({w.piece, other->first, -w.dir, -1, false, out.stations[other->second].name});
+            cuts[w.station].push_back({w.piece, other->first, -w.dir, -1, false, out.stations[other->second].name, true});
             continue;
         }
         if (stop) {
@@ -1494,6 +1507,75 @@ RouteStations derive(const RouteTrack& t, const simulation::StationRoutes& route
             out.stations = std::move(stations);
             lay_areas();
         }
+    }
+    // Two places with no entry signal between them (a station and a works' or a depot's own) part where their
+    // walks met, the nearer to its tracks the farther: a works' one ran on to the station's throat and took the
+    // signal that leads back into the station (Pavlovsk's М10 of Немцово, on no console; a dispatcher among the
+    // testers, 2026-12-28). A named signal on the plain track before the throat facing into the station, nearer to it
+    // than to the other place, is the station's: they part `past_signal` metres past the farthest one.
+    {
+        constexpr double past_signal = 50.0;
+        std::vector<std::vector<std::uint32_t>> named(t.pieces.size());
+        for (std::uint32_t si = 0; si < t.signals.size(); ++si)
+            if (!t.signals[si].name.empty()) named[t.signals[si].piece].push_back(si);
+        const auto entry_at = [&](const StationCut& c) {
+            const auto here = t.point(c.piece, c.at);
+            return std::any_of(t.signals.begin(), t.signals.end(), [&](const RouteTrack::Signal& s) {
+                if (s.function != SignalFunction::entry) return false;
+                const auto p = t.point(s.piece, s.offset);
+                return std::hypot(p[0] - here[0], p[1] - here[1]) < 3.0;
+            });
+        };
+        for (int guard = 0; guard < 4; ++guard) {
+            bool more = false;
+            for (std::size_t si = 0; si < out.stations.size(); ++si)
+                for (const auto& c : out.stations[si].cuts) {
+                    if (!c.access || partings.contains(c.piece) || entry_at(c)) continue;
+                    const double length = t.pieces[c.piece].length, end = c.inward > 0 ? length : 0.0;
+                    const auto from_end = [&](const double at) { return std::abs(at - end); };
+                    std::optional<double> last; // from the station's end of the track
+                    for (const auto i : named[c.piece]) {
+                        const auto& s = t.signals[i];
+                        const double d = from_end(s.offset);
+                        if (s.dir == c.inward && s.function != SignalFunction::block && d < length * 0.5 && d > from_end(c.at) - 0.01 && (!last || d > *last)) last = d;
+                    }
+                    if (!last) continue;
+                    // The other place's walk came out by the same end too: the two share the throat (one station under
+                    // two names, Stepy's Просяна), and a line drawn here would cut its tracks off its own entries.
+                    const bool shared = std::any_of(out.stations.begin(), out.stations.end(), [&](const DerivedStation& o) {
+                        return &o != &out.stations[si] && std::any_of(o.cuts.begin(), o.cuts.end(), [&](const StationCut& x) {
+                            return x.piece == c.piece && x.inward == c.inward && std::abs(x.at - c.at) < 0.5;
+                        });
+                    });
+                    if (shared) continue;
+                    double next = length; // the next signal past it, or the track's other end
+                    for (const auto i : named[c.piece])
+                        if (const double d = from_end(t.signals[i].offset); d > *last + 0.01) next = std::min(next, d);
+                    const double parts = *last + std::min(past_signal, (next - *last) * 0.5);
+                    // Not across the other place's own track.
+                    const bool taken = std::any_of(out.stations.begin(), out.stations.end(), [&](const DerivedStation& o) {
+                        return &o != &out.stations[si] && std::any_of(o.tracks.begin(), o.tracks.end(), [&](const StationTrack& tr) {
+                            return std::any_of(tr.spans.begin(), tr.spans.end(), [&](const RouteTrack::Span& sp) {
+                                return sp.piece == c.piece && std::min(from_end(sp.from), from_end(sp.to)) < parts;
+                            });
+                        });
+                    });
+                    if (taken) continue;
+                    partings[c.piece].push_back(c.inward > 0 ? length - parts : parts);
+                    more = true;
+                }
+            if (!more) break;
+            lay_areas();
+        }
+        // The arrows and the consent of a stretch stay where one of the two has its entry signal there, and between
+        // two places with no signals at all (a narrow gauge line's: its author put none).
+        for (auto& st : out.stations)
+            for (auto& c : st.cuts) {
+                if (!c.access) continue;
+                const auto* past = c.beyond.empty() ? nullptr : &c.beyond;
+                const bool signals = st.signals != 0 || (past && std::any_of(out.stations.begin(), out.stations.end(), [&](const DerivedStation& o) { return o.name == *past && o.signals != 0; }));
+                c.access = past && signals && !entry_at(c);
+            }
     }
     for (const auto& st : out.stations)
         if (st.tracks.empty() && st.area.empty()) out.unparsed.push_back(ui::trf("station «%s»: no track of it found", st.name.c_str()));

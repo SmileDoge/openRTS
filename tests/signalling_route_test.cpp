@@ -47,6 +47,7 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
@@ -1450,6 +1451,244 @@ void test_open_ends() {
           "open ends: onto tracks 2 and 3, by the minus: two yellows (" + std::to_string(static_cast<int>(two)) + ", " + std::to_string(static_cast<int>(three)) + ")");
 }
 
+// A signal right behind the switch that ends a track (testers 2026-12-28, Pavlovsk's Немцово: «Такого маршрута нет:
+// нет маршрута от НД до IIП», НМ2А 4 m behind switch 44): a reception leads up to it, asked for by it; the train
+// stands with its head in the switch's section, which stays locked till the train has left it.
+//
+//   ─Н──<s1>─[1А]──<s2>─НМ1──[1Б]──Н1Б──Ч─
+//          \─[3]───/
+void test_signal_behind_a_switch() {
+    using F = sg::SignalFunction;
+    Maker m;
+    const auto s1 = m.sw(2300, 0), s2 = m.sw(3500, 0);
+    const auto p_in = m.piece(m.end(0, 0), 0, s1, 0);
+    const auto p_a = m.piece(s1, 1, s2, 1);
+    const auto p_3 = m.piece(s1, 2, s2, 2, 1210);
+    const auto p_b = m.piece(s2, 0, m.end(7000, 0), 0);
+    m.signal(p_in, 1000, +1, "1", F::block);
+    m.signal(p_in, 2000, +1, "Н", F::entry);
+    m.signal(p_a, 60, -1, "Ч1", F::exit);
+    m.signal(p_3, 60, -1, "Ч3", F::exit);
+    m.signal(p_b, 4, +1, "НМ1", F::route);
+    m.signal(p_b, 1000, +1, "Н1Б", F::exit);
+    m.signal(p_b, 1300, -1, "Ч", F::entry);
+    const auto a = m.station("А");
+    m.area(a, p_in, 2000, 2300);
+    m.whole(a, p_a);
+    m.whole(a, p_3);
+    m.area(a, p_b, 0, 1300);
+    m.track(a, "1А", p_a, 60, 1180);
+    m.track(a, "3", p_3, 60, 1190);
+    m.track(a, "1Б", p_b, 20, 1000);
+    const auto built = sg::build_route(m.t, m.rs);
+    check(built.ok(), "behind a switch: the line builds: " + built.error);
+    if (!built.ok()) return;
+    const auto& in = *built.infra;
+    const auto n = in.signal("А:Н"), nm = in.signal("А:НМ1");
+    const auto id = in.route("А:Н-НМ1");
+    check(n != sg::SignalId::none && nm != sg::SignalId::none && id != sg::RouteId::none, "behind a switch: Н → НМ1 is found among:" + routes_of(in, in.station("А")));
+    check(has_route(in, "А:НМ1-1БП"), "behind a switch: and НМ1 → 1БП goes on from it:" + routes_of(in, in.station("А")));
+    if (id == sg::RouteId::none || nm == sg::SignalId::none) return;
+    const auto& r = in.at(id);
+    check(r.to_signal() && r.cls == sg::RouteClass::reception && r.next_signal == nm && r.destination == in.section("А:1АП") &&
+              in.at(r.sections.back()).kind == sg::SectionKind::switch_area,
+          "behind a switch: up to the signal, the train on 1АП and in the switch's section");
+    const auto end = sg::end_of(r);
+    check(end.signal == nm && end.section == sg::SectionId::none, "behind a switch: its end is the signal");
+    const auto last = r.sections.back();
+    sg::World world(built.infra, sg::game_settings(), 9);
+    world.set_control(in.station("А"), sg::Control::dsp, 1);
+    sg::Field field;
+    sg::TickOutput out;
+    world.tick(field, out);
+    const auto set = [&](const sg::SignalId from, const sg::RouteEnd to, const std::string& what) {
+        sg::Command c;
+        c.id = 1;
+        c.actor = sg::Actor{1, 1, sg::Role::dsp};
+        c.body = sg::SetRoute{from, to, sg::RouteKind::train, true, false};
+        world.submit(c);
+        world.tick(field, out);
+        check(out.replies.size() == 1 && out.replies[0].outcome == sg::Outcome::done,
+              "behind a switch: " + what + " is taken: " + (out.replies.empty() ? std::string("no reply") : sg::describe(out.replies[0].reasons, in, &world.state())));
+        for (int i = 0; i < 80; ++i) world.tick(field, out);
+    };
+    const auto shown = [&](const sg::SignalId s) { return world.state().signals[ix(s)].shown; };
+    const auto locked = [&](const sg::SectionId s) { return world.state().sections[ix(s)].locked_by != sg::RouteInstanceId::none; };
+    set(n, sg::RouteEnd{nm, sg::SectionId::none}, "Н → НМ1");
+    check(shown(n) == sg::Aspect::yellow && shown(nm) == sg::Aspect::red, "behind a switch: Н yellow, НМ1 red");
+    const std::vector<std::uint32_t> way{p_in, p_a, p_b};
+    const auto run = [&](const double from, const double to) {
+        for (double head = from; head <= to; head += 20.0) {
+            field.extents = {extent(built, m.t, way, head, 200.0)};
+            world.tick(field, out);
+        }
+        for (int i = 0; i < 20; ++i) world.tick(field, out);
+    };
+    run(1500.0, 3480.0);
+    field.extents = {extent(built, m.t, way, 3502.0, 200.0)};
+    field.extents[0].standing = true;
+    for (int i = 0; i < 40; ++i) world.tick(field, out);
+    check(locked(last) && !locked(in.section("А:НП")), "behind a switch: before НМ1 the switch under the head stays locked, the throat behind the train is free");
+    set(nm, sg::RouteEnd{sg::SignalId::none, in.section("А:1БП")}, "НМ1 → 1БП");
+    check(shown(nm) != sg::Aspect::red, "behind a switch: НМ1 opens on");
+    run(3520.0, 4300.0);
+    check(!locked(last) && !locked(in.section("А:1АП")) && world.state().routes.empty(), "behind a switch: all is free once the train has gone on");
+}
+
+// A depot's tracks behind masts of a green and a red (testers 2026-12-28, Pavlovsk's Околицы: «попутный светофор
+// П9, который является въездным, не открывается; а если открывать отдельно — лунно-белым»): the green for a
+// shunting route onto the track, from before the mast or its own.
+//
+//   ─Н──[1]──М1──<s1>──П2─[2]─|
+//                  \──П3─[3]─|
+void test_depot_signals() {
+    using F = sg::SignalFunction;
+    Maker m;
+    const auto s1 = m.sw(3500, 0);
+    const auto p_in = m.piece(m.end(0, 0), 0, s1, 0);
+    const auto p_2 = m.piece(s1, 1, m.end(4100, 0), 0);
+    const auto p_3 = m.piece(s1, 2, m.end(4100, 5), 0);
+    m.signal(p_in, 1000, +1, "1", F::block);
+    m.signal(p_in, 2000, +1, "Н", F::entry);
+    m.signal(p_in, 3400, +1, "М1", F::shunt);
+    m.signal(p_2, 100, +1, "П2", F::exit);
+    m.t.signals.back().lenses = "ЗК";
+    m.signal(p_3, 100, +1, "П3", F::exit);
+    m.t.signals.back().lenses = "ЗК";
+    m.signal(p_3, 110, -1, "М3", F::shunt);
+    const auto a = m.station("А");
+    m.area(a, p_in, 2000, 3500);
+    m.whole(a, p_2);
+    m.whole(a, p_3);
+    m.track(a, "1", p_in, 2100, 3400);
+    m.track(a, "2", p_2, 110, 590);
+    m.track(a, "3", p_3, 120, 590);
+    const auto built = sg::build_route(m.t, m.rs);
+    check(built.ok(), "depot signals: the yard builds: " + built.error);
+    if (!built.ok()) return;
+    const auto& in = *built.infra;
+    const auto m1 = in.signal("А:М1"), p2 = in.signal("А:П2"), p3 = in.signal("А:П3");
+    const auto t2 = in.section("А:2П");
+    check(m1 != sg::SignalId::none && p2 != sg::SignalId::none && p3 != sg::SignalId::none && t2 != sg::SectionId::none, "depot signals: the masts and the track are there");
+    if (m1 == sg::SignalId::none || p2 == sg::SignalId::none || p3 == sg::SignalId::none) return;
+    check(in.at(p2).inward && in.at(p3).inward && !in.at(m1).inward && !in.at(in.signal("А:Н")).inward, "depot signals: П2 and П3 let onto the depot's tracks, no other");
+    for (const auto& r : in.routes) check(r.kind == sg::RouteKind::shunting || (r.start != p2 && r.next_signal != p2), "depot signals: no train route by П2: " + r.key);
+    const auto stand = [&](const sg::SignalId from) {
+        auto made = std::make_unique<sg::World>(built.infra, sg::game_settings(), 3);
+        auto& world = *made;
+        world.set_control(in.station("А"), sg::Control::dsp, 1);
+        sg::Field field;
+        sg::TickOutput out;
+        world.tick(field, out);
+        sg::Command c;
+        c.id = 1;
+        c.actor = sg::Actor{1, 1, sg::Role::dsp};
+        c.body = sg::SetRoute{from, sg::RouteEnd{sg::SignalId::none, t2}, sg::RouteKind::shunting, true, false};
+        world.submit(c);
+        world.tick(field, out);
+        check(out.replies.size() == 1 && out.replies[0].outcome == sg::Outcome::done,
+              "depot signals: " + in.at(from).name + " → 2П is taken: " + (out.replies.empty() ? std::string("no reply") : sg::describe(out.replies[0].reasons, in, &world.state())));
+        for (int i = 0; i < 80; ++i) world.tick(field, out);
+        return made;
+    };
+    {
+        const auto made = stand(m1);
+        auto& world = *made;
+        const auto shown = [&](const sg::SignalId s) { return world.state().signals[ix(s)].shown; };
+        check(shown(m1) == sg::Aspect::white && shown(p2) == sg::Aspect::green && shown(p3) == sg::Aspect::red,
+              "depot signals: М1 white, П2 on its way green, П3 red (" + std::to_string(static_cast<int>(shown(m1))) + ", " + std::to_string(static_cast<int>(shown(p2))) + ")");
+        sg::Field field;
+        sg::TickOutput out;
+        for (double head = 3300.0; head <= 4060.0; head += 10.0) {
+            field.extents = {extent(built, m.t, {p_in, p_2}, head, 60.0)};
+            world.tick(field, out);
+            if (head > 3450.0 && head < 3500.0) check(shown(p2) == sg::Aspect::green, "depot signals: П2 stays green before the move");
+        }
+        for (int i = 0; i < 40; ++i) world.tick(field, out);
+        check(shown(p2) == sg::Aspect::red && shown(m1) == sg::Aspect::blue, "depot signals: both closed once the move is on the track");
+    }
+    {
+        check(stand(p2)->state().signals[ix(p2)].shown == sg::Aspect::green, "depot signals: П2's own route: green, not the white it has not");
+    }
+}
+
+// A way to a works with no entry signal on either side (testers 2026-12-28, Pavlovsk's Немцово and its «п/п
+// Мебельный комбинат»): an access track. The station's signal that leads back from it is the station's; the two
+// part past it, and a shunting route leads out onto it.
+//
+//   ─Н──<s1>─[I]──<s2>──Ч──                  the works' track 1 is 1200 m off
+//            \─[3]─/ \ (М2)───────<w>─[1]
+void test_access_track() {
+    using F = sg::SignalFunction;
+    const auto make = [](const bool entry) {
+        Maker m;
+        const auto s1 = m.sw(1200, 0), s2 = m.sw(1800, 0), s3 = m.sw(1900, 0), w1 = m.sw(3900, 50);
+        const auto p_w = m.piece(m.end(0, 0), 0, s1, 0);
+        const auto p_1 = m.piece(s1, 1, s2, 1);
+        const auto p_3 = m.piece(s1, 2, s2, 2, 610);
+        m.piece(s2, 0, s3, 0);
+        const auto p_e = m.piece(s3, 1, m.end(6000, 0), 0);
+        const auto p_way = m.piece(s3, 2, w1, 0, 2000);
+        const auto p_wk = m.piece(w1, 1, m.end(4500, 50), 0);
+        m.piece(w1, 2, m.end(4500, 55), 0);
+        m.signal(p_w, 900, +1, "Н", F::entry);
+        m.signal(p_e, 300, -1, "Ч", F::entry);
+        m.signal(p_1, 40, -1, "Ч1", F::exit);
+        m.signal(p_1, 560, +1, "Н1", F::exit);
+        m.signal(p_3, 40, -1, "Ч3", F::exit);
+        m.signal(p_3, 560, +1, "Н3", F::exit);
+        m.signal(p_way, 200, -1, entry ? "ЧП" : "М2", entry ? F::entry : F::shunt);
+        const auto mark = [&](const std::string& text, const std::uint32_t piece, const double from, const double to) {
+            sg::RouteTrack::Mark made;
+            made.kind = sg::RouteTrack::Mark::Kind::siding;
+            made.text = text;
+            made.spans = {{piece, from, to}};
+            m.t.marks.push_back(made);
+        };
+        mark("Водный п.I", p_1, 50, 550);
+        mark("Водный п.3", p_3, 50, 550);
+        mark("Комбинат п.1", p_wk, 50, 550);
+        const simulation::TrackNetwork network(formats::TrackDatabase{}, formats::TrackSectionLibrary{});
+        m.rs = sg::derive_stations(m.t, network, formats::RouteDatabase{});
+        return std::pair{m, p_way};
+    };
+    const auto cut_on = [](const sg::RouteStations& rs, const char* station, const std::uint32_t piece) -> const sg::StationCut* {
+        const auto* st = rs.find(station);
+        if (!st) return nullptr;
+        for (const auto& c : st->cuts)
+            if (c.piece == piece) return &c;
+        return nullptr;
+    };
+    {
+        const auto [m, way] = make(false);
+        const auto* here = cut_on(m.rs, "Водный", way);
+        const auto* there = cut_on(m.rs, "Комбинат", way);
+        check(here && there && here->access && there->access, "access track: no entry signal on either side, no stretch");
+        check(here && here->at > 200.0 && here->at < 300.0 && here->beyond == "Комбинат",
+              "access track: the station's part ends past М2 (" + (here ? std::to_string(here->at) + ", " + here->beyond : std::string("no cut")) + ")");
+        check(here && there && std::abs(here->at - there->at) < 0.01, "access track: the works' part begins there");
+        const auto built = sg::build_route(m.t, m.rs);
+        check(built.ok(), "access track: builds: " + built.error);
+        if (!built.ok()) return;
+        const auto& in = *built.infra;
+        const auto m2 = in.signal("Водный:М2");
+        check(m2 != sg::SignalId::none, "access track: М2 is the station's");
+        bool out = false, back = false;
+        for (const auto& r : in.routes) {
+            if (r.beyond_entry || r.kind != sg::RouteKind::shunting) continue;
+            out = out || (r.start == in.signal("Водный:Н1") && r.behind_signal && r.end_signal == m2);
+            back = back || (m2 != sg::SignalId::none && r.start == m2);
+        }
+        check(out && back, "access track: a move goes out behind М2 and back by it:" + routes_of(in, in.station("Водный")));
+        for (const auto& s : in.stretches) check(s.name.find("Комбинат") == std::string::npos, "access track: no stretch to the works: " + s.name);
+    }
+    {
+        const auto [m, way] = make(true);
+        const auto* here = cut_on(m.rs, "Водный", way);
+        check(here && !here->access && std::abs(here->at - 200.0) < 0.01, "access track: with the station's entry signal there it is a stretch's end, at the signal");
+    }
+}
+
 // The server's own routes are ways on the track; the interlocking is asked the table's routes along them.
 void test_way() {
     auto l = double_track(false, true);
@@ -2765,6 +3004,41 @@ void ways_of_the_dispatchers(const sg::Infrastructure& in) {
     check(whole != sg::StationId::none, "Ведмидивка is a station of the line");
 }
 
+// The testers' places on Pavlovsk (2026-12-28), where that route is installed: Немцово's reception from НД onto track
+// II by НМ2А, its М6 named and М10 at the way to the works; Околицы's П9 a signal onto a park's track, on the
+// route from М46 onto track 9.
+void requests_of_the_dispatchers(const std::string& route, const sg::Infrastructure& in) {
+    std::size_t to_signal = 0, inward = 0;
+    for (const auto& r : in.routes) to_signal += r.to_signal() ? 1 : 0;
+    for (const auto& s : in.signals) inward += s.inward ? 1 : 0;
+    std::printf("  %s: %zu receptions up to a signal behind a switch, %zu signals onto a depot's track\n", route.c_str(), to_signal, inward);
+    for (const auto& r : in.routes) {
+        if (!r.to_signal()) continue;
+        check(r.next_signal != sg::SignalId::none && in.at(r.sections.back()).kind != sg::SectionKind::track, r.key + " ends at a signal behind a switch");
+        const auto end = sg::end_of(r);
+        check(sg::find_route(in, r.start, r.via, end.signal, end.section, r.kind) == &r, r.key + ": its start, buttons and signal give it");
+    }
+    for (const auto& r : in.routes)
+        if (r.kind == sg::RouteKind::train)
+            check(!in.at(r.start).inward && (r.next_signal == sg::SignalId::none || !in.at(r.next_signal).inward), r.key + ": no train route by a signal onto a depot's track");
+    if (route != "Pavlovsk_RTS") return;
+    check(has_route(in, "Немцово:НД-НМ2А"), "Немцово: НД → НМ2А" + routes_of(in, in.station("Немцово")));
+    bool onto_two = false;
+    for (const auto& r : in.routes) onto_two = onto_two || (r.start == in.signal("Немцово:НМ2А") && r.destination == in.section("Немцово:IIП") && r.cls == sg::RouteClass::reception);
+    check(onto_two, "Немцово: and from НМ2А onto IIП");
+    const auto chains = sg::find_chains(in, in.signal("Немцово:НД"), sg::SignalId::none, in.section("Немцово:IIП"), 1);
+    check(chains.size() == 1 && chains[0].size() == 2 && in.at(chains[0][0]).key == "Немцово:НД-НМ2А", "Немцово: НД → IIП, a compound route by НМ2А");
+    for (const char* name : {"Немцово:М6", "Немцово:М10"}) {
+        const auto id = in.signal(name);
+        check(id != sg::SignalId::none && !in.routes_from(id).empty(), std::string(name) + " is on the station, with routes");
+    }
+    const auto p9 = in.signal("Околицы:П9");
+    check(p9 != sg::SignalId::none && in.at(p9).inward, "Околицы: П9 lets onto the park's track");
+    bool by = false;
+    for (const auto& r : in.routes) by = by || (r.start == in.signal("Околицы:М46") && r.next_signal == p9 && r.destination == in.section("Околицы:9П"));
+    check(by, "Околицы: М46 → 9П passes П9");
+}
+
 // The receptions with three yellows on the installed routes: Krasnodar-1's onto the parts Б by its ЧМI and ЧМII,
 // Павловск-I's onto its parts by НМ1Г, НМ2Г, ЧМ1А and ЧМ2А. None where the database marks none (Новокузнецк-Пассажирский's
 // divided tracks 6 and 9, Krasnodar-1's parts А from НМI and НМII) or where a mark has no such route.
@@ -3166,6 +3440,7 @@ void no_stretch_to_itself(const std::filesystem::path& root) {
         check(twice == 0, name + ": each station's section names and every key once (" + std::to_string(twice) + " twice)");
         parks_by_name(name, *loaded.line);
         three_yellows_on_route(name, *loaded.line->infra);
+        requests_of_the_dispatchers(name, *loaded.line->infra);
         tracks_whole(name, *loaded.line);
         if (std::string(name) == "Pavlovsk_RTS") automatic_station_signals(*loaded.line->infra);
         variant_buttons(*loaded.line->infra, name);
@@ -3508,6 +3783,9 @@ int main(int argc, char** argv) {
     test_two_spellings();
     test_three_yellows();
     test_open_ends();
+    test_signal_behind_a_switch();
+    test_depot_signals();
+    test_access_track();
     test_diamond();
     test_rules5();
     test_variants();

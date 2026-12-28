@@ -204,7 +204,8 @@ bool same_ends(const Infrastructure& in, const Route& a, const Route& b) { retur
 
 RouteEnd end_of(const Route& r) {
     RouteEnd end;
-    if (r.end_signal != SignalId::none) end.signal = r.end_signal;
+    if (r.to_signal()) end.signal = r.next_signal;
+    else if (r.end_signal != SignalId::none) end.signal = r.end_signal;
     else if (r.destination != SectionId::none) end.section = r.destination;
     else if (r.beyond != SectionId::none) end.section = r.beyond;
     else if (!r.sections.empty()) end.section = r.sections.back();
