@@ -10,6 +10,10 @@
 //       the station laid out: the builder's report; its picture as the ДСП's
 //       console draws it, fitted to the size; its layout file (load_layout
 //       reads it, openrts-arm shows it); each park's view as a picture
+//   openrts-signalling --journal compare-….jsonl [--case 12,40] [--root <game> --route Kuban_RTS]
+//       a server's journal of the two signallings compared (docs/server.md): its groups, the most
+//       frequent first; --case: cases as cards, both sides' lamps and what each of them saw; with
+//       the route the group's snapshot is restored and the signal's aspect in it told
 //   openrts-signalling --root <game> --route Kuban_RTS --all [--png-folder dir]
 //       every station laid out, a line each and the totals
 //   openrts-signalling --root <game> --route Kuban_RTS --diamonds [--flyovers N]
@@ -87,6 +91,7 @@
 //
 // A tool for checking: its output is English.
 
+#include "journal.hpp"
 #include "raster.hpp"
 
 #include <openrts/core/core.hpp>
@@ -163,6 +168,8 @@ struct Options {
     bool wire = false;         // the stations' tracks with no overhead wire
     bool list = false;         // with --invitation: each signal without the light; with --variants: each button; with --wire: each track
     int width = 1920, height = 1080;
+    std::string journal; // --journal: the two signallings compared
+    std::vector<long long> cases;
 };
 
 void usage() {
@@ -170,6 +177,8 @@ void usage() {
                "  [--png out.png] [--json out.layout.json5] [--size WxH] [--parks folder] [--edits file] [--caption] [--png-folder dir]\n"
                "  [--console]  the layout as the consoles of a real route get it (its own spacing)\n"
                "  [--slice file.json]  the station's slice (nodes, pieces, signals: metres) with the switches' numbers and places\n"
+               "openrts-signalling --journal <compare-….jsonl> [--case N,N,...] [--root <game> --route <name>]\n"
+               "  the two signallings compared: the groups of differences; --case: cases as cards\n"
                "openrts-signalling --root <game> --route <name or \"*\"> --platforms\n"
                "  every station's platforms as their consoles draw them; \"*\": every route in ROUTES\n"
                "openrts-signalling --root <game> --route <name or \"*\"> --spacing\n"
@@ -1708,6 +1717,12 @@ int main(int argc, char** argv) {
         if (a == "--root" && more) o.root = core::utf8_path(argv[++i]);
         else if (a == "--route" && more) o.route = argv[++i];
         else if (a == "--layout" && more) o.station = argv[++i];
+        else if (a == "--journal" && more) o.journal = argv[++i];
+        else if (a == "--case" && more) {
+            std::stringstream list(argv[++i]);
+            for (std::string item; std::getline(list, item, ',');)
+                if (!item.empty()) o.cases.push_back(std::atoll(item.c_str()));
+        }
         else if (a == "--stations") o.stations = true;
         else if (a == "--all") o.all = true;
         else if (a == "--png" && more) o.png = argv[++i];
@@ -1758,7 +1773,9 @@ int main(int argc, char** argv) {
             return 2;
         }
     }
-    if (o.route.empty() || (!o.stations && !o.all && !o.diamonds && !o.stretches && !o.platforms && !o.spacing && !o.invitation && !o.variants && !o.lamps && !o.split && !o.idle && !o.blocks && !o.signals && !o.wire && o.near.empty() && o.station.empty())) {
+    // A journal says enough of its cases by itself: the route only to restore their snapshots.
+    if (!o.journal.empty() && o.route.empty()) return tools::journal_report(core::utf8_path(o.journal), o.cases, nullptr);
+    if (o.route.empty() || (o.journal.empty() && !o.stations && !o.all && !o.diamonds && !o.stretches && !o.platforms && !o.spacing && !o.invitation && !o.variants && !o.lamps && !o.split && !o.idle && !o.blocks && !o.signals && !o.wire && o.near.empty() && o.station.empty())) {
         usage();
         return 2;
     }
@@ -1847,6 +1864,17 @@ int main(int argc, char** argv) {
         return 1;
     }
     const auto database = formats::load_route_database(vfs, *route);
+    if (!o.journal.empty()) {
+        // As the server builds it, or the snapshots are of another line.
+        const auto config = formats::load_signal_config(vfs, *route);
+        const auto electrification = simulation::Electrification::load(vfs, *route, *network);
+        const auto built = signalling::build_route_line(*network, database, {}, {}, config.ok() ? &config : nullptr, electrification.get());
+        if (!built.ok()) {
+            std::fprintf(stderr, "the line does not build: %s\n", built.error.c_str());
+            return 1;
+        }
+        return tools::journal_report(core::utf8_path(o.journal), o.cases, built.line->infra.get());
+    }
     if (o.diamonds) return diamonds_report(*network, database, o.flyovers, o.items, o.no_crossings);
     if (o.stretches) return stretches_report(*network, database);
     const auto t1 = std::chrono::steady_clock::now();

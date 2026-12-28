@@ -1863,7 +1863,7 @@ right by itself.
   else the same seen and another picture shown.
 - **The journal**, `<data>/signalling/compare-<date>-<time>.jsonl`: a line
   of JSON a case, one from its beginning to its end, not one a step:
-  - `case`, `group`, `time`, `tick`, `station`, `signal`, `kind`,
+  - `case`, `group`, `time`, `tick`, `station`, `signal`, `key`, `kind`,
     `lenses` (as openRTS has them), `mast` (the most the mast lights),
     `difference`, `cause`;
   - `game`: the lamps, each unit's mode and aspect, its next signal, each
@@ -1881,6 +1881,12 @@ right by itself.
   the interlocking is kept (24 a session). At 32 MB the journal stops
   growing. No player's name is in it. Lines are written by a thread of
   their own.
+- **Read afterwards**: `openrts-signalling --journal compare-….jsonl` lists
+  the groups, the most frequent first; `--case 12,40` shows cases as cards,
+  both sides' lamps and what each saw; with `--root <game> --route <name>`
+  the group's snapshot is restored too and the signal's aspect in it told
+  beside the journal's. A snapshot of the server's is not one of the
+  trainer's: the АРМ does not open it.
 - **At the console**: `signalling compare` (how many compared, how many
   agreed, the time and the memory it takes), `signalling compare report`
   (the groups), `signalling compare on|off`. At the end the same goes into

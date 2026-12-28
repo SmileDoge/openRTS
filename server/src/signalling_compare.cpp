@@ -800,6 +800,7 @@ struct SignallingCompare::Impl {
         if (w.first) canon::put(v, "at_start", canon::boolean(true));
         canon::put(v, "station", canon::text(station_of(s)));
         canon::put(v, "signal", canon::text(s.name));
+        canon::put(v, "key", canon::text(s.key)); // its own name among the line's: a snapshot's signals go by it
         canon::put(v, "kind", canon::text(key_of(s.kind)));
         if (w.code) canon::put(v, "by_code", canon::boolean(true)); // no lamps: the lights are the code's colours
         else {
