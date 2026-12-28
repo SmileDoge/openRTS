@@ -1620,17 +1620,18 @@ void test_depot_signals() {
 //            \─[3]─/ \ (М2)───────<w>─[1]
 void test_access_track() {
     using F = sg::SignalFunction;
-    const auto make = [](const bool entry) {
+    // `far`: the works' track begins that far past its switch, so that the station's walk takes the whole way.
+    const auto make = [](const bool entry, const double length = 2000, const double far = 50) {
         Maker m;
-        const auto s1 = m.sw(1200, 0), s2 = m.sw(1800, 0), s3 = m.sw(1900, 0), w1 = m.sw(3900, 50);
+        const auto s1 = m.sw(1200, 0), s2 = m.sw(1800, 0), s3 = m.sw(1900, 0), w1 = m.sw(1900 + length, 50);
         const auto p_w = m.piece(m.end(0, 0), 0, s1, 0);
         const auto p_1 = m.piece(s1, 1, s2, 1);
         const auto p_3 = m.piece(s1, 2, s2, 2, 610);
         m.piece(s2, 0, s3, 0);
         const auto p_e = m.piece(s3, 1, m.end(6000, 0), 0);
-        const auto p_way = m.piece(s3, 2, w1, 0, 2000);
-        const auto p_wk = m.piece(w1, 1, m.end(4500, 50), 0);
-        m.piece(w1, 2, m.end(4500, 55), 0);
+        const auto p_way = m.piece(s3, 2, w1, 0, length);
+        const auto p_wk = m.piece(w1, 1, m.end(2500 + length, 50), 0);
+        m.piece(w1, 2, m.end(2500 + length, 55), 0);
         m.signal(p_w, 900, +1, "Н", F::entry);
         m.signal(p_e, 300, -1, "Ч", F::entry);
         m.signal(p_1, 40, -1, "Ч1", F::exit);
@@ -1647,7 +1648,7 @@ void test_access_track() {
         };
         mark("Водный п.I", p_1, 50, 550);
         mark("Водный п.3", p_3, 50, 550);
-        mark("Комбинат п.1", p_wk, 50, 550);
+        mark("Комбинат п.1", p_wk, far, 550);
         const simulation::TrackNetwork network(formats::TrackDatabase{}, formats::TrackSectionLibrary{});
         m.rs = sg::derive_stations(m.t, network, formats::RouteDatabase{});
         return std::pair{m, p_way};
@@ -1686,6 +1687,20 @@ void test_access_track() {
         const auto [m, way] = make(true);
         const auto* here = cut_on(m.rs, "Водный", way);
         check(here && !here->access && std::abs(here->at - 200.0) < 0.01, "access track: with the station's entry signal there it is a stretch's end, at the signal");
+    }
+    // The way and its М2 the station's by its walk («п/п Фанерный комбинат», 2 km past М7): it ends past М2 all the same.
+    {
+        const auto [m, way] = make(false, 2000, 500);
+        const auto* here = cut_on(m.rs, "Водный", way);
+        const auto* there = cut_on(m.rs, "Комбинат", way);
+        check(here && there && here->access && there->access && std::abs(here->at - 250.0) < 0.01 && std::abs(there->at - 250.0) < 0.01,
+              "access track: a works far past М2 is a place of its own, from 50 m past it");
+    }
+    // A base just past the throat is the station's sidings, a signal before it or not.
+    {
+        const auto [m, way] = make(false, 450, 500);
+        const auto* st = m.rs.find("Водный");
+        check(st && m.rs.stations.size() == 1 && st->parks.size() == 1 && st->parks[0] == "Комбинат", "access track: a base 250 m past М2 is the station's park");
     }
 }
 
@@ -3350,11 +3365,15 @@ void parks_by_name(const std::string& route, const sg::RouteLine& line) {
     }
     if (route == "Pavlovsk_RTS") {
         for (const auto& [place, of] : std::vector<std::pair<std::string, std::string>>{
-                 {"Околицы-ПМС", "Околицы"}, {"п/п Фанерный комбинат", "Немцово"}, {"Павловск ВЧДЭ", "Павловск-I"}})
+                 {"Околицы-ПМС", "Околицы"}, {"Павловск ВЧДЭ", "Павловск-I"}})
             check(station(place) == sg::StationId::none && station(of) != sg::StationId::none && line.stations.find(place) == line.stations.find(of),
                   "«" + place + "» is a park of «" + of + "»");
         check(in.section("Околицы:ПМС 1П") != sg::SectionId::none, "the works' base has its tracks at Околицы, «ПМС 1»");
         apart("Сеченово", "Сеченово-МВПС"); // it has signals of its own
+        apart("Немцово", "п/п Фанерный комбинат"); // 2 km of an access track past the station's М7
+        for (const auto* name : {"Немцово:М7", "Немцово:М11"}) check(in.signal(name) != sg::SignalId::none, std::string(name) + " stays the station's");
+        check(std::none_of(in.stretches.begin(), in.stretches.end(), [](const auto& s) { return s.name.find("Фанерный") != std::string::npos; }),
+              "no stretch to the works: an access track");
         // The receptions the dispatchers asked for, onto the tracks with no signal for trains at the far end.
         const auto onto = [&](const char* signal, const std::vector<const char*>& tracks) {
             for (const auto* track : tracks) {

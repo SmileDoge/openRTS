@@ -3917,9 +3917,8 @@ every station of every installed route laid out at the console's spacing.
   Околицы's М7, was drawn as a stretch to another station with its block
   sections). Nobody could set a route there and no stretch lies between. A
   park not named after its station takes its name without the words both
-  begin with («Павловск ВЧДЭ» of Павловск-I: «ВЧДЭ 21»). Eight joined so:
-  Околицы-ПМС, п/п Фанерный комбинат (Немцово), Павловск ВЧДЭ (Павловск-I),
-  Зенковская (Зеньково), БЖРК (Берёзка (БЖРК)), ПМС-191 (Червоноград-1),
+  begin with («Павловск ВЧДЭ» of Павловск-I: «ВЧДЭ 21»). Seven joined so:
+  Околицы-ПМС, Павловск ВЧДЭ (Павловск-I), Зенковская (Зеньково), БЖРК (Берёзка (БЖРК)), ПМС-191 (Червоноград-1),
   ТЧ-2 Миргород (Миргород-Товарний), Музей (Коляды).
   Of the 136 touching pairs 32 places joined by name:
   - Chernyshevsk (66 → 52 places): Нижневолжск (Порт, ЭЧ, ППЖТ.2,
@@ -5587,7 +5586,10 @@ and the login are what remains of this stage.
   A named signal facing into the station, on the plain track before its
   throat and nearer to it than to the other place, is the station's, and
   the two part 50 m past the farthest one, or half-way to the next
-  signal. Not where both come out by the same throat (one station under
+  signal. A works with no signal of its own that lies 500 m or more past
+  that signal is such a place too, not the station's park («п/п Фанерный
+  комбинат», 2 km past Немцово's М7: track 3А ends past М7); a base nearer
+  than that stays the park. Not where both come out by the same throat (one station under
   two names) and not across the other place's track. A shunting route
   leads onto the access track with a signal there to bring it back or
   without. A joint of two places with no signals at all (a narrow gauge

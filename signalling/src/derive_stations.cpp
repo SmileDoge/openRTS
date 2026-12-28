@@ -1392,10 +1392,12 @@ RouteStations derive(const RouteTrack& t, const simulation::StationRoutes& route
     // stations of their own, as do «Москва-Пасс-Киевская» and «Москва-Сорт-Киевская». So does a place
     // with main tracks of its own (Pavlovsk's «ИВЦЖТ МТБ» with its II and III): a station, not a park.
     // Whatever its name, a place with no named signal whose every way out leads to one station is that
-    // station's sidings («Околицы-ПМС», «п/п Фанерный комбинат» of Немцово; the testers, 2026-12-27: the
+    // station's sidings («Околицы-ПМС»; the testers, 2026-12-27: the
     // way to the works' base was drawn as a stretch to another station, with its block sections): nobody
     // could set a route there, and no stretch lies between.
+    constexpr double past_signal = 50.0, access_way = 500.0;
     {
+        bool parted = false;
         const std::size_t n = out.stations.size();
         std::vector<std::size_t> base(n, n);
         for (std::size_t i = 0; i < n; ++i) {
@@ -1415,6 +1417,23 @@ RouteStations derive(const RouteTrack& t, const simulation::StationRoutes& route
             if (base[i] != n || place.tracks.empty() || place.signals != 0 || place.cuts.empty() || own_main(i)) continue;
             const auto& to = place.cuts.front().beyond;
             if (to.empty() || std::any_of(place.cuts.begin(), place.cuts.end(), [&](const StationCut& c) { return c.signal >= 0 || c.beyond != to; })) continue;
+            // A works far past the signal that leads back into the station (Немцово's М7, 2 km before «п/п Фанерный
+            // комбинат»; a dispatcher among the testers, 2026-12-28) is reached by an access track: the station ends
+            // `past_signal` metres past that signal. A base beside the throat, a signal before it or not, is its sidings.
+            std::vector<std::pair<std::uint32_t, double>> ends;
+            for (const auto& c : place.cuts) {
+                std::optional<double> way; // from the place's end back to the last such signal
+                for (const auto& s : t.signals) {
+                    if (s.piece != c.piece || s.name.empty() || s.function == SignalFunction::block || s.dir != -c.inward) continue;
+                    if (const double d = (c.at - s.offset) * c.inward; d > -0.01 && (!way || d < *way)) way = d;
+                }
+                if (way && *way >= access_way) ends.emplace_back(c.piece, c.at - c.inward * (*way - past_signal));
+            }
+            if (ends.size() == place.cuts.size()) {
+                for (const auto& [piece, at] : ends) partings[piece].push_back(at);
+                parted = true;
+                continue;
+            }
             for (std::uint32_t j = 0; j < n; ++j)
                 if (j != i && out.stations[j].name == to && out.stations[j].signals != 0 && touching.contains({std::min(i, j), std::max(i, j)})) base[i] = j;
         }
@@ -1505,8 +1524,9 @@ RouteStations derive(const RouteTrack& t, const simulation::StationRoutes& route
             for (std::size_t i = 0; i < n; ++i)
                 if (!joined[i]) stations.push_back(std::move(out.stations[i]));
             out.stations = std::move(stations);
-            lay_areas();
+            parted = true;
         }
+        if (parted) lay_areas();
     }
     // Two places with no entry signal between them (a station and a works' or a depot's own) part where their
     // walks met, the nearer to its tracks the farther: a works' one ran on to the station's throat and took the
@@ -1514,7 +1534,6 @@ RouteStations derive(const RouteTrack& t, const simulation::StationRoutes& route
     // testers, 2026-12-28). A named signal on the plain track before the throat facing into the station, nearer to it
     // than to the other place, is the station's: they part `past_signal` metres past the farthest one.
     {
-        constexpr double past_signal = 50.0;
         std::vector<std::vector<std::uint32_t>> named(t.pieces.size());
         for (std::uint32_t si = 0; si < t.signals.size(); ++si)
             if (!t.signals[si].name.empty()) named[t.signals[si].piece].push_back(si);
