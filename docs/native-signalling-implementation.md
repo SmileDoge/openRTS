@@ -5705,7 +5705,9 @@ and the login are what remains of this stage.
   station's closes, with a route set over it, when a train is on the
   section before the route's signal or in the route; for a train that comes
   by signals set for it as a stretch's does. A train standing at a station
-  with no route set holds none: the road would be shut till it left.
+  with no route set holds none: the road would be shut till it left. A
+  route cancelled with the train before its signal holds it till the route
+  is released, all the time delay, and ОП is refused till then.
   The signal: a route set for a train that already stands before it waits
   with its signal till the crossing is closed (the reason
   `crossing_closing`, on the console with the time left). Set from a free

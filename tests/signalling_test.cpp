@@ -4199,16 +4199,42 @@ void test_crossings(const std::shared_ptr<const sim::Line>& plain) {
         check(is(rig, throat, RoadState::open), "the station's one is open too");
     }
     {
-        // The route is cancelled, the train did not go: the crossing opens.
-        Rig rig(line, standing());
+        // The route is cancelled, the train did not go: the crossing opens only once the route is released, not with
+        // the signal's closing (a dispatcher among the testers, 2026-12-28). At every tick of the delay.
+        const auto cancelled = [&](Rig& rig, const RouteInstanceId id, const std::string& what, const int least) {
+            (void)rig.command(CancelRoute{id});
+            check(rig.shown("НI") == Aspect::red, what + ": the signal closes at once");
+            const auto op = rig.command(CloseCrossing{throat, false});
+            check(op.outcome == Outcome::refused && code(op) == ReasonCode::crossing_in_route, what + ": ОП while the delay runs: refused, got " + rig.why(op));
+            int ticks = 0;
+            bool opened = false;
+            for (; ticks < 4000 && rig.st().instance(id); ++ticks) {
+                opened = opened || is(rig, throat, RoadState::open);
+                rig.run(1);
+            }
+            check(ticks >= least && ticks < 4000 && !opened, what + ": closed all the delay, " + std::to_string(ticks) + " ticks");
+            rig.run(90);
+            check(is(rig, throat, RoadState::open), what + ": the route is released, it is open");
+        };
+        for (const bool shown : {false, true}) {
+            Rig rig(line, standing());
+            rig.run(2);
+            const auto set = rig.command(rig.route("НI", "Пр-I-1"));
+            rig.run(100);
+            for (int i = 0; i < 1000 && shown && rig.shown("НI") != Aspect::green; ++i) rig.run(1);
+            check(!shown || (rig.shown("НI") == Aspect::green && is(rig, throat, RoadState::closed)), "a minute: НI is open");
+            cancelled(rig, set.instance, shown ? "cancelled as the signal has opened" : "cancelled while it closes", 1700);
+        }
+        // The train had begun to come up to the open signal: from the stretch, both routes set.
+        sim::Scenario scenario;
+        scenario.trains.push_back({"301", 0, +1, 0, "", 300, 80, {}, false});
+        Rig rig(line, scenario);
         rig.run(2);
-        const auto set = rig.command(rig.route("НI", "Пр-I-1"));
-        rig.run(100);
-        (void)rig.command(CancelRoute{set.instance});
-        rig.run(1000);
-        check(!is(rig, throat, RoadState::open), "while the cancel's delay runs it stays closed");
-        rig.run(900);
-        check(rig.st().instance(set.instance) == nullptr && is(rig, throat, RoadState::open), "cancelled: it is open");
+        const auto out = rig.command(rig.route("НI", "Пр-I-1"));
+        (void)rig.command(rig.route("Н", "IП"));
+        for (int i = 0; i < 9000 && is(rig, throat, RoadState::open); ++i) rig.run(1);
+        check(is(rig, throat, RoadState::closing), "a train comes up to НI open: it closes");
+        cancelled(rig, out.instance, "cancelled before a train coming up", 1700);
     }
     // The state and the line through their texts; the consoles by their level.
     {
