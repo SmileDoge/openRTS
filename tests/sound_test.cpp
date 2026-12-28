@@ -1205,6 +1205,74 @@ Tr_SMS ( ScalabiltyGroup ( 7 Streams ( 2
     check(blow(52, 53, 15) == 25u, "WithJump with a Fade: on from the region's end, played once (released)");
 }
 
+// The same jump from the attack, as the ЭП2Д's horn heard from outside
+// (mdd_ep2d-engHead.sms; x_tifon.wav: the attack 0.28 s, the loop to 0.65 s,
+// then 0.63 s of the horn and its decay): tapped, it goes on from a place of
+// the part after the loop as loud as it was, not from RTS's (length -
+// played), far quieter (testers 2026-12-28: cut off, from outside only).
+void test_jump_tapped() {
+    auto script = std::make_shared<formats::SoundScript>(formats::parse_sound_script(R"(
+Tr_SMS ( ScalabiltyGroup ( 7 Streams ( 1
+    Stream ( Triggers ( 2
+        Discrete_Trigger ( 8 StartLoopRelease ( 1 File ( "x_tifon.wav" -1 ) ) )
+        Discrete_Trigger ( 9 ReleaseLoopReleaseWithJump ( ) ) ) ) ) ) ))"));
+    // 1000 frames a second, two channels: the level rises over 100 frames,
+    // the region's [300, 600), then level till 800 and a decay of 20 dB in
+    // 100 frames to the end at 1200.
+    const auto make = [](const std::uint64_t held_after) {
+        auto clip = std::make_shared<audio::AudioClip>();
+        clip->channels = 2;
+        clip->sample_rate = 1000;
+        clip->loop_start = 300;
+        clip->loop_end = 600;
+        clip->frames = 600 + held_after + 400;
+        for (std::uint64_t i = 0; i < clip->frames; ++i) {
+            float level = i < 100 ? static_cast<float>(i) / 100.0f : 1.0f;
+            if (i >= 600 + held_after) level = std::pow(10.0f, -static_cast<float>(i - 600 - held_after) / 100.0f);
+            const float s = (i % 2 == 0 ? 0.5f : -0.5f) * level;
+            clip->samples.push_back(s);
+            clip->samples.push_back(s);
+        }
+        return clip;
+    };
+    const auto tap = [&](const std::shared_ptr<const audio::AudioClip>& clip, const std::uint64_t cursor) {
+        audio::SoundInstance sound(script, script->groups.at(0), formats::SoundOwner::player_train,
+                                   [&](const std::string&) { return clip; }, 5);
+        RecordingSink sink;
+        audio::SoundInputs inputs;
+        inputs.camera = audio::SoundCamera::cab;
+        inputs.at_listener = true;
+        const auto send = [&](const std::uint32_t code) {
+            inputs.discrete = std::span(&code, 1);
+            sound.update(0.05f, inputs, sink);
+            inputs.discrete = {};
+        };
+        sound.update(0.05f, inputs, sink);
+        send(8);
+        const auto id = sink.next - 1;
+        sink.cursors[id] = cursor;
+        send(9);
+        const auto it = sink.seeks.find(id);
+        return it != sink.seeks.end() ? static_cast<long long>(it->second) : -1ll;
+    };
+    const auto horn = make(200);
+    const auto between = [](const long long v, const long long from, const long long to) { return v >= from && v <= to; };
+    check(between(tap(horn, 200), 790, 815), "a horn tapped, let go at its full level: from the end of the level part, its whole decay heard");
+    const auto quiet = tap(horn, 40); // the attack at 0.3 of the level, -10 dB
+    check(between(quiet, 830, 880), "let go early in its attack: from as quiet a place of the decay");
+    check(tap(horn, 5) > quiet, "let go at once: shorter still (a tap stays short)");
+    check(tap(horn, 400) == 600, "let go in the region: on from the region's end, as before");
+    check(tap(make(4000), 200) == 4800, "a long part after the loop (a machine running down): RTS's place, as much of the end as was played");
+    auto silent = std::make_shared<audio::AudioClip>(*horn);
+    std::fill(silent->samples.begin(), silent->samples.end(), 0.0f);
+    check(tap(silent, 200) == 1000, "nothing heard yet: RTS's place");
+    // The part after the loop shorter than what was played (the ЭР9П's
+    // tifon.wav at 0.45 s): RTS's place in the region stays.
+    auto shorter = std::make_shared<audio::AudioClip>(*horn);
+    shorter->loop_end = 1100;
+    check(tap(shorter, 200) == 1000, "RTS's place before the region's end stays");
+}
+
 // Rooms and sound proofing (RTS 0x51434C, 0x5143DC): a ChS4t-like cab, two
 // cabins and the machine room between them.
 void test_rooms() {
@@ -2511,6 +2579,7 @@ int main(int argc, char** argv) {
     test_trigger_pairs();
     test_stream_rules();
     test_jump_long_release();
+    test_jump_tapped();
     test_rooms();
     test_sources_and_window();
     test_decoding();
