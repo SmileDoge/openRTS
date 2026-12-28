@@ -2,9 +2,9 @@
 
 // The route's level crossings, for their sign across the tracks of the station
 // diagrams (docs/native-signalling-implementation.md, "The diagram"; a tester
-// 2026-12-28: a crossing in a station's throat was not on its console). They are
-// drawn, no more: the interlocking, its sections and its routes know nothing of
-// them. Whether one is closed is crossing_watch.hpp's.
+// 2026-12-28: a crossing in a station's throat was not on its console). Here is
+// only where they are drawn: when one closes is the interlocking's
+// (Infrastructure::road_crossings, crossing_watch.hpp).
 //
 // The track database's LevelCrItem says where a crossing meets a track and no
 // more: no name, no link to the items on the other tracks. The world's LevelCr

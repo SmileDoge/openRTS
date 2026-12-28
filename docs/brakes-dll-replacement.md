@@ -837,7 +837,12 @@ Brakes.dll's way above.
   Such a stretch is a single line whose train signals face both ways in
   like numbers (`ElectronicMap::one_track_line`): a track of a double line
   whose other one is farther off than 25 m or has no number is not taken
-  for one, the ЭК as before there. A side track's number entered on the
+  for one, the ЭК as before there. The line's own number entered on it
+  late (testers 2026-12-28, Совхозная — Рзд. 17 км: 2 left entered, "без
+  ЭК", then 1): the ЭК at once. It was "без ЭК" up to the last signal
+  before the next station, whose track 1 is a side one: the number was
+  looked for there, with a side track's rule, not on the line under the
+  train. A side track's number entered on the
   line with no station within 10 km was given the ЭК; now "без ЭК" too.
 - **The track entered** (2026-11-21, the testers' request): П, the number,
   ВВОД, then the screen's "ПРИЗН. ПРАВ." (1 the right track, "ПР"; 0 the
@@ -975,8 +980,10 @@ Brakes.dll's way above.
   sections. The test (`electronic_map_test`) drives Данилово with a
   test-only fork (reach 200 m): К1 three times on track 1 (Новоданилово,
   Краснодарская, Новоданилово), Ч16 past Ч1 for the branch, not taken
-  300 m past Ч1, out the other way or "без ЭК". No route's real forks
-  are in `packs/ek` yet.
+  300 m past Ч1, out the other way or "без ЭК". In `packs/ek`:
+  Chernyshevsk_RTS's Бахметьево-1, main Базарово, К1 to Бахметьево-2
+  (testers 2026-12-28; before, with 1 entered, the ЭК took the line to
+  Бахметьево-2 by itself).
 - **"Без ЭК":** no number, 99 (the instructions' way into it), a number no
   station of the route has; the entry signal of a station without the
   entered track passed; a main track's number on a stretch without that

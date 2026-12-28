@@ -1375,6 +1375,23 @@ int main(int argc, char* argv[]) {
                               ", " + shown_at(k, 150.0) + ", " + shown_at(k, 300.0) + ", " + shown_at(k, 1450.0));
                 }
             }
+            // The line's own number entered late (testers 2026-12-28): from Совхозная's 2 with 2 entered "без ЭК" past
+            // the first block signal of the single line; 1 entered there is the line's, the ЭК at once, though 1 of
+            // Рзд. 17 км ahead is a side track. 2 entered again there: "без ЭК" still.
+            const auto* onto_s2 = ek.route("Совхозная", "ЧМ2 => 2 путь");
+            const auto* out_s2 = ek.route("Совхозная", "Ч2 => Ч Рзд. 17 км");
+            check(onto_s2 && out_s2, "Совхозная's routes ЧМ2 => 2 путь, Ч2 => Ч Рзд. 17 км (Chernyshevsk_RTS)");
+            if (const auto s2 = out_s2 ? out_s2->leg.at(1.0) : std::nullopt; onto_s2 && s2) {
+                for (const auto* r : {onto_s2, out_s2})
+                    for (const auto& j : r->leg.junctions) net->throw_junction(j.junction, j.branch);
+                const auto late = drive_ek(ek, *s2, 500.0, 4600.0, 2, 1, -2100.0, "Совхозная, out of 2, 1 at 2100 m");
+                check(shown_at(late, 2000.0) == "без ЭК" && shown_at(late, 2110.0) == "4" && shown_at(late, 3300.0) == "2" && shown_at(late, 4500.0) == "Ч",
+                      "1 entered late on the single line: the ЭК at once, got " + shown_at(late, 2000.0) + ", " + shown_at(late, 2110.0) + ", "
+                          + shown_at(late, 3300.0) + ", " + shown_at(late, 4500.0));
+                const auto same = drive_ek(ek, *s2, 500.0, 2500.0, 2, 1, -2100.0, "Совхозная, out of 2, 1 at 2100 m, 2 again at 2200 m", nullptr, 5.0, 2, 2200.0);
+                check(shown_at(same, 2150.0) == "4" && shown_at(same, 2300.0) == "без ЭК",
+                      "2 entered again there: without the ЭК, got " + shown_at(same, 2150.0) + ", " + shown_at(same, 2300.0));
+            }
             // The line tracks' numbers (requests 2026-12-23-5, -6): 1 m past
             // a route's end onto the line and `on` m further along it.
             const auto line_past = [&](const simulation::MapRoute* r, const double on) -> std::pair<std::uint32_t, bool> {
@@ -1552,6 +1569,25 @@ int main(int argc, char* argv[]) {
                     check(before != "Н2" && b1 == "Н2" && b101 == "Н1", "Базарово on 2: 1 its own Н2 with the corrections, 101 Н1 (Chernyshevsk_RTS)");
                     check(n1 == "НМ2С" && n2 == "НМ1С", "Нижневолжск on 2С: 1 НМ2С, 2 НМ1С (Chernyshevsk_RTS)");
                     check(p1 == "НМ2" && p2 == "НМ1", "Промышленная on 2А: 1 НМ2, 2 НМ1 (Chernyshevsk_RTS)");
+                    // Бахметьево-1's fork (testers 2026-12-28): out of 4 straight on to Базарово, by К1 to Бахметьево-2.
+                    if (const auto fork = at_start("Бахметьево-1", "Н4 => Н Базарово")) {
+                        simulation::EkState state;
+                        (void)ek.map.update(state, *ek.net, fork->node, fork->offset, fork->forward, 2, {});
+                        const auto leads = [&] {
+                            std::string to;
+                            for (const auto r : state.chain)
+                                if (ek.map.routes()[r].station == "Бахметьево-1" && ek.map.routes()[r].to_line)
+                                    for (const auto& name : ek.map.routes()[r].toward) to += (to.empty() ? "" : ", ") + name;
+                            return to;
+                        };
+                        const auto straight = leads();
+                        state.branch_requests = 1;
+                        const auto k1 = ek.map.update(state, *ek.net, fork->node, fork->offset, fork->forward, 2, {});
+                        check(straight == "Базарово" && k1.branch == simulation::EkBranch::taken && k1.branch_to == "Бахметьево-2" && leads() == "Бахметьево-2",
+                              "Бахметьево-1 out of 4: straight on to Базарово, by К1 to Бахметьево-2, got " + straight + ", then " + k1.branch_to + ", " + leads());
+                    } else {
+                        check(false, "Бахметьево-1's route Н4 => Н Базарово (Chernyshevsk_RTS)");
+                    }
                     // Лесной Посёлок's 1 along its 2 by the corrections, 2 along
                     // it as ever: in the station both the same, and on the
                     // single line past it 1 with the ЭК on, 2 up to 10 (testers

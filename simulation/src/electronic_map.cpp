@@ -2127,7 +2127,11 @@ EkTarget ElectronicMap::follow(EkState& state, const TrackNetwork& network, cons
         const auto& station = tracks_[found.track].station;
         const auto entry = found.has_target ? signal_entry_.find(found.object) : signal_entry_.end();
         const bool before_entry = (entry != signal_entry_.end() && entry->second == station) || found.signals_before <= 1;
-        const bool at_turn = found.signals_before_turn <= 1;
+        // The number entered on the line is the line's own track's: nothing to wait for, wherever that number lies at the
+        // station ahead (testers 2026-12-28, Совхозная — Рзд. 17 км: 1 entered late on the single line was "без ЭК" up to
+        // the last signal before the station, its 1 being a side track).
+        const bool own_line = main && fresh && line_number(node) == as_line && !track_at(node, offset);
+        const bool at_turn = found.signals_before_turn <= 1 || own_line;
         if (state.without_track) {
             state.matched = before_entry && at_turn;
         } else if (!state.latched_off) {
