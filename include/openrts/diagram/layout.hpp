@@ -159,7 +159,10 @@ struct Layout {
         int stretch_dir = 0;
     };
     std::vector<Piece> pieces;  // the tracks cut at the switches' points
-    std::vector<Point> joints;  // insulated joints: where two sections meet, not at a switch
+    std::vector<Point> joints;  // insulated joints: where two sections meet, not at a switch nor inside a double slip
+    // Of them, where two lines cross with a joint in each (a crossing of two crossovers): a console shows an
+    // upright gap there, the halves on either side of it ending in it, not two lines one over the other.
+    std::vector<Point> crossings;
 
     [[nodiscard]] const SwitchGlyph* find_switch(std::string_view number) const noexcept;
     [[nodiscard]] const SignalGlyph* find_signal(std::string_view name) const noexcept;

@@ -4754,6 +4754,13 @@ numbers and the infrastructure hash stay as they were.
   switch at the same end (`Layout::number_away_from`): a slip's minus way
   runs along the plus one to its middle, and a rounding error chose the side
   before. Texts over a line on the 259 consoles: 118 → 61.
+- *Crossings as a console on site has them* (2026-12-28; photographs of one
+  from the author of the consoles' rules). Where two crossovers cross, their
+  switches' sections meet there, and an upright gap parts the two halves
+  (`Layout::crossings`): no line over another, no strokes. Inside a double
+  slip no joint is drawn, only the level line and the slanting one. A
+  section's joint in a bent part of a line was drawn once on each of its
+  stretches; now each stretch has its own metres (`LayoutSource::Piece`).
 - *Labels over one another on a console, as a fault* (all routes'
   consoles against v0.77.0, `openrts-signalling --all --console`, the
   window's overlapping labels: 15 → 17; worse Краснодар-1 0 → 1,

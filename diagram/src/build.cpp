@@ -510,6 +510,30 @@ void ease_label_pairs(Layout& L, const LabelView& view) {
     }
 }
 
+// Where two lines cross, or one bends on the other: so far along each; not at their ends.
+std::optional<std::pair<double, double>> crossing_of(const std::vector<Point>& a, const std::vector<Point>& b) {
+    constexpr double eps = 1e-6;
+    const double whole_a = length_of(a), whole_b = length_of(b);
+    double done_a = 0.0;
+    for (std::size_t i = 0; i + 1 < a.size(); ++i) {
+        const double ux = a[i + 1].x - a[i].x, uy = a[i + 1].y - a[i].y, la = std::hypot(ux, uy);
+        double done_b = 0.0;
+        for (std::size_t j = 0; j + 1 < b.size(); ++j) {
+            const double vx = b[j + 1].x - b[j].x, vy = b[j + 1].y - b[j].y, lb = std::hypot(vx, vy);
+            if (const double d = ux * vy - uy * vx; std::abs(d) > eps) {
+                const double qx = b[j].x - a[i].x, qy = b[j].y - a[i].y;
+                const double t = (qx * vy - qy * vx) / d, s = (qx * uy - qy * ux) / d;
+                const double at_a = done_a + t * la, at_b = done_b + s * lb;
+                if (t > -eps && t < 1.0 + eps && s > -eps && s < 1.0 + eps && at_a > 0.1 && at_a < whole_a - 0.1 && at_b > 0.1 && at_b < whole_b - 0.1)
+                    return std::pair{at_a, at_b};
+            }
+            done_b += lb;
+        }
+        done_a += la;
+    }
+    return std::nullopt;
+}
+
 void emit(Work& w, Layout& layout, LayoutSource& source) {
     const Slice& sl = *w.slice;
     layout = Layout{};
@@ -518,6 +542,21 @@ void emit(Work& w, Layout& layout, LayoutSource& source) {
     const auto lines = detail::drawn_edges(w);
     const auto sw_section = [&](const std::uint32_t v) { return w.nodes[v].number + "СП"; };
     const auto is_switch = [&](const std::uint32_t v) { return w.nodes[v].kind == Node::Kind::switch_; };
+    // A crossover that crosses another one on site: its two switches' sections meet at the crossing, there
+    // its joint is (Layout::crossings); else halfway.
+    std::vector<double> crossed(w.edges.size(), -1.0);
+    if (w.real_edge_pairs) {
+        const auto crossover = [&](const std::uint32_t e) {
+            const auto& E = w.edges[e];
+            return E.a != E.b && E.track < 0 && !E.slip_cross && !E.slip_curve && is_switch(E.a) && is_switch(E.b) && crossed[e] < 0.0;
+        };
+        for (const auto& [a, b] : *w.real_edge_pairs)
+            if (a != b && crossover(a) && crossover(b))
+                if (const auto at = crossing_of(lines[a].points, lines[b].points)) {
+                    crossed[a] = at->first;
+                    crossed[b] = at->second;
+                }
+    }
     const auto add_part = [&](const std::uint32_t e, const std::vector<Point>& pts, const std::string& section, const double f0, const double f1) {
         const auto& E = w.edges[e];
         const auto& se = sl.edges[E.slice_edge];
@@ -525,14 +564,20 @@ void emit(Work& w, Layout& layout, LayoutSource& source) {
         const bool forward = w.low(E) == E.a;
         const double a0 = se.from + (forward ? E.from : E.to);
         const double a1 = se.from + (forward ? E.to : E.from);
+        // Each stretch of it its own metres: a section's joint in a bent part is one joint, not one on each.
+        const double whole = std::max(1e-9, length_of(pts));
+        double done = 0.0;
         for (std::size_t i = 1; i < pts.size(); ++i) {
-            if (std::hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y) < 1e-9) continue;
+            const double l = std::hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+            if (l < 1e-9) continue;
+            const double g0 = f0 + (f1 - f0) * (done / whole), g1 = f0 + (f1 - f0) * ((done + l) / whole);
+            done += l;
             layout.tracks.push_back({section, pts[i - 1], pts[i], 0});
             LayoutSource::Piece p;
             p.edge = E.slice_edge;
             p.tdb = se.tdb;
-            p.from = a0 + (a1 - a0) * f0;
-            p.to = a0 + (a1 - a0) * f1;
+            p.from = a0 + (a1 - a0) * g0;
+            p.to = a0 + (a1 - a0) * g1;
             p.track = E.track;
             source.pieces.push_back(p);
         }
@@ -555,6 +600,7 @@ void emit(Work& w, Layout& layout, LayoutSource& source) {
         }
         // The parts: [low end's, middle, high end's] by their lengths along the line.
         double cut_lo = 0.0, cut_hi = total;
+        bool half_way = false; // the cut is the middle of the piece on site, wherever it is drawn
         std::string lo_name, hi_name;
         if (E.track >= 0) {
             if (sl_sw && d1 < total) {
@@ -566,7 +612,8 @@ void emit(Work& w, Layout& layout, LayoutSource& source) {
                 hi_name = sw_section(H);
             }
         } else if (sl_sw && sh_sw) {
-            cut_lo = cut_hi = total / 2;
+            cut_lo = cut_hi = crossed[e] > 0.0 ? crossed[e] : total / 2;
+            half_way = true;
             lo_name = sw_section(L);
             hi_name = sw_section(H);
         } else if (sl_sw) {
@@ -590,18 +637,19 @@ void emit(Work& w, Layout& layout, LayoutSource& source) {
         }
         std::vector<Point> rest = pts;
         double done = 0.0;
+        const auto share = [&](const double at, const double none_there) { return half_way ? 0.5 : total > 0 ? at / total : none_there; };
         if (!lo_name.empty() && cut_lo > 1e-9) {
             auto [a, b] = split(rest, cut_lo);
-            add_part(e, a, lo_name, 0.0, total > 0 ? cut_lo / total : 0.0);
+            add_part(e, a, lo_name, 0.0, share(cut_lo, 0.0));
             rest = b;
             done = cut_lo;
         }
         if (!hi_name.empty() && cut_hi < total - 1e-9) {
             auto [a, b] = split(rest, cut_hi - done);
-            if (cut_hi - done > 1e-9) add_part(e, a, middle, total > 0 ? done / total : 0.0, total > 0 ? cut_hi / total : 1.0);
-            add_part(e, b, hi_name, total > 0 ? cut_hi / total : 1.0, 1.0);
+            if (cut_hi - done > 1e-9) add_part(e, a, middle, share(done, 0.0), share(cut_hi, 1.0));
+            add_part(e, b, hi_name, share(cut_hi, 1.0), 1.0);
         } else if (total - done > 1e-9 || pts.size() == 1) {
-            add_part(e, rest, middle, total > 0 ? done / total : 0.0, 1.0);
+            add_part(e, rest, middle, done > 0.0 ? share(done, 0.0) : 0.0, 1.0);
         }
     }
     emit_platforms(w, lines, layout);

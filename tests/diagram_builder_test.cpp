@@ -1338,6 +1338,15 @@ void okolicy_mains(core::Vfs& vfs) {
         check(a && b && same(built.layout.number_away_from(*a), b->at) && same(built.layout.number_away_from(*b), a->at),
               std::string("Околицы: the numbers of the slip's ") + one + " and " + other + " away from one another");
     }
+    // Its three crossings of two crossovers, a joint in each line there; no joint inside its slips.
+    std::printf("Околицы: crossings of crossovers %zu\n", built.layout.crossings.size());
+    check(built.layout.crossings.size() == 3, "Околицы: 38-28 by 40-32, 126-118 by 128-120 and 70-60 by 68-62 cross at joints");
+    for (const char* number : {"110", "122", "106", "108", "118", "124", "24", "26", "32", "34", "112", "120"}) {
+        const auto* sw = built.layout.find_switch(number);
+        const bool clear = sw && std::none_of(built.layout.joints.begin(), built.layout.joints.end(),
+                                              [&](const diagram::Point j) { return std::hypot(j.x - sw->minus.x, j.y - sw->minus.y) < 0.9; });
+        check(clear, std::string("Околицы: no joint inside the slip of ") + number);
+    }
 }
 
 void content(const std::string& root) {

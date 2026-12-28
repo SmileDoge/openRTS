@@ -160,9 +160,35 @@ void Layout::finish() {
                 it->second.push_back(t.section);
             }
         }
+    // Inside a double slip its four switches' sections meet only on the drawing: no joint is there
+    // (a console's photograph from a dispatcher among the testers, 2026-12-28).
+    const auto in_slip = [&](const Point p) {
+        return std::any_of(switches.begin(), switches.end(), [&](const SwitchGlyph& s) {
+            const auto [m, aside] = along(s.minus, s.at, s.plus); // its minus way along its plus one, to the slip's middle
+            if (aside > 1e-6 || m <= 1e-6 || m >= 1.0 - 1e-6 || distance(number_away_from(s), s.minus) < 1e-9) return false;
+            const auto [t, off] = along(p, s.at, s.minus);
+            return off < 1e-3 && t > -1e-6 && t < 1.0 + 1e-3;
+        });
+    };
     joints.clear();
-    for (const auto& [p, sections] : ends)
-        if (sections.size() >= 2 && !switch_at(p)) joints.push_back(p);
+    crossings.clear();
+    for (const auto& [p, sections] : ends) {
+        if (sections.size() < 2 || switch_at(p) || in_slip(p)) continue;
+        joints.push_back(p);
+        // Four ends, each its own way: a line that lies along another one is no crossing.
+        std::vector<Point> ways;
+        bool along_another = false;
+        for (const auto& t : tracks) {
+            const bool from_a = distance(t.a, p) < 1e-3;
+            if (!from_a && distance(t.b, p) >= 1e-3) continue;
+            const Point far = from_a ? t.b : t.a;
+            const double l = std::max(1e-9, distance(far, p));
+            const Point way{(far.x - p.x) / l, (far.y - p.y) / l};
+            along_another = along_another || std::any_of(ways.begin(), ways.end(), [&](const Point w) { return distance(w, way) < 1e-3; });
+            ways.push_back(way);
+        }
+        if (ways.size() == 4 && !along_another) crossings.push_back(p);
+    }
 }
 
 std::optional<SignalKind> signal_kind_from(const std::string_view name) noexcept {

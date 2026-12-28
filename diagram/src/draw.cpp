@@ -805,6 +805,14 @@ Geometry draw(ImDrawList* list, const ImRect& rect, const Layout& layout, const 
     // Joints: a short stroke across the track (turned with it on a crossover,
     // the dispatcher 2026-12-14); buffers.
     for (const auto& j : joints) {
+        // Two crossovers crossing: an upright gap, no strokes (a console's photograph from a dispatcher among
+        // the testers, 2026-12-28: «вот так рисуешь глухие пересечения с 4 стрелочными переводами»).
+        if (std::any_of(layout.crossings.begin(), layout.crossings.end(), [&](const Point c) { return distance(c, j) < 1e-3; })) {
+            const ImVec2 c = G(j), half{std::max(2.0f, LW * 0.5f), LW * 2.2f};
+            list->AddRectFilled(c - half, c + half, bg);
+            if (is_foul(j)) list->AddLine({c.x, c.y - LW * 1.35f}, {c.x, c.y + LW * 1.35f}, named("joint_foul"), 1.6f);
+            continue;
+        }
         const Point dir = layout.track_direction(j);
         const ImVec2 a = G(j);
         const ImVec2 b = G({j.x + dir.x * 0.01, j.y + dir.y * 0.01});
