@@ -43,7 +43,7 @@ void check(const bool ok, const std::string& what) {
 }
 
 constexpr const char* doors_label = "«Двери закрываются» before the next stop##savpe_doors";
-constexpr const char* terminus_label = "«Перед конечной» 1 km ahead##savpe_terminus";
+constexpr const char* terminus_label = "«Перед конечной» 200 m ahead##savpe_terminus";
 constexpr const char* voice_label = "Voice##savpe_voice";
 
 struct Ui {
@@ -283,7 +283,7 @@ int main(const int argc, char** argv) {
         const auto terminus = ui.terminus();
         check(terminus.has_value(), "the last stop's tick");
         if (terminus) ui.click(*terminus);
-        check(!ui.maker.draft().terminus_ahead && ui.maker.settings_changed() && ui.maker.settings().terminus_ahead == false, "unticked: on arriving, kept");
+        check(!ui.maker.draft().terminus_ahead && ui.maker.settings_changed() && ui.maker.settings().terminus_ahead == false, "unticked: not ahead, kept");
         // The next start of the game with these settings.
         SavpeMaker next;
         next.set_settings({.voice = "Женский голос", .doors_first = true, .terminus_ahead = false, .strict = false, .express = true});

@@ -127,9 +127,10 @@ struct SavpeTimetable {
     // lines, only when they are not the usual (older openRTS skips them).
     std::string voice;
     bool doors_first = false;
-    // The last stop told of a kilometre ahead ("перед конечной"); not: all
-    // of it on arriving (testers 2026-12-28). Saved as a `terminus` line
-    // when not.
+    // The last stop told of ahead ("перед конечной"), 200 m before its
+    // platform; not: at the platform (testers 2026-12-28; both once more
+    // after the stop, SavpeDevice::terminus_before). Saved as a `terminus`
+    // line when not.
     bool terminus_ahead = true;
 };
 // The stops between a timetable's first and its last ticked one: made

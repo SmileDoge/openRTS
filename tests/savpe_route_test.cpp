@@ -343,13 +343,18 @@ int main() {
     for (const int thrown_at : {0, 2700}) { // the switch for the other track from the start; 300 m before it
         const auto yard = station();
         const auto route = simulation::build_route(*yard, {.name = "path", .start = {1, 50.0, true}, .points = {{.kind = simulation::PlanPointKind::end, .node = 2, .offset = 900.0}}});
-        const auto found = simulation::savpe_stops(*yard, route);
+        auto found = simulation::savpe_stops(*yard, route);
         check(route.ok() && found.size() == 1 && std::abs(found[0].length - 550.0) < 0.1, "the path's stop: Omega's platform of 550 m");
         if (found.empty()) break;
         const auto& leg = route.legs[0];
-        simulation::SavpeDevice device(found, {found[0].far}, simulation::SavpePhrases{});
+        // The path's last stop: at that platform's edge, and (another device)
+        // ahead, 200 m before the same edge; both once more stopped there.
+        found[0].voice = "omega.wav";
+        simulation::SavpeDevice device(found, {found[0].far}, simulation::SavpePhrases{}), ahead(found, {found[0].far}, simulation::SavpePhrases{});
+        device.set_terminus_ahead(false);
         simulation::SavpeReckoning reckoning;
-        double said = -1.0, worst = 0.0;
+        double said = -1.0, told_ahead = -1.0, worst = 0.0;
+        std::size_t others = 0;
         std::size_t changes = 0;
         for (int at = 300; at < 3700; ++at) { // node 1's metres, on past the switch
             if (at == (std::max)(thrown_at, 300)) check(yard->throw_junction(20, 1), "the switch thrown");
@@ -363,6 +368,19 @@ int main() {
             if (at % 10 == 0) changes += device.set_platforms(simulation::savpe_platforms_ahead(*yard, end(at), simulation::SavpeDevice::platform_reach), *place, 0).size();
             for (const auto& a : device.update(*place, 10.0f, 0.1f))
                 if (a.kind == simulation::SavpeAnnouncement::Kind::arrival) said = at - 3000.0;
+            if (at % 10 == 0) (void)ahead.set_platforms(simulation::savpe_platforms_ahead(*yard, end(at), simulation::SavpeDevice::platform_reach), *place, 0);
+            for (const auto& a : ahead.update(*place, 10.0f, 0.1f)) {
+                if (a.kind == simulation::SavpeAnnouncement::Kind::terminus) told_ahead = at - 3000.0;
+                else ++others;
+            }
+            if (at == 3500) {
+                for (auto* train : {&device, &ahead}) {
+                    std::size_t stopped = 0;
+                    for (int i = 0; i < 30; ++i)
+                        for (const auto& a : train->update(*place, 0.0f, 1.0f)) stopped += a.kind == simulation::SavpeAnnouncement::Kind::terminus_stop ? 1u : 10u;
+                    check(stopped == 1, "stopped at that platform: told of once (" + std::to_string(stopped) + ")");
+                }
+            }
             // 660 m past the switch the platform ends.
             if (at > (std::max)(thrown_at, 2000) + 10 && at < 3660) worst = (std::max)(worst, std::abs(device.along()[0] - *place - (3660.0 - at)));
         }
@@ -370,6 +388,7 @@ int main() {
         check(worst < 0.5, how + ": the way left is to the platform it comes to (" + std::to_string(worst) + " m off at most)");
         check(changes == 1 && device.other_platform(0) && std::abs(device.stops()[0].length - 310.0) < 0.1, how + ": that platform's length, found once");
         check(std::abs(said - 350.0) < 1.5, how + ": the arrival at that platform's beginning (" + std::to_string(said) + ")");
+        check(std::abs(told_ahead - 150.0) < 2.5 && others == 0, how + ": told of ahead, 200 m before it, nothing at it (" + std::to_string(told_ahead) + ")");
     }
     // The switch back to the path's track: the path's platform exactly. At a
     // platform's end no longer seen: kept. No platform on the way: the path's.

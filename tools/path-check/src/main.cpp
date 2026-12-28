@@ -957,7 +957,7 @@ int main(int argc, char** argv) {
                         }
                         if (first_words.empty()) first_words = words;
                         if (!savpe_voice.empty() || savpe_doors_first) {
-                            static constexpr const char* kinds[] = {"welcome", "leaving for", "arriving at", "last stop ahead"};
+                            static constexpr const char* kinds[] = {"welcome", "leaving for", "arriving at", "last stop ahead", "stopped at the last"};
                             std::printf("  САВПЭ says, %s %s: %s\n", kinds[static_cast<std::size_t>(a.kind)], stops[a.stop].name.c_str(), words.c_str());
                         }
                     }

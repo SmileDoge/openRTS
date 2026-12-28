@@ -365,7 +365,8 @@ struct SavpeAnnouncement {
         welcome,   // at the first stop: "добро пожаловать, поезд следует до" the last, "со всеми остановками"
         departure, // standing ~15 s at a stop (or past it): "следующая" B, "двери закрываются"
         arrival,   // at the platform's beginning (SavpeDevice::arrival_at): its name, "следующая" B, or "конечная"
-        terminus,  // ~1000 m before the last one's platform: "перед конечной", its name, "вещи"
+        terminus,  // 200 m before the last one's platform: "перед конечной", its name, "вещи"
+        terminus_stop, // stopped at the last one: its name, "конечная" (and "вещи" if it was not told of ahead)
     };
     Kind kind = Kind::arrival;
     std::size_t stop{};             // the stop named: the next one leaving, the one reached arriving, the last welcoming
@@ -383,13 +384,14 @@ public:
     // in coming (testers 2026-12-26, of 100 m before it). By the place
     // alone: no signal has a part in it.
     static constexpr double arrival_before = 200.0;  // m before the platform's far end
-    // The last stop told of ahead (testers 2026-12-25): so far before its
-    // platform's beginning (testers 2026-12-26: as the arrival; until then
-    // its far end, so a long platform's was told of nearer), or once the stop
-    // before is behind; with less than terminus_gap to the arrival's place it
-    // is said with the arrival, in one.
-    static constexpr double terminus_before = 1000.0;
-    static constexpr double terminus_gap = 200.0;
+    // The last stop (a tester, 2026-12-28), by one place, its platform's
+    // beginning (platform_begin). Told of ahead: so far before it, or once
+    // the stop before is behind; nothing at it. Not ahead: at it. Both: once
+    // more when the train has stopped, that is past it and slower than
+    // terminus_stopped (1 km/h). From 2026-12-25 till then 1000 m before, and
+    // at the platform; nothing after the stop.
+    static constexpr double terminus_before = 200.0;
+    static constexpr float terminus_stopped = 1.0f / 3.6f; // m/s
     static constexpr float departure_after = 15.0f;  // s standing at a stop
     static constexpr double departure_lead = 15.0;   // s before the timetable's departure
     static constexpr float welcome_after = 3.0f;     // s standing at the first stop
@@ -473,8 +475,8 @@ public:
     void set_express(bool express) noexcept { express_ = express; }
     // "Двери закрываются" before the next stop (SavpeTimetable::doors_first).
     void set_doors_first(bool doors_first) noexcept { doors_first_ = doors_first; }
-    // The last stop told of ahead (SavpeTimetable::terminus_ahead); not: all
-    // of it as the train arrives, without "перед конечной".
+    // The last stop told of ahead (SavpeTimetable::terminus_ahead); not: at
+    // its platform, without "перед конечной".
     void set_terminus_ahead(bool ahead) noexcept { terminus_ahead_ = ahead; }
     // Leaving for stop `next` can have the doors first: it is made of
     // parts, and is no last stop's.
@@ -501,9 +503,13 @@ public:
     // How far past stop i's far end it is still at it (passed_beyond).
     [[nodiscard]] double beyond(std::size_t i) const noexcept;
     // Where stop i's arrival is said, metres along the route: at its
-    // platform's beginning, arrival_before before its far end at the latest,
-    // not while still at the stop before.
+    // platform's beginning, arrival_before before its far end at the latest
+    // (the last stop's at its beginning, however short), not while still at
+    // the stop before.
     [[nodiscard]] double arrival_at(std::size_t i) const noexcept;
+    // Where stop i's platform begins, the edge the train comes to first (its
+    // length not known: arrival_before before its far end).
+    [[nodiscard]] double platform_begin(std::size_t i) const noexcept;
 
     [[nodiscard]] const std::vector<SavpeStop>& stops() const noexcept { return stops_; }
     [[nodiscard]] const std::vector<double>& along() const noexcept { return along_; }
@@ -519,14 +525,17 @@ public:
     // stays as it is, and so do the welcome and all of the last stop's
     // (testers 2026-12-27).
     // Leaving for the last stop: "конечная" before the doors. The last stop
-    // ahead (terminus_files, own voices with "перед конечной" only): that,
-    // its name, "вещи"; its arrival is then the name and "конечная", and all
-    // four when it was not told of ahead. By the player's choice not ahead
-    // (set_terminus_ahead): on arriving its name, "конечная", "вещи".
+    // (a tester, 2026-12-28): ahead (terminus_files) "перед конечной", its
+    // name, "вещи"; nothing on arriving; after the stop
+    // (terminus_stop_files) its name and "конечная". Not ahead
+    // (set_terminus_ahead): on arriving its name and "конечная", after the
+    // stop these and "вещи". A phrase not there is left out. Its recording
+    // whole (no voice of its name): on arriving alone, once.
     [[nodiscard]] std::vector<std::string> welcome_files() const;
     [[nodiscard]] std::vector<std::string> departure_files(std::size_t next) const;
     [[nodiscard]] std::vector<std::string> arrival_files(std::size_t stop) const;
     [[nodiscard]] std::vector<std::string> terminus_files() const;
+    [[nodiscard]] std::vector<std::string> terminus_stop_files() const;
 
 private:
     std::vector<SavpeStop> stops_;
@@ -547,8 +556,8 @@ private:
     float standing_ = 0.0f;
     bool welcomed_ = false;
     bool moved_ = false; // gone on from a stop: no more welcome
-    bool foretold_ = false; // the last stop told of ahead
-    std::optional<double> foretold_at_; // there, metres along
+    bool foretold_ = false;         // the last stop told of ahead
+    bool terminus_stopped_ = false; // the train has stopped at it: told of, or it began there
     bool powered_ = true;
     bool keyed_ = false;
     bool started_ = false; // keyed: the first ПУСК since the power came
@@ -560,7 +569,9 @@ private:
     [[nodiscard]] bool departure_due(std::size_t i) const noexcept;
     // Stops reached and passed by the place alone, nothing said (no power,
     // or before the first ПУСК).
-    void follow_silently(double at);
+    void follow_silently(double at, float speed);
+    // Stopped at the last stop: past its platform's beginning, terminus_stopped.
+    [[nodiscard]] bool stopped_at_last(double at, float speed) const noexcept;
     // At stop `i` (from its platform's near end, less 20 m, to 50 m past its
     // far end; the first one from start_reach more before it).
     [[nodiscard]] bool at_stop(std::size_t i, double at) const noexcept;

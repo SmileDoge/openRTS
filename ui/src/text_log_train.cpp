@@ -385,8 +385,12 @@ constexpr TextPair texts[] = {
     {"Left##savpe_window", "Отправился##savpe_window"},
     {"Late / early##savpe_window", "Опоздание / раньше##savpe_window"},
     {"passed %s", "проследовал %s"},
-    {"САВПЭ: train %u: the last stop is announced on arriving, not a kilometre ahead",
-     "САВПЭ: поезд %u: конечная объявляется при прибытии, не за километр"},
+    {"САВПЭ: train %u: the last stop is announced at its platform and after the stop, not ahead",
+     "САВПЭ: поезд %u: конечная объявляется у края платформы и после остановки, не заранее"},
+    {"the file перед конечной.wav (or before_terminus.wav, перед кінцевою.wav) in %s",
+     "файла перед конечной.wav (или before_terminus.wav, перед кінцевою.wav) в %s"},
+    {"the file вещи.wav (or belongings.wav, речі.wav) in %s", "файла вещи.wav (или belongings.wav, речі.wav) в %s"},
+    {"САВПЭ: the last stop is announced without what is missing: %s", "САВПЭ: конечная объявляется без того, чего нет: %s"},
     {"Ctrl+F11 opens and closes it.", "Ctrl+F11 открывает и закрывает это окно."},
 };
 

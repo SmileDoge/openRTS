@@ -157,7 +157,7 @@ std::optional<simulation::SavpeTimetable> SavpeMaker::save(const bool replace) {
 }
 
 // How the train is announced (testers 2026-12-27): the order of an ordinary
-// departure's words, the last stop ahead or on arriving, the route's voice
+// departure's words, the last stop ahead or at its platform, the route's voice
 // when it has more than one.
 void SavpeMaker::draw_voice() {
 #ifdef OPENRTS_HAS_IMGUI
@@ -179,10 +179,10 @@ void SavpeMaker::draw_voice() {
         }
     }
     if (draft_.doors_first && fixed > 0) ui::wrapped_hint(trf("no separate phrases, the order stays: %zu stops", fixed).c_str());
-    if (ui::wrapped_checkbox(tr("«Перед конечной» 1 km ahead##savpe_terminus"), &draft_.terminus_ahead))
+    if (ui::wrapped_checkbox(tr("«Перед конечной» 200 m ahead##savpe_terminus"), &draft_.terminus_ahead))
         choose(settings_.terminus_ahead, draft_.terminus_ahead);
     if (draft_.terminus_ahead && chosen != voices.end() && !chosen->foretells)
-        ui::wrapped_hint(tr("no «перед конечной» recording: announced on arriving"));
+        ui::wrapped_hint(tr("no «перед конечной» recording"));
     if (voices.size() < 2) return;
     // Wide enough for the longest name, the label after it kept in the window.
     const auto shown = [](const std::string& name) { return name.empty() ? tr("Main##savpe_voice") : name.c_str(); };

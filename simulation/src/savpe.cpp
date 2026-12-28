@@ -1259,15 +1259,9 @@ std::vector<std::string> SavpeDevice::arrival_files(const std::size_t i) const {
     const auto& stop = stops_[i];
     if (stop.voice.empty()) return stop.arrival;
     if (i + 1 == stops_.size()) {
-        std::vector<std::string> out;
-        if (foretold_) { // the rest was said ahead (terminus_files)
-            out.push_back(stop.voice);
-            if (!phrases_.terminus.empty()) out.push_back(phrases_.terminus);
-            return out;
-        }
-        // The last: "перед конечной", its name, "конечная", "вещи" (each but the name optional).
-        for (const auto* f : {&phrases_.before_terminus, &stop.voice, &phrases_.terminus, &phrases_.belongings})
-            if (!f->empty() && (terminus_ahead_ || f != &phrases_.before_terminus)) out.push_back(*f);
+        if (terminus_ahead_) return {}; // told of ahead, and after the stop
+        std::vector<std::string> out{stop.voice};
+        if (!phrases_.terminus.empty()) out.push_back(phrases_.terminus);
         return out;
     }
     std::vector<std::string> out{stop.voice};
@@ -1283,9 +1277,18 @@ std::vector<std::string> SavpeDevice::arrival_files(const std::size_t i) const {
 }
 
 std::vector<std::string> SavpeDevice::terminus_files() const {
-    if (!terminus_ahead_ || stops_.empty() || stops_.back().voice.empty() || phrases_.before_terminus.empty()) return {};
-    std::vector<std::string> out{phrases_.before_terminus, stops_.back().voice};
-    if (!phrases_.belongings.empty()) out.push_back(phrases_.belongings);
+    if (!terminus_ahead_ || stops_.empty() || stops_.back().voice.empty()) return {};
+    std::vector<std::string> out;
+    for (const auto* f : {&phrases_.before_terminus, &stops_.back().voice, &phrases_.belongings})
+        if (!f->empty()) out.push_back(*f);
+    return out;
+}
+
+std::vector<std::string> SavpeDevice::terminus_stop_files() const {
+    if (stops_.empty() || stops_.back().voice.empty()) return {};
+    std::vector<std::string> out{stops_.back().voice};
+    if (!phrases_.terminus.empty()) out.push_back(phrases_.terminus);
+    if (!terminus_ahead_ && !phrases_.belongings.empty()) out.push_back(phrases_.belongings);
     return out;
 }
 
@@ -1391,15 +1394,24 @@ double SavpeDevice::beyond(const std::size_t i) const noexcept {
     return std::clamp(next_from - along_[i], passed_least, passed_beyond);
 }
 
+double SavpeDevice::platform_begin(const std::size_t i) const noexcept {
+    const double length = stops_[i].length;
+    return along_[i] - (length > 0.0 ? (std::max)(length, 50.0) : arrival_before); // at least 50 m, as at_stop's
+}
+
 double SavpeDevice::arrival_at(const std::size_t i) const noexcept {
     const double latest = along_[i] - arrival_before;
-    double from = (std::min)(latest, along_[i] - static_cast<double>(stops_[i].length));
+    double from = i + 1 == stops_.size() ? platform_begin(i) : (std::min)(latest, along_[i] - static_cast<double>(stops_[i].length));
     if (i > 0) from = (std::max)(from, (std::min)(latest, along_[i - 1] + beyond(i - 1)));
-    if (foretold_at_ && i + 1 == stops_.size()) from = (std::max)(from, (std::min)(latest, *foretold_at_ + terminus_gap));
     return from;
 }
 
-void SavpeDevice::follow_silently(const double at) {
+bool SavpeDevice::stopped_at_last(const double at, const float speed) const noexcept {
+    return !stops_.empty() && std::abs(speed) < terminus_stopped && at >= arrival_at(stops_.size() - 1);
+}
+
+void SavpeDevice::follow_silently(const double at, const float speed) {
+    if (stopped_at_last(at, speed)) terminus_stopped_ = true;
     const std::size_t n = stops_.size();
     for (std::size_t i = 0; i < n; ++i) {
         if (arrival_at(i) <= at) arrived_[i] = 1;
@@ -1442,7 +1454,7 @@ std::vector<int> SavpeDevice::carry_on(const SavpeDevice& before) {
     }
     if (!were.empty() && were.back() >= 0 && were.back() + 1 == static_cast<int>(before.stops_.size())) {
         foretold_ = before.foretold_;
-        if (before.foretold_at_) foretold_at_ = path_along_.back() - (before.path_along_.back() - *before.foretold_at_);
+        terminus_stopped_ = before.terminus_stopped_;
     }
     return were;
 }
@@ -1530,6 +1542,8 @@ std::vector<SavpeAnnouncement> SavpeDevice::update(const std::optional<double> a
             if (arrival_at(i) <= at) arrived_[i] = 1;
             if (i == 0 || along_[i - 1] + beyond(i - 1) < at) departed_[i] = 1;
         }
+        // It begins standing at its last stop: nothing to say of it.
+        if (stopped_at_last(at, speed)) terminus_stopped_ = true;
     }
     place_ = at;
     // The train just chosen (driven by ПУСК): the welcome, standing at a
@@ -1547,19 +1561,23 @@ std::vector<SavpeAnnouncement> SavpeDevice::update(const std::optional<double> a
     // Without power, or driven by ПУСК before the first one: on by the
     // place alone, nothing said.
     if (!powered_ || (keyed_ && !started_)) {
-        follow_silently(at);
+        follow_silently(at, speed);
         standing_at_.reset();
         standing_ = 0.0f;
         return out;
     }
     const auto zone = [&](const std::size_t i) { return at_stop(i, at); };
     const float v = std::abs(speed);
-    // Arriving (arrival_at), moving.
+    const std::size_t last = n - 1;
+    // Arriving (arrival_at), moving. The last stop told of ahead: nothing
+    // there, or that now, the stop before it being too near to say it sooner.
+    bool ahead_now = false;
     for (std::size_t i = 0; i < n; ++i) {
         if (arrived_[i] || at < arrival_at(i)) continue;
         arrived_[i] = 1;
         if (at <= along_[i] + beyond(i) && v > standing_speed) {
-            say(SavpeAnnouncement::Kind::arrival, i, arrival_files(i));
+            if (i == last && terminus_ahead_ && !stops_[i].voice.empty()) ahead_now = true;
+            else say(SavpeAnnouncement::Kind::arrival, i, arrival_files(i));
             moved_ = true;
         }
     }
@@ -1611,16 +1629,18 @@ std::vector<SavpeAnnouncement> SavpeDevice::update(const std::optional<double> a
         say(SavpeAnnouncement::Kind::departure, i + 1, departure_files(i + 1));
     }
     // The last stop told of ahead, the stop before it behind.
-    if (const std::size_t last = n - 1; !foretold_ && !arrived_[last] && v > standing_speed) {
-        const double before = along_[last] - static_cast<double>(stops_[last].length) - terminus_before;
-        const double from = (std::max)(before, last > 0 ? along_[last - 1] + beyond(last - 1) : 0.0);
-        if (at > from && at <= arrival_at(last) - terminus_gap) {
-            if (auto files = terminus_files(); !files.empty()) {
-                foretold_ = true;
-                foretold_at_ = at;
-                say(SavpeAnnouncement::Kind::terminus, last, std::move(files));
-            }
+    if (!foretold_ && !arrived_[last] && v > standing_speed)
+        ahead_now = at > (std::max)(platform_begin(last) - terminus_before, last > 0 ? along_[last - 1] + beyond(last - 1) : 0.0);
+    if (ahead_now && !foretold_) {
+        if (auto files = terminus_files(); !files.empty()) {
+            foretold_ = true;
+            say(SavpeAnnouncement::Kind::terminus, last, std::move(files));
         }
+    }
+    // Stopped at it: once, however often it moves on and stops there again.
+    if (!terminus_stopped_ && stopped_at_last(at, speed) && at <= along_[last] + beyond(last)) {
+        terminus_stopped_ = true;
+        if (auto files = terminus_stop_files(); !files.empty()) say(SavpeAnnouncement::Kind::terminus_stop, last, std::move(files));
     }
     return out;
 }

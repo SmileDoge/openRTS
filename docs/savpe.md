@@ -147,21 +147,38 @@ the train's route (each stop's far end from `savpe_stops`):
   stop + "со всеми остановками"), at any stop "следующая Б, двери
   закрываются" by its timer (below);
 - moving, as the leading end comes to a stop's platform, 200 m before its
-  far end at the latest, once the stop before is behind: "А, следующая Б",
-  or "А, конечная" at the last one (2026-12-26, testers: on platforms of
+  far end at the latest, once the stop before is behind: "А, следующая Б"
+  (2026-12-26, testers: on platforms of
   310-580 m a short train stands at the beginning and never came within
   200 m of the far end, so nothing was said; 100 m before the platform was
   too soon for a slow train). By the place alone, whatever the signals
   show. A train held right
   before the platform is not at the stop: its arrival is said once it goes
   on;
-- moving, 1000 m before the last stop's platform begins (2026-12-25,
-  testers; till 2026-12-26, before its far end): "перед конечной", its
-  name, "вещи", when there is a `перед конечной` file (below). With the
-  stop before nearer than that, right past it; with less than 200 m to the
-  arrival's place, all of it on arriving, in one;
+- the last stop by a table of its own, below;
 - a stop passed beyond its zone without standing (200 m, nearer by the
   next stop): "следующая" for the one after it.
+
+**The last stop** (2026-12-28, a tester) goes by its platform's edge, the end the
+train comes to first (`SavpeDevice::platform_begin`; its length not known:
+200 m before its far end), each once a trip:
+
+| | the tick on | the tick off |
+|---|---|---|
+| 200 m before the edge | "перед конечной", its name, "вещи" | nothing |
+| at the edge | nothing | its name, "конечная" |
+| after the stop | its name, "конечная" | its name, "конечная", "вещи" |
+
+Stopped is past the edge and slower than 1 km/h: a train held short of the
+platform has not stopped at it, one that draws up and stops again is told
+of no more, one that begins its trip standing there not at all (nor one
+whose «Сеть» came on there). The stop before nearer than 200 m to the edge:
+ahead right past it, after "следующая". The tick is the train's (stage 4,
+`terminus_ahead`; without a timetable on). A phrase that is not there is
+left out, the log names it. A last stop with a whole recording alone, no
+voice of its name: on arriving, once, as recorded. Until then ahead was
+1000 m before the platform (2026-12-25; its far end till 2026-12-26), with
+the name and "конечная" at the edge and nothing after the stop.
 
 The timer of "следующая Б, двери закрываются" (2026-12-21, testers: the
 old САВПЭ's logic): said once, standing at a stop, when all three hold:
@@ -222,7 +239,7 @@ What is said (2026-12-17): leaving for a stop, its whole phrase when it
 has one (the line's, or an own `сл<stop>` file), else "следующая" + its
 name + "двери закрываются" (for the last stop "следующая" + its name +
 "конечная" + "двери закрываются", 2026-12-25, testers); arriving, its name + "следующая" + the next
-one's name (or "конечная"), else its whole phrase. "Следующая" and "двери
+one's name (the last stop by the table above), else its whole phrase. "Следующая" and "двери
 закрываются" in the voice that says the name where its train has them
 (the Moscow line has two speakers). A stop without a voice says nothing
 (the screen of stage 3 still counts the way to it); the log and the Train
@@ -393,15 +410,11 @@ PCM 16 bits".
 - the last stop (2026-12-21, testers): `перед конечной.wav` before its
   name ("Уважаемые пассажиры, наш поезд прибывает на конечную станцию"),
   `вещи.wav` after it all ("При выходе из поезда не забывайте свои
-  вещи"), each optional. Since 2026-12-25 (testers) these are two
-  announcements: 1000 m before its platform, `перед конечной` + the name + `вещи`; on
-  arriving, the name + `конечная`. Without `перед конечной`, or with less
-  than 200 m to the arrival's place already, one on arriving: `перед конечной` +
-  the name + `конечная` + `вещи`, what there is of them; or
-  `before_terminus`, `belongings`; or `перед кінцевою`, `речі`. A train
-  without the tick «Перед конечной» 1 km ahead (stage 4,
-  2026-12-28, testers) has nothing said 1000 m before: on arriving, the
-  name + `конечная` + `вещи` (`SavpeDevice::set_terminus_ahead`).
+  вещи"), each optional; or `before_terminus`, `belongings`; or `перед
+  кінцевою`, `речі`. When each is said, with the tick «Объявление перед
+  конечной, за 200 м» and without it: the table above. One that is not there
+  is left out: `САВПЭ: конечная объявляется без того, чего нет: файла перед
+  конечной.wav ...`.
 
 "Со всеми остановками, кроме" (2026-12-20, testers): when the train's
 timetable leaves stops of its path out (unticked in the maker, between its
@@ -466,8 +479,10 @@ voiced from line 33; standing at the start, "следующая о.п. 343 км"
 15 s.
 
 Tests: `openrts.savpe` (`device_checks`: welcome and departure at the
-start, arrival, departure, the terminus, a stop passed without standing, a
-stop without a voice, the way by km, the zone to the next stop;
+start, arrival, departure, the last stop with the tick and without it (the
+places, once each, held before the platform, slower than 1 km/h, begun
+there, a phrase not there, the stop before right in front), a stop passed
+without standing, a stop without a voice, the way by km, the zone to the next stop;
 `reckoning_checks`: the count off its path, a place beside taken or left;
 `fitted_checks`: a САВПЭ by its «Сеть» or screen, none for the ПМУ or
 `USAVP_MODE` alone, an informer without a screen and the number it takes;
@@ -730,7 +745,7 @@ can choose it again.
   ticks every stop, «Убрать все» all but the first and the last, for an
   express, 2026-12-24, testers). The times follow every
   change. Under the express tick: «Двери закрываются» before the next stop,
-  the last stop announced 1 km ahead (2026-12-28; on), and, on a route with
+  the last stop announced 200 m ahead (2026-12-28; on), and, on a route with
   more than one voice, the voice («Основной», then the folders by name),
   with how many of the train's stops it says (2026-12-27, testers; "Another
   voice, and the doors first" above). All of them belong to the train.
@@ -953,7 +968,7 @@ font, the halo's fall and edges, a frame in linear light; on the asked
 display's texts alone, the light under the dots, cut at the screen's edge, the
 other displays and the setting off as the cab has it).
 `openrts.savpe_route`: a timetable's voice and order along a path, a voice
-not there. `openrts.savpe_maker`: the maker's window by the mouse (the
+not there; the last stop by the platform of the track the train is on. `openrts.savpe_maker`: the maker's window by the mouse (the
 tick, the voices' list, the choice kept for the next trains, the file) and
 nothing past its edge from 1000 down to 360 px. `openrts.sound`:
 `test_wav_kinds` (every WAV kind above decodes to its tone, the odd

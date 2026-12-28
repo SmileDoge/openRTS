@@ -361,7 +361,16 @@ void SavpeVoice::make(const Setup& setup, const simulation::TrackNetwork& networ
     }
     if (timetable && !timetable->terminus_ahead && !silent()) {
         device_.set_terminus_ahead(false);
-        log += "\n" + ui::trf("САВПЭ: train %u: the last stop is announced on arriving, not a kilometre ahead", timetable->number);
+        log += "\n" + ui::trf("САВПЭ: train %u: the last stop is announced at its platform and after the stop, not ahead", timetable->number);
+    }
+    // The last stop's phrases that are not there: it is announced without them.
+    if (!silent() && !device_.stops().empty() && !device_.stops().back().voice.empty()) {
+        std::string what;
+        if (phrases.before_terminus.empty() && (!timetable || timetable->terminus_ahead))
+            what = ui::trf("the file перед конечной.wav (or before_terminus.wav, перед кінцевою.wav) in %s", own_folder.c_str());
+        if (phrases.belongings.empty())
+            what += (what.empty() ? "" : "; ") + ui::trf("the file вещи.wav (or belongings.wav, речі.wav) in %s", own_folder.c_str());
+        if (!what.empty()) log += "\n" + ui::trf("САВПЭ: the last stop is announced without what is missing: %s", what.c_str());
     }
     device_.set_keyed(keyed_);
     device_.set_power(powered);
