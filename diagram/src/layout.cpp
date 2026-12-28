@@ -150,44 +150,43 @@ std::vector<Layout::Piece> Layout::cut(const std::vector<Point>& extra) const {
 void Layout::finish() {
     pieces = cut();
     // A joint: an end of two sections' tracks, not a switch's point.
-    std::vector<std::pair<Point, std::vector<std::string>>> ends;
+    struct End {
+        Point at;
+        std::vector<std::string_view> sections;
+        std::vector<Point> ways; // the ways its tracks leave it
+        bool along_another = false; // two of them the same way
+    };
+    std::vector<End> ends;
     for (const auto& t : tracks)
-        for (const auto& p : {t.a, t.b}) {
-            auto it = std::find_if(ends.begin(), ends.end(), [&](const auto& e) { return distance(e.first, p) < 1e-3; });
-            if (it == ends.end()) {
-                ends.push_back({p, {t.section}});
-            } else if (std::find(it->second.begin(), it->second.end(), t.section) == it->second.end()) {
-                it->second.push_back(t.section);
-            }
+        for (const auto& [p, far] : {std::pair{t.a, t.b}, std::pair{t.b, t.a}}) {
+            auto it = std::find_if(ends.begin(), ends.end(), [&, at = p](const End& e) { return std::abs(e.at.x - at.x) < 1e-3 && distance(e.at, at) < 1e-3; });
+            if (it == ends.end()) it = ends.insert(ends.end(), End{p, {}, {}});
+            if (std::find(it->sections.begin(), it->sections.end(), t.section) == it->sections.end()) it->sections.push_back(t.section);
+            const double l = std::max(1e-9, distance(far, p));
+            const Point way{(far.x - p.x) / l, (far.y - p.y) / l};
+            it->along_another = it->along_another || std::any_of(it->ways.begin(), it->ways.end(), [&](const Point w) { return distance(w, way) < 1e-3; });
+            it->ways.push_back(way);
         }
     // Inside a double slip its four switches' sections meet only on the drawing: no joint is there
     // (a console's photograph from a dispatcher among the testers, 2026-12-28).
+    std::vector<const SwitchGlyph*> of_slips;
+    for (const auto& s : switches) {
+        const auto [m, aside] = along(s.minus, s.at, s.plus); // its minus way along its plus one, to the slip's middle
+        if (aside < 1e-6 && m > 1e-6 && m < 1.0 - 1e-6 && distance(number_away_from(s), s.minus) > 1e-9) of_slips.push_back(&s);
+    }
     const auto in_slip = [&](const Point p) {
-        return std::any_of(switches.begin(), switches.end(), [&](const SwitchGlyph& s) {
-            const auto [m, aside] = along(s.minus, s.at, s.plus); // its minus way along its plus one, to the slip's middle
-            if (aside > 1e-6 || m <= 1e-6 || m >= 1.0 - 1e-6 || distance(number_away_from(s), s.minus) < 1e-9) return false;
-            const auto [t, off] = along(p, s.at, s.minus);
+        return std::any_of(of_slips.begin(), of_slips.end(), [&](const SwitchGlyph* s) {
+            const auto [t, off] = along(p, s->at, s->minus);
             return off < 1e-3 && t > -1e-6 && t < 1.0 + 1e-3;
         });
     };
     joints.clear();
     crossings.clear();
-    for (const auto& [p, sections] : ends) {
-        if (sections.size() < 2 || switch_at(p) || in_slip(p)) continue;
-        joints.push_back(p);
+    for (const auto& e : ends) {
+        if (e.sections.size() < 2 || switch_at(e.at) || in_slip(e.at)) continue;
+        joints.push_back(e.at);
         // Four ends, each its own way: a line that lies along another one is no crossing.
-        std::vector<Point> ways;
-        bool along_another = false;
-        for (const auto& t : tracks) {
-            const bool from_a = distance(t.a, p) < 1e-3;
-            if (!from_a && distance(t.b, p) >= 1e-3) continue;
-            const Point far = from_a ? t.b : t.a;
-            const double l = std::max(1e-9, distance(far, p));
-            const Point way{(far.x - p.x) / l, (far.y - p.y) / l};
-            along_another = along_another || std::any_of(ways.begin(), ways.end(), [&](const Point w) { return distance(w, way) < 1e-3; });
-            ways.push_back(way);
-        }
-        if (ways.size() == 4 && !along_another) crossings.push_back(p);
+        if (e.ways.size() == 4 && !e.along_another) crossings.push_back(e.at);
     }
 }
 
