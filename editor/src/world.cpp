@@ -1617,7 +1617,7 @@ std::vector<scene::Object*> World::copy_tree(const ObjectKey& key, const SceneKe
     return made;
 }
 
-std::vector<ObjectKey> World::duplicate(const std::span<const ObjectKey> keys) {
+std::vector<ObjectKey> World::duplicate(const std::span<const ObjectKey> keys, const bool commit_now) {
     // A model's lamps duplicated: the model gains them.
     // (One whose model is chosen too goes with it.)
     const auto with_model = [&](const ObjectKey& key) {
@@ -1694,10 +1694,12 @@ std::vector<ObjectKey> World::duplicate(const std::span<const ObjectKey> keys) {
         if (!pasted.roots.empty()) made.push_back({key.scene, pasted.roots.front()->id()});
         changed(key.scene);
     }
-    commit(tr("Duplicate"));
-    for (auto& key : made)
-        if (const auto it = moved_.find(key); it != moved_.end()) key = it->second;
-    std::erase_if(made, [&](const ObjectKey& key) { return !find(key); }); // (the step refused)
+    if (commit_now) {
+        commit(tr("Duplicate"));
+        for (auto& key : made)
+            if (const auto it = moved_.find(key); it != moved_.end()) key = it->second;
+        std::erase_if(made, [&](const ObjectKey& key) { return !find(key); }); // (the step refused)
+    }
     if (!made.empty()) choose(made);
     return made;
 }

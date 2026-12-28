@@ -1128,7 +1128,14 @@ Built 2026-12-09 as shared lamps, a prefab's (the user's choice): see
 - **The gizmo** (ImGuizmo): moving, turning, scaling; Local/World; the
   pivot the active object's, the centre or each one's own; snap steps,
   Ctrl the other way; onto the ground, along its normal or onto the track
-  (`TrackNetwork::locate`); Shift + drag copies.
+  (`TrackNetwork::locate`); Shift + drag copies, one step of the undo with
+  its way. The picture is a button of ImGui's, and ImGuizmo takes a click
+  only where no item is: for its call the button is put aside
+  (`PictureAside`). Until 2026-12-28 it was not, and a drag of an arrow drew
+  the choosing box. The test `openrts.editor_gizmo` drags the arrows, the
+  rings and the handles with the mouse in the whole editor;
+  `OPENRTS_TEST_POINTER=<file>` does it in the game (automated runs: a line
+  a frame, `move <x> <y>`, `down 0`, `up 0`, `wait`).
 - **Commands:** Ctrl+D, Delete, Ctrl+C/V (JSON5 on the clipboard, new ids,
   onto the ground under the cursor), Ctrl+G groups, Ctrl+A chooses all in
   the chosen's scenes (nothing chosen: in the tile under the camera, or in

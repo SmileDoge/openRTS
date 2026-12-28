@@ -3508,6 +3508,33 @@ void pad_frame(GLFWwindow* window, Gamepad& pad, CameraInput& input, const doubl
     }
 }
 
+// OPENRTS_TEST_POINTER=<file> (automated runs, the window off the screen): the
+// pointer's events through the window's own callbacks, a line of the file a
+// frame: "move <x> <y>" (the window's pixels), "down <button>", "up <button>",
+// "wait". Read when the file is there, then deleted: the next may be written.
+void test_pointer(GLFWwindow* window) {
+    static const char* const path = std::getenv("OPENRTS_TEST_POINTER");
+    if (!path) return;
+    static std::vector<std::string> lines;
+    static std::size_t next = 0;
+    if (next == lines.size()) {
+        lines.clear();
+        next = 0;
+        std::error_code ec;
+        const auto file = core::utf8_path(path);
+        if (std::ifstream in(file); in)
+            for (std::string line; std::getline(in, line);) lines.push_back(line);
+        if (lines.empty()) return;
+        std::filesystem::remove(file, ec);
+    }
+    std::istringstream line(lines[next++]);
+    std::string what;
+    double x = 0.0, y = 0.0;
+    line >> what >> x >> y;
+    if (what == "move") on_cursor_moved(window, x, y);
+    else if (what == "down" || what == "up") on_mouse_button(window, static_cast<int>(x), what == "down" ? GLFW_PRESS : GLFW_RELEASE, 0);
+}
+
 void install_input_callbacks(GLFWwindow* window, CameraInput& input) {
     glfwSetWindowUserPointer(window, &input);
     glfwSetMouseButtonCallback(window, on_mouse_button);
@@ -5734,6 +5761,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         input.skip_motion = false;
         const double now = glfwGetTime();
         pad_frame(window.get(), game_pad, input, now);
+        test_pointer(window.get());
         if (effects_later && now - frame_log_start >= effects_later->first) {
             apply_effects(effects_later->second);
             std::fprintf(stderr, "[test] effects %s at %.2f s\n", effects_later->second.c_str(), now - frame_log_start);

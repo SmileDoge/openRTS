@@ -1497,6 +1497,11 @@ if(TARGET openrts_editor)
     openrts_configure_target(openrts_editor_autosave_test)
     target_link_libraries(openrts_editor_autosave_test PRIVATE openrts_editor openrts_mcp openrts_project openrts_assets openrts_ui openrts_core)
     add_test(NAME openrts.editor_autosave COMMAND openrts_editor_autosave_test)
+    # Its gizmo by the mouse (editor/src/objects.cpp, draw_gizmo): arrows, rings and handles dragged over the picture.
+    add_executable(openrts_editor_gizmo_test editor_gizmo_test.cpp)
+    openrts_configure_target(openrts_editor_gizmo_test)
+    target_link_libraries(openrts_editor_gizmo_test PRIVATE openrts_editor openrts_mcp openrts_project openrts_assets openrts_ui openrts_core)
+    add_test(NAME openrts.editor_gizmo COMMAND openrts_editor_gizmo_test)
     # The consist editor's model (docs/consist-editor.md, stages 1, 2): edits as
     # steps of the undo, the totals, the checks, saving.
     add_executable(openrts_consist_editor_test consist_editor_test.cpp)

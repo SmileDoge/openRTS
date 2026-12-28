@@ -12,6 +12,8 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 
+#include <ImGuizmo.h>
+
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -69,6 +71,7 @@ struct Editor {
     ImVec2 display{1600.0f, 900.0f};
     bool resizing = false; // the window another height with every frame
     std::function<void()> amid; // between the dock space and the windows
+    std::function<void(editor::FrameState&)> frame; // the frame's state as the test wants it
     editor::Commands asked; // the last ones with something in them
     bool session = false;   // Play runs
 
@@ -79,6 +82,7 @@ struct Editor {
             io.DisplaySize = display;
             io.DeltaTime = 1.0f / 60.0f;
             ImGui::NewFrame();
+            ImGuizmo::BeginFrame(); // as the viewer does
             editor::FrameState state;
             state.route_content = content;
             state.route = "a route";
@@ -86,6 +90,7 @@ struct Editor {
             state.edit_camera.origin.tile_x = camera_tile;
             state.edit_camera.eye = {12.0f, 30.0f, -7.0f};
             state.session = session;
+            if (frame) frame(state);
             host->begin_frame(state);
             host->poll();
             if (amid) amid();
