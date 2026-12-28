@@ -165,9 +165,9 @@ struct TrackDatabase {
 };
 
 // Takes the code off a station's name as a platform's marker has it
-// ("Краснодар-1 [523108]", five or six figures in brackets at its end: a gauge
-// has four) and gives it back with the brackets, as TrackItem keeps it. Empty:
-// it has none.
+// ("Краснодар-1 [523108]", four to six figures in brackets at its end, not a
+// gauge's 1520, 1524 or 1435) and gives it back with the brackets, as
+// TrackItem keeps it. Empty: it has none.
 [[nodiscard]] std::string take_station_code(std::string& station);
 // The figures alone.
 [[nodiscard]] std::string station_code_figures(std::string_view code);

@@ -498,8 +498,9 @@ Checked by `tests/etsng_test.cpp`: each code, the search, each kind's code.
 **openRTS's own** (2026-12-28, the testers' request; for the time being,
 until the editor has a field of its own for it): a station's code is
 written after its name on a platform's marker, in square brackets:
-`Station ( "Берёзово [523108]" )`, five or six figures. In the map editor
-it goes into the platform's field "The station".
+`Station ( "Берёзово [523108]" )`, four to six figures (1520,
+1524 and 1435 are a gauge, no code). In the map editor it goes into the
+platform's field "The station".
 
 - A player sees the name without it: it is taken off as the track database
   is read (`formats::take_station_code`) and written back as it was.

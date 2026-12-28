@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdio>
 #include <string>
+#include <string_view>
 
 #include <algorithm>
 
@@ -289,9 +290,10 @@ std::string take_station_code(std::string& station) {
     const auto end = station.find_last_not_of(" \t");
     if (end == std::string::npos || station[end] != ']') return {};
     const auto open = station.rfind('[');
-    if (open == std::string::npos || open == 0 || (end - open - 1 != 5 && end - open - 1 != 6)) return {};
-    for (auto i = open + 1; i < end; ++i)
-        if (station[i] < '0' || station[i] > '9') return {};
+    if (open == std::string::npos || open == 0) return {};
+    const auto figures = std::string_view(station).substr(open + 1, end - open - 1);
+    if (figures.size() < 4 || figures.size() > 6 || !std::all_of(figures.begin(), figures.end(), [](const char c) { return c >= '0' && c <= '9'; })) return {};
+    if (figures == "1520" || figures == "1524" || figures == "1435") return {}; // the gauge, as routes write it
     const auto name = station.find_last_not_of(" \t", open - 1);
     if (name == std::string::npos) return {};
     auto code = station.substr(name + 1);

@@ -374,7 +374,9 @@ void test_station_codes() {
         const auto got = formats::take_station_code(name);
         return name == left && formats::station_code_figures(got) == code;
     };
-    check(taken("Берёзово [523108]", "Берёзово", "523108") && taken("Берёзово[52310] ", "Берёзово", "52310"), "five or six figures in brackets at the end");
+    check(taken("Берёзово [523108]", "Берёзово", "523108") && taken("Берёзово[52310] ", "Берёзово", "52310") && taken("Берёзово [5231]", "Берёзово", "5231"),
+          "four to six figures in brackets at the end");
+    check(taken("Берёзово [523]", "Берёзово [523]", "") && taken("Берёзово [5231080]", "Берёзово [5231080]", "") && taken("Чоп [1435]", "Чоп [1435]", ""), "fewer, more or a gauge: none");
     check(taken("Лугова[1520]", "Лугова[1520]", "") && taken("Парк [Южный]", "Парк [Южный]", "") && taken("[523108]", "[523108]", "") && taken("А [523108] Б", "А [523108] Б", "") &&
               taken("Берёзово 523108", "Берёзово 523108", "") && taken("", "", ""),
           "a gauge, words, a code with no name or in the middle: the name as it is");
