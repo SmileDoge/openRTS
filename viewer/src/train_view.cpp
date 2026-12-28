@@ -2732,6 +2732,7 @@ void TrainView::load_brake_choices() {
         physical_air_ = physical_air_run_ || remembered("physical_air").value_or("0") == "1";
         dll_64_ = remembered("dll_64").value_or("0") == "1";
         own_savpe_ = std::clamp(std::atoi(remembered("own_savpe").value_or("1").c_str()), 0, 1);
+        savpe_glow_ = remembered("savpe_glow").value_or("1") != "0";
         own_couplers_ = std::clamp(std::atoi(remembered("own_couplers").value_or("0").c_str()), 0, 1);
         passenger_gear_ = std::clamp(std::atoi(remembered("passenger_gear").value_or("0").c_str()), 0, 2);
     }
@@ -4971,6 +4972,7 @@ void TrainView::apply_brake_settings(const BrakeSettings& s) {
     physical_air_ = s.physical_air;
     dll_64_ = s.dll_64;
     own_savpe_ = s.own_savpe;
+    savpe_glow_ = s.savpe_glow;
     trainplugin::LegacyConsist::set_own_savpe(own_savpe_ == 1);
     own_couplers_ = s.own_couplers;
     passenger_gear_ = s.passenger_gear;
@@ -15600,7 +15602,6 @@ void TrainView::update_savpe(const float elapsed, audio::AudioEngine* sound) {
     }
     savpe_beeps_ = 0;
     const bool go = std::exchange(savpe_go_, false);
-    const bool prompt = std::exchange(informer_prompt_, false);
     const bool chosen = std::exchange(savpe_chosen_, false);
     if (units_.empty() || units_.front().role != Role::driven || !network_ || !vfs_ || !dispatcher_) return off();
     // A passenger train behind a locomotive has its timetable with no САВПЭ
@@ -15684,8 +15685,9 @@ void TrainView::update_savpe(const float elapsed, audio::AudioEngine* sound) {
                                   .timetable_version = savpe_timetable_version_,
                                   // The number on its keys: the train's own recordings where they fit.
                                   .number = savpe_panel_ ? savpe_panel_->train() : 0u};
-    // Driven by ПУСК when the cab has the key (USAVP_STB, USAVP_START).
-    const bool keyed = savpe_panel_ && (savpe_controls_.go >= 0 || savpe_controls_.go_desk >= 0);
+    // Driven by ПУСК when the cab has the key (USAVP_STB, USAVP_START), an
+    // informer by its button.
+    const bool keyed = savpe_panel_ ? simulation::savpe_keyed(savpe_controls_) : informer_ && simulation::savpe_keyed({}, informer_button_);
     if (!savpe_ || !savpe_->fits(setup)) {
         // The same train, its path edited: it goes on from there.
         std::unique_ptr<SavpeVoice> before;
@@ -15727,8 +15729,9 @@ void TrainView::update_savpe(const float elapsed, audio::AudioEngine* sound) {
         }
     }
     // The train chosen on the keys or by a timetable made: driven by ПУСК,
-    // the welcome now (testers 2026-12-21: the old one says it then).
-    if (chosen) savpe_->chosen();
+    // the welcome now (testers 2026-12-21: the old one says it then). Not an
+    // informer's: its number is entered on the КЛУБ, its button gives it.
+    if (chosen && !informer_) savpe_->chosen();
     std::optional<double> along;
     if (route == placed_route_.get() || route == savpe_timetable_route_.get()) along = savpe_->locate(*unit.train);
     else if (const auto* progress = dispatcher_->progress(id); progress && progress->on_route) {
@@ -15816,7 +15819,6 @@ void TrainView::update_savpe(const float elapsed, audio::AudioEngine* sound) {
     // ТЕСТ's pause, in a cab with the key (no key: never paused).
     savpe_->set_paused(savpe_panel_ && savpe_controls_.test >= 0 && savpe_panel_->paused());
     if (go) savpe_->go(*vfs_);
-    if (prompt) savpe_->prompt(*vfs_);
     savpe_->set_speaker(static_cast<audio::SpeakerWear>(std::clamp(sound_extras().savpe_speaker, 0, 2)));
     savpe_->update(along, km, static_cast<float>(unit.train->speed()), elapsed, sound, bank_.get(), *vfs_);
     // The timetable window follows the train, open or not (when it came, when it left).
@@ -15858,11 +15860,13 @@ SavpeTimetableWindow::Now TrainView::savpe_window_now() {
         now.number = savpe_timetable_->number;
         now.path = savpe_timetable_->path;
     }
-    if (savpe_panel_) {
-        now.keyed = savpe_controls_.go >= 0 || savpe_controls_.go_desk >= 0;
-        now.powered = savpe_panel_->powered();
-    }
     now.informer = informer_;
+    if (savpe_panel_) {
+        now.keyed = simulation::savpe_keyed(savpe_controls_);
+        now.powered = savpe_panel_->powered();
+    } else if (informer_) {
+        now.keyed = simulation::savpe_keyed({}, informer_button_);
+    }
     if (!savpe_) return now;
     now.voices = savpe_->train_voices();
     now.started = savpe_->device().started();
@@ -15989,7 +15993,7 @@ void TrainView::update_savpe_panel(const float elapsed) {
     };
     auto& panel = *savpe_panel_;
     const auto& c = savpe_controls_;
-    panel.set_keyed(c.go >= 0 || c.go_desk >= 0);
+    panel.set_keyed(simulation::savpe_keyed(c));
     panel.set_power(c.power < 0 || held(c.power));
     // Its keys: a press each time one goes down.
     struct Key {
@@ -16005,19 +16009,15 @@ void TrainView::update_savpe_panel(const float elapsed) {
                              {c.minus, simulation::SavpeKey::minus, 0}};
     for (int d = 0; d < 10; ++d) keys.push_back({c.digits[static_cast<std::size_t>(d)], simulation::SavpeKey::digit, d});
     savpe_keys_.resize(keys.size(), 0);
-    bool go_pressed = false, first_go = false;
+    bool go_pressed = false;
     for (std::size_t k = 0; k < keys.size(); ++k) {
         const bool now = held(keys[k].id);
         if (now && !savpe_keys_[k]) {
             // Every key beeps while it has power (testers 2026-12-20: on an
             // ЭД9М only ПУСК, ТЕСТ, Ф1, Ф2 and ДОП did).
             if (panel.powered()) ++savpe_beeps_;
-            const bool started = panel.started();
             const bool was_paused = panel.paused();
-            if (panel.press(keys[k].key, keys[k].digit)) {
-                savpe_go_ = true;
-                first_go = first_go || !started;
-            }
+            if (panel.press(keys[k].key, keys[k].digit)) savpe_go_ = true;
             // ТЕСТ's pause in the log (testers 2026-12-21: "следующая" waits for it).
             if (keys[k].key == simulation::SavpeKey::test && panel.paused() != was_paused)
                 std::cout << tr(panel.paused() ? "САВПЭ: ТЕСТ: the pause on, the next stop waits"
@@ -16046,7 +16046,7 @@ void TrainView::update_savpe_panel(const float elapsed) {
     panel.update(elapsed, in);
     // ПУСК in the log: the way it counts, or why none (testers 2026-12-18:
     // an ЭД2Т with a made timetable showed no way after ПУСК).
-    if (go_pressed && !first_go) {
+    if (go_pressed) {
         using Page = simulation::SavpePanel::Page;
         if (!panel.powered()) std::cout << tr("САВПЭ: ПУСК without its «Сеть» does nothing") << '\n';
         else if (panel.page() != Page::run) std::cout << tr("САВПЭ: ПУСК off the run screen does nothing") << '\n';
@@ -16071,6 +16071,21 @@ std::size_t TrainView::informer_car() const {
     return SIZE_MAX;
 }
 
+std::optional<std::uint32_t> TrainView::savpe_display(const std::uint32_t car_key, const formats::WagonDefinition& definition) {
+    if (savpe_display_car_ == car_key) return savpe_display_;
+    savpe_display_car_ = car_key;
+    savpe_display_.reset();
+    if (!definition.engine) return savpe_display_;
+    for (const auto& library : definition.engine->aux_libraries) {
+        if (!trainplugin::LegacyConsist::is_savpe_library(library)) continue;
+        if (const int screen = simulation::savpe_controls(library.parameters).screen; screen >= 0) {
+            savpe_display_ = static_cast<std::uint32_t>(screen);
+            break;
+        }
+    }
+    return savpe_display_;
+}
+
 void TrainView::update_informer() {
     informer_ = false;
     if (own_savpe_ != 1 || helping_ || units_.empty() || units_.front().role != Role::driven || savpe_panel_) return;
@@ -16083,10 +16098,14 @@ void TrainView::update_informer() {
     if (const auto id = unit.train->id(); id != informer_train_) {
         informer_train_ = id;
         informer_number_.reset();
+        informer_button_car_ = SIZE_MAX;
+        informer_button_ = -1;
     }
     const auto* klub = legacy_ ? legacy_->klub_state(car) : nullptr;
-    if (const auto number = informer_number_.step(klub ? klub->train_number : 0u, savpe_timetable_ ? savpe_timetable_->number : 0u))
+    if (const auto number = informer_number_.step(klub ? klub->train_number : 0u, savpe_timetable_ ? savpe_timetable_->number : 0u)) {
         take_savpe_train(*number);
+        if (savpe_timetable_ && informer_button_ >= 0) show_note(trf("Informer: train %u, press «ИНФОРМАТОР»", *number), 5.0);
+    }
     press_informer(car);
 }
 
@@ -16104,8 +16123,13 @@ void TrainView::press_informer(const std::size_t car) {
     const bool held = out && informer_button_ >= 0 && static_cast<std::size_t>(informer_button_) < out->switches.size() &&
                       out->switches[static_cast<std::size_t>(informer_button_)].set_state != 0;
     if (held && !informer_held_) {
-        if (savpe_timetable_) informer_prompt_ = true;
-        else show_note(tr("The informer has no timetable: enter the train's number on the КЛУБ, or make one in the Train window."), 5.0);
+        // As ПУСК (a tester, 2026-12-28).
+        if (savpe_timetable_) {
+            savpe_go_ = true;
+            std::cout << tr("САВПЭ: the informer's button pressed (its ПУСК)") << '\n';
+        } else {
+            show_note(tr("The informer has no timetable: enter the train's number on the КЛУБ, or make one in the Train window."), 5.0);
+        }
     }
     informer_held_ = held;
 }
@@ -16858,6 +16882,7 @@ void TrainView::submit(renderer::ModelRenderer& renderer, renderer::ModelLibrary
                 if (auto* cab = engineer_cab()) {
                     const auto first = screen_batches_.size();
                     const auto first_plane = screen_planes_.size();
+                    cab->set_screen_glow(savpe_glow_ && !cab->salon() ? savpe_display(car.key, *car.definition) : std::nullopt);
                     cab->screens(cab_state(i), frame_elapsed_, screen_batches_, &screen_planes_);
                     for (auto b = first; b < screen_batches_.size(); ++b) {
                         for (auto& v : screen_batches_[b].vertices) v.position = glm::vec3{to_scene * glm::vec4{v.position, 1.0f}};
@@ -17592,8 +17617,8 @@ void TrainView::draw_panel() {
                                    .ek_switches = simulation::ek_switch_limits(), .klub_map = klub_map_,
                                    .overcharge_seconds = static_cast<int>(simulation::overcharge_removal_seconds() + 0.5f),
                                    .freight_auto_mode = freight_auto_mode_, .physical_air = physical_air_, .dll_64 = dll_64_,
-                                   .own_savpe = own_savpe_, .passenger_gear = passenger_gear_, .own_couplers = own_couplers_,
-                                   .derailment = derailment_choice()};
+                                   .own_savpe = own_savpe_, .savpe_glow = savpe_glow_, .passenger_gear = passenger_gear_,
+                                   .own_couplers = own_couplers_, .derailment = derailment_choice()};
             const auto status = brake_settings_status();
             if (draw_brake_settings(settings, &status)) apply_brake_settings(settings);
             if (legacy_) legacy_->set_own_klub(own_klub_ == 1);
@@ -17638,8 +17663,10 @@ void TrainView::draw_panel() {
             if (savpe_panel_ && !savpe_panel_->powered())
                 ImGui::TextWrapped("%s", tr("The САВПЭ is switched off (its «Сеть» in the cab): it says nothing and shows nothing."));
             else if (savpe_panel_ && !savpe_->device().started())
-                ImGui::TextWrapped("%s", tr("The САВПЭ waits for ПУСК: the first ПУСК gives the welcome; then ТЕСТ takes the pause (the star) off, "
-                                            "the next stop comes 15 s before the departure."));
+                ImGui::TextWrapped("%s", tr("The САВПЭ waits for ПУСК: it gives the welcome and counts the way to the next stop; "
+                                            "then ТЕСТ takes the pause (the star) off, the next stop comes 15 s before the departure."));
+            else if (informer_ && informer_button_ >= 0 && savpe_timetable_ && !savpe_->device().started())
+                ImGui::TextWrapped("%s", tr("The informer waits for its button «ИНФОРМАТОР»: it gives the welcome."));
             // The timetable while driving (also Ctrl+F11).
             if (!coaches && ImGui::Button(savpe_window_.is_open() ? tr("Hide the САВПЭ timetable (Ctrl+F11)") : tr("Show the САВПЭ timetable (Ctrl+F11)")))
                 toggle_savpe_timetable();

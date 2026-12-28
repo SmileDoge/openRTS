@@ -2424,7 +2424,8 @@ public:
         std::vector<renderer::ScreenQuadDraw> draws;
         std::vector<renderer::ScreenSurface> surfaces;
         for (const auto& batch : train_->screen_batches()) {
-            const auto texture = screen_texture(batch.texture, supersampled && batch.blend);
+            const auto texture = batch.image ? screen_image(*batch.image, supersampled && batch.blend)
+                                             : screen_texture(batch.texture, supersampled && batch.blend);
             if (texture == 0 || batch.vertices.empty()) continue;
             draws.push_back({texture, batch.blend, static_cast<std::uint32_t>(vertices.size()),
                              static_cast<std::uint32_t>(batch.vertices.size()), batch.screen});
@@ -4648,6 +4649,18 @@ private:
         } else {
             std::cout << trf("cab screen texture %s: %s", path.str().c_str(), decoded.error.c_str()) << '\n';
         }
+        screen_textures_.emplace(key, id);
+        return id;
+    }
+
+    // An image made for a cab screen (a glowing font: screen_glow.hpp), by
+    // its name; each of the frame's encodings has its own.
+    std::uint32_t screen_image(const ScreenImage& image, const bool premultiplied) {
+        const bool linear = renderer::frame_linear();
+        const auto key = image.name + (premultiplied ? "|p" : "") + (linear ? "|l" : "");
+        if (const auto it = screen_textures_.find(key); it != screen_textures_.end()) return it->second;
+        const auto pixels = screen_image_pixels(image, linear);
+        const auto id = screens_->add_texture({.width = image.width, .height = image.height, .pixels = &pixels}, premultiplied);
         screen_textures_.emplace(key, id);
         return id;
     }

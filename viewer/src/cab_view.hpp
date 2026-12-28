@@ -194,6 +194,10 @@ public:
             off[i] = cab_.displays[i].blink > 0.0f && clock[i] > cab_.displays[i].blink;
         screens_->build(state, elapsed, out, &off, planes);
     }
+    // The SCREEN display whose texts glow (CabScreens::set_glow); none: none of them.
+    void set_screen_glow(const std::optional<std::uint32_t> display) noexcept {
+        if (screens_) screens_->set_glow(display);
+    }
     // The SCREEN labels the last screens() call laid out (CabScreens::labels_seen); null: no screens.
     [[nodiscard]] const CabScreens* screen_layout() const noexcept { return screens_.get(); }
     [[nodiscard]] std::size_t switches_bound() const noexcept { return switch_nodes_; }

@@ -53,6 +53,11 @@ struct SavpeControls {
 // (no parameter of the library names it, and nothing in RTS listens to it);
 // -1: none.
 [[nodiscard]] int informer_button(const formats::CabDescription& cab);
+// Whether the cab's device is driven by a key (SavpeDevice::set_keyed): the
+// САВПЭ's ПУСК on its keys or on the desk; in a cab with neither its screen
+// nor its «Сеть», the informer's button (`informer_button`'s, -1: none),
+// which works as ПУСК (a tester, 2026-12-28).
+[[nodiscard]] bool savpe_keyed(const SavpeControls& controls, int informer_button = -1) noexcept;
 
 // The number of such a train: which one entered on the КЛУБ is taken, once
 // each time another is entered.
@@ -110,10 +115,12 @@ public:
     void set_power(bool on);
     // Whether the cab has its ПУСК (USAVP_STB or USAVP_START): with it the
     // screen counts nothing before the first ПУСК since the power came (the
-    // way 0, no times: "*", "00:00*"), the first ПУСК is the welcome's
-    // (SavpeDevice::go) and counts nothing, each one after counts the way
-    // from there (2026-12-20, testers: "it worked before ПУСК, the distance
-    // shown at once, the time counted"). Without it: as before.
+    // way 0, no times: "*", "00:00*"; 2026-12-20, testers: "it worked before
+    // ПУСК, the distance shown at once, the time counted"); each ПУСК, the
+    // first too, counts the time and the way from there. Until 2026-12-28
+    // the first gave the welcome alone (SavpeDevice::go) and a second one was
+    // needed to count; a tester: one press does both. Without the key: as
+    // before.
     void set_keyed(bool keyed) noexcept { keyed_ = keyed; }
     // A key pressed. True: the device takes it as ПУСК (on the run screen,
     // with power): SavpeDevice::go.

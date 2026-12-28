@@ -473,7 +473,8 @@ void SavpeVoice::set_power(const bool on) {
         announcer_.clear();
         std::cout << ui::tr("САВПЭ: switched off (its «Сеть» in the cab): it says nothing") << '\n';
     } else if (keyed_) {
-        std::cout << ui::tr("САВПЭ: switched on; it waits for ПУСК: the first ПУСК the welcome, ТЕСТ the pause off, the next stop 15 s before the departure")
+        std::cout << ui::tr("САВПЭ: switched on; it waits for ПУСК: the first ПУСК the welcome and the way to the next stop, ТЕСТ the pause off, "
+                            "the next stop 15 s before the departure")
                   << '\n';
     } else {
         std::cout << ui::tr("САВПЭ: switched on") << '\n';
@@ -497,13 +498,6 @@ void SavpeVoice::go(const core::Vfs& vfs) {
             std::cout << ui::trf("САВПЭ: the first ПУСК: the welcome (the train goes to %s)", stops.empty() ? "" : stops.back().name.c_str())
                       << '\n';
     }
-    announce(said, vfs);
-}
-
-void SavpeVoice::prompt(const core::Vfs& vfs) {
-    if (!made_ || announcer_.busy()) return;
-    const auto said = device_.prompt();
-    if (said.empty()) std::cout << ui::tr("САВПЭ: the informer's button: nothing to say yet") << '\n';
     announce(said, vfs);
 }
 

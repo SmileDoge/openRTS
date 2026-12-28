@@ -1999,6 +1999,12 @@ private:
     };
     std::unordered_map<const void*, DisplayStation> display_stations_;
     std::vector<ScreenPlane> screen_planes_;  // their screens, scene coordinates
+    // The САВПЭ's display in a car's cab (USAVP_DISP of its .eng's
+    // AuxLibrary), whichever drives it, openRTS's or the installed one; none:
+    // no САВПЭ there. Kept for the car it was looked for last.
+    [[nodiscard]] std::optional<std::uint32_t> savpe_display(std::uint32_t car_key, const formats::WagonDefinition& definition);
+    std::uint32_t savpe_display_car_ = 0;
+    std::optional<std::uint32_t> savpe_display_;
     std::vector<renderer::MovingCar> drawn_cars_; // this frame's cars as drawn (drawn_cars())
     // The cab shape's placement in the last submitted frame: the mouse ray and
     // the captions use it with that frame's camera, so they keep still on the move.
@@ -2341,12 +2347,12 @@ private:
     bool informer_ = false;             // the driven cab has one
     std::uint64_t informer_train_ = 0;  // the train informer_number_ is of
     simulation::InformerNumber informer_number_;
-    // Its button (simulation::informer_button), of the cab it was looked for in.
+    // Its button (simulation::informer_button), of the cab it was looked for
+    // in: its ПУСК (simulation::savpe_keyed), as savpe_go_.
     void press_informer(std::size_t car);
     std::size_t informer_button_car_ = SIZE_MAX;
     int informer_button_ = -1;
-    bool informer_held_ = false;   // pressed last frame
-    bool informer_prompt_ = false; // pressed this frame (SavpeVoice::prompt)
+    bool informer_held_ = false; // pressed last frame
     std::optional<simulation::SavpePanel> savpe_panel_;
     simulation::SavpeControls savpe_controls_;
     std::size_t savpe_car_ = SIZE_MAX;
@@ -2361,7 +2367,7 @@ private:
     // The cab's script's codes of that beep: a Usavp.dll kept for an ИТП
     // beeps on some keys itself, not heard twice (simulation::savpe_key_beep_codes).
     std::vector<std::uint32_t> savpe_beep_codes_;
-    bool savpe_go_ = false; // ПУСК taken by the screen this frame: the device's (SavpeVoice::go)
+    bool savpe_go_ = false; // ПУСК taken by the screen this frame, or an informer's button: the device's (SavpeVoice::go)
     mutable dllhost::CarOutput savpe_output_;
     // Stage 4: the timetable it goes by (made in the game, or taken by its
     // number on the keys), its maker's window.
@@ -2433,6 +2439,7 @@ private:
     int own_klub_ = 0;
     bool no_brakes_dll_ = false; // Brakes.dll not loaded where all of it is openRTS's (the next train)
     int own_savpe_ = 0;
+    bool savpe_glow_ = true; // its screen's text blue-green with a glow (CabView::set_screen_glow), else as the cab's font
     mutable int passenger_gear_ = 0; // under openRTS's couplers: 0 the files' couplings, 1 Р-2П, 2 Р-5П
     mutable int own_couplers_ = 0;   // 1: openRTS's couplers (draft gears)
     mutable bool couplers_loaded_ = false; // the two above read (make_unit_from, before the first update)          // 1: openRTS's САВПЭ in place of Usavp.dll (the next train)

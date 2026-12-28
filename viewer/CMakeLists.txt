@@ -72,6 +72,7 @@ add_library(openrts_viewer_core STATIC
     src/cab_view.cpp
     src/cab_screens.cpp
     src/screen_glyphs.cpp
+    src/screen_glow.cpp
     src/engineer.cpp
     src/walk_rules.cpp
     src/rml_render.cpp

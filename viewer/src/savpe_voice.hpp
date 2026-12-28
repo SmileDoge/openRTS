@@ -77,13 +77,12 @@ public:
     // Its power (the cab's «Сеть», each frame; told in the log when it
     // changes): off, nothing is said (SavpeDevice::set_power).
     void set_power(bool on);
-    // Driven by the cab's ПУСК (SavpeDevice::set_keyed), kept when made anew.
+    // Driven by the cab's ПУСК or its informer's button (SavpeDevice::set_keyed), kept when made anew.
     void set_keyed(bool keyed);
-    // ПУСК taken by the screen (SavpePanel::press): the first one the
-    // welcome; the next stop comes by its timer (SavpeDevice::go).
+    // ПУСК taken by the screen (SavpePanel::press, which counts from it), or
+    // the informer's button: the first one the welcome; the next stop comes
+    // by its timer (SavpeDevice::go).
     void go(const core::Vfs& vfs);
-    // The informer's own button (SavpeDevice::prompt); nothing while it speaks.
-    void prompt(const core::Vfs& vfs);
     // The game's clock and ТЕСТ's pause, each frame: the next stop's timer
     // (SavpeDevice::set_departures).
     void set_clock(double seconds) noexcept { device_.set_clock(seconds); }

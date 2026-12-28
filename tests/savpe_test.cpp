@@ -686,7 +686,7 @@ void pusk_checks() {
           "ПУСК: the first one the welcome");
     // "Следующая" by its timer (testers 2026-12-21, the old one's logic):
     // 15 s standing, under 15 s to the departure, no pause (ТЕСТ); any other
-    // ПУСК only starts the screen's count.
+    // ПУСК only starts the screen's count anew.
     heard.clear();
     const double t0 = 12.0 * 3600.0;
     keyed.set_departures({t0 + 60.0, t0 + 240.0, -1.0});
@@ -771,41 +771,43 @@ void pusk_checks() {
     run(unkeyed, 990.0, 0.0f, 0.5f);
     check(heard.size() == 2 && heard[1].kind == Kind::departure && heard[1].stop == 1, "no ПУСК key: next B 15 s before the departure");
 
-    // The informer's button (testers 2026-12-28): what the stop is still to
-    // hear, at once; then the last announcement again.
+    // The informer's button as its ПУСК (a tester, 2026-12-28; till then it
+    // said at once what the stop had not heard yet, else the last
+    // announcement again): its train's number is the КЛУБ's (not `chosen`),
+    // nothing said till the button, the welcome then, the rest by itself.
     {
         heard.clear();
         place = 990.0;
         SavpeDevice informer(stops, {1000.0, 3000.0, 6000.0}, &line);
+        informer.set_keyed(savpe_keyed({}, 506));
         informer.set_departures({t0 + 600.0, t0 + 1200.0, -1.0});
         informer.set_clock(t0);
-        check(informer.prompt().empty(), "the button before its place is known: nothing");
-        run(informer, 990.0, 0.0f, 1.0f);
-        take(informer.prompt());
-        check(heard.size() == 1 && heard[0].kind == Kind::welcome, "the button at the first stop: the welcome at once");
-        take(informer.prompt());
-        check(heard.size() == 2 && heard[1].kind == Kind::departure && heard[1].stop == 1, "pressed again: next B, its time not waited for");
-        const auto next_b = heard.size() == 2 ? heard[1].files : std::vector<std::string>{};
-        informer.set_clock(t0 + 599.0);
         run(informer, 990.0, 0.0f, 30.0f);
-        check(heard.size() == 2, "what the button had said is not said by the timer again");
+        check(heard.empty() && !informer.started(), "the informer before its button: nothing, standing 30 s");
+        take(informer.go());
+        check(heard.size() == 1 && heard[0].kind == Kind::welcome && informer.started(), "the button: the welcome at once");
+        take(informer.go());
+        run(informer, 990.0, 0.0f, 20.0f);
+        check(heard.size() == 1, "pressed again: nothing more, the next stop waits for its time");
+        informer.set_clock(t0 + 590.0);
+        run(informer, 990.0, 0.0f, 0.5f);
+        check(heard.size() == 2 && heard[1].kind == Kind::departure && heard[1].stop == 1, "next B by the timer, under 15 s to the departure");
         run(informer, 1500.0, 20.0f, 30.0f);
-        take(informer.prompt());
-        check(heard.size() == 3 && heard[2].files == next_b, "on the way: the last announcement again");
+        take(informer.go());
+        check(heard.size() == 2, "on the way: the last announcement not said again");
         run(informer, 2990.0, 20.0f, 80.0f);
-        check(heard.size() == 4 && heard[3].kind == Kind::arrival && heard[3].stop == 1, "the arrival comes by itself all the same");
-        take(informer.prompt());
-        check(heard.size() == 5 && heard[4].files == heard[3].files, "and is said again by the button");
-        informer.set_power(false);
-        check(informer.prompt().empty(), "no power: nothing");
-        // A voice without a welcome.
-        auto plain = line;
-        plain.welcome.clear();
-        SavpeDevice bare(stops, {1000.0, 3000.0, 6000.0}, &plain);
-        place = 990.0;
-        run(bare, 990.0, 0.0f, 1.0f);
-        const auto said = bare.prompt();
-        check(said.size() == 1 && said[0].kind == Kind::departure && said[0].stop == 1, "no welcome recorded: next B at the first press");
+        check(heard.size() == 3 && heard[2].kind == Kind::arrival && heard[2].stop == 1, "the arrival by itself");
+    }
+    // Which key drives a cab's device.
+    {
+        SavpeControls none, screen, keys, desk;
+        screen.screen = 499;
+        keys.screen = desk.screen = 499;
+        keys.go = 21;
+        desk.go_desk = 22;
+        check(savpe_keyed(keys) && savpe_keyed(desk), "ПУСК on its keys or on the desk");
+        check(!savpe_keyed(none) && savpe_keyed(none, 506), "an informer: by its button, without one by its timers");
+        check(!savpe_keyed(screen) && !savpe_keyed(screen, 506), "a САВПЭ without ПУСК: the informer's button is not its");
     }
     {
         openrts::formats::CabDescription cab;
@@ -922,22 +924,53 @@ void pusk_checks() {
     panel.update(0.1f, in);
     const auto t = [&](const std::size_t k) { return panel.texts()[k]; };
     check(!panel.started() && t(4) == u"0" && t(8) == u"*" && t(9) == u"00:00*", "the screen before ПУСК: way 0, no times");
-    check(panel.press(SavpeKey::go) && !panel.counting(), "the first ПУСК: taken (the welcome), nothing counted");
+    // One press does both (a tester, 2026-12-28; till then the first gave
+    // the welcome alone, a second one was needed to count).
+    check(panel.press(SavpeKey::go) && panel.started() && panel.counting(), "the first ПУСК: taken (the welcome's), the way counted at once");
     panel.update(0.1f, in);
-    check(panel.started() && t(4) == u"0" && t(9) == u"01:00*", "after it: the times (standing: to the departure), no way yet");
-    check(panel.press(SavpeKey::go) && panel.counting(), "the next ПУСК at the stop: the way counted");
+    check(t(4) == u"15" && t(9) == u"01:00*", "after it: the way to B in hundreds of metres, the time to the departure");
+    check(panel.paused() && t(3) == u"*", "ТЕСТ's star (the pause) as it was");
+    check(panel.press(SavpeKey::go) && panel.counting(), "ПУСК again at the stop: still counted");
     panel.update(0.1f, in);
-    check(t(4) == u"15", "the way to B, in hundreds of metres");
+    check(t(4) == u"15", "the same way to B");
     check(!panel.press(SavpeKey::f2) && !panel.press(SavpeKey::limit), "other keys are not ПУСК");
     panel.set_power(false);
+    check(!panel.press(SavpeKey::go) && !panel.started(), "no power: ПУСК does nothing");
     panel.set_power(true);
-    check(!panel.started(), "power off and on: before the first ПУСК again");
+    check(!panel.started() && !panel.counting(), "power off and on: before the first ПУСК again, nothing counted");
     check(panel.paused(), "power on: ТЕСТ's star lit (the pause)");
+    for (int i = 0; i < 20; ++i) panel.update(0.5f, in); // its boot
+    check(t(4) == u"0" && t(9) == u"00:00*", "and the screen shows neither way nor times");
+    check(panel.press(SavpeKey::go) && panel.counting(), "the first ПУСК after it: one press again");
+    // The train chosen anew at the stop (its welcome said then): one press too.
+    panel.set_stops({0.0, 1500.0, 4000.0}, {200.0, 200.0, 200.0}, {-1.0, noon + 180.0, noon + 420.0}, {noon + 60.0, noon + 210.0, -1.0});
+    check(!panel.started() && panel.press(SavpeKey::go) && panel.counting(), "another train chosen: counted from the first ПУСК");
+    // Between B and C, and at the last stop.
+    panel.set_stops({0.0, 1500.0, 4000.0}, {200.0, 200.0, 200.0}, {-1.0, noon + 180.0, noon + 420.0}, {noon + 60.0, noon + 210.0, -1.0});
+    in.place = 2000.0;
+    panel.update(0.1f, in);
+    check(panel.press(SavpeKey::go) && panel.counting(), "the first ПУСК on the way: counted");
+    panel.update(0.1f, in);
+    check(t(4) == u"20", "the way to C, the stop ahead");
+    panel.set_stops({0.0, 1500.0, 4000.0}, {200.0, 200.0, 200.0}, {-1.0, noon + 180.0, noon + 420.0}, {noon + 60.0, noon + 210.0, -1.0});
+    in.place = 3990.0;
+    panel.update(0.1f, in);
+    check(panel.press(SavpeKey::go) && panel.started() && !panel.counting(), "the first ПУСК at the last stop: nothing to count to");
+    panel.update(0.1f, in);
+    check(t(4) == u"0", "no way there");
+    // Its place not known: nothing counted, the next ПУСК does it once it is.
+    panel.set_stops({0.0, 1500.0, 4000.0}, {200.0, 200.0, 200.0});
+    in.place.reset();
+    panel.update(0.1f, in);
+    check(panel.press(SavpeKey::go) && !panel.counting(), "its place not known: nothing counted");
+    in.place = 0.0;
+    panel.update(0.1f, in);
+    check(panel.press(SavpeKey::go) && panel.counting(), "known: counted by the next ПУСК");
     // At the start short of the first stop's platform: counted to B, not to A.
     panel.set_stops({400.0, 1500.0, 4000.0}, {100.0, 200.0, 200.0}, {-1.0, noon + 180.0, noon + 420.0}, {noon + 60.0, noon + 210.0, -1.0});
     in.place = -6.0;
-    for (int i = 0; i < 20; ++i) panel.update(0.5f, in); // its boot after the power came again
-    check(panel.press(SavpeKey::go) && panel.press(SavpeKey::go) && panel.counting(), "short of the first stop: the way counted");
+    panel.update(0.1f, in);
+    check(panel.press(SavpeKey::go) && panel.counting(), "short of the first stop: the way counted by one ПУСК");
     panel.update(0.1f, in);
     check(t(4) == u"15", "short of the first stop at the start: the way to B");
 }
@@ -2069,9 +2102,8 @@ void carry_on_checks() {
     in.place = 190.0;
     panel.update(0.1f, in);
     panel.press(SavpeKey::go);
-    panel.press(SavpeKey::go);
     panel.update(0.1f, in);
-    check(panel.started() && panel.counting(), "ПУСК twice: the way to B counted");
+    check(panel.started() && panel.counting(), "ПУСК: the way to B counted");
     panel.change_stops({200.0, 1500.0, 2000.0}, {200.0, 200.0, 200.0}, {}, {}, {0, -1, 1});
     panel.update(0.1f, in);
     check(panel.started() && panel.counting() && panel.texts()[4] == u"13", "a stop put in before B: counted to it, ПУСК not asked for again");

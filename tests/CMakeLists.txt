@@ -294,7 +294,7 @@ endif()
 # How RTS samples a cab screen's textures (linear, repeated: a point UV at
 # the image's corner mixes its four corners); installed, the 2ЭС4К's MSUD's
 # ЭПТ page under its full-screen frame (black before 2026-12-13).
-add_executable(openrts_cab_screen_sampling_test cab_screen_sampling_test.cpp ../viewer/src/cab_screens.cpp ../viewer/src/screen_glyphs.cpp)
+add_executable(openrts_cab_screen_sampling_test cab_screen_sampling_test.cpp ../viewer/src/cab_screens.cpp ../viewer/src/screen_glyphs.cpp ../viewer/src/screen_glow.cpp)
 openrts_configure_target(openrts_cab_screen_sampling_test)
 target_link_libraries(openrts_cab_screen_sampling_test PRIVATE openrts_formats openrts_core glm::glm)
 add_test(NAME openrts.cab_screen_sampling COMMAND openrts_cab_screen_sampling_test)
@@ -311,6 +311,13 @@ add_test(NAME openrts.screen_glyphs COMMAND openrts_screen_glyphs_test)
 if(OPENRTS_TEST_ROOT)
     add_test(NAME openrts.content.screen_glyphs COMMAND openrts_screen_glyphs_test "${OPENRTS_TEST_ROOT}")
 endif()
+
+# The САВПЭ's screen as a vacuum fluorescent display: its text's colour and
+# glow, the other displays as they were.
+add_executable(openrts_screen_glow_test screen_glow_test.cpp ../viewer/src/cab_screens.cpp ../viewer/src/screen_glyphs.cpp ../viewer/src/screen_glow.cpp)
+openrts_configure_target(openrts_screen_glow_test)
+target_link_libraries(openrts_screen_glow_test PRIVATE openrts_formats openrts_core glm::glm)
+add_test(NAME openrts.screen_glow COMMAND openrts_screen_glow_test)
 
 # The RTS wire format, package names and the startup snapshot (openrts_net).
 add_executable(openrts_net_test net_test.cpp)
@@ -1205,7 +1212,7 @@ endif()
 # doors, gets off and climbs in.
 if(OPENRTS_TEST_ROOT AND TARGET openrts_viewer)
     add_executable(openrts_engineer_test engineer_test.cpp
-        ../viewer/src/cab_view.cpp ../viewer/src/cab_screens.cpp ../viewer/src/screen_glyphs.cpp ../viewer/src/engineer.cpp ../viewer/src/walk_rules.cpp ../viewer/src/key_layout.cpp ../viewer/src/camera.cpp)
+        ../viewer/src/cab_view.cpp ../viewer/src/cab_screens.cpp ../viewer/src/screen_glyphs.cpp ../viewer/src/screen_glow.cpp ../viewer/src/engineer.cpp ../viewer/src/walk_rules.cpp ../viewer/src/key_layout.cpp ../viewer/src/camera.cpp)
     openrts_configure_target(openrts_engineer_test)
     target_link_libraries(openrts_engineer_test PRIVATE openrts_assets openrts_audio openrts_formats openrts_renderer openrts_trainplugin openrts_text)
     add_test(NAME openrts.content.engineer_vl10k COMMAND openrts_engineer_test "${OPENRTS_TEST_ROOT}")

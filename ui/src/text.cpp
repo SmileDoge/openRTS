@@ -643,6 +643,8 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"Situations##train_situations", "Ситуации (все поезда)##train_situations"},
         {"From the next train.", "Со следующего поезда."},
         {"installed (Usavp.dll)", "установленная (Usavp.dll)"},
+        {"САВПЭ's screen", "Табло САВПЭ"},
+        {"blue-green, with a glow##savpe_glow", "бирюзовое, со свечением##savpe_glow"},
         {"Couplers", "Сцепка"},
         {"openRTS (СА-3, Ш-1-ТМ)", "openRTS (СА-3, Ш-1-ТМ)"},
         {"standard (RTS)", "стандартная (RTS)"},

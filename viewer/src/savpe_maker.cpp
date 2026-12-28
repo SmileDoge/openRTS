@@ -618,9 +618,11 @@ bool SavpeTimetableWindow::draw(const Now& now) {
             ImGui::TextWrapped("%s", tr("No timetable: enter the train's number on the САВПЭ's keys (Ф1), or make one in the Train window "
                                         "(«Make a САВПЭ timetable...»). The path's stops below, without times."));
         if (!now.powered) ImGui::TextColored(warm, "%s", tr("The САВПЭ is switched off (its «Сеть» in the cab): it says nothing."));
-        else if (now.keyed && !now.started)
-            ImGui::TextWrapped("%s", tr("The САВПЭ waits for ПУСК: the first ПУСК gives the welcome; then ТЕСТ takes the pause (the star) off, "
-                                        "the next stop comes 15 s before the departure."));
+        else if (now.keyed && !now.started && now.informer) {
+            if (now.number) ImGui::TextWrapped("%s", tr("The informer waits for its button «ИНФОРМАТОР»: it gives the welcome."));
+        } else if (now.keyed && !now.started)
+            ImGui::TextWrapped("%s", tr("The САВПЭ waits for ПУСК: it gives the welcome and counts the way to the next stop; "
+                                        "then ТЕСТ takes the pause (the star) off, the next stop comes 15 s before the departure."));
         // Whose voices it says: the train's own recordings, or why not, or
         // that nothing voices it (testers 2026-12-21).
         if (!now.voices.empty()) ImGui::TextWrapped("%s", now.voices.c_str());

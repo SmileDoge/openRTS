@@ -425,14 +425,15 @@ public:
     // would have said: the welcome was gone while the «Сеть» was off.
     void set_power(bool on) noexcept;
     [[nodiscard]] bool powered() const noexcept { return powered_; }
-    // Driven by its ПУСК key (a cab with USAVP_STB or USAVP_START), as the
-    // installed one and the real one: nothing said nor counted before the
-    // first ПУСК; the first ПУСК: the welcome; any other only starts the
-    // screen's count of the time and the way to the next stop (SavpePanel;
-    // testers 2026-12-21: the old one's logic; till then ПУСК said the next
-    // stop). Without the key (false): the welcome after 3 s standing at the
-    // first stop. Both: "следующая Б, двери закрываются" by the timer
-    // (set_departures), arriving by the distance.
+    // Driven by its ПУСК key (a cab with USAVP_STB or USAVP_START; the button
+    // of an informer without a screen: savpe_keyed), as the installed one and
+    // the real one: nothing said nor counted before the first ПУСК; the first
+    // ПУСК: the welcome, and as any other it starts the screen's count of the
+    // time and the way to the next stop (SavpePanel; testers 2026-12-21: the
+    // old one's logic; till then ПУСК said the next stop). Without the key
+    // (false): the welcome after 3 s standing at the first stop. Both:
+    // "следующая Б, двери закрываются" by the timer (set_departures),
+    // arriving by the distance.
     void set_keyed(bool keyed) noexcept { keyed_ = keyed; }
     // The timer of "следующая" (testers 2026-12-21, the old САВПЭ's): said
     // standing at a stop once all three hold: 15 s since it stopped, under
@@ -445,13 +446,9 @@ public:
     void set_paused(bool paused) noexcept { paused_ = paused; }
     [[nodiscard]] bool paused() const noexcept { return paused_; }
     [[nodiscard]] bool keyed() const noexcept { return keyed_; }
-    // ПУСК pressed (the screen took it: power on, its run page): what it says.
+    // ПУСК pressed (the screen took it: power on, its run page): what it
+    // says; the screen's count is SavpePanel::press's.
     std::vector<SavpeAnnouncement> go();
-    // The button of an informer without ПУСК («ИНФОРМАТОР» in the ЭП2Д's cab,
-    // testers 2026-12-28): standing at a stop, at once what it would say there
-    // in its time and has not: the welcome, then the next stop; else the last
-    // announcement again. Nothing before the first one.
-    std::vector<SavpeAnnouncement> prompt();
     // The train chosen on its keys (its number entered, or a timetable made
     // for it). Driven by ПУСК: the welcome then, powered and standing at a
     // stop before its last, said by the next update that knows the place
@@ -549,7 +546,6 @@ private:
     std::optional<std::size_t> standing_at_;
     float standing_ = 0.0f;
     bool welcomed_ = false;
-    std::optional<SavpeAnnouncement> last_; // said last (prompt)
     bool moved_ = false; // gone on from a stop: no more welcome
     bool foretold_ = false; // the last stop told of ahead
     std::optional<double> foretold_at_; // there, metres along

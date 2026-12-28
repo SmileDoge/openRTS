@@ -182,10 +182,13 @@ without standing gives "следующая" past it. `SavpeDevice::set_departure
 Driven by its ПУСК (2026-12-20, testers: "it worked before ПУСК"; as the
 real one and the installed one): a cab with the key (`USAVP_STB` or
 `USAVP_START`) says and counts nothing before the first ПУСК since its
-power came; the first ПУСК gives the welcome (none at the last stop); any
-other ПУСК only starts the screen's count of the time and the way to the
-next stop. From 2026-12-19 to 2026-12-21 ПУСК said "следующая" itself and
-the timer was off with the key: not the old one's logic (testers). A cab
+power came; the first ПУСК gives the welcome (none at the last stop) and at
+once starts the screen's count of the time and the way to the next stop;
+any other ПУСК starts that count anew and says nothing. Until 2026-12-28
+the first one gave the welcome alone and the count took a second press (a
+tester: one press must do both). From 2026-12-19 to 2026-12-21 ПУСК said
+"следующая" itself and the timer was off with the key: not the old one's
+logic (testers). A cab
 without the key: the welcome after 3 s standing at the first stop, the
 same timer (every installed cab with a САВПЭ has the key; a cab without
 a САВПЭ has no voice at all, below). `SavpeDevice::set_keyed`, `go`.
@@ -195,7 +198,7 @@ it right after the train is chosen): in a cab with ПУСК, the train's
 number entered on the keys or a timetable made for it, with the «Сеть» on
 and the train standing at a stop before its last, gives the welcome at
 once, without ПУСК; its timer runs from then, as after the first ПУСК,
-which then is as any. Chosen elsewhere (moving, between stops): no welcome
+which then is as any (the screen counts from it). Chosen elsewhere (moving, between stops): no welcome
 then, the first ПУСК gives it. `SavpeDevice::chosen`.
 
 Its power (`SavpeDevice::set_power`, the cab's «Сеть»): off, nothing is
@@ -328,7 +331,9 @@ file, with why: `САВПЭ: файл ... не звучит: WAV формата 
 отсчёты равны 0`, `... в звуке игры нет свободного голоса`; the power:
 `САВПЭ: выключена (её «Сеть» в кабине): ничего не объявляет`, `САВПЭ:
 включена; ждёт ПУСК: ...`; the first ПУСК: `САВПЭ: первый ПУСК: приветствие
-(поезд следует до ...)`; a train with no path, once: `САВПЭ: у поезда нет
+(поезд следует до ...)`, and each ПУСК the way it counts or why none (the
+first too since 2026-12-28); an informer's button: `САВПЭ: нажата кнопка
+«ИНФОРМАТОР» (её ПУСК)`; a train with no path, once: `САВПЭ: у поезда нет
 пути (...) — объявлять нечего`.
 
 With `OPENRTS_SOUND_TRACE` and `--sound-offline` (no device, nothing
@@ -521,8 +526,9 @@ till a train's number is entered on openRTS's КЛУБ (the key of the train's
 data, «Р» on the ЭП2Д, «Л» on the ЭД9М; the driver's number, «Ввод», the
 train's number, «Ввод») under which this route has a
 saved САВПЭ timetable (stage 4). It then takes that timetable and announces
-the stops with the voices of its `Usavp.sms`, without ПУСК: the welcome and
-the departures by the standing, as a САВПЭ without that key. No timetable of
+the stops with the voices of its `Usavp.sms`, from its button on (below); in
+a cab without the button by itself: the welcome and the departures by the
+standing, as a САВПЭ without ПУСК. No timetable of
 that number: silent, and the log says so. A number is taken once, as it is
 entered (`InformerNumber`): the other cab's empty КЛУБ changes nothing, and a
 loaded game goes by its own timetable till another number is entered. A
@@ -531,15 +537,22 @@ timetable..."), and is taken at once. openRTS writes nothing on the train's
 screen. With `Brakes.dll`'s КЛУБ (the КЛУБ setting) openRTS does not see the
 number; a timetable made there still works.
 
-The cab's «ИНФОРМАТОР» button (2026-12-28, testers; `SavpeDevice::prompt`) is
-wired to nothing in RTS: no `.eng` names its number and no library reads it.
-openRTS finds it by its label in the cab's `.sd`
-(`simulation::informer_button`). At a stop it says at once what the informer has
-not said yet: the welcome (if the voice has one), then "следующая"; what the
-button said is not said again by the timer. Otherwise the last announcement
-sounds once more. While the informer speaks a press does nothing; without a
-timetable a line on the screen tells where to get one. How the real button works
-is not known (INFERRED from its name).
+The cab's «ИНФОРМАТОР» button is wired to nothing in RTS: no `.eng` names its
+number and no library reads it. openRTS finds it by its label in the cab's
+`.sd` (`simulation::informer_button`), and it works as the САВПЭ's ПУСК
+(2026-12-28, a tester; `simulation::savpe_keyed`): with the train's number
+entered the informer waits for it and says nothing; the first press gives the
+welcome (if the voice has one; none at the last stop), from it on "следующая"
+comes by its timer and the arrivals by the distance; any other press says
+nothing. The count of the way that ПУСК starts has no screen here: nothing of
+openRTS's is shown on the УПУ yet. The number itself does not give the welcome
+(on a САВПЭ's own keys it does, above): it is entered for the КЛУБ. A line on
+the screen says that the train is taken and the button is waited for, the Train
+window and the timetable's window say so too; without a timetable the button
+tells where to get one. A cab with ПУСК goes by ПУСК, a button of that label
+there does nothing. For some hours on 2026-12-28 the button said at once what
+the stop had not heard yet, else the last announcement again (INFERRED from its
+name). How the real button works is not known.
 
 ### A train's own recordings
 
@@ -616,6 +629,23 @@ before 2026-12-18 not read; testers on the ЭД2Т: ПУСК pressed, no way
 counted), `USAVP_TRAIN` (the series it shows). The screen is the cab's own
 (the `.sd`'s SCREEN display, its labels 0–14, the cab's font).
 
+**Its colour** (2026-12-28, a tester with a photo of the real one: a vacuum
+fluorescent display, 5 × 7 dots, blue-green letters with a halo; the installed
+font is a plain green, 54 172 39). openRTS draws the texts of that display
+alone (`USAVP_DISP` of the `.eng`, `TrainView::savpe_display`) with the dots of
+the same font in the phosphor's colour (96 254 222, off the photo) and a soft
+halo about them (`viewer/src/screen_glow`, `CabScreens::set_glow`): the font's
+image once more in that colour, and an image with each glyph's halo, laid under
+the text on quads reaching 0.9 of a character past it, cut at the screen's
+edge. Both are made once, when the cab first shows the screen, from the
+installed font; no file is changed, no pass is added, the same in the RTS look
+and in the new renderer (its frame is in linear light: the halo's alpha taken
+to the 2.2). The dots not lit are the cab's own texture, not touched. It is so
+whichever drives the screen, openRTS or the installed `Usavp.dll`. The Train
+window's and the start menu's "САВПЭ's screen" tick turns it off: the font's
+own colour, as in RTS (`savpe_glow`, on by default; no part of a preset; takes
+effect at once).
+
 - **Power** (`USAVP_SW`, the switch as the cab sets it). Off: the screen
   dark, the lamp off, no announcements (the device follows the train
   silently, stage 2). On: "савпэ мвпс" on line
@@ -638,9 +668,9 @@ counted), `USAVP_TRAIN` (the series it shows). The screen is the cab's own
     "следующая" waits while it is lit;
   - 4 the way to the next stop in hundreds of metres, counted from ПУСК at
     a stop (or between two, to the one ahead); 0 before ПУСК and once that
-    stop is passed beyond its zone (200 m). With a ПУСК key the first ПУСК since the power
-    came is the welcome's and counts nothing; before it 8 and 9 show no
-    times ("*", "00:00*"), as without a timetable. As the real device: it knows its stops by the
+    stop is passed beyond its zone (200 m). The first ПУСК since the power
+    came counts too, with its welcome (since 2026-12-28); before it 8 and 9
+    show no times ("*", "00:00*"), as without a timetable. As the real device: it knows its stops by the
     train's number, so without one "0" (testers 2026-12-18; for a day the
     draft counted it all along, with no number and no ПУСК, taking the
     testers' "no distance" for that, while its cause was the installed
@@ -903,7 +933,10 @@ lines); 2026-12-20 `pusk_checks`
 ПУСК between two stops; 2026-12-21 the timer: 15 s before the departure,
 late 15 s after the stop, the pause, no timetable, without the key, a
 stop left before its time; the power off and on with and without the key, the screen before
-and after the first ПУСК), `station_base_checks` (halts by the base, the
+and after the first ПУСК; 2026-12-28 the way counted from the first ПУСК, also
+between two stops, after the power and another train, none at the last stop or
+with the place not known; the informer's button as ПУСК, which key drives a
+cab's device), `station_base_checks` (halts by the base, the
 marks, a letter off, the standing), `hand_arrival_checks` (kept, too
 early, past midnight, the `arrive` line), 2026-12-23 `hauled_checks` (an
 ЭП2К with 16 cars from their definitions: the cars, mass, traction and
@@ -915,6 +948,10 @@ and `resistance` lines), `key_beep_checks`, `except_checks`
 file; a stop without a voice; left out only between the start and the
 end; the welcome at the first ПУСК; «без остановок, кроме» and the
 express, their names, fallbacks and the `express` line).
+`openrts.screen_glow`: the screen's colour (the dots and the halo made of a
+font, the halo's fall and edges, a frame in linear light; on the asked
+display's texts alone, the light under the dots, cut at the screen's edge, the
+other displays and the setting off as the cab has it).
 `openrts.savpe_route`: a timetable's voice and order along a path, a voice
 not there. `openrts.savpe_maker`: the maker's window by the mouse (the
 tick, the voices' list, the choice kept for the next trains, the file) and

@@ -124,7 +124,7 @@ public:
         std::optional<double> place; // the leading end along the route, none: not known
         float speed{};              // m/s
         double clock{};             // the game's time of day, s
-        bool keyed = false;         // driven by ПУСК
+        bool keyed = false;         // driven by ПУСК, an informer by its button
         bool started = false;       // ПУСК pressed since the power came
         bool powered = true;        // its «Сеть»
         bool has_device = true;     // openRTS's САВПЭ runs on the train

@@ -1491,7 +1491,8 @@ std::vector<SavpeAnnouncement> SavpeDevice::go() {
     if (keyed_ && !started_) {
         started_ = true;
         // The first ПУСК: the welcome, unless it stands at the last stop or
-        // said it when the train was chosen (then this ПУСК is as any).
+        // said it when the train was chosen (then this ПУСК is as any). The
+        // screen counts from it too (SavpePanel::press).
         if (!welcomed_) {
             if (!(here && *here + 1 >= n)) {
                 welcomed_ = true;
@@ -1500,32 +1501,8 @@ std::vector<SavpeAnnouncement> SavpeDevice::go() {
             return out;
         }
     }
-    // Any other ПУСК starts the screen's count alone: "следующая" comes by
+    // Any other ПУСК starts the screen's count anew: "следующая" comes by
     // the timer (update; testers 2026-12-21, the old one's logic).
-    return out;
-}
-
-std::vector<SavpeAnnouncement> SavpeDevice::prompt() {
-    std::vector<SavpeAnnouncement> out;
-    if (!powered_ || stops_.empty()) return out;
-    const std::size_t n = stops_.size();
-    if (standing_at_ && *standing_at_ + 1 < n) {
-        const auto next = *standing_at_ + 1;
-        // A voice without a welcome of its own goes on to the next stop.
-        if (!welcomed_ && !moved_) {
-            welcomed_ = true;
-            if (auto files = welcome_files(); !files.empty())
-                out.push_back({.kind = SavpeAnnouncement::Kind::welcome, .stop = n - 1, .files = std::move(files)});
-        }
-        if (out.empty() && !departed_[next]) {
-            departed_[next] = 1;
-            told_[next] = 1;
-            if (auto files = departure_files(next); !files.empty())
-                out.push_back({.kind = SavpeAnnouncement::Kind::departure, .stop = next, .files = std::move(files)});
-        }
-    }
-    if (!out.empty()) last_ = out.front();
-    else if (last_) out.push_back(*last_);
     return out;
 }
 
@@ -1545,7 +1522,6 @@ std::vector<SavpeAnnouncement> SavpeDevice::update(const std::optional<double> a
     const std::size_t n = stops_.size();
     const auto say = [&](const SavpeAnnouncement::Kind kind, const std::size_t stop, std::vector<std::string> files) {
         out.push_back({.kind = kind, .stop = stop, .files = std::move(files)});
-        if (!out.back().files.empty()) last_ = out.back();
     };
     // The first place: what lies behind is done, silently (nobody heard it
     // board); the stop it stands at is reached, its departure still to come.

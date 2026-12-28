@@ -2,7 +2,8 @@
 // window share (viewer/src/brake_settings_ui): derailment (2026-12-20) is on
 // by default and in both presets, not part of them (a preset chosen keeps
 // the player's choice, and turning it off leaves the preset as it was), and
-// is remembered and read back. Its own settings folder.
+// is remembered and read back; the look of the САВПЭ's screen (2026-12-28)
+// the same. Its own settings folder.
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -78,6 +79,19 @@ int main() {
     check(remembered("derailment").value_or("") == "1", "derailment on remembered as derailment=1");
     check(load_brake_settings().derailment, "derailment on read back");
     check(load_brake_settings() == on, "the whole set read back as remembered");
+
+    // The САВПЭ's screen: blue-green with its glow unless turned off; no part of a preset.
+    check(fresh.savpe_glow, "nothing kept: the САВПЭ's screen blue-green");
+    auto plain = on;
+    plain.savpe_glow = false;
+    check(brake_preset_of(plain) == BrakePreset::openrts && !brake_preset(BrakePreset::rts, plain).savpe_glow,
+          "its font's colour chosen: the preset as it was, a preset chosen keeps it");
+    remember_brake_settings(plain);
+    check(remembered("savpe_glow").value_or("") == "0" && !load_brake_settings().savpe_glow, "remembered as savpe_glow=0 and read back");
+    remember("brake_defaults", "0");
+    check(!load_brake_settings().savpe_glow, "the first-time change to the openRTS preset keeps it");
+    remember_brake_settings(on);
+    check(load_brake_settings() == on, "turned on again");
 
     // The player's own set ("brakes_custom") leaves derailment alone.
     auto own = on;
