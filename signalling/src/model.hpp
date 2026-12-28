@@ -48,6 +48,7 @@ struct World::Impl {
     void touch(StretchId id, std::uint8_t track);
     void touch(StationId id);
     void touch(RouteInstance& instance);
+    void touch(RoadId id);
     void say(JournalKind kind, StationId station, std::string text, const Actor* by = nullptr);
     [[nodiscard]] std::uint64_t random();
     [[nodiscard]] bool occupied(SectionId id) const { return st.sections[ix(id)].occupancy != Occupancy::free; }
@@ -57,6 +58,27 @@ struct World::Impl {
     // A diamond crossing on the route's way whose other side is another route's or has a train on it.
     void crossing_obstacles(const Route& route, RouteId id, bool invitation, RouteInstanceId self, std::vector<Reason>& reasons) const;
     [[nodiscard]] SectionId crossing_train(const Route& route, RouteId id) const; // the other side's section a train is on, or none
+
+    // road_crossings.cpp: the level crossings. Where the trains lie this tick, from the field, not the state;
+    // which edges have one.
+    struct Rider {
+        std::uint32_t edge = no_edge;
+        std::int8_t dir = 0;
+        bool standing = false;
+        std::int32_t low_mm = 0, high_mm = 0; // along the edge, from its a
+    };
+    std::vector<Rider> riders;
+    std::vector<char> ridden;
+    void place_riders(const Field& field);
+    void roads();
+    [[nodiscard]] bool road_covered(const RoadCrossing& road) const;
+    [[nodiscard]] bool road_approached(const RoadCrossing& road, const RoadCrossing::Place& place, int dir) const;
+    // The set route over it whose train is in it before the level crossing, or right before its signal; none: there is no such.
+    [[nodiscard]] RouteInstanceId road_route(RoadId road) const;
+    [[nodiscard]] bool before_signal(SignalId signal) const; // the section before it is occupied
+    [[nodiscard]] bool road_wanted(RoadId road) const;       // something but the directive keeps it closed
+    // The level crossing on the route that is not closed yet with a train before its signal; none: nothing to wait for.
+    [[nodiscard]] RoadId road_waits(const RouteInstance& instance) const;
 
     // world.cpp
     void field(const Field& field);

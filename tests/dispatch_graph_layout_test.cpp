@@ -937,6 +937,122 @@ void test_ground_click() {
     draw();
 }
 
+// A level crossing on a console: its road off the tracks is the crossing under the mouse, on a track the track is; its
+// card and its menu have the directives ЗП and ОП, and the diagram shows how it is.
+void test_crossing() {
+    auto loaded = sim::load_line(std::filesystem::path(OPENRTS_SOURCE_DIR) / "arm" / "demo" / "sim-line.json5");
+    if (!loaded.ok()) return;
+    auto infra = std::make_shared<sg::Infrastructure>(*loaded.line->infra);
+    const auto over = [&](const char* key) {
+        sg::RoadCrossing c;
+        const auto section = infra->section(key);
+        const auto edge = infra->at(section).edges.front();
+        c.places.push_back({edge, infra->edges[edge].length_mm / 2});
+        c.name = infra->at(section).name;
+        c.station = infra->at(section).stretch == sg::StretchId::none ? infra->at(section).station : sg::StationId::none;
+        c.notice_mm = 500000;
+        return c;
+    };
+    infra->set_road_crossings({over("Берёзово:ЧДП"), over("Берёзово:Пр-I-2")});
+    auto line = std::make_shared<sim::Line>(*loaded.line);
+    line->infra = infra;
+    auto scenario = line->scenario;
+    scenario.trains.clear();
+    sim::Simulator simulator(std::shared_ptr<const sim::Line>(line), scenario);
+    const auto station = infra->station("Берёзово");
+    auto layout = line->stations[static_cast<std::size_t>(station)].layout;
+    const auto track = std::find_if(layout.tracks.begin(), layout.tracks.end(), [](const auto& t) { return t.section == "ЧДП"; });
+    check(track != layout.tracks.end(), "the diagram has ЧДП");
+    if (track == layout.tracks.end()) return;
+    const diagram::Point at{(track->a.x + track->b.x) / 2, (track->a.y + track->b.y) / 2};
+    layout.level_crossings.push_back({.id = 0, .at = {at}});
+    sim::LocalSession session(simulator, sg::Role::dsp, station);
+    Client client(session);
+    Desk desk(client, station, layout);
+    Fonts fonts;
+    fonts.ui = ImGui::GetIO().Fonts->Fonts[0];
+    auto& io = ImGui::GetIO();
+    double time = 0.0;
+    const auto draw = [&](const int frames = 1) {
+        for (int i = 0; i < frames; ++i) {
+            client.pump();
+            desk.update();
+            ImGui::NewFrame();
+            desk.draw(fonts, time += 0.05);
+            ImGui::Render();
+        }
+    };
+    const auto run = [&](const int ticks) {
+        for (int i = 0; i < ticks; ++i) session.on_step(simulator.step());
+        draw(2);
+    };
+    draw();
+    for (auto* window : ImGui::GetCurrentContext()->Windows) {
+        if (!std::string_view(window->Name).ends_with("###station")) continue;
+        ImGui::SetWindowPos(window, {0.0f, 0.0f});
+        ImGui::SetWindowSize(window, {1600.0f, 900.0f});
+        ImGui::FocusWindow(window);
+        break;
+    }
+    draw(3);
+    const auto press = [&](const ImVec2 where) {
+        io.AddMousePosEvent(std::floor(where.x), std::floor(where.y));
+        draw(2);
+        io.AddMouseButtonEvent(0, true);
+        draw(2);
+        io.AddMouseButtonEvent(0, false);
+        draw(2);
+    };
+    const auto& g = desk.console.geometry;
+    const auto boxes = g.crossing_boxes.find(std::string_view("0"));
+    check(boxes != g.crossing_boxes.end() && !boxes->second.empty(), "the crossing has its place on the diagram");
+    if (boxes == g.crossing_boxes.end() || boxes->second.empty()) return;
+    const ImRect road = boxes->second.front();
+    const ImVec2 middle = g.to_screen(at);
+    press({road.GetCenter().x, std::abs(road.Min.y - middle.y) > std::abs(road.Max.y - middle.y) ? road.Min.y + 2.0f : road.Max.y - 2.0f});
+    check(desk.selected() == diagram::Pick{diagram::PickKind::crossing, "0"}, "a click on the road's end chooses the crossing");
+    check(desk.console.object.title.find("ЧДП") != std::string::npos, "its card is named by its tracks: " + desk.console.object.title);
+    press(middle);
+    check(desk.selected() == diagram::Pick{diagram::PickKind::section, "ЧДП"}, "a click on its track chooses the track");
+    // By a script as by the mouse: ЗП goes at once, ОП is confirmed.
+    const auto state = [&](const int id) {
+        const auto it = desk.console.state.crossings.find(id);
+        return it == desk.console.state.crossings.end() ? diagram::CrossingState::open : it->second;
+    };
+    const auto offers = [&](const std::string& action) {
+        for (const auto& block : desk.console.object.blocks)
+            for (const auto& item : block.items)
+                if (item.action == action) return !item.disabled;
+        return false;
+    };
+    desk.perform("desk.click:crossing:0");
+    draw(2);
+    check(state(0) == diagram::CrossingState::open && offers("desk.crossing:0:1") && !offers("desk.crossing:0:0"), "open: ЗП is offered, ОП is not");
+    desk.perform("desk.crossing:0:1");
+    run(5);
+    check(state(0) == diagram::CrossingState::closing && offers("desk.crossing:0:0") && !offers("desk.crossing:0:1"), "ЗП: it is closing, ОП is offered");
+    run(700);
+    check(state(0) == diagram::CrossingState::closed, "a minute: closed");
+    desk.perform("desk.crossing:0:0");
+    run(5);
+    check(state(0) == diagram::CrossingState::closed, "ОП not confirmed yet: closed still");
+    desk.perform("desk.confirm");
+    run(5);
+    check(state(0) == diagram::CrossingState::open, "ОП: open");
+    // The stretch's: a card and no commands.
+    desk.perform("desk.click:crossing:1");
+    draw(2);
+    check(!desk.console.object.title.empty() && !offers("desk.crossing:1:1") && !offers("desk.crossing:1:0"), "a stretch's crossing has no directives");
+    // One the interlocking does not know (an older server's): a card, no commands, no harm.
+    desk.perform("desk.click:crossing:7");
+    draw(2);
+    desk.perform("desk.crossing:7:1");
+    draw(2);
+    check(desk.console.object.title.find("ЧДП") == std::string::npos && !offers("desk.crossing:7:1"), "one it does not know has none either");
+    io.AddMousePosEvent(-1.0f, -1.0f);
+    draw();
+}
+
 // The variant buttons («В1»; signalling/variants.hpp) on a console: between Н and track II of this
 // station there are three ways (tests/data/variants). The start, a button and the end take another one
 // than the main; a console on which no button is pressed does by the same clicks what it always did.
@@ -1490,6 +1606,7 @@ int main(int argc, char** argv) {
     test_cells();
     test_station_zoom();
     test_ground_click();
+    test_crossing();
     test_variant_buttons();
     test_direction(false);
     test_direction(true);

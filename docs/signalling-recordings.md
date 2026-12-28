@@ -497,6 +497,13 @@ the recordings end in their states of rules 20 and keep their files. The rules' 
 checks are `test_signal_behind_a_switch`, `test_depot_signals` and
 `test_access_track` in `tests/signalling_route_test.cpp`.
 
+### Rules 22 and these recordings
+
+Rules 22 add the level crossings (`native-signalling-implementation.md`). The
+made-up line has none, so the recordings end in their states of rules 21 and keep
+their files. The rules' own check is `test_crossings` in
+`tests/signalling_test.cpp`, on that line with two crossings added.
+
 ## Pictures of a moment
 
 For the documents and for a bug report a still picture of a recording's

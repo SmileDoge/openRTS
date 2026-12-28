@@ -8,6 +8,7 @@
 
 #include <openrts/ui/text.hpp>
 
+#include <algorithm>
 #include <cmath>
 
 namespace openrts::signalling {
@@ -235,6 +236,21 @@ Value infrastructure_value(const Infrastructure& in, const RouteSearch& search) 
         }
         canon::put(root, "open_tracks", std::move(list));
     }
+    // The level crossings: the name, the station, how far before it a train is told of, then an edge and where along
+    // it, a pair a track. A program before rules 22 passes the word over.
+    if (!in.road_crossings.empty()) {
+        Value list = canon::array();
+        for (const auto& c : in.road_crossings) {
+            Value r = canon::array();
+            r.items = {canon::text(c.name), id_value(c.station), canon::number(c.notice_mm)};
+            for (const auto& p : c.places) {
+                r.items.push_back(edge_value(p.edge));
+                r.items.push_back(canon::number(p.at_mm));
+            }
+            list.items.push_back(std::move(r));
+        }
+        canon::put(root, "road_crossings", std::move(list));
+    }
     return root;
 }
 
@@ -445,6 +461,26 @@ std::string infrastructure_from(const Value& root, std::shared_ptr<Infrastructur
             t.dir = r.whole() < 0 ? std::int8_t{-1} : std::int8_t{+1};
             if (!r.ok || t.track == SectionId::none) return bad("open track", i);
             in.open_tracks.push_back(t);
+            ++i;
+        }
+    i = 0;
+    if (const auto* list = root.find("road_crossings"); list && list->is_array())
+        for (const auto& item : list->items) {
+            Row r(item);
+            RoadCrossing c;
+            c.name = r.text();
+            c.station = r.id<StationId>(n_stations);
+            c.notice_mm = static_cast<std::int32_t>(std::clamp<std::int64_t>(r.whole(), 0, 100000000));
+            while (r.ok && r.at < item.items.size()) {
+                RoadCrossing::Place p;
+                p.edge = r.edge(n_edges);
+                const auto at = r.whole();
+                if (p.edge == no_edge || at < 0 || (r.ok && at > in.edges[p.edge].length_mm)) r.ok = false;
+                p.at_mm = static_cast<std::int32_t>(at);
+                c.places.push_back(p);
+            }
+            if (!r.ok) return bad("level crossing", i);
+            in.road_crossings.push_back(std::move(c));
             ++i;
         }
     if (auto error = find_routes(in, search); !error.empty()) return error;

@@ -537,6 +537,38 @@ void Infrastructure::find_blocks() {
     }
 }
 
+void Infrastructure::set_road_crossings(std::vector<RoadCrossing> crossings_given) {
+    road_crossings = std::move(crossings_given);
+    find_roads();
+}
+
+std::span<const RoadPass> Infrastructure::roads_of(const RouteId id) const {
+    return ix(id) < roads_of_.size() ? std::span<const RoadPass>(roads_of_[ix(id)]) : std::span<const RoadPass>();
+}
+
+// The level crossings each route runs over: by its locked edges, and by its destination's where it locks that too.
+void Infrastructure::find_roads() {
+    roads_of_.clear();
+    if (road_crossings.empty()) return;
+    std::map<std::uint32_t, std::vector<RoadId>> at_edge;
+    for (std::size_t c = 0; c < road_crossings.size(); ++c)
+        for (const auto& p : road_crossings[c].places) at_edge[p.edge].push_back(static_cast<RoadId>(c));
+    roads_of_.assign(routes.size(), {});
+    for (std::size_t i = 0; i < routes.size(); ++i) {
+        const auto& r = routes[i];
+        auto& passes = roads_of_[i];
+        for (const auto* list : {&r.path, &r.tail})
+            for (const auto e : *list) {
+                const auto it = at_edge.find(e);
+                if (it == at_edge.end()) continue;
+                const auto sec = std::find(r.sections.begin(), r.sections.end(), edges[e].section);
+                const auto k = static_cast<std::uint32_t>(sec - r.sections.begin());
+                for (const auto road : it->second)
+                    if (std::none_of(passes.begin(), passes.end(), [&](const RoadPass& x) { return x.road == road; })) passes.push_back({road, k});
+            }
+    }
+}
+
 void Infrastructure::finish() {
     core::HashBuilder h;
     const auto fill = [&](auto& keys, const auto& objects, auto key_of) {
@@ -652,6 +684,7 @@ void Infrastructure::finish() {
                 }
         }
     }
+    find_roads(); // not in the hash
     const auto digest = h.digest();
     char text[40];
     std::snprintf(text, sizeof text, "%016llx%016llx", static_cast<unsigned long long>(digest[1]), static_cast<unsigned long long>(digest[0]));

@@ -251,6 +251,39 @@ void test_places(simulation::TrackNetwork& network) {
     check(after(train, 14) == State::open, "a train off the track holds nothing");
 }
 
+// The states an interlocking gives (set_commands), in place of the rule above: by the crossing's rail item.
+void test_commands(simulation::TrackNetwork& network) {
+    using End = simulation::CrossingTrain::End;
+    using State = simulation::CrossingState;
+    for (const auto mode : {simulation::CrossingMode::approach, simulation::CrossingMode::rts}) {
+        simulation::CrossingSystem system(network, {.mode = mode});
+        system.add(crossing_object());
+        simulation::CrossingSystem::Commands told{{0, State::open}};
+        system.set_commands(&told);
+        const simulation::CrossingTrain near{.id = 1, .speed = 10.0f, .length = 20.0, .front = End{1, 800.0, true}, .rear = End{1, 780.0, true}};
+        const simulation::CrossingTrain over{.id = 1, .speed = 10.0f, .length = 20.0, .front = End{1, 1010.0, true}, .rear = End{1, 990.0, true}};
+        const auto after = [&](const simulation::CrossingTrain* train, const int seconds) {
+            for (int i = 0; i < seconds; ++i) system.step(train ? std::span(train, 1) : std::span<const simulation::CrossingTrain>{}, 1.0);
+            return system.state(7);
+        };
+        check(after(&near, 30) == State::open, "told open: a train near it does not close it");
+        check(after(&over, 1) == State::closed && system.info(42)->warned, "a train on it does, whatever is told");
+        check(after(nullptr, 1) == State::open, "and off it, it is open at once");
+        told[0] = State::warned;
+        check(after(nullptr, 1) == State::warned && system.info(42)->warned && !system.info(42)->closed, "told closing: the lights");
+        check(after(nullptr, 12) == State::warned && after(nullptr, 1) == State::closed, "the barriers after 14 s");
+        check(after(nullptr, 60) == State::closed, "and it stays so");
+        told[0] = State::open;
+        check(after(nullptr, 1) == State::open && !system.info(42)->warned, "told open: open");
+        told[0] = State::closed;
+        check(after(nullptr, 1) == State::closed, "told closed (one who has just joined): closed at once");
+        told.clear();
+        told[5] = State::closed;
+        check(after(nullptr, 20) == State::open, "another's item: by its own rule again");
+        check(after(&near, 1) != State::open, "which a train closes");
+    }
+}
+
 // The couplers at work: stopped by the train's brake with the engine's own
 // weak, the front is thrown back some centimetres at 0.17..0.34 m/s.
 void test_stop_by_couplers(simulation::TrackNetwork& network) {
@@ -301,6 +334,7 @@ int main() {
     test_rts(engine, *network);
     test_trembling(engine, *network);
     test_places(*network);
+    test_commands(*network);
     test_stop_by_couplers(*network);
 
     if (failures == 0) std::cout << "crossings: all checks passed\n";

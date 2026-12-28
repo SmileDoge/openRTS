@@ -4025,7 +4025,7 @@ void test_three_yellows(const std::shared_ptr<const sim::Line>& plain) {
         check(rig.shown("Н") == Aspect::two_yellow, "onto a track the mark does not name: two yellows, a route signal at its end or not");
     }
     // The consoles by their level: before level 7 two yellows, every digest right.
-    check(state_level == 7 && for_level(6, Aspect::three_yellow) == Aspect::two_yellow && for_level(1, Aspect::three_yellow) == Aspect::two_yellow &&
+    check(state_level == 9 && for_level(6, Aspect::three_yellow) == Aspect::two_yellow && for_level(1, Aspect::three_yellow) == Aspect::two_yellow &&
               for_level(7, Aspect::three_yellow) == Aspect::three_yellow,
           "the three yellows are words of level 7");
     for (const int level : {1, 5, 6, console_level}) {
@@ -4072,6 +4072,203 @@ void test_three_yellows(const std::shared_ptr<const sim::Line>& plain) {
         lit->three_yellows.clear();
         lit->finish();
         check(lenses("ЖЗК") == "ЖЗКЖ" && lenses("ЖЗКЖ") == "ЖЗКЖ", "without the mark two, as before (Н → 3П is over a minus)");
+    }
+}
+
+// Rules 22: the level crossings. On the made-up line, two of them: a station's over its throat's last tracks (ЧДП, ЧП),
+// a stretch's in the middle of its second blocks.
+void test_crossings(const std::shared_ptr<const sim::Line>& plain) {
+    auto infra = std::make_shared<Infrastructure>(*plain->infra);
+    const auto over = [&](const std::initializer_list<const char*> keys) {
+        RoadCrossing c;
+        for (const char* key : keys) {
+            const auto id = infra->section(key);
+            check(id != SectionId::none, std::string("a section for a crossing: ") + key);
+            if (id == SectionId::none) continue;
+            const auto edge = infra->at(id).edges.front();
+            c.places.push_back({edge, infra->edges[edge].length_mm / 2});
+            c.name += (c.name.empty() ? "" : ", ") + infra->at(id).name;
+            if (infra->at(id).stretch == StretchId::none) c.station = infra->at(id).station;
+        }
+        c.notice_mm = 600000;
+        return c;
+    };
+    infra->set_road_crossings({over({"Берёзово:ЧДП", "Берёзово:ЧП"}), over({"Берёзово:Пр-I-2", "Берёзово:Пр-II-2"})});
+    check(infra->hash == plain->infra->hash, "the crossings are not in the line's hash: an older console takes the line");
+    const auto throat = static_cast<RoadId>(0), field = static_cast<RoadId>(1);
+    check(infra->at(throat).station == infra->station("Берёзово") && infra->at(field).station == StationId::none, "one is the station's, one the stretch's");
+    auto crossed = std::make_shared<sim::Line>(*plain);
+    crossed->infra = infra;
+    const std::shared_ptr<const sim::Line> line = crossed;
+    const auto state = [](const Rig& rig, const RoadId id) { return rig.st().road_crossings[ix(id)]; };
+    const auto is = [&](const Rig& rig, const RoadId id, const RoadState s) { return state(rig, id).state == s; };
+    const auto code = [](const Reply& r) { return r.reasons.empty() ? ReasonCode::none : r.reasons.front().code; };
+    const auto standing = [] {
+        sim::Scenario scenario;
+        scenario.trains.push_back({"301", 0, +1, 0, "Берёзово:IП", 300, 60, {}, false});
+        return scenario;
+    };
+    {
+        // A route over it for a train standing before the signal: the signal waits a minute.
+        Rig rig(line, standing());
+        rig.run(20);
+        check(is(rig, throat, RoadState::open), "a train on the track, no route: open");
+        const auto set = rig.command(rig.route("НI", "Пр-I-1"));
+        check(set.outcome == Outcome::done, "НI → Липовая is set: " + rig.why(set));
+        check(is(rig, throat, RoadState::closing), "and the crossing begins to close");
+        rig.run(300);
+        const auto* inst = rig.st().instance(set.instance);
+        check(rig.shown("НI") == Aspect::red && inst && inst->phase == Phase::locked_full && inst->why.code == ReasonCode::crossing_closing, "half a minute: НI is closed and says why");
+        check(inst && describe(inst->why, rig.in(), &rig.st()).find("ЧДП, ЧП") != std::string::npos, "by the crossing's name");
+        const auto open = rig.command(CloseCrossing{throat, false});
+        check(open.outcome == Outcome::refused && code(open) == ReasonCode::crossing_in_route, "ОП is refused: the route goes over it: " + rig.why(open));
+        rig.run(320);
+        check(is(rig, throat, RoadState::closed) && rig.shown("НI") == Aspect::green, "a minute: it is closed and НI opens");
+        bool passed = false;
+        for (int i = 0; i < 3000 && !passed; ++i) {
+            rig.run(1);
+            if (rig.st().sections[ix(rig.section("ЧДП"))].occupancy != Occupancy::free) check(!is(rig, throat, RoadState::open), "closed under the train");
+            passed = rig.st().sections[ix(rig.section("Пр-I-1"))].occupancy != Occupancy::free && rig.st().sections[ix(rig.section("ЧДП"))].occupancy == Occupancy::free;
+        }
+        check(passed, "the train has gone out");
+        rig.run(90);
+        check(is(rig, throat, RoadState::open) && state(rig, throat).opens_at == 0, "and it has opened behind it");
+    }
+    {
+        // Closed beforehand by ЗП: no waiting. ОП with a train's route over it: refused, the route is cancelled first.
+        Rig rig(line, standing());
+        rig.run(2);
+        auto reply = rig.command(CloseCrossing{throat, true});
+        check(reply.outcome == Outcome::done && state(rig, throat).held && is(rig, throat, RoadState::closing), "ЗП: it closes");
+        check(code(rig.command(CloseCrossing{throat, true})) == ReasonCode::already_so, "ЗП twice: it is so already");
+        rig.run(610);
+        check(is(rig, throat, RoadState::closed) && rig.said("ЗП") , "closed in a minute, the journal has the directive");
+        rig.run(3000);
+        check(is(rig, throat, RoadState::closed), "and stays closed, a train or none");
+        reply = rig.command(rig.route("НI", "Пр-I-1"));
+        rig.run(30);
+        check(rig.shown("НI") == Aspect::green, "the route's signal opens at once");
+        reply = rig.command(CloseCrossing{throat, false});
+        check(reply.outcome == Outcome::refused && code(reply) == ReasonCode::crossing_in_route && state(rig, throat).held, "ОП before the train, under ЗП too: refused");
+        check(rig.why(reply).find("НI → Липовая") != std::string::npos, "it says to cancel the route: " + rig.why(reply));
+        check(rig.shown("НI") == Aspect::green, "and the signal stays open");
+        rig.run(1500);
+        check(is(rig, throat, RoadState::closed) && state(rig, throat).held, "behind the train it is closed still: ЗП holds it");
+        // With nobody near, ОП opens at once.
+        reply = rig.command(CloseCrossing{throat, false});
+        check(reply.outcome == Outcome::done && is(rig, throat, RoadState::open), "ОП on the free crossing: open at once");
+        check(code(rig.command(CloseCrossing{throat, false})) == ReasonCode::already_so, "ОП on the open one: it is so already");
+        // Who may, and what is no crossing.
+        const Actor other{77, 2, Role::dsp};
+        check(code(rig.command(CloseCrossing{throat, true}, {}, 0, &other)) == ReasonCode::not_your_station, "another ДСП does not close it");
+        check(code(rig.command(CloseCrossing{field, true})) == ReasonCode::crossing_automatic, "a stretch's crossing takes no directive");
+        const Actor server{0, 0, Role::server};
+        check(rig.command(CloseCrossing{static_cast<RoadId>(9), true}, {}, 0, &server).outcome == Outcome::refused, "no such crossing: refused");
+    }
+    {
+        // From a free track the signal opens at once; the crossing closes as the train comes onto the track.
+        sim::Scenario scenario;
+        scenario.trains.push_back({"301", 0, +1, 0, "", 300, 80, {}, false});
+        Rig rig(line, scenario);
+        rig.run(2);
+        (void)rig.command(rig.route("НI", "Пр-I-1"));
+        (void)rig.command(rig.route("Н", "IП"));
+        rig.run(30);
+        check(rig.shown("НI") == Aspect::green && is(rig, throat, RoadState::open), "nobody before НI: it opens at once, the crossing is open");
+        bool came = false;
+        for (int i = 0; i < 9000 && !came; ++i) {
+            rig.run(1);
+            came = rig.st().sections[ix(rig.section("IП"))].occupancy != Occupancy::free;
+            if (!came && !is(rig, throat, RoadState::open)) break;
+        }
+        check(came && is(rig, throat, RoadState::closing) && rig.shown("НI") == Aspect::green, "the train comes onto track I: it closes, НI stays open");
+        // On to the stretch's one: a train on the block before it closes it, no command.
+        check(is(rig, field, RoadState::open), "the stretch's crossing is open yet");
+        bool block = false;
+        for (int i = 0; i < 9000 && !block; ++i) {
+            rig.run(1);
+            block = rig.st().sections[ix(rig.section("Пр-I-1"))].occupancy != Occupancy::free;
+        }
+        check(block && !is(rig, field, RoadState::open), "the train on the block before it: it closes");
+        bool open = false;
+        for (int i = 0; i < 3000 && !open; ++i) {
+            rig.run(1);
+            open = is(rig, field, RoadState::open);
+        }
+        check(open && rig.st().sections[ix(rig.section("Пр-I-2"))].occupancy != Occupancy::free, "and opens behind its tail, the train still on the block");
+        check(is(rig, throat, RoadState::open), "the station's one is open too");
+    }
+    {
+        // The route is cancelled, the train did not go: the crossing opens.
+        Rig rig(line, standing());
+        rig.run(2);
+        const auto set = rig.command(rig.route("НI", "Пр-I-1"));
+        rig.run(100);
+        (void)rig.command(CancelRoute{set.instance});
+        rig.run(1000);
+        check(!is(rig, throat, RoadState::open), "while the cancel's delay runs it stays closed");
+        rig.run(900);
+        check(rig.st().instance(set.instance) == nullptr && is(rig, throat, RoadState::open), "cancelled: it is open");
+    }
+    // The state and the line through their texts; the consoles by their level.
+    {
+        Rig rig(line, standing());
+        rig.run(2);
+        (void)rig.command(rig.route("НI", "Пр-I-1"));
+        rig.run(10);
+        State back;
+        auto error = state_from(state_value(rig.st(), rig.in()), rig.in(), back);
+        check(error.empty() && back == rig.st(), "the state with a closing crossing reads back: " + error);
+        std::shared_ptr<Infrastructure> read;
+        const RouteSearch search;
+        error = infrastructure_from(infrastructure_value(*infra, search), read);
+        check(error.empty() && read && read->road_crossings.size() == 2 && read->road_crossings[0].name == infra->road_crossings[0].name &&
+                  read->road_crossings[0].station == infra->road_crossings[0].station && read->road_crossings[1].places.size() == 2 &&
+                  read->road_crossings[1].places[1].at_mm == infra->road_crossings[1].places[1].at_mm,
+              "the crossings go with the line's text: " + error);
+        Command there, here;
+        here.body = CloseCrossing{throat, false};
+        error = command_from(command_value(here, rig.in()), rig.in(), there);
+        const auto* c = std::get_if<CloseCrossing>(&there.body);
+        check(error.empty() && c && c->road == throat && !c->closed, "the directive reads back: " + error);
+        const auto text = sim::write_snapshot(*rig.sim);
+        auto copy = sim::read_snapshot(text, line, error);
+        check(copy && copy->hash() == rig.sim->hash(), "a snapshot with them reads back: " + error);
+    }
+    for (const int level : {1, 6, 8, console_level}) {
+        Rig rig(line, standing());
+        sim::SeatOf seat;
+        seat.user = sim::player_user;
+        seat.session = 1;
+        seat.level = level;
+        sim::LocalSession session(*rig.sim, Role::dsp, rig.in().station("Берёзово"), std::move(seat));
+        Mirror mirror;
+        mirror.infra = level < 9 ? plain->infra : line->infra; // an older console has the line without them
+        int digests = 0;
+        const auto run = [&](int ticks) {
+            for (int i = 0; i < ticks; ++i) {
+                session.on_step(rig.sim->step());
+                std::vector<Message> messages;
+                session.poll(messages);
+                for (auto& m : messages) {
+                    if (const auto* s = std::get_if<Snapshot>(&m)) mirror.apply(*s);
+                    else if (const auto* c = std::get_if<Changes>(&m)) check(mirror.apply(*c), "the changes follow one another");
+                    else if (const auto* d = std::get_if<Digest>(&m)) {
+                        ++digests;
+                        check(mirror.check(*d), "the copy agrees with the server's hash (level " + std::to_string(level) + ")");
+                    }
+                }
+            }
+        };
+        run(2);
+        (void)session.send(rig.route("НI", "Пр-I-1"));
+        run(300);
+        const bool knows = level >= 9;
+        const auto* set = mirror.state.from_signal(rig.in(), rig.signal("НI"));
+        const auto why = set ? set->why.code : ReasonCode::none;
+        check(set && set->phase == Phase::locked_full && rig.shown("НI") == Aspect::red, "НI → Липовая is set and waits");
+        check(mirror.valid && digests > 0 && (why == ReasonCode::crossing_closing) == knows && mirror.state.road_crossings.empty() != knows,
+              "a console of level " + std::to_string(level) + (knows ? " has them" : " knows nothing of them and works"));
     }
 }
 
@@ -4513,6 +4710,7 @@ int main(int argc, char** argv) {
     test_compound(two_parks_line());
     test_three_yellows(two_parks_line());
     test_cars();
+    test_crossings(loaded.line);
     test_beyond_entry(loaded.line);
     test_timetable_stops(loaded.line);
     test_dynamics(loaded.line);

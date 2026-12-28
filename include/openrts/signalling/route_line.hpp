@@ -53,7 +53,7 @@ struct RouteLine {
     std::shared_ptr<const Infrastructure> infra;
     RouteBinding binding;
     RouteWire wire; // where its tracks have no overhead wire (build_route_line's `line`)
-    std::vector<RouteCrossing> crossings; // its level crossings (build_route_line's `world`), for the diagrams alone
+    std::vector<RouteCrossing> crossings; // its level crossings (build_route_line's `world`); Infrastructure::road_crossings in the same order
     RouteReport report;
     double derive_ms = 0.0, diagrams_ms = 0.0, build_ms = 0.0;
 };
@@ -115,10 +115,12 @@ void mark_block_ends(RouteTrack& track, const formats::TrackDatabase& tdb, const
 // (add_white_lenses) and the stretches' blocks end where the game's do (mark_block_ends). Without it the
 // letters are the names' alone and a block ends at every joint. `wire`: the route's electrification
 // (its files' part of it is read: where there is no wire); without it the diagrams say nothing of the wire.
-// `world`: the world's LevelCr objects (route_crossings.hpp); without them the diagrams have no level crossings.
+// `world`: the world's LevelCr objects (route_crossings.hpp); without them the diagrams have no level crossings and the
+// interlocking knows of none. `route_limit`: the route's own speed limit (its .trk), m/s: how far before a crossing a
+// train is told of.
 [[nodiscard]] RouteLineResult build_route_line(const simulation::TrackNetwork& network, const formats::RouteDatabase& database,
                                                std::span<const diagram::Edit> edits = {}, const RouteBuildOptions& options = {},
                                                const formats::SignalConfig* lamps = nullptr, const simulation::Electrification* wire = nullptr,
-                                               const std::vector<formats::WorldObjectPlacement>* world = nullptr);
+                                               const std::vector<formats::WorldObjectPlacement>* world = nullptr, float route_limit = 0.0f);
 
 } // namespace openrts::signalling

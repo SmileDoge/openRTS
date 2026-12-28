@@ -1558,6 +1558,7 @@ public:
         }
         if (crossings_) {
             const auto trains = train_ ? train_->trains() : std::vector<const simulation::Train*>{};
+            crossings_->set_commands(net_ && !net_->down() ? &net_->level_crossings() : nullptr);
             crossings_->update(clock.elapsed, streamer_->visible_instances(), scene_lists_.crossings(), trains, camera.eye(), audio_, outside_gain,
                                train_ ? &train_->speed_limits() : nullptr);
         }

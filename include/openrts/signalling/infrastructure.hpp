@@ -32,6 +32,7 @@ enum class SwitchId : std::uint32_t { none = 0xFFFFFFFFu };
 enum class SignalId : std::uint32_t { none = 0xFFFFFFFFu };
 enum class RouteId : std::uint32_t { none = 0xFFFFFFFFu };
 enum class VariantId : std::uint32_t { none = 0xFFFFFFFFu };
+enum class RoadId : std::uint32_t { none = 0xFFFFFFFFu };
 enum class StationId : std::uint16_t { none = 0xFFFFu };
 enum class StretchId : std::uint16_t { none = 0xFFFFu };
 enum class TrainId : std::uint64_t { none = 0 };
@@ -273,6 +274,27 @@ struct CrossingPass {
     std::vector<SectionId> sections;
 };
 
+// A level crossing (переезд), or a pedestrian one with signals for those who walk (road_crossings.cpp has the
+// rules; a dispatcher among the testers, 2026-12-28). A station's is closed and opened by its ДСП's directives
+// and by the routes over it; a stretch's closes by itself.
+struct RoadCrossing {
+    struct Place {
+        std::uint32_t edge = no_edge;
+        std::int32_t at_mm = 0; // along it, from its a
+    };
+    std::string name;                    // by the sections it lies over, "2СП, 4СП", or by the signals beside it
+    StationId station = StationId::none; // whose it is; none: a stretch's
+    std::int32_t notice_mm = 0;          // how far before it a train has to be told of: as the game's own rule counts it
+    std::vector<Place> places;           // on each track; none: off the graph, nothing is known of it
+};
+
+// A route over a level crossing, and by which of its sections: past the last of them, a shunting route's
+// destination (Route::locks_destination).
+struct RoadPass {
+    RoadId road = RoadId::none;
+    std::uint32_t section = 0;
+};
+
 // A reception onto a part of a track, up to the signal that divides the track (маршрутно-разделительный):
 // `signal` shows three yellows for it (rules 18; docs/native-signalling.md, "Route-dividing signals").
 struct DividedReception {
@@ -308,6 +330,9 @@ struct Infrastructure {
     std::vector<SignalId> through;
     // Read before the routes are found; the routes themselves are in the hash.
     std::vector<OpenTrack> open_tracks;
+    // The level crossings, in the order the consoles' diagrams number them (diagram::LevelCrossing::id). Not in
+    // the hash: a console before rules 22 does not read them, it is told their states another way.
+    std::vector<RoadCrossing> road_crossings;
     std::vector<VariantPoint> variants; // by station, each station's from В1; from the routes, not in the hash
 
     [[nodiscard]] const Section& at(SectionId id) const { return sections[ix(id)]; }
@@ -316,6 +341,7 @@ struct Infrastructure {
     [[nodiscard]] const Route& at(RouteId id) const { return routes[ix(id)]; }
     [[nodiscard]] const Station& at(StationId id) const { return stations[ix(id)]; }
     [[nodiscard]] const Stretch& at(StretchId id) const { return stretches[ix(id)]; }
+    [[nodiscard]] const RoadCrossing& at(RoadId id) const { return road_crossings[ix(id)]; }
 
     // By key ("Берёзово:Н"); none when there is none.
     [[nodiscard]] SectionId section(std::string_view key) const;
@@ -348,18 +374,24 @@ struct Infrastructure {
     [[nodiscard]] std::size_t table_routes() const;
     // The diamond crossings a route runs over (finish() finds them on its path).
     [[nodiscard]] std::span<const CrossingPass> crossings_of(RouteId id) const;
+    // The level crossings it runs over, in the train's order (the same).
+    [[nodiscard]] std::span<const RoadPass> roads_of(RouteId id) const;
+    // Sets road_crossings on an infrastructure finished already: they change neither its routes nor its hash.
+    void set_road_crossings(std::vector<RoadCrossing> crossings);
 
     // Fills the lookups and the hash; the builder calls it last.
     void finish();
 
 private:
     void find_blocks(); // Signal::through, block and block_next, Route::block and block_signal
+    void find_roads();
     std::map<std::string, std::uint32_t, std::less<>> section_keys_, switch_keys_, signal_keys_, route_keys_, station_keys_,
         stretch_keys_;
     std::map<std::uint64_t, SignalId> signals_at_;
     std::vector<std::uint32_t> routes_from_; // by signal: where its routes begin in routes_by_start_
     std::vector<RouteId> routes_by_start_;
     std::vector<std::vector<CrossingPass>> crossings_of_; // by route
+    std::vector<std::vector<RoadPass>> roads_of_;         // by route; empty: the line has no level crossings
 };
 
 // The route's signal shows two yellows for it (the upper one flashing with the next signal open): a

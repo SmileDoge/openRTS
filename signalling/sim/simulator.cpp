@@ -22,6 +22,7 @@
 #include <openrts/ui/text.hpp>
 
 #include <algorithm>
+#include <array>
 #include <limits>
 #include <map>
 #include <set>
@@ -1932,6 +1933,15 @@ struct Simulator::Impl {
             e.dir = t.loco ? t.dir : std::int8_t{0}; // cars with no locomotive run no way
             e.standing = t.speed_mm_s == 0;
             e.edges = t.edges;
+            // How far each of them is under it: `along` the way it runs, from the head back.
+            std::int64_t left = t.length_mm;
+            for (std::size_t i = 0; i < e.edges.size(); ++i) {
+                const std::int64_t length = in.edges[e.edges[i]].length_mm, head = i == 0 ? t.head_mm : length;
+                const auto high = std::clamp<std::int64_t>(head, 0, length), low = std::clamp<std::int64_t>(head - left, 0, high);
+                e.covers.push_back(t.dir > 0 ? std::array{static_cast<std::int32_t>(low), static_cast<std::int32_t>(high)}
+                                             : std::array{static_cast<std::int32_t>(length - high), static_cast<std::int32_t>(length - low)});
+                left -= head;
+            }
             field.extents.push_back(std::move(e));
         }
         for (const auto sec : false_occ) {

@@ -185,6 +185,19 @@ openRTS: `simulation/src/crossings.cpp` (the state), `viewer/src/crossing_view.c
   longer than the closing one, so RTS has both anyway), and the road item's
   state follows the mode, so the cars stop differently (below).
 
+- **By the server's interlocking (2026-12-28):** on a server that runs the
+  signals by its interlocking (`--signalling-route`) neither mode counts for
+  the crossings it has: they close and open as it says
+  (`docs/native-signalling-implementation.md`, "Level crossings in the
+  interlocking"), by the dispatcher's directives too, the same for every
+  player and on the consoles (`CrossingSystem::set_commands`, by the
+  crossing's rail items). Closing: the lights and the bell at once, the
+  barriers after the 14 s; a train on the crossing keeps it closed whatever
+  is told. Depot gates stay the mode's.
+- **Two crossings of one UiD (fixed 2026-12-28):** a UiD is a tile's own, and
+  the later of two crossings with the same one took the other's place
+  (Novokuznetsk 6, Lviv 2, Chernyshevsk 1); each has the view's own number
+  now.
 - **Gates by any name (openRTS, 2026-11-09):** a crossing's shape with
   neither `gate*` nor `signal*` nodes swings every animated node as its
   gates, as MSTS and Open Rails do. Pavlovsk uses `LevelCr` for depot gates,

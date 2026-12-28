@@ -161,6 +161,7 @@ private:
     void build_status();
     void build_object();
     [[nodiscard]] std::vector<Act> acts(const diagram::Pick& pick) const;
+    [[nodiscard]] std::string routes_over(signalling::RoadId road) const;
 
     void set_directive(Directive directive);
     // The permission to shunt beyond this entry signal that stands (or is being set); null: none.

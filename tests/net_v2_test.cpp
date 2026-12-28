@@ -475,7 +475,7 @@ void train_sound() {
               common_revision(1, 5, oldest_revision, revision) == 5u,
           "revision 5, console_place's loads");
     // The voice at a poor link (net/voice.hpp): with a v0.79.0 on 5, as before.
-    check(revision == 6 && voice_repeats_revision == 6 && common_revision(1, 6, oldest_revision, revision) == 6u, "revision 6, the voice's repeats");
+    check(revision >= 6 && voice_repeats_revision == 6 && common_revision(1, 6, oldest_revision, revision) == 6u, "revision 6, the voice's repeats");
     TrainSound m{.train = 12, .version = 3};
     m.cars.push_back({.car = 0, .vars = {1.0f, -2.5f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f}, .travelled = 1234.5f});
     m.cars.push_back({.car = 12, .slot = 4, .vars = {}, .travelled = 0.0f, .volume = 0.5f});
@@ -529,6 +529,34 @@ void car_destinations() {
     check(read && read->cars.size() == 1 && read->cars[0].car == static_cast<CarId>(7005) && read->cars[0].action == 0, "car_destinations: what is not known left");
     const Bytes broken{0x1A, 0x7F, 0x08};
     check(!decode_car_destinations(broken), "car_destinations: a cut one is not read");
+}
+
+// The level crossings the interlocking runs (revision 7): there and back, a change small, what a newer server
+// adds left.
+void level_crossings() {
+    check(revision == 7 && level_crossings_revision == 7 && message_name(static_cast<std::uint32_t>(MessageType::level_crossings)) == "level_crossings",
+          "revision 7, level_crossings");
+    const LevelCrossings m{.whole = true, .crossings = {{.id = 0, .items = {17, 40210}}, {.id = 3, .state = 2, .items = {9}}}};
+    const auto back = decode_level_crossings(encode(m));
+    check(back && back->whole && back->crossings.size() == 2 && back->crossings[0].id == 0 && back->crossings[0].state == 0 &&
+              back->crossings[0].items == std::vector<std::uint32_t>{17, 40210} && back->crossings[1].id == 3 && back->crossings[1].state == 2 &&
+              back->crossings[1].items == std::vector<std::uint32_t>{9},
+          "level_crossings: there and back");
+    const LevelCrossings one{.crossings = {{.id = 120, .state = 1}}};
+    const auto change = decode_level_crossings(encode(one));
+    check(encode(one).size() <= 6 && change && !change->whole && change->crossings.size() == 1 && change->crossings[0].state == 1 && change->crossings[0].items.empty(),
+          "level_crossings: a change in " + std::to_string(encode(one).size()) + " bytes");
+    Writer crossing;
+    crossing.uint(1, 5);
+    crossing.uint(2, 9);
+    crossing.uint(8, 1);
+    Writer later;
+    later.message(2, crossing);
+    later.uint(11, 3);
+    const auto read = decode_level_crossings(later.data());
+    check(read && read->crossings.size() == 1 && read->crossings[0].id == 5 && read->crossings[0].state == 2, "level_crossings: a state not known is closed");
+    const Bytes broken{0x12, 0x7F, 0x08};
+    check(!decode_level_crossings(broken), "level_crossings: a cut one is not read");
 }
 
 void player_place() {
@@ -595,6 +623,7 @@ int main() {
     train_sound();
     player_place();
     car_destinations();
+    level_crossings();
     compact();
     if (failures == 0) std::cout << "net v2 tests passed\n";
     return failures == 0 ? 0 : 1;

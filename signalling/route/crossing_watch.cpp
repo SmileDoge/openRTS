@@ -8,9 +8,37 @@
 #include <openrts/simulation/track_network.hpp>
 
 #include <algorithm>
+#include <cmath>
+#include <string>
+#include <string_view>
 #include <utility>
 
 namespace openrts::signalling {
+namespace {
+
+// How a ДСП tells one crossing from another: by the sections under it, "2СП, 4СП"; where they all are pieces of track
+// the graph has numbered for itself ("К1999"), by the signals beside them, "у М3, М7"; with none, by those numbers.
+// Two are enough: a road over a whole throat has ten.
+std::string road_name(const Infrastructure& infra, const std::vector<SectionId>& sections, const StationId station) {
+    constexpr std::string_view own = "К";
+    const auto numbered = [&](const std::string& name) { return name.size() > own.size() && name.starts_with(own) && name[own.size()] >= '0' && name[own.size()] <= '9'; };
+    std::vector<std::string> names, beside, numbers;
+    for (const auto id : sections) (numbered(infra.at(id).name) ? numbers : names).push_back(infra.at(id).name);
+    if (names.empty() && station != StationId::none)
+        for (const auto signal : infra.at(station).signals) {
+            const auto& s = infra.at(signal);
+            const auto near = [&](const SectionId id) { return id != SectionId::none && std::find(sections.begin(), sections.end(), id) != sections.end(); };
+            if (near(s.behind) || near(s.ahead)) beside.push_back(s.name);
+        }
+    const bool by_signals = names.empty() && !beside.empty();
+    const auto& of = !names.empty() ? names : by_signals ? beside : numbers;
+    std::string out = by_signals ? "у " : "";
+    for (std::size_t i = 0; i < of.size() && i < 2; ++i) out += (i == 0 ? "" : ", ") + of[i];
+    if (!by_signals && of.size() > 2) out += "…";
+    return out;
+}
+
+} // namespace
 
 struct CrossingWatch::Impl {
     simulation::SpeedLimits limits;
@@ -20,6 +48,43 @@ struct CrossingWatch::Impl {
 
     Impl(const simulation::TrackNetwork& network, const float route_limit) : limits(network, route_limit), system(network) {}
 };
+
+double CrossingWatch::notice(const std::size_t crossing) const {
+    double most = 0.0;
+    if (crossing < impl_->objects.size())
+        for (const auto uid : impl_->objects[crossing])
+            if (const auto* info = impl_->system.info(uid)) most = std::max(most, info->approach_length);
+    return most;
+}
+
+std::vector<RoadCrossing> road_crossings(const simulation::TrackNetwork& network, const std::span<const RouteCrossing> crossings,
+                                         const std::span<const formats::WorldObjectPlacement> world, const Infrastructure& infra, const RouteBinding& binding,
+                                         const float route_limit) {
+    const CrossingWatch rule(network, crossings, world, route_limit);
+    std::vector<RoadCrossing> out(crossings.size());
+    for (std::size_t i = 0; i < crossings.size(); ++i) {
+        auto& road = out[i];
+        road.notice_mm = static_cast<std::int32_t>(std::lround(rule.notice(i) * 1000.0));
+        std::vector<SectionId> sections;
+        for (const auto& place : crossings[i].places) {
+            const auto edge = binding.edge_at(place.tdb, place.metres);
+            const auto pieces = binding.pieces.find(place.tdb);
+            if (edge >= infra.edges.size() || pieces == binding.pieces.end()) continue;
+            const auto span = std::find_if(pieces->second.begin(), pieces->second.end(), [&](const RouteBinding::Span& s) { return s.edge == edge; });
+            if (span == pieces->second.end()) continue;
+            const double share = span->to > span->from ? std::clamp((place.metres - span->from) / (span->to - span->from), 0.0, 1.0) : 0.5;
+            const double from_a = static_cast<double>(infra.edges[edge].length_mm) * (span->forward ? share : 1.0 - share);
+            road.places.push_back({edge, static_cast<std::int32_t>(std::lround(from_a))});
+            const auto section = infra.edges[edge].section;
+            if (section == SectionId::none || std::find(sections.begin(), sections.end(), section) != sections.end()) continue;
+            sections.push_back(section);
+            const auto& s = infra.at(section);
+            if (road.station == StationId::none && s.stretch == StretchId::none) road.station = s.station;
+        }
+        road.name = road_name(infra, sections, road.station);
+    }
+    return out;
+}
 
 CrossingWatch::CrossingWatch(const simulation::TrackNetwork& network, const std::span<const RouteCrossing> crossings,
                              const std::span<const formats::WorldObjectPlacement> world, const float route_limit)
@@ -70,47 +135,6 @@ std::optional<std::array<std::uint32_t, 2>> switch_branches(const simulation::Tr
     }
     if (!plus || !minus) return std::nullopt;
     return std::array{*plus, *minus};
-}
-
-void set_switches(simulation::TrackNetwork& network, const RouteBinding& binding, const State& state) {
-    for (std::size_t i = 0; i < state.switches.size(); ++i) {
-        const auto branches = switch_branches(network, binding, i);
-        if (!branches) continue;
-        if (auto* junction = network.junction(binding.switch_junction[i])) junction->selected = (*branches)[state.switches[i].minus ? 1 : 0];
-    }
-}
-
-std::vector<EdgePlace> edge_places(const Infrastructure& infra, const RouteBinding& binding) {
-    std::vector<EdgePlace> out(infra.edges.size());
-    for (const auto& [node, spans] : binding.pieces)
-        for (const auto& span : spans)
-            if (span.edge < out.size()) out[span.edge] = {node, span};
-    return out;
-}
-
-simulation::CrossingTrain train_on_track(const Infrastructure& infra, const std::span<const EdgePlace> places, const std::uint64_t id, const std::int8_t dir,
-                                         const std::span<const std::uint32_t> edges, const std::int64_t head_mm, const std::int64_t length_mm,
-                                         const std::int64_t speed_mm_s) {
-    simulation::CrossingTrain train{.id = id, .speed = static_cast<float>(speed_mm_s) / 1000.0f, .length = static_cast<double>(length_mm) / 1000.0};
-    if (edges.empty()) return train;
-    // `along`: from the edge's end the train came in by, the way it runs.
-    const auto place = [&](const std::uint32_t edge, const std::int64_t along) -> std::optional<simulation::CrossingTrain::End> {
-        if (edge >= infra.edges.size() || edge >= places.size() || places[edge].node == 0) return std::nullopt;
-        const auto& [node, span] = places[edge];
-        const double from_a = static_cast<double>(dir > 0 ? along : infra.edges[edge].length_mm - along) / 1000.0;
-        return simulation::CrossingTrain::End{.node = node,
-                                              .offset = std::clamp(span.forward ? span.from + from_a : span.to - from_a, span.from, span.to),
-                                              .forward = (dir > 0) == span.forward};
-    };
-    train.front = place(edges.front(), head_mm);
-    std::int64_t behind = head_mm; // of the edges up to the one its tail is on
-    std::size_t last = 0;
-    while (behind < length_mm && last + 1 < edges.size()) {
-        ++last;
-        if (edges[last] < infra.edges.size()) behind += infra.edges[edges[last]].length_mm;
-    }
-    train.rear = place(edges[last], std::max<std::int64_t>(0, behind - length_mm));
-    return train;
 }
 
 } // namespace openrts::signalling

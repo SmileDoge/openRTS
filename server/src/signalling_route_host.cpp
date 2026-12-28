@@ -96,10 +96,12 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
     // The game's handler of the consoles' messages outlives the host by a moment as the session goes.
     std::shared_ptr<bool> alive = std::make_shared<bool>(true);
     std::vector<sg::TrainPlace> places;
-    // The level crossings for the consoles; null: the line has none.
+    // The level crossings with no place on the interlocking's graph, for the consoles: the game's rule closes
+    // them. Null: it has them all.
     std::unique_ptr<sg::CrossingWatch> crossings;
+    std::vector<std::uint8_t> crossings_told; // each one's state for the players
     std::vector<simulation::CrossingTrain> crossing_trains;
-    double crossings_s = 0.0; // game time since they were looked at
+    double crossings_s = 0.0; // game time since `crossings` was looked at
     double pending_s = 0.0;     // game time not yet ticked
     std::int64_t start_s = 0;   // the game's clock at tick 0
     double built_ms = 0.0;
@@ -1043,12 +1045,34 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
         room->simulator().set_start_s(start_s);
     }
 
-    // After read_field: the level crossings by the trains' places, `seconds` of game time after the last look.
+    // After read_field: the level crossings off the graph by the trains' places, `seconds` of game time after
+    // the last look.
     void look_at_crossings(const double seconds) {
         crossings_s += seconds;
         if (!crossings || crossings_s < crossings_period_s) return;
         crossings->step(crossing_trains, std::exchange(crossings_s, 0.0));
-        room->set_crossings(crossings->states());
+    }
+
+    // After the ticks: how every crossing is now, to the players and to the consoles of before level 9 (the
+    // others have the interlocking's in its state).
+    void tell_crossings() {
+        const auto& roads = state().road_crossings;
+        if (roads.empty()) return;
+        diagram::CrossingStates states;
+        crossings_told.assign(roads.size(), 0);
+        for (std::size_t i = 0; i < roads.size(); ++i) {
+            if (infra().road_crossings[i].places.empty()) {
+                if (!crossings) continue;
+                if (const auto it = crossings->states().find(static_cast<int>(i)); it != crossings->states().end()) states.insert(*it);
+                continue;
+            }
+            if (roads[i].state == sg::RoadState::open) continue;
+            const bool closed = roads[i].state == sg::RoadState::closed;
+            states.emplace(static_cast<int>(i), closed ? diagram::CrossingState::closed : diagram::CrossingState::closing);
+            crossings_told[i] = closed ? 2 : 1;
+        }
+        room->set_crossings(std::move(states));
+        game.level_crossings_now(crossings_told);
     }
 
     void step(const double real_seconds) {
@@ -1072,6 +1096,7 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
                 // A throw or a run-through is told once.
                 field.thrown.clear();
             }
+            tell_crossings();
             step_ways();
             write_game();
             if (comparison) comparison->look(start_s);
@@ -1746,7 +1771,7 @@ std::unique_ptr<SignallingRouteHost> SignallingRouteHost::start(GameServer& game
     // letters (the invitation is asked only where the mast has one, rules 16).
     // With its electrification: the consoles hatch the tracks that have no wire. With the world's LevelCr
     // objects: they show the level crossings.
-    auto built = sg::build_route_line(network, database, {}, {}, signals ? &signals->config() : nullptr, wire, world);
+    auto built = sg::build_route_line(network, database, {}, {}, signals ? &signals->config() : nullptr, wire, world, route_limit);
     if (!built.ok()) {
         error = trf("the interlocking on the route: %s", built.error.c_str());
         return nullptr;
@@ -1796,7 +1821,18 @@ std::unique_ptr<SignallingRouteHost> SignallingRouteHost::start(GameServer& game
         return *alive ? self->room->hears(user) : std::vector<std::uint32_t>{};
     });
     impl.occupancy = std::make_unique<sg::OccupancyBuilder>(in, impl.line->binding);
-    if (world && !impl.line->crossings.empty()) impl.crossings = std::make_unique<sg::CrossingWatch>(network, impl.line->crossings, *world, route_limit);
+    if (world && !in.road_crossings.empty()) {
+        // A player's game knows a crossing by the track items its objects name.
+        std::vector<std::vector<std::uint32_t>> items(in.road_crossings.size());
+        for (std::size_t i = 0; i < items.size(); ++i) {
+            if (in.road_crossings[i].places.empty()) continue;
+            for (const auto n : impl.line->crossings[i].objects)
+                if (n < world->size()) items[i].insert(items[i].end(), (*world)[n].rail_items.begin(), (*world)[n].rail_items.end());
+        }
+        if (std::any_of(in.road_crossings.begin(), in.road_crossings.end(), [](const sg::RoadCrossing& c) { return c.places.empty(); }))
+            impl.crossings = std::make_unique<sg::CrossingWatch>(network, impl.line->crossings, *world, route_limit);
+        game.set_level_crossings(std::move(items));
+    }
     impl.start_s = console_line->scenario.start_s;
     impl.bind();
     game.set_route_system(host->impl_.get());

@@ -500,6 +500,13 @@ openrts_signalling_replay --generate      заново пишет собстве
 остаются прежними. Проверки самих правил — `test_signal_behind_a_switch`,
 `test_depot_signals` и `test_access_track` в `tests/signalling_route_test.cpp`.
 
+### Правила 22 и эти записи
+
+Правила 22 добавляют переезды (`native-signalling-implementation.md`). На
+придуманном участке их нет, поэтому записи кончаются состояниями правил 21, и
+файлы остаются прежними. Проверка самих правил — `test_crossings` в
+`tests/signalling_test.cpp`, на том же участке с двумя добавленными переездами.
+
 ## Картинки момента
 
 Для документов и для сообщения об ошибке неподвижная картинка момента

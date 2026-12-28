@@ -1173,9 +1173,10 @@ there is room. Its state is told by red dashed bars past the ends: none, it
 is open; flashing with the console's other flashing, it is closing; steady,
 closed. The legend names the sign on the stations that have some. The road
 is not drawn over a track's line, so that its colour is read as ever; an end
-with a signal or a name in its way is short. No lamps, no buttons: the
-interlocking, its sections and its routes know nothing of it, and nobody
-closes or opens a crossing from a console.
+with a signal or a name in its way is short. The road off its tracks and
+the word are the crossing under the mouse; on a track's line the track is.
+It has its card and, a station's one, the directives ЗП and ОП ("Level
+crossings in the interlocking" below).
 
 Where they are: the track database's `LevelCrItem` gives a track and the
 metres along it, no name and no link to the other tracks; the world's
@@ -1213,23 +1214,20 @@ a column and a half apart it goes on aslant (`diagram::LevelCrossing::
 goes_on`); farther, or with something between, each track has its own piece
 of the road, and the word is still one.
 
-The state is the game's own rule (`simulation::CrossingSystem`, the approach
-sections: docs/world-objects.md, "Level crossings"), not a second one:
-`signalling::CrossingWatch` asks it for the trains' places. On a real line
-the server does, every 0.2 s of game time, by where its trains stand; in the
-trainer the АРМ does, by the simulator's trains and the switches as the
-interlocking has them. A crossing of several objects is closed when one of
-them is. A player who has set RTS's own crossing logic for himself may see
-the gates otherwise than the console.
+The state is the interlocking's (rules 22, below), the same in the trainer.
+A crossing with no place on its graph (none on the installed routes) stays
+the game's: the server asks its rule (`signalling::CrossingWatch`, over
+`simulation::CrossingSystem`) every 0.2 s of game time.
 
 The consoles get both as they get the hatching. A station's layout has
 `level_crossings`, a list of `{id: 4, at: [[x, y], ...], text: "..."}`
 (`text` a name, none in the routes' files), only where there are some; the
 message of the line's trains has `crossings: [[id, 1 or 2], ...]` (1 closing,
 2 closed), only while some are not open, and a change goes out with the next
-tick. An older console passes over both keys, an older server sends neither
-and a newer console then draws none of its crossings; `console_level` is as
-it was.
+tick: the consoles below level 9 take the states from there, the others
+from the interlocking's state. A console that knows neither key passes over
+them, a server that knows neither sends none, and a newer console then draws
+none of its crossings.
 
 Counted over the installed routes' files by a script (2026-12-28;
 `openrts-signalling --route <name> --crossings`, with `--list` every one,
@@ -1395,15 +1393,17 @@ the pieces of a compound route each by itself and cancels them as it
 always did. Level 7 (rules 18): the three yellows of a reception up to a
 dividing signal; an older console has two yellows there. Level 8: the
 message 79; nothing in the messages before it has changed, and a console
-asks it only of a server of that level. The
+asks it only of a server of that level. Level 9 (rules 22): the level
+crossings' states in the state and its changes (`road_crossings`), the
+command `crossing` and the reasons `crossing_…`. The
 server says its own level in `sig_seated` (`level`; a
 server that does not say it is of level 4), and a console offers its
 dispatcher nothing an older server has no words for.
-The state's words are of level 7 at most (`state_level`), so a console
+The state's words are of level 9 at most (`state_level`), so a console
 of an older level gets the state as it is but for the words above its
 level: the routes without their source (2, 3), the stations and routes
 without the compound routes' words (2 to 5), two yellows for three (2 to
-6). To a console
+6), no crossings and no reason why a signal waits for one (2 to 8). To a console
 of an older level the server writes the nearest of what that console
 knows (`for_level`): one yellow and the lunar white as one yellow, the
 green and the lunar white as the green, two yellows and the white as two
@@ -5687,6 +5687,52 @@ and the login are what remains of this stage.
   Pavlovsk 3 (Околицы's Н3А and Н4А too), Kievskij 1.
   Checks: `test_signal_behind_a_switch` and
   `requests_of_the_dispatchers` in `tests/signalling_route_test.cpp`.
+- **Level crossings in the interlocking** (rules 22, 2026-12-28; a
+  dispatcher among the testers: «Директива ЗП и ОП — это принудительное
+  закрытие и открытие», the stretches' close by themselves, the stations'
+  are half automatic, «выдержка времени в 1 минуту»). A crossing is
+  `Infrastructure::road_crossings`: its places on the graph's edges, how far
+  before it a train is told of (the game's own approach length,
+  `CrossingWatch::notice`: 0.8 to 2.8 km on Pavlovsk), its station, or none
+  when all its tracks are a stretch's. It is not in the line's hash; an
+  older console passes over the key. The state (`State::road_crossings`) is
+  open, closing for 60 s (`Settings::crossing_notice`), closed; it opens 8 s
+  after nothing holds it (`crossing_release`). A train on it closes it at
+  once.
+  A stretch's crossing closes when a train running to it is on the block
+  the notice reaches: whole blocks back from it, along the way the switches
+  lie, past automatic signals, up to a station's closed signal. A
+  station's closes, with a route set over it, when a train is on the
+  section before the route's signal or in the route; for a train that comes
+  by signals set for it as a stretch's does. A train standing at a station
+  with no route set holds none: the road would be shut till it left.
+  The signal: a route set for a train that already stands before it waits
+  with its signal till the crossing is closed (the reason
+  `crossing_closing`, on the console with the time left). Set from a free
+  track it opens at once, and the crossing closes as the train comes onto
+  the track. The crossing may also lie between the train and the signal, on
+  the same track (a road over a park's end): the signal waits for that one
+  too. An open signal is never closed by a crossing, and a stretch's
+  crossing holds no signal. The automation's and the server's own routes
+  wait like a ДСП's.
+  The directives (`CloseCrossing`, the station's ДСП): ЗП closes it and
+  keeps it so with or without trains, so that a route set after it waits
+  for nothing. ОП takes ЗП off and opens the crossing. It is refused, under
+  ЗП too, while a train needs it closed: one going by a route over it
+  (`crossing_in_route`: «отмените маршрут …»), one on it or running to it
+  (`crossing_train`). A stretch's crossing takes no directive
+  (`crossing_automatic`). On the console both are in the crossing's menu
+  and on its card; ЗП is given at once, ОП is confirmed.
+  The players see the same: the server tells their games the states
+  (`docs/net-protocol-v2.md`, revision 7), and the gates and lights follow
+  them (`docs/world-objects.md`). A pedestrian crossing made of a `LevelCr`
+  object is a crossing like the others.
+  On the installed routes (`openrts-signalling --route "*" --crossings
+  [--list]`) 236 crossings: 146 of stations, 90 of stretches, none off the
+  graph.
+  Checks: `test_crossings` in `tests/signalling_test.cpp`, `test_commands`
+  in `tests/crossings_test.cpp`, `level_crossings` in
+  `tests/net_v2_test.cpp` and `tests/car_destinations_test.cpp`.
 - **A signal onto a depot's track** (въездной; rules 21, 2026-12-28; a
   dispatcher among the testers, Pavlovsk's Околицы: П9 stays red on a
   route that passes it and opens lunar white by its own, a light it has

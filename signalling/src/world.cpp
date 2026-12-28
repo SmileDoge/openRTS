@@ -83,7 +83,7 @@ std::uint32_t State::responsible_count(StationId station) const {
 
 bool ChangeLog::empty() const {
     return sections.empty() && switches.empty() && signals.empty() && stretches.empty() && stations.empty() && routes.empty() && !trains &&
-           !counters && !flags;
+           !counters && !flags && road_crossings.empty();
 }
 
 void ChangeLog::clear() {
@@ -101,6 +101,7 @@ void ChangeLog::sort() {
     once(stretches);
     once(stations);
     once(routes);
+    once(road_crossings);
 }
 
 State initial_state(const Infrastructure& infra) {
@@ -110,6 +111,7 @@ State initial_state(const Infrastructure& infra) {
     st.signals.resize(infra.signals.size());
     st.stations.resize(infra.stations.size());
     st.stretches.resize(infra.stretches.size());
+    st.road_crossings.resize(infra.road_crossings.size());
     for (std::size_t i = 0; i < infra.stretches.size(); ++i) {
         st.stretches[i].resize(infra.stretches[i].tracks.size());
         for (std::size_t t = 0; t < infra.stretches[i].tracks.size(); ++t) st.stretches[i][t].dir = infra.stretches[i].tracks[t].normal_dir;
@@ -171,6 +173,10 @@ void World::Impl::touch(RouteInstance& instance) {
     ++instance.rev;
     log.routes.push_back(instance.id);
 }
+void World::Impl::touch(RoadId id) {
+    ++st.road_crossings[ix(id)].rev;
+    log.road_crossings.push_back(id);
+}
 
 void World::Impl::say(JournalKind kind, StationId station, std::string text, const Actor* by) {
     if (!out) return;
@@ -187,6 +193,7 @@ void World::Impl::say(JournalKind kind, StationId station, std::string text, con
 }
 
 void World::Impl::field(const Field& f) {
+    place_riders(f);
     std::vector<Occupancy> occupancy(in.sections.size(), Occupancy::free);
     std::vector<TrainMark> marks;
     for (const auto& e : f.extents) {
@@ -648,6 +655,10 @@ bool World::Impl::may_open(const RouteInstance& inst, Reason& why) const {
                 return false;
             }
     }
+    if (const auto road = road_waits(inst); road != RoadId::none) {
+        why = Reason{ReasonCode::crossing_closing, ref(road), {}, -1, true};
+        return false;
+    }
     return true;
 }
 
@@ -987,6 +998,7 @@ void World::tick(const Field& field, TickOutput& out) {
     const auto inbox = std::move(m.inbox);
     m.inbox.clear();
     for (const auto& command : inbox) out.replies.push_back(m.handle(command));
+    m.roads();
     m.signals();
     m.log.sort();
     out.changes = std::move(m.log);

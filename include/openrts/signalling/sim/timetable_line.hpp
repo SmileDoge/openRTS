@@ -9,13 +9,11 @@
 // The timetables' library knows nothing of the interlocking; this is where
 // the two meet, on the trainer's side.
 
-#include <openrts/diagram/layout.hpp>
 #include <openrts/signalling/sim/line.hpp>
 #include <openrts/timetables/analysis.hpp>
 #include <openrts/timetables/timetable.hpp>
 
 #include <cstdint>
-#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -42,9 +40,6 @@ struct RouteExtras {
     std::vector<std::string> import_notes; // in the interface's language
     std::vector<DataIssue> issues;
     std::string profile_note;              // what was read of the speeds and grades
-    // The level crossings its trains close now, by the game's rule: set by the program that has the route's
-    // track (arm/src/route_source.cpp). Asked as the time goes; no part of the simulator's state.
-    std::function<diagram::CrossingStates(const Simulator&)> crossings;
 };
 
 // The way of a train from one station's axis to the next one's: along the stretch's track of that

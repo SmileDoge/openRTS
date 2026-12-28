@@ -171,8 +171,13 @@ namespace openrts::signalling {
 // places with no entry signal, whether a signal there brings the move back or not.
 // A shunting route that begins on a throat's part with no switch (Section::plain, on real routes only)
 // needs the switch's section behind it free too.
+// Rules 22 (2026-12-28): the level crossings (road_crossings.cpp). A stretch's
+// closes by itself with a train on the block before it; a station's by the ДСП's
+// directives and with a route over it, whose signal waits a minute, till the
+// crossing is closed, where a train stands before it already (rules 1 to 21: the
+// interlocking knew of none). A line without them, the made-up one, ends as before.
 inline constexpr int format_version = 3;
-inline constexpr int rules_version = 21;
+inline constexpr int rules_version = 22;
 
 [[nodiscard]] core::json5::Value state_value(const State& state, const Infrastructure& infra);
 // Empty on success, else what is wrong.

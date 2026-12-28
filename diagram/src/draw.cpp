@@ -459,6 +459,13 @@ std::optional<ImRect> object_box(const Layout& layout, const Geometry& g, const 
     case PickKind::variant:
         if (const auto it = g.variant_boxes.find(pick.key); it != g.variant_boxes.end()) return it->second;
         return std::nullopt;
+    case PickKind::crossing: {
+        const auto it = g.crossing_boxes.find(pick.key);
+        if (it == g.crossing_boxes.end() || it->second.empty()) return std::nullopt;
+        ImRect b = it->second.front();
+        for (const auto& box : it->second) b.Add(box);
+        return b;
+    }
     case PickKind::section: {
         ImRect b{{FLT_MAX, FLT_MAX}, {-FLT_MAX, -FLT_MAX}};
         bool any = false;
@@ -1349,6 +1356,7 @@ Geometry draw(ImDrawList* list, const ImRect& rect, const Layout& layout, const 
         };
         std::vector<ImRect>& roads = g.crossing_roads;
         for (const auto& c : layout.level_crossings) {
+            const std::size_t first_road = roads.size();
             const auto told = st.crossings.find(c.id);
             const auto state = c.id < 0 || nodata_all || told == st.crossings.end() ? CrossingState::open : told->second;
             const bool red = state == CrossingState::closed || (state == CrossingState::closing && still_lit(options));
@@ -1408,6 +1416,7 @@ Geometry draw(ImDrawList* list, const ImRect& rect, const Layout& layout, const 
                     end(at, +1.0f);
                 }
             }
+            if (c.id >= 0) g.crossing_boxes[std::to_string(c.id)].assign(roads.begin() + static_cast<std::ptrdiff_t>(first_road), roads.end());
         }
         if (!st.variants.empty()) marks.insert(marks.end(), roads.begin(), roads.end());
         // The word, once a crossing: over its road, under it or beside it, where nothing else is; with no such
@@ -1429,6 +1438,7 @@ Geometry draw(ImDrawList* list, const ImRect& rect, const Layout& layout, const 
                 backing(drawn_box);
                 taken.push_back(drawn_box);
                 g.crossing_names.push_back(drawn_box);
+                if (c.id >= 0) g.crossing_boxes[std::to_string(c.id)].push_back(drawn_box);
                 break;
             }
         }
@@ -1499,10 +1509,11 @@ Geometry draw(ImDrawList* list, const ImRect& rect, const Layout& layout, const 
         }
     }
 
-    // Picks under the mouse: variant buttons, trains, signals, switches, then sections.
-    const auto section_at = [&](const ImVec2 mouse) -> std::optional<std::string> {
+    // Picks under the mouse: variant buttons, trains, signals, switches, a level crossing's road off its tracks,
+    // then sections.
+    const auto section_at = [&](const ImVec2 mouse, const float near = 1.8f) -> std::optional<std::string> {
         const Layout::Piece* found = nullptr;
-        float best = LW * 1.8f;
+        float best = LW * near;
         for (const auto& piece : layout.pieces) {
             const ImVec2 a = G(piece.a);
             const ImVec2 b = G(piece.b);
@@ -1550,6 +1561,9 @@ Geometry draw(ImDrawList* list, const ImRect& rect, const Layout& layout, const 
                 const ImRect b{p - ImVec2{LW * 2.4f, LW * 2.4f}, p + ImVec2{LW * 2.4f, LW * 2.4f}};
                 if (!hovered && (b.Contains(mouse) || g.switch_boxes[s.number].Contains(mouse))) hovered = Pick{PickKind::switch_, s.number};
             }
+            if (!hovered && !section_at(mouse, 0.8f))
+                for (const auto& [k, boxes] : g.crossing_boxes)
+                    if (!hovered && std::any_of(boxes.begin(), boxes.end(), [&](const ImRect& b) { return b.Contains(mouse); })) hovered = Pick{PickKind::crossing, k};
             if (!hovered)
                 if (const auto under = section_at(mouse)) hovered = Pick{PickKind::section, *under};
             interaction->hovered = hovered;

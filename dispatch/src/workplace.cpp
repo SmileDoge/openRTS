@@ -1871,7 +1871,7 @@ struct Workplace::Impl {
             ui::wrapped_hint(tr("A fault switched on here is everybody's on the line: the server's journal names who did it."));
         }
         const auto* pick = desk && desk->selected() ? &*desk->selected() : nullptr;
-        if (!pick || pick->kind == diagram::PickKind::train) {
+        if (!pick || pick->kind == diagram::PickKind::train || pick->kind == diagram::PickKind::crossing) {
             ui::wrapped_hint(tr("Choose a section, a switch or a signal on the diagram (LMB): its faults are switched on here."));
         } else {
             const std::string key = desk->key_of(*pick);
@@ -2636,11 +2636,10 @@ struct Workplace::Impl {
         }
     }
 
-    // The level crossings the trains close: a real line's from its server, a route's in the trainer by the
-    // simulator's trains.
+    // The level crossings the server tells of beside the interlocking's state: an older server's, and those
+    // off its graph. The rest are in the state (Desk::build_state).
     void look_at_crossings() {
         if (remote && on_line) client->crossings = remote->crossings();
-        else if (simulator && line && line->extras && line->extras->crossings) client->crossings = line->extras->crossings(*simulator);
         else client->crossings.clear();
     }
 
@@ -3039,7 +3038,7 @@ std::unique_ptr<Workplace> Workplace::open(const WorkplaceOptions& options, cons
         if (colon != std::string::npos) {
             const std::string kind = options.select.substr(0, colon);
             diagram::Pick pick;
-            pick.kind = kind == "switch" ? diagram::PickKind::switch_ : kind == "section" ? diagram::PickKind::section : kind == "train" ? diagram::PickKind::train : diagram::PickKind::signal;
+            pick.kind = kind == "switch" ? diagram::PickKind::switch_ : kind == "section" ? diagram::PickKind::section : kind == "train" ? diagram::PickKind::train : kind == "crossing" ? diagram::PickKind::crossing : diagram::PickKind::signal;
             pick.key = options.select.substr(colon + 1);
             impl->desk->select(pick);
         }

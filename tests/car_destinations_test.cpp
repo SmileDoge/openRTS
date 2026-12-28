@@ -113,6 +113,55 @@ net::Bytes cargo_package(const std::uint32_t train, const std::uint32_t car, con
     return w.take();
 }
 
+// The level crossings the interlocking runs (game_server.hpp, set_level_crossings): a joiner is told of them
+// all, the others of a change; one of an older revision of nothing.
+void level_crossings() {
+    auto network = station();
+    Recorder rec;
+    server::ServerOptions options;
+    options.route_id = "testroute";
+    options.description = server::game_description("TestRoute", 1);
+    options.protocol = 2;
+    server::GameServer game(rec, options, *network, nullptr);
+    double now = 0.0;
+    game.tick(now);
+    const auto told = [&](const server::ConnectionId c) {
+        std::vector<net::v2::LevelCrossings> out;
+        for (const auto& m : rec.messages[c])
+            if (m.type == static_cast<std::uint32_t>(MessageType::level_crossings))
+                if (auto read = net::v2::decode_level_crossings(m.body)) out.push_back(std::move(*read));
+        rec.messages[c].clear();
+        return out;
+    };
+    const auto join = [&](const server::ConnectionId c, const std::string& nick, const std::uint32_t newest) {
+        game.connected(c, "127.0.0.1:" + std::to_string(c));
+        game.received_message(c, static_cast<std::uint32_t>(MessageType::hello),
+                              net::v2::encode(net::v2::Hello{.oldest = 1, .newest = newest, .program = "test", .nick = nick}));
+        game.received(c, P(net::Package::openrts_hello), net::encode_openrts_hello(net::openrts_player_features));
+        game.received(c, P(net::Package::snapshot), {});
+        game.tick(now += 0.25);
+    };
+    join(1, "Ann", net::v2::revision);
+    check(told(1).empty(), "a server whose crossings nobody runs tells nothing");
+    game.set_level_crossings({{11, 12}, {}, {13}});
+    auto got = told(1);
+    check(got.size() == 1 && got[0].whole && got[0].crossings.size() == 2 && got[0].crossings[0].items == std::vector<std::uint32_t>{11, 12} && got[0].crossings[1].id == 2,
+          "the interlocking's two; the one it has no track of left to the players");
+    game.level_crossings_now(std::vector<std::uint8_t>{0, 1, 0});
+    check(told(1).empty(), "nothing changed of those: nothing told");
+    game.level_crossings_now(std::vector<std::uint8_t>{0, 1, 1});
+    got = told(1);
+    check(got.size() == 1 && !got[0].whole && got[0].crossings.size() == 1 && got[0].crossings[0].id == 2 && got[0].crossings[0].state == 1, "one closes: it alone");
+    join(2, "Bob", 6);
+    check(told(2).empty(), "Bob of revision 6: not told");
+    join(3, "Eve", net::v2::revision);
+    got = told(3);
+    check(got.size() == 1 && got[0].whole && got[0].crossings.size() == 2 && got[0].crossings[1].state == 1 && got[0].crossings[1].items.size() == 1,
+          "Eve, who joins then, has them all as they are");
+    game.level_crossings_now(std::vector<std::uint8_t>{2, 0, 2});
+    check(told(1).size() == 1 && told(2).empty() && told(3).size() == 1, "and the changes after it");
+}
+
 std::string text(const std::vector<server::CarsGoing>& going) {
     std::string out;
     for (const auto& g : going) out += std::to_string(static_cast<int>(g.action)) + (g.by_hand ? "h " : " ") + g.key + " x" + std::to_string(g.cars) + "; ";
@@ -449,6 +498,7 @@ int main(int argc, char* argv[]) {
         content(argv[1]);
     } else {
         network_game();
+        level_crossings();
         full_by_weight();
         loaded_files();
         route_without();

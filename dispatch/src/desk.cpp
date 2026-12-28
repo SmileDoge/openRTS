@@ -104,6 +104,14 @@ const char* signal_kind_text(const sg::Signal& s) {
     return "";
 }
 
+// The interlocking's crossing under a pick; none: the line has none of that number (an older server's).
+sg::RoadId road_of(const sg::Infrastructure& in, const diagram::Pick& pick) {
+    if (pick.kind != diagram::PickKind::crossing) return sg::RoadId::none;
+    const int n = std::atoi(pick.key.c_str());
+    return n >= 0 && static_cast<std::size_t>(n) < in.road_crossings.size() && !in.road_crossings[static_cast<std::size_t>(n)].places.empty()
+               ? static_cast<sg::RoadId>(n) : sg::RoadId::none;
+}
+
 std::string countdown(const sg::Tick until, const sg::Tick now) {
     const auto left = until > now ? (until - now + sg::ticks_per_second - 1) / sg::ticks_per_second : 0;
     char text[32];
@@ -350,6 +358,10 @@ std::optional<diagram::Pick> Desk::pick_of(const sg::ObjectRef& object) const {
     case sg::ObjectRef::route:
         if (object.id < in.routes.size() && in.routes[object.id].station == station_)
             return diagram::Pick{diagram::PickKind::signal, in.at(in.routes[object.id].start).name};
+        break;
+    case sg::ObjectRef::road:
+        if (object.id < in.road_crossings.size() && in.road_crossings[object.id].station == station_)
+            return diagram::Pick{diagram::PickKind::crossing, std::to_string(object.id)};
         break;
     default: break;
     }
@@ -987,6 +999,14 @@ void Desk::act(const std::string& action) {
             set_directive(Directive::direction);
             ready(sg::GiveConsent{static_cast<sg::StretchId>(s), static_cast<std::uint8_t>(t), on != 0});
         }
+    } else if (const auto k16 = after("desk.crossing:")) {
+        std::size_t road = 0, on = 0;
+        if (pair_of(*k16, road, on) && road < in.road_crossings.size()) {
+            const sg::CloseCrossing body{static_cast<sg::RoadId>(road), on != 0};
+            if (body.closed) return send(body); // ЗП is the safe one: given at once; only ОП is confirmed (a tester, 2026-12-28)
+            set_directive(Directive::other);
+            ready(body);
+        }
     }
     // The button that chose it: in its window it now reads «Подтвердить: …», or asks for the route's end.
     // (Each branch above starts anew, so an empty action here is this call's own.)
@@ -994,6 +1014,19 @@ void Desk::act(const std::string& action) {
 }
 
 // ------------------------------------------------------------ what an object offers
+
+// The routes set over a level crossing, by their names.
+std::string Desk::routes_over(const sg::RoadId road) const {
+    const auto& in = client_.infra();
+    std::string names;
+    for (const auto& inst : client_.state().routes) {
+        if (inst.phase == sg::Phase::waiting) continue;
+        const auto over = in.roads_of(inst.route);
+        if (std::none_of(over.begin(), over.end(), [&](const sg::RoadPass& p) { return p.road == road; })) continue;
+        names += (names.empty() ? "" : ", ") + in.at(inst.route).name;
+    }
+    return names;
+}
 
 std::vector<Desk::Act> Desk::acts(const diagram::Pick& pick) const {
     std::vector<Act> list;
@@ -1094,6 +1127,19 @@ std::vector<Desk::Act> Desk::acts(const diagram::Pick& pick) const {
         add(s.blocked ? tr("Unblock the section") : tr("Block the section"), "desk.block:section:" + k);
         break;
     }
+    case diagram::PickKind::crossing: {
+        const auto id = road_of(in, pick);
+        if (id == sg::RoadId::none || in.at(id).station == sg::StationId::none || ix(id) >= st.road_crossings.size()) break; // it closes by itself
+        const auto& s = st.road_crossings[ix(id)];
+        const auto action = "desk.crossing:" + std::to_string(ix(id));
+        const std::string other = in.at(id).station == station_ ? std::string() : trf("station %s closes it", in.at(in.at(id).station).name.c_str());
+        add(tr("Close the level crossing (ЗП)"), action + ":1", s.held || !other.empty(), !other.empty() ? other : s.held ? tr("the directive ЗП stands already") : "");
+        const bool open = s.state == sg::RoadState::open;
+        const auto routes = open || s.held ? std::string() : routes_over(id);
+        add(tr("Open the level crossing (ОП)"), action + ":0", !s.held || !other.empty(),
+            !other.empty() ? other : s.held ? "" : open ? tr("it is open") : routes.empty() ? tr("closed for a train: it opens behind it") : trf("cancel route %s", routes.c_str()));
+        break;
+    }
     case diagram::PickKind::train:
     case diagram::PickKind::variant: break;
     }
@@ -1116,6 +1162,12 @@ void Desk::build_state() {
     }
     live.nodata_all = !client_.link;
     live.crossings = client_.crossings;
+    for (std::size_t i = 0; i < in.road_crossings.size() && i < st.road_crossings.size(); ++i) {
+        if (in.road_crossings[i].places.empty()) continue; // off the graph: as the server tells of it
+        const auto state = st.road_crossings[i].state;
+        if (state == sg::RoadState::open) live.crossings.erase(static_cast<int>(i));
+        else live.crossings[static_cast<int>(i)] = state == sg::RoadState::closed ? diagram::CrossingState::closed : diagram::CrossingState::closing;
+    }
     for (const auto id : station.switches) {
         const auto& s = st.switches[ix(id)];
         diagram::SwitchState d;
@@ -1807,7 +1859,12 @@ void Desk::build_object() {
             if (inst->phase == sg::Phase::cancelling)
                 prop(tr("Cancel"), trf("time delay, %s left", countdown(inst->timer_until, client_.clock.tick).c_str()), Tone::release);
             if (inst->phase == sg::Phase::waiting || inst->phase == sg::Phase::locked_full)
-                if (const auto why = sg::describe(inst->why, in, &st); !why.empty()) prop(tr("Why closed"), why, Tone::warn);
+                if (auto why = sg::describe(inst->why, in, &st); !why.empty()) {
+                    // How long the crossing it waits for is closing yet.
+                    if (inst->why.code == sg::ReasonCode::crossing_closing && inst->why.subject.kind == sg::ObjectRef::road && inst->why.subject.id < st.road_crossings.size())
+                        why += " · " + countdown(st.road_crossings[inst->why.subject.id].closed_at, client_.clock.tick);
+                    prop(tr("Why closed"), std::move(why), Tone::warn);
+                }
         } else {
             prop(tr("Route"), tr("none is set"));
         }
@@ -1898,6 +1955,24 @@ void Desk::build_object() {
         }
         break;
     }
+    case diagram::PickKind::crossing: {
+        const auto id = road_of(in, pick);
+        const bool known = id != sg::RoadId::none && ix(id) < st.road_crossings.size();
+        const auto told = console.state.crossings.find(std::atoi(pick.key.c_str()));
+        const bool open = told == console.state.crossings.end(), closing = !open && told->second == diagram::CrossingState::closing;
+        panel.title = known ? trf("Level crossing %s", in.at(id).name.c_str()) : std::string(tr("Level crossing"));
+        panel.chip = open ? Chip{tr("open (a level crossing)"), Tone::neutral, ""}
+                     : closing ? Chip{tr("closing (a level crossing)"), Tone::warn, ""}
+                               : Chip{tr("closed (a level crossing)"), Tone::error, ""};
+        if (!known) break;
+        const auto& s = st.road_crossings[ix(id)];
+        const bool field = in.at(id).station == sg::StationId::none;
+        prop(tr("Closes"), field ? tr("by itself, as a train comes near") : tr("by a route with a train near, by the directive ЗП"));
+        if (closing) prop(tr("Closed in"), countdown(s.closed_at, client_.clock.tick), Tone::warn);
+        if (s.held) prop(tr("Directive"), tr("ЗП: closed until ОП"), Tone::error);
+        if (auto routes = routes_over(id); !routes.empty()) prop(tr("Routes over it"), std::move(routes), Tone::route);
+        break;
+    }
     case diagram::PickKind::train: {
         // The train's card (the same one the graph shows beside the pointer), then every section under it.
         const auto it = std::find_if(st.trains.begin(), st.trains.end(), [&](const sg::TrainMark& t) { return t.number == pick.key; });
@@ -1938,7 +2013,7 @@ void Desk::build_object() {
     if (!list.empty()) {
         Block heading;
         heading.kind = "heading";
-        heading.text = trf("Commands for %s", pick.key.c_str());
+        heading.text = pick.kind == diagram::PickKind::crossing ? std::string(tr("Commands for the level crossing")) : trf("Commands for %s", pick.key.c_str());
         panel.blocks.push_back(std::move(heading));
         Block buttons;
         buttons.kind = "buttons";
@@ -1991,6 +2066,7 @@ void Desk::build_object() {
         note.kind = "text";
         note.dim = true;
         note.text = dead ? tr("The station is not under your control: the commands are not available.")
+                    : pick.kind == diagram::PickKind::crossing ? tr("ЗП is given at once; ОП is confirmed by a second press on it or by RMB on the diagram.")
                          : tr("A button chooses the command; the same button pressed again, or RMB on the diagram, confirms it.");
         panel.blocks.push_back(std::move(note));
     }
@@ -2201,8 +2277,10 @@ void Desk::menu_popup(const Fonts& fonts) {
             ImGui::CloseCurrentPopup();
         } else {
             Menu menu;
-            const char* kinds[] = {tr("Signal"), tr("Points (an object)"), tr("Section"), tr("Train"), tr("Variant button")};
-            menu.title = trf("%s %s", kinds[static_cast<int>(menu_for_->kind)], menu_for_->key.c_str());
+            const char* kinds[] = {tr("Signal"), tr("Points (an object)"), tr("Section"), tr("Train"), tr("Variant button"), tr("Level crossing")};
+            const auto road = road_of(client_.infra(), *menu_for_);
+            const auto name = menu_for_->kind != diagram::PickKind::crossing ? menu_for_->key : road == sg::RoadId::none ? std::string() : client_.infra().at(road).name;
+            menu.title = trf("%s %s", kinds[static_cast<int>(menu_for_->kind)], name.c_str());
             const bool dead = !commands() || !client_.link;
             if (dead) menu.title += std::string(" · ") + tr("not under your control");
             for (const auto& a : acts(*menu_for_)) {
@@ -2244,6 +2322,7 @@ void Desk::perform(const std::string& action) {
         else if (kind == "section") pick.kind = diagram::PickKind::section;
         else if (kind == "train") pick.kind = diagram::PickKind::train;
         else if (kind == "variant") pick.kind = diagram::PickKind::variant;
+        else if (kind == "crossing") pick.kind = diagram::PickKind::crossing;
         else return std::nullopt;
         pick.key = text.substr(colon + 1);
         return pick;

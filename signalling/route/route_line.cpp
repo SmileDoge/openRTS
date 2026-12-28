@@ -2,6 +2,8 @@
 
 #include <openrts/signalling/route_line.hpp>
 
+#include <openrts/signalling/crossing_watch.hpp>
+
 #include <openrts/formats/route_database.hpp>
 #include <openrts/formats/route_world.hpp>
 #include <openrts/formats/signal_config.hpp>
@@ -479,7 +481,8 @@ ConsoleFiles console_files(const RouteLine& line, const std::string_view name, c
 
 RouteLineResult build_route_line(const simulation::TrackNetwork& network, const formats::RouteDatabase& database,
                                  const std::span<const diagram::Edit> edits, const RouteBuildOptions& options, const formats::SignalConfig* lamps,
-                                 const simulation::Electrification* wire, const std::vector<formats::WorldObjectPlacement>* world) {
+                                 const simulation::Electrification* wire, const std::vector<formats::WorldObjectPlacement>* world,
+                                 const float route_limit) {
     RouteLineResult result;
     auto line = std::make_shared<RouteLine>();
     auto t0 = std::chrono::steady_clock::now();
@@ -533,6 +536,8 @@ RouteLineResult build_route_line(const simulation::TrackNetwork& network, const 
         result.error = std::move(built.error);
         return result;
     }
+    if (world && !line->crossings.empty())
+        built.infra->set_road_crossings(road_crossings(network, line->crossings, *world, *built.infra, built.binding, route_limit));
     line->infra = std::move(built.infra);
     line->binding = std::move(built.binding);
     result.line = std::move(line);

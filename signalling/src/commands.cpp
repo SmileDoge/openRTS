@@ -197,6 +197,10 @@ std::string describe(const CommandBody& body, const Infrastructure& in, const St
                 return c.on ? trf("Consent to shunting beyond entry signal %s", name.c_str())
                             : trf("Consent refused: shunting beyond entry signal %s", name.c_str());
             },
+            [&](const CloseCrossing& c) {
+                const auto name = known(c.road, in.road_crossings) ? in.at(c.road).name : std::string("?");
+                return c.closed ? trf("Closing of level crossing %s (ЗП)", name.c_str()) : trf("Opening of level crossing %s (ОП)", name.c_str());
+            },
         },
         body);
 }
@@ -650,6 +654,7 @@ StationId World::Impl::station_of(const CommandBody& body) const {
             [&](const Reopen& c) { return known(c.signal, in.signals) ? in.at(c.signal).station : StationId::none; },
             [&](const ShuntBeyond& c) { return known(c.start, in.signals) ? in.at(c.start).station : StationId::none; },
             [&](const ConsentBeyond& c) { return of_instance(c.instance); },
+            [&](const CloseCrossing& c) { return known(c.road, in.road_crossings) ? in.at(c.road).station : StationId::none; },
         },
         body);
 }
@@ -946,6 +951,22 @@ void World::Impl::conditions(const Command& command, std::vector<Reason>& reason
                 else if (!inst->consent_wanted || consent_of(*inst, command.actor) == 0) reasons.push_back(reason(ReasonCode::already_so));
                 else if (c.on && (inst->consent_missing & ~consent_of(*inst, command.actor)) == 0)
                     beyond_obstacles(in.at(inst->route), inst->id, reasons); // the last consent: the move is let out with it
+            },
+            [&](const CloseCrossing& c) {
+                if (!known(c.road, in.road_crossings)) {
+                    reasons.push_back(reason(ReasonCode::not_built));
+                    return;
+                }
+                const auto& s = st.road_crossings[ix(c.road)];
+                if (c.closed) {
+                    if (s.held) reasons.push_back(reason(ReasonCode::already_so));
+                    return;
+                }
+                // Under ЗП too: what a train needs closed is not opened (a tester, 2026-12-28: «отвергается с ошибкой „отмени маршрут“»).
+                if (s.state == RoadState::open && !s.held) reasons.push_back(reason(ReasonCode::already_so));
+                else if (road_covered(in.at(c.road))) reasons.push_back(reason(ReasonCode::crossing_train, ref(c.road)));
+                else if (const auto* inst = st.instance(road_route(c.road))) reasons.push_back(reason(ReasonCode::crossing_in_route, ref(inst->route), ref(c.road)));
+                else if (road_wanted(c.road)) reasons.push_back(reason(ReasonCode::crossing_train, ref(c.road)));
             },
         },
         command.body);
@@ -1263,6 +1284,18 @@ void World::Impl::execute(const Command& command, Reply& reply) {
                 std::erase_if(st.routes, [&](const RouteInstance& x) { return x.id == id; });
                 log.routes.push_back(id);
             },
+            [&](const CloseCrossing& c) {
+                auto& s = st.road_crossings[ix(c.road)];
+                const auto& road = in.at(c.road);
+                s.held = c.closed;
+                if (c.closed) {
+                    say(JournalKind::command, road.station, trf("Level crossing %s: the directive ЗП, it closes", road.name.c_str()), by);
+                } else {
+                    s = {.rev = s.rev};
+                    say(JournalKind::command, road.station, trf("Level crossing %s: the directive ОП, it is open", road.name.c_str()), by);
+                }
+                touch(c.road);
+            },
         },
         command.body);
 }
@@ -1390,6 +1423,8 @@ Reply World::Impl::handle(const Command& command) {
         if (controls(command.actor, station == stretch.a ? stretch.b : stretch.a))
             return refuse({reason(ReasonCode::sends_already, ref(d->stretch, d->track), ref(station))});
     }
+    if (const auto* c = std::get_if<CloseCrossing>(&command.body))
+        if (known(c->road, in.road_crossings) && station == StationId::none) return refuse({reason(ReasonCode::crossing_automatic, ref(c->road))});
     if (!allowed) return refuse({reason(ReasonCode::not_your_station, station == StationId::none ? ObjectRef{} : ref(station),
                                         station == StationId::none ? ObjectRef{} : ref(station))});
 

@@ -1258,12 +1258,34 @@ int crossings_report(core::Vfs& vfs, const std::string& name, const bool list) {
     }
     std::printf("%s: LevelCr objects %zu, of them gates and retarders %zu; crossings %zu; on the consoles of %zu stations %zu, over tracks %zu\n%s", name.c_str(),
                 objects.size(), static_cast<std::size_t>(others), line.crossings.size(), stations, shown, marks, text.c_str());
-    if (list)
-        for (const auto& c : line.crossings) {
-            std::printf("  crossing:");
-            for (const auto& p : c.places) std::printf(" node %u at %.1f m;", p.tdb, p.metres);
-            std::printf("\n");
+    // As the interlocking has them.
+    const auto& in = *line.infra;
+    std::vector<std::size_t> routes(in.road_crossings.size(), 0);
+    for (std::size_t r = 0; r < in.routes.size(); ++r)
+        for (const auto& pass : in.roads_of(static_cast<sg::RouteId>(r))) ++routes[sg::ix(pass.road)];
+    std::size_t of_stations = 0, of_stretches = 0, off = 0, part = 0, on_track = 0, routeless = 0;
+    std::string each;
+    for (std::size_t i = 0; i < in.road_crossings.size(); ++i) {
+        const auto& c = in.road_crossings[i];
+        const bool station = c.station != sg::StationId::none;
+        ++(c.places.empty() ? off : station ? of_stations : of_stretches);
+        part += !c.places.empty() && c.places.size() < line.crossings[i].places.size();
+        const bool track = std::any_of(c.places.begin(), c.places.end(), [&](const auto& p) { return in.at(in.edges[p.edge].section).kind == sg::SectionKind::track; });
+        on_track += station && track;
+        routeless += station && routes[i] == 0;
+        each += "  " + std::to_string(i) + ": " + (c.places.empty() ? std::string("off the graph") : station ? in.at(c.station).name : std::string("a stretch")) + ", " + c.name +
+                ", places " + std::to_string(c.places.size()) + " of " + std::to_string(line.crossings[i].places.size()) + ", notice " + std::to_string(c.notice_mm / 1000) +
+                " m, routes " + std::to_string(routes[i]) + (track ? ", on a track" : "") + ";";
+        for (const auto& p : line.crossings[i].places) {
+            char at[64];
+            std::snprintf(at, sizeof at, " node %u at %.1f m;", p.tdb, p.metres);
+            each += at;
         }
+        each += "\n";
+    }
+    std::printf("  in the interlocking: of stations %zu (on a numbered or an entry track %zu, with no route over %zu), of stretches %zu, off the graph %zu; only partly on it %zu\n",
+                of_stations, on_track, routeless, of_stretches, off, part);
+    if (list) std::printf("%s", each.c_str());
     return 0;
 }
 

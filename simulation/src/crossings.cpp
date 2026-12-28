@@ -209,6 +209,26 @@ void CrossingSystem::step(std::span<const CrossingTrain> trains, const double el
     } else {
         update_approach(trains, elapsed);
     }
+    follow_commands(elapsed);
+}
+
+void CrossingSystem::follow_commands(const double elapsed) {
+    if (!commands_ || commands_->empty()) return;
+    for (auto& [_, crossing] : crossings_) {
+        std::optional<CrossingState> told;
+        for (const auto rail : crossing.rail_items)
+            if (const auto it = commands_->find(rail); it != commands_->end()) told = (std::max)(told.value_or(CrossingState::open), it->second);
+        if (!told) continue;
+        // What the rule above held is the interlocking's to say.
+        crossing.held = false;
+        crossing.release = 0.0;
+        if (crossing.occupied_now) told = CrossingState::closed;
+        crossing.commanded = *told == CrossingState::open ? 0.0 : crossing.commanded + elapsed;
+        if (*told == CrossingState::warned && crossing.commanded >= settings_.warning_delay) told = CrossingState::closed;
+        crossing.info.state = *told;
+        crossing.info.closed = *told == CrossingState::closed;
+        crossing.info.warned = *told != CrossingState::open;
+    }
 }
 
 void CrossingSystem::update_approach(std::span<const CrossingTrain> trains, const double elapsed) {

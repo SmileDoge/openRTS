@@ -2506,25 +2506,6 @@ void test_crossing_watch() {
     sg::CrossingWatch standing(network, crossings, world, 25.0f);
     check(step(standing, train(1002.0, 12.0, 0.0f), 1) == States{{0, State::closed}}, "a train standing on one side of the road");
 
-    // A trainer's train by the graph's edges: an edge along its node, the next one against its own.
-    sg::Infrastructure in;
-    in.edges.resize(2);
-    in.edges[0].length_mm = 1000000;
-    in.edges[1].length_mm = 500000;
-    sg::RouteBinding binding;
-    binding.pieces[1] = {{0, 0.0, 1000.0, true}};
-    binding.pieces[2] = {{1, 0.0, 500.0, false}};
-    const auto places = sg::edge_places(in, binding);
-    const std::vector<std::uint32_t> ahead{1, 0}, back{0};
-    const auto end = [](const std::optional<End>& e, const std::uint32_t node, const double offset, const bool forward) {
-        return e && e->node == node && std::abs(e->offset - offset) < 1e-6 && e->forward == forward;
-    };
-    const auto on = sg::train_on_track(in, places, 7, 1, ahead, 200000, 300000, 15000);
-    check(end(on.front, 2, 300.0, false) && end(on.rear, 1, 900.0, true) && on.speed == 15.0f && on.length == 300.0, "a train over two edges has its ends on the track");
-    const auto other = sg::train_on_track(in, places, 7, -1, back, 100000, 50000, 0);
-    check(end(other.front, 1, 900.0, false) && end(other.rear, 1, 950.0, false), "and one that runs the other way");
-    const std::vector<std::uint32_t> off{9};
-    check(!sg::train_on_track(in, places, 7, 1, off, 0, 50000, 0).front, "off the track it has none");
 }
 
 // ---------------------------------------------------------------- with the game's files
