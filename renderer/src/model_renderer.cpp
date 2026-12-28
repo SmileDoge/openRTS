@@ -1421,6 +1421,7 @@ struct RenderModel::Impl {
     std::shared_ptr<const assets::Model> rig;
     // RenderModel::wheel: per node (formats::shape_wheels).
     std::vector<formats::ShapeWheel> wheels;
+    assets::TailDiscPlaces tail_discs;
     std::shared_ptr<const GpuGeometry> geometry;
     // By the model's draw: 1 its vertices' colours carry thin wires (renderer/thin_wires.hpp;
     // its MaterialUniform's layer_data w bit 16). Empty without any.
@@ -1559,6 +1560,10 @@ std::vector<std::string> RenderModel::dependency_keys() const {
 
 const assets::Model* RenderModel::rig() const noexcept {
     return impl_ ? impl_->rig.get() : nullptr;
+}
+
+assets::TailDiscPlaces RenderModel::tail_discs() const noexcept {
+    return impl_ ? impl_->tail_discs : assets::TailDiscPlaces{};
 }
 
 bool RenderModel::has_pick_mesh() const noexcept {
@@ -3719,6 +3724,7 @@ RenderModel ModelRenderer::create_model(StreamedModelAsset&& asset) {
         gpu->rig = std::move(rig);
         // The WHEELS* nodes' drawn wheels (RenderModel::wheel).
         gpu->wheels = model.wheels;
+        gpu->tail_discs = asset.tail_discs;
     }
 
     // Thin wires (renderer/thin_wires.hpp, testers 2026-12-20: wires rippled

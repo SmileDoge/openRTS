@@ -1466,6 +1466,9 @@ private:
     // Shapes whose file failed to load (never asked again), and how often a
     // shape that went missing on its way to the library was asked again.
     std::unordered_set<std::string> shapes_failed_;
+    // Whether a car's folder has an engine (assets::engine_folder), by folder.
+    [[nodiscard]] bool engine_folder(const std::string& folder);
+    std::unordered_map<std::string, bool> engine_folders_;
     std::unordered_map<std::string, int> shape_retries_;
     std::shared_ptr<const formats::Activity> pending_activity_;
     std::vector<std::pair<ActivityId, ActivityId>> activity_couplings_; // take_activity_couplings

@@ -100,6 +100,11 @@ add_library(openrts_viewer_core STATIC
     src/mod_shader_passes.cpp
     src/log_console.cpp)
 openrts_configure_target(openrts_viewer_core)
+# train_view.cpp has more functions and templates than a plain COFF object's 65,279
+# sections hold (C1128).
+if(MSVC)
+    set_source_files_properties(src/train_view.cpp PROPERTIES COMPILE_OPTIONS /bigobj)
+endif()
 target_include_directories(openrts_viewer_core PUBLIC src)
 target_link_libraries(openrts_viewer_core PUBLIC openrts_assets openrts_industry openrts_formats openrts_renderer openrts_platform openrts_simulation openrts_audio openrts_trainplugin openrts_net_world)
 # Luau: the trains' displays' scripts (docs/train-displays.md, "The canvas").

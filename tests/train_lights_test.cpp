@@ -87,6 +87,38 @@ void test_train() {
     check(!lit[0] && !lit[1] && !lit[2], "a STATIC train shows none");
 }
 
+// A carriage's red lamps at the tail, whichever way it stands (testers
+// 2026-12-28: a consist turned round, then an engine coupled to it).
+void test_tail_lamps() {
+    const simulation::LightWorld day{};
+    formats::WagonDefinition carriage;
+    carriage.lights.push_back(light(0, 0, 0, 3, 0, 0)); // the only lamps most carriages have, at the shape's rear
+    const auto& tail = carriage.lights[0];
+    constexpr float rear = -12.0f, front = 12.0f;
+    using simulation::tail_lamp_turned;
+    check(!tail_lamp_turned(carriage, tail, rear, 4, 5, false), "the last car as it stands: its lamps stay");
+    check(tail_lamp_turned(carriage, tail, rear, 4, 5, true), "the last car turned: its lamps to the free end");
+    check(!tail_lamp_turned(carriage, tail, front, 4, 5, true), "turned, a lamp at the shape's front is at the free end");
+    check(tail_lamp_turned(carriage, tail, rear, 0, 5, false), "the first car as the tail: to its front");
+    check(!tail_lamp_turned(carriage, tail, rear, 0, 5, true), "the first car turned, as the tail: its rear is free");
+    check(!tail_lamp_turned(carriage, tail, rear, 2, 5, true), "in the middle: never");
+    check(!tail_lamp_turned(carriage, tail, rear, 0, 1, true), "a single car: never");
+    check(!tail_lamp_turned(carriage, light(0, 0, 0, 2, 0, 0), rear, 4, 5, true), "a head lamp: as the file has it");
+    check(!tail_lamp_turned(carriage, tail, 0.2f, 4, 5, true), "a lamp over the middle: stays");
+    // The tail of a train running reversed is its first car.
+    check(simulation::car_lights(carriage, 0, 5, TrainKind::player, true, false, day)[0], "reversed, no Unit 4 lamp: the Unit 3 one");
+    check(!simulation::car_lights(carriage, 0, 5, TrainKind::player, false, false, day)[0], "running forward: the first car has none");
+    check(!simulation::car_lights(carriage, 2, 5, TrainKind::player, true, false, day)[0], "reversed: none in the middle");
+    carriage.lights.push_back(light(0, 0, 0, 4, 0, 0));
+    const auto both = simulation::car_lights(carriage, 0, 5, TrainKind::player, true, false, day);
+    check(!both[0] && both[1], "reversed, with a Unit 4 lamp: only that one");
+    formats::WagonDefinition engine;
+    engine.engine.emplace();
+    engine.lights.push_back(light(0, 0, 0, 3, 0, 0));
+    check(!tail_lamp_turned(engine, engine.lights[0], rear, 4, 5, true), "an engine's lamps: as its file has them");
+    check(!simulation::car_lights(engine, 0, 5, TrainKind::ai, true, false, day)[0], "an engine reversed: as RTS");
+}
+
 void test_runner() {
     auto l = light(0, 0, 0, 0, 0, 0);
     l.fade_in = 1.0f;
@@ -111,6 +143,7 @@ void test_runner() {
 int main() {
     test_conditions();
     test_train();
+    test_tail_lamps();
     test_runner();
     std::cout << (failures ? "FAILED" : "train lights tests passed") << '\n';
     return failures ? 1 : 0;

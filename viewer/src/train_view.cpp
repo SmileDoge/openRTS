@@ -8,6 +8,7 @@
 #include <openrts/assets/car_model.hpp>
 #include <openrts/assets/height_field.hpp>
 #include <openrts/assets/model_loader.hpp>
+#include <openrts/assets/tail_disc.hpp>
 #include "car_attach.hpp"
 #include "cargo_view.hpp"
 #include "desks.hpp"
@@ -2027,6 +2028,12 @@ void TrainView::request_models(renderer::ModelLibrary& library) {
 // From the shape: bogie positions and wheel nodes (RTS 0x4F0BC8: BOGIE* and
 // WHEELS* nodes; bogies sorted by z), and the lift that puts the wheels on
 // the rail head.
+bool TrainView::engine_folder(const std::string& folder) {
+    const auto [at, fresh] = engine_folders_.try_emplace(folder, false);
+    if (fresh) at->second = assets::engine_folder(*vfs_, folder);
+    return at->second;
+}
+
 void TrainView::fit_shapes(renderer::ModelLibrary& library) {
     // A far train's shapes are not loaded: looked for again only once the
     // library has made another model.
@@ -2339,7 +2346,11 @@ void TrainView::fit_shapes(renderer::ModelLibrary& library) {
             }
         }
         if (const auto bytes = vfs_->read(formats::shape_description(*vfs_, car.shape))) {
-            const auto details = formats::parse_exterior_details(*bytes);
+            auto details = formats::parse_exterior_details(*bytes);
+            // A freight car without a tail disc of its own: the shared one, at
+            // its ends as the content's (testers 2026-12-28).
+            if (car.definition && assets::takes_shared_tail_disc(*car.definition, details) && !engine_folder(car.folder))
+                for (auto& disc : assets::shared_tail_discs(model->tail_discs())) details.wagon_objects.push_back(std::move(disc));
             if (details.walkable() || details.door_ways()) car.outside = std::make_shared<const formats::ExteriorDetails>(details);
             // A node's own key frames: the ED9M's doors move over frames
             // 0..5 of a 250-frame shape animation.
@@ -14547,7 +14558,10 @@ void TrainView::update_lights(const float elapsed, const glm::vec3& eye) {
             const float level = runner.level;
             if (level <= 0.0f || !body) continue;
             const auto& s = light.states[(std::min)(runner.state, light.states.size() - 1)];
-            const glm::mat4 world = body->transform * car_light_local(light, s, (flags & 16u) != 0);
+            glm::mat4 lamp_local = car_light_local(light, s, (flags & 16u) != 0);
+            if (!out && simulation::tail_lamp_turned(*car.definition, light, lamp_local[3].z, i, each.cars.size(), car.flipped))
+                lamp_local = glm::rotate(glm::mat4{1.0f}, pi, glm::vec3{0.0f, 1.0f, 0.0f}) * lamp_local;
+            const glm::mat4 world = body->transform * lamp_local;
             const glm::vec3 at{world[3]};
             const glm::vec3 forward = glm::normalize(glm::vec3{world[2]});
             // Its colour, in its temperature's hue when one is given (openRTS's ORTSKelvin).
