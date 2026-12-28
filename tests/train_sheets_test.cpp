@@ -271,7 +271,8 @@ void test_texts() {
     sg::TrainPapers c{.train = 7, .part = sg::TrainPapers::Part::cars, .revision = 42, .from = "А", .to = "Б"};
     c.cars = {{.id = 4000000000000ull, .number = "12345678", .name = "Цистерна", .kind = "tanker", .dangerous = true, .tare_kg = 24000, .load_kg = 35000, .cargo = "Нефть", .destination = "Завод",
                .tracks = "4", .action = 2, .consignee = "п", .oversize = "Н", .danger = "3", .note = "«к»", .code = "201005"},
-              {.id = 2, .traction = true}};
+              {.id = 2, .traction = true},
+              {.id = 3, .destination = "Берёзово", .station_code = "523108"}};
     sg::TrainPapers back;
     check(sg::papers_from(sg::papers_text(c), back).empty() && back.train == 7 && back.revision == 42 && back.from == "А" && back.to == "Б" && back.cars == c.cars && !back.same,
           "the cars there and back");
@@ -282,6 +283,9 @@ void test_texts() {
     check(sg::papers_from("{what: \"cars\", train: 7, revision: 1, cars: [[5, \"\", \"Вагон\", \"gondola\", 0, 1, 2, \"Уголь\", \"\", \"\", 0, \"\", \"\", \"\", \"\"]]}", back).empty() &&
               back.cars.size() == 1 && back.cars[0].cargo == "Уголь" && back.cars[0].code.empty(),
           "a server's that knows no codes");
+    check(sg::papers_from("{what: \"cars\", train: 7, revision: 1, cars: [[5, \"\", \"Вагон\", \"gondola\", 0, 1, 2, \"Уголь\", \"\", \"\", 0, \"\", \"\", \"\", \"\", \"161005\"]]}", back).empty() &&
+              back.cars.size() == 1 && back.cars[0].code == "161005" && back.cars[0].station_code.empty(),
+          "a server's that knows no stations' codes");
     sg::TrainPapers l{.train = 7, .part = sg::TrainPapers::Part::locos, .revision = 43};
     l.locos = {{.id = 1, .name = "ЛОК-1", .depot = "ТЧ-1", .metres = 5000000000ll, .trips = {{"2001", "А", "Б", 300, 900, 12500}}}};
     check(sg::papers_from(sg::papers_text(l), back).empty() && back.part == sg::TrainPapers::Part::locos && back.locos == l.locos, "the locomotives there and back");

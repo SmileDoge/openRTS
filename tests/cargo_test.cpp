@@ -270,13 +270,76 @@ void shipped_kinds() {
     }
     const auto* kerosene = kinds.find("kerosene");
     const auto* ammonia = kinds.find("ammonia");
-    check(kerosene && kerosene->loading == cargo_liquid && near(kerosene->density, 800.0f) && kerosene->russian_name == "Керосин", "kerosene: a liquid, 800 kg/m³");
-    check(ammonia && ammonia->loading == cargo_gas && near(ammonia->density, 610.0f) && ammonia->russian_name == "Аммиак", "ammonia: a gas, 610 kg/m³");
+    check(kerosene && kerosene->loading == (cargo_liquid | cargo_tank_oil) && near(kerosene->density, 800.0f) && kerosene->russian_name == "Керосин", "kerosene: a liquid, 800 kg/m³");
+    check(ammonia && ammonia->loading == (cargo_gas | cargo_tank_gas) && near(ammonia->density, 610.0f) && ammonia->russian_name == "Аммиак", "ammonia: a gas, 610 kg/m³");
+}
+
+// Tank cars by what they are for (a tester's request, 2026-12-28): the shipped
+// TankTypes over RTS's WagonTypes, which call every one LIQUID and GAS.
+void tank_types() {
+    using namespace openrts::formats;
+    CargoDescriptions cars;
+    parse_cargo_descriptions(R"(SIMISA@@@@@@@@@@JINX0D0t______
+CargoTypes (
+	WagonType (
+		Name ( "Hopper" ) WagonName ( Pattern ( "*Hopper*e.wag" ) ) LoadingType ( PILE ) Capacity ( 0.5 )
+	)
+	WagonType (
+		Name ( "Tanker" ) WagonName ( Pattern ( "*Tank*e.wag" ) ) LoadingType ( LIQUID ) LoadingType ( GAS ) Capacity ( 0.5 )
+	)
+)
+)",
+                             cars);
+    std::ifstream file(OPENRTS_SOURCE_DIR "/packs/cargo/TRAINS/TRAINSET/DEFAULT/openRTSCargo.dat", std::ios::binary);
+    const std::string bytes{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+    CargoKinds kinds;
+    kinds.add_own(bytes);
+    const auto* before = cars.find("zdsFr_Tanker-0001e.wag");
+    check(before && before->loading == (cargo_liquid | cargo_gas), "without the tank types a tank car is RTS's");
+    cars.add_tanks(bytes);
+    check(cars.tanks.size() == 5, "five tank types: " + std::to_string(cars.tanks.size()));
+    const auto takes = [&](const char* car, const char* kind) {
+        const auto* c = cars.find(car);
+        const auto* k = kinds.find(kind);
+        check(c && k, std::string(car) + ", " + kind + ": known");
+        return c && k && (c->loading & k->loading) != 0;
+    };
+    // The words of the request: vegetable oil into none for chemicals, oil or gas; into a gas tank only gases.
+    for (const char* car : {"rzFr_Tanker-0001e.wag", "R_Tank15-1548_51160927_e.wag", "zdsFr_Tanker-0001e.wag", "mdd_tanker-002e.wag", "mdd_Tanker-003e.wag"})
+        check(!takes(car, "VEGETABLEOIL") && !takes(car, "MILK"), std::string(car) + ": no vegetable oil, no milk");
+    for (const auto& kind : kinds.all())
+        if (kind.loading & cargo_tank) {
+            const bool gas = kind.id == "gas" || kind.id == "AMMONIA" || kind.id == "LIQUIDNITROGEN";
+            check(takes("zdsFr_Tanker-0007e.wag", kind.id.c_str()) == gas, "a gas tank, " + kind.id);
+            check((kind.loading & cargo_tank_for) != 0, kind.id + ": says which tanks it goes into");
+            check(takes("some_Tank_e.wag", kind.id.c_str()), "a tank nobody named takes " + kind.id);
+        }
+    check(takes("rzFr_Tanker-0001e.wag", "oil") && takes("tsrFr_Tanker-0027e.wag", "diesel") && !takes("rzFr_Tanker-0001e.wag", "chemical") &&
+              !takes("rzFr_Tanker-0001e.wag", "gas"),
+          "an oil tank: oil products only");
+    check(takes("mdd_Tanker-001e.wag", "METHANOL") && !takes("mdd_Tanker-001e.wag", "gasoline"), "the methanol tank: chemicals");
+    check(takes("R_Tank15-1412_57234338_e.wag", "SYRUP") && takes("R_Tank15-1412_57234338_e.wag", "VEGETABLEOIL") && !takes("R_Tank15-1412_57234338_e.wag", "chemical"),
+          "the syrup tank: food");
+    const auto* hopper = cars.find("My_Hopper_e.wag");
+    check(hopper && hopper->loading == cargo_pile && hopper == &cars.wagons[0], "a hopper is not touched");
+    // Every rack fills and drains every tank.
+    for (const auto& tank : cars.tanks)
+        for (const std::uint16_t type : {5, 7, 16}) check((pickup_loading(type) & tank.loading) != 0, "a rack works each tank");
+    // A WagonType that says it itself keeps its word.
+    CargoDescriptions own;
+    parse_cargo_descriptions(R"(SIMISA@@@@@@@@@@JINX0D0t______
+CargoTypes ( WagonType ( WagonName ( Pattern ( "zdsFr_Tanker*" ) ) LoadingType ( TANK_FOOD ) ) )
+)",
+                             own);
+    own.add_tanks(bytes);
+    const auto* said = own.find("zdsFr_Tanker-0001e.wag");
+    check(said && said->loading == cargo_tank_food, "a WagonType's own TANK_FOOD stands");
 }
 
 } // namespace
 
 int main() {
+    tank_types();
     wagon_types();
     cargo_objects();
     pickup_shape();

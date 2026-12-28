@@ -77,6 +77,11 @@ std::string note_of(const sg::PaperCar& car) {
     return car.tracks.empty() ? std::string(what) : trf("%s, tracks %s", what, car.tracks.c_str());
 }
 
+// Where it goes: the station with its ЕСР code before it, where the route's author has given one.
+std::string station_of(const sg::PaperCar& car) {
+    return car.station_code.empty() || car.destination.empty() ? car.destination : car.station_code + " " + car.destination;
+}
+
 // Its cargo in full: of one written by its code the server sends the beginning of its name.
 std::string cargo_of(const sg::PaperCar& car) {
     const auto* cargo = etsng::classifier().find(car.code);
@@ -225,7 +230,7 @@ void GraphDesk::draw_consist(const TrainSheet& s) {
     int number = 0;
     for (const auto& car : consist->cars)
         table.rows.push_back({car.traction ? dash : std::to_string(++number), car.number.empty() && car.traction ? or_dash(car.name) : or_dash(car.number), or_dash(kind_name(car.kind)),
-                              tonnes_or_dash(car.load_kg), tonnes_or_dash(car.tare_kg), or_dash(car.destination), or_dash(car.code), or_dash(cargo_of(car)), or_dash(car.consignee),
+                              tonnes_or_dash(car.load_kg), tonnes_or_dash(car.tare_kg), or_dash(station_of(car)), or_dash(car.code), or_dash(cargo_of(car)), or_dash(car.consignee),
                               or_dash(car.oversize), !car.danger.empty() ? car.danger : car.dangerous ? std::string(tr("yes (dangerous cargo)")) : dash, note_of(car)});
     table.marked = [&](const std::size_t r) { return p.marked.contains(consist->cars[r].id); };
     table.click = [&](const std::size_t r) {
@@ -385,11 +390,13 @@ void GraphDesk::draw_destinations(const TrainSheet& s, const ImVec2 room) {
     if (!consist) return;
     std::vector<std::string> order; // as they come from the head; those of no destination last
     std::map<std::string, Sum> sums;
+    std::map<std::string, std::string> coded; // a station's code: its name as the first car has it, however the others write it
     Sum all;
     for (const auto& car : consist->cars) {
         if (car.traction) continue;
-        if (!car.destination.empty() && !sums.contains(car.destination)) order.push_back(car.destination);
-        sums[car.destination].add(car);
+        const auto station = car.station_code.empty() ? station_of(car) : coded.try_emplace(car.station_code, station_of(car)).first->second;
+        if (!station.empty() && !sums.contains(station)) order.push_back(station);
+        sums[station].add(car);
         all.add(car);
     }
     if (sums.contains({})) order.emplace_back();

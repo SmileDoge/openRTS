@@ -4,6 +4,7 @@ Comment ( openRTS's own bulk cargo kinds (docs/cargo.md). RTS's own are built in
           Density: kg/m3 of the cargo heaped (testers' figures). Pile: its heap's shape, 0 flat .. 1 steep.
           Texture: GLOBAL/TEXTURES/<Texture>1.ace, else <Texture>.ace (as RTS's RTSCargo_<cargo>1.ace).
           LIQUID and GAS go into tank cars and show no heap: no Pile, no Texture.
+          TANK_OIL, TANK_CHEMICAL, TANK_FOOD, TANK_WATER, TANK_GAS beside them: the tank cars it may go into (TankTypes below).
           A kind's number (saves, network) is its place here: add new ones at the end. )
 
 CargoTypes (
@@ -129,69 +130,127 @@ CargoTypes (
 		Name ( "Kerosene" )
 		RussianName ( "Керосин" )
 		Density ( 800 )
-		LoadingType ( LIQUID )
+		LoadingType ( LIQUID TANK_OIL )
 	)
 	Cargo (
 		ID ( BITUMEN )
 		Name ( "Bitumen" )
 		RussianName ( "Битум" )
 		Density ( 1200 )
-		LoadingType ( LIQUID )
+		LoadingType ( LIQUID TANK_OIL )
 	)
 	Cargo (
 		ID ( LIQUIDNITROGEN )
 		Name ( "Liquid nitrogen" )
 		RussianName ( "Жидкий азот" )
 		Density ( 808 )
-		LoadingType ( LIQUID )
+		LoadingType ( LIQUID TANK_GAS )
 	)
 	Cargo (
 		ID ( METHANOL )
 		Name ( "Methanol" )
 		RussianName ( "Метанол" )
 		Density ( 792 )
-		LoadingType ( LIQUID )
+		LoadingType ( LIQUID TANK_CHEMICAL )
 	)
 	Cargo (
 		ID ( RESIN )
 		Name ( "Resin" )
 		RussianName ( "Смола" )
 		Density ( 1050 )
-		LoadingType ( LIQUID )
+		LoadingType ( LIQUID TANK_OIL TANK_CHEMICAL )
 	)
 	Cargo (
 		ID ( VEGETABLEOIL )
 		Name ( "Vegetable oil" )
 		RussianName ( "Растительное масло" )
 		Density ( 920 )
-		LoadingType ( LIQUID )
+		LoadingType ( LIQUID TANK_FOOD )
 	)
 	Cargo (
 		ID ( SYRUP )
 		Name ( "Syrup" )
 		RussianName ( "Патока" )
 		Density ( 1400 )
-		LoadingType ( LIQUID )
+		LoadingType ( LIQUID TANK_FOOD )
 	)
 	Cargo (
 		ID ( MILK )
 		Name ( "Milk" )
 		RussianName ( "Молоко" )
 		Density ( 1030 )
-		LoadingType ( LIQUID )
+		LoadingType ( LIQUID TANK_FOOD )
 	)
 	Cargo (
 		ID ( WINE )
 		Name ( "Wine materials" )
 		RussianName ( "Виноматериалы" )
 		Density ( 1000 )
-		LoadingType ( LIQUID )
+		LoadingType ( LIQUID TANK_FOOD )
 	)
 	Cargo (
 		ID ( AMMONIA )
 		Name ( "Ammonia" )
 		RussianName ( "Аммиак" )
 		Density ( 610 )
-		LoadingType ( GAS )
+		LoadingType ( GAS TANK_GAS )
+	)
+)
+
+Comment ( What tank cars are for, by their files: RTS calls every one LIQUID and GAS. The first that matches counts.
+          A tank car none names takes any LIQUID and GAS, as in RTS. For your own cars: a WagonType of
+          RTSCargoCustom.dat with LoadingType ( TANK_OIL ) and so on. )
+
+TankTypes (
+	TankType (
+		Name ( "Gas" )
+		WagonName (
+			Pattern ( "zdsFr_Tanker*" )
+			Pattern ( "mdd_Tanker-002*" )
+			Pattern ( "mdd_Tanker-005*" )
+		)
+		LoadingType ( TANK_GAS )
+	)
+	TankType (
+		Name ( "Chemicals" )
+		WagonName (
+			Pattern ( "R_Tank15-1403*" )
+			Pattern ( "R_Tank15-1412_57032849*" )
+			Pattern ( "R_Tank15-1412_57168536*" )
+			Pattern ( "R_Tank15-1412_59722157*" )
+			Pattern ( "R_Tank15-1525*" )
+			Pattern ( "R_Tank15-1548*" )
+			Pattern ( "mdd_Tanker-001*" )
+		)
+		LoadingType ( TANK_CHEMICAL )
+	)
+	TankType (
+		Name ( "Food" )
+		WagonName (
+			Pattern ( "R_Tank15-1412_57234338*" )
+		)
+		LoadingType ( TANK_FOOD )
+	)
+	TankType (
+		Name ( "Water" )
+		WagonName (
+			Pattern ( "mdd_Tanker-003*" )
+			Pattern ( "tsrfire_Tanker*" )
+		)
+		LoadingType ( TANK_WATER )
+	)
+	TankType (
+		Name ( "Oil products" )
+		WagonName (
+			Pattern ( "rzFr_Tanker*" )
+			Pattern ( "tsrFr_Tanker*" )
+			Pattern ( "mdd_Tanker-004*" )
+			Pattern ( "mdd_Tanker-006*" )
+			Pattern ( "mdd_Tanker-007*" )
+			Pattern ( "mdd_Tanker-008*" )
+			Pattern ( "mdd_Tanker-009*" )
+			Pattern ( "mdd_Tanker-010*" )
+		)
+		LoadingType ( TANK_OIL )
 	)
 )

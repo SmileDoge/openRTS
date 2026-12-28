@@ -272,7 +272,10 @@ void read_item(Tokenizer& tokens, const std::string& keyword, TrackDatabase& dat
         } else if (equals_ignore_case(name, "PlatformName") || equals_ignore_case(name, "SidingName")) {
             if (!list.empty()) item.name = list[0];
         } else if (equals_ignore_case(name, "Station")) {
-            if (!list.empty()) item.station = list[0];
+            if (!list.empty()) {
+                item.station = list[0];
+                item.station_code = take_station_code(item.station);
+            }
         }
     });
     if (!has_id) return;
@@ -281,6 +284,27 @@ void read_item(Tokenizer& tokens, const std::string& keyword, TrackDatabase& dat
 }
 
 } // namespace
+
+std::string take_station_code(std::string& station) {
+    const auto end = station.find_last_not_of(" \t");
+    if (end == std::string::npos || station[end] != ']') return {};
+    const auto open = station.rfind('[');
+    if (open == std::string::npos || open == 0 || (end - open - 1 != 5 && end - open - 1 != 6)) return {};
+    for (auto i = open + 1; i < end; ++i)
+        if (station[i] < '0' || station[i] > '9') return {};
+    const auto name = station.find_last_not_of(" \t", open - 1);
+    if (name == std::string::npos) return {};
+    auto code = station.substr(name + 1);
+    station.resize(name + 1);
+    return code;
+}
+
+std::string station_code_figures(const std::string_view code) {
+    std::string out;
+    for (const char c : code)
+        if (c >= '0' && c <= '9') out += c;
+    return out;
+}
 
 const char* to_string(const TrackItemKind kind) noexcept {
     switch (kind) {
@@ -430,7 +454,7 @@ void put_item(std::string& out, const TrackItem& item) {
     case TrackItemKind::platform:
         put(out, "\t\t\tPlatformTrItemData ( %08x %u )\r\n", item.item_flags, item.linked);
         out += "\t\t\tPlatformName ( " + quoted(item.name) + " )\r\n";
-        out += "\t\t\tStation ( " + quoted(item.station) + " )\r\n";
+        out += "\t\t\tStation ( " + quoted(item.station + item.station_code) + " )\r\n";
         put(out, "\t\t\tPlatformMinWaitingTime ( %u )\r\n", item.min_wait);
         put(out, "\t\t\tPlatformNumPassengersWaiting ( %u )\r\n", item.passengers);
         break;

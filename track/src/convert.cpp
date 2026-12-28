@@ -814,7 +814,7 @@ TrackConversion track_scene_from_msts(const formats::TrackDatabase& tdb, const f
             } else {
                 auto& platform = o.add<TrackPlatform>();
                 set(platform);
-                platform.station = first.station;
+                platform.station = first.station + first.station_code;
                 platform.min_wait = first.min_wait;
                 platform.passengers = first.passengers;
                 ++result.platforms;

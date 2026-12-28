@@ -175,7 +175,7 @@ void test_names() {
     check(all.suits(at("Котельная п.2 (выгр. торфа)"), load("coal"), Action::unload) == Fit::other, "and not coal");
     check(all.suits(at("Стройка п.3 (выгр. глины)"), load("coal"), Action::unload) == Fit::unsure, "a cargo the game has none of: any, not surely");
     const auto base = at("База п.4 (слив керосина)");
-    check(base < all.all().size() && all.all()[base].takes_loading == (formats::cargo_liquid | formats::cargo_gas), "the crane beside a rack is no part of it");
+    check(base < all.all().size() && all.all()[base].takes_loading == formats::cargo_tank, "the crane beside a rack is no part of it");
     const auto boxes = [&](const char* id) { return industry::CarSpec{.loading = formats::cargo_box, .loads = {{.object = id, .loading = formats::cargo_box}}}; };
     check(all.suits(at("Мельница п.5 (выгр. муки)"), boxes("muka"), Action::unload) == Fit::sure
               && all.suits(at("Мельница п.5 (выгр. муки)"), boxes("mebel"), Action::unload) == Fit::other,

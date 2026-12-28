@@ -24,7 +24,7 @@ constexpr float standing_speed = 0.05f;
     return load.object.empty();
 }
 
-constexpr std::uint32_t poured = formats::cargo_pile | formats::cargo_liquid | formats::cargo_gas;
+constexpr std::uint32_t poured = formats::cargo_poured;
 
 // Two ids of the cargo files, any case.
 [[nodiscard]] bool same_id(const std::string_view a, const std::string_view b) {
@@ -245,7 +245,7 @@ std::optional<int> CarCargo::area_at(float z, float margin) const {
     if (description_->areas.empty()) return 0;
     for (std::size_t i = 0; i < description_->areas.size(); ++i) {
         const auto& area = description_->areas[i];
-        if (area.loading && !(area.loading & (formats::cargo_pile | formats::cargo_liquid | formats::cargo_gas))) continue;
+        if (area.loading && !(area.loading & poured)) continue;
         if (z >= area.box.low[2] - margin && z <= area.box.high[2] + margin) return static_cast<int>(i + 1);
     }
     return std::nullopt;
@@ -474,7 +474,7 @@ std::optional<CarLoad> CarCargo::take_consist_load(const formats::ConsistFreight
     if (freight.cargo_type.empty()) return refuse("");
     if (!kind) return refuse("no such kind of cargo");
     // Mail, luggage, metal: no pickup pours them, they come as objects.
-    if (!(kind->loading & (formats::cargo_pile | formats::cargo_liquid | formats::cargo_gas))) return refuse("");
+    if (!(kind->loading & poured)) return refuse("");
     if (!description_) return refuse(no_loading);
     if (!(loading() & kind->loading)) return refuse(not_taken); // the pickups' own test (Pickup::step)
     float mass = (std::max)(freight.mass, 0.0f);

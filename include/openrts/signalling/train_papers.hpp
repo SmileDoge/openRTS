@@ -38,6 +38,9 @@ struct PaperCar {
     // wrote by a code has `cargo` as the beginning of its name there, car_text_limit characters of it,
     // for the consoles that know no codes: the others show the classifier's name.
     std::string code;
+    // The destination station's ЕСР code, where the route's author has written it on its platform's marker
+    // (formats::take_station_code). Empty: not written, or a server of 0.80.1 or older.
+    std::string station_code;
     friend bool operator==(const PaperCar&, const PaperCar&) = default;
 };
 

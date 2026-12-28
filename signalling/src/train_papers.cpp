@@ -146,7 +146,9 @@ std::string papers_text(const TrainPapers& c) {
                          canon::text(car.oversize),
                          canon::text(car.danger),
                          canon::text(car.note)};
-            if (!car.code.empty()) row.items.push_back(canon::text(car.code)); // an older console passes it over
+            // An older console passes them over.
+            if (!car.code.empty() || !car.station_code.empty()) row.items.push_back(canon::text(car.code));
+            if (!car.station_code.empty()) row.items.push_back(canon::text(car.station_code));
             rows.items.push_back(std::move(row));
         }
         canon::put(v, "cars", std::move(rows));
@@ -201,7 +203,8 @@ std::string papers_from(const std::string_view text, TrainPapers& out) {
                               .oversize = word(12),
                               .danger = word(13),
                               .note = word(14),
-                              .code = row.items.size() > 15 ? word(15) : std::string()});
+                              .code = row.items.size() > 15 ? word(15) : std::string(),
+                              .station_code = row.items.size() > 16 ? word(16) : std::string()});
         }
     if (const Value* rows = v.find("locos"); rows && rows->is_array())
         for (std::size_t i = 0; i < rows->items.size() && i < most_cars; ++i) {

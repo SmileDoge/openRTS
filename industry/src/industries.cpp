@@ -20,9 +20,6 @@ namespace openrts::industry {
 namespace {
 
 using formats::cargo_container;
-using formats::cargo_gas;
-using formats::cargo_liquid;
-using formats::cargo_pile;
 
 constexpr double group_reach = 500.0;     // m between spots: one industry's tracks of one purpose
 constexpr double unlabelled_reach = 150.0; // the same for pickups by no label
@@ -417,7 +414,7 @@ Industries::Industries(const simulation::TrackNetwork& network, std::vector<Plac
             const auto any = named_cargo(said, ~std::uint32_t{0}, directed, kinds, objects, {});
             const bool bulk = !any.kinds.empty() && any.loading == 0 && any.objects.empty() && std::all_of(any.kinds.begin(), any.kinds.end(), [&](const auto code) {
                                   const auto* k = kinds.find(code);
-                                  return k && (k->loading & ~std::uint32_t{cargo_pile | cargo_liquid | cargo_gas}) == 0;
+                                  return k && (k->loading & ~formats::cargo_poured) == 0;
                               });
             if (bulk && others) {
                 std::erase_if(own, [&](const auto i) { return ability(pickups_[i].description.type).crane; });

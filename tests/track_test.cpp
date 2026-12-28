@@ -368,7 +368,25 @@ void test_profile() {
           "the elements stay with the track as the train moves");
 }
 
+// A station's ЕСР code on its platform's marker (docs/cargo.md): off the name, kept for the writer.
+void test_station_codes() {
+    const auto taken = [](std::string name, const std::string& left, const std::string& code) {
+        const auto got = formats::take_station_code(name);
+        return name == left && formats::station_code_figures(got) == code;
+    };
+    check(taken("Берёзово [523108]", "Берёзово", "523108") && taken("Берёзово[52310] ", "Берёзово", "52310"), "five or six figures in brackets at the end");
+    check(taken("Лугова[1520]", "Лугова[1520]", "") && taken("Парк [Южный]", "Парк [Южный]", "") && taken("[523108]", "[523108]", "") && taken("А [523108] Б", "А [523108] Б", "") &&
+              taken("Берёзово 523108", "Берёзово 523108", "") && taken("", "", ""),
+          "a gauge, words, a code with no name or in the middle: the name as it is");
+    const auto db = formats::parse_track_database(R"(TrackDB ( TrItemTable ( 1
+        PlatformItem ( TrItemId ( 0 ) TrItemSData ( 10 00000006 ) PlatformTrItemData ( 00000000 1 )
+            PlatformName ( "1П" ) Station ( "Берёзово [523108]" ) PlatformMinWaitingTime ( 60 ) PlatformNumPassengersWaiting ( 5 ) ) ) ))");
+    check(db.items.size() == 1 && db.items[0].station == "Берёзово" && db.items[0].station_code == " [523108]", "read: the name without its code");
+    check(formats::write_track_database(db).find("Station ( \"Берёзово [523108]\" )") != std::string::npos, "written back as it was");
+}
+
 int main() {
+    test_station_codes();
     test_profile();
     test_formats();
     test_geometry();

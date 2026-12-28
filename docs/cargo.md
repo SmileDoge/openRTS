@@ -429,6 +429,37 @@ to its places on the track.
   stock is its CargoTable's mass of its cargo, else unlimited; its points
   share it.
 
+## Tank cars by what they are for
+
+**openRTS's own** (2026-12-28, a tester's request): in RTS any tank car
+takes any liquid and any gas. Here a tank car may be for one sort of
+cargo, and takes only what suits it:
+
+| For | The word in the files | What it takes |
+|---|---|---|
+| oil products | `TANK_OIL` | oil, mazut, diesel, gasoline, kerosene, bitumen, resin |
+| chemicals | `TANK_CHEMICAL` | chemicals, methanol, alcohol, resin |
+| food | `TANK_FOOD` | vegetable oil, syrup, milk, wine, alcohol, water |
+| water | `TANK_WATER` | water |
+| gas | `TANK_GAS` | gas, ammonia, liquid nitrogen |
+
+- What the installation's tank cars are for is in `openRTSCargo.dat`, the
+  block `TankTypes`: `TankType ( WagonName ( Pattern ( "zdsFr_Tanker*" ) )
+  LoadingType ( TANK_GAS ) )`, by the cars' own lettering and paint. The
+  first that matches counts.
+- **A tank car nothing is said of takes everything**, as in RTS.
+- For a car of your own: a `WagonType` in `RTSCargoCustom.dat` with
+  `LoadingType ( TANK_OIL )` in place of `LIQUID` and `GAS`.
+- A cargo has the words beside its `LIQUID` or `GAS`: `LoadingType ( LIQUID
+  TANK_FOOD )`. A liquid without them goes only into tanks for nothing in
+  particular.
+- It is checked wherever the loading type was: the rack, a consist's cargo
+  from the `.con` and the consist editor, the cargo given when a train is
+  placed, the industries. A cargo a car already has (in a save) stays, and
+  any rack drains it.
+
+Code: `formats/src/cargo.cpp` (`CargoDescriptions::add_tanks`).
+
 ## The ЕТСНГ codes
 
 **openRTS's own** (2026-12-27): the railways' cargo classifier, 5019 cargoes
@@ -461,6 +492,24 @@ the server: there is no file of it beside the programs.
   know the codes.
 
 Checked by `tests/etsng_test.cpp`: each code, the search, each kind's code.
+
+## The stations' ЕСР codes
+
+**openRTS's own** (2026-12-28, the testers' request; for the time being,
+until the editor has a field of its own for it): a station's code is
+written after its name on a platform's marker, in square brackets:
+`Station ( "Берёзово [523108]" )`, five or six figures. In the map editor
+it goes into the platform's field "The station".
+
+- A player sees the name without it: it is taken off as the track database
+  is read (`formats::take_station_code`) and written back as it was.
+- The wagon list shows it before the destination station, «523108
+  Берёзово», among the cars and in the sums by destination. The station is
+  found by its name, however the dispatcher has written it (case, spaces).
+- No code: what is written stays, a name or a short form.
+- One marker of a station is enough; where several have different ones, the
+  first in the track database counts.
+- The original RTS does not know the brackets and shows the name whole.
 
 ## Drawing
 

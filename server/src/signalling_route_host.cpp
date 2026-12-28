@@ -83,6 +83,7 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
     std::vector<std::uint32_t> tail_first;        // those that run with their first car behind
     std::map<std::uint32_t, std::vector<sim::TrainWork>> works; // by train: where its cars go
     TrainSheets sheets; // the trains' cars and locomotives, for the consoles' cards
+    std::map<std::string, std::string> station_codes; // the ЕСР codes on the platforms' markers, by sg::station_key
     std::map<std::uint32_t, std::size_t> sheet_cars; // by train: how many cars it had when `sheets` looked at it last
     double sheets_at = -1.0; // when they all were, seconds after the session's start
     double clock = 0.0, people_at = 0.0; // real seconds
@@ -1244,6 +1245,8 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
             answer = sheets.locos(ask.train, locos);
         } else {
             answer = sheets.cars(ask.train, cars);
+            for (auto& car : answer.cars)
+                if (const auto it = station_codes.find(sg::station_key(car.destination)); it != station_codes.end()) car.station_code = it->second;
         }
         answer.revision = papers_revision(answer);
         answer.same = !ask.writes() && ask.seen == answer.revision;
@@ -1733,6 +1736,8 @@ std::unique_ptr<SignallingRouteHost> SignallingRouteHost::start(GameServer& game
     impl.data = data;
     impl.route = route;
     impl.line = built.line;
+    for (const auto& item : network.database().items)
+        if (!item.station_code.empty()) impl.station_codes.try_emplace(sg::station_key(item.station), formats::station_code_figures(item.station_code));
     const auto& in = impl.infra();
     // The line as the consoles take it: the same texts a console will read are read here first.
     // What they give is the line the room keeps; where they do not give the same graph (a fault
