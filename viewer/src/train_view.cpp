@@ -15874,6 +15874,7 @@ SavpeTimetableWindow::Now TrainView::savpe_window_now() {
     const auto* stations = savpe_window_station_made_ != savpe_made_ && savpe_window_.is_open() ? savpe_station_names(false) : nullptr;
     if (stations) {
         auto marked = stops;
+        for (const auto& pass : savpe_->passes()) marked.push_back(savpe_->all_stops()[pass.stop]); // after the train's own
         simulation::savpe_mark_halts(marked, *stations);
         savpe_window_station_.assign(marked.size(), 0);
         for (std::size_t i = 0; i < marked.size(); ++i) savpe_window_station_[i] = marked[i].station ? 1 : 0;
@@ -15882,14 +15883,29 @@ SavpeTimetableWindow::Now TrainView::savpe_window_now() {
     const auto lengths = savpe_->lengths();
     const auto& arrival = savpe_->arrival();
     const auto& departure = savpe_->departure();
-    for (std::size_t i = 0; i < stops.size() && i < along.size(); ++i)
+    const auto station = [&](const std::size_t marked, const simulation::SavpeStop& stop) {
+        return marked < savpe_window_station_.size() && savpe_window_station_made_ == savpe_made_ ? savpe_window_station_[marked] != 0 : stop.station;
+    };
+    // The platforms gone through, each before the stop it lies before.
+    const auto& passes = savpe_->passes();
+    std::size_t pass = 0;
+    for (std::size_t i = 0; i < stops.size() && i < along.size(); ++i) {
+        for (; pass < passes.size() && passes[pass].before <= i; ++pass) {
+            const auto& stop = savpe_->all_stops()[passes[pass].stop];
+            now.stops.push_back({.name = stop.name,
+                                 .station = station(stops.size() + pass, stop),
+                                 .along = savpe_->all_along()[passes[pass].stop],
+                                 .length = stop.length,
+                                 .departure = passes[pass].passing,
+                                 .through = true});
+        }
         now.stops.push_back({.name = stops[i].name,
-                             .station = i < savpe_window_station_.size() && savpe_window_station_made_ == savpe_made_ ? savpe_window_station_[i] != 0
-                                                                                                                      : stops[i].station,
+                             .station = station(i, stops[i]),
                              .along = along[i],
                              .length = i < lengths.size() ? lengths[i] : stops[i].length,
                              .arrival = i < arrival.size() ? arrival[i] : -1.0,
                              .departure = i < departure.size() ? departure[i] : -1.0});
+    }
     return now;
 }
 
@@ -16169,6 +16185,19 @@ void TrainView::open_savpe_maker() {
     source.voices = savpe_->voices_text();
     source.voice_choices = savpe_->voice_choices(*vfs_);
     source.file = savpe_timetables_file();
+    // Its ticks and voice as they were left (the viewer's state), read once.
+    if (!savpe_maker_remembered_) {
+        savpe_maker_remembered_ = true;
+        const auto flag = [](const char* key) -> std::optional<bool> {
+            const auto text = remembered(key);
+            return text ? std::optional(*text == "1") : std::nullopt;
+        };
+        savpe_maker_.set_settings({.voice = remembered("savpe_maker_voice"),
+                                   .doors_first = flag("savpe_maker_doors_first"),
+                                   .terminus_ahead = flag("savpe_maker_terminus_ahead"),
+                                   .strict = flag("savpe_maker_strict"),
+                                   .express = flag("savpe_maker_express")});
+    }
     savpe_maker_.open(std::move(source), savpe_timetable_ ? &*savpe_timetable_ : nullptr);
 }
 
@@ -16180,6 +16209,16 @@ void TrainView::draw_savpe_maker() {
         savpe_chosen_ = true;
         if (savpe_panel_) savpe_panel_->set_train(savpe_timetable_->number);
         std::cout << trf("САВПЭ: train %u made and saved; it goes by it now", savpe_timetable_->number) << '\n';
+    }
+    if (savpe_maker_.settings_changed()) {
+        const auto& chosen = savpe_maker_.settings();
+        if (chosen.voice) remember("savpe_maker_voice", *chosen.voice);
+        const std::pair<const char*, std::optional<bool>> flags[] = {{"savpe_maker_doors_first", chosen.doors_first},
+                                                                     {"savpe_maker_terminus_ahead", chosen.terminus_ahead},
+                                                                     {"savpe_maker_strict", chosen.strict},
+                                                                     {"savpe_maker_express", chosen.express}};
+        for (const auto& [key, value] : flags)
+            if (value) remember(key, *value ? "1" : "0");
     }
 }
 

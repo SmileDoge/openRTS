@@ -284,6 +284,7 @@ struct SavpeVoiceChoice {
     std::string name;
     std::vector<std::uint8_t> says;  // per stop: said by this voice (the main one: said at all)
     std::vector<std::uint8_t> fixed; // per stop: leaving for it is told with no separate phrases to turn (SavpeDevice::doors_can_lead)
+    bool foretells = true;           // it has a "перед конечной" to tell of the last stop ahead with
 };
 [[nodiscard]] std::vector<SavpeVoiceChoice> savpe_voice_choices(std::vector<SavpeStop> stops, const std::vector<SavpeVoiceLine>& lines,
                                                                 const std::optional<core::VirtualPath>& script_folder, const core::Vfs& vfs,
@@ -475,6 +476,9 @@ public:
     void set_express(bool express) noexcept { express_ = express; }
     // "Двери закрываются" before the next stop (SavpeTimetable::doors_first).
     void set_doors_first(bool doors_first) noexcept { doors_first_ = doors_first; }
+    // The last stop told of ahead (SavpeTimetable::terminus_ahead); not: all
+    // of it as the train arrives, without "перед конечной".
+    void set_terminus_ahead(bool ahead) noexcept { terminus_ahead_ = ahead; }
     // Leaving for stop `next` can have the doors first: it is made of
     // parts, and is no last stop's.
     [[nodiscard]] bool doors_can_lead(std::size_t next) const noexcept;
@@ -520,7 +524,8 @@ public:
     // Leaving for the last stop: "конечная" before the doors. The last stop
     // ahead (terminus_files, own voices with "перед конечной" only): that,
     // its name, "вещи"; its arrival is then the name and "конечная", and all
-    // four when it was not told of ahead.
+    // four when it was not told of ahead. By the player's choice not ahead
+    // (set_terminus_ahead): on arriving its name, "конечная", "вещи".
     [[nodiscard]] std::vector<std::string> welcome_files() const;
     [[nodiscard]] std::vector<std::string> departure_files(std::size_t next) const;
     [[nodiscard]] std::vector<std::string> arrival_files(std::size_t stop) const;
@@ -535,6 +540,7 @@ private:
     std::vector<SavpeStop> left_out_;    // the timetable's stops passed: "кроме" them
     bool express_ = false;
     bool doors_first_ = false;
+    bool terminus_ahead_ = true;
     std::vector<std::uint8_t> arrived_;  // arrival said
     std::vector<std::uint8_t> departed_; // the departure towards it said
     std::vector<std::uint8_t> stood_;    // the train stood at it

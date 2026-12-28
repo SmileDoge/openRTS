@@ -160,6 +160,18 @@ void device_checks() {
                   "a long platform right behind the stop before: one announcement at its beginning (" + std::to_string(said.size()) + ")");
             stops = usual;
         }
+        // Not ahead, by the player's choice (testers 2026-12-28).
+        {
+            SavpeDevice train(stops, {1000.0, 3000.0, 6000.0}, phrases);
+            train.set_terminus_ahead(false);
+            std::vector<std::pair<double, SavpeAnnouncement>> last;
+            for (double at = 3300.0; at < 5995.0; at += 2.0)
+                for (auto& a : train.update(at, 20.0f, 0.1f))
+                    if (a.stop == 2) last.emplace_back(at, std::move(a));
+            check(last.size() == 1 && last[0].second.kind == Kind::arrival && std::abs(last[0].first - 5800.0) < 3.0 &&
+                      last[0].second.files == Files{"c.wav", "konech.wav", "veschi.wav"},
+                  "not told of ahead: its name, конечная, вещи on arriving");
+        }
         // No "перед конечной": as before.
         auto without = phrases;
         without.before_terminus.clear();
@@ -510,6 +522,41 @@ void timetable_checks() {
               s[2].arrival == savpe_round_arrival(43200.0 + savpe_running_time(flat, 0.0, 5000.0, 0.0, 0.0f, savpe_strict) + savpe_brake_test + savpe_red_ahead),
           "an unticked stop passed at speed; the only way: both minutes");
     {
+        // When it goes through it (testers 2026-12-28): at the limit's pace,
+        // the brakes tried before, the red signal after, the rounding spread.
+        const double places[] = {2000.0};
+        const auto times = savpe_running_times(flat, 0.0, 5000.0, 0.0, 0.0f, savpe_strict, nullptr, places);
+        const double whole = savpe_running_time(flat, 0.0, 5000.0, 0.0, 0.0f, savpe_strict);
+        check(times.size() == 2 && times[1] == whole && times[0] > 0.0 && times[0] < whole &&
+                  times[0] < savpe_running_time(flat, 0.0, 2000.0, 0.0, 0.0f, savpe_strict),
+              "a place on the way: sooner than a stop there");
+        const double pace = (s[2].arrival - 43200.0 - savpe_brake_test - savpe_red_ahead) / whole;
+        check(pace >= 1.0 - 5.0 / whole && s[1].passing == std::round(43200.0 + savpe_brake_test + times[0] * pace), "gone through: its time");
+        check(s[0].passing < 0.0 && s[2].passing < 0.0, "a stop made has none");
+        // A later arrival by hand: laterer all the way; one before the train can be there: still between the two.
+        auto later = timetable;
+        later.stops[2].set_arrival = s[2].arrival + 600.0;
+        savpe_make_times(later, along, flat, 0.0, 0.0f);
+        check(later.stops[1].passing > s[1].passing + 60.0 && later.stops[1].passing < later.stops[2].arrival, "an arrival by hand: with it");
+        later.stops[2].set_arrival = 43200.0 + 60.0;
+        savpe_make_times(later, along, flat, 0.0, 0.0f);
+        check(later.stops[1].passing > 43200.0 && later.stops[1].passing < 43260.0, "too early an arrival by hand: between them all the same");
+        double was_at = later.stops[1].passing;
+        bool rising = true;
+        for (int more = 5; more <= 900; more += 5) {
+            later.stops[2].set_arrival = 43260.0 + more;
+            savpe_make_times(later, along, flat, 0.0, 0.0f);
+            rising = rising && later.stops[1].passing >= was_at && later.stops[1].passing - was_at <= 5.0;
+            was_at = later.stops[1].passing;
+        }
+        check(rising, "and evenly later with it");
+        // Not between two stops made: none.
+        later.stops[0].stops = false;
+        later.stops[1].stops = true;
+        savpe_make_times(later, along, flat, 0.0, 0.0f);
+        check(later.stops[0].passing < 0.0, "before the first stop made: none");
+    }
+    {
         // On 30 s: down when less than 5 s past, else up (testers 2026-12-21).
         const double at = 14.0 * 3600.0 + 5.0 * 60.0;
         check(savpe_round_arrival(at) == at && savpe_round_arrival(at + 3.0) == at && savpe_round_arrival(at + 4.9) == at &&
@@ -539,6 +586,9 @@ void timetable_checks() {
               back[0].stops.size() == 3 && back[0].stops[1].name == "Б\tэто" && !back[0].stops[1].stops && back[0].stops[2].arrival == s[2].arrival &&
               back[0].stops[0].station && !back[0].stops[1].station && std::abs(back[0].stops[2].km - 15.0f) < 0.01f,
           "the file written and read back");
+    check(s[1].passing > 0.0 && back[0].stops[1].passing == s[1].passing && back[0].stops[0].passing < 0.0 && back[0].stops[2].passing < 0.0 &&
+              back[0].terminus_ahead && text.find("terminus\t") == std::string::npos,
+          "the passing time in the file, the last stop ahead by default");
     {
         // How it is announced (testers 2026-12-27): lines of their own, only
         // when not the usual; a file without them is as before.
@@ -548,9 +598,11 @@ void timetable_checks() {
         other.number = 7163;
         other.voice = "Женский голос";
         other.doors_first = true;
+        other.terminus_ahead = false;
         const auto two_text = savpe_write_timetables({timetable, other});
         const auto two = savpe_read_timetables(two_text);
         check(two.size() == 2 && two[0].voice.empty() && !two[0].doors_first && two[1].voice == "Женский голос" && two[1].doors_first &&
+                  two[0].terminus_ahead && !two[1].terminus_ahead &&
                   two[1].stops.size() == 3 && two[1].start == other.start,
               "each train its own voice and order");
         // As an older openRTS reads it: a line it does not know, skipped.

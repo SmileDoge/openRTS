@@ -43,6 +43,7 @@ void check(const bool ok, const std::string& what) {
 }
 
 constexpr const char* doors_label = "«Двери закрываются» before the next stop##savpe_doors";
+constexpr const char* terminus_label = "«Перед конечной» 1 km ahead##savpe_terminus";
 constexpr const char* voice_label = "Voice##savpe_voice";
 
 struct Ui {
@@ -92,6 +93,7 @@ struct Ui {
         return std::nullopt;
     }
     [[nodiscard]] std::optional<ImVec2> doors() { return find(window(), ImHashStr("##box", 0, ImHashStr(doors_label, 0, window()->ID)), 16.0f); }
+    [[nodiscard]] std::optional<ImVec2> terminus() { return find(window(), ImHashStr("##box", 0, ImHashStr(terminus_label, 0, window()->ID)), 16.0f); }
     [[nodiscard]] std::optional<ImVec2> voice() { return find(window(), ImHashStr(voice_label, 0, window()->ID)); }
     // The voice's list opened, its row `index` clicked.
     bool choose(const int index, const char* shown) {
@@ -268,6 +270,69 @@ int main(const int argc, char** argv) {
             fresh.open(source(file, "другой.pat"), &*of(6102));
             check(fresh.draft().voice.empty() && !fresh.draft().doors_first, "but not for another path: that was no choice");
         }
+        // Unless the choice was kept in the settings (testers 2026-12-28).
+        check(ui.maker.settings_changed() && !ui.maker.settings_changed(), "a choice made: to be kept, told once");
+        const auto kept = ui.maker.settings();
+        check(kept.voice == std::string() && kept.doors_first == false && !kept.terminus_ahead && !kept.strict && !kept.express, "what was chosen, no more");
+    }
+    {
+        Ui ui;
+        ui.maker.open(source(file), nullptr);
+        ui.step(3);
+        check(ui.maker.draft().terminus_ahead && ui.maker.draft().strict && !ui.maker.settings_changed(), "opened first: the last stop ahead, strict");
+        const auto terminus = ui.terminus();
+        check(terminus.has_value(), "the last stop's tick");
+        if (terminus) ui.click(*terminus);
+        check(!ui.maker.draft().terminus_ahead && ui.maker.settings_changed() && ui.maker.settings().terminus_ahead == false, "unticked: on arriving, kept");
+        // The next start of the game with these settings.
+        SavpeMaker next;
+        next.set_settings({.voice = "Женский голос", .doors_first = true, .terminus_ahead = false, .strict = false, .express = true});
+        next.open(source(file), nullptr);
+        const auto& draft = next.draft();
+        check(draft.voice == "Женский голос" && draft.doors_first && !draft.terminus_ahead && !draft.strict && draft.express && !next.settings_changed(),
+              "started anew: all as it was left");
+        // A timetable the train goes by: its own driving, announced as chosen last.
+        auto now = simulation::savpe_new_timetable(source(file).stops);
+        now.path = source(file).path;
+        now.number = 6102;
+        next.open(source(file), &now);
+        check(next.draft().strict && !next.draft().express && !next.draft().terminus_ahead && next.draft().doors_first, "over a saved timetable");
+        auto coaches = source(file);
+        coaches.passenger = true;
+        coaches.voices.clear();
+        next.open(coaches, nullptr);
+        check(next.draft().terminus_ahead && !next.draft().doors_first && !next.draft().express && !next.draft().strict, "without a САВПЭ: its driving alone");
+    }
+    {
+        // The window on the way: a platform with no stop has its time, is no
+        // next stop, and the train's lateness is not by it.
+        using openrts::viewer::SavpeTimetableWindow;
+        SavpeTimetableWindow window;
+        SavpeTimetableWindow::Now now;
+        now.number = 6102;
+        now.clock = 100.0;
+        now.speed = 20.0f;
+        now.version = 1;
+        now.stops = {{.name = "A", .along = 500.0, .length = 200.0, .departure = 60.0},
+                     {.name = "B", .along = 2000.0, .length = 200.0, .departure = 170.0, .through = true},
+                     {.name = "C", .along = 4000.0, .length = 200.0, .arrival = 300.0, .departure = 330.0}};
+        for (double at = 700.0; at <= 3900.0; at += 10.0) {
+            now.place = at;
+            window.follow(now, 0.5f);
+            now.clock += 0.5;
+        }
+        check(window.passed(1) && std::abs(*window.passed(1) - 165.0) < 0.6 && !window.delay(), "gone through: when, and no lateness by it");
+        now.speed = 0.0f;
+        for (int i = 0; i < 6; ++i) window.follow(now, 0.5f);
+        check(window.delay() && std::abs(*window.delay() - (now.clock - 300.0)) < 0.1, "the lateness by the stop");
+        // Standing at a platform with no stop is no stop there.
+        now.version = 2;
+        now.place = 1950.0;
+        for (int i = 0; i < 6; ++i) window.follow(now, 0.5f);
+        now.place = 2100.0;
+        now.speed = 10.0f;
+        window.follow(now, 0.5f);
+        check(window.passed(1) && !window.delay(), "stood there and left: gone through");
     }
     {
         // Nothing past the window's edge, in Russian, down to a narrow one.

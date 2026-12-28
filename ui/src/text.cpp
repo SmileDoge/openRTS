@@ -713,6 +713,8 @@ const std::unordered_map<std::string_view, const char*>& russian() {
          "Экспресс: нужно пропусков больше, чем остановок##savpe_express"},
         {"«Двери закрываются» before the next stop##savpe_doors", "«Двери закрываются» до объявления следующей остановки##savpe_doors"},
         {"no separate phrases, the order stays: %zu stops", "нет отдельных фраз, порядок прежний: остановок %zu"},
+        {"«Перед конечной» 1 km ahead##savpe_terminus", "Объявление перед конечной, за 1 км##savpe_terminus"},
+        {"no «перед конечной» recording: announced on arriving", "нет записи «перед конечной»: всё при прибытии"},
         {"Main##savpe_voice", "Основной##savpe_voice"},
         {"Voice##savpe_voice", "Голос##savpe_voice"},
         {"%zu stops of %zu, the others by the main voice", "остановок %zu из %zu, остальные — основным голосом"},

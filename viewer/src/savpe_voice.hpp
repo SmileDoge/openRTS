@@ -125,6 +125,15 @@ public:
     // empty: no timetable).
     [[nodiscard]] const std::vector<double>& arrival() const noexcept { return arrival_; }
     [[nodiscard]] const std::vector<double>& departure() const noexcept { return departure_; }
+    // The path's stops the timetable goes through without standing, with a
+    // time for each (SavpeTimetableStop::passing), in the path's order: the
+    // timetable window's alone, nothing is said there.
+    struct Pass {
+        std::size_t before{}; // the device's stop it lies before
+        std::size_t stop{};   // of all_stops
+        double passing{};     // s of the day
+    };
+    [[nodiscard]] const std::vector<Pass>& passes() const noexcept { return passes_; }
     // The device's stops' platform lengths, m.
     [[nodiscard]] std::vector<double> lengths() const {
         std::vector<double> out;
@@ -168,6 +177,7 @@ private:
     std::string train_voices_;
     std::vector<simulation::SavpeStop> all_stops_;
     std::vector<double> all_along_, arrival_, departure_;
+    std::vector<Pass> passes_;
     int line_ = -1;
     int odd_direction_ = 0;
     std::optional<double> place_;

@@ -2370,6 +2370,7 @@ private:
     bool savpe_chosen_ = false; // the train chosen on the САВПЭ's keys or by a timetable made: its welcome (SavpeDevice::chosen)
     std::uint64_t savpe_maker_train_ = 0; // the train the maker opened by itself for (the start menu's choice)
     SavpeMaker savpe_maker_;
+    bool savpe_maker_remembered_ = false; // its settings read
     [[nodiscard]] std::filesystem::path savpe_timetables_file() const;
     void open_savpe_maker();
     void draw_savpe_maker();

@@ -56,6 +56,7 @@ void SavpeVoice::make(const Setup& setup, const simulation::TrackNetwork& networ
     all_stops_.clear();
     all_along_.clear();
     arrival_.clear();
+    passes_.clear();
     departure_.clear();
     line_ = -1;
     odd_direction_ = 0;
@@ -225,7 +226,10 @@ void SavpeVoice::make(const Setup& setup, const simulation::TrackNetwork& networ
                 continue;
             }
             const auto& t = timetable->stops[static_cast<std::size_t>(matched[i])];
-            if (!t.stops) continue;
+            if (!t.stops) {
+                if (t.passing >= 0.0) passes_.push_back({.before = kept.size(), .stop = i, .passing = t.passing});
+                continue;
+            }
             kept.push_back(stops[i]);
             kept_along.push_back(along[i]);
             arrival_.push_back(t.arrival);
@@ -355,6 +359,10 @@ void SavpeVoice::make(const Setup& setup, const simulation::TrackNetwork& networ
         }
         log += "\n" + ui::trf("САВПЭ: train %u: «двери закрываются» before the next stop: %zu of %zu leavings", timetable->number, turned, said);
     }
+    if (timetable && !timetable->terminus_ahead && !silent()) {
+        device_.set_terminus_ahead(false);
+        log += "\n" + ui::trf("САВПЭ: train %u: the last stop is announced on arriving, not a kilometre ahead", timetable->number);
+    }
     device_.set_keyed(keyed_);
     device_.set_power(powered);
     // The timetable's departures: "следующая" 15 s before each (none: 15 s
@@ -367,7 +375,10 @@ std::vector<simulation::SavpeVoiceChoice> SavpeVoice::voice_choices(const core::
     auto out = simulation::savpe_voice_choices(all_stops_, simulation::savpe_voice_lines(script), folder_, vfs, route_folder_);
     // An informer's script is known with its timetable only: nothing told of its phrases.
     if (silent())
-        for (auto& choice : out) std::fill(choice.fixed.begin(), choice.fixed.end(), std::uint8_t{0});
+        for (auto& choice : out) {
+            std::fill(choice.fixed.begin(), choice.fixed.end(), std::uint8_t{0});
+            choice.foretells = true;
+        }
     return out;
 }
 

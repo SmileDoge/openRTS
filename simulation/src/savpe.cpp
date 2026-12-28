@@ -920,6 +920,7 @@ std::vector<SavpeVoiceChoice> savpe_voice_choices(std::vector<SavpeStop> stops, 
         auto voiced = stops;
         const auto voicing = savpe_voice_stops(voiced, lines, script_folder, vfs, route_folder, choice.name);
         for (const auto& s : voiced) choice.says.push_back(choice.name.empty() ? s.voiced() : s.chosen);
+        choice.foretells = !voicing.phrases.before_terminus.empty();
         // The last is no one's ordinary next stop here, so one more after it.
         voiced.push_back({});
         const SavpeDevice device(voiced, {}, voicing.phrases);
@@ -1266,7 +1267,7 @@ std::vector<std::string> SavpeDevice::arrival_files(const std::size_t i) const {
         }
         // The last: "перед конечной", its name, "конечная", "вещи" (each but the name optional).
         for (const auto* f : {&phrases_.before_terminus, &stop.voice, &phrases_.terminus, &phrases_.belongings})
-            if (!f->empty()) out.push_back(*f);
+            if (!f->empty() && (terminus_ahead_ || f != &phrases_.before_terminus)) out.push_back(*f);
         return out;
     }
     std::vector<std::string> out{stop.voice};
@@ -1282,7 +1283,7 @@ std::vector<std::string> SavpeDevice::arrival_files(const std::size_t i) const {
 }
 
 std::vector<std::string> SavpeDevice::terminus_files() const {
-    if (stops_.empty() || stops_.back().voice.empty() || phrases_.before_terminus.empty()) return {};
+    if (!terminus_ahead_ || stops_.empty() || stops_.back().voice.empty() || phrases_.before_terminus.empty()) return {};
     std::vector<std::string> out{phrases_.before_terminus, stops_.back().voice};
     if (!phrases_.belongings.empty()) out.push_back(phrases_.belongings);
     return out;

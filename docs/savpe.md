@@ -393,7 +393,10 @@ PCM 16 bits".
   arriving, the name + `конечная`. Without `перед конечной`, or with less
   than 200 m to the arrival's place already, one on arriving: `перед конечной` +
   the name + `конечная` + `вещи`, what there is of them; or
-  `before_terminus`, `belongings`; or `перед кінцевою`, `речі`.
+  `before_terminus`, `belongings`; or `перед кінцевою`, `речі`. A train
+  without the tick «Перед конечной» 1 km ahead (stage 4,
+  2026-12-28, testers) has nothing said 1000 m before: on arriving, the
+  name + `конечная` + `вещи` (`SavpeDevice::set_terminus_ahead`).
 
 "Со всеми остановками, кроме" (2026-12-20, testers): when the train's
 timetable leaves stops of its path out (unticked in the maker, between its
@@ -697,13 +700,18 @@ can choose it again.
   ticks every stop, «Убрать все» all but the first and the last, for an
   express, 2026-12-24, testers). The times follow every
   change. Under the express tick: «Двери закрываются» before the next stop,
-  and, on a route with more than one voice, the voice («Основной», then the
-  folders by name), with how many of the train's stops it says
-  (2026-12-27, testers; "Another voice, and the doors first" above). Both
-  belong to the train. Chosen once, they stay for the next timetables made
-  till the game is closed, and are not in the settings; not chosen yet, a
-  timetable the train goes by gives its own, a new one the main voice and
-  the usual order.
+  the last stop announced 1 km ahead (2026-12-28; on), and, on a route with
+  more than one voice, the voice («Основной», then the folders by name),
+  with how many of the train's stops it says (2026-12-27, testers; "Another
+  voice, and the doors first" above). All of them belong to the train.
+  Chosen once, they stay for the next timetables made, and since 2026-12-28
+  (testers) are in the settings (`savpe_maker_voice`,
+  `savpe_maker_doors_first`, `savpe_maker_terminus_ahead`,
+  `savpe_maker_strict`, `savpe_maker_express` in `viewer_state.ini`); not
+  chosen yet, a timetable the train goes by gives its own, a new one the
+  main voice and the usual order. Strict or easy and the express tick are
+  always its own in a timetable the train goes by, in a new one as chosen
+  last.
   "Make" saves it, and the САВПЭ goes by it at once: an unticked
   stop is passed (not announced, not counted to), the screen shows the
   times.
@@ -727,6 +735,12 @@ can choose it again.
   after the start, for the brakes tried on the move, and another on the way
   to the last one, for arriving at a red signal; with only two stops, both.
   A hand-set arrival is called too early by the limits alone, without them.
+- **The passing time** (2026-12-28, testers) of a platform not ticked
+  between two stops is when the train's head reaches its far end: by the
+  same run, the minute for the brakes before it, the one for the red signal
+  after it, what else there is to spare (the rounding to 30 s, an arrival
+  set by hand) spread over the run evenly (`savpe_running_times`,
+  `SavpeTimetableStop::passing`). Shown in the Ctrl+F11 window.
 - **A passenger train** (2026-12-23, testers: a loco-hauled one speeds up
   far slower than a multiple unit). «Поезд: ЭП2К-025 + 16 ваг., 1063 т»
   in the window: the driven train. A locomotive with no coaches, or a
@@ -819,7 +833,10 @@ can choose it again.
   kW> <locomotive>` and `resistance <N at 0 km/h> <at 10> ... <at 200>`,
   what its times were worked out with. A train with another voice or the doors
   first (2026-12-27; older openRTS skips them, and loses them when it saves
-  a timetable of this route): `voice <folder>`, `doors first`.
+  a timetable of this route): `voice <folder>`, `doors first`. Since
+  2026-12-28 so are `terminus arrival` (the last stop not told of ahead)
+  and, after a stop not ticked, `pass hh:mm:ss`, its passing time; a
+  timetable saved before has none till it is made again.
 - **A saved game** (2026-12-21, testers) keeps the number the train goes
   by (`savpe_train=` in its `[engineer]` part); loading it takes that
   timetable again from the file, its voice and order with it. A save without it, or of a network game,
@@ -851,7 +868,10 @@ timetable"; a passenger train's: "Passenger train's timetable", "Show the
 timetable"): a window with the train's number and path, the stops the
 САВПЭ goes by (station or о.п. by the base), each with its arrival and
 departure, when the train came and left (or passed), late or early at
-each; above them where the train is ("Next: Б, 1.8 km on; arrives at
+each; between them the platforms it goes through without stopping,
+"passed" and the time worked out (2026-12-28, testers), for the driver
+alone: the САВПЭ says nothing there, such a platform is no next stop, and
+the train's lateness is not by it; above them where the train is ("Next: Б, 1.8 km on; arrives at
 12:05:07", or standing at a stop, the time to its departure) and how late
 or early it runs (on time within 30 s). A stop of the timetable gone
 through without standing counts by its departure, as if the train had

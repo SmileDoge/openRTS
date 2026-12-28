@@ -383,6 +383,8 @@ constexpr TextPair texts[] = {
     {"Left##savpe_window", "Отправился##savpe_window"},
     {"Late / early##savpe_window", "Опоздание / раньше##savpe_window"},
     {"passed %s", "проследовал %s"},
+    {"САВПЭ: train %u: the last stop is announced on arriving, not a kilometre ahead",
+     "САВПЭ: поезд %u: конечная объявляется при прибытии, не за километр"},
     {"Ctrl+F11 opens and closes it.", "Ctrl+F11 открывает и закрывает это окно."},
 };
 

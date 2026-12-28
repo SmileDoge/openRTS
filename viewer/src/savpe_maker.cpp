@@ -48,6 +48,8 @@ bool save_savpe_timetables(const std::filesystem::path& file, const std::vector<
 void SavpeMaker::open(Source source, const simulation::SavpeTimetable* current) {
     source_ = std::move(source);
     draft_ = simulation::savpe_new_timetable(source_.stops);
+    draft_.strict = settings_.strict.value_or(draft_.strict);
+    draft_.express = settings_.express.value_or(false) && announced();
     // The clock's next whole minute.
     draft_.start = std::fmod(std::ceil(source_.clock / 60.0) * 60.0, 86400.0);
     // A passenger train's traction (2026-12-23): the driven train's when it
@@ -75,14 +77,16 @@ void SavpeMaker::open(Source source, const simulation::SavpeTimetable* current) 
         }
     }
     // How it is announced: the player's last choice here, else that timetable's.
-    Choice choice;
-    if (choice_ && announced()) choice = *choice_;
-    else if (current && current->path == source_.path) choice = {current->voice, current->doors_first};
-    draft_.doors_first = choice.doors_first;
+    const auto* own = current && current->path == source_.path ? current : nullptr;
+    const Settings none;
+    const auto& chosen = announced() ? settings_ : none;
+    draft_.doors_first = chosen.doors_first.value_or(own && own->doors_first);
+    draft_.terminus_ahead = chosen.terminus_ahead.value_or(!own || own->terminus_ahead);
+    const auto wanted = chosen.voice.value_or(own ? own->voice : std::string());
     // A voice this route has not: the main one (the choice kept for the routes that have it).
     draft_.voice.clear();
     for (const auto& voice : source_.voice_choices)
-        if (core::fold_case(voice.name) == core::fold_case(choice.voice)) draft_.voice = voice.name;
+        if (core::fold_case(voice.name) == core::fold_case(wanted)) draft_.voice = voice.name;
     if (!draft_.hauled) draft_.kind = simulation::SavpeTrainKind::multiple_unit;
     else if (source_.passenger) draft_.kind = simulation::SavpeTrainKind::passenger;
     draft_.path = source_.path;
@@ -153,13 +157,14 @@ std::optional<simulation::SavpeTimetable> SavpeMaker::save(const bool replace) {
 }
 
 // How the train is announced (testers 2026-12-27): the order of an ordinary
-// departure's words, the route's voice when it has more than one.
+// departure's words, the last stop ahead or on arriving, the route's voice
+// when it has more than one.
 void SavpeMaker::draw_voice() {
 #ifdef OPENRTS_HAS_IMGUI
     const auto& voices = source_.voice_choices;
     const auto chosen = std::find_if(voices.begin(), voices.end(), [&](const auto& v) { return v.name == draft_.voice; });
     if (ui::wrapped_checkbox(tr("«Двери закрываются» before the next stop##savpe_doors"), &draft_.doors_first))
-        choice_ = {draft_.voice, draft_.doors_first};
+        choose(settings_.doors_first, draft_.doors_first);
     // The stops made: said by the voice, and those whose leaving keeps its
     // order (one recording, no such phrase), but the first and the last.
     std::size_t made = 0, said = 0, fixed = 0;
@@ -174,6 +179,10 @@ void SavpeMaker::draw_voice() {
         }
     }
     if (draft_.doors_first && fixed > 0) ui::wrapped_hint(trf("no separate phrases, the order stays: %zu stops", fixed).c_str());
+    if (ui::wrapped_checkbox(tr("«Перед конечной» 1 km ahead##savpe_terminus"), &draft_.terminus_ahead))
+        choose(settings_.terminus_ahead, draft_.terminus_ahead);
+    if (draft_.terminus_ahead && chosen != voices.end() && !chosen->foretells)
+        ui::wrapped_hint(tr("no «перед конечной» recording: announced on arriving"));
     if (voices.size() < 2) return;
     // Wide enough for the longest name, the label after it kept in the window.
     const auto shown = [](const std::string& name) { return name.empty() ? tr("Main##savpe_voice") : name.c_str(); };
@@ -190,7 +199,7 @@ void SavpeMaker::draw_voice() {
             const bool now = voices[i].name == draft_.voice;
             if (ImGui::Selectable(shown(voices[i].name), now) && !now) {
                 draft_.voice = voices[i].name;
-                choice_ = {draft_.voice, draft_.doors_first};
+                choose(settings_.voice, draft_.voice);
             }
             if (now) ImGui::SetItemDefaultFocus();
             ImGui::PopID();
@@ -261,8 +270,10 @@ std::optional<simulation::SavpeTimetable> SavpeMaker::draw() {
         ImGui::BeginDisabled(!express_allowed);
         if (ui::wrapped_checkbox(express_allowed ? tr("Express: «с остановками» and its stops##savpe_express")
                                                  : tr("Express: more stops passed than made needed##savpe_express"),
-                                 &express))
+                                 &express)) {
             draft_.express = express;
+            choose(settings_.express, express);
+        }
         ImGui::EndDisabled();
         draw_voice();
     }
@@ -325,6 +336,7 @@ std::optional<simulation::SavpeTimetable> SavpeMaker::draw() {
                    mode_changed;
     if (mode_changed) {
         draft_.strict = mode == 0;
+        choose(settings_.strict, draft_.strict);
         dirty_ = true;
     }
     ImGui::TextWrapped("%s", tr("Tick the stops the train makes; the standing goes in steps of 30 s. The times come from the path's "
@@ -522,7 +534,7 @@ void SavpeTimetableWindow::follow(const Now& now, const float dt) {
     std::optional<std::size_t> here;
     if (std::abs(now.speed) < 0.3f)
         for (std::size_t i = 0; i < n; ++i)
-            if (zone(i)) here = i;
+            if (!now.stops[i].through && zone(i)) here = i;
     if (here) {
         standing_ = here == standing_at_ ? standing_ + dt : dt;
         // Came: once it has stood there a moment (not a stop at a signal through it).
@@ -554,7 +566,12 @@ void SavpeTimetableWindow::follow(const Now& now, const float dt) {
     // 2026-12-21: through о.п. Новая 1:20 early, the window still said
     // "On time" from the stop before).
     if (last_place_)
-        for (std::size_t i = 0; i < n; ++i)
+        for (std::size_t i = 0; i < n; ++i) {
+            // A platform with no stop: its time at its far end, as worked out.
+            if (now.stops[i].through) {
+                if (passed_[i] == -1.0 && at >= now.stops[i].along) passed_[i] = *last_place_ < now.stops[i].along ? now.clock : -2.0;
+                continue;
+            }
             if (came_[i] < 0.0 && passed_[i] == -1.0 && *last_place_ <= now.stops[i].along + 50.0 && at > now.stops[i].along + 50.0) {
                 passed_[i] = now.clock;
                 const auto& s = now.stops[i];
@@ -565,6 +582,7 @@ void SavpeTimetableWindow::follow(const Now& now, const float dt) {
                     missed_ = i;
                 }
             }
+        }
     last_place_ = at;
 }
 
@@ -573,7 +591,7 @@ bool SavpeTimetableWindow::draw(const Now& now) {
     if (!open_) return false;
     // Wide enough for all its columns at the font in use (narrower: they scroll).
     const float font = ImGui::GetFontSize();
-    ImGui::SetNextWindowSize(ImVec2(font * 49.0f, font * 30.0f), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(font * 52.0f, font * 30.0f), ImGuiCond_FirstUseEver);
     bool open = true;
     if (!ImGui::Begin(now.passenger ? tr("The passenger train's timetable###savpe_timetable_window")
                                     : tr("САВПЭ: the timetable###savpe_timetable_window"),
@@ -612,7 +630,7 @@ bool SavpeTimetableWindow::draw(const Now& now) {
         const auto at = now.place;
         if (at)
             for (std::size_t i = 0; i < n && i < came_.size(); ++i) {
-                if (left_[i] >= 0.0 || passed_[i] != -1.0 || now.stops[i].along + 50.0 < *at) continue;
+                if (now.stops[i].through || left_[i] >= 0.0 || passed_[i] != -1.0 || now.stops[i].along + 50.0 < *at) continue;
                 next = i;
                 break;
             }
@@ -667,7 +685,7 @@ bool SavpeTimetableWindow::draw(const Now& now) {
                            ImGuiTableFlags_SizingFixedFit;
         if (ImGui::BeginTable("##savpe_timetable", 6, flags, ImVec2(0.0f, table_height))) {
             ImGui::TableSetupScrollFreeze(1, 1);
-            ImGui::TableSetupColumn(tr("Stop##savpe_window"), ImGuiTableColumnFlags_WidthFixed, em * 13.0f);
+            ImGui::TableSetupColumn(tr("Stop##savpe_window"), ImGuiTableColumnFlags_WidthFixed, em * 14.5f);
             ImGui::TableSetupColumn(tr("Arrives##savpe_window"), ImGuiTableColumnFlags_WidthFixed);
             ImGui::TableSetupColumn(tr("Leaves##savpe_window"), ImGuiTableColumnFlags_WidthFixed);
             ImGui::TableSetupColumn(tr("Came##savpe_window"), ImGuiTableColumnFlags_WidthFixed);
@@ -686,7 +704,8 @@ bool SavpeTimetableWindow::draw(const Now& now) {
                 ImGui::TextUnformatted((s.name + " (" + kind + ")").c_str());
                 ImGui::PopTextWrapPos();
                 ImGui::TableNextColumn();
-                ImGui::TextUnformatted(s.arrival >= 0.0 ? simulation::savpe_clock_text(s.arrival).c_str() : "");
+                if (s.through) ImGui::TextUnformatted(tr("passed"));
+                else ImGui::TextUnformatted(s.arrival >= 0.0 ? simulation::savpe_clock_text(s.arrival).c_str() : "");
                 ImGui::TableNextColumn();
                 ImGui::TextUnformatted(s.departure >= 0.0 ? simulation::savpe_clock_text(s.departure).c_str() : "");
                 ImGui::TableNextColumn();
