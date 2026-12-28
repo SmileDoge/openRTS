@@ -3872,6 +3872,61 @@ void test_charge_by_length(const Stock& stock) {
           "a push in I: the shorter the train and the longer held, the higher (a long train's no shelf from 1 to 2 s)");
 }
 
+// I left for II (testers 2026-12-28, an ЭД2Т of 6 cars): the pipe at the
+// engine goes down evenly, whatever the train's length. Until then a short
+// train's stood some 0.2 under I's for a second or two and then fell 0.3 at
+// once; a long one's went down by its tail drawing on it.
+void test_fall_after_charge(const Stock& stock) {
+    using Handle = simulation::DriverHandles::BrakeHandle;
+    simulation::TrainSettings settings;
+    settings.brake_model = simulation::BrakeModel::realistic;
+    for (const std::size_t wagons : {std::size_t{0}, std::size_t{4}, std::size_t{8}, std::size_t{16}, std::size_t{60}}) {
+        // From II, and after a braking (the УР and the space over its piston
+        // even out in II: the УР up, then down 0.2 atm/s).
+        for (const bool braked : {false, true}) {
+            for (const double held : {1.0, 2.0, 4.0}) {
+                Run r(stock, settings, 2900.0, wagons);
+                r.run(wagons > 20 ? 600.0 : 200.0);
+                if (braked) {
+                    r.driver->brake = Handle::service;
+                    r.run(4.0);
+                    r.driver->brake = Handle::lap;
+                    r.run(10.0);
+                }
+                const auto& head = r.train.cars().front();
+                r.driver->brake = Handle::charge;
+                r.run(held);
+                r.driver->brake = Handle::running;
+                if (braked) r.driver->equalising = (std::min)(r.driver->equalising + 1.0f, head.pipe - 0.4f);
+                r.run(0.1);
+                r.max_cylinder = 0.0f;
+                const float from = head.pipe;
+                float last = from, half_ago = from, most_rise = 0.0f, most_fall = 0.0f, least_half = 9.0f;
+                int k = 1;
+                for (; k <= 300 && head.pipe > r.driver->equalising + 0.15f; ++k) {
+                    if (braked) r.driver->equalising = (std::max)(r.driver->equalising - 0.02f, r.driver->charging_pressure);
+                    r.run(0.1);
+                    most_rise = (std::max)(most_rise, head.pipe - last);
+                    most_fall = (std::max)(most_fall, last - head.pipe);
+                    last = head.pipe;
+                    if (k % 5 == 0) {
+                        if (head.pipe > r.driver->equalising + 0.3f) least_half = (std::min)(least_half, half_ago - head.pipe);
+                        half_ago = head.pipe;
+                    }
+                }
+                const std::string what = "II after " + std::to_string(static_cast<int>(held)) + " s of I" + (braked ? " and a braking, " : ", ") +
+                                         std::to_string(wagons) + " wagons";
+                std::cerr << "  " << what << ": the pipe at the engine from " << from << " in " << 0.1 * k << " s; in 0.1 s up " << most_rise
+                          << ", down " << most_fall << " at most, in 0.5 s down " << least_half << " at least" << std::endl;
+                check(most_rise < 0.01f, what + ": the pipe at the engine does not rise back");
+                check(most_fall < 0.10f, what + ": no drop at once");
+                check(least_half > 0.03f, what + ": no stand on the way down");
+                if (!braked) check(r.max_cylinder < 0.05f, what + ": nothing brakes (" + std::to_string(r.max_cylinder) + ")");
+            }
+        }
+    }
+}
+
 // The distributors go with their cars (RealisticAir::cut, join): a coupling
 // made while the pipe stood low at the joint kept the 483s' РК as they were
 // (until 2026-12-07 every car's was reset to the pipe of that moment, and a
@@ -4088,6 +4143,7 @@ int main() {
     test_units();
     const Stock stock;
     test_charge_by_length(stock);
+    test_fall_after_charge(stock);
     test_end_cock(stock);
     test_sections_418(stock);
     test_emergency_front_once(stock);

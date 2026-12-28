@@ -1512,7 +1512,16 @@ built, against the proposal below:
   atm/s (`direct_fall_rate`; 0.4 until 2026-12-20, testers: half as fast
   again) till the УР's: the space over the
   equalising piston, filled from the main reservoir in I, lets its air
-  into the УР through the 1.6 mm hole and the relay holds the pipe by it.
+  into the УР through the 1.6 mm hole and the relay holds the pipe by it,
+  both ways: it feeds the pipe up to that falling limit and lets it down
+  along it, its exhaust wide open (2026-12-28). Within 0.5 atm of the УР
+  the fall eases (`direct_fall_ease`, 0.8 s), and the УР going down in II
+  after a braking (the space and the УР evening out) no longer ends it.
+  Until then the relay let nothing out before the limit reached the УР: a
+  long train's pipe went down by its tail drawing on it, a short one's
+  stood (testers, an ЭД2Т of 6 cars, I for 1 s from 4.6: 5.93, then 5.66 to
+  5.85 for 1.9 s, then 0.3 at once; now 5.93 to 4.96 in 1.9 s, no stand,
+  no step).
   The tester's 2ТЭ116 and 54 loaded gondolas (781 m, condition 6), I
   after a 0.7 step: the head's pipe +1.06 in 1 s, then 5.60 at 3 s, 6.32
   at 6 s (the УР 5.79), 7.06 at 11 s; in II from 6.32 down 0.4 atm/s to
