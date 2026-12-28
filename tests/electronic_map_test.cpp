@@ -24,6 +24,7 @@
 #include <openrts/formats/route_world.hpp>
 #include <openrts/formats/signal_config.hpp>
 #include <openrts/simulation/electronic_map.hpp>
+#include <openrts/simulation/klub.hpp>
 #include <openrts/simulation/milepost.hpp>
 #include <openrts/simulation/track_traveller.hpp>
 
@@ -207,6 +208,32 @@ std::string standing(EkMap& ek, const simulation::TrackLocation& at, const std::
     const auto target = ek.map.update(state, *ek.net, at.node, at.offset, at.forward, number, {});
     return !target.matched ? std::string("без ЭК") : target.has_target ? ek.name(target.object) : std::string("-");
 }
+
+// The ЭК with its track's sign, as the game's step has them
+// (LegacyConsist::klub_after): the target, the signal the other way while
+// the sign is wrong, then the КЛУБ, putting it right after klub_sign_delay.
+struct SignedEk {
+    simulation::KlubState klub;
+    simulation::EkState state;
+    SignedEk(const std::uint32_t number, const bool right, const int parity = 0) {
+        klub.track = number | (right ? 0x80u : 0u);
+        klub.sign_entered = true;
+        state.parity = parity;
+    }
+    simulation::EkTarget step(const EkMap& ek, const simulation::TrackLocation& at, const float dt) {
+        const std::uint32_t number = klub.track & 0x7Fu;
+        auto target = ek.map.update(state, *ek.net, at.node, at.offset, at.forward, number, {});
+        if (simulation::klub_sign_back(klub, state.parity, true))
+            target = ek.map.other_way(state, *ek.net, at.node, at.offset, at.forward, number, target);
+        simulation::KlubInputs in;
+        in.dt = dt;
+        in.ek = {.given = true, .matched = target.matched, .has_target = target.has_target, .distance = static_cast<float>(target.distance),
+                 .parity = state.parity, .unit = -1, .back = target.back};
+        simulation::KlubOutput out;
+        simulation::step_klub(klub, simulation::KlubSettings{}, in, out);
+        return target;
+    }
+};
 
 } // namespace
 
@@ -1666,6 +1693,187 @@ int main(int argc, char* argv[]) {
             std::cout << "electronic_map_test: no Novokuznetsk, its check skipped" << std::endl;
         }
     }
+    // Kievskij_hod's Внуково (testers 2026-12-28): a train standing on 1 at
+    // its own НI, abreast past Н3 (70 m short of НI), 3 entered: the first
+    // signal past Н3; entered twice, or after another number, it showed НI,
+    // the next one along the train's own track.
+    if (const auto kievskij = core::VirtualPath::parse("ROUTES/Kievskij_hod_RTS")) {
+        std::string load_error;
+        if (auto net = simulation::TrackNetwork::load(vfs, *kievskij, &load_error)) {
+            EkMap ek(vfs, *kievskij, *net);
+            const std::string station = "Внуково";
+            const auto* into1 = ek.route(station, "Н => 1 путь");
+            const auto* into3 = ek.route(station, "Н => 3 путь");
+            const auto* out1 = ek.route(station, "Н1 => Н Лесной Городок");
+            check(into1 && into3 && out1 && !into1->leg.spans.empty() && !into3->leg.spans.empty() && !out1->leg.spans.empty(),
+                  "Внуково's routes Н => 1 путь, Н => 3 путь, Н1 => Н Лесной Городок (Kievskij_hod_RTS)");
+            // Its НI: the last train signal of track 1 the way the train runs.
+            std::optional<simulation::TrackLocation> exit1;
+            if (out1 && !out1->leg.spans.empty()) {
+                const auto& span = out1->leg.spans.front();
+                for (const auto& entry : ek.where) {
+                    const auto& s = entry.second;
+                    if (s.node == span.node && s.forward == span.forward &&
+                        (!exit1 || (s.forward ? s.offset > exit1->offset : s.offset < exit1->offset)))
+                        exit1 = simulation::TrackLocation{s.node, s.offset, s.forward};
+                }
+            }
+            check(exit1.has_value(), "Внуково's НI on track 1 (Kievskij_hod_RTS)");
+            if (into1 && into3 && out1 && exit1) {
+                for (const auto* r : {into1, out1})
+                    for (const auto& j : r->leg.junctions) net->throw_junction(j.junction, j.branch);
+                const simulation::TrackLocation stand{exit1->node, exit1->offset + (exit1->forward ? -35.0 : 35.0), exit1->forward};
+                // Each entry as the КЛУБ makes it: afresh, the same number too.
+                const auto entered = [&](simulation::EkState& state, const std::uint32_t number) {
+                    state.number = ~0u;
+                    const auto target = ek.map.update(state, *net, stand.node, stand.offset, stand.forward, number, {});
+                    return !target.matched ? std::string("без ЭК") : target.has_target ? std::to_string(target.object) : std::string("-");
+                };
+                const auto first = [&](const std::uint32_t number) {
+                    simulation::EkState state;
+                    return entered(state, number);
+                };
+                const std::string own = first(1);
+                check(own != first(3) && first(3) != "без ЭК" && first(3) != "-", "Внуково, on 1 at НI: 3 has its own target past Н3, not НI");
+                const std::vector<std::uint32_t> numbers{1, 2, 3, 4, 5, 7, 9};
+                for (const auto a : numbers) {
+                    simulation::EkState twice;
+                    (void)entered(twice, a);
+                    const auto again = entered(twice, a);
+                    check(again == first(a), "Внуково, on 1 at НI: " + std::to_string(a) + " entered twice: " + again + ", once: " + first(a));
+                    for (const auto b : numbers) {
+                        simulation::EkState state;
+                        (void)entered(state, a);
+                        const auto other = entered(state, b);
+                        const auto back = entered(state, a);
+                        check(other == first(b) && back == first(a), "Внуково, on 1 at НI: " + std::to_string(a) + ", " + std::to_string(b) + ", " +
+                                                                         std::to_string(a) + ": " + other + ", " + back + ", each entered first: " +
+                                                                         first(b) + ", " + first(a));
+                    }
+                }
+                // On past НI the same as with 3 entered once.
+                const auto plain = drive_ek(ek, *exit1, 40.0, 700.0, 3, 3, 0.0, "Внуково, on 1, 3 entered");
+                const auto back3 = drive_ek(ek, *exit1, 40.0, 700.0, 3, 1, 30.0, "Внуково, on 1, 3, then 1, then 3 again", nullptr, 5.0, 3, -15.0);
+                check(shown_at(back3, -25.0) != shown_at(plain, -25.0) && shown_at(back3, -10.0) == shown_at(plain, -10.0) &&
+                          shown_at(back3, 50.0) == shown_at(plain, 50.0) && shown_at(back3, 600.0) == shown_at(plain, 600.0),
+                      "Внуково, 3 again: as 3 entered once, got " + shown_at(back3, -10.0) + ", " + shown_at(back3, 50.0) + ", " +
+                          shown_at(back3, 600.0) + ", once " + shown_at(plain, -10.0) + ", " + shown_at(plain, 50.0) + ", " + shown_at(plain, 600.0));
+                // That signal never passed (the train gone another way), 3
+                // entered at another station: looked for as any other number,
+                // not the next signal along the train's track.
+                std::map<std::string, std::set<std::uint32_t>> stations;
+                for (const auto& t : ek.map.tracks()) stations[t.station].insert(t.number);
+                std::size_t asked = 0, differ = 0;
+                for (const auto& t : ek.map.tracks()) {
+                    if (t.station == station || t.number == 3 || t.spans.empty() || !stations[t.station].contains(3)) continue;
+                    const auto& span = t.spans.front();
+                    for (const bool forward : {true, false}) {
+                        const double middle = (span.from + span.to) * 0.5;
+                        simulation::EkState kept, fresh;
+                        (void)entered(kept, 3);
+                        kept.number = ~0u;
+                        kept.parity = 0;
+                        const auto got = ek.map.update(kept, *net, span.node, middle, forward, 3, {});
+                        const auto wanted = ek.map.update(fresh, *net, span.node, middle, forward, 3, {});
+                        ++asked;
+                        if (got.matched == wanted.matched && got.has_target == wanted.has_target && got.object == wanted.object) continue;
+                        if (differ++ < 5)
+                            std::cerr << t.station << ", on " << t.name << (forward ? " +" : " -") << ": 3 after Внуково's gives " << ek.name(got.object)
+                                      << ", entered first " << ek.name(wanted.object) << std::endl;
+                    }
+                }
+                check(asked > 0 && differ == 0, "3 left at Внуково, entered at another station: as entered first there, " + std::to_string(differ) + " of " +
+                                                    std::to_string(asked) + " not");
+                if (const auto entry = into1->leg.at(100.0)) {
+                    simulation::EkState fresh;
+                    (void)ek.map.update(fresh, *net, entry->node, entry->offset, entry->forward, 3, {});
+                    // The object line by the entered track (testers 2026-12-28):
+                    // the switches set for 1, 3 entered: the switches to 3 and
+                    // its platform, none of track 1's.
+                    const auto way = ek.map.way(fresh, *net, entry->node, entry->offset, entry->forward, 3);
+                    const auto objects = simulation::way_objects(way, *net, 4000.0);
+                    const auto node1 = into1->leg.spans.back().node, node3 = into3->leg.spans.back().node;
+                    const auto platform_on = [&](const std::uint32_t n) {
+                        std::optional<double> at;
+                        const auto* node = net->node(n);
+                        for (const auto& o : objects) {
+                            if (o.item < 0 || at || !node || net->database().items[static_cast<std::size_t>(o.item)].kind != formats::TrackItemKind::platform) continue;
+                            for (const auto& placed : node->items)
+                                if (placed.item == static_cast<std::uint32_t>(o.item)) at = o.distance;
+                        }
+                        return at;
+                    };
+                    const auto platform3 = platform_on(node3);
+                    std::size_t switches = 0;
+                    for (const auto& o : objects) switches += o.item < 0 && platform3 && o.distance < *platform3 ? 1 : 0;
+                    check(platform3 && std::abs(*platform3 - 445.0) < 30.0 && !platform_on(node1),
+                          "Внуково, 3 entered with the switches set for 1: the platform of 3 some 445 m on, none of 1, got " +
+                              (platform3 ? std::to_string(static_cast<int>(*platform3)) : std::string("none")));
+                    check(switches >= 2, "and the switches before it, got " + std::to_string(switches));
+                    check(std::is_sorted(objects.begin(), objects.end(), [](const auto& a, const auto& b) { return a.distance < b.distance; }),
+                          "the way's objects nearest first");
+                }
+                // The track's sign entered wrong (testers 2026-12-28, as the
+                // real КЛУБ-У's): an even train coming onto 3, 3ПР: Н3 at
+                // the track's start, its back to the train, till the КЛУБ
+                // puts the sign right after 6 s; then Ч3, all as with 3НП
+                // entered from the start.
+                const auto* even3 = ek.route(station, "Ч => 3 путь");
+                check(even3 && !even3->leg.spans.empty(), "Внуково's route Ч => 3 путь (Kievskij_hod_RTS)");
+                if (even3 && !even3->leg.spans.empty()) {
+                    for (const auto& j : even3->leg.junctions) net->throw_junction(j.junction, j.branch);
+                    SignedEk wrong(3, true), right(3, false);
+                    std::size_t steps = 0, failed = 0, other = 0;
+                    for (double d = 100.0; d < 700.0; d += 2.5) { // 10 m/s
+                        const auto at = even3->leg.at(d);
+                        if (!at) break;
+                        const bool by_sign = (wrong.klub.track & 0x80u) != 0;
+                        const auto got = wrong.step(ek, *at, 0.25f);
+                        const auto wanted = right.step(ek, *at, 0.25f);
+                        if (ek.name(wanted.object) != "Ч3" || wanted.back) ++failed;
+                        if (by_sign) {
+                            ++steps;
+                            const auto it = got.has_target ? ek.where.find(got.object) : ek.where.end();
+                            const auto along = it == ek.where.end() ? std::nullopt : even3->leg.locate(it->second.node, it->second.offset);
+                            if (!got.matched || !got.back || ek.name(got.object) != "Н3" || !along || std::abs(*along - d - got.distance) > 1.0) ++failed;
+                        } else if (got.back || got.matched != wanted.matched || got.object != wanted.object || got.distance != wanted.distance) {
+                            ++other;
+                        }
+                    }
+                    check(steps >= 23 && steps <= 25 && failed == 0, "Внуково, an even train onto 3, 3ПР: Н3 for 6 s, got " + std::to_string(steps) +
+                                                                         " steps of 0.25 s, " + std::to_string(failed) + " wrong");
+                    check((wrong.klub.track & 0xFFu) == 3u && other == 0 && wrong.state.chain == right.state.chain && wrong.state.route == right.state.route &&
+                              wrong.state.along == right.state.along && wrong.state.parity == right.state.parity &&
+                              wrong.state.exit_until == right.state.exit_until && wrong.state.left_exit.has_value() == right.state.left_exit.has_value(),
+                          "then 3НП: the target and the map's state as with 3НП entered, " + std::to_string(other) + " steps other");
+                    // On 3, past Н3: none ahead at the track's start, Ч3 as ever.
+                    if (const auto on3 = even3->leg.at(even3->leg.length() - 150.0)) {
+                        const auto got = SignedEk(3, true).step(ek, *on3, 0.25f);
+                        check(ek.name(got.object) == "Ч3" && !got.back, "Внуково, an even train on 3 past Н3, 3ПР: Ч3, got " + ek.name(got.object));
+                    }
+                    if (const auto in_throat = even3->leg.at(100.0)) {
+                        // A number the station has not: "без ЭК" whatever its sign.
+                        const auto none = SignedEk(6, false, 1).step(ek, *in_throat, 0.25f);
+                        check(!none.matched && !none.back, "Внуково, 6НП (no such track): без ЭК");
+                    }
+                    // On the line 900 m before the station, no signal the other
+                    // way up to it (a double line's track): that of the entered
+                    // track there.
+                    if (const auto start = even3->leg.at(0.0)) {
+                        const simulation::TrackLocation line{start->node, start->offset + (start->forward ? -900.0 : 900.0), start->forward};
+                        const auto third = SignedEk(3, true, 1).step(ek, line, 0.25f);
+                        const auto second = SignedEk(2, false, 1).step(ek, line, 0.25f);
+                        const auto proper = SignedEk(2, true, 1).step(ek, line, 0.25f);
+                        check(ek.name(third.object) == "Н3" && third.back, "Внуково, the line before Ч, 3ПР: Н3, got " + ek.name(third.object));
+                        check(ek.name(second.object) == "НII" && second.back, "Внуково, the line before Ч, 2НП: НII, got " + ek.name(second.object));
+                        check(ek.name(proper.object) == "Ч" && !proper.back, "Внуково, the line before Ч, 2ПР: Ч, got " + ek.name(proper.object));
+                    }
+                }
+            }
+        } else {
+            std::cout << "electronic_map_test: no Kievskij_hod_RTS, its check skipped" << std::endl;
+        }
+    }
     // Uspensk's Пост 890 км (testers 2026-12-13): its switch joins the single
     // line from Песчаная Балка to Федосово's double one. The post's routes
     // from I and II to the single line: II numbered 2 and I 1 (Федосово's),
@@ -1683,6 +1891,31 @@ int main(int argc, char* argv[]) {
                 const auto single = ek.map.line_number(from2->leg.spans.back().node);
                 check(two == 2 && one == 1 && single == 1, "Uspensk, Пост 890 км: II, I and the single line numbered 2, 1, 1, got " + std::to_string(two) +
                                                                ", " + std::to_string(one) + ", " + std::to_string(single));
+                // The track's sign wrong on the line (testers 2026-12-28): an
+                // even train out onto the single line, 1ПР: the nearest
+                // signal the other way ahead, the post's own Н, its back to
+                // the train; past it Песчаная Балка's НI, at its 1's start.
+                // 1НП: Ч of Песчаная Балка both times.
+                for (const auto& j : from2->leg.junctions) net->throw_junction(j.junction, j.branch);
+                const auto metres_off = [&](const simulation::EkTarget& target, const simulation::TrackLocation& at) {
+                    simulation::TrackTraveller t(*net, at.node, at.offset, at.forward);
+                    const auto it = ek.where.find(target.object);
+                    if (it == ek.where.end() || !t.move(target.distance).ok()) return 1.0e9;
+                    return t.node() == it->second.node && t.forward() != it->second.forward ? std::abs(t.offset() - it->second.offset) : 1.0e9;
+                };
+                const auto by_post = from2->leg.at(200.0);
+                const auto& last = from2->leg.spans.back();
+                const simulation::TrackLocation on_line{last.node, last.forward ? last.to + 125.0 : last.to - 125.0, last.forward};
+                if (by_post) {
+                    for (const auto& [at, name] : {std::pair(*by_post, std::string("Н")), std::pair(on_line, std::string("НI"))}) {
+                        const auto wrong = SignedEk(1, true, 1).step(ek, at, 0.25f);
+                        const auto right = SignedEk(1, false, 1).step(ek, at, 0.25f);
+                        check(wrong.matched && wrong.back && ek.name(wrong.object) == name && metres_off(wrong, at) < 1.0,
+                              "Uspensk, the single line to Песчаная Балка, 1ПР: " + name + " with its back, got " + ek.name(wrong.object) + " in " +
+                                  std::to_string(static_cast<int>(wrong.distance)) + " m");
+                        check(right.matched && !right.back && ek.name(right.object) == "Ч", "and with 1НП: Ч, got " + ek.name(right.object));
+                    }
+                }
             }
             // Out of Малохитовка's 4 onto line 2 (Ч4 => Ч Федосово) or the wrong
             // track 1 (Ч4 => ЧД Федосово), 4 entered, 1 entered 200 m on, on the

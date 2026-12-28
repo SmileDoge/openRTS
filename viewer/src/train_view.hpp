@@ -1951,8 +1951,8 @@ private:
     std::shared_future<std::shared_ptr<const simulation::ElectronicMap>> electronic_map_;
     [[nodiscard]] const simulation::ElectronicMap* electronic_map();
     bool klub_map_ = true;
-    // The КЛУБ's next object line: platforms, crossings and limits in place
-    // of the target signal (Brakes.dll's); off by default, the target only
+    // The КЛУБ's next object line: platforms, crossings, limits and (by the
+    // map) switches in place of the target signal; off by default, the target only
     // (the testers, 2026-11-21: checking the ЭК). Remembered as klub_objects.
     bool klub_objects_ = false;
     void load_brake_choices();

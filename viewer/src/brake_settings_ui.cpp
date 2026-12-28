@@ -381,7 +381,7 @@ bool draw_brake_settings(BrakeSettings& s, const BrakeSettingsStatus* status, co
                     }
                     if (s.own_klub == 1) {
                         row(tr("КЛУБ's object line"));
-                        ImGui::Checkbox(tr("platforms, crossings and limits"), &s.klub_objects);
+                        ImGui::Checkbox(tr("platforms, crossings, switches and limits"), &s.klub_objects);
                         row(tr("Electronic map (ЭК)"));
                         ImGui::Checkbox(tr("from the route database"), &s.klub_map);
                         if (s.klub_map) {

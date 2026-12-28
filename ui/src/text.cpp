@@ -849,7 +849,7 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"not loaded where it is not needed", "не загружать, где он не нужен"},
         {"(from the next train)", "(со следующего поезда)"},
         {"КЛУБ's object line", "КЛУБ: строка объектов"},
-        {"platforms, crossings and limits", "платформы, переезды и ограничения"},
+        {"platforms, crossings, switches and limits", "платформы, переезды, стрелки и ограничения"},
         {"Electronic map (ЭК)", "Электронная карта (ЭК)"},
         {"from the route database", "из базы маршрута"},
         {"show openRTS's air", "показывают воздух openRTS"},

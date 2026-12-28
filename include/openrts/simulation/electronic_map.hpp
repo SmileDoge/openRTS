@@ -182,10 +182,15 @@ struct EkState {
     // 13): that next signal and the number, kept when another number is
     // entered; the number entered again, the ЭК up to that signal once
     // more (testers 2026-12-09, Рзд. Ейский: 3, then 1 or 2 before 8, then
-    // 3 again was "без ЭК"). Gone once that signal is passed.
+    // 3 again was "без ЭК"). Gone once that signal is passed. `chain`: the
+    // routes it was found on, the entered track's, taken up again with it:
+    // the train may stand on another track, short of that one's signal
+    // (testers 2026-12-28, Внуково: on 1 at НI, abreast past Н3, 3 entered
+    // twice showed НI).
     struct LeftExit {
         std::uint32_t object{};
         std::uint32_t number{};
+        std::vector<std::size_t> chain;
     };
     std::optional<LeftExit> left_exit;
     // A main track's number (2) entered and the train on a stretch without
@@ -216,12 +221,23 @@ enum class EkBranch : std::uint8_t {
     one_line, // its lines this way lead to one neighbour
 };
 
+// An object on the ЭК's way (way_objects): a track item of the TDB or a
+// switch passed.
+struct EkWayObject {
+    double distance{};      // m from the front along the way
+    std::int32_t item = -1; // TrackDatabase::items index, -1 a switch
+};
+
 struct EkTarget {
     bool matched = false;    // the ЭК mode (false: "без ЭК")
     bool has_target = false; // a train signal ahead along the map's way
     std::uint32_t object{};  // the target's SignalSystem object
     double distance{};       // m from the front along the map's way
     std::int32_t unit = -1;  // its route database unit (set by the caller, for its name)
+    // It stands with its back to the train: the entered track's signal for
+    // the trains the other way, its sign entered wrong (ElectronicMap::
+    // other_way).
+    bool back = false;
     // The limits along the map's way (set by the caller from EkWay, in the
     // ЭК mode): the speed posts' and the switches' it takes off the
     // straight, (m/s, m from the front), nearest first; `turns` the
@@ -230,6 +246,10 @@ struct EkTarget {
     bool way_known = false;
     std::vector<std::pair<float, double>> limits;
     std::vector<std::pair<double, float>> turns; // (m, m/s)
+    // The objects along the same way for the КЛУБ's object line (set by the
+    // caller while the line shows them): `objects_known` once the way is.
+    bool objects_known = false;
+    std::vector<EkWayObject> objects;
     // К1 this step (EkState::branch_requests), the last one's answer;
     // taken: the neighbour the ЭК leads to now; too_far: the metres past
     // the exit and the station's reach.
@@ -266,6 +286,12 @@ struct EkWay {
     std::vector<Part> parts;
     std::vector<Turn> turns;
 };
+
+// The objects along the ЭК's way up to `reach` m from the front, nearest
+// first: the track items but the signals, and every switch passed, straight
+// or not (testers 2026-12-28: the КЛУБ's object line by the entered track,
+// not by the train's).
+[[nodiscard]] std::vector<EkWayObject> way_objects(const EkWay& way, const TrackNetwork& network, double reach);
 
 // A station route of the route database's table (StationRoutes: made in
 // rts_server.exe's «Маршруты поездов», the server's dispatcher sets them)
@@ -400,6 +426,17 @@ public:
     // EkState::branch_requests taken or refused first (EkTarget::branch).
     EkTarget update(EkState& state, const TrackNetwork& network, std::uint32_t node, double offset, bool forward,
                     std::uint32_t number, std::span<const std::uint32_t> passed) const;
+    // The target while the entered track's sign is wrong (klub_sign_back();
+    // testers 2026-12-28, as the real КЛУБ-У's till it puts the sign right:
+    // an even train coming onto 3 entered as ПР has Н3, not Ч3): `target`,
+    // update()'s this step, with the entered track's signal for the trains
+    // the other way in its place, its back to the train. In a station the
+    // one at the track's start as the train comes onto it; on the line the
+    // nearest one ahead along the map's way, up to that one of the next
+    // station with the track. None ahead (passed already, "без ЭК"):
+    // `target` as it is. `state` as update() left it, not changed.
+    [[nodiscard]] EkTarget other_way(const EkState& state, const TrackNetwork& network, std::uint32_t node, double offset, bool forward,
+                                     std::uint32_t number, EkTarget target) const;
     // The forks of the corrections taken (EkCorrections::branches, the
     // stations on the map).
     [[nodiscard]] const std::map<std::string, EkCorrections::Branches>& branches() const noexcept { return branches_; }
@@ -493,6 +530,11 @@ private:
     // signal, no station track's or entry).
     [[nodiscard]] Found line_abreast(const TrackNetwork& network, std::uint32_t node, double offset, bool forward,
                                      std::uint32_t number) const;
+    // The place abreast on that line track (at_node, at_offset, at_forward
+    // the way the front runs; `distance` the metres up to where it begins),
+    // `found` false: none within line_reach.
+    [[nodiscard]] Found line_beside(const TrackNetwork& network, std::uint32_t node, double offset, bool forward,
+                                    std::uint32_t number) const;
     // The first train signal along MainRoute from (node, offset, forward)
     // that is not `station`'s (its tracks' signals, its entries): the first
     // block signal leaving it, else the next station's entry.
@@ -563,6 +605,10 @@ private:
     // start back on a's track: Краснодар-1's ЧМ1БП => 1А путь 248 m before
     // its signal).
     [[nodiscard]] double join(const MapRoute& a, const MapRoute& b) const;
+    // The front's metres along routes planned before, from the first one's
+    // start: on one of them or abreast of it, else none.
+    [[nodiscard]] std::optional<double> along_chain(const std::vector<std::size_t>& chain, const TrackNetwork& network, std::uint32_t node,
+                                                    double offset, bool forward) const;
     // The routes whose ways hold the front (running their way): the one
     // whose first signal the front passed last, else the one it came on last.
     struct OnRoute {

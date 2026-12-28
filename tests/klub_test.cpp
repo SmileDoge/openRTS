@@ -352,6 +352,47 @@ void test_objects_line() {
     check(without.bil[21].text != u"ПЕРЕЕЗД" && without.bil[22].text != with.bil[22].text, "off: the target signal stays");
 }
 
+// The object line by openRTS's map (testers 2026-12-28): the objects along
+// the entered track's way, whatever its number, not the train's own; a
+// switch short of the target signal; "без ЭК" none.
+void test_objects_by_the_map() {
+    Rig rig;
+    rig.track(4); // even: the КЛУБ-У's own line shows objects at odd numbers alone
+    rig.ek = {.given = true, .matched = true, .has_target = true, .distance = 400.0f};
+    rig.run(25.0f); // the screen up (its first 20 s)
+    // The train's own way: a crossing 100 m ahead. The entered track's: `way`.
+    const std::vector<KlubTrackItem> own{KlubTrackItem{.type = 5, .distance = 100.0f, .pos = 1}};
+    const auto line = [&](const Rig& of, const std::vector<KlubTrackItem>& way, const bool known) {
+        KlubScreenInputs in;
+        in.items = own;
+        in.signal_name = u"Н4";
+        in.map = true;
+        in.way_known = known;
+        in.way_items = way;
+        KlubScreen screen;
+        auto state = of.state;
+        state.redraw = 0.0f;
+        draw_klub(state, of.settings, in, screen);
+        return screen.bil[21].text;
+    };
+    const auto a_switch = [](const float metres) { return KlubTrackItem{.type = klub_switch_item, .distance = metres, .pos = 3}; };
+    check(line(rig, {}, true) == u"СВЕТОФОР", "nothing on the entered track's way: the target signal, not the train's own crossing");
+    check(line(rig, {KlubTrackItem{.type = 5, .distance = 300.0f, .pos = 3}}, true) == u"ПЕРЕЕЗД", "the entered track's crossing, 4 entered");
+    check(line(rig, {a_switch(250.0f)}, true) == u"СТРЕЛКА", "a switch short of the target signal");
+    check(line(rig, {a_switch(250.0f), KlubTrackItem{.type = 5, .distance = 300.0f, .pos = 3}}, true) == u"СТРЕЛКА", "the nearest object: the switch");
+    check(line(rig, {a_switch(450.0f)}, true) == u"СВЕТОФОР", "a switch past the target signal: the signal");
+    const std::vector<KlubTrackItem> platform{KlubTrackItem{.type = 3, .distance = 200.0f, .pos = 3, .name = u"Внуково"},
+                                              KlubTrackItem{.type = 3, .distance = 380.0f, .pos = 3, .name = u"Внуково"}};
+    check(line(rig, platform, true) == u"ПЛАТФОРМА", "the entered track's platform");
+    // "Без ЭК", the БЛОК's lines (the КЛУБ-У's tell РЕЖИМ БЕЗ ЭК): no object.
+    Rig off;
+    off.settings.setup = 7 | 8;
+    off.track(5);
+    off.ek = {.given = true, .matched = false};
+    off.run(25.0f);
+    check(line(off, {}, false) != u"ПЕРЕЕЗД", "без ЭК: no object, the КЛУБ has no place on the map");
+}
+
 void test_without_the_ek() {
     Rig rig;
     rig.signals.front().aspect[0] = 3;
@@ -388,6 +429,87 @@ void test_vigilance() {
     ok.step({}, true);
     check(!(ok.state.flags & f::vigilance) && ok.state.timer == 0.0f, "the РБ answers under the permitted speed");
     check(ok.heard(57), "the whistle off");
+}
+
+// The overspeed's whistle over by itself (testers 2026-12-28): once the
+// speed is not above the permitted one, by braking or by the limit lifted,
+// no РБ. Any other request waits for the РБ, the ЭПК's trip stays, and
+// Brakes.dll's rules wait for the РБ always.
+void test_overspeed_whistle_ends() {
+    const auto over = [](Rig& rig) {
+        rig.track(1);
+        rig.limit = 30.0f * kmh;
+        rig.speed = 40.0f * kmh;
+        rig.run(3.0f);
+    };
+    const auto asked = [](const Rig& rig) { return (rig.state.flags & f::vigilance) != 0; };
+    {
+        // Braked under it.
+        Rig rig;
+        over(rig);
+        check(asked(rig) && rig.times(56) == 1 && rig.times(57) == 0, "40 at 30: the whistle on");
+        rig.speed = 28.0f * kmh;
+        rig.run(0.7f); // a redraw
+        check(!asked(rig) && rig.times(57) == 1 && rig.state.timer == 0.0f, "28 at 30: the whistle off by itself, no РБ");
+        rig.run(20.0f);
+        check(!rig.out.vent && rig.times(56) == 1, "and the ЭПК not tripped");
+        // Over again: again.
+        rig.speed = 40.0f * kmh;
+        rig.run(1.0f);
+        check(asked(rig) && rig.times(56) == 2, "over again: the whistle again");
+    }
+    {
+        // The limit lifted (another track entered: the ЭК's limit another).
+        Rig rig;
+        over(rig);
+        rig.limit = 60.0f * kmh;
+        rig.run(0.7f);
+        check(!asked(rig) && rig.times(57) == 1, "the limit lifted to 60: the whistle off by itself");
+    }
+    {
+        // The aspect turned Б meanwhile: its own request, for the РБ.
+        Rig rig;
+        rig.settings.alsn_delay = 1.0f; // before the ЭПК's 12 s
+        over(rig);
+        rig.signals.front().aspect[0] = 2;
+        rig.signals.front().speed_limit = 40.0f * kmh;
+        rig.run(1.4f);
+        rig.speed = 20.0f * kmh;
+        rig.run(1.2f);
+        check(rig.state.signal.aspect[0] == 2 && asked(rig) && rig.times(57) == 0, "Б came with the overspeed: the РБ still asked");
+        rig.step({}, true);
+        check(!asked(rig) && rig.times(57) == 1, "and answered by it");
+    }
+    {
+        // Tripped: slowing down does not bring it back.
+        Rig rig;
+        over(rig);
+        rig.run(8.0f);
+        check(rig.out.vent, "the ЭПК at 12 s");
+        rig.speed = 0.0f;
+        rig.run(2.0f);
+        check(rig.out.vent && (rig.state.flags & f::epk_vented), "tripped, standing: still vented");
+    }
+    {
+        // A request not the overspeed's (the vigilance check): the РБ.
+        Rig rig;
+        rig.track(1);
+        rig.speed = 30.0f * kmh;
+        rig.signals = {KlubSignal{.distance = 5000.0f, .aspect = {3, 0, 0, 0}, .flags = 1}};
+        for (int i = 0; i < 100 && !asked(rig); ++i) rig.run(0.5f);
+        check(asked(rig), "the vigilance check on Ж");
+        rig.run(2.0f);
+        check(asked(rig), "under the permitted speed: the РБ still asked");
+    }
+    {
+        klub_real_rules() = false;
+        Rig rig;
+        over(rig);
+        rig.speed = 28.0f * kmh;
+        rig.run(2.0f);
+        check(asked(rig) && rig.times(57) == 0, "Brakes.dll's rules: the РБ");
+        klub_real_rules() = true;
+    }
 }
 
 // openRTS's САУТ brakes (saut_service_braking()): over its permitted speed a
@@ -1189,8 +1311,9 @@ void test_signal_beyond_taken_closed() {
         check(!rig.state.k282, "past the yellow: К282 over");
     }
     {
-        // К282 with the signal beyond closed after all: past the yellow the
-        // red is the target, its curve at once (24 at 300 m), КЖ then.
+        // К282 with the signal beyond closed after all: the КЛУБ has it from
+        // the КЖ alone (24 at 300 m), К282's word stands till then (testers
+        // 2026-12-28: a signal's speed with its code).
         Rig rig;
         rig.track(1);
         rig.signals = line(600.0f, 300.0f, 1);
@@ -1203,9 +1326,9 @@ void test_signal_beyond_taken_closed() {
         check(near(rig.state.permitted, 60.08, 0.05), "at the yellow: 60" + permitted(rig));
         rig.signals = {KlubSignal{.distance = 300.0f, .aspect = {1, 0, 0, 0}, .flags = 1}, green};
         rig.step();
-        check(!rig.state.k282 && near(rig.state.permitted, 24.0, 0.05), "past it: the red's curve at once, 24" + permitted(rig));
+        check(rig.state.k282 && near(rig.state.permitted, 84.0, 0.05), "past it, Ж held: К282 till the code, the Ж's 60 and 0.08 a metre" + permitted(rig));
         rig.run(6.0f);
-        check(rig.state.signal.aspect[0] == 1 && near(rig.state.permitted, 24.0, 0.05), "КЖ: 24" + permitted(rig));
+        check(!rig.state.k282 && rig.state.signal.aspect[0] == 1 && near(rig.state.permitted, 24.0, 0.05), "КЖ: К282 over, 24" + permitted(rig));
     }
     {
         // Not on З; the code turning З lets К282 go.
@@ -1233,6 +1356,165 @@ void test_signal_beyond_taken_closed() {
         command(rig, 282);
         check(!rig.state.k282 && near(rig.state.permitted, 108.0, 0.05), "Brakes.dll's rules: the yellow's curve, no К282" + permitted(rig));
         klub_real_rules() = true;
+    }
+}
+
+// The signal's speed comes with its code, after ALSN_DELAY (testers
+// 2026-12-28: a yellow signal ahead gave 60 before the Ж), and stays till
+// the next code; past a yellow with its Ж held the signal now ahead is
+// still taken as closed. САУТ aims at the signal itself, as before.
+void test_signal_speed_with_its_code() {
+    const auto target = [](const Rig& rig) {
+        return " (target " + std::to_string(rig.state.target_speed) + ", permitted " + std::to_string(rig.state.permitted) + ")";
+    };
+    {
+        Rig rig;
+        rig.track(1);
+        rig.signals = {KlubSignal{.distance = 200.0f, .aspect = {7, 0, 0, 0}, .flags = 1}};
+        rig.run(6.0f);
+        // Past the green one, a yellow 400 m on: З still.
+        rig.signals = {KlubSignal{.distance = 400.0f, .aspect = {3, 0, 0, 0}, .flags = 1}};
+        rig.run(4.0f);
+        check(rig.state.signal.aspect[0] == 7 && near(rig.state.target_speed, 120.0) && near(rig.state.permitted, 120.0) && !rig.state.target_signal,
+              "З held: no 60 from the yellow ahead" + target(rig));
+        check(rig.state.code_held && near(rig.state.ahead_speed, 60.0) && near(rig.state.ahead_distance, 400.0), "САУТ's target: the yellow itself, 60");
+        rig.run(2.0f);
+        check(rig.state.signal.aspect[0] == 3 && near(rig.state.target_speed, 60.0) && near(rig.state.permitted, 92.0, 0.05) && !rig.state.code_held,
+              "Ж: its 60 at 400 m, 92" + target(rig));
+        // It opens: Ж and its 60 till the З.
+        rig.signals.front().aspect[0] = 7;
+        rig.run(4.0f);
+        check(rig.state.signal.aspect[0] == 3 && near(rig.state.target_speed, 60.0), "opened, Ж held: 60 still" + target(rig));
+        rig.run(2.0f);
+        check(rig.state.signal.aspect[0] == 7 && near(rig.state.permitted, 120.0), "З: let go" + target(rig));
+        // Closed ahead: no stop before the КЖ.
+        rig.signals.front().aspect[0] = 1;
+        rig.run(4.0f);
+        check(near(rig.state.permitted, 120.0) && near(rig.state.limit, 120.0), "a red ahead, З held: nothing of it yet" + target(rig));
+        rig.run(2.0f);
+        check(rig.state.signal.aspect[0] == 1 && near(rig.state.permitted, 32.0, 0.05), "КЖ: its curve, 32 at 400 m" + target(rig));
+    }
+    {
+        // Past a yellow, the next signal open 300 m on: taken as closed
+        // (24) as from before the yellow, till the З tells.
+        Rig rig;
+        rig.track(1);
+        rig.signals = {KlubSignal{.distance = 1.0f, .aspect = {3, 0, 0, 0}, .flags = 1}, KlubSignal{.distance = 301.0f, .aspect = {7, 0, 0, 0}, .flags = 1}};
+        rig.run(6.0f);
+        check(near(rig.state.permitted, 24.08, 0.05), "at the yellow: 24" + target(rig));
+        rig.signals.erase(rig.signals.begin());
+        rig.signals.front().distance = 300.0f;
+        rig.run(4.0f);
+        check(rig.state.signal.aspect[0] == 3 && near(rig.state.permitted, 24.0, 0.05), "past it, Ж held: 24 still" + target(rig));
+        rig.run(2.0f);
+        check(rig.state.signal.aspect[0] == 7 && near(rig.state.permitted, 120.0), "З: let go" + target(rig));
+    }
+    {
+        // Brakes.dll's rules: the target at once.
+        klub_real_rules() = false;
+        Rig rig;
+        rig.track(1);
+        rig.run(6.0f);
+        rig.signals = {KlubSignal{.distance = 400.0f, .aspect = {3, 0, 0, 0}, .flags = 1}};
+        rig.step();
+        check(rig.state.signal.aspect[0] == 7 && near(rig.state.target_speed, 60.0), "Brakes.dll's rules: 60 at once" + target(rig));
+        klub_real_rules() = true;
+    }
+}
+
+// The track's sign wrong (testers 2026-12-28): while it is, the ЭК's target
+// is the signal the other way (the map's, ElectronicMap::other_way); the
+// codes stay, their curve goes to it; К282 and К280 outlast it.
+void test_sign_wrong_target() {
+    const auto wrong = [](const std::uint32_t track, const int parity, const bool powered = true, const std::uint32_t flags = 0) {
+        KlubState s;
+        s.track = track;
+        s.flags |= flags;
+        return klub_sign_wrong(s, parity, powered);
+    };
+    check(wrong(3 | 0x80u, 1) && !wrong(3, 1) && wrong(4, 1) && !wrong(4 | 0x80u, 1), "an even train's: odd tracks НП, even ones ПР");
+    check(!wrong(3 | 0x80u, -1) && wrong(3, -1) && !wrong(4, -1) && wrong(4 | 0x80u, -1), "an odd train's the other way");
+    check(!wrong(3 | 0x80u, 0) && !wrong(0x80u, 1) && !wrong(3 | 0x80u, 1, false) && !wrong(3 | 0x80u, 1, true, f::right_entry),
+          "not with the direction unknown, no track, unpowered, being entered");
+    const auto enter = [](Rig& rig, const std::uint8_t number, const std::uint8_t sign) {
+        rig.press(KlubKey::track);
+        rig.press(KlubKey::digit, number);
+        rig.press(KlubKey::enter);
+        rig.press(KlubKey::digit, sign);
+        rig.press(KlubKey::enter);
+    };
+    const KlubInputs::ElectronicMap own{.given = true, .matched = true, .has_target = true, .distance = 600.0f, .parity = 1, .unit = 7};
+    const KlubInputs::ElectronicMap other{.given = true, .matched = true, .has_target = true, .distance = 200.0f, .parity = 1, .unit = 5, .back = true};
+    const auto told = [](const Rig& rig) { return " (permitted " + std::to_string(rig.state.permitted) + ")"; };
+    {
+        // The driver's own mistake alone: not the line's numbering changing under the train.
+        Rig rig;
+        rig.ek = own;
+        enter(rig, 3, 1);
+        rig.step();
+        check(klub_sign_back(rig.state, 1, true), "3ПР entered by an even train: the signal the other way");
+        rig.run(6.5f);
+        check(rig.state.track == 3 && !rig.state.sign_entered && !klub_sign_back(rig.state, 1, true), "put right: the entry over");
+        rig.ek.parity = -1;
+        rig.run(1.0f);
+        check(klub_sign_wrong(rig.state, -1, true) && !klub_sign_back(rig.state, -1, true), "the numbering changed under way: wrong, the target as ever");
+        rig.run(6.0f);
+        check(rig.state.track == (3 | 0x80u), "and put right as well");
+        enter(rig, 5, 1);
+        rig.step();
+        rig.ek.parity = 1;
+        check(!klub_sign_back(rig.state, 1, true), "entered right, then the numbering changed: the target as ever");
+    }
+    {
+        Rig rig;
+        rig.signals = {KlubSignal{.distance = 600.0f, .aspect = {3, 0, 0, 0}, .flags = 1, .unit = 7},
+                       KlubSignal{.distance = 900.0f, .aspect = {7, 0, 0, 0}, .flags = 1, .unit = 8}};
+        rig.ek = own;
+        enter(rig, 3, 0);
+        rig.run(6.0f);
+        command(rig, 282);
+        rig.step();
+        check(rig.state.k282 && near(rig.state.permitted, 108.0, 0.05), "3НП, К282: the yellow's 108" + told(rig));
+        enter(rig, 3, 1);
+        rig.ek = other;
+        rig.run(3.0f);
+        check(rig.state.track == (3 | 0x80u) && rig.state.signal.aspect[0] == 3 && near(rig.state.permitted, 76.0, 0.05),
+              "3ПР: Ж still, its 60 at the signal the other way, 76 at 200 m" + told(rig));
+        rig.run(3.5f);
+        check(rig.state.track == 3, "put right after 6 s");
+        rig.ek = own;
+        rig.run(1.0f);
+        check(rig.state.k282 && near(rig.state.permitted, 108.0, 0.05), "3НП again: as before it, К282 still" + told(rig));
+    }
+    {
+        // Б after Ж: the stop curve to the metres the КЛУБ has; К280 then.
+        Rig rig;
+        auto nearer = own;
+        nearer.distance = 500.0f;
+        rig.signals = {KlubSignal{.distance = 1500.0f, .aspect = {3, 0, 0, 0}, .flags = 1}};
+        rig.ek = nearer;
+        enter(rig, 3, 0);
+        rig.run(6.0f);
+        rig.signals.front().aspect[0] = 8; // no code
+        rig.run(6.0f);
+        check(rig.state.after_yellow && near(rig.state.permitted, 40.0, 0.05), "Б after Ж, 500 m: 40" + told(rig));
+        command(rig, 280);
+        rig.run(0.6f);
+        const bool lifted = rig.state.k280;
+        enter(rig, 3, 1);
+        rig.ek = other;
+        rig.run(6.5f);
+        rig.ek = nearer;
+        rig.run(1.0f);
+        check(lifted && rig.state.k280, "К280 outlasts the wrong sign");
+        enter(rig, 3, 0);
+        rig.signals.front().aspect[0] = 3;
+        rig.run(6.0f);
+        rig.signals.front().aspect[0] = 8;
+        rig.run(6.0f);
+        rig.ek = other;
+        rig.step();
+        check(near(rig.state.permitted, 16.0, 0.05), "Б after Ж, the signal the other way at 200 m: 16" + told(rig));
     }
 }
 
@@ -1445,8 +1727,10 @@ int main() {
     test_track_waits_for_its_sign();
     test_sign_by_direction();
     test_objects_line();
+    test_objects_by_the_map();
     test_without_the_ek();
     test_vigilance();
+    test_overspeed_whistle_ends();
     test_saut_service_braking();
     test_own_limit_clears();
     test_kzh_then_white_is_red();
@@ -1462,6 +1746,8 @@ int main() {
     test_coupled_behind_a_train();
     test_red_beyond_short_block();
     test_signal_beyond_taken_closed();
+    test_signal_speed_with_its_code();
+    test_sign_wrong_target();
     test_k1_counted();
     test_kzh_standing_without_ek();
     test_white_after_yellow();

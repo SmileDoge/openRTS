@@ -489,9 +489,9 @@ int main(int argc, char** argv) {
     }
     // --ek-order <station|*>: a train standing on each of the station's
     // tracks (a quarter, half and three quarters along it, facing either
-    // way), each of the station's numbers entered after each other one: the
-    // ЭК's target must be the one the number entered first gives. "@<file>"
-    // as for --station-routes.
+    // way), each of the station's numbers entered after each other one, and
+    // again after that one (or itself): the ЭК's target must be the one the
+    // number entered first gives. "@<file>" as for --station-routes.
     for (int a = 4; a + 1 < argc; ++a) {
         if (std::string(argv[a]) != "--ek-order") continue;
         std::string station = argv[a + 1];
@@ -541,6 +541,22 @@ int main(int argc, char** argv) {
                             ++other;
                             std::printf("'%s' track %s, %.0f of %u %s: %u after %u: %s, entered first: %s\n", t.station.c_str(), t.name.c_str(), at, span.node,
                                         forward ? "+" : "-", n, before, shown(then).c_str(), shown(was).c_str());
+                        }
+                    // The number entered again, the КЛУБ making it afresh (LegacyConsist::klub_after).
+                    for (const auto n : entered)
+                        for (const auto between : entered) {
+                            auto state = states[n];
+                            if (between != n) (void)map.update(state, *network, span.node, at, forward, between, {});
+                            state.number = ~0u;
+                            const auto again = map.update(state, *network, span.node, at, forward, n, {});
+                            const auto& was = first[n];
+                            ++asked;
+                            if (again.matched == was.matched && again.has_target == was.has_target && again.object == was.object
+                                && std::abs(again.distance - was.distance) < 1.0)
+                                continue;
+                            ++other;
+                            std::printf("'%s' track %s, %.0f of %u %s: %u again after %u: %s, entered first: %s\n", t.station.c_str(), t.name.c_str(), at,
+                                        span.node, forward ? "+" : "-", n, between, shown(again).c_str(), shown(was).c_str());
                         }
                 }
         }

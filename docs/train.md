@@ -1807,12 +1807,29 @@ Brakes.dll's does, set against it run by run:
 - **К282** (2026-12-21, testers): the driver knows the signal after the
   yellow one is open; К 282 ВВОД on Ж lifts the stop curve to it (on
   other codes it is not taken). It holds until the yellow is passed (the
-  target's distance comes back up by more than 5 m) or the code is no
+  target's distance comes back up by more than 5 m; with another code on
+  its way, until that one is taken) or the code is no
   longer Ж; then the next signal beyond is taken as closed again. Entered
   with that signal closed after all, the train runs past the yellow onto
   its short block and the КЖ's curve brakes it hard: a violation, as on
   the real КЛУБ-У. The log says "КЛУБ: К282 принята …" and "… больше не
   действует …" (`KlubState::k282`).
+- **A signal's speed with its code** (2026-12-28, testers): the target
+  speed by the signal ahead (a yellow's 60, a red's 0 and 63 at most) comes
+  with its code, after `ALSN_DELAY`, not as soon as the signal is the next
+  one; till then the code taken before holds, its speed too
+  (`KlubState::accepted_speed`, `code_held`). Past a yellow with its Ж
+  still held the signal now ahead is the one beyond the yellow, taken as
+  closed as before it (`code_passed`), unless К282 is in force. The metres
+  to the signal are the map's at once. САУТ aims at the signal itself as
+  ever (`ahead_speed`): it knows it by its track devices.
+- **The overspeed's whistle** (2026-12-28, testers): the vigilance request
+  an overspeed raised, and the ЭПК's whistle with it, end by themselves at
+  the next redraw with the speed not above the permitted one: braked down,
+  or the limit lifted (the right track entered). No РБ. A request with
+  another cause (the vigilance check, КЖ, К or Б come, ТСКБМ, К257), also
+  one joining the overspeed's, waits for the РБ, and an ЭПК that has
+  tripped stays so (`KlubState::overspeed_request`).
 - **Б after Ж** (2026-12-21, testers): with no code after Ж (Б: a track
   not coded, a white), the signal ahead has a stop curve, open or not. In
   the ЭК mode it is the КЖ's curve to it (0.08 km/h a metre, 10 km/h at
@@ -1839,7 +1856,7 @@ Brakes.dll's does, set against it run by run:
   the nominal block section. The ВК standing still gives 20
   (`KlubState::kzh_stand`, `KlubWhy::kzh_standing`).
 - Not with Brakes.dll's rules (the shadow, `klub_real_rules()`): none of
-  the 2026-12-21 rules; Brakes.dll has no К280 nor К282.
+  the 2026-12-21 and 2026-12-28 rules; Brakes.dll has no К280 nor К282.
 - **For the train's DLL** it writes into Brakes.dll's variables what
   Brakes.dll's КЛУБ would leave there (protocol 15's `AuxVarWrite`: `var +
   32` bits 1 and 4, the limits, the target, the permitted speed, the
