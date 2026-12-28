@@ -33,6 +33,9 @@
 //    its own scripts light it; the shunting white and the invitation held),
 //    one it closes is closed.
 //
+// The level crossings on the consoles' diagrams close by the trains' places
+// as they do in the game (signalling/crossing_watch.hpp): shown, no more.
+//
 // The dispatchers' consoles (part 3): the line goes to them as texts (the
 // infrastructure and each station's diagram under its names, route_line.hpp,
 // console_files), a room keeps their seats and sessions as on a trainer's
@@ -53,6 +56,7 @@ class TrackNetwork;
 } // namespace openrts::simulation
 namespace openrts::formats {
 struct RouteDatabase;
+struct WorldObjectPlacement;
 }
 namespace openrts::signalling {
 class World;
@@ -72,12 +76,16 @@ public:
     // Null and `error` when the route gives no line (no station with a
     // track): the server runs on without the interlocking. `wire`: the
     // route's electrification, for the consoles' tracks with no overhead
-    // wire; null: they say nothing of it.
+    // wire; null: they say nothing of it. `world`: the world's LevelCr
+    // objects, for the crossings on their diagrams; null: none there.
+    // `route_limit`: the route's own speed limit, m/s: the trains close the
+    // crossings from as far as in the game.
     [[nodiscard]] static std::unique_ptr<SignallingRouteHost> start(GameServer& game, simulation::TrackNetwork& network,
                                                                    simulation::SignalSystem* signals, const formats::RouteDatabase& database,
                                                                    const std::string& route, const std::filesystem::path& data,
                                                                    std::string& error, std::vector<std::string>& lines,
-                                                                   const simulation::Electrification* wire = nullptr);
+                                                                   const simulation::Electrification* wire = nullptr,
+                                                                   const std::vector<formats::WorldObjectPlacement>* world = nullptr, float route_limit = 0.0f);
     ~SignallingRouteHost();
     SignallingRouteHost(const SignallingRouteHost&) = delete;
     SignallingRouteHost& operator=(const SignallingRouteHost&) = delete;

@@ -386,6 +386,22 @@ LoadResult parse_layout(const std::string_view text) {
         }
         layout.bare.push_back({{o.items[0].number, o.items[1].number}, {o.items[2].number, o.items[3].number}});
     });
+    each("level_crossings", [&](const Value& o) {
+        LevelCrossing crossing;
+        crossing.id = static_cast<int>(Reader::number(o, "id", -1.0));
+        crossing.text = Reader::text(o, "text");
+        const auto* at = o.find("at");
+        if (!at || !at->is_array() || at->items.empty()) {
+            r.fail(o, "a level crossing has its places on the tracks, at: [[x, y], ...]");
+            return;
+        }
+        for (const auto& p : at->items) {
+            Point pt;
+            if (!r.point(&p, pt)) return;
+            crossing.at.push_back(pt);
+        }
+        layout.level_crossings.push_back(std::move(crossing));
+    });
     each("routes", [&](const Value& o) {
         RouteDef route;
         route.name = Reader::text(o, "name");

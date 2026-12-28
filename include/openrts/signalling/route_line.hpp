@@ -14,6 +14,7 @@
 
 #include <openrts/diagram/builder.hpp>
 #include <openrts/signalling/derive_stations.hpp>
+#include <openrts/signalling/route_crossings.hpp>
 #include <openrts/signalling/route_infrastructure.hpp>
 #include <openrts/signalling/route_wire.hpp>
 
@@ -33,6 +34,7 @@ namespace openrts::formats {
 struct RouteDatabase;
 struct SignalConfig;
 struct TrackDatabase;
+struct WorldObjectPlacement;
 }
 
 namespace openrts::signalling {
@@ -51,6 +53,7 @@ struct RouteLine {
     std::shared_ptr<const Infrastructure> infra;
     RouteBinding binding;
     RouteWire wire; // where its tracks have no overhead wire (build_route_line's `line`)
+    std::vector<RouteCrossing> crossings; // its level crossings (build_route_line's `world`), for the diagrams alone
     RouteReport report;
     double derive_ms = 0.0, diagrams_ms = 0.0, build_ms = 0.0;
 };
@@ -112,8 +115,10 @@ void mark_block_ends(RouteTrack& track, const formats::TrackDatabase& tdb, const
 // (add_white_lenses) and the stretches' blocks end where the game's do (mark_block_ends). Without it the
 // letters are the names' alone and a block ends at every joint. `wire`: the route's electrification
 // (its files' part of it is read: where there is no wire); without it the diagrams say nothing of the wire.
+// `world`: the world's LevelCr objects (route_crossings.hpp); without them the diagrams have no level crossings.
 [[nodiscard]] RouteLineResult build_route_line(const simulation::TrackNetwork& network, const formats::RouteDatabase& database,
                                                std::span<const diagram::Edit> edits = {}, const RouteBuildOptions& options = {},
-                                               const formats::SignalConfig* lamps = nullptr, const simulation::Electrification* wire = nullptr);
+                                               const formats::SignalConfig* lamps = nullptr, const simulation::Electrification* wire = nullptr,
+                                               const std::vector<formats::WorldObjectPlacement>* world = nullptr);
 
 } // namespace openrts::signalling

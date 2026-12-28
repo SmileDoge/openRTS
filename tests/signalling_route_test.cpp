@@ -15,6 +15,7 @@
 //       the numbers of a route: per station, the variants, the times, the
 //       snapshot's size; with a station, its sections, signals and routes.
 
+#include <openrts/assets/route_content.hpp>
 #include <openrts/core/core.hpp>
 #include <openrts/core/installation.hpp>
 #include <openrts/core/vfs.hpp>
@@ -23,10 +24,13 @@
 #include <openrts/formats/route_world.hpp>
 #include <openrts/formats/signal_config.hpp>
 #include <openrts/formats/track_database.hpp>
+#include <openrts/formats/track_sections.hpp>
 #include <openrts/signalling/canonical.hpp>
 #include <openrts/signalling/chain.hpp>
+#include <openrts/signalling/crossing_watch.hpp>
 #include <openrts/signalling/route_infrastructure.hpp>
 #include <openrts/signalling/occupancy.hpp>
+#include <openrts/signalling/route_crossings.hpp>
 #include <openrts/signalling/route_line.hpp>
 #include <openrts/signalling/route_profile.hpp>
 #include <openrts/signalling/sim/line.hpp>
@@ -35,6 +39,7 @@
 #include <openrts/signalling/variants.hpp>
 #include <openrts/signalling/way.hpp>
 #include <openrts/signalling/world.hpp>
+#include <openrts/simulation/crossings.hpp>
 #include <openrts/simulation/electrification.hpp>
 #include <openrts/simulation/track_network.hpp>
 #include <openrts/ui/text.hpp>
@@ -48,7 +53,9 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -2264,6 +2271,229 @@ void test_wire() {
     check(sg::bare_lines(built, wire).empty(), "a route with no wire at all hatches nothing");
 }
 
+// What a signal is for, by the route's files (route_track): a shunting mast that starts on automatic block
+// (UnitFlags 4) is a shunting signal all the same (Немцово's М5; a tester, 2026-12-28: not on the console); one
+// for trains by any name but a station's own is the stretch's.
+void test_shunting_on_automatic() {
+    struct Mast {
+        int metres;
+        const char* name;
+        std::uint32_t flags;
+        const char* type;
+        sg::SignalFunction wanted;
+    };
+    using F = sg::SignalFunction;
+    const std::vector<Mast> masts{{300, "М5", 4, "T_Head_WR", F::shunt}, {500, "М7", 0, "T_Head_WR", F::shunt}, {700, "М3", 4, "T_Head_YGR", F::block}, {900, "14", 4, "T_Head_YGR", F::block}};
+    std::string sections, refs, items;
+    for (int i = 0; i < 2; ++i) sections += "1 0 0 0 0 1 1 00 0 0 0 0 " + std::to_string(i * 500) + " 0 0 0 ";
+    formats::RouteDatabase database;
+    for (std::size_t i = 0; i < masts.size(); ++i) {
+        const auto id = std::to_string(i), at = std::to_string(masts[i].metres);
+        refs += "TrItemRef ( " + id + " ) ";
+        items += "SignalItem ( TrItemId ( " + id + " ) TrItemSData ( " + at + " 00000002 ) TrItemRData ( 0 0 " + at + " 0 0 ) TrSignalType ( 00000000 0 0 " + masts[i].type + " ) )\n";
+        formats::RouteSignalUnit unit;
+        unit.position.z = masts[i].metres;
+        unit.items = 1;
+        unit.name = masts[i].name;
+        unit.flags = masts[i].flags;
+        unit.default_aspect = "STOP";
+        database.signal_units.push_back(unit);
+    }
+    auto tdb = formats::parse_track_database("SIMISA@@@@@@@@@@JINX0T0t______\nTrackDB ( Serial ( 1 ) TrackNodes ( 3\n"
+                                             "TrackNode ( 1 TrVectorNode ( TrVectorSections ( 2 " + sections + ") TrItemRefs ( 4 " + refs + ") ) TrPins ( 1 1 TrPin ( 2 1 ) TrPin ( 3 1 ) ) )\n"
+                                             "TrackNode ( 2 TrEndNode ( 0 ) UiD ( 0 0 0 0 0 0 0 0 0 0 0 0 ) TrPins ( 1 0 TrPin ( 1 1 ) ) )\n"
+                                             "TrackNode ( 3 TrEndNode ( 0 ) UiD ( 0 0 0 0 0 0 0 0 0 0 0 0 ) TrPins ( 1 0 TrPin ( 1 0 ) ) )\n"
+                                             ") TrItemTable ( 4\n" + items + ") )\n");
+    auto library = formats::parse_track_sections("SIMISA@@@@@@@@@@JINX0T0t______\nTrackSections ( 1\n    TrackSection ( 1 SectionSize ( 1.5 500 ) )\n)\nTrackShapes ( 0 )\n");
+    check(tdb.ok() && library.ok(), "the masts' track reads");
+    if (!tdb.ok() || !library.ok()) return;
+    const simulation::TrackNetwork network(std::move(tdb), std::move(library));
+    const auto track = sg::route_track(network, database);
+    for (const auto& mast : masts) {
+        const auto s = std::find_if(track.signals.begin(), track.signals.end(), [&](const auto& x) { return x.name == mast.name; });
+        check(s != track.signals.end(), std::string(mast.name) + " is on the track");
+        if (s == track.signals.end()) continue;
+        check(s->function == mast.wanted, std::string(mast.name) + " (" + s->lenses + ", UnitFlags " + std::to_string(mast.flags) + ") is a signal of the kind " +
+                                              sg::to_string(mast.wanted) + ", not " + sg::to_string(s->function));
+    }
+}
+
+// The level crossings (signalling/route_crossings.hpp, 2026-12-28): the world's objects made crossings, and
+// their signs on a diagram.
+void test_level_crossings() {
+    check(sg::crossing_model("ROUTES/X/SHAPES/r-rrcros_2tracks_with_bar.s") && sg::crossing_model("SHLAGBAUM.s"), "a crossing and its barrier are crossings by their models");
+    check(!sg::crossing_model("RM_Vorota5.s") && !sg::crossing_model("TKG_zamedl.s"), "gates over a track and a retarder are not");
+    formats::TrackDatabase tdb;
+    tdb.nodes.resize(4);
+    for (std::uint32_t n = 1; n < 4; ++n) {
+        tdb.nodes[n].index = n;
+        tdb.nodes[n].kind = formats::TrackNodeKind::vector;
+    }
+    const auto item = [&](const std::uint32_t node, const float metres, const float x, const float y, const float z) {
+        formats::TrackItem made;
+        made.id = static_cast<std::uint32_t>(tdb.items.size());
+        made.kind = formats::TrackItemKind::level_crossing;
+        made.distance = metres;
+        made.has_position = true;
+        made.x = x;
+        made.y = y;
+        made.z = z;
+        tdb.items.push_back(made);
+        tdb.nodes[node].items.push_back(made.id);
+        return made.id;
+    };
+    std::vector<formats::WorldObjectPlacement> objects;
+    const auto object = [&](const char* shape, std::vector<std::uint32_t> items, const formats::WorldObjectKind kind = formats::WorldObjectKind::level_crossing) {
+        formats::WorldObjectPlacement made;
+        made.kind = kind;
+        made.shape_file = shape;
+        made.rail_items = std::move(items);
+        objects.push_back(std::move(made));
+    };
+    object("cross.s", {item(1, 100.0f, 0, 0, 0), item(2, 200.0f, 5, 0, 0)});  // a road's one side,
+    object("cross.s", {item(1, 103.0f, 0, 0, 3), item(2, 203.0f, 5, 0, 3)});  // and its other
+    object("rm_vorota1.s", {item(3, 50.0f, 8, 0, 0)});                       // gates beside it
+    object("cross.s", {item(3, 100.0f, 0, 6, 0)});                           // a crossing on the bridge over it
+    object("cross.s", {item(3, 500.0f, 0, 0, 400)});                         // another, away
+    object("cross.s", {99});                                                 // an item the database has not
+    object("house.s", {0}, formats::WorldObjectKind::static_object);
+    const auto crossings = sg::route_crossings(tdb, objects);
+    check(crossings.size() == 3, "three crossings of the objects (" + std::to_string(crossings.size()) + ")");
+    if (crossings.size() == 3) {
+        const auto& p = crossings[0].places;
+        check(p.size() == 2 && p[0].tdb == 1 && p[0].metres == 101.5 && p[1].tdb == 2 && p[1].metres == 201.5, "the two sides of a road are one, with a place on each track");
+        check(crossings[1].places.size() == 1 && crossings[1].places[0].metres == 100.0 && crossings[2].places[0].metres == 500.0, "the one on the bridge and the one away are their own");
+        using Objects = std::vector<std::size_t>;
+        check(crossings[0].objects == Objects{0, 1} && crossings[1].objects == Objects{3} && crossings[2].objects == Objects{4}, "each knows the objects that make it");
+    }
+
+    // On a diagram: tracks on rows 3, 2, 1 and 0, a shunting signal at (6, 2), a joint at (3, 1).
+    diagram::BuildResult built;
+    const auto draw_piece = [&](const diagram::Point a, const diagram::Point b, const std::uint32_t node, const double from, const double to) {
+        diagram::TrackPiece t;
+        t.a = a;
+        t.b = b;
+        built.layout.tracks.push_back(t);
+        auto& s = built.source.pieces.emplace_back();
+        s.edge = node;
+        s.tdb = node;
+        s.from = from;
+        s.to = to;
+    };
+    draw_piece({0, 2}, {20, 2}, 1, 0.0, 1000.0);
+    draw_piece({0, 1}, {20, 1}, 2, 1000.0, 0.0); // the node runs the other way
+    draw_piece({10, 0}, {30, 0}, 3, 0.0, 1000.0);
+    draw_piece({30, 0}, {31, 1}, 4, 0.0, 100.0); // on the slant
+    draw_piece({0, 3}, {10, 3}, 5, 0.0, 100.0);  // a corner: one place on the track between the two
+    draw_piece({10, 3}, {12, 5}, 5, 0.0, 100.0);
+    auto shown = built.layout;
+    shown.xscale = 1.5;
+    shown.yscale = 2.2;
+    shown.unit = 20.0;
+    diagram::SignalGlyph m1;
+    m1.name = "М1";
+    m1.at = {6, 2};
+    m1.dir = -1; // its head to the left of it, over the line
+    m1.kind = diagram::SignalKind::shunt;
+    m1.lenses = "БС";
+    shown.signals.push_back(m1);
+    shown.joints.push_back({3, 1});
+    std::vector<sg::RouteCrossing> wanted(3);
+    wanted[0].places = {{1, 250.0}, {2, 600.0}, {3, 900.0}, {4, 50.0}, {99, 10.0}};
+    wanted[1].places = {{5, 30.0}};
+    wanted[2].places = {{98, 10.0}}; // another station's
+    const auto signs = sg::crossing_signs(built, shown, wanted);
+    check(signs.size() == 2, "a crossing with no track here has no sign (" + std::to_string(signs.size()) + ")");
+    if (signs.size() != 2) return;
+    check(signs[0].id == 0 && signs[1].id == 1, "a sign has its crossing's number");
+    const auto& at = signs[0].at;
+    std::string where;
+    for (const auto& p : at) where += " " + std::to_string(p.x) + "," + std::to_string(p.y);
+    check(at.size() == 4 && at[0].y == 2.0 && at[1].y == 1.0 && at[2].y == 0.5 && at[3].y == 0.0, "a place on each of its tracks, from the top down:" + where);
+    if (at.size() == 4) {
+        // Its places are at 5 and 8 on these two tracks; М1 ends the one's stretch, the joint begins the other's.
+        check(at[0].x == at[1].x, "on two tracks a row apart the road takes one column:" + where);
+        check(at[0].x > 3.3 && at[0].x < 5.1, "past the joint and clear of М1's lamps:" + where);
+        check(std::abs(at[2].x - 30.5) < 1e-6, "on a slant it stands where the track has it:" + where);
+        check(std::abs(at[3].x - 29.65) < 1e-6 && diagram::LevelCrossing::goes_on(at[2], at[3]), "a track whose stretch has no column in common leans to the next one's:" + where);
+        check(!diagram::LevelCrossing::goes_on(at[1], at[2]), "far along the diagram the road is another piece:" + where);
+    }
+    check(signs[1].at.size() == 1 && std::abs(signs[1].at[0].x - 3.849) < 0.01 && signs[1].at[0].y == 3.0, "a piece with a corner is one stretch of the track");
+}
+
+// Whether a crossing is closed, for the consoles (signalling/crossing_watch.hpp, 2026-12-28): the game's rule
+// for trains told by their places.
+void test_crossing_watch() {
+    const std::vector<double> metres{1000.0, 1006.0, 4500.0}; // a crossing of two objects, and one far away
+    std::string sections, refs, items;
+    for (int i = 0; i < 10; ++i) sections += "1 0 0 0 0 1 1 00 0 0 0 0 " + std::to_string(i * 500) + " 0 0 0 ";
+    for (std::size_t i = 0; i < metres.size(); ++i) {
+        const auto id = std::to_string(i), at = std::to_string(metres[i]);
+        refs += "TrItemRef ( " + id + " ) ";
+        items += "LevelCrItem ( TrItemId ( " + id + " ) TrItemSData ( " + at + " 00000002 ) TrItemRData ( 0 0 " + at + " 0 0 ) )\n";
+    }
+    auto tdb = formats::parse_track_database("SIMISA@@@@@@@@@@JINX0T0t______\nTrackDB ( Serial ( 1 ) TrackNodes ( 3\n"
+                                             "TrackNode ( 1 TrVectorNode ( TrVectorSections ( 10 " + sections + ") TrItemRefs ( 3 " + refs + ") ) TrPins ( 1 1 TrPin ( 2 1 ) TrPin ( 3 1 ) ) )\n"
+                                             "TrackNode ( 2 TrEndNode ( 0 ) UiD ( 0 0 0 0 0 0 0 0 0 0 0 0 ) TrPins ( 1 0 TrPin ( 1 1 ) ) )\n"
+                                             "TrackNode ( 3 TrEndNode ( 0 ) UiD ( 0 0 0 0 0 0 0 0 0 0 0 0 ) TrPins ( 1 0 TrPin ( 1 0 ) ) )\n"
+                                             ") TrItemTable ( 3\n" + items + ") )\n");
+    auto library = formats::parse_track_sections("SIMISA@@@@@@@@@@JINX0T0t______\nTrackSections ( 1\n    TrackSection ( 1 SectionSize ( 1.5 500 ) )\n)\nTrackShapes ( 0 )\n");
+    check(tdb.ok() && library.ok(), "the crossings' track reads");
+    if (!tdb.ok() || !library.ok()) return;
+    const simulation::TrackNetwork network(std::move(tdb), std::move(library));
+    std::vector<formats::WorldObjectPlacement> world(3);
+    for (std::uint32_t i = 0; i < 3; ++i) {
+        world[i].kind = formats::WorldObjectKind::level_crossing;
+        world[i].uid = 42; // of three tiles: the same number
+        world[i].shape_file = "cross.s";
+        world[i].rail_items = {i};
+    }
+    const auto crossings = sg::route_crossings(network.database(), world);
+    check(crossings.size() == 2 && crossings[0].objects.size() == 2, "a crossing of two objects and another");
+    if (crossings.size() != 2) return;
+
+    using State = diagram::CrossingState;
+    using States = diagram::CrossingStates;
+    using End = simulation::CrossingTrain::End;
+    const auto train = [](const double front, const double length, const float speed) {
+        return simulation::CrossingTrain{.id = 7, .speed = speed, .length = length, .front = End{1, front, true}, .rear = End{1, front - length, true}};
+    };
+    sg::CrossingWatch watch(network, crossings, world, 25.0f);
+    const auto step = [&](sg::CrossingWatch& w, const simulation::CrossingTrain& t, const int seconds) {
+        for (int i = 0; i < seconds; ++i) w.step(std::span(&t, 1), 1.0);
+        return w.states();
+    };
+    check(watch.states().empty(), "no train: all open");
+    check(step(watch, train(500.0, 100.0, 10.0f), 1) == States{{0, State::closing}}, "a train nears it: closing, the far one open");
+    check(step(watch, train(600.0, 100.0, 10.0f), 14) == States{{0, State::closed}}, "then closed");
+    check(step(watch, train(1003.0, 100.0, 10.0f), 1) == States{{0, State::closed}}, "the train on it: closed");
+    check(step(watch, train(1200.0, 100.0, 10.0f), 7) == States{{0, State::closed}}, "past it, the release delay runs");
+    check(step(watch, train(1300.0, 100.0, 10.0f), 2).empty(), "open again");
+    // Standing on the first object alone, none of its number taken by another tile's.
+    sg::CrossingWatch standing(network, crossings, world, 25.0f);
+    check(step(standing, train(1002.0, 12.0, 0.0f), 1) == States{{0, State::closed}}, "a train standing on one side of the road");
+
+    // A trainer's train by the graph's edges: an edge along its node, the next one against its own.
+    sg::Infrastructure in;
+    in.edges.resize(2);
+    in.edges[0].length_mm = 1000000;
+    in.edges[1].length_mm = 500000;
+    sg::RouteBinding binding;
+    binding.pieces[1] = {{0, 0.0, 1000.0, true}};
+    binding.pieces[2] = {{1, 0.0, 500.0, false}};
+    const auto places = sg::edge_places(in, binding);
+    const std::vector<std::uint32_t> ahead{1, 0}, back{0};
+    const auto end = [](const std::optional<End>& e, const std::uint32_t node, const double offset, const bool forward) {
+        return e && e->node == node && std::abs(e->offset - offset) < 1e-6 && e->forward == forward;
+    };
+    const auto on = sg::train_on_track(in, places, 7, 1, ahead, 200000, 300000, 15000);
+    check(end(on.front, 2, 300.0, false) && end(on.rear, 1, 900.0, true) && on.speed == 15.0f && on.length == 300.0, "a train over two edges has its ends on the track");
+    const auto other = sg::train_on_track(in, places, 7, -1, back, 100000, 50000, 0);
+    check(end(other.front, 1, 900.0, false) && end(other.rear, 1, 950.0, false), "and one that runs the other way");
+    const std::vector<std::uint32_t> off{9};
+    check(!sg::train_on_track(in, places, 7, 1, off, 0, 50000, 0).front, "off the track it has none");
+}
+
 // ---------------------------------------------------------------- with the game's files
 
 struct Loaded {
@@ -2290,8 +2520,9 @@ Loaded load(const std::filesystem::path& root, const std::string& route_name, co
     const auto database = formats::load_route_database(vfs, *route);
     const auto wire = simulation::Electrification::load(vfs, *route, *network);
     const auto lamps = formats::load_signal_config(vfs, *route); // as the server and the console: lenses, blocks' ends
+    const auto crossings = assets::level_crossing_objects(vfs, *route, network->database());
     out.load_ms = since(t0);
-    auto built = sg::build_route_line(*network, database, {}, options, lamps.ok() ? &lamps : nullptr, wire.get());
+    auto built = sg::build_route_line(*network, database, {}, options, lamps.ok() ? &lamps : nullptr, wire.get(), &crossings);
     if (!built.ok()) {
         out.error = built.error;
         return out;
@@ -3280,6 +3511,50 @@ void three_yellows_on_route(const std::string& route, const sg::Infrastructure& 
     check(found == wanted, route + ": the receptions with three yellows, " + std::to_string(wanted.size()) + " wanted, found:" + text);
 }
 
+// Every level crossing's place lies on a drawn track (Kuban).
+void crossings_on_consoles(const sg::sim::Line& console) {
+    std::size_t crossings = 0, places = 0, off = 0, unnumbered = 0;
+    for (const auto& view : console.stations)
+        for (const auto& c : view.layout.level_crossings) {
+            ++crossings;
+            if (c.id < 0) ++unnumbered;
+            for (const auto& p : c.at) {
+                ++places;
+                const bool on = std::any_of(view.layout.tracks.begin(), view.layout.tracks.end(), [&](const diagram::TrackPiece& t) {
+                    const double dx = t.b.x - t.a.x, dy = t.b.y - t.a.y, l2 = dx * dx + dy * dy;
+                    const double at = l2 > 0.0 ? std::clamp(((p.x - t.a.x) * dx + (p.y - t.a.y) * dy) / l2, 0.0, 1.0) : 0.0;
+                    return std::hypot(t.a.x + dx * at - p.x, t.a.y + dy * at - p.y) < 0.02;
+                });
+                if (!on) ++off;
+            }
+        }
+    std::printf("  the level crossings: %zu on the diagrams, over %zu tracks\n", crossings, places);
+    check(unnumbered == 0, "each has its number for the server's word of its state");
+    check(crossings > 0 && off == 0, "the crossings' signs lie on the tracks (" + std::to_string(off) + " of " + std::to_string(places) + " do not)");
+}
+
+// Немцово's crossing over four tracks, each sign between the signals it has on site; the gates of the military
+// unit on the same track are no crossing.
+void crossing_of_nemtsovo(const sg::RouteLine& line) {
+    for (std::size_t d = 0; d < line.diagrams.size(); ++d) {
+        if (line.stations.stations[d].name != "Немцово") continue;
+        const auto layout = sg::console_layout(line, d);
+        check(layout.level_crossings.size() == 1 && layout.level_crossings[0].at.size() == 4,
+              "Немцово has one level crossing, over four tracks (" + std::to_string(layout.level_crossings.size()) + ")");
+        if (layout.level_crossings.empty()) return;
+        for (const auto& [a, b] : {std::pair{"М7", "М11"}, std::pair{"М5", "М23"}, std::pair{"М1", "Ч1А"}, std::pair{"М3", "Ч2А"}}) {
+            const auto *from = layout.find_signal(a), *to = layout.find_signal(b);
+            check(from && to, std::string("Немцово: ") + a + " and " + b + " are on the diagram");
+            if (!from || !to) continue;
+            const auto& at = layout.level_crossings[0].at;
+            check(std::any_of(at.begin(), at.end(), [&](const diagram::Point p) { return p.y == from->at.y && p.x > std::min(from->at.x, to->at.x) && p.x < std::max(from->at.x, to->at.x); }),
+                  std::string("Немцово: the crossing is between ") + a + " and " + b);
+        }
+        return;
+    }
+    check(false, "Немцово has a diagram");
+}
+
 // The wire on the consoles' diagrams (Кубань's .electrodb): the depot and the yards with none are hatched,
 // the main tracks are not.
 void wire_on_consoles(const sg::RouteLine& line, const sg::sim::Line& console) {
@@ -3387,6 +3662,7 @@ void content(const std::filesystem::path& root) {
         check(cl.infra->hash == in.hash, "the consoles' line has the server's graph");
         check(cl.route == "kuban_rts" && cl.stations.size() == in.stations.size(), "it names its route and every station");
         wire_on_consoles(line, cl);
+        crossings_on_consoles(cl);
         check(files_ms + read_ms < 2000.0, "the consoles' line is written and read in under 2 s");
         trainer_on_route(console.line);
         timetable_on_route(loaded, console.line, std::getenv("OPENRTS_ROUTE_TIMES") != nullptr);
@@ -3575,6 +3851,10 @@ void parks_by_name(const std::string& route, const sg::RouteLine& line) {
         apart("Сеченово", "Сеченово-МВПС"); // it has signals of its own
         apart("Немцово", "п/п Фанерный комбинат"); // 2 km of an access track past the station's М7
         for (const auto* name : {"Немцово:М7", "Немцово:М11"}) check(in.signal(name) != sg::SignalId::none, std::string(name) + " stays the station's");
+        // The other side of the crossing from М23 (a tester, 2026-12-28): it starts on automatic block.
+        const auto m5 = in.signal("Немцово:М5");
+        check(m5 != sg::SignalId::none && in.at(m5).kind == sg::SignalKind::shunt, "Немцово: М5 is a shunting signal");
+        crossing_of_nemtsovo(line);
         check(std::none_of(in.stretches.begin(), in.stretches.end(), [](const auto& s) { return s.name.find("Фанерный") != std::string::npos; }),
               "no stretch to the works: an access track");
         // The receptions the dispatchers asked for, onto the tracks with no signal for trains at the far end.
@@ -4025,6 +4305,9 @@ int main(int argc, char** argv) {
     test_blocks();
     test_white_lenses();
     test_wire();
+    test_shunting_on_automatic();
+    test_level_crossings();
+    test_crossing_watch();
     if (argc > 1) content(core::utf8_path(argv[1]));
     if (failures == 0) std::printf("signalling route: all checks passed\n");
     return failures == 0 ? 0 : 1;

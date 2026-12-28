@@ -6,7 +6,8 @@
 //       tracks, parks, cuts (entry signals and the neighbours past them)
 //   openrts-signalling --root <game> --route Kuban_RTS --layout Краснодар-1
 //       [--png out.png] [--json out.layout.json5] [--size 1920x1080]
-//       [--parks folder] [--edits file.json5] [--caption]
+//       [--parks folder] [--edits file.json5] [--caption] [--closed]
+//       --closed: the picture with the level crossings closed
 //       the station laid out: the builder's report; its picture as the ДСП's
 //       console draws it, fitted to the size; its layout file (load_layout
 //       reads it, openrts-arm shows it); each park's view as a picture
@@ -88,12 +89,18 @@
 //       their consoles hatch them: how many of each station's numbered tracks have
 //       none and how many have it over a part, the metres, the shortest stretch
 //       drawn; --list: each such track
+//   openrts-signalling --root <game> --route Pavlovsk_RTS --crossings [--list]
+//   openrts-signalling --root <game> --route "*" --crossings
+//       the level crossings on the stations' consoles (signalling/route_crossings.hpp): the
+//       route's, those over a station's tracks and the tracks they cross there; --list: each
+//       with its places on the track and where its signs stand on the diagram
 //
 // A tool for checking: its output is English.
 
 #include "journal.hpp"
 #include "raster.hpp"
 
+#include <openrts/assets/route_content.hpp>
 #include <openrts/core/core.hpp>
 #include <openrts/core/installation.hpp>
 #include <openrts/core/json5.hpp>
@@ -105,6 +112,7 @@
 #include <openrts/formats/signal_config.hpp>
 #include <openrts/signalling/canonical.hpp>
 #include <openrts/signalling/derive_stations.hpp>
+#include <openrts/signalling/route_crossings.hpp>
 #include <openrts/signalling/route_line.hpp>
 #include <openrts/signalling/route_wire.hpp>
 #include <openrts/signalling/variants.hpp>
@@ -146,6 +154,7 @@ struct Options {
     std::string edits;
     std::string slice_json; // the slice's geometry with the builder's numbers and places, for checking by eye
     bool caption = false;
+    bool closed = false;       // the picture's level crossings closed
     bool console = false; // the layout as the consoles of a real route get it
     bool diamonds = false;
     std::size_t flyovers = 10;
@@ -166,6 +175,7 @@ struct Options {
     std::optional<std::uint32_t> max_variants, slack; // with --variants: the search's limits, to compare
     std::string from, to;      // with --variants: the ways between two ends
     bool wire = false;         // the stations' tracks with no overhead wire
+    bool crossings = false;    // the level crossings on the consoles
     bool list = false;         // with --invitation: each signal without the light; with --variants: each button; with --wire: each track
     int width = 1920, height = 1080;
     std::string journal; // --journal: the two signallings compared
@@ -174,7 +184,7 @@ struct Options {
 
 void usage() {
     std::fputs("openrts-signalling --root <game> --route <name> (--stations | --layout <station> | --all | --diamonds [--flyovers N] [--items a,b,...])\n"
-               "  [--png out.png] [--json out.layout.json5] [--size WxH] [--parks folder] [--edits file] [--caption] [--png-folder dir]\n"
+               "  [--png out.png] [--json out.layout.json5] [--size WxH] [--parks folder] [--edits file] [--caption] [--closed] [--png-folder dir]\n"
                "  [--console]  the layout as the consoles of a real route get it (its own spacing)\n"
                "  [--slice file.json]  the station's slice (nodes, pieces, signals: metres) with the switches' numbers and places\n"
                "openrts-signalling --journal <compare-….jsonl> [--case N,N,...] [--root <game> --route <name>]\n"
@@ -196,7 +206,9 @@ void usage() {
                "openrts-signalling --root <game> --route <name or \"*\"> --signals [--list]\n"
                "  the named signals: with no name found, on no console, no train route comes to; the joints of two places\n"
                "openrts-signalling --root <game> --route <name or \"*\"> --wire [--list]\n"
-               "  the stations' tracks with no overhead wire, as their consoles hatch them; --list: each track\n",
+               "  the stations' tracks with no overhead wire, as their consoles hatch them; --list: each track\n"
+               "openrts-signalling --root <game> --route <name or \"*\"> --crossings [--list]\n"
+               "  the level crossings on the stations' consoles; --list: each with its places\n",
                stderr);
 }
 
@@ -1190,6 +1202,57 @@ int wire_report(core::Vfs& vfs, const std::string& name, const bool list) {
     return 0;
 }
 
+// --crossings: the level crossings on the stations' consoles (signalling/route_crossings.hpp).
+int crossings_report(core::Vfs& vfs, const std::string& name, const bool list) {
+    namespace sg = signalling;
+    const auto route = core::VirtualPath::parse("ROUTES/" + name);
+    std::string error;
+    const auto network = route ? simulation::TrackNetwork::load(vfs, *route, &error) : nullptr;
+    if (!network) {
+        std::printf("%s: the route's track does not load: %s\n", name.c_str(), error.c_str());
+        return 1;
+    }
+    const auto objects = assets::level_crossing_objects(vfs, *route, network->database());
+    const auto others = std::count_if(objects.begin(), objects.end(), [](const formats::WorldObjectPlacement& o) { return !sg::crossing_model(core::path_text(o.shape_file)); });
+    const auto built = sg::build_route_line(*network, formats::load_route_database(vfs, *route), {}, {}, nullptr, nullptr, &objects);
+    if (!built.ok()) {
+        std::printf("%s: the line does not build: %s\n", name.c_str(), built.error.c_str());
+        return 1;
+    }
+    const auto& line = *built.line;
+    std::size_t shown = 0, marks = 0, stations = 0;
+    std::string text;
+    for (std::size_t d = 0; d < line.diagrams.size(); ++d) {
+        const auto layout = sg::console_layout(line, d);
+        if (layout.level_crossings.empty()) continue;
+        ++stations;
+        std::size_t here = 0;
+        for (const auto& c : layout.level_crossings) here += c.at.size();
+        shown += layout.level_crossings.size();
+        marks += here;
+        text += "  " + layout.station + ": " + std::to_string(layout.level_crossings.size()) + ", over tracks " + std::to_string(here) + "\n";
+        if (!list) continue;
+        for (const auto& c : layout.level_crossings) {
+            text += "    signs at";
+            for (const auto& p : c.at) {
+                char at[64];
+                std::snprintf(at, sizeof at, " %.2f,%.2f", p.x, p.y);
+                text += at;
+            }
+            text += "\n";
+        }
+    }
+    std::printf("%s: LevelCr objects %zu, of them gates and retarders %zu; crossings %zu; on the consoles of %zu stations %zu, over tracks %zu\n%s", name.c_str(),
+                objects.size(), static_cast<std::size_t>(others), line.crossings.size(), stations, shown, marks, text.c_str());
+    if (list)
+        for (const auto& c : line.crossings) {
+            std::printf("  crossing:");
+            for (const auto& p : c.places) std::printf(" node %u at %.1f m;", p.tdb, p.metres);
+            std::printf("\n");
+        }
+    return 0;
+}
+
 int invitation_report(core::Vfs& vfs, const std::string& name, InvitationTotals& all, const bool list) {
     namespace sg = signalling;
     using formats::SignalAspect;
@@ -1732,6 +1795,7 @@ int main(int argc, char** argv) {
         else if (a == "--edits" && more) o.edits = argv[++i];
         else if (a == "--slice" && more) o.slice_json = argv[++i];
         else if (a == "--caption") o.caption = true;
+        else if (a == "--closed") o.closed = true;
         else if (a == "--console") o.console = true;
         else if (a == "--diamonds") o.diamonds = true;
         else if (a == "--stretches") o.stretches = true;
@@ -1753,6 +1817,7 @@ int main(int argc, char** argv) {
             o.to = argv[++i];
         }
         else if (a == "--wire") o.wire = true;
+        else if (a == "--crossings") o.crossings = true;
         else if (a == "--list") o.list = true;
         else if (a == "--no-crossings") o.no_crossings = true;
         else if (a == "--flyovers" && more) o.flyovers = static_cast<std::size_t>(std::atoi(argv[++i]));
@@ -1775,7 +1840,7 @@ int main(int argc, char** argv) {
     }
     // A journal says enough of its cases by itself: the route only to restore their snapshots.
     if (!o.journal.empty() && o.route.empty()) return tools::journal_report(core::utf8_path(o.journal), o.cases, nullptr);
-    if (o.route.empty() || (o.journal.empty() && !o.stations && !o.all && !o.diamonds && !o.stretches && !o.platforms && !o.spacing && !o.invitation && !o.variants && !o.lamps && !o.split && !o.idle && !o.blocks && !o.signals && !o.wire && o.near.empty() && o.station.empty())) {
+    if (o.route.empty() || (o.journal.empty() && !o.stations && !o.all && !o.diamonds && !o.stretches && !o.platforms && !o.spacing && !o.invitation && !o.variants && !o.lamps && !o.split && !o.idle && !o.blocks && !o.signals && !o.wire && !o.crossings && o.near.empty() && o.station.empty())) {
         usage();
         return 2;
     }
@@ -1837,6 +1902,17 @@ int main(int argc, char** argv) {
             if (entry.is_directory(ec)) routes.push_back(core::path_text(entry.path().filename()));
         std::sort(routes.begin(), routes.end());
         for (const auto& name : routes) failed += wire_report(vfs, name, o.list);
+        return failed ? 1 : 0;
+    }
+    if (o.crossings) {
+        if (o.route != "*") return crossings_report(vfs, o.route, o.list);
+        int failed = 0;
+        std::vector<std::string> routes;
+        std::error_code ec;
+        for (const auto& entry : std::filesystem::directory_iterator(o.root / "ROUTES", ec))
+            if (entry.is_directory(ec)) routes.push_back(core::path_text(entry.path().filename()));
+        std::sort(routes.begin(), routes.end());
+        for (const auto& name : routes) failed += crossings_report(vfs, name, o.list);
         return failed ? 1 : 0;
     }
     if (o.invitation) {
@@ -1994,6 +2070,9 @@ int main(int argc, char** argv) {
     auto options = o.console ? diagram::console_spacing : diagram::BuildOptions{};
     options.explain = true;
     const auto built = diagram::build(sl, edits, options);
+    // With the level crossings, as its console has them.
+    auto shown = built.layout;
+    shown.level_crossings = signalling::crossing_signs(built, shown, signalling::route_crossings(network->database(), assets::level_crossing_objects(vfs, *route, network->database())));
     print_report(built.report);
     if (o.console) {
         // In the console's window: the diagram's part of a 1920 × 1080 screen.
@@ -2012,13 +2091,16 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "cannot write %s\n", o.slice_json.c_str());
     if (!o.json.empty()) {
         const std::string comment = st->name + " (" + o.route + "), laid out by openrts-signalling (stage 1a): no hand edits.";
-        if (!write_file(core::utf8_path(o.json), diagram::write_layout(built.layout, &built.source, comment)))
+        if (!write_file(core::utf8_path(o.json), diagram::write_layout(shown, &built.source, comment)))
             std::fprintf(stderr, "cannot write %s\n", o.json.c_str());
         else
             std::printf("layout: %s\n", o.json.c_str());
     }
     if (!o.png.empty()) {
-        const auto pic = tools::draw_layout(built.layout, o.width, o.height, {}, o.caption ? st->name : std::string{});
+        diagram::LiveState state;
+        if (o.closed)
+            for (const auto& c : shown.level_crossings) state.crossings[c.id] = diagram::CrossingState::closed;
+        const auto pic = tools::draw_layout(shown, o.width, o.height, {}, o.caption ? st->name : std::string{}, state);
         if (write_png(core::utf8_path(o.png), pic)) std::printf("picture: %s\n", o.png.c_str());
     }
     if (!o.parks.empty()) {

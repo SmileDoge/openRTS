@@ -914,6 +914,20 @@ Geometry draw(ImDrawList* list, const ImRect& rect, const Layout& layout, const 
         g.switch_boxes[s.number] = box;
     }
 
+    // Is there anything of the line in the box?
+    const auto crosses = [](const ImRect& box, const std::pair<ImVec2, ImVec2>& line) {
+        const ImVec2 p = line.first, d = line.second - line.first;
+        float from = 0.0f, to = 1.0f;
+        const auto clip = [&](const float dir, const float dist) {
+            if (std::abs(dir) < 1e-6f) return dist >= 0.0f;
+            const float t = dist / dir;
+            if (dir < 0) from = std::max(from, t);
+            else to = std::min(to, t);
+            return from <= to;
+        };
+        return clip(-d.x, p.x - box.Min.x) && clip(d.x, box.Max.x - p.x) && clip(-d.y, p.y - box.Min.y) && clip(d.y, box.Max.y - p.y);
+    };
+
     // The variant buttons, once every name of the station has its place (below). As a console on site has
     // them (dispatchers' photographs, 2026-12-14 and 2026-12-26: «В4»): a small white dot beside the line of
     // its track, over it, its name over the dot. On the line itself, close by a switch, it read as a
@@ -998,19 +1012,6 @@ Geometry draw(ImDrawList* list, const ImRect& rect, const Layout& layout, const 
                 const ImVec2 a = G(piece.a), b = G(piece.b);
                 if (round.Overlaps({{std::min(a.x, b.x) - 1, std::min(a.y, b.y) - 1}, {std::max(a.x, b.x) + 1, std::max(a.y, b.y) + 1}})) lines.push_back({a, b});
             }
-            // Is there anything of the line in the box?
-            const auto crosses = [](const ImRect& box, const std::pair<ImVec2, ImVec2>& line) {
-                const ImVec2 p = line.first, d = line.second - line.first;
-                float from = 0.0f, to = 1.0f;
-                const auto clip = [&](const float dir, const float dist) {
-                    if (std::abs(dir) < 1e-6f) return dist >= 0.0f;
-                    const float t = dist / dir;
-                    if (dir < 0) from = std::max(from, t);
-                    else to = std::min(to, t);
-                    return from <= to;
-                };
-                return clip(-d.x, p.x - box.Min.x) && clip(d.x, box.Max.x - p.x) && clip(-d.y, p.y - box.Min.y) && clip(d.y, box.Max.y - p.y);
-            };
             const auto cost_of = [&](const ImRect& box) {
                 float cost = rect.Contains(box) ? 0.0f : 8.0f;
                 const ImRect spaced{box.Min - ImVec2{4, 1}, box.Max + ImVec2{4, 1}}; // with the room between two words
@@ -1280,6 +1281,123 @@ Geometry draw(ImDrawList* list, const ImRect& rect, const Layout& layout, const 
             const ImRect info = text(list, f_sec, {a.x, nb.Max.y + 4}, e.right ? "rt" : "lt", rgb(140, 148, 160), e.info);
             taken.push_back(nb);
             if (!e.info.empty()) taken.push_back(info);
+        }
+    }
+    // The level crossings as a console on site has them (a dispatcher's photograph, 2026-12-28): a road across the
+    // tracks, two thin lines of a free track's colour, the tracks over it; a green bar on either side of each
+    // track; its ends splayed and past each a bar of red dashes while it is closed (flashing: closing). From a
+    // track to the next the road goes on, straight or aslant (LevelCrossing::goes_on); with something in its way
+    // there, each track has a piece of its own, a short one where a signal or a name is beside the track.
+    if (!layout.level_crossings.empty()) {
+        const auto shade = [&](const char* name) { return nodata_all ? mix(named(name), bg, 0.5f) : named(name); };
+        const ImU32 road = shade("track"), deck = shade("ok"), closed = named("error");
+        const float k = LW / 4.0f, apart = 4.0f * k, thick = std::max(1.2f, 1.4f * k);
+        const float edge = LW / 2 + 2.5f * k; // from the track's middle to the green bar's
+        const float full = std::max(LW * 2.4f, g.unit_y * 0.36f), brief = edge + 2.5f * k; // to the road's end
+        const float gap = 3.0f * k, wide = apart * 2.0f + 2.0f * k; // from there to the red bar; half of that one
+        struct Place {
+            ImVec2 p, u, down; // along the track to the right, and across it
+        };
+        const auto place_of = [&](const Point at) {
+            const Point dir = layout.track_direction(at);
+            const ImVec2 p = G(at), along = G({at.x + dir.x * 0.01, at.y + dir.y * 0.01}) - p;
+            const float l = length(along);
+            const ImVec2 u = l > 1e-6f ? along * (1.0f / l) : ImVec2{1.0f, 0.0f};
+            return Place{p, u, {-u.y, u.x}};
+        };
+        const auto box_of = [](const ImVec2 a, const ImVec2 b, const float side) {
+            return ImRect{{std::min(a.x, b.x) - side, std::min(a.y, b.y) - side}, {std::max(a.x, b.x) + side, std::max(a.y, b.y) + side}};
+        };
+        const auto clear_of = [](const std::vector<ImRect>& list_of, const ImRect& box) {
+            return std::none_of(list_of.begin(), list_of.end(), [&](const ImRect& b) { return b.Overlaps(box); });
+        };
+        // Nothing on the road's way from a to b: no name, no signal, no platform, no other track.
+        const auto way_clear = [&](const ImVec2 a, const ImVec2 b) {
+            const ImRect whole = box_of(a, b, apart + thick);
+            std::vector<std::pair<ImVec2, ImVec2>> tracks;
+            for (const auto& t : layout.tracks)
+                if (crosses(whole, {G(t.a), G(t.b)})) tracks.push_back({G(t.a), G(t.b)});
+            const int steps = std::max(1, static_cast<int>(length(b - a) / 4.0f));
+            for (int i = 0; i <= steps; ++i) {
+                const ImVec2 at = a + (b - a) * (static_cast<float>(i) / static_cast<float>(steps));
+                const ImRect box{at - ImVec2{apart + thick, 1.0f}, at + ImVec2{apart + thick, 1.0f}};
+                if (!clear_of(taken, box)) return false;
+                if (std::any_of(tracks.begin(), tracks.end(), [&](const auto& t) { return crosses(box, t); })) return false;
+                for (const auto& bar : layout.platforms)
+                    if (box_of(G(bar.a), G(bar.b), 0.0f).Overlaps(box)) return false;
+            }
+            return true;
+        };
+        std::vector<ImRect>& roads = g.crossing_roads;
+        for (const auto& c : layout.level_crossings) {
+            const auto told = st.crossings.find(c.id);
+            const auto state = c.id < 0 || nodata_all || told == st.crossings.end() ? CrossingState::open : told->second;
+            const bool red = state == CrossingState::closed || (state == CrossingState::closing && still_lit(options));
+            const auto end = [&](const Place& at, const float side) {
+                const auto to = [&](const float off, const float along) { return at.p + at.down * (side * off) + at.u * along; };
+                const float outer = full + gap + thick;
+                const ImRect box = box_of(to(edge, 0.0f), to(outer, 0.0f), 0.0f);
+                const ImVec2 room{std::abs(at.u.x) * wide, std::abs(at.u.y) * wide};
+                const bool whole = clear_of(taken, {box.Min - room, box.Max + room});
+                const float reach = whole ? full : brief, splay = whole ? 3.0f * k : 0.0f;
+                for (const float s : {-1.0f, 1.0f}) {
+                    list->AddLine(to(edge, s * apart), to(reach - splay, s * apart), road, thick);
+                    if (whole) list->AddLine(to(reach - splay, s * apart), to(reach, s * (apart + splay)), road, thick);
+                }
+                const float bar = reach + (whole ? gap : 2.0f * k);
+                if (red)
+                    for (const float s : {-1.0f, 0.0f, 1.0f}) list->AddLine(to(bar, s * wide * 0.72f - wide * 0.24f), to(bar, s * wide * 0.72f + wide * 0.24f), closed, thick * 1.3f);
+                const ImRect drawn = box_of(to(edge, -wide), to(bar + thick, wide), 0.0f);
+                roads.push_back(drawn);
+            };
+            for (std::size_t i = 0; i < c.at.size(); ++i) {
+                const auto at = place_of(c.at[i]);
+                for (const float side : {-1.0f, 1.0f}) // the tracks over the road
+                    list->AddLine(at.p + at.down * (side * edge) - at.u * (apart + 2.0f * k), at.p + at.down * (side * edge) + at.u * (apart + 2.0f * k), deck, thick * 1.2f);
+                const auto on_to = [&](const std::size_t upper) { // the road goes on from this place to the next one
+                    if (upper + 1 >= c.at.size() || !LevelCrossing::goes_on(c.at[upper], c.at[upper + 1])) return false;
+                    const auto a = place_of(c.at[upper]), b = place_of(c.at[upper + 1]);
+                    return way_clear(a.p + a.down * (edge + thick), b.p - b.down * (edge + thick));
+                };
+                if (i == 0 || !on_to(i - 1)) end(at, -1.0f);
+                if (on_to(i)) {
+                    const auto next = place_of(c.at[i + 1]);
+                    const ImVec2 from = at.p + at.down * edge, to = next.p - next.down * edge;
+                    // Aslant it leaves each track straight across it first.
+                    const float straight = std::min(4.0f * k, length(to - from) * 0.25f);
+                    const ImVec2 out = from + at.down * straight, in = to - next.down * straight;
+                    for (const float s : {-apart, apart}) {
+                        const ImVec2 way[4] = {from + at.u * s, out + at.u * s, in + next.u * s, to + next.u * s};
+                        list->AddPolyline(way, 4, road, ImDrawFlags_None, thick);
+                    }
+                    roads.push_back(box_of(from, to, apart + thick));
+                } else {
+                    end(at, +1.0f);
+                }
+            }
+        }
+        if (!st.variants.empty()) marks.insert(marks.end(), roads.begin(), roads.end());
+        // The word, once a crossing: over its road, under it or beside it, where nothing else is; with no such
+        // place none, the legend tells the road.
+        for (const auto& c : layout.level_crossings) {
+            const std::string word = c.text.empty() ? std::string(ui::tr("LEVEL CROSSING")) : c.text;
+            const ImVec2 half_size = f_sec.font->CalcTextSizeA(f_sec.size, FLT_MAX, 0.0f, word.data(), word.data() + word.size()) * 0.5f;
+            const float off = full + gap + thick + 1.0f + half_size.y, beside = wide + 4.0f + half_size.x, low = edge + 1.0f + half_size.y;
+            std::vector<ImVec2> places;
+            for (const auto& at : c.at) places.push_back(G(at) + ImVec2{0, -off});
+            for (const auto& at : c.at) places.push_back(G(at) + ImVec2{0, off});
+            for (const auto& at : c.at)
+                for (const ImVec2 d : {ImVec2{beside, -low}, ImVec2{beside, low}, ImVec2{-beside, -low}, ImVec2{-beside, low}}) places.push_back(G(at) + d);
+            for (const auto& at : places) {
+                const ImRect box{at - half_size, at + half_size};
+                if (!rect.Contains(box) || !clear_of(taken, box) || !clear_of(roads, box)) continue;
+                if (std::any_of(layout.pieces.begin(), layout.pieces.end(), [&](const Layout::Piece& piece) { return crosses(box, {G(piece.a), G(piece.b)}); })) continue;
+                const ImRect drawn_box = text(list, f_sec, at, "mm", shade("section_label"), word);
+                backing(drawn_box);
+                taken.push_back(drawn_box);
+                g.crossing_names.push_back(drawn_box);
+                break;
+            }
         }
     }
     g.names = taken;

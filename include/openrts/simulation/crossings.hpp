@@ -13,9 +13,11 @@
 // section ahead of it, only the crossing under it.
 //
 // The viewer renders the gates and lights from CrossingInfo; RoadTraffic
-// stops cars at the crossing's stop line from it. See docs/world-objects.md.
+// stops cars at the crossing's stop line from it; the dispatchers' consoles
+// show the state (signalling/crossing_watch.hpp). See docs/world-objects.md.
 
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <unordered_map>
 #include <vector>
@@ -74,6 +76,21 @@ struct CrossingInfo {
     double barrier_time{};    // s, the gates' swing, from the route in RTS mode
 };
 
+// A train as the crossings need it: what a Train says of itself, or a place told another way (the server's
+// list, the trainer's line).
+struct CrossingTrain {
+    // An end's place on the track; `forward`: the train's front is towards the node's end there.
+    struct End {
+        std::uint32_t node{};
+        double offset{};
+        bool forward = true;
+    };
+    std::uint64_t id{};
+    float speed{}; // m/s towards its front
+    double length{};
+    std::optional<End> front, rear;
+};
+
 class CrossingSystem {
 public:
     explicit CrossingSystem(const TrackNetwork& network, CrossingSettings settings = {});
@@ -96,6 +113,8 @@ public:
     // sections, latches the crossing closed, and releases it after the
     // release delay once no train holds it.
     void update(std::span<const Train* const> trains, double elapsed);
+    // The same by the trains' places.
+    void step(std::span<const CrossingTrain> trains, double elapsed);
 
     [[nodiscard]] CrossingState state(std::uint32_t road_item) const;
     [[nodiscard]] bool warned(std::uint32_t road_item) const;
@@ -137,12 +156,12 @@ private:
         bool moving = false;
         bool seen = false; // this update
     };
-    const Heading& follow(const Train& train, double elapsed);
+    const Heading& follow(const CrossingTrain& train, double elapsed);
     void forget_gone();
     void recompute(Crossing& crossing);
     void rebuild_max_approach();
-    void update_approach(std::span<const Train* const> trains, double elapsed);
-    void update_rts(std::span<const Train* const> trains, double elapsed);
+    void update_approach(std::span<const CrossingTrain> trains, double elapsed);
+    void update_rts(std::span<const CrossingTrain> trains, double elapsed);
 
     const TrackNetwork& network_;
     CrossingSettings settings_;

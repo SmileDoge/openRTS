@@ -13,6 +13,7 @@
 #include <openrts/signalling/sim/remote.hpp>
 #include <openrts/signalling/sim/room.hpp>
 #include <openrts/signalling/sim/simulator.hpp>
+#include <openrts/signalling/sim/timetable_line.hpp>
 #include <openrts/ui/cargo_text.hpp>
 #include <openrts/ui/layout.hpp>
 #include <openrts/ui/text.hpp>
@@ -2614,6 +2615,7 @@ struct Workplace::Impl {
             }
             tell_trains();
             place_trains();
+            look_at_crossings();
             if (desk) desk->update();
             if (line_desk) line_desk->update();
         }
@@ -2632,6 +2634,14 @@ struct Workplace::Impl {
             for (const auto& mark : client->state().trains)
                 if (mark.number == t.number) client->train_places[mark.id] = t.at_mm;
         }
+    }
+
+    // The level crossings the trains close: a real line's from its server, a route's in the trainer by the
+    // simulator's trains.
+    void look_at_crossings() {
+        if (remote && on_line) client->crossings = remote->crossings();
+        else if (simulator && line && line->extras && line->extras->crossings) client->crossings = line->extras->crossings(*simulator);
+        else client->crossings.clear();
     }
 
     // What is known of each train besides the interlocking's mark, for its card: a real line's from

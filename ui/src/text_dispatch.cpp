@@ -73,6 +73,8 @@ std::span<const TextPair> dispatch_texts() {
         {"variant of the way", "вариант пути"},
         {"no overhead wire", "неэлектрифицированный путь"},
         {"the whole line: no overhead wire", "вся линия неэлектрифицирована"},
+        {"LEVEL CROSSING", "ПЕРЕЕЗД"}, // over its road on a station's diagram, as on site
+        {"level crossing, red: closed", "переезд, красное: закрыт"},
         // The object's panel.
         {"Lights on site", "Огни на месте"},
         {"Commands for %s", "Команды для %s"},

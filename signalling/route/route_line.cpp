@@ -3,6 +3,7 @@
 #include <openrts/signalling/route_line.hpp>
 
 #include <openrts/formats/route_database.hpp>
+#include <openrts/formats/route_world.hpp>
 #include <openrts/formats/signal_config.hpp>
 #include <openrts/simulation/signals.hpp>
 #include <openrts/simulation/track_network.hpp>
@@ -286,6 +287,7 @@ diagram::Layout console_layout(const RouteLine& line, const std::size_t station,
     out.wire = line.wire.cover;
     out.bare = bare_lines(built, line.wire);
     out.finish();
+    out.level_crossings = crossing_signs(built, out, line.crossings);
     return out;
 }
 
@@ -468,7 +470,7 @@ ConsoleFiles console_files(const RouteLine& line, const std::string_view name, c
 
 RouteLineResult build_route_line(const simulation::TrackNetwork& network, const formats::RouteDatabase& database,
                                  const std::span<const diagram::Edit> edits, const RouteBuildOptions& options, const formats::SignalConfig* lamps,
-                                 const simulation::Electrification* wire) {
+                                 const simulation::Electrification* wire, const std::vector<formats::WorldObjectPlacement>* world) {
     RouteLineResult result;
     auto line = std::make_shared<RouteLine>();
     auto t0 = std::chrono::steady_clock::now();
@@ -479,6 +481,7 @@ RouteLineResult build_route_line(const simulation::TrackNetwork& network, const 
     }
     line->stations = derive_stations(line->track, network, database);
     if (wire) line->wire = route_wire(line->track, *wire);
+    if (world) line->crossings = route_crossings(network.database(), *world);
     line->derive_ms = since(t0);
     t0 = std::chrono::steady_clock::now();
     line->diagrams.resize(line->stations.stations.size());

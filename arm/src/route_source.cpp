@@ -1,5 +1,6 @@
 #include "route_source.hpp"
 
+#include <openrts/assets/route_content.hpp>
 #include <openrts/core/core.hpp>
 #include <openrts/core/installation.hpp>
 #include <openrts/core/vfs.hpp>
@@ -7,9 +8,12 @@
 #include <openrts/formats/route_database.hpp>
 #include <openrts/formats/route_world.hpp>
 #include <openrts/formats/signal_config.hpp>
+#include <openrts/signalling/crossing_watch.hpp>
 #include <openrts/signalling/route_line.hpp>
 #include <openrts/signalling/route_profile.hpp>
+#include <openrts/signalling/sim/simulator.hpp>
 #include <openrts/signalling/sim/timetable_line.hpp>
+#include <openrts/simulation/crossings.hpp>
 #include <openrts/simulation/electrification.hpp>
 #include <openrts/simulation/track_network.hpp>
 #include <openrts/timetables/rts_import.hpp>
@@ -18,6 +22,7 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <memory>
 
 namespace openrts::arm {
 
@@ -33,6 +38,37 @@ std::string utf8(const fs::path& path) {
     const auto u = path.u8string();
     return {reinterpret_cast<const char*>(u.data()), u.size()};
 }
+
+// The level crossings of a route in the trainer: the simulator's trains on the route's own track, its
+// switches as the interlocking has them.
+struct TrainerCrossings {
+    std::shared_ptr<simulation::TrackNetwork> network;
+    std::shared_ptr<const sg::RouteLine> line;
+    std::vector<formats::WorldObjectPlacement> world;
+    float route_limit = 0.0f;
+    std::vector<sg::EdgePlace> places;
+    std::unique_ptr<sg::CrossingWatch> watch;
+    sg::Tick seen = 0;
+
+    diagram::CrossingStates look(const sim::Simulator& simulator) {
+        constexpr double tick_s = 0.1;
+        constexpr sg::Tick period = 2;
+        const auto now = simulator.tick();
+        if (!watch || now < seen) { // the first time, or a session started anew
+            watch = std::make_unique<sg::CrossingWatch>(*network, line->crossings, world, route_limit);
+            seen = now;
+        }
+        if (now < seen + period) return watch->states();
+        const auto& in = *line->infra;
+        sg::set_switches(*network, line->binding, simulator.world().state());
+        std::vector<simulation::CrossingTrain> trains;
+        for (const auto& t : simulator.trains())
+            trains.push_back(sg::train_on_track(in, places, static_cast<std::uint64_t>(t.id), t.dir, t.edges, t.head_mm, t.length_mm, t.speed_mm_s));
+        watch->step(trains, static_cast<double>(now - seen) * tick_s);
+        seen = now;
+        return watch->states();
+    }
+};
 
 } // namespace
 
@@ -56,7 +92,7 @@ sim::LineResult open_route(const fs::path& root, const std::string& route, std::
     vfs.build_index();
     const auto path = core::VirtualPath::parse("ROUTES/" + route);
     std::string error;
-    const auto network = path ? simulation::TrackNetwork::load(vfs, *path, &error) : nullptr;
+    const std::shared_ptr<simulation::TrackNetwork> network = path ? simulation::TrackNetwork::load(vfs, *path, &error) : nullptr;
     if (!network) {
         out.error = trf("route «%s»: its track does not load: %s", route.c_str(), error.c_str());
         return out;
@@ -65,7 +101,8 @@ sim::LineResult open_route(const fs::path& root, const std::string& route, std::
     // The route's sigcfg for the masts' white lenses, as the server's line has them.
     const auto lamps = formats::load_signal_config(vfs, *path);
     const auto electrification = simulation::Electrification::load(vfs, *path, *network);
-    auto built = sg::build_route_line(*network, database, {}, {}, lamps.ok() ? &lamps : nullptr, electrification.get());
+    const auto crossings = assets::level_crossing_objects(vfs, *path, network->database());
+    auto built = sg::build_route_line(*network, database, {}, {}, lamps.ok() ? &lamps : nullptr, electrification.get(), &crossings);
     if (!built.ok()) {
         out.error = trf("the interlocking on the route: %s", built.error.c_str());
         return out;
@@ -131,6 +168,15 @@ sim::LineResult open_route(const fs::path& root, const std::string& route, std::
                                "pieces at the rules' %d km/h; grades up to %.1f per mille; read in %.0f ms",
                                static_cast<int>(report.posts), report.route_limit_kmh, report.least_kmh, report.most_kmh, static_cast<int>(report.side_capped),
                                static_cast<int>(sg::side_track_kmh), report.steepest, report.ms);
+    if (!built.line->crossings.empty()) {
+        auto watched = std::make_shared<TrainerCrossings>();
+        watched->network = network;
+        watched->line = built.line;
+        watched->world = crossings;
+        watched->route_limit = definition.ok() ? definition.speed_limit : 0.0f;
+        watched->places = sg::edge_places(*built.line->infra, built.line->binding);
+        extras->crossings = [watched](const sim::Simulator& simulator) { return watched->look(simulator); };
+    }
     line->extras = std::move(extras);
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
     note = trf("Route «%s» is the trainer's line: %d stations, %d switches, %d signals, %d routes; built in %.1f s", route.c_str(),

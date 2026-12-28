@@ -117,6 +117,11 @@ below): turned its 113 degrees it lies beside the line. Its forests 20 and
 `CrashProbability`, `LevelCrData ( flags tracks )`, `LevelCrTiming ( initial
 serious anim )` (60, 60, 5 s), and `TrItemId ( 0 n )` for its track items,
 `( 1 n )` for its road items (only items of kind 5, level crossing, are kept).
+The dispatchers' station diagrams show the crossings by the same objects
+(`signalling/route_crossings.hpp`) and their state by the same rule as the
+game's, the approach sections below, for the trains' places on the server
+(`signalling/crossing_watch.hpp`; docs/native-signalling-implementation.md,
+"The diagram").
 
 - **The trains (`0x508520`, each train's step):** from the front, the level
   crossing items up to 2000 m ahead get the distance and the time to arrive

@@ -1115,6 +1115,7 @@ void Desk::build_state() {
         return;
     }
     live.nodata_all = !client_.link;
+    live.crossings = client_.crossings;
     for (const auto id : station.switches) {
         const auto& s = st.switches[ix(id)];
         diagram::SwitchState d;

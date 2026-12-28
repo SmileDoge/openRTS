@@ -126,7 +126,11 @@ openRTS: `renderer/src/forest_shape.cpp`, грузится как `<world>.<UiD>
 `CrashProbability`, `LevelCrData ( flags tracks )`, `LevelCrTiming ( initial
 serious anim )` (60, 60, 5 с) и `TrItemId ( 0 n )` для его элементов пути,
 `( 1 n )` для элементов дороги (сохраняются только элементы вида 5,
-переезд).
+переезд). По тем же объектам переезды показаны на схемах станций у
+диспетчеров (`signalling/route_crossings.hpp`), а их состояние — по тому же
+правилу, что и в игре, участкам приближения (ниже), по местам поездов на
+сервере (`signalling/crossing_watch.hpp`;
+docs/ru/native-signalling-implementation.md, «Схема»).
 
 - **Поезда (`0x508520`, каждый шаг поезда):** от головы элементам
   переездов в пределах 2000 м впереди задаются расстояние и время подхода

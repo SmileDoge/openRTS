@@ -34,6 +34,7 @@ namespace {
 
 using namespace openrts::signalling;
 namespace sim = openrts::signalling::sim;
+namespace diagram = openrts::diagram;
 
 int failures = 0;
 
@@ -463,6 +464,16 @@ void test_wire_texts(const std::shared_ptr<const sim::Line>& line) {
                       back[0].loco.empty(),
                   "with nothing known of what the train is made of");
         check(back.empty() || (back[0].works.empty() && !back[0].at_mm), "nor where its cars go, nor where it is along the line");
+        // The level crossings the trains close go with them: a key more, told only when there are some.
+        const diagram::CrossingStates shut{{3, diagram::CrossingState::closed}, {11, diagram::CrossingState::closing}};
+        diagram::CrossingStates heard;
+        const std::string with_crossings = sim::trains_text({t}, in, shut);
+        check(sim::trains_from(with_crossings, in, back, &heard).empty() && back.size() == 1 && back[0] == t && heard == shut, "the crossings' states there and back");
+        check(sim::trains_from(with_crossings, in, back).empty() && back.size() == 1 && back[0] == t, "a console that does not ask for them reads the trains");
+        check(sim::trains_text({t}, in) == text && text.find("crossings") == std::string::npos, "all open: not a word of them");
+        check(sim::trains_from(old, in, back, &heard).empty() && heard.empty(), "none told: all open again");
+        check(sim::trains_from("{trains: [], crossings: [[1, 7], [2], 5, [4, 2]]}", in, back, &heard).empty() && heard == diagram::CrossingStates{{4, diagram::CrossingState::closed}},
+              "a state not known is left out");
         // Those destinations asked and ordered from a console, and the server's answer.
         sim::DestinationAsk ask{.train = 7, .what = sim::DestinationAsk::What::send, .place = "Карьер п.3 (погр. \"щебня\")", .action = 1};
         sim::DestinationAsk asked;
@@ -1143,6 +1154,21 @@ void test_papers(const std::shared_ptr<const sim::Line>& line) {
     rig.talk();
     const auto got = a.link->take_papers();
     check(got.size() == 1 && got[0].revision == 9 && got[0].cars == papers.cars && b.link->take_papers().empty() && a.link->take_papers().empty(), "the answer comes to the one who asked");
+
+    // The line's level crossings: a change goes out with the next tick, to those already there and to one who comes.
+    rig.run(1);
+    check(a.link->crossings().empty(), "none closed");
+    const diagram::CrossingStates shut{{2, diagram::CrossingState::closing}};
+    rig.room.set_crossings(shut);
+    rig.run(1);
+    check(a.link->crossings() == shut && b.link->crossings() == shut, "one closing: every console has it at once");
+    Console late(15, "Кузнецов");
+    rig.add(late);
+    rig.talk();
+    check(late.link->crossings() == shut, "and one who comes later");
+    rig.room.set_crossings({});
+    rig.run(1);
+    check(a.link->crossings().empty() && late.link->crossings().empty(), "open again");
 
     Rig trainer(line);
     Console c(13, "Сидоров");

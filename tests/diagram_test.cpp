@@ -13,6 +13,7 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <optional>
@@ -202,6 +203,86 @@ int main() {
         const auto silent = parse_layout("{ station: 'С', tracks: [ { section: '1П', a: [0, 0], b: [10, 0] } ] }");
         check(silent.ok() && silent.layout->wire == WireCover::unknown && silent.layout->bare.empty() && write_layout(*silent.layout).find("wire") == std::string::npos,
               "a layout that says nothing of the wire stays so");
+    }
+    {
+        // The level crossings (2026-12-28): a road under the tracks from one to the next where they are near, a piece
+        // of it at a track far along; green bars beside each track, red ones past the ends while it is closed; the
+        // word once each.
+        check(LevelCrossing::goes_on({5, 1}, {5, 0}) && LevelCrossing::goes_on({5, 1}, {6.5, -2}), "a road goes on to a track near, straight or aslant");
+        check(!LevelCrossing::goes_on({5, 0}, {5, 1}) && !LevelCrossing::goes_on({5, 1}, {7, 0}) && !LevelCrossing::goes_on({5, 1}, {5, -3}), "not up, not far aside, not far down");
+        const auto crossed = parse_layout("{ station: 'С', tracks: [ { section: '1П', a: [0, 1], b: [10, 1] }, { section: '3П', a: [0, 0], b: [10, 0] },"
+                                          " { section: '5П', a: [0, -3], b: [20, -3] } ], level_crossings: [ { id: 4, at: [[5, 1], [5, 0], [12, -3]] },"
+                                          " { at: [[16, -3]], text: 'км 5' } ] }");
+        check(crossed.ok(), "a layout with level crossings reads: " + crossed.error);
+        check(!parse_layout("{ station: 'С', tracks: [ { section: '1П', a: [0, 0], b: [10, 0] } ], level_crossings: [ { text: 'км 5' } ] }").ok(), "one with no place on a track does not");
+        if (crossed.ok()) {
+            const auto same = [](const Layout& l) {
+                return l.level_crossings.size() == 2 && l.level_crossings[0].id == 4 && l.level_crossings[0].text.empty() && l.level_crossings[0].at.size() == 3 &&
+                       l.level_crossings[0].at[2].x == 12.0 && l.level_crossings[0].at[2].y == -3.0 && l.level_crossings[1].id == -1 && l.level_crossings[1].text == "км 5" &&
+                       l.level_crossings[1].at.size() == 1;
+            };
+            check(same(*crossed.layout), "their places, names and numbers are read");
+            const auto again = parse_layout(write_layout(*crossed.layout));
+            check(again.ok() && same(*again.layout), "and written");
+            // The bars drawn at a time: so many vertices of a colour, by the places they stand at.
+            struct Seen {
+                std::size_t green = 0, red = 0, names = 0, roads = 0, strays = 0, on_line = 0;
+                std::set<int> green_at, red_at;
+            };
+            const auto drawn = [&](const std::optional<CrossingState> told, const double time) {
+                LiveState live;
+                live.occupied.insert("1П");
+                if (told) live.crossings[4] = *told;
+                DrawOptions options;
+                options.time = time;
+                ImGui::NewFrame();
+                ImGui::SetNextWindowPos({0.0f, 0.0f});
+                ImGui::SetNextWindowSize(io.DisplaySize);
+                ImGui::Begin("diagram", nullptr, ImGuiWindowFlags_NoDecoration);
+                auto* list = ImGui::GetWindowDrawList();
+                const ImVec2 p = ImGui::GetCursorScreenPos();
+                const ImVec2 size = ImGui::GetContentRegionAvail();
+                const int before = list->VtxBuffer.Size;
+                const auto g = draw(list, ImRect{p, {p.x + size.x, p.y + size.y}}, *crossed.layout, live, options);
+                Seen seen;
+                seen.names = g.crossing_names.size();
+                seen.roads = g.crossing_roads.size();
+                for (int i = before; i < list->VtxBuffer.Size; ++i) {
+                    const auto& v = list->VtxBuffer[i];
+                    const auto rgb = v.col & ~IM_COL32_A_MASK;
+                    const bool green = rgb == (colour("ok") & ~IM_COL32_A_MASK), red = rgb == (colour("error") & ~IM_COL32_A_MASK);
+                    if (!green && !red) continue;
+                    ++(green ? seen.green : seen.red);
+                    const double x = (v.pos.x - g.origin.x) / g.unit, y = (g.origin.y - v.pos.y) / g.unit_y;
+                    bool near_one = false;
+                    for (const int place : {5, 12, 16})
+                        if (std::abs(x - place) < 0.9) {
+                            near_one = true;
+                            (green ? seen.green_at : seen.red_at).insert(place);
+                        }
+                    if (!near_one) ++seen.strays;
+                    if (std::min({std::abs(y - 1.0), std::abs(y), std::abs(y + 3.0)}) * g.unit_y < g.line / 2 - 0.1) ++seen.on_line;
+                    // Between the two tracks a row apart the road goes on: no end of it, no red bar there.
+                    if (red && std::abs(x - 5.0) < 0.9 && y > 0.1 && y < 0.9) ++seen.strays;
+                }
+                ImGui::End();
+                ImGui::Render();
+                return seen;
+            };
+            const auto open = drawn(std::nullopt, 0.1), closed = drawn(CrossingState::closed, 0.1), closed_later = drawn(CrossingState::closed, 0.8);
+            const auto closing = drawn(CrossingState::closing, 0.1), closing_later = drawn(CrossingState::closing, 0.8);
+            check(open.green > 0 && open.green_at.size() == 3 && open.strays == 0, "the green bars stand at the crossings' places");
+            check(closed.on_line == 0, "nothing of a road is over the tracks' lines");
+            check(open.red == 0, "open: no red bar (nor with no word of its state from an older server)");
+            check(closed.red > 0 && closed.red_at == std::set<int>{5, 12} && closed.strays == 0, "closed: red bars at the ends of its road, of that crossing alone");
+            check(closed_later.red == closed.red, "they stand lit");
+            check(closing.red == closed.red && closing_later.red == 0, "closing: they flash");
+            check(open.names == 2, "each crossing is named once (" + std::to_string(open.names) + ")");
+            check(open.roads == 7, "a road over the first two tracks (two ends and the piece between them), the pieces at the others (" + std::to_string(open.roads) + ")");
+        }
+        const auto silent = parse_layout("{ station: 'С', tracks: [ { section: '1П', a: [0, 0], b: [10, 0] } ] }");
+        check(silent.ok() && silent.layout->level_crossings.empty() && write_layout(*silent.layout).find("level_crossings") == std::string::npos,
+              "a layout with no level crossing says nothing of them");
     }
     ImGui::DestroyContext();
 

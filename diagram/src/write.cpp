@@ -142,6 +142,17 @@ std::string write_layout(const Layout& layout, const LayoutSource* source, const
         }
         o += "],\n";
     }
+    if (!layout.level_crossings.empty()) { // such a key too
+        o += "  level_crossings: [\n";
+        for (const auto& c : layout.level_crossings) {
+            o += c.id >= 0 ? "    {id: " + std::to_string(c.id) + ", at: [" : std::string("    {at: [");
+            for (std::size_t i = 0; i < c.at.size(); ++i) o += (i ? ", " : "") + pt(c.at[i]);
+            o += "]";
+            if (!c.text.empty()) o += ", text: " + str(c.text);
+            o += "},\n";
+        }
+        o += "  ],\n";
+    }
     o += "  routes: [],\n}\n";
     return o;
 }

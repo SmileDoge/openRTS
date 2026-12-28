@@ -13,12 +13,14 @@
 #include <openrts/server/train_sheets.hpp>
 #include <openrts/signalling/canonical.hpp>
 #include <openrts/signalling/chain.hpp>
+#include <openrts/signalling/crossing_watch.hpp>
 #include <openrts/signalling/occupancy.hpp>
 #include <openrts/signalling/route_line.hpp>
 #include <openrts/signalling/sim/room.hpp>
 #include <openrts/signalling/variants.hpp>
 #include <openrts/signalling/way.hpp>
 #include <openrts/signalling/world.hpp>
+#include <openrts/simulation/crossings.hpp>
 #include <openrts/simulation/train_route.hpp>
 #include <openrts/simulation/signals.hpp>
 #include <openrts/simulation/track_network.hpp>
@@ -49,6 +51,7 @@ constexpr int ticks_a_step = 20;      // no more in one step of the server: a lo
 constexpr std::uint32_t no_branch = 0xFFFFFFFFu;
 constexpr double seat_kept_s = 60.0;  // a seat waits that long for its console to come back
 constexpr double people_period_s = 0.5;
+constexpr double crossings_period_s = 0.2; // of game time: the level crossings looked at
 constexpr std::uint64_t direction_again = 50; // ticks: a stretch's direction a way waits for is asked again
 
 [[nodiscard]] bool permissive(const sg::Aspect a) {
@@ -93,6 +96,10 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
     // The game's handler of the consoles' messages outlives the host by a moment as the session goes.
     std::shared_ptr<bool> alive = std::make_shared<bool>(true);
     std::vector<sg::TrainPlace> places;
+    // The level crossings for the consoles; null: the line has none.
+    std::unique_ptr<sg::CrossingWatch> crossings;
+    std::vector<simulation::CrossingTrain> crossing_trains;
+    double crossings_s = 0.0; // game time since they were looked at
     double pending_s = 0.0;     // game time not yet ticked
     std::int64_t start_s = 0;   // the game's clock at tick 0
     double built_ms = 0.0;
@@ -193,16 +200,10 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
         for (std::size_t i = 0; i < in.switches.size() && i < b.switch_junction.size(); ++i) {
             auto& p = points[i];
             p.junction = b.switch_junction[i];
-            const auto* node = network.node(p.junction);
-            if (!node || node->kind != formats::TrackNodeKind::junction || i >= b.switch_ways.size()) continue;
-            const auto& ways = b.switch_ways[i];
-            // A way joined to the junction by both its ends names no branch.
-            if (ways[0] == ways[1]) continue;
-            for (std::size_t k = 1; k < node->pins.size(); ++k) {
-                if (node->pins[k].node == ways[0]) p.plus = static_cast<std::uint32_t>(k - 1);
-                if (node->pins[k].node == ways[1]) p.minus = static_cast<std::uint32_t>(k - 1);
-            }
-            if (!p.bound()) continue;
+            const auto branches = sg::switch_branches(network, b, i);
+            if (!branches) continue;
+            p.plus = (*branches)[0];
+            p.minus = (*branches)[1];
             ++points_bound;
             by_junction.emplace(p.junction, static_cast<sg::SwitchId>(i));
             // The points lie where the game has them.
@@ -337,6 +338,7 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
         trains.clear();
         train_speeds.clear();
         tail_first.clear();
+        crossing_trains.clear();
         uncertain = 0;
         for (const auto& t : game.train_places()) {
             sim::LineTrain row;
@@ -356,6 +358,15 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
             trains.push_back(std::move(row));
             train_speeds[t.id] = t.speed;
             if (t.rear_first) tail_first.push_back(t.id);
+            if (crossings && !t.spans.empty()) {
+                const auto& tail = t.spans.front();
+                const auto& head = t.spans.back();
+                crossing_trains.push_back({.id = t.id,
+                                           .speed = static_cast<float>(t.stands ? 0.0 : t.rear_first ? -t.speed : t.speed),
+                                           .length = t.length,
+                                           .front = simulation::CrossingTrain::End{head.node, head.forward ? head.high : head.low, head.forward},
+                                           .rear = simulation::CrossingTrain::End{tail.node, tail.forward ? tail.low : tail.high, tail.forward}});
+            }
             sg::TrainPlace p;
             p.train = static_cast<sg::TrainId>(t.id);
             if (t.number != 0) p.number = std::to_string(t.number);
@@ -1032,6 +1043,14 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
         room->simulator().set_start_s(start_s);
     }
 
+    // After read_field: the level crossings by the trains' places, `seconds` of game time after the last look.
+    void look_at_crossings(const double seconds) {
+        crossings_s += seconds;
+        if (!crossings || crossings_s < crossings_period_s) return;
+        crossings->step(crossing_trains, std::exchange(crossings_s, 0.0));
+        room->set_crossings(crossings->states());
+    }
+
     void step(const double real_seconds) {
         const auto began = std::chrono::steady_clock::now();
         if (!game.paused()) pending_s += real_seconds * static_cast<double>(game.clock_speed());
@@ -1042,6 +1061,7 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
         follow_clock();
         if (pending_s >= tick_s) {
             read_field();
+            look_at_crossings((std::min)(std::floor(pending_s / tick_s), static_cast<double>(ticks_a_step)) * tick_s);
             look_at_sheets((std::min)(std::floor(pending_s / tick_s), static_cast<double>(ticks_a_step)) * tick_s);
             for (int n = 0; n < ticks_a_step && pending_s >= tick_s; ++n) {
                 pending_s -= tick_s;
@@ -1719,12 +1739,14 @@ SignallingRouteHost::~SignallingRouteHost() {
 std::unique_ptr<SignallingRouteHost> SignallingRouteHost::start(GameServer& game, simulation::TrackNetwork& network, simulation::SignalSystem* signals,
                                                                const formats::RouteDatabase& database, const std::string& route,
                                                                const std::filesystem::path& data, std::string& error,
-                                                               std::vector<std::string>& lines, const simulation::Electrification* wire) {
+                                                               std::vector<std::string>& lines, const simulation::Electrification* wire,
+                                                               const std::vector<formats::WorldObjectPlacement>* world, const float route_limit) {
     const auto began = std::chrono::steady_clock::now();
     // With the route's sigcfg: a white lens the heads' type names do not say is added to the signal's
     // letters (the invitation is asked only where the mast has one, rules 16).
-    // With its electrification: the consoles hatch the tracks that have no wire.
-    auto built = sg::build_route_line(network, database, {}, {}, signals ? &signals->config() : nullptr, wire);
+    // With its electrification: the consoles hatch the tracks that have no wire. With the world's LevelCr
+    // objects: they show the level crossings.
+    auto built = sg::build_route_line(network, database, {}, {}, signals ? &signals->config() : nullptr, wire, world);
     if (!built.ok()) {
         error = trf("the interlocking on the route: %s", built.error.c_str());
         return nullptr;
@@ -1774,6 +1796,7 @@ std::unique_ptr<SignallingRouteHost> SignallingRouteHost::start(GameServer& game
         return *alive ? self->room->hears(user) : std::vector<std::uint32_t>{};
     });
     impl.occupancy = std::make_unique<sg::OccupancyBuilder>(in, impl.line->binding);
+    if (world && !impl.line->crossings.empty()) impl.crossings = std::make_unique<sg::CrossingWatch>(network, impl.line->crossings, *world, route_limit);
     impl.start_s = console_line->scenario.start_s;
     impl.bind();
     game.set_route_system(host->impl_.get());

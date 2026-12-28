@@ -12,6 +12,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -120,6 +121,26 @@ struct BareLine {
     Point b;
 };
 
+// A level crossing over the station's tracks (a tester 2026-12-28; signalling/route_crossings.hpp): a road drawn
+// across them, no lamps and no buttons. Tracks far apart along the diagram have a piece of it each.
+struct LevelCrossing {
+    int id = -1;           // its number in what the server tells of the crossings' states; -1: none is told
+    std::string text;      // its name; empty: the console's own word for one
+    std::vector<Point> at; // on each track it crosses
+    // From one of its places to the next in the list the road goes on, straight or aslant: the second is
+    // under the first, no farther than this.
+    static constexpr double rows = 3.0, least_rows = 0.4, columns = 1.5;
+    [[nodiscard]] static bool goes_on(const Point upper, const Point lower) noexcept {
+        const double down = upper.y - lower.y, aside = upper.x - lower.x;
+        return down > least_rows - 1e-6 && down < rows + 1e-6 && aside < columns + 1e-6 && aside > -columns - 1e-6;
+    }
+};
+// What its road shows (a dispatcher among the testers, 2026-12-28): no red bars at its ends, open; flashing,
+// it is closing; steady, closed.
+enum class CrossingState : std::uint8_t { open, closing, closed };
+// By LevelCrossing::id, those not open.
+using CrossingStates = std::map<int, CrossingState>;
+
 // A route of the mock-ups (stand-in for the interlocking's, stage 1): its
 // path through the grid and its switches' positions.
 struct RouteDef {
@@ -142,6 +163,7 @@ struct Layout {
     std::vector<DirectionMark> direction_marks;
     WireCover wire = WireCover::unknown;
     std::vector<BareLine> bare; // straight stretches of the tracks with no wire over them, each on a piece's line
+    std::vector<LevelCrossing> level_crossings;
     std::vector<RouteDef> routes;
     // The whole station's window, grid units: x0, y0 (bottom), x1, y1 (top).
     double view[4] = {-3.4, -5.9, 64.2, 7.5};

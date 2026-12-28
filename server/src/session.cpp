@@ -247,7 +247,7 @@ std::unique_ptr<ServerSession> ServerSession::start(SessionSettings settings, st
                             tr("--signalling-route is left out: the consoles have the trainer's line (--signalling-line), one line a server"));
         } else {
             std::string why;
-            s.signalling_route_ = SignallingRouteHost::start(game, route.network(), route.signals(), route.route_database(), settings.route, settings.data, why, lines, &route.line());
+            s.signalling_route_ = SignallingRouteHost::start(game, route.network(), route.signals(), route.route_database(), settings.route, settings.data, why, lines, &route.line(), &route.level_crossings(), route.speed_limit());
             if (!s.signalling_route_) lines.push_back(std::string(tr("error: ")) + why + tr("; the server runs without the interlocking"));
             else if (settings.signalling_compare) lines.push_back(s.signalling_route_->compare(true));
         }

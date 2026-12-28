@@ -243,7 +243,9 @@ SignalFunction classify(const std::string& raw, const std::uint32_t flags, const
     // the station signals on the main tracks where the route's author left trains to run through
     // (Pavlovsk's Околицы: ЧМ2А, ЧМ2Б, ЧМ2В, НМ1; testers 2026-12-27). By the name and a red lens
     // those are the station's own; without the lens a repeater, by any other name the stretch's.
-    if (flags == 4) {
+    // A mast named «М…» with no lens for trains is a shunting signal in any mode (Немцово's М5 at the
+    // crossing; a tester 2026-12-28: missing on the console).
+    if (flags == 4 && (train_lenses || l.empty() || l[0] != "М")) {
         const bool own = (first == "Н" || first == "Ч") && (second == "М" || roman_or_digit(second));
         if (!own || lenses.find("К") == std::string::npos) return SignalFunction::block;
     }

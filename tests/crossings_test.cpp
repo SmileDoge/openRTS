@@ -5,6 +5,8 @@
 #include <cmath>
 #include <iostream>
 #include <memory>
+#include <optional>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -227,6 +229,28 @@ void test_trembling(const formats::WagonDefinition& engine, simulation::TrackNet
     check(backing.system.warned(7), "backing, over a metre gone: the crossing behind closes");
 }
 
+// The trains told by their places (a server's, a trainer's): the same rule.
+void test_places(simulation::TrackNetwork& network) {
+    using End = simulation::CrossingTrain::End;
+    const auto after = [&](const simulation::CrossingTrain& train, const int seconds) {
+        simulation::CrossingSystem system(network);
+        system.add(crossing_object());
+        for (int i = 0; i < seconds; ++i) system.step(std::span(&train, 1), 1.0);
+        return system.state(7);
+    };
+    using State = simulation::CrossingState;
+    simulation::CrossingTrain train{.id = 1, .speed = 10.0f, .length = 20.0, .front = End{1, 500.0, true}, .rear = End{1, 480.0, true}};
+    check(after(train, 1) == State::warned && after(train, 14) == State::closed, "a place 500 m before it, running to it: warned, then closed");
+    train.speed = -10.0f;
+    check(after(train, 14) == State::open, "backing away from it: open");
+    train = {.id = 1, .speed = -10.0f, .length = 20.0, .front = End{1, 480.0, false}, .rear = End{1, 500.0, false}};
+    check(after(train, 14) == State::closed, "backing to it, its front away: closed");
+    train = {.id = 1, .speed = 0.0f, .length = 20.0, .front = End{1, 1010.0, true}, .rear = End{1, 990.0, true}};
+    check(after(train, 1) == State::closed, "standing on it: closed");
+    train = {.id = 1, .speed = 10.0f, .length = 20.0, .front = std::nullopt, .rear = std::nullopt};
+    check(after(train, 14) == State::open, "a train off the track holds nothing");
+}
+
 // The couplers at work: stopped by the train's brake with the engine's own
 // weak, the front is thrown back some centimetres at 0.17..0.34 m/s.
 void test_stop_by_couplers(simulation::TrackNetwork& network) {
@@ -276,6 +300,7 @@ int main() {
     test_approach(engine, *network);
     test_rts(engine, *network);
     test_trembling(engine, *network);
+    test_places(*network);
     test_stop_by_couplers(*network);
 
     if (failures == 0) std::cout << "crossings: all checks passed\n";
