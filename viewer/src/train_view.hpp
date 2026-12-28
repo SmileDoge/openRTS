@@ -2341,6 +2341,12 @@ private:
     bool informer_ = false;             // the driven cab has one
     std::uint64_t informer_train_ = 0;  // the train informer_number_ is of
     simulation::InformerNumber informer_number_;
+    // Its button (simulation::informer_button), of the cab it was looked for in.
+    void press_informer(std::size_t car);
+    std::size_t informer_button_car_ = SIZE_MAX;
+    int informer_button_ = -1;
+    bool informer_held_ = false;   // pressed last frame
+    bool informer_prompt_ = false; // pressed this frame (SavpeVoice::prompt)
     std::optional<simulation::SavpePanel> savpe_panel_;
     simulation::SavpeControls savpe_controls_;
     std::size_t savpe_car_ = SIZE_MAX;

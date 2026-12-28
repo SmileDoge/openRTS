@@ -528,6 +528,16 @@ timetable..."), and is taken at once. openRTS writes nothing on the train's
 screen. With `Brakes.dll`'s КЛУБ (the КЛУБ setting) openRTS does not see the
 number; a timetable made there still works.
 
+The cab's «ИНФОРМАТОР» button (2026-12-28, testers; `SavpeDevice::prompt`) is
+wired to nothing in RTS: no `.eng` names its number and no library reads it.
+openRTS finds it by its label in the cab's `.sd`
+(`simulation::informer_button`). At a stop it says at once what the informer has
+not said yet: the welcome (if the voice has one), then "следующая"; what the
+button said is not said again by the timer. Otherwise the last announcement
+sounds once more. While the informer speaks a press does nothing; without a
+timetable a line on the screen tells where to get one. How the real button works
+is not known (INFERRED from its name).
+
 ### A train's own recordings
 
 (2026-12-21, testers.) Several lines of the installed САВПЭ also have whole

@@ -719,6 +719,55 @@ void pusk_checks() {
     run(unkeyed, 990.0, 0.0f, 0.5f);
     check(heard.size() == 2 && heard[1].kind == Kind::departure && heard[1].stop == 1, "no ПУСК key: next B 15 s before the departure");
 
+    // The informer's button (testers 2026-12-28): what the stop is still to
+    // hear, at once; then the last announcement again.
+    {
+        heard.clear();
+        place = 990.0;
+        SavpeDevice informer(stops, {1000.0, 3000.0, 6000.0}, &line);
+        informer.set_departures({t0 + 600.0, t0 + 1200.0, -1.0});
+        informer.set_clock(t0);
+        check(informer.prompt().empty(), "the button before its place is known: nothing");
+        run(informer, 990.0, 0.0f, 1.0f);
+        take(informer.prompt());
+        check(heard.size() == 1 && heard[0].kind == Kind::welcome, "the button at the first stop: the welcome at once");
+        take(informer.prompt());
+        check(heard.size() == 2 && heard[1].kind == Kind::departure && heard[1].stop == 1, "pressed again: next B, its time not waited for");
+        const auto next_b = heard.size() == 2 ? heard[1].files : std::vector<std::string>{};
+        informer.set_clock(t0 + 599.0);
+        run(informer, 990.0, 0.0f, 30.0f);
+        check(heard.size() == 2, "what the button had said is not said by the timer again");
+        run(informer, 1500.0, 20.0f, 30.0f);
+        take(informer.prompt());
+        check(heard.size() == 3 && heard[2].files == next_b, "on the way: the last announcement again");
+        run(informer, 2990.0, 20.0f, 80.0f);
+        check(heard.size() == 4 && heard[3].kind == Kind::arrival && heard[3].stop == 1, "the arrival comes by itself all the same");
+        take(informer.prompt());
+        check(heard.size() == 5 && heard[4].files == heard[3].files, "and is said again by the button");
+        informer.set_power(false);
+        check(informer.prompt().empty(), "no power: nothing");
+        // A voice without a welcome.
+        auto plain = line;
+        plain.welcome.clear();
+        SavpeDevice bare(stops, {1000.0, 3000.0, 6000.0}, &plain);
+        place = 990.0;
+        run(bare, 990.0, 0.0f, 1.0f);
+        const auto said = bare.prompt();
+        check(said.size() == 1 && said[0].kind == Kind::departure && said[0].stop == 1, "no welcome recorded: next B at the first press");
+    }
+    {
+        openrts::formats::CabDescription cab;
+        openrts::formats::CabSwitch other, button;
+        other.id = 21;
+        other.hint = "ПУСК";
+        button.id = 506;
+        button.hint = "ИНФОРМАТОР ";
+        cab.switches = {other};
+        check(informer_button(cab) == -1, "a cab without the informer's button");
+        cab.switches.push_back(button);
+        check(informer_button(cab) == 506, "the button by its label");
+    }
+
     // The train chosen on its keys at the first stop (testers 2026-12-21:
     // the old one welcomes then): the welcome without ПУСК; the first ПУСК
     // then is as any; chosen while moving, none, the first ПУСК gives it.

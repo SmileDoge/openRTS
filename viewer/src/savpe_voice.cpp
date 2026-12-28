@@ -489,6 +489,13 @@ void SavpeVoice::go(const core::Vfs& vfs) {
     announce(said, vfs);
 }
 
+void SavpeVoice::prompt(const core::Vfs& vfs) {
+    if (!made_ || announcer_.busy()) return;
+    const auto said = device_.prompt();
+    if (said.empty()) std::cout << ui::tr("САВПЭ: the informer's button: nothing to say yet") << '\n';
+    announce(said, vfs);
+}
+
 void SavpeVoice::announce(const std::vector<simulation::SavpeAnnouncement>& said, const core::Vfs& vfs) {
     for (const auto& a : said) {
         const auto& stop = a.stop < device_.stops().size() ? device_.stops()[a.stop].name : std::string();

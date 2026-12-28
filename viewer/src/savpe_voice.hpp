@@ -82,6 +82,8 @@ public:
     // ПУСК taken by the screen (SavpePanel::press): the first one the
     // welcome; the next stop comes by its timer (SavpeDevice::go).
     void go(const core::Vfs& vfs);
+    // The informer's own button (SavpeDevice::prompt); nothing while it speaks.
+    void prompt(const core::Vfs& vfs);
     // The game's clock and ТЕСТ's pause, each frame: the next stop's timer
     // (SavpeDevice::set_departures).
     void set_clock(double seconds) noexcept { device_.set_clock(seconds); }

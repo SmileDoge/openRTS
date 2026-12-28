@@ -446,6 +446,11 @@ public:
     [[nodiscard]] bool keyed() const noexcept { return keyed_; }
     // ПУСК pressed (the screen took it: power on, its run page): what it says.
     std::vector<SavpeAnnouncement> go();
+    // The button of an informer without ПУСК («ИНФОРМАТОР» in the ЭП2Д's cab,
+    // testers 2026-12-28): standing at a stop, at once what it would say there
+    // in its time and has not: the welcome, then the next stop; else the last
+    // announcement again. Nothing before the first one.
+    std::vector<SavpeAnnouncement> prompt();
     // The train chosen on its keys (its number entered, or a timetable made
     // for it). Driven by ПУСК: the welcome then, powered and standing at a
     // stop before its last, said by the next update that knows the place
@@ -538,6 +543,7 @@ private:
     std::optional<std::size_t> standing_at_;
     float standing_ = 0.0f;
     bool welcomed_ = false;
+    std::optional<SavpeAnnouncement> last_; // said last (prompt)
     bool moved_ = false; // gone on from a stop: no more welcome
     bool foretold_ = false; // the last stop told of ahead
     std::optional<double> foretold_at_; // there, metres along

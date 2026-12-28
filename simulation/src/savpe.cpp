@@ -1504,6 +1504,30 @@ std::vector<SavpeAnnouncement> SavpeDevice::go() {
     return out;
 }
 
+std::vector<SavpeAnnouncement> SavpeDevice::prompt() {
+    std::vector<SavpeAnnouncement> out;
+    if (!powered_ || stops_.empty()) return out;
+    const std::size_t n = stops_.size();
+    if (standing_at_ && *standing_at_ + 1 < n) {
+        const auto next = *standing_at_ + 1;
+        // A voice without a welcome of its own goes on to the next stop.
+        if (!welcomed_ && !moved_) {
+            welcomed_ = true;
+            if (auto files = welcome_files(); !files.empty())
+                out.push_back({.kind = SavpeAnnouncement::Kind::welcome, .stop = n - 1, .files = std::move(files)});
+        }
+        if (out.empty() && !departed_[next]) {
+            departed_[next] = 1;
+            told_[next] = 1;
+            if (auto files = departure_files(next); !files.empty())
+                out.push_back({.kind = SavpeAnnouncement::Kind::departure, .stop = next, .files = std::move(files)});
+        }
+    }
+    if (!out.empty()) last_ = out.front();
+    else if (last_) out.push_back(*last_);
+    return out;
+}
+
 bool SavpeDevice::departure_due(const std::size_t i) const noexcept {
     if (i >= departures_.size() || departures_[i] < 0.0 || !clock_) return true;
     // Seconds left, across midnight either way.
@@ -1520,6 +1544,7 @@ std::vector<SavpeAnnouncement> SavpeDevice::update(const std::optional<double> a
     const std::size_t n = stops_.size();
     const auto say = [&](const SavpeAnnouncement::Kind kind, const std::size_t stop, std::vector<std::string> files) {
         out.push_back({.kind = kind, .stop = stop, .files = std::move(files)});
+        if (!out.back().files.empty()) last_ = out.back();
     };
     // The first place: what lies behind is done, silently (nobody heard it
     // board); the stop it stands at is reached, its departure still to come.

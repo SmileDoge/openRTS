@@ -8,6 +8,7 @@
 #include <string_view>
 #include <vector>
 
+#include <openrts/formats/cab_description.hpp>
 #include <openrts/formats/rolling_stock.hpp>
 
 // openRTS's САВПЭ, stage 3 (docs/savpe.md): the cab's screen, lamp and keys
@@ -48,6 +49,10 @@ struct SavpeControls {
 // AuxLibrary with USAVP_MODE and none of the САВПЭ's (the ЭП2Д's). Its train
 // number is the one entered on the КЛУБ, as the train's own screen shows it.
 [[nodiscard]] bool savpe_informer(const std::vector<formats::EngineParameter>& parameters);
+// The informer's button in its cab: the switch the .sd labels «ИНФОРМАТОР»
+// (no parameter of the library names it, and nothing in RTS listens to it);
+// -1: none.
+[[nodiscard]] int informer_button(const formats::CabDescription& cab);
 
 // The number of such a train: which one entered on the КЛУБ is taken, once
 // each time another is entered.

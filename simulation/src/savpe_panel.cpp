@@ -87,6 +87,16 @@ bool savpe_informer(const std::vector<formats::EngineParameter>& parameters) {
                        [](const auto& p) { return upper_ascii(p.name) == "USAVP_MODE" && std::lround(p.value) != 0; });
 }
 
+int informer_button(const formats::CabDescription& cab) {
+    for (const auto& s : cab.switches) {
+        auto label = core::fold_case(s.hint);
+        while (!label.empty() && label.back() == ' ') label.pop_back();
+        label.erase(0, label.find_first_not_of(' ') == std::string::npos ? label.size() : label.find_first_not_of(' '));
+        if (label == "информатор") return static_cast<int>(s.id);
+    }
+    return -1;
+}
+
 std::optional<std::uint32_t> InformerNumber::step(const std::uint32_t entered, const std::uint32_t going_by) noexcept {
     const bool first = !std::exchange(looked_, true);
     // None entered (the other cab's КЛУБ, one just switched on): the train

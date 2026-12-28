@@ -15600,6 +15600,7 @@ void TrainView::update_savpe(const float elapsed, audio::AudioEngine* sound) {
     }
     savpe_beeps_ = 0;
     const bool go = std::exchange(savpe_go_, false);
+    const bool prompt = std::exchange(informer_prompt_, false);
     const bool chosen = std::exchange(savpe_chosen_, false);
     if (units_.empty() || units_.front().role != Role::driven || !network_ || !vfs_ || !dispatcher_) return off();
     // A passenger train behind a locomotive has its timetable with no САВПЭ
@@ -15815,6 +15816,7 @@ void TrainView::update_savpe(const float elapsed, audio::AudioEngine* sound) {
     // ТЕСТ's pause, in a cab with the key (no key: never paused).
     savpe_->set_paused(savpe_panel_ && savpe_controls_.test >= 0 && savpe_panel_->paused());
     if (go) savpe_->go(*vfs_);
+    if (prompt) savpe_->prompt(*vfs_);
     savpe_->set_speaker(static_cast<audio::SpeakerWear>(std::clamp(sound_extras().savpe_speaker, 0, 2)));
     savpe_->update(along, km, static_cast<float>(unit.train->speed()), elapsed, sound, bank_.get(), *vfs_);
     // The timetable window follows the train, open or not (when it came, when it left).
@@ -16069,6 +16071,27 @@ void TrainView::update_informer() {
     const auto* klub = legacy_ ? legacy_->klub_state(car) : nullptr;
     if (const auto number = informer_number_.step(klub ? klub->train_number : 0u, savpe_timetable_ ? savpe_timetable_->number : 0u))
         take_savpe_train(*number);
+    press_informer(car);
+}
+
+void TrainView::press_informer(const std::size_t car) {
+    if (!legacy_ || !cab_ || car != cab_car_) {
+        informer_held_ = false;
+        return;
+    }
+    if (car != informer_button_car_) {
+        informer_button_car_ = car;
+        informer_button_ = simulation::informer_button(cab_->description());
+        informer_held_ = false;
+    }
+    const auto* out = legacy_->output(car);
+    const bool held = out && informer_button_ >= 0 && static_cast<std::size_t>(informer_button_) < out->switches.size() &&
+                      out->switches[static_cast<std::size_t>(informer_button_)].set_state != 0;
+    if (held && !informer_held_) {
+        if (savpe_timetable_) informer_prompt_ = true;
+        else show_note(tr("The informer has no timetable: enter the train's number on the КЛУБ, or make one in the Train window."), 5.0);
+    }
+    informer_held_ = held;
 }
 
 std::filesystem::path TrainView::savpe_timetables_file() const {
