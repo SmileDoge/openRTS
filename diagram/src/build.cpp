@@ -39,7 +39,20 @@ void number_switches(Work& w) {
         lo = std::min(lo, w.nodes[v].number_s);
         hi = std::max(hi, w.nodes[v].number_s);
     }
-    const double axis = (lo + hi) / 2;
+    double axis = (lo + hi) / 2;
+    // Amid the switches, unless nine in ten of them are on one side of that and it is past an end of the station's
+    // longest main track: both its throats as one, odd or even (Немцово with two dead ends 700 m past its even
+    // throat, the army's sidings off its console; 2026-12-29). Then amid that track. Not where fewer are: the
+    // numbers the dispatchers know stay so.
+    double longest = 0.0, from = 0.0, to = 0.0;
+    for (const auto& R : w.runs) {
+        if (R.track < 0 || !w.slice || !w.slice->tracks[static_cast<std::size_t>(R.track)].main || R.length <= longest) continue;
+        longest = R.length;
+        std::tie(from, to) = std::minmax({w.nodes[R.first].number_s, w.nodes[R.last].number_s});
+    }
+    const auto before = static_cast<std::size_t>(std::count_if(sw.begin(), sw.end(), [&](const auto v) { return w.nodes[v].number_s < axis; }));
+    const bool as_one = std::max(before, sw.size() - before) * 10 >= sw.size() * 9;
+    if (as_one && longest > 0.0 && (axis < from || axis > to)) axis = (from + to) / 2;
     std::vector<std::uint32_t> left, right;
     for (const auto v : sw) (w.nodes[v].number_s < axis ? left : right).push_back(v);
     std::sort(left.begin(), left.end(), [&](const auto a, const auto b) { return std::tie(w.nodes[a].number_s, a) < std::tie(w.nodes[b].number_s, b); });
@@ -1636,6 +1649,32 @@ Drawing draw(const Work& prepared, const Report& found, const std::vector<std::v
             w.report = &rep;
         }
         if (!rep.roads.kept) rep.roads.straight = 0;
+    }
+    // The signals abreast before a throat each group in one column (columns.cpp, abreast_rule), the same way: kept
+    // where more of the groups stand so, no road is bent for it and nothing else is worse.
+    if (options.spaced()) {
+        const auto groups = detail::abreast_signals(w);
+        rep.abreast = {};
+        rep.abreast.found = groups.size();
+        rep.abreast.before = rep.abreast.straight = detail::abreast_in_column(w, groups);
+        if (rep.abreast.before < groups.size()) {
+            Work y = w;
+            Report y_rep = rep;
+            y.road_rule = rep.roads.kept;
+            y.abreast_rule = true;
+            again(y, y_rep);
+            y.road_rule = y.abreast_rule = false;
+            bool roads = true;
+            for (std::size_t r = 0; rep.roads.kept && r < w.roads_drawn.size(); ++r) roads = roads && r < y.roads_drawn.size() && y.roads_drawn[r].in_line >= w.roads_drawn[r].in_line;
+            const std::size_t straight = detail::abreast_in_column(y, groups);
+            if (roads && straight > rep.abreast.before && as_good(y, y_rep)) {
+                rep.dropped_constraints = y_rep.dropped_constraints;
+                rep.abreast.straight = straight;
+                rep.abreast.kept = true;
+                w = std::move(y);
+                w.report = &rep;
+            }
+        }
     }
     drawing.rows_cost = detail::rows_cost(w, mains);
     rep.main_lines.steps_left = detail::main_steps(w, mains, &drawing.joints);

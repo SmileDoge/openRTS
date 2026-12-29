@@ -1829,9 +1829,11 @@ void test_depot_signals() {
 void test_access_track() {
     using F = sg::SignalFunction;
     // `far`: the works' track begins that far past its switch, so that the station's walk takes the whole way.
-    const auto make = [](const bool entry, const double length = 2000, const double far = 50) {
+    // `works`: its name; `by_hand`: its switch is thrown on foot.
+    const auto make = [](const bool entry, const double length = 2000, const double far = 50, const std::string& works = "Комбинат", const bool by_hand = false) {
         Maker m;
         const auto s1 = m.sw(1200, 0), s2 = m.sw(1800, 0), s3 = m.sw(1900, 0), w1 = m.sw(1900 + length, 50);
+        m.t.nodes[w1].by_hand = by_hand;
         const auto p_w = m.piece(m.end(0, 0), 0, s1, 0);
         const auto p_1 = m.piece(s1, 1, s2, 1);
         const auto p_3 = m.piece(s1, 2, s2, 2, 610);
@@ -1856,7 +1858,7 @@ void test_access_track() {
         };
         mark("Водный п.I", p_1, 50, 550);
         mark("Водный п.3", p_3, 50, 550);
-        mark("Комбинат п.1", p_wk, far, 550);
+        mark(works + " п.1", p_wk, far, 550);
         const simulation::TrackNetwork network(formats::TrackDatabase{}, formats::TrackSectionLibrary{});
         m.rs = sg::derive_stations(m.t, network, formats::RouteDatabase{});
         return std::pair{m, p_way};
@@ -1909,6 +1911,23 @@ void test_access_track() {
         const auto [m, way] = make(false, 450, 500);
         const auto* st = m.rs.find("Водный");
         check(st && m.rs.stations.size() == 1 && st->parks.size() == 1 && st->parks[0] == "Комбинат", "access track: a base 250 m past М2 is the station's park");
+    }
+    // One under the station's own name (Немцово's «Немцово В/Ч 38765», 2026-12-29): with its switches thrown on
+    // foot it is a place of its own too, «п/п …» on the station's diagram; with one that is not it is its park.
+    for (const bool by_hand : {true, false}) {
+        const auto [m, way] = make(false, 2000, 500, "Водный В/Ч 1", by_hand);
+        const auto* here = cut_on(m.rs, "Водный", way);
+        if (!by_hand) {
+            const auto* st = m.rs.find("Водный");
+            check(st && m.rs.stations.size() == 1 && st->parks.size() == 1 && st->parks[0] == "В/Ч 1", "access track: a park by its name with a switch not thrown on foot stays the station's");
+            continue;
+        }
+        check(m.rs.stations.size() == 2 && here && here->access && std::abs(here->at - 250.0) < 0.01 && here->beyond == "Водный В/Ч 1",
+              "access track: a park by its name with hand switches, far past М2, is a place of its own");
+        if (const auto* st = m.rs.find("Водный")) {
+            const auto sl = diagram::slice(m.t, *st);
+            check(std::any_of(sl.nodes.begin(), sl.nodes.end(), [](const auto& n) { return n.beyond == "п/п В/Ч 1"; }), "access track: the station's diagram names it «п/п В/Ч 1»");
+        }
     }
 }
 
@@ -3558,6 +3577,22 @@ void crossing_of_nemtsovo(const sg::RouteLine& line) {
         if (layout.level_crossings.empty()) return;
         const auto& places = layout.level_crossings[0].at;
         check(std::all_of(places.begin(), places.end(), [&](const diagram::Point p) { return std::abs(p.x - places.front().x) < 1e-6; }), "Немцово: its road is one straight line");
+        // The signals abreast before the throats, each group in one column (a tester, 2026-12-28).
+        for (const auto& group : std::vector<std::vector<const char*>>{{"М1", "М3", "М5", "М7"}, {"Н", "НД"}, {"М2", "М4"}, {"Ч", "ЧД"}}) {
+            const auto* first = layout.find_signal(group.front());
+            for (const auto* name : group) {
+                const auto* g = layout.find_signal(name);
+                check(first && g && std::abs(g->at.x - first->at.x) < 1e-6, std::string("Немцово: ") + name + " in one column with " + group.front());
+            }
+        }
+        // Its odd throat's switches odd, its even one's even, though its last dead ends lie far past the even throat.
+        const auto *west = layout.find_signal("ЧМ1"), *east = layout.find_signal("Н1");
+        check(west && east, "Немцово: track I's signals are on the diagram");
+        for (const auto& s : layout.switches) {
+            const bool odd = (std::stoi(s.number) % 2) != 0;
+            check(west && east && odd == (s.at.x < (west->at.x + east->at.x) / 2), "Немцово: switch " + s.number + " is numbered by its throat");
+        }
+        check(std::any_of(layout.stretch_ends.begin(), layout.stretch_ends.end(), [](const auto& e) { return e.name == "← п/п В/Ч 38765"; }), "Немцово: the way to the army's sidings is named");
         for (const auto& [a, b] : {std::pair{"М7", "М11"}, std::pair{"М5", "М23"}, std::pair{"М1", "Ч1А"}, std::pair{"М3", "Ч2А"}}) {
             const auto *from = layout.find_signal(a), *to = layout.find_signal(b);
             check(from && to, std::string("Немцово: ") + a + " and " + b + " are on the diagram");
@@ -3866,6 +3901,7 @@ void parks_by_name(const std::string& route, const sg::RouteLine& line) {
         check(in.section("Околицы:ПМС 1П") != sg::SectionId::none, "the works' base has its tracks at Околицы, «ПМС 1»");
         apart("Сеченово", "Сеченово-МВПС"); // it has signals of its own
         apart("Немцово", "п/п Фанерный комбинат"); // 2 km of an access track past the station's М7
+        apart("Немцово", "Немцово В/Ч 38765");     // 1.8 km past М5, its switches thrown on foot
         for (const auto* name : {"Немцово:М7", "Немцово:М11"}) check(in.signal(name) != sg::SignalId::none, std::string(name) + " stays the station's");
         // The other side of the crossing from М23 (a tester, 2026-12-28): it starts on automatic block.
         const auto m5 = in.signal("Немцово:М5");

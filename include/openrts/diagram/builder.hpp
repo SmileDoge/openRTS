@@ -384,6 +384,13 @@ struct Report {
         bool kept = false;
     };
     Roads roads;
+    // A console's: the groups of signals that stand abreast before a throat, those drawn in one column, before
+    // the rule and with it, whether the drawing with those columns was kept (columns.cpp).
+    struct Abreast {
+        std::size_t found = 0, before = 0, straight = 0;
+        bool kept = false;
+    };
+    Abreast abreast;
 };
 
 // What each drawn thing stands for: the keys stage 1 joins its sections,

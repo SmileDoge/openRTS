@@ -471,6 +471,7 @@ RouteTrack route_track(const simulation::TrackNetwork& network, const formats::R
             RouteTrack::Node node;
             node.tdb = i;
             node.junction = n->kind == formats::TrackNodeKind::junction;
+            node.by_hand = node.junction && n->shape && n->shape->manual_junction;
             if (n->uid) {
                 node.tile_x = n->uid->world_tile_x;
                 node.tile_z = n->uid->world_tile_z;
@@ -1414,14 +1415,29 @@ RouteStations derive(const RouteTrack& t, const simulation::StationRoutes& route
             const auto& tracks = out.stations[i].tracks;
             return std::any_of(tracks.begin(), tracks.end(), [](const StationTrack& tr) { return tr.main; });
         };
+        const auto by_hand = [&](const DerivedStation& place) {
+            std::size_t switches = 0;
+            for (const auto& sp : place.area) {
+                const auto& p = t.pieces[sp.piece];
+                for (const auto& [node, inside] : {std::pair{p.a, sp.from < 0.5}, std::pair{p.b, sp.to > p.length - 0.5}}) {
+                    if (!inside || !t.nodes[node].junction) continue;
+                    if (!t.nodes[node].by_hand) return false;
+                    ++switches;
+                }
+            }
+            return switches != 0;
+        };
         for (std::uint32_t i = 0; i < n; ++i) {
             const auto& place = out.stations[i];
-            if (base[i] != n || place.tracks.empty() || place.signals != 0 || place.cuts.empty() || own_main(i)) continue;
+            if (place.tracks.empty() || place.signals != 0 || place.cuts.empty() || own_main(i)) continue;
             const auto& to = place.cuts.front().beyond;
+            if (base[i] != n && (out.stations[base[i]].name != to || !by_hand(place))) continue;
             if (to.empty() || std::any_of(place.cuts.begin(), place.cuts.end(), [&](const StationCut& c) { return c.signal >= 0 || c.beyond != to; })) continue;
             // A works far past the signal that leads back into the station (Немцово's М7, 2 km before «п/п Фанерный
             // комбинат»; a dispatcher among the testers, 2026-12-28) is reached by an access track: the station ends
             // `past_signal` metres past that signal. A base beside the throat, a signal before it or not, is its sidings.
+            // So is one under the station's own name whose switches are all thrown on foot («Немцово В/Ч 38765»,
+            // 1.8 km past М5): there is nothing of it at the station's console. With one that is not, it is its park.
             std::vector<std::pair<std::uint32_t, double>> ends;
             for (const auto& c : place.cuts) {
                 std::optional<double> way; // from the place's end back to the last such signal
@@ -1434,8 +1450,10 @@ RouteStations derive(const RouteTrack& t, const simulation::StationRoutes& route
             if (ends.size() == place.cuts.size()) {
                 for (const auto& [piece, at] : ends) partings[piece].push_back(at);
                 parted = true;
+                base[i] = n;
                 continue;
             }
+            if (base[i] != n) continue; // a park by its name
             for (std::uint32_t j = 0; j < n; ++j)
                 if (j != i && out.stations[j].name == to && out.stations[j].signals != 0 && touching.contains({std::min(i, j), std::max(i, j)})) base[i] = j;
         }

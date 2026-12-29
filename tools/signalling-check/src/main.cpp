@@ -16,6 +16,7 @@
 //       frequent first; --case: cases as cards, both sides' lamps and what each of them saw; with
 //       the route the group's snapshot is restored and the signal's aspect in it told
 //   openrts-signalling --root <game> --route Kuban_RTS --all [--png-folder dir]
+//       (each station's picture and its layout, .json)
 //       every station laid out, a line each and the totals
 //   openrts-signalling --root <game> --route Kuban_RTS --diamonds [--flyovers N]
 //       the diamond crossings found (simulation/diamonds.hpp): each with its
@@ -2076,16 +2077,19 @@ int main(int argc, char** argv) {
                 const bool good = r.switches_placed == r.switches && built.layout.tracks.size() > 0;
                 good ? ++ok : ++failed;
                 worst_ms = std::max(worst_ms, r.milliseconds);
-                std::printf("%-32s %4d x %-3d sw %3zu/%-3zu tr %3zu/%-3zu sig %3zu  cross real %zu kept %zu extra %zu  overlaps %zu bad %zu  labels %zu/%zu on tracks %zu  empty rows %zu (%.0f m)  mains %zu step %zu > %zu turn %zu  climbs %zu > %zu humps %zu  streets %zu straight %zu > %zu tries %zu  slips %zu better %zu tries %zu turned %zu  roads %zu straight %zu%s  %.1f ms%s\n",
+                std::printf("%-32s %4d x %-3d sw %3zu/%-3zu tr %3zu/%-3zu sig %3zu  cross real %zu kept %zu extra %zu  overlaps %zu bad %zu  labels %zu/%zu on tracks %zu  empty rows %zu (%.0f m)  mains %zu step %zu > %zu turn %zu  climbs %zu > %zu humps %zu  streets %zu straight %zu > %zu tries %zu  slips %zu better %zu tries %zu turned %zu  roads %zu straight %zu%s  abreast %zu in column %zu > %zu%s  %.1f ms%s\n",
                             st.name.c_str(), r.columns, r.rows, r.switches_placed, r.switches, r.tracks_placed, r.tracks, r.signals_placed,
                             r.real_crossings, r.kept_crossings, r.extra_crossings, r.overlaps, r.bad_switches, r.whole.overlaps, r.whole.labels,
                             r.whole.on_tracks, r.near_gaps.left, r.near_gaps.metres_left, r.main_lines.lines, r.main_lines.steps, r.main_lines.steps_left, r.main_lines.turns,
-                            r.climbs.rows, r.climbs.rows_left, r.climbs.humps, r.streets.found, r.streets.before, r.streets.straight, r.streets.tries, r.slips.found, r.slips.better, r.slips.tries, r.slips.turned, r.roads.found, r.roads.straight, r.roads.kept ? " kept" : "", r.milliseconds,
+                            r.climbs.rows, r.climbs.rows_left, r.climbs.humps, r.streets.found, r.streets.before, r.streets.straight, r.streets.tries, r.slips.found, r.slips.better, r.slips.tries, r.slips.turned, r.roads.found, r.roads.straight, r.roads.kept ? " kept" : "",
+                            r.abreast.found, r.abreast.before, r.abreast.straight, r.abreast.kept ? " kept" : "", r.milliseconds,
                             good ? "" : "  ERROR");
                 if (!o.png_folder.empty()) {
                     std::filesystem::create_directories(core::utf8_path(o.png_folder));
                     const auto pic = tools::draw_layout(built.layout, o.width, o.height, {}, o.caption ? st.name : std::string{});
                     write_png(core::utf8_path(o.png_folder) / core::utf8_path(file_name(st.name) + ".png"), pic);
+                    if (!write_file(core::utf8_path(o.png_folder) / core::utf8_path(file_name(st.name) + ".json"), diagram::write_layout(built.layout, &built.source, st.name)))
+                        std::fprintf(stderr, "cannot write %s's layout\n", st.name.c_str());
                 }
             } catch (const std::exception& e) {
                 ++failed;

@@ -326,6 +326,30 @@ Maker crossed_station(const bool road) {
     return m;
 }
 
+// Two ways into a station side by side, each with its entry and its shunting signal at one place on the ground
+// (`apart` metres between the two ways' signals), two signals more on the lower one between them.
+Maker abreast_station(const double apart) {
+    Maker m;
+    const int t1 = m.track("I", true), t2 = m.track("II", true);
+    const auto w1 = m.cut(-2000, 0, "Западная"), w2 = m.cut(-2000, -5, "Западная"), e1 = m.cut(1500, 0, "Восточная"), e2 = m.cut(1500, -5, "Восточная");
+    const auto a1 = m.sw(-900, 0), a2 = m.sw(-850, -5), b1 = m.sw(850, 0), b2 = m.sw(900, -5);
+    const auto in1 = m.edge(w1, 0, a1, 0), in2 = m.edge(w2, 0, a2, 1);
+    m.edge(a1, 2, a2, 2);
+    m.edge(a1, 1, b1, 1, t1);
+    m.edge(a2, 0, b2, 0, t2);
+    m.edge(b1, 2, b2, 2);
+    const auto out1 = m.edge(b1, 0, e1, 0);
+    m.edge(b2, 1, e2, 0);
+    m.signal(in1, 10, +1, "НД", SignalKind::entry);
+    m.signal(in1, 600, +1, "М1", SignalKind::shunt, "БС");
+    m.signal(in2, 10, +1, "Н", SignalKind::entry);
+    m.signal(in2, 200, -1, "М21", SignalKind::shunt, "БС");
+    m.signal(in2, 300, -1, "М23", SignalKind::shunt, "БС");
+    m.signal(in2, 600 + apart, +1, "М3", SignalKind::shunt, "БС");
+    m.signal(out1, 600, -1, "М2", SignalKind::shunt, "БС");
+    return m;
+}
+
 // Two parks one after the other on a line: park А with tracks 1 and 2, then
 // park Б with tracks 3 and 4.
 Maker two_parks() {
@@ -819,6 +843,24 @@ void synthetic() {
         check(apart.report.roads.found == 0 && built.report.roads.found == 1 && built.report.roads.straight == 1 && built.report.roads.kept, name + ": the report says so");
         // An overview has no roads and is laid out as ever.
         check(diagram::write_layout(diagram::build(crossed_station(true).s).layout) == diagram::write_layout(diagram::build(crossed_station(false).s).layout), name + ": an overview is as without it");
+    }
+    {
+        // The signals abreast before a throat in one column (a dispatcher among the testers, 2026-12-28, Немцово:
+        // «М1 поставь в один ряд с М3, М5 и М7»; columns.cpp, abreast_rule).
+        const std::string name = "signals abreast, a console's layout";
+        const auto off = [&](const diagram::BuildResult& built, const char* one, const char* other) {
+            const auto *a = built.layout.find_signal(one), *b = built.layout.find_signal(other);
+            check(a && b, name + ": " + one + " and " + other + " are drawn");
+            return a && b ? std::abs(a->at.x - b->at.x) : 1e9;
+        };
+        const auto built = diagram::build(abreast_station(20.0).s, {}, diagram::console_spacing);
+        expect_clean(built, name);
+        check(off(built, "М1", "М3") < 1e-6 && off(built, "Н", "НД") < 1e-6, name + ": М1 by М3, Н by НД (" + std::to_string(off(built, "М1", "М3")) + ", " + std::to_string(off(built, "Н", "НД")) + ")");
+        check(built.report.abreast.found == 2 && built.report.abreast.straight == 2 && built.report.abreast.before < 2 && built.report.abreast.kept,
+              name + ": the report says so (" + std::to_string(built.report.abreast.found) + ", " + std::to_string(built.report.abreast.before) + " > " +
+                  std::to_string(built.report.abreast.straight) + ")");
+        const auto far = diagram::build(abreast_station(200.0).s, {}, diagram::console_spacing);
+        check(far.report.abreast.found == 1, name + ": 200 m apart they are no group (" + std::to_string(far.report.abreast.found) + ")");
     }
     {
         // Two tracks of one number (Успенская's 43: a yard's and a depot's): each line of it has the number.

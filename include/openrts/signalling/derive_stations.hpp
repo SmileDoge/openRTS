@@ -59,6 +59,7 @@ struct RouteTrack {
         // joined at both its ends appears twice.
         std::uint32_t pieces[3] = {no_piece, no_piece, no_piece};
         std::uint8_t count = 0;
+        bool by_hand = false; // a switch thrown on foot (its track shape is a ManualJunctionShape)
         // Where its switch stands in the world (a junction's key with its number).
         std::int32_t tile_x = 0, tile_z = 0;
         std::uint32_t uid = 0;

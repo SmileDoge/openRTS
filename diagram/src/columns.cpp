@@ -118,6 +118,98 @@ std::vector<std::size_t> longest(const std::size_t vars, const std::vector<Const
 
 } // namespace
 
+std::vector<std::vector<std::uint32_t>> abreast_signals(const Work& w) {
+    constexpr double spread = 75.0; // metres along the lines, a group's first signal to its last
+    constexpr double apart = 60.0;  // metres across, from the group's nearest
+    struct Post {
+        std::uint32_t node = 0;
+        std::size_t line = 0; // the way in it stands on
+        SignalKind kind = SignalKind::shunt;
+        double x = 0.0, z = 0.0, tx = 0.0, tz = 0.0;
+    };
+    std::vector<std::vector<std::uint32_t>> groups;
+    if (!w.slice) return groups;
+    for (const int side : {-1, +1}) {
+        std::vector<Post> posts;
+        std::size_t lines = 0;
+        for (std::uint32_t c = 0; c < w.nodes.size(); ++c) {
+            if (w.nodes[c].kind != Node::Kind::cut || w.nodes[c].stub != side || w.adjacent[c].empty()) continue;
+            const std::size_t line = lines++;
+            std::uint32_t v = c, e = w.adjacent[c].front();
+            for (std::size_t guard = 0; guard <= w.nodes.size(); ++guard) {
+                const auto& n = w.nodes[v];
+                const auto& E = w.edges[e];
+                for (const auto si : n.signals) {
+                    const auto kind = w.slice->signals[si].kind;
+                    if ((kind != SignalKind::entry && kind != SignalKind::shunt) || w.signal_dir[si] != -side || (si < w.signal_hidden.size() && w.signal_hidden[si])) continue;
+                    if (E.line.size() < 2) continue;
+                    // The line's way where the signal stands.
+                    const std::size_t k = E.a == v ? 1 : E.line.size() - 1;
+                    const double dx = E.line[k][0] - E.line[k - 1][0], dz = E.line[k][1] - E.line[k - 1][1], l = std::hypot(dx, dz);
+                    if (l > 1e-6) posts.push_back({v, line, kind, n.x, n.z, dx / l, dz / l});
+                }
+                const auto next = w.other(E, v);
+                if (next == v || w.nodes[next].kind != Node::Kind::joint || w.adjacent[next].size() != 2) break;
+                e = w.adjacent[next][w.adjacent[next][0] == e ? 1 : 0];
+                v = next;
+            }
+        }
+        // Each with those not taken yet beside it, from the outermost in (in the order of the lines' ends).
+        std::vector<char> taken(posts.size(), 0);
+        for (std::size_t i = 0; i < posts.size(); ++i) {
+            if (taken[i]) continue;
+            const auto& P = posts[i];
+            struct Near {
+                std::size_t post = 0;
+                double along = 0.0, across = 0.0;
+            };
+            std::vector<Near> near;
+            for (std::size_t j = 0; j < posts.size(); ++j) {
+                const auto& Q = posts[j];
+                if (taken[j] || Q.kind != P.kind || (j != i && Q.line == P.line) || std::abs(P.tx * Q.tx + P.tz * Q.tz) < 0.9) continue;
+                const double dx = Q.x - P.x, dz = Q.z - P.z;
+                near.push_back({j, dx * P.tx + dz * P.tz, dz * P.tx - dx * P.tz});
+            }
+            // The fullest stretch of `spread` metres round it, its neighbours across no farther apart than `apart`.
+            std::vector<std::size_t> best;
+            std::sort(near.begin(), near.end(), [](const Near& a, const Near& b) { return std::tie(a.along, a.post) < std::tie(b.along, b.post); });
+            for (std::size_t a = 0; a < near.size() && near[a].along <= 0.0; ++a) {
+                std::vector<Near> in;
+                for (std::size_t b = a; b < near.size() && near[b].along <= near[a].along + spread; ++b) {
+                    const auto same = std::find_if(in.begin(), in.end(), [&](const Near& x) { return posts[x.post].line == posts[near[b].post].line; });
+                    if (same == in.end()) in.push_back(near[b]);
+                    else if (std::abs(near[b].along) < std::abs(same->along)) *same = near[b]; // of two on one line the nearer
+                }
+                std::sort(in.begin(), in.end(), [](const Near& x, const Near& y) { return x.across < y.across; });
+                const auto me = std::find_if(in.begin(), in.end(), [&](const Near& x) { return x.post == i; });
+                if (me == in.end()) continue;
+                auto lo = me, hi = me;
+                while (lo != in.begin() && lo->across - (lo - 1)->across <= apart) --lo;
+                while (hi + 1 != in.end() && (hi + 1)->across - hi->across <= apart) ++hi;
+                if (static_cast<std::size_t>(hi - lo) + 1 <= best.size()) continue;
+                best.clear();
+                for (auto it = lo; it <= hi; ++it) best.push_back(it->post);
+            }
+            if (best.size() < 2) continue;
+            std::vector<std::uint32_t> group;
+            for (const auto p : best) {
+                taken[p] = 1;
+                group.push_back(posts[p].node);
+            }
+            std::sort(group.begin(), group.end(), [&](const std::uint32_t a, const std::uint32_t b) { return std::tie(w.nodes[a].row, a) < std::tie(w.nodes[b].row, b); });
+            const bool rows = std::adjacent_find(group.begin(), group.end(), [&](const std::uint32_t a, const std::uint32_t b) { return w.nodes[a].row == w.nodes[b].row; }) == group.end();
+            if (rows) groups.push_back(std::move(group));
+        }
+    }
+    return groups;
+}
+
+std::size_t abreast_in_column(const Work& w, const std::vector<std::vector<std::uint32_t>>& groups) {
+    return static_cast<std::size_t>(std::count_if(groups.begin(), groups.end(), [&](const std::vector<std::uint32_t>& g) {
+        return std::all_of(g.begin(), g.end(), [&](const std::uint32_t v) { return std::abs(w.x[v] - w.x[g.front()]) < 1e-6; });
+    }));
+}
+
 void assign_columns(Work& w, const std::vector<double>* order) {
     const std::size_t N = w.nodes.size();
     const std::size_t B = w.bend_count;
@@ -1094,6 +1186,48 @@ void assign_columns(Work& w, const std::vector<double>* order) {
             for (std::size_t count = meets.size(); count >= 2 && !done; --count)
                 for (std::size_t from = 0; from + count <= meets.size() && !done && tries < 12; ++from, tries += 2)
                     done = attempt(from, count, true) || attempt(from, count, false);
+        }
+    }
+
+    // The signals abreast before a throat (a dispatcher among the testers, 2026-12-29, Немцово: «М1 поставь в один
+    // ряд с М3, М5 и М7, входные Н и НД тоже»): each stood by its own line's things, М1 seven columns off the three
+    // beside it on the ground. Group by group in one column, of the weakest kind, as the roads above: kept where
+    // nothing else is dropped for it, the drawing has no more faults and, on a console, no more labels over one
+    // another; else the most of them on rows next to one another that take it.
+    if (w.abreast_rule) {
+        const auto no_worse = [](const auto& a, const auto& b) {
+            return std::get<0>(a) <= std::get<0>(b) && std::get<1>(a) <= std::get<1>(b) && std::get<2>(a) <= std::get<2>(b);
+        };
+        auto best = faults();
+        std::size_t best_labels = w.label_pairs ? w.label_pairs(w) : 0;
+        for (const auto& group : abreast_signals(w)) {
+            const auto attempt = [&](const std::size_t from, const std::size_t count) {
+                const auto x_was = w.x;
+                const auto on_was = on;
+                const std::size_t cs_was = cs.size(), dropped_was = dropped;
+                for (std::size_t i = from + 1; i < from + count; ++i) {
+                    add(group[i - 1], group[i], 0.0, 5, 0.25);
+                    add(group[i], group[i - 1], 0.0, 5, 0.25);
+                }
+                solve();
+                compact();
+                if (dropped == dropped_was)
+                    if (const auto now = faults(); no_worse(now, best))
+                        if (const std::size_t pairs = w.label_pairs ? w.label_pairs(w) : 0; pairs <= best_labels) {
+                            best = now;
+                            best_labels = pairs;
+                            return true;
+                        }
+                w.x = x_was;
+                cs.resize(cs_was);
+                on = on_was;
+                dropped = dropped_was;
+                return false;
+            };
+            bool done = false;
+            int tries = 0;
+            for (std::size_t count = group.size(); count >= 2 && !done; --count)
+                for (std::size_t from = 0; from + count <= group.size() && !done && tries < 12; ++from, ++tries) done = attempt(from, count);
         }
     }
 

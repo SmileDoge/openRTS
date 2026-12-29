@@ -1214,6 +1214,26 @@ a column and a half apart it goes on aslant (`diagram::LevelCrossing::
 goes_on`); farther, or with something between, each track has its own piece
 of the road, and the word is still one.
 
+**Signals abreast** (2026-12-29; a dispatcher among the testers, Немцово:
+"М1 in one row with М3, М5 and М7, the entries Н and НД too"). The signals
+that stand side by side on the ground before a throat (`abreast_signals`:
+the entries, or the shunting ones, facing the station on its ways in
+before the first switch, one a way, within 75 m along them) stood in the
+columns their own lines gave them: М1 seven columns off the three beside
+it. Now a console's drawing puts each group in one column, on the same
+terms as a road and with no road bent for it; else the most of them on
+rows next to one another (`Report::abreast`). Over the installed routes
+436 of the 451 groups are in one column (146 before), one station wider,
+by two columns.
+
+**The station's axis** for the switches' numbers (odd before it, even
+after) is amid its switches. Where nine in ten of them are then on one
+side and that axis lies past an end of the longest main track, it is
+amid that track: Немцово's two dead ends 700 m past its even throat made
+both throats odd with the army's sidings off its console. Only Немцово
+(its even throat keeps its numbers, the other one is 1–19) and
+Миргород-Головний change by it.
+
 The state is the interlocking's (rules 22, below), the same in the trainer.
 A crossing with no place on its graph (none on the installed routes) stays
 the game's: the server asks its rule (`signalling::CrossingWatch`, over
@@ -5765,7 +5785,11 @@ and the login are what remains of this stage.
   signal. A works with no signal of its own that lies 500 m or more past
   that signal is such a place too, not the station's park («п/п Фанерный
   комбинат», 2 km past Немцово's М7: track 3А ends past М7); a base nearer
-  than that stays the park. Not where both come out by the same throat (one station under
+  than that stays the park. So does one under the station's own name with
+  hand switches only (2026-12-29: «Немцово В/Ч 38765», 1.8 km past М5, its
+  switches 1, 3 and 5; and «Новоданилово В/Ч 65440»): the station's diagram
+  ends past М5 with «п/п В/Ч 38765». With a switch that is not thrown on
+  foot it is the station's park («Мыски карьер»). Not where both come out by the same throat (one station under
   two names) and not across the other place's track. A shunting route
   leads onto the access track with a signal there to bring it back or
   without. A joint of two places with no signals at all (a narrow gauge

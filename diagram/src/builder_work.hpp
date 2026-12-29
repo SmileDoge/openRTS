@@ -220,6 +220,9 @@ struct Work {
         std::size_t tracks = 0, in_line = 0;
     };
     std::vector<RoadDrawn> roads_drawn;
+    // The signals that stand abreast before a throat (abreast_signals) each group in one column, on the finished
+    // drawing's columns (columns.cpp; build.cpp sets it for one more solution).
+    bool abreast_rule = false;
     // The labels' order along each row the finished drawing's columns were solved with (build.cpp).
     std::vector<double> column_order;
     // A track's labels on the side of its line with no platform's bar near it (labels.cpp,
@@ -369,6 +372,13 @@ struct DrawnFaults {
     std::set<std::pair<std::uint32_t, std::uint32_t>> lines;
     std::set<std::uint32_t> switches;
 };
+
+// columns.cpp
+// The signals of one kind that face the station side by side on its lines in, before the first switch: the
+// entries, the shunting ones (Немцово's М1, М3, М5 and М7). Each group's nodes by their rows, one a line.
+[[nodiscard]] std::vector<std::vector<std::uint32_t>> abreast_signals(const Work& w);
+// Those of the groups drawn in one column.
+[[nodiscard]] std::size_t abreast_in_column(const Work& w, const std::vector<std::vector<std::uint32_t>>& groups);
 
 // near_rows.cpp
 // The empty rows between near neighbours (2.5-8 m apart on the ground, no platform between)
