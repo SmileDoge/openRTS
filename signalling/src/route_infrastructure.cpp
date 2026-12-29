@@ -178,6 +178,7 @@ struct Builder {
         SectionKind kind = SectionKind::track;
         std::string track; // a station track's number
         bool plain = false; // a throat's part with no switch (Section::plain)
+        std::string access; // Section::access
         std::uint32_t tdb = 0;
         double at = 0.0;
         double length = 0.0;
@@ -199,6 +200,12 @@ struct Builder {
         std::vector<std::uint32_t> signals; // the track's
         bool border = false;
     };
+    struct WorksPart {
+        double lo, hi;
+        std::string title;
+    };
+    std::vector<std::vector<WorksPart>> works_on; // by piece: the works' tracks (RouteStations::works) on it
+    std::vector<std::string> works_switch;        // by track node: whose switch it is, thrown on foot alone; empty: no works'
     std::vector<std::vector<Joint>> joints; // by piece: the joints inside it, along it
     std::vector<std::array<std::vector<std::uint32_t>, 2>> end_signals; // by piece and end: signals within a metre of it
     std::vector<std::array<std::uint32_t, 2>> first_last; // by piece: its first and last edge
@@ -234,6 +241,21 @@ struct Builder {
                 if (!is_switch[v]) ++report.bad_junctions;
             }
         }
+        works_on.assign(t.pieces.size(), {});
+        works_switch.assign(t.nodes.size(), {});
+        for (const auto& w : rs.works) {
+            const auto title = works_title(w.name, w.station);
+            for (const auto& sp : w.area)
+                if (sp.piece < works_on.size()) works_on[sp.piece].push_back({std::min(sp.from, sp.to), std::max(sp.from, sp.to), title});
+            for (const auto v : w.switches)
+                if (v < works_switch.size()) works_switch[v] = title;
+        }
+    }
+
+    std::string works_at(const std::uint32_t piece, const double at) const {
+        for (const auto& w : works_on[piece])
+            if (at >= w.lo && at <= w.hi) return w.title;
+        return {};
     }
 
     // +1: leaving the node by this leg is the odd direction.
@@ -1021,6 +1043,7 @@ struct Builder {
                     Proto m;
                     m.kind = SectionKind::block;
                     m.name = "К" + std::to_string(piece.tdb);
+                    m.access = works_at(p, (lo.at + hi.at) / 2);
                     middle = std::move(m);
                 } else if (const auto label = label_on(p, station, lo.at, hi.at)) {
                     Proto m;
@@ -1223,6 +1246,11 @@ struct Builder {
         std::vector<Made> made;
         for (std::uint32_t v = 0; v < t.nodes.size(); ++v) {
             if (!is_switch[v] || node_of[v] == none32) continue;
+            if (!works_switch[v].empty()) {
+                is_switch[v] = false; // no console's: a fork of plain track
+                ++report.works_switches;
+                continue;
+            }
             const auto stem = leg_edge(legs[v][0]), plus = leg_edge(legs[v][1]), minus = leg_edge(legs[v][2]);
             if (stem == no_edge || plus == no_edge || minus == no_edge || stem == plus || stem == minus || plus == minus) {
                 ++report.bad_junctions;
@@ -1330,6 +1358,7 @@ struct Builder {
             for (const auto& leg : legs[v])
                 if (leg.ok() && p.station == StationId::none) p.station = station_at(leg.piece, leg.end == 0 ? 0.0 : t.pieces[leg.piece].length);
             if (p.station == StationId::none) p.kind = SectionKind::block;
+            if (p.kind == SectionKind::block) p.access = works_switch[v];
         }
     }
 
@@ -1445,6 +1474,7 @@ struct Builder {
                 s.kind = p.kind;
                 s.station = p.station;
                 s.track = p.track;
+                s.access = p.access;
                 if (p.station != StationId::none && p.kind != SectionKind::block) s.key = in.stations[ix(p.station)].name + ":" + p.name;
                 section_of_proto[pi] = static_cast<SectionId>(in.sections.size());
                 in.sections.push_back(std::move(s));
@@ -1601,7 +1631,7 @@ struct Builder {
                     if (ways[k] != no_edge) stray_sections.insert(in.edges[ways[k]].section);
         std::vector<Chain> chains;
         for (std::uint32_t e0 = 0; e0 < in.edges.size(); ++e0) {
-            if (done[e0] || !is_block(e0)) continue;
+            if (done[e0] || !is_block(e0) || !in.sections[ix(in.edges[e0].section)].access.empty()) continue;
             Chain c;
             c.edges.push_back(e0);
             done[e0] = true;

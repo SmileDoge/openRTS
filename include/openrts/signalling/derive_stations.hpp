@@ -162,9 +162,12 @@ struct StationCut {
     bool own = true;   // the signal is the station's own entry (faces into it)
     std::string beyond; // the station past it, found by walking on; empty: none (the route's end)
     // The two places' areas meet here with no entry signal on either side: a way to a works or a depot,
-    // not a stretch (no direction, no consent; a dispatcher among the testers, 2026-12-28). Or a works with
-    // no numbered track, far along a way to dead ends alone: `beyond` its label, perhaps empty (2026-12-29).
+    // not a stretch (no direction, no consent; a dispatcher among the testers, 2026-12-28). Or a works
+    // (RouteStations::works): `beyond` its name, perhaps empty.
     bool access = false;
+    // The switch of the works the station ends before, though none of the works' other ones is so near: thrown on foot,
+    // on no console, its number not another switch's (a RouteTrack node; no_piece: none).
+    std::uint32_t left_out = no_piece;
 };
 
 struct DerivedStation {
@@ -189,8 +192,25 @@ struct ThreeYellowsMark {
     std::uint32_t to = 0;
 };
 
+// The tracks past a station's access cuts with no signal of their own: a works, a depot, an army unit
+// («п/п Мебельный комбинат», Pavlovsk). No console of its own and nothing on the station's one: the station's
+// ДСП answers for it, and every switch there is thrown on foot, a ManualJunctionShape or not (the dispatchers
+// among the testers, 2026-12-29: «Все эти подъездные пути отходят от станции Немцово, значит и руководит ими
+// ДСП Немцово, пусть даже их на схеме у него и нет»).
+struct StationWorks {
+    std::string name;    // as its cuts' `beyond`; empty: nobody named it on the map
+    std::string station; // the station it is reached from
+    std::vector<RouteTrack::Span> area;
+    std::vector<std::uint32_t> switches; // RouteTrack nodes
+};
+
+// Its name on the station's diagram and in the routes: «п/п» for one nobody named, and one under the station's own name
+// («Немцово В/Ч 38765») as the others are, «п/п В/Ч 38765».
+[[nodiscard]] std::string works_title(const std::string& name, const std::string& station);
+
 struct RouteStations {
     std::vector<DerivedStation> stations;
+    std::vector<StationWorks> works;
     std::vector<ThreeYellowsMark> three_yellows;
     // What did not become a station's track: the labels not «<станция> п.<путь>»
     // (and not САУТ marks), and the stations with no track found.
@@ -220,5 +240,8 @@ struct RouteStations {
 // Its stations, tracks and parks.
 [[nodiscard]] RouteStations derive_stations(const RouteTrack& track, const simulation::TrackNetwork& network,
                                             const formats::RouteDatabase& database);
+// The switches of its works (RouteStations::works), by their track database nodes, sorted: thrown on foot, on no
+// console.
+[[nodiscard]] std::vector<std::uint32_t> works_switches(const simulation::TrackNetwork& network, const formats::RouteDatabase& database);
 
 } // namespace openrts::signalling

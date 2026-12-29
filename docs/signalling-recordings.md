@@ -512,6 +512,14 @@ line has no wye, so the recordings end in their states of rules 22 and keep thei
 files. The rules' own checks are `test_wye`, `test_wye_by_names` and
 `triangles_on_route` in `tests/signalling_route_test.cpp`.
 
+### Rules 24 and these recordings
+
+Rules 24 take the works with no signals of their own off the interlocking
+(`native-signalling-implementation.md`, "A works with no signals of its own is
+no station"). The made-up line has none, so the recordings end in their states
+of rules 23 and keep their files. The rules' own checks are `test_access_track`
+and `test_works_by_two_tracks` in `tests/signalling_route_test.cpp`.
+
 ## Pictures of a moment
 
 For the documents and for a bug report a still picture of a recording's

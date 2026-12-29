@@ -60,6 +60,7 @@ struct Slice {
         std::string beyond;
         // A cut: no stretch past it but a way to a works or a depot (StationCut::access): drawn with no arrows.
         bool access = false;
+        std::uint32_t left_out = 0; // a cut: the switch on foot right past it (signalling::StationCut::left_out), its TDB node
         // A switch: its park's junction out on the line (DerivedStation::line_junctions).
         bool line_junction = false;
     };

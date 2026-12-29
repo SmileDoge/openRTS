@@ -97,13 +97,7 @@ Slice slice(const signalling::RouteTrack& t, const signalling::DerivedStation& s
         node_of[rn] = static_cast<std::uint32_t>(out.nodes.size() - 1);
         return node_of[rn];
     };
-    // A works on an access track under the station's own name («Немцово В/Ч 38765») is named at its end of it as
-    // the others are («п/п Фанерный комбинат»): «п/п В/Ч 38765».
-    const auto past_cut = [&](const signalling::StationCut& c) {
-        const std::string own = station.name + " ";
-        if (c.access && c.beyond.empty()) return std::string("п/п"); // a works nobody named on the map
-        return c.access && c.beyond.size() > own.size() && c.beyond.starts_with(own) ? "п/п " + c.beyond.substr(own.size()) : c.beyond;
-    };
+    const auto past_cut = [&](const signalling::StationCut& c) { return c.access ? signalling::works_title(c.beyond, station.name) : c.beyond; };
     // `cut_at`: where the station's area ends on the piece; a short stub's cut is drawn past it.
     const auto cut_node = [&](const std::uint32_t piece, const double at, const double cut_at) {
         Slice::Node sn;
@@ -116,6 +110,7 @@ Slice slice(const signalling::RouteTrack& t, const signalling::DerivedStation& s
                 sn.signal = c.signal; // a RouteTrack signal for now; mapped below
                 sn.beyond = past_cut(c);
                 sn.access = c.access;
+                if (c.left_out != signalling::no_piece) sn.left_out = t.nodes[c.left_out].tdb;
             }
         out.nodes.push_back(sn);
         return static_cast<std::uint32_t>(out.nodes.size() - 1);

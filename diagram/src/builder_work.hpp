@@ -380,6 +380,9 @@ struct DrawnFaults {
 // past it. One amid the station (a depot's) is drawn as a stretch's: its name over it.
 [[nodiscard]] bool ends_access(const Work& w, std::uint32_t node);
 [[nodiscard]] double past_the_cut(const Work& w, std::uint32_t node);
+// The other track to the same works' hand switch (Slice::Node::left_out), on the row right under this end's: one name
+// between the two.
+[[nodiscard]] bool names_two(const Work& w, std::uint32_t node);
 // The signals of one kind that face the station side by side on its lines in, before the first switch: the
 // entries, the shunting ones (Немцово's М1, М3, М5 and М7). Each group's nodes by their rows, one a line.
 [[nodiscard]] std::vector<std::vector<std::uint32_t>> abreast_signals(const Work& w);

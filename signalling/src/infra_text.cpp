@@ -236,6 +236,17 @@ Value infrastructure_value(const Infrastructure& in, const RouteSearch& search) 
         }
         canon::put(root, "open_tracks", std::move(list));
     }
+    // The works' tracks: the section, the works (Section::access). A program before rules 24 passes the word over.
+    if (std::any_of(in.sections.begin(), in.sections.end(), [](const Section& s) { return !s.access.empty(); })) {
+        Value list = canon::array();
+        for (std::size_t s = 0; s < in.sections.size(); ++s) {
+            if (in.sections[s].access.empty()) continue;
+            Value r = canon::array();
+            r.items = {id_value(static_cast<SectionId>(s)), canon::text(in.sections[s].access)};
+            list.items.push_back(std::move(r));
+        }
+        canon::put(root, "access", std::move(list));
+    }
     // The level crossings: the name, the station, how far before it a train is told of, then an edge and where along
     // it, a pair a track. A program before rules 22 passes the word over.
     if (!in.road_crossings.empty()) {
@@ -461,6 +472,16 @@ std::string infrastructure_from(const Value& root, std::shared_ptr<Infrastructur
             t.dir = r.whole() < 0 ? std::int8_t{-1} : std::int8_t{+1};
             if (!r.ok || t.track == SectionId::none) return bad("open track", i);
             in.open_tracks.push_back(t);
+            ++i;
+        }
+    i = 0;
+    if (const auto* list = root.find("access"); list && list->is_array())
+        for (const auto& item : list->items) {
+            Row r(item);
+            const auto id = r.id<SectionId>(n_sections);
+            const auto name = r.text();
+            if (!r.ok || id == SectionId::none || name.empty()) return bad("access track", i);
+            in.sections[ix(id)].access = name;
             ++i;
         }
     i = 0;

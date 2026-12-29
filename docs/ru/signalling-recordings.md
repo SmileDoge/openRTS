@@ -516,6 +516,15 @@ openrts_signalling_replay --generate      заново пишет собстве
 правил — `test_wye`, `test_wye_by_names` и `triangles_on_route` в
 `tests/signalling_route_test.cpp`.
 
+### Правила 24 и эти записи
+
+Правила 24 убирают из централизации предприятия без своих светофоров
+(`native-signalling-implementation.md`, «Предприятие без своих светофоров — не
+станция»). На придуманном участке таких нет, поэтому записи кончаются
+состояниями правил 23, и файлы остаются прежними. Проверки самих правил —
+`test_access_track` и `test_works_by_two_tracks` в
+`tests/signalling_route_test.cpp`.
+
 ## Картинки момента
 
 Для документов и для сообщения об ошибке неподвижная картинка момента

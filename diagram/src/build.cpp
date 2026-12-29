@@ -55,15 +55,27 @@ void number_switches(Work& w) {
     if (as_one && longest > 0.0 && (axis < from || axis > to)) axis = (from + to) / 2;
     std::vector<std::uint32_t> left, right;
     for (const auto v : sw) (w.nodes[v].number_s < axis ? left : right).push_back(v);
+    // A works' switch the console leaves out (Slice::Node::left_out) has its number in its place all the same, as on
+    // the ground: Немцово's 8 and 4 stay so with the hand one, 2, past them.
+    std::map<std::uint32_t, std::uint32_t> left_out; // by its TDB node: the nearest cut to it
+    for (std::uint32_t v = 0; w.slice && v < w.nodes.size(); ++v) {
+        const auto& n = w.nodes[v];
+        if (n.kind != Node::Kind::cut || n.slice_node == none) continue;
+        if (const auto tdb = w.slice->nodes[n.slice_node].left_out; tdb != 0) {
+            const auto [it, first] = left_out.emplace(tdb, v);
+            if (!first && std::abs(n.number_s - axis) > std::abs(w.nodes[it->second].number_s - axis)) it->second = v;
+        }
+    }
+    for (const auto& [tdb, v] : left_out) (w.nodes[v].number_s < axis ? left : right).push_back(v);
     std::sort(left.begin(), left.end(), [&](const auto a, const auto b) { return std::tie(w.nodes[a].number_s, a) < std::tie(w.nodes[b].number_s, b); });
     std::sort(right.begin(), right.end(), [&](const auto a, const auto b) { return std::tie(w.nodes[b].number_s, a) < std::tie(w.nodes[a].number_s, b); });
     int odd = 1, even = 2;
     for (const auto v : left) {
-        w.nodes[v].number = std::to_string(odd);
+        if (w.nodes[v].kind == Node::Kind::switch_) w.nodes[v].number = std::to_string(odd);
         odd += 2;
     }
     for (const auto v : right) {
-        w.nodes[v].number = std::to_string(even);
+        if (w.nodes[v].kind == Node::Kind::switch_) w.nodes[v].number = std::to_string(even);
         even += 2;
     }
 }
@@ -814,7 +826,7 @@ void emit(Work& w, Layout& layout, LayoutSource& source) {
             se.right = key.second > 0;
             // An access track's: past its end, by the track's level.
             if (detail::ends_access(w, v)) {
-                se.at = {n.col + key.second * (detail::access_columns + 0.25), n.row - 0.03};
+                se.at = {n.col + key.second * (detail::access_columns + 0.25), n.row - (detail::names_two(w, v) ? 0.53 : 0.03)};
                 se.right = key.second < 0;
             }
             names.emplace_back(se.at.x, (se.right ? -15.0 : 15.0) * detail::text_width_em(text, true)); // labels.cpp's size at 100 %

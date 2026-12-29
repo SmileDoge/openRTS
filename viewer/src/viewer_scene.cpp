@@ -1304,6 +1304,7 @@ public:
             const auto trains = train_ ? train_->trains() : std::vector<const simulation::Train*>{};
             OPENRTS_ZONE("signals");
             signals_->update((std::min)(clock.elapsed, 0.25f) + static_cast<float>(time_ahead_), train_ ? train_->train() : nullptr, trains, camera.eye());
+            if (train_ && !train_->hand_switches().sought()) train_->hand_switches().seek(track_->network(), signals_->database());
             if (train_)
                 if (auto found = signals_->take_pickups()) train_->find_car_works(std::move(found->database), std::move(found->pickups));
             // OPENRTS_TEST_HELD_SIGNALS (automated runs): every 5 s the heads

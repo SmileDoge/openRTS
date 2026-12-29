@@ -5880,6 +5880,31 @@ and the login are what remains of this stage.
   `openrts-signalling --route "*" --signals [--list]` lists the named
   signals, those on no console and the access joints.
   Checks: `test_access_track` in `tests/signalling_route_test.cpp`.
+- **A works with no signals of its own is no station** (2026-12-29; the
+  dispatchers among the testers: «Все эти подъездные пути отходят от станции
+  Немцово, значит и руководит ими ДСП Немцово, пусть даже их на схеме у него
+  и нет»). A place none of whose named signals is its own and whose every way
+  out is an access track to one station (`RouteStations::works`) has no
+  console, no seat and no diagram: seven on the installed maps, «п/п
+  Мебельный комбинат», «п/п Фанерный комбинат», «Немцово В/Ч 38765» and
+  «Новоданилово В/Ч 65440» of Pavlovsk, «Совхоз им.Жегличева» and
+  «ВЧ-МД301224» of Chernyshevsk, «Зернове» of Stepy. A place with a
+  shunting signal of its own keeps its seat.
+  Its switches are none of the interlocking's: every one of them, a
+  `ManualJunctionShape` or not, is thrown on foot (`track.md`). Its tracks are
+  blocks of no stretch (`Section::access`, the works' name). A train and a
+  shunting move go out onto them by a route from the station, as before.
+  The station ends before the works' first switch where that one is thrown on
+  foot by its shape, or lies 300 m and more past the station's last one by
+  every way to it. Немцово past М6: switches 8 and 4 on the console, then two
+  tracks (400 and 325 m) to its edge under one name between them, «п/п ООО»;
+  switch 2, where they meet, is on foot, as on the real console («Там её
+  нет»). Those two tracks are drawn by their length, a dead end beside them
+  that a locomotive fits in takes two columns at least, and the numbers of
+  the other switches do not move (`StationCut::left_out`).
+  `openrts-signalling --route "*" --by-hand [--list]` lists the works and
+  their switches. Checks: `test_access_track` and `test_works_by_two_tracks`
+  in `tests/signalling_route_test.cpp`.
 - **Cars past the fouling point hold no switch** (2026-12-28; testers,
   Kievskij hod's Сухиничи-Главные: no shunting route over switches 56 and
   36, "occupied" by two cars that stand on neither). Between those two

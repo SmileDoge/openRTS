@@ -181,8 +181,12 @@ namespace openrts::signalling {
 // no route passed it, so one side of the switch by it was shut to all of them). A track a
 // signal could then lead onto from both its ends is led onto from the nearer one. A line
 // with no such point, the made-up one among them, ends as before.
+// Rules 24 (2026-12-29): the tracks of a works past a station's access cut are a block of no stretch
+// (Section::access), its switches none of the interlocking's; trains and shunting moves go out onto it (rules 1 to 23:
+// a station of its own, or false tracks of a stretch to the line's end). A line with none, the made-up one among them,
+// ends as before.
 inline constexpr int format_version = 3;
-inline constexpr int rules_version = 23;
+inline constexpr int rules_version = 24;
 
 [[nodiscard]] core::json5::Value state_value(const State& state, const Infrastructure& infra);
 // Empty on success, else what is wrong.

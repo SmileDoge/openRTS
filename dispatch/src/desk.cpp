@@ -1966,6 +1966,7 @@ void Desk::build_object() {
                      : Chip{tr("free"), Tone::neutral, ""};
         prop(tr("Kind"), info.plain() ? tr("a section with no switch")
                          : info.kind == sg::SectionKind::switch_area ? tr("a switch section")
+                         : !info.access.empty() ? tr("an access track")
                          : info.kind == sg::SectionKind::block ? tr("a block section of the stretch")
                          : tr("a track"));
         if (info.kind != sg::SectionKind::switch_area || info.plain()) {

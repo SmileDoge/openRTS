@@ -81,8 +81,8 @@ struct Finder {
         return false;
     }
 
-    // Such a section, its border another station's track with no entry signal on either side: a way to a works or
-    // a depot, not a stretch (StationCut::access).
+    // Such a section, its border another station's track with no entry signal on either side, or a works'
+    // (Section::access): a way to a works or a depot, not a stretch (StationCut::access).
     bool adjoins_access(std::uint32_t edge, int dir) const {
         const auto sec = in.edges[edge].section;
         for (int step = 0; step < 64; ++step) {
@@ -96,7 +96,8 @@ struct Finder {
                     const auto id = signal_at(at, d);
                     return id != SignalId::none && in.signals[ix(id)].kind == SignalKind::entry;
                 };
-                return next.kind != SectionKind::block && next.station != StationId::none && next.station != in.sections[ix(sec)].station && !entry(dir) && !entry(-dir);
+                const bool place = next.kind != SectionKind::block && next.station != StationId::none && next.station != in.sections[ix(sec)].station;
+                return (place || !next.access.empty()) && !entry(dir) && !entry(-dir);
             }
         }
         return false;
@@ -360,7 +361,9 @@ struct Finder {
                 }
             } else {
                 // No stretch between the two stations: the neighbour's own track begins at the border.
-                target = block.station != StationId::none && block.station != s.station ? in.stations[ix(block.station)].name : block.name;
+                target = !block.access.empty()                                             ? block.access
+                         : block.station != StationId::none && block.station != s.station ? in.stations[ix(block.station)].name
+                                                                                           : block.name;
             }
         } else if (behind_signal && r.end_signal != SignalId::none) {
             target = "за " + in.signals[ix(r.end_signal)].name;
@@ -708,8 +711,14 @@ struct Finder {
             for (std::size_t i = first; i < in.routes.size(); ++i) ++named[in.routes[i].key];
             for (std::size_t i = first; i < in.routes.size(); ++i) {
                 auto& r = in.routes[i];
-                if (r.cls != RouteClass::departure || r.stretch == StretchId::none) continue;
+                if (r.cls != RouteClass::departure || (r.stretch == StretchId::none && in.sections[ix(r.beyond)].access.empty())) continue;
                 if (const auto it = named.find(r.key); it == named.end() || it->second < 2) continue;
+                if (r.stretch == StretchId::none) { // by two tracks to one works (Немцово's switches 8 and 4)
+                    const auto& by = in.sections[ix(r.sections.back())].name;
+                    r.name += " по " + by;
+                    r.key += " по " + by;
+                    continue;
+                }
                 const auto& track = in.stretches[ix(r.stretch)].tracks[r.stretch_track].name;
                 r.name += " по " + track + " пути";
                 r.key += " по " + track;

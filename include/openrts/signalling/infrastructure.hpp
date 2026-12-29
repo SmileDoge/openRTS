@@ -83,6 +83,10 @@ struct Section {
     // Other keys it answers to: a stretch's block next to two stations is on both their diagrams,
     // under each one's name for it.
     std::vector<std::string> also;
+    // A block of no stretch, the tracks of a works past a station's access cut (StationWorks): the works' name as the
+    // station's diagram has it («п/п Мебельный комбинат»), empty for any other section. Its switches are none of the
+    // interlocking's.
+    std::string access;
     // A part of a throat past its switches' fouling points («К4102», бесстрелочный участок): a route
     // runs over it as over a switch's section, cars standing on it hold no switch.
     [[nodiscard]] bool plain() const noexcept { return kind == SectionKind::switch_area && switches.empty(); }

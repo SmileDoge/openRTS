@@ -514,6 +514,7 @@ std::span<const TextPair> signalling_texts() {
         {"a switch section", "стрелочная секция"},
         {"a section with no switch", "бесстрелочный участок"},
         {"a block section of the stretch", "блок-участок перегона"},
+        {"an access track", "подъездной путь"},
         {"a track", "путь"},
         {"train %s", "поезд %s"},
         {"no train is known there (a faulty track circuit?)", "поезда там нет (неисправна рельсовая цепь?)"},

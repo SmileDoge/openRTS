@@ -10596,8 +10596,8 @@ void TrainView::update_engineer(const SceneInput& input, ViewerCamera& camera, c
 // The switch the engineer on foot stands by (RTS 0x414D24): the nearest
 // junction whose world object is within 5 m of his eye. In a network game or
 // a scenario only hand switches (tsection's ManualJunctionShape, TrackShape
-// flag 0x10), in a scenario only those no train's path holds; in a free run
-// any.
+// flag 0x10, and a works' past a station's edge: HandSwitches), in a scenario
+// only those no train's path holds; in a free run any.
 std::optional<std::uint32_t> TrainView::junction_at_hand(const glm::vec3& eye) {
     if (!network_) return std::nullopt;
     if (!junction_spots_built_) {
@@ -10618,7 +10618,7 @@ std::optional<std::uint32_t> TrainView::junction_at_hand(const glm::vec3& eye) {
         const auto* node = network_->node(n);
         const auto* state = network_->junction(n);
         if (!node || !state) continue;
-        if (hand_only && !(node->shape && node->shape->manual_junction)) continue;
+        if (hand_only && !hand_switches_.by_hand(*network_, n)) continue;
         if (activity_ && !state->reservations.empty()) continue;
         nearest = distance;
         best = n;
@@ -10931,9 +10931,11 @@ void TrainView::stand_at_hand_switch() {
     const glm::vec3 head{body->transform[3]};
     const simulation::TrackPoint* spot = nullptr;
     float nearest = std::numeric_limits<float>::max();
+    // OPENRTS_TEST_HAND_SWITCH=<node>: that one, else the nearest hand one.
+    const char* asked = std::getenv("OPENRTS_TEST_HAND_SWITCH");
     for (const auto& [n, at] : junction_spots_) {
         const auto* node = network_->node(n);
-        if (!node || !node->shape || !node->shape->manual_junction) continue;
+        if (!node || !node->shape || (asked ? n != static_cast<std::uint32_t>(std::atoi(asked)) : !node->shape->manual_junction)) continue;
         const float d = glm::length(local(at) - head);
         if (d < nearest) {
             nearest = d;

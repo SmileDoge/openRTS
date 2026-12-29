@@ -129,6 +129,15 @@ bool ends_access(const Work& w, const std::uint32_t node) {
     });
 }
 
+bool names_two(const Work& w, const std::uint32_t node) {
+    const auto& n = w.nodes[node];
+    if (!ends_access(w, node)) return false;
+    const auto& mine = w.slice->nodes[n.slice_node];
+    return mine.left_out != 0 && std::any_of(w.nodes.begin(), w.nodes.end(), [&](const Node& o) {
+               return o.stub == n.stub && o.row == n.row - 1 && o.slice_node != none && w.slice->nodes[o.slice_node].left_out == mine.left_out;
+           });
+}
+
 double past_the_cut(const Work& w, const std::uint32_t node) {
     return ends_access(w, node) ? access_columns : stub_columns;
 }
@@ -309,6 +318,16 @@ void assign_columns(Work& w, const std::vector<double>* order) {
     // with no number reads as a track, not a stub hanging off its switch.
     std::vector<char> middle(w.edges.size(), 0);
     std::vector<double> dead_end(w.edges.size(), 0.0);
+    // Out to a works' hand switch past the console's edge (Slice::Node::left_out): as long as it is. A dead end off
+    // the same switch that a locomotive fits in has room for one to be seen in it, two columns (Немцово's switch 4, a
+    // tester, 2026-12-29: «в него поместится целый тепловоз»).
+    constexpr double locomotive = 40.0;
+    const auto to_works = [&](const std::uint32_t v) { return ends_access(w, v) && w.slice->nodes[w.nodes[v].slice_node].left_out != 0; };
+    const auto beside_works = [&](const std::uint32_t v) {
+        return w.nodes[v].kind == Node::Kind::switch_ && std::any_of(w.runs.begin(), w.runs.end(), [&](const Run& R) {
+                   return (R.first == v && to_works(R.last)) || (R.last == v && to_works(R.first));
+               });
+    };
     // From one switch of a ladder on to its next (streets.cpp): a piece of its slant, no dead end.
     const auto on_ladder = [&](const Run& R) {
         const auto by = [&](const std::uint32_t v) { return v < w.street_side.size() ? static_cast<std::size_t>(w.street_side[v]) : 0; };
@@ -329,9 +348,9 @@ void assign_columns(Work& w, const std::vector<double>* order) {
                     w.nodes[k == 0 ? R.last : R.first].kind == Node::Kind::end)
                     e = R.edges[1 - k];
                 middle[e] = 1;
-                if (w.nodes[R.first].kind == Node::Kind::end || w.nodes[R.last].kind == Node::Kind::end ||
+                if (w.nodes[R.first].kind == Node::Kind::end || w.nodes[R.last].kind == Node::Kind::end || to_works(R.first) || to_works(R.last) ||
                     ((access[R.first] != none || access[R.last] != none) && !on_ladder(R)))
-                    dead_end[e] = std::clamp(std::round(R.length / 90.0), 1.0, 5.0);
+                    dead_end[e] = std::clamp(std::round(R.length / 90.0), R.length >= locomotive && (beside_works(R.first) || beside_works(R.last)) ? 2.0 : 1.0, 5.0);
                 break;
             }
             acc += l;

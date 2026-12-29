@@ -66,6 +66,8 @@
 //       the route's named signals: the names of its database at no signal, those on no
 //       console, those for trains no train route comes to, the joints of two places
 //       with no entry signal at them; --list: each signal and each joint
+//   openrts-signalling --root <game> --route "*" --by-hand [--list]
+//       the switches thrown on foot; --list: each
 //   openrts-signalling --root <game> --route "*" --lamps [--list]
 //       the routes whose signal has no green or no yellow lens to open with, by
 //       the mast's lenses (rules 19: it opens with those it has); --list: each
@@ -98,6 +100,7 @@
 //
 // A tool for checking: its output is English.
 
+#include "hand_switches.hpp"
 #include "journal.hpp"
 #include "raster.hpp"
 
@@ -173,6 +176,7 @@ struct Options {
     bool idle = false;
     bool blocks = false;
     bool signals = false;    // the named signals: on which console each is
+    bool by_hand = false;    // the switches thrown on foot
     std::optional<std::uint32_t> max_variants, slack; // with --variants: the search's limits, to compare
     std::string from, to;      // with --variants: the ways between two ends
     bool wire = false;         // the stations' tracks with no overhead wire
@@ -706,9 +710,9 @@ int stretches_report(const simulation::TrackNetwork& network, const formats::Rou
     std::printf("places %zu, stretches %zu; infrastructure hash %s\n", in.stations.size(), in.stretches.size(),
                 sg::hash_text(sg::canonical_text(sg::infrastructure_value(in, {}))).c_str());
     std::printf("switches outside every area (given to the nearest station) %zu, runs of blocks ending at one (no stretch) %zu, joined through them %zu, "
-                "back to their own place (no stretch) %zu, bad junctions %zu\n",
+                "back to their own place (no stretch) %zu, bad junctions %zu, on foot past the access cuts %zu\n",
                 built.line->report.switches_off_station, built.line->report.chains_stray, built.line->report.chains_joined,
-                built.line->report.chains_looped, built.line->report.bad_junctions);
+                built.line->report.chains_looped, built.line->report.bad_junctions, built.line->report.works_switches);
     for (const auto& st : in.stations) {
         std::size_t main_signals = 0;
         for (const auto s : st.signals)
@@ -1849,6 +1853,7 @@ int main(int argc, char** argv) {
         else if (a == "--idle") o.idle = true;
         else if (a == "--blocks") o.blocks = true;
         else if (a == "--signals") o.signals = true;
+        else if (a == "--by-hand") o.by_hand = true;
         else if (a == "--missed") o.missed = true;
         else if (a == "--max-variants" && more) o.max_variants = static_cast<std::uint32_t>(std::atoi(argv[++i]));
         else if (a == "--slack" && more) o.slack = static_cast<std::uint32_t>(std::atoi(argv[++i]));
@@ -1880,7 +1885,7 @@ int main(int argc, char** argv) {
     }
     // A journal says enough of its cases by itself: the route only to restore their snapshots.
     if (!o.journal.empty() && o.route.empty()) return tools::journal_report(core::utf8_path(o.journal), o.cases, nullptr);
-    if (o.route.empty() || (o.journal.empty() && !o.stations && !o.all && !o.diamonds && !o.stretches && !o.platforms && !o.spacing && !o.invitation && !o.variants && !o.lamps && !o.split && !o.idle && !o.blocks && !o.signals && !o.wire && !o.crossings && o.near.empty() && o.station.empty())) {
+    if (o.route.empty() || (o.journal.empty() && !o.stations && !o.all && !o.diamonds && !o.stretches && !o.platforms && !o.spacing && !o.invitation && !o.variants && !o.lamps && !o.split && !o.idle && !o.blocks && !o.signals && !o.by_hand && !o.wire && !o.crossings && o.near.empty() && o.station.empty())) {
         usage();
         return 2;
     }
@@ -1920,8 +1925,9 @@ int main(int argc, char** argv) {
                     all.stations, all.ways, all.buttons, all.most, all.most_at.c_str());
         return failed ? 1 : 0;
     }
-    if (o.lamps || o.split || o.idle || o.blocks || o.signals) {
+    if (o.lamps || o.split || o.idle || o.blocks || o.signals || o.by_hand) {
         const auto report = [&](core::Vfs& files, const std::string& name) {
+            if (o.by_hand) return tools::hand_switches_report(files, name, o.list);
             return o.lamps ? lamps_report(files, name, o.list) : o.idle ? idle_report(files, name, o.list) : o.blocks ? blocks_report(files, name, o.list) : o.signals ? signals_report(files, name, o.list) : split_report(files, name);
         };
         if (o.route != "*") return report(vfs, o.route);

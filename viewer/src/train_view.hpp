@@ -76,6 +76,7 @@
 #include "cab_hands.hpp"
 #include "cab_view.hpp"
 #include "car_works.hpp"
+#include "hand_switches.hpp"
 #include "pantograph_arcs.hpp"
 #include "train_extra_sounds.hpp"
 #include "engineer.hpp"
@@ -1148,6 +1149,7 @@ public:
     // (SignalView's walk), a network game's as the server tells them.
     void find_car_works(std::shared_ptr<const formats::RouteDatabase> database, std::vector<assets::RoutePickup> pickups);
     [[nodiscard]] CarWorks& car_works() noexcept { return car_works_; }
+    [[nodiscard]] HandSwitches& hand_switches() noexcept { return hand_switches_; }
     [[nodiscard]] const CarWorks& car_works() const noexcept { return car_works_; }
     // The script mods' posed nodes of a car (Visual:Node), added to its
     // outside's before it is drawn: the car by its simulation id.
@@ -1555,6 +1557,7 @@ private:
     void throw_by_hand(std::uint32_t node);
     std::vector<std::pair<std::uint32_t, simulation::TrackPoint>> junction_spots_; // junction node, its world object
     bool junction_spots_built_ = false;
+    HandSwitches hand_switches_;
     std::uint32_t test_hand_switch_ = 0; // stand_at_hand_switch
     std::vector<std::pair<std::uint32_t, std::uint32_t>> junction_throws_; // take_junction_throws
     std::vector<GuestAsk> guest_asks_;

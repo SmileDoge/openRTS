@@ -408,6 +408,10 @@ void label_items(Work& w) {
         if (ends_access(w, v)) {
             // Past the track's end, by its level (build.cpp).
             it.half = -1;
+            if (names_two(w, v)) {
+                it.half = 0;
+                --it.band;
+            }
             const double from = access_columns + 0.25, to = from + wpx / UX + pad;
             it.lo = key.second < 0 ? -to : access_columns;
             it.hi = key.second < 0 ? -access_columns : to;
