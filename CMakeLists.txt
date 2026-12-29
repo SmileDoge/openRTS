@@ -499,8 +499,10 @@ endif()
 # packs/stock (the stock rules in Luau, docs/scripting.md), packs/snow (the
 # bodies' snow masks in MATERIALS, docs/pbr-materials.md), packs/rails (the
 # track's PBR materials in MATERIALS), packs/cargo (openRTS's own cargo
-# kinds and their textures, docs/cargo.md) and packs/ek (routes' ЭК
-# corrections in GLOBAL/OPENRTS/EK, docs/brakes-dll-replacement.md)
+# kinds and their textures, docs/cargo.md), packs/ek (routes' ЭК
+# corrections in GLOBAL/OPENRTS/EK, docs/brakes-dll-replacement.md) and
+# packs/signalling (the interlocking's corrections of routes in
+# GLOBAL/OPENRTS/SIGNALLING, docs/native-signalling-implementation.md)
 # packed by openrts-pack into PACKS beside the game, the viewer and the
 # server (the launcher starts build/server/<config>/openrts-server.exe, which
 # runs the trains: without the stock rules a multiple unit's compressor was a
@@ -533,6 +535,17 @@ if(OPENRTS_BUILD_TOOLS AND TARGET openrts_pack)
                     --kind global
             COMMAND $<TARGET_FILE:openrts_pack> pack "${CMAKE_SOURCE_DIR}/packs/ek" --as GLOBAL/OPENRTS/EK
                     -o "$<TARGET_FILE_DIR:${program}>/PACKS/openrts-ek.zip" --method deflate --name openrts-ek
+                    --kind global)
+    endforeach()
+    # The consoles' trainer lays out a route itself: beside the АРМ only that one.
+    if(TARGET openrts_arm)
+        list(APPEND openrts_pack_targets openrts_arm)
+    endif()
+    foreach(program ${openrts_pack_targets})
+        list(APPEND openrts_pack_commands
+            COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:${program}>/PACKS"
+            COMMAND $<TARGET_FILE:openrts_pack> pack "${CMAKE_SOURCE_DIR}/packs/signalling" --as GLOBAL/OPENRTS/SIGNALLING
+                    -o "$<TARGET_FILE_DIR:${program}>/PACKS/openrts-signalling.zip" --method deflate --name openrts-signalling
                     --kind global)
     endforeach()
     if(openrts_pack_commands)

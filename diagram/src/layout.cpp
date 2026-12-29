@@ -141,13 +141,17 @@ std::vector<Layout::Piece> Layout::cut(const std::vector<Point>& extra) const {
     cuts.insert(cuts.end(), extra.begin(), extra.end());
     std::vector<Piece> out;
     for (const auto& t : tracks) {
+        // A route's points come as float: one a hair off a switch at column 52.1 is the switch's own place. Cut
+        // apart from it, a piece of no length lay there, and its gap was drawn as a stub in the route's colour
+        // along the way not set (found 2026-12-29, Березовский's switch 6). The switches' places go first.
+        const double l = std::max(1e-9, distance(t.a, t.b));
         std::vector<double> ts{0.0, 1.0};
         for (const auto& p : cuts) {
             const auto [s, off] = along(p, t.a, t.b);
-            if (s > 1e-6 && s < 1.0 - 1e-6 && off < 1e-6) ts.push_back(s);
+            if (off > 1e-3 || s < 0.0 || s > 1.0) continue;
+            if (std::none_of(ts.begin(), ts.end(), [&, at = s](const double o) { return std::abs(at - o) * l < 1e-3; })) ts.push_back(s);
         }
         std::sort(ts.begin(), ts.end());
-        ts.erase(std::unique(ts.begin(), ts.end(), [](double a, double b) { return std::abs(a - b) < 1e-9; }), ts.end());
         for (std::size_t i = 0; i + 1 < ts.size(); ++i) {
             const auto at = [&](double s) { return Point{t.a.x + (t.b.x - t.a.x) * s, t.a.y + (t.b.y - t.a.y) * s}; };
             out.push_back({t.section, at(ts[i]), at(ts[i + 1]), t.stretch_dir});
@@ -315,6 +319,7 @@ LoadResult parse_layout(const std::string_view text) {
             s.stroke_to = static_cast<float>(v->items[1].number);
         }
         s.other_side = Reader::flag(o, "other_side");
+        s.trap = Reader::flag(o, "trap");
         layout.switches.push_back(std::move(s));
     });
     each("signals", [&](const Value& o) {

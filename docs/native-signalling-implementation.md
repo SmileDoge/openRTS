@@ -1419,15 +1419,17 @@ dividing signal; an older console has two yellows there. Level 8: the
 message 79; nothing in the messages before it has changed, and a console
 asks it only of a server of that level. Level 9 (rules 22): the level
 crossings' states in the state and its changes (`road_crossings`), the
-command `crossing` and the reasons `crossing_…`. The
+command `crossing` and the reasons `crossing_…`. Level 10 (rules 25): when a
+trap switch goes back by itself (`return_at`). The
 server says its own level in `sig_seated` (`level`; a
 server that does not say it is of level 4), and a console offers its
 dispatcher nothing an older server has no words for.
-The state's words are of level 9 at most (`state_level`), so a console
+The state's words are of level 10 at most (`state_level`), so a console
 of an older level gets the state as it is but for the words above its
 level: the routes without their source (2, 3), the stations and routes
 without the compound routes' words (2 to 5), two yellows for three (2 to
-6), no crossings and no reason why a signal waits for one (2 to 8). To a console
+6), no crossings and no reason why a signal waits for one (2 to 8), no
+trap switch's time (2 to 9). To a console
 of an older level the server writes the nearest of what that console
 knows (`for_level`): one yellow and the lunar white as one yellow, the
 green and the lunar white as the green, two yellows and the white as two
@@ -5905,6 +5907,37 @@ and the login are what remains of this stage.
   `openrts-signalling --route "*" --by-hand [--list]` lists the works and
   their switches. Checks: `test_access_track` and `test_works_by_two_tracks`
   in `tests/signalling_route_test.cpp`.
+- **Trap switches** (2026-12-29; the dispatchers among the testers: Немцово's
+  3 and Березовский's 6). A switch whose one way is a short dead end that
+  stops a runaway car before the main track. Nothing in the map tells it from
+  a switch to an ordinary dead end, so the places are named by data:
+  `packs/signalling/<route's folder>.json5`, `GLOBAL/OPENRTS/SIGNALLING/…` in
+  the pack `openrts-signalling.zip` (`route_corrections.hpp`):
+
+  ```json5
+  { trap_switches: { "Немцово": ["-6159,14840,26"] } }   // tile x, tile z, uid of the TDB's junction
+  ```
+
+  A place that is on the map no more, or whose switch has no dead end of 150 m
+  or less with no named signal, is left as it was, with a line in the server's
+  log. A map's update may move them.
+  *Rules (25).* The normal position is into the dead end: its plus is that
+  way, whichever the map's main one is (`Switch::trap`; `straight_minus`, the
+  way on runs straight: a route over it shows no two yellows). No route leads
+  into the dead end. A route or the directive throws it onto the track, and
+  the ones paired with it by the usual rule (6 with 10). A minute
+  (`Settings::trap_return`, 600 ticks of the game's time) after it was thrown
+  or let go it goes back by itself, with a line in the journal; locked,
+  blocked, on local control, with no control, its section or its pair's
+  occupied, it stays, and the minute counts anew.
+  At a server's start the switches lie as the game has them, and the trap ones
+  go to their normal position a minute later.
+  *On the console.* The dead end is a short stub with no buffer, the number
+  red with «СС»: «3СС» (`SwitchGlyph::trap`, `trap: true` in the layout file).
+  Its card says when it goes back.
+  `openrts-signalling` prints the corrections that found no place. Checks:
+  `test_trap_switches` in `tests/signalling_route_test.cpp`, and Pavlovsk's
+  own two with the game's folder.
 - **Cars past the fouling point hold no switch** (2026-12-28; testers,
   Kievskij hod's Сухиничи-Главные: no shunting route over switches 56 and
   36, "occupied" by two cars that stand on neither). Between those two

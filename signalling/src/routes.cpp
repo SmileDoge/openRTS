@@ -314,7 +314,7 @@ struct Finder {
         r.turns = in.turns_along(r.path, r.dir);
         const auto end_node = in.far_node(r.path.back(), r.dir_at(r.path.size() - 1));
         int end_dir = r.end_dir();
-        for (const auto& w : walk.switches) r.diverging = r.diverging || w.minus;
+        for (const auto& w : walk.switches) r.diverging = r.diverging || in.diverges(w.sw, w.minus);
         // The crossover's other switch, not on the path: kept the same way.
         const auto on_path = [&](SwitchId id) {
             return std::any_of(r.switches.begin(), r.switches.end(), [&](const SwitchSetting& w) { return w.sw == id; });
@@ -403,6 +403,17 @@ struct Finder {
         return count == 2 ? e == w.minus : (prev != no_edge && prev == w.minus);
     }
 
+    // ... and does the train turn off there (Infrastructure::diverges)?
+    bool turns_off(std::uint32_t at, int count, std::uint32_t prev, std::uint32_t e) const {
+        const auto sw = in.nodes[at].sw;
+        return sw != SwitchId::none && (count == 2 || prev != no_edge) && in.diverges(sw, takes_minus(at, count, prev, e));
+    }
+    // Into the dead end of a trap switch: no route's way.
+    bool into_trap(std::uint32_t at, int count, std::uint32_t e) const {
+        const auto sw = in.nodes[at].sw;
+        return count == 2 && sw != SwitchId::none && in.switches[ix(sw)].trap && in.switches[ix(sw)].plus == e;
+    }
+
     // The fewest diverging switches to each edge the walks from the signal can take: what the
     // walks are held against.
     void bounds(const Signal& s, RouteKind kind) {
@@ -429,7 +440,8 @@ struct Finder {
             const int count = (out[0] != no_edge ? 1 : 0) + (out[1] != no_edge ? 1 : 0);
             for (int i = 0; i < count; ++i) {
                 const auto e = out[i];
-                const auto cost = a.cost + (takes_minus(a.node, count, a.prev, e) ? 1u : 0u);
+                if (into_trap(a.node, count, e)) continue;
+                const auto cost = a.cost + (turns_off(a.node, count, a.prev, e) ? 1u : 0u);
                 auto& least = best[run(e, a.dir)];
                 if (least != unreached && least <= cost) continue;
                 if (least == unreached) touched.push_back(run(e, a.dir));
@@ -460,14 +472,14 @@ struct Finder {
             }
             for (int i = 0; i < count; ++i) {
                 const auto e = out[i];
-                if (turned && comes_back(s, walk, e)) continue;
+                if ((turned && comes_back(s, walk, e)) || into_trap(at, count, e)) continue;
                 Walk next = walk;
                 next.dir = d;
                 next.turned = turned;
                 if (const auto sw = in.nodes[at].sw; sw != SwitchId::none) {
                     const bool minus = takes_minus(at, count, walk.path.empty() ? no_edge : walk.path.back(), e);
                     next.switches.push_back(SwitchSetting{sw, minus, false});
-                    if (minus) ++next.minus;
+                    if (turns_off(at, count, walk.path.empty() ? no_edge : walk.path.back(), e)) ++next.minus;
                 }
                 // A way with too many diverging switches for where it has come, or one walked over and over.
                 if (next.minus > best[run(e, d)] + limits.variant_slack || ++visits[run(e, d)] > limits.max_visits) {
@@ -572,9 +584,7 @@ struct Finder {
         if (it == beyond.end() || std::tuple{minus_of(r), length_of(r)} < std::tuple{minus_of(it->second), length_of(it->second)}) beyond[key] = std::move(r);
     }
 
-    static std::uint32_t minus_of(const Route& r) {
-        return static_cast<std::uint32_t>(std::count_if(r.switches.begin(), r.switches.end(), [](const SwitchSetting& w) { return w.minus && !w.flank; }));
-    }
+    std::uint32_t minus_of(const Route& r) const { return in.diverging_of(r); }
 
     std::int64_t length_of(const Route& r) const {
         std::int64_t mm = 0;

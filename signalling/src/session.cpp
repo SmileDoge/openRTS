@@ -56,6 +56,8 @@ static void uncrossed(RouteInstance& r) {
 
 void for_level(const int level, State& state) {
     if (level >= state_level) return;
+    for (auto& s : state.switches) s.return_at = 0;
+    if (level >= 9) return;
     state.road_crossings.clear();
     for (auto& r : state.routes) uncrossed(r);
     for (auto& s : state.signals) s.shown = for_level(level, s.shown);
@@ -68,6 +70,8 @@ void for_level(const int level, State& state) {
 
 void for_level(const int level, Changes& changes) {
     if (level >= state_level) return;
+    for (auto& [id, s] : changes.switches) s.return_at = 0;
+    if (level >= 9) return;
     changes.road_crossings.clear();
     for (auto& r : changes.routes) uncrossed(r);
     for (auto& [id, s] : changes.signals) s.shown = for_level(level, s.shown);

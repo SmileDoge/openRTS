@@ -63,6 +63,9 @@ struct Slice {
         std::uint32_t left_out = 0; // a cut: the switch on foot right past it (signalling::StationCut::left_out), its TDB node
         // A switch: its park's junction out on the line (DerivedStation::line_junctions).
         bool line_junction = false;
+        // A trap switch: which of its ways, 1 or 2 of `edges`, is the dead end it normally stands into
+        // (signalling::RouteTrack::Node::trap). The drawing's shape goes by `edges`, its plus is that way.
+        std::uint8_t trap = 0;
     };
     struct Edge {
         std::uint32_t a = 0, b = 0;

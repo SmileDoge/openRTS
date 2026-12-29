@@ -196,7 +196,7 @@ void place_variants(Infrastructure& in) {
     for (const auto& r : in.routes)
         if (r.destination != SectionId::none) p.ends[ix(r.destination)] = 1;
     for (const auto& w : in.switches)
-        if (w.minus != no_edge) p.branch[w.minus] = 1;
+        if (const auto off = w.straight_minus ? w.plus : w.minus; off != no_edge) p.branch[off] = 1;
     for (std::size_t i = 0; i < in.stations.size(); ++i) p.station(static_cast<StationId>(i));
 }
 
@@ -230,11 +230,11 @@ const Route* find_route(const Infrastructure& in, const SignalId start, const st
                         const SectionId end_section, const RouteKind kind) {
     if (pressed.empty()) return in.find_route(start, end_signal, end_section, kind);
     const Route* found = nullptr;
-    std::ptrdiff_t found_minus = 0;
+    std::uint32_t found_minus = 0;
     for (const auto id : in.routes_from(start)) {
         const auto& r = in.at(id);
         if (r.kind != kind || !r.ends_at(end_signal, end_section) || !runs_over(r, pressed)) continue;
-        const auto minus = std::count_if(r.switches.begin(), r.switches.end(), [](const SwitchSetting& w) { return w.minus && !w.flank; });
+        const auto minus = in.diverging_of(r);
         if (found && minus >= found_minus) continue;
         found = &r;
         found_minus = minus;

@@ -1131,7 +1131,10 @@ std::vector<Desk::Act> Desk::acts(const diagram::Pick& pick) const {
         else if (w.run_through) why = tr("run through: it needs a repair");
         else if (section.occupancy != sg::Occupancy::free) why = tr("its section is occupied: only the auxiliary throw");
         const char* name = pick.key.c_str();
-        add(w.minus ? trf("Throw switch %s to plus", name) : trf("Throw switch %s to minus", name), "desk.throw:" + k, !why.empty(), why);
+        const bool trap = in.at(id).trap;
+        add(w.minus ? (trap ? trf("Throw switch %s to plus (into the dead end)", name) : trf("Throw switch %s to plus", name))
+                    : (trap ? trf("Throw switch %s to minus (to the track)", name) : trf("Throw switch %s to minus", name)),
+            "desk.throw:" + k, !why.empty(), why);
         const bool aux = w.locked_by == sg::RouteInstanceId::none && !w.blocked && !w.run_through;
         add(tr("Auxiliary throw (responsible)"), "desk.aux:" + k, !aux, aux ? "" : why, true);
         line();
@@ -1944,6 +1947,11 @@ void Desk::build_object() {
                              : s.position == sg::Position::lost ? tr("not reported")
                              : s.minus ? tr("minus") : tr("plus"));
         prop(tr("Section"), in.at(w.section).name);
+        if (w.trap)
+            prop(tr("Trap switch"), !s.minus ? std::string(tr("its normal position: into the dead end"))
+                                    : s.return_at != 0 ? trf("goes back to the dead end by itself in %s", countdown(s.return_at, client_.clock.tick).c_str())
+                                                       : std::string(tr("goes back to the dead end by itself, a minute after nothing holds it")),
+                 s.return_at != 0 ? Tone::release : Tone::neutral);
         if (w.pair != sg::SwitchId::none) prop(tr("Crossover"), trf("thrown together with switch %s", in.at(w.pair).number.c_str()));
         if (s.locked_by != sg::RouteInstanceId::none) {
             const auto* inst = st.instance(s.locked_by);

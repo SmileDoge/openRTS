@@ -311,6 +311,42 @@ void World::Impl::start_throw(SwitchId id, bool minus) {
     touch(id);
 }
 
+// A trap switch stands into its dead end but for a move over it: thrown by a directive or by a route, it goes back
+// a minute after the throw or the route's release (a dispatcher among the testers, 2026-12-29), a crossover's other
+// switch with it. Not under a train, locked, blocked or given over to the local control: the minute is counted anew
+// once nothing holds it.
+void World::Impl::return_traps() {
+    for (std::size_t i = 0; i < in.switches.size(); ++i) {
+        const auto& def = in.switches[i];
+        if (!def.trap) continue;
+        const auto id = static_cast<SwitchId>(i);
+        const auto held = [&](const SwitchId sw) {
+            const auto& s = st.switches[ix(sw)];
+            const auto& sec = st.sections[ix(in.at(sw).section)];
+            return s.locked_by != RouteInstanceId::none || s.blocked || s.local || s.position == Position::moving || s.position == Position::lost ||
+                   sec.locked_by != RouteInstanceId::none || sec.occupancy != Occupancy::free;
+        };
+        auto& s = st.switches[i];
+        if (!s.minus || held(id) || (def.pair != SwitchId::none && held(def.pair))) {
+            if (s.return_at == 0) continue;
+            s.return_at = 0;
+            touch(id);
+            continue;
+        }
+        if (s.return_at == 0) {
+            s.return_at = st.tick + settings.trap_return;
+            touch(id);
+            continue;
+        }
+        if (st.tick < s.return_at) continue;
+        s.return_at = 0;
+        start_throw(id, false);
+        if (def.pair != SwitchId::none) start_throw(def.pair, false);
+        const auto numbers = def.pair == SwitchId::none ? def.number : def.number + "/" + in.at(def.pair).number;
+        say(JournalKind::event, def.station, trf("Trap switch %s goes back to its normal position by itself", numbers.c_str()));
+    }
+}
+
 void World::Impl::release(RouteInstance& instance, std::size_t index) {
     const auto& r = in.at(instance.route);
     const auto sec = r.sections[index];
@@ -1008,6 +1044,7 @@ void World::tick(const Field& field, TickOutput& out) {
     const auto inbox = std::move(m.inbox);
     m.inbox.clear();
     for (const auto& command : inbox) out.replies.push_back(m.handle(command));
+    m.return_traps();
     m.roads();
     m.signals();
     m.log.sort();

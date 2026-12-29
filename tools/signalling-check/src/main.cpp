@@ -463,7 +463,20 @@ std::string slice_text(const diagram::Slice& sl, const diagram::BuildResult& bui
 
 // The diamonds of a route: what was found, what the interlocking made of each, and that two routes over
 // its two tracks do not stand together.
-int diamonds_report(const simulation::TrackNetwork& network, const formats::RouteDatabase& database, const std::size_t flyovers,
+// A route's line as the server and the АРМ build it: with openRTS's corrections of the route (route_corrections.hpp).
+signalling::RouteLineResult line_of(const core::Vfs& vfs, const core::VirtualPath& route, const simulation::TrackNetwork& network,
+                                    const formats::RouteDatabase& database, const std::span<const diagram::Edit> edits = {},
+                                    const signalling::RouteBuildOptions& options = {}, const formats::SignalConfig* lamps = nullptr,
+                                    const simulation::Electrification* wire = nullptr, const std::vector<formats::WorldObjectPlacement>* world = nullptr) {
+    std::vector<std::string> notes;
+    const auto corrections = signalling::load_route_corrections(vfs, route.str(), &notes);
+    auto built = signalling::build_route_line(network, database, edits, options, lamps, wire, world, 0.0f, corrections);
+    if (built.ok()) notes.insert(notes.end(), built.line->correction_notes.begin(), built.line->correction_notes.end());
+    for (const auto& note : notes) std::printf("  corrections: %s\n", note.c_str());
+    return built;
+}
+
+int diamonds_report(const core::Vfs& vfs, const core::VirtualPath& route, const simulation::TrackNetwork& network, const formats::RouteDatabase& database, const std::size_t flyovers,
                     const std::vector<std::uint32_t>& items, const bool no_crossings) {
     namespace sg = signalling;
     const auto t0 = std::chrono::steady_clock::now();
@@ -476,7 +489,7 @@ int diamonds_report(const simulation::TrackNetwork& network, const formats::Rout
                 search.item_pairs, search.items_unmatched, search.flyovers.size(), search.shallow, search.islands, search.switch_legs, std::chrono::duration<double, std::milli>(t1 - t0).count());
     sg::RouteBuildOptions build_options;
     build_options.diamonds = !no_crossings;
-    const auto built = sg::build_route_line(network, database, {}, build_options);
+    const auto built = line_of(vfs, route, network, database, {}, build_options);
     if (built.ok())
         std::printf("the interlocking: %zu diamond crossings (%zu off its graph)%s\n", built.line->report.diamonds, built.line->report.diamonds_left_out,
                     no_crossings ? "; built with none, to compare" : "");
@@ -698,9 +711,9 @@ int diamonds_report(const simulation::TrackNetwork& network, const formats::Rout
 }
 
 // The line as the server builds it: its places, its stretches, its infrastructure's hash.
-int stretches_report(const simulation::TrackNetwork& network, const formats::RouteDatabase& database) {
+int stretches_report(const core::Vfs& vfs, const core::VirtualPath& route, const simulation::TrackNetwork& network, const formats::RouteDatabase& database) {
     namespace sg = signalling;
-    const auto built = sg::build_route_line(network, database);
+    const auto built = line_of(vfs, route, network, database);
     if (!built.ok()) {
         std::printf("the line does not build: %s\n", built.error.c_str());
         return 1;
@@ -830,7 +843,7 @@ int variants_report(core::Vfs& vfs, const std::string& name, VariantTotals& all,
     sg::RouteBuildOptions build;
     if (options.max_variants) build.search.max_variants = *options.max_variants;
     if (options.slack) build.search.variant_slack = *options.slack;
-    const auto built = sg::build_route_line(*network, formats::load_route_database(vfs, *route), {}, build);
+    const auto built = line_of(vfs, *route, *network, formats::load_route_database(vfs, *route), {}, build);
     if (!built.ok()) {
         std::printf("%s: the line does not build: %s\n", name.c_str(), built.error.c_str());
         return 1;
@@ -863,7 +876,7 @@ int variants_report(core::Vfs& vfs, const std::string& name, VariantTotals& all,
         auto wide = build;
         wide.search.max_variants = 100000;
         wide.search.variant_slack = 6;
-        const auto every = sg::build_route_line(*network, formats::load_route_database(vfs, *route), {}, wide);
+        const auto every = line_of(vfs, *route, *network, formats::load_route_database(vfs, *route), {}, wide);
         if (!every.ok()) return 1;
         const auto& full = *every.line->infra;
         std::size_t pairs = 0, short_of = 0, missed = 0, by_kept = 0;
@@ -975,7 +988,7 @@ int lamps_report(core::Vfs& vfs, const std::string& name, const bool list) {
     std::string error;
     const auto network = route ? simulation::TrackNetwork::load(vfs, *route, &error) : nullptr;
     if (!network) return 1;
-    const auto built = sg::build_route_line(*network, formats::load_route_database(vfs, *route));
+    const auto built = line_of(vfs, *route, *network, formats::load_route_database(vfs, *route));
     if (!built.ok()) return 1;
     const auto& in = *built.line->infra;
     struct Count {
@@ -1030,7 +1043,7 @@ int idle_report(core::Vfs& vfs, const std::string& name, const bool list) {
     for (const bool open_ends : {false, true}) {
         sg::RouteBuildOptions options;
         options.search.open_ends = open_ends;
-        const auto built = sg::build_route_line(*network, database, {}, options);
+        const auto built = line_of(vfs, *route, *network, database, {}, options);
         if (!built.ok()) return 1;
         const auto& in = *built.line->infra;
         routes[open_ends] = in.table_routes();
@@ -1100,7 +1113,7 @@ int split_report(core::Vfs& vfs, const std::string& name) {
     const auto network = route ? simulation::TrackNetwork::load(vfs, *route, &error) : nullptr;
     if (!network) return 1;
     const auto database = formats::load_route_database(vfs, *route);
-    const auto built = sg::build_route_line(*network, database);
+    const auto built = line_of(vfs, *route, *network, database);
     if (!built.ok()) return 1;
     const auto& in = *built.line->infra;
     const auto base = [](const std::string& text) { return text.substr(0, text.find('(')); };
@@ -1154,7 +1167,7 @@ int wire_report(core::Vfs& vfs, const std::string& name, const bool list) {
         return 1;
     }
     const auto electrification = simulation::Electrification::load(vfs, *route, *network);
-    const auto built = sg::build_route_line(*network, formats::load_route_database(vfs, *route), {}, {}, nullptr, electrification.get());
+    const auto built = line_of(vfs, *route, *network, formats::load_route_database(vfs, *route), {}, {}, nullptr, electrification.get());
     if (!built.ok()) {
         std::printf("%s: the line does not build: %s\n", name.c_str(), built.error.c_str());
         return 1;
@@ -1236,7 +1249,7 @@ int crossings_report(core::Vfs& vfs, const std::string& name, const bool list) {
     }
     const auto objects = assets::level_crossing_objects(vfs, *route, network->database());
     const auto others = std::count_if(objects.begin(), objects.end(), [](const formats::WorldObjectPlacement& o) { return !sg::crossing_model(core::path_text(o.shape_file)); });
-    const auto built = sg::build_route_line(*network, formats::load_route_database(vfs, *route), {}, {}, nullptr, nullptr, &objects);
+    const auto built = line_of(vfs, *route, *network, formats::load_route_database(vfs, *route), {}, {}, nullptr, nullptr, &objects);
     if (!built.ok()) {
         std::printf("%s: the line does not build: %s\n", name.c_str(), built.error.c_str());
         return 1;
@@ -1312,7 +1325,7 @@ int invitation_report(core::Vfs& vfs, const std::string& name, InvitationTotals&
     const auto config = formats::load_signal_config(vfs, *route);
     if (!config.ok()) std::printf("%s: sigcfg does not read (%s): the lenses are the names' alone\n", name.c_str(), config.error.c_str());
     // As the server's interlocking builds it: with the route's sigcfg.
-    const auto built = sg::build_route_line(*network, database, {}, {}, config.ok() ? &config : nullptr);
+    const auto built = line_of(vfs, *route, *network, database, {}, {}, config.ok() ? &config : nullptr);
     if (!built.ok()) {
         std::printf("%s: the line does not build: %s\n", name.c_str(), built.error.c_str());
         return 1;
@@ -1667,7 +1680,7 @@ int blocks_report(core::Vfs& vfs, const std::string& name, const bool list) {
     if (!network) return 1;
     const auto config = formats::load_signal_config(vfs, *route);
     if (!config.ok()) std::printf("%s: sigcfg does not read (%s): a block ends at every joint\n", name.c_str(), config.error.c_str());
-    const auto built = sg::build_route_line(*network, formats::load_route_database(vfs, *route), {}, {}, config.ok() ? &config : nullptr);
+    const auto built = line_of(vfs, *route, *network, formats::load_route_database(vfs, *route), {}, {}, config.ok() ? &config : nullptr);
     if (!built.ok()) return 1;
     const auto& in = *built.line->infra;
     const auto& items = network->database().items;
@@ -1734,7 +1747,7 @@ int signals_report(core::Vfs& vfs, const std::string& name, const bool list) {
     if (!network) return 1;
     const auto config = formats::load_signal_config(vfs, *route);
     const auto database = formats::load_route_database(vfs, *route);
-    const auto built = sg::build_route_line(*network, database, {}, {}, config.ok() ? &config : nullptr);
+    const auto built = line_of(vfs, *route, *network, database, {}, {}, config.ok() ? &config : nullptr);
     if (!built.ok()) return 1;
     const auto& line = *built.line;
     const auto& in = *line.infra;
@@ -1990,17 +2003,18 @@ int main(int argc, char** argv) {
         // As the server builds it, or the snapshots are of another line.
         const auto config = formats::load_signal_config(vfs, *route);
         const auto electrification = simulation::Electrification::load(vfs, *route, *network);
-        const auto built = signalling::build_route_line(*network, database, {}, {}, config.ok() ? &config : nullptr, electrification.get());
+        const auto built = line_of(vfs, *route, *network, database, {}, {}, config.ok() ? &config : nullptr, electrification.get());
         if (!built.ok()) {
             std::fprintf(stderr, "the line does not build: %s\n", built.error.c_str());
             return 1;
         }
         return tools::journal_report(core::utf8_path(o.journal), o.cases, built.line->infra.get());
     }
-    if (o.diamonds) return diamonds_report(*network, database, o.flyovers, o.items, o.no_crossings);
-    if (o.stretches) return stretches_report(*network, database);
+    if (o.diamonds) return diamonds_report(vfs, *route, *network, database, o.flyovers, o.items, o.no_crossings);
+    if (o.stretches) return stretches_report(vfs, *route, *network, database);
     const auto t1 = std::chrono::steady_clock::now();
     auto track = signalling::route_track(*network, database);
+    for (const auto& note : signalling::mark_trap_switches(track, signalling::load_route_corrections(vfs, route->str()))) std::printf("  corrections: %s\n", note.c_str());
     // The masts' white lenses by the route's sigcfg, as the server's line has them (rules 16).
     if (const auto lamps = formats::load_signal_config(vfs, *route); lamps.ok()) signalling::add_white_lenses(track, network->database(), lamps);
     const auto stations = signalling::derive_stations(track, *network, database);

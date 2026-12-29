@@ -185,8 +185,10 @@ namespace openrts::signalling {
 // (Section::access), its switches none of the interlocking's; trains and shunting moves go out onto it (rules 1 to 23:
 // a station of its own, or false tracks of a stretch to the line's end). A line with none, the made-up one among them,
 // ends as before.
+// Rules 25 (2026-12-29): the trap switches (Switch::trap): the normal position into the dead end, no route there, back to
+// it by themselves (rules 1 to 24: switches like any other). A line with none, the made-up one among them, ends as before.
 inline constexpr int format_version = 3;
-inline constexpr int rules_version = 24;
+inline constexpr int rules_version = 25;
 
 [[nodiscard]] core::json5::Value state_value(const State& state, const Infrastructure& infra);
 // Empty on success, else what is wrong.

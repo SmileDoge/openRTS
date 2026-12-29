@@ -71,7 +71,7 @@ sim::LineResult open_route(const fs::path& root, const std::string& route, std::
     const auto crossings = assets::level_crossing_objects(vfs, *path, network->database());
     const auto definition = formats::load_route_definition(vfs, *path);
     auto built = sg::build_route_line(*network, database, {}, {}, lamps.ok() ? &lamps : nullptr, electrification.get(), &crossings,
-                                      definition.ok() ? definition.speed_limit : 0.0f);
+                                      definition.ok() ? definition.speed_limit : 0.0f, sg::load_route_corrections(vfs, route));
     if (!built.ok()) {
         out.error = trf("the interlocking on the route: %s", built.error.c_str());
         return out;

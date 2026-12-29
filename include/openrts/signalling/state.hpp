@@ -44,6 +44,7 @@ struct SwitchState {
     bool blocked = false;
     bool local = false;
     bool run_through = false; // trailed against its position: no control until repaired
+    Tick return_at = 0;       // a trap switch (Switch::trap) let go off its normal position: it goes back then (0: it does not)
     friend bool operator==(const SwitchState&, const SwitchState&) = default;
 };
 

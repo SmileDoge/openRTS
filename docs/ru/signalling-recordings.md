@@ -525,6 +525,14 @@ openrts_signalling_replay --generate      заново пишет собстве
 `test_access_track` и `test_works_by_two_tracks` в
 `tests/signalling_route_test.cpp`.
 
+### Правила 25 и эти записи
+
+Правила 25 добавляют сбрасывающие стрелки
+(`native-signalling-implementation.md`). На придуманном участке таких нет,
+поэтому записи кончаются состояниями правил 24, и файлы остаются прежними.
+Проверка самих правил — `test_trap_switches` в
+`tests/signalling_route_test.cpp`.
+
 ## Картинки момента
 
 Для документов и для сообщения об ошибке неподвижная картинка момента

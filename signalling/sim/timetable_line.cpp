@@ -51,14 +51,15 @@ StretchId end_stretch(const Infrastructure& in, const int dir, StationId* first 
     return StretchId::none;
 }
 
-// The edge a walk takes on from a node: the only one, or at a facing switch its plus way.
+// The edge a walk takes on from a node: the only one, or at a facing switch its plus way (a trap switch's: past its dead end).
 std::uint32_t straight_on(const Infrastructure& in, const std::uint32_t node, const int dir) {
     const auto* out = in.out(node, dir);
     if (out[1] == no_edge) return out[0];
     if (out[0] == no_edge) return out[1];
     const auto sw = in.nodes[node].sw;
-    if (sw != SwitchId::none && (in.at(sw).plus == out[0] || in.at(sw).plus == out[1])) return in.at(sw).plus;
-    return out[0];
+    if (sw == SwitchId::none) return out[0];
+    const auto way = in.at(sw).trap ? in.at(sw).minus : in.at(sw).plus;
+    return way == out[1] ? out[1] : out[0];
 }
 
 std::int64_t section_length(const Infrastructure& in, const SectionId id) {

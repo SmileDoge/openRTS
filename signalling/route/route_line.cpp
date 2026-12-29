@@ -482,11 +482,12 @@ ConsoleFiles console_files(const RouteLine& line, const std::string_view name, c
 RouteLineResult build_route_line(const simulation::TrackNetwork& network, const formats::RouteDatabase& database,
                                  const std::span<const diagram::Edit> edits, const RouteBuildOptions& options, const formats::SignalConfig* lamps,
                                  const simulation::Electrification* wire, const std::vector<formats::WorldObjectPlacement>* world,
-                                 const float route_limit) {
+                                 const float route_limit, const RouteCorrections& corrections) {
     RouteLineResult result;
     auto line = std::make_shared<RouteLine>();
     auto t0 = std::chrono::steady_clock::now();
     line->track = route_track(network, database);
+    line->correction_notes = mark_trap_switches(line->track, corrections);
     if (lamps && lamps->ok()) {
         add_white_lenses(line->track, network.database(), *lamps);
         mark_block_ends(line->track, network.database(), *lamps);

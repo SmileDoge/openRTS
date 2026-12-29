@@ -49,6 +49,9 @@ struct Settings {
     // long after the last train is off it opens (a short loss of a shunt opens nothing).
     std::uint32_t crossing_notice = 600;
     std::uint32_t crossing_release = 80;
+    // A trap switch (Switch::trap) goes back into its dead end by itself so long after it was thrown or the route
+    // over it was released, 1 min (a dispatcher among the testers, 2026-12-29).
+    std::uint32_t trap_return = 600;
     friend bool operator==(const Settings&, const Settings&) = default;
 };
 [[nodiscard]] Settings game_settings();         // «Игровые»

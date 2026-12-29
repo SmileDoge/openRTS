@@ -14,6 +14,7 @@
 
 #include <openrts/diagram/builder.hpp>
 #include <openrts/signalling/derive_stations.hpp>
+#include <openrts/signalling/route_corrections.hpp>
 #include <openrts/signalling/route_crossings.hpp>
 #include <openrts/signalling/route_infrastructure.hpp>
 #include <openrts/signalling/route_wire.hpp>
@@ -55,6 +56,7 @@ struct RouteLine {
     RouteWire wire; // where its tracks have no overhead wire (build_route_line's `line`)
     std::vector<RouteCrossing> crossings; // its level crossings (build_route_line's `world`); Infrastructure::road_crossings in the same order
     RouteReport report;
+    std::vector<std::string> correction_notes; // what of the corrections is not so on this map (route_corrections.hpp)
     double derive_ms = 0.0, diagrams_ms = 0.0, build_ms = 0.0;
 };
 
@@ -117,10 +119,11 @@ void mark_block_ends(RouteTrack& track, const formats::TrackDatabase& tdb, const
 // (its files' part of it is read: where there is no wire); without it the diagrams say nothing of the wire.
 // `world`: the world's LevelCr objects (route_crossings.hpp); without them the diagrams have no level crossings and the
 // interlocking knows of none. `route_limit`: the route's own speed limit (its .trk), m/s: how far before a crossing a
-// train is told of.
+// train is told of. `corrections`: what the route's own files do not say (route_corrections.hpp).
 [[nodiscard]] RouteLineResult build_route_line(const simulation::TrackNetwork& network, const formats::RouteDatabase& database,
                                                std::span<const diagram::Edit> edits = {}, const RouteBuildOptions& options = {},
                                                const formats::SignalConfig* lamps = nullptr, const simulation::Electrification* wire = nullptr,
-                                               const std::vector<formats::WorldObjectPlacement>* world = nullptr, float route_limit = 0.0f);
+                                               const std::vector<formats::WorldObjectPlacement>* world = nullptr, float route_limit = 0.0f,
+                                               const RouteCorrections& corrections = {});
 
 } // namespace openrts::signalling

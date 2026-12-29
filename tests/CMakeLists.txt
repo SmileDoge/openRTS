@@ -877,6 +877,8 @@ if(TARGET openrts_signalling_route)
     add_executable(openrts_signalling_route_test signalling_route_test.cpp)
     openrts_configure_target(openrts_signalling_route_test)
     target_link_libraries(openrts_signalling_route_test PRIVATE openrts_signalling_route openrts_signalling_sim openrts_timetables openrts_simulation openrts_assets openrts_formats openrts_core openrts_text)
+    # The content checks lay the routes out with openRTS's corrections of them (packs/signalling).
+    target_compile_definitions(openrts_signalling_route_test PRIVATE OPENRTS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
     add_test(NAME openrts.signalling_route COMMAND openrts_signalling_route_test)
     if(OPENRTS_TEST_ROOT)
         add_test(NAME openrts.content.signalling_route COMMAND openrts_signalling_route_test "${OPENRTS_TEST_ROOT}")

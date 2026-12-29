@@ -54,6 +54,10 @@ struct SwitchGlyph {
     float stroke_from = 0.32f;
     float stroke_to = 1.0f;
     bool other_side = false;
+    // A trap switch («сбрасывающая», «СС»): its plus leads into a short dead end, drawn as a stub with no stop; its
+    // number is red with «СС» after it (a console's photograph from a dispatcher among the testers, 2026-12-29).
+    bool trap = false;
+    [[nodiscard]] std::string text() const { return trap ? number + "СС" : number; } // as drawn
 };
 
 enum class SignalKind : std::uint8_t { entry, exit, block, shunt, route };

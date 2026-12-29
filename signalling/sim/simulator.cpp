@@ -446,10 +446,11 @@ struct Simulator::Impl {
         return world.state().switches[ix(sw)].minus ? in.at(sw).minus : in.at(sw).plus;
     }
 
+    // Does a train turn off a switch onto this edge, or off it (Infrastructure::diverges)?
     [[nodiscard]] bool minus_way(std::uint32_t edge) const {
         for (const auto node : {in.edges[edge].a, in.edges[edge].b}) {
             const auto sw = in.nodes[node].sw;
-            if (sw != SwitchId::none && in.at(sw).minus == edge) return true;
+            if (sw != SwitchId::none && (in.at(sw).straight_minus ? in.at(sw).plus : in.at(sw).minus) == edge) return true;
         }
         return false;
     }

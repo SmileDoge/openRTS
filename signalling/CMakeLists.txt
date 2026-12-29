@@ -30,6 +30,7 @@ target_link_libraries(openrts_signalling PUBLIC openrts_core PRIVATE openrts_tex
 # database (include/openrts/signalling/derive_stations.hpp). Apart from
 # openrts_signalling, which links no simulation.
 add_library(openrts_signalling_derive STATIC
-    src/derive_stations.cpp)
+    src/derive_stations.cpp
+    src/route_corrections.cpp)
 openrts_configure_target(openrts_signalling_derive)
 target_link_libraries(openrts_signalling_derive PUBLIC openrts_core PRIVATE openrts_simulation openrts_formats openrts_text)

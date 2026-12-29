@@ -247,8 +247,11 @@ void label_items(Work& w) {
             const double dy = target > n.row ? 1.0 : target < n.row ? -1.0 : 0.0;
             return {sx, dy};
         };
-        const auto plus = first_step(n.ports[1]);
-        const auto minus = first_step(n.ports[2]);
+        // A trap switch's plus is its dead end, whichever way of the track's that is.
+        const auto trap = n.slice_node != none ? sl.nodes[n.slice_node].trap : std::uint8_t{0};
+        const auto plus = first_step(n.ports[trap == 2 ? 2 : 1]);
+        const auto minus = first_step(n.ports[trap == 2 ? 1 : 2]);
+        const std::string number = trap != 0 ? n.number + "СС" : n.number; // SwitchGlyph::text
         // Screen px, y down.
         double ux = plus[0] * UX, uy = -plus[1] * UY;
         const double lp = std::hypot(ux, uy);
@@ -260,7 +263,7 @@ void label_items(Work& w) {
             nx = -nx;
             ny = -ny;
         }
-        const double wpx = text_width_em(n.number, true) * f_sw / arial;
+        const double wpx = text_width_em(number, true) * f_sw / arial;
         const double cap = f_sw * 0.62;
         const double off = std::max(5.0, U * 0.26);
         const double reach = std::abs(nx) * wpx / 2 + std::abs(ny) * cap / 2 + 3.0;
@@ -275,7 +278,7 @@ void label_items(Work& w) {
         it.half = spaced ? (row_at - std::floor(row_at) < 0.5 ? -1 : +1) : 0;
         it.lo = (cx - wpx / 2 - (spaced ? 2.0 : 0.0)) / UX;
         it.hi = (cx + wpx / 2 + (spaced ? 2.0 : 0.0)) / UX;
-        it.text = n.number;
+        it.text = number;
         w.band_items.push_back(it);
     }
     // Track numbers: a variable each, over the longest level stretch of its track. A station may have two
@@ -553,7 +556,8 @@ LabelCount count_texts(const Layout& layout, const LabelView& view, std::vector<
             ny = -ny;
         }
         const double off = std::max(5.0, U * 0.26);
-        const double wpx = detail::text_width_em(s.number, true) * f_sw / arial;
+        const auto number = s.text();
+        const double wpx = detail::text_width_em(number, true) * f_sw / arial;
         const double cap = f_sw * 0.62;
         const double reach = std::abs(nx) * wpx / 2 + std::abs(ny) * cap / 2 + 3.0;
         double from = s.stroke_from, to = s.stroke_to;
@@ -570,11 +574,11 @@ LabelCount count_texts(const Layout& layout, const LabelView& view, std::vector<
         }
         const double mx = at[0] + sd * (ux * (U * (from + to) * 0.5) + nx * off + nx * reach);
         const double my = at[1] + sd * (uy * (U * (from + to) * 0.5) + ny * off + ny * reach);
-        const Box tb = ink(s.number, f_sw, true, mx, my, "mm");
+        const Box tb = ink(number, f_sw, true, mx, my, "mm");
         const double size_y = f_sw;
         placed.push_back({mx - wpx / 2, my - size_y / 2, mx + wpx / 2, my + size_y / 2});
         if (view.switch_numbers && inside(tb)) {
-            texts.push_back({tb, s.number, who ? detail::switch_label_id(s) : std::string{}});
+            texts.push_back({tb, number, who ? detail::switch_label_id(s) : std::string{}});
             on_track(tb);
         }
     }

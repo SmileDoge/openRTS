@@ -84,6 +84,7 @@ struct World::Impl {
     void field(const Field& field);
     void progress();
     void signals();
+    void return_traps(); // the trap switches nothing holds go back to their normal position
     bool step_instance(RouteInstance& instance); // true: it has ended
     void release(RouteInstance& instance, std::size_t index);
     void unlock_all(RouteInstance& instance);

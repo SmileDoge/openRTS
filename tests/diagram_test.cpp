@@ -62,6 +62,20 @@ int main() {
     // A broken file: the reason, not a layout.
     const auto broken = parse_layout("{ tracks: [ ");
     check(!broken.ok() && !broken.error.empty(), "a broken layout gives its reason");
+    {
+        // A route's points come as float: at column 52.1 one is a hair off the switch, and cuts no piece of no length there.
+        const auto off = parse_layout("{ station: 'С', tracks: [ { section: '6СП', a: [51.1, 4], b: [52.1, 4] }, { section: '6СП', a: [52.1, 4], b: [54.1, 4] },"
+                                      " { section: '4СП', a: [54.1, 4], b: [58.1, 4] } ],"
+                                      " switches: [ { number: '6', at: [52.1, 4], stem: [54.1, 4], plus: [51.1, 4], minus: [51.1, 3], trap: true },"
+                                      " { number: '4', at: [56.1, 4], stem: [54.1, 4], plus: [58.1, 4], minus: [57.1, 5] } ] }");
+        check(off.ok(), "a layout with columns between the whole ones reads: " + off.error);
+        if (off.ok()) {
+            const auto cut = off.layout->cut({Point{static_cast<float>(52.1), 4.0f}, Point{static_cast<float>(56.1), 4.0f}, Point{static_cast<float>(57.1), 4.0f}});
+            check(cut.size() == 5, "cut at the switch 4 and the point past it alone: 5 pieces, got " + std::to_string(cut.size()));
+            for (const auto& p : cut) check(std::hypot(p.b.x - p.a.x, p.b.y - p.a.y) > 0.5, "no piece of no length");
+            check(std::any_of(cut.begin(), cut.end(), [](const auto& p) { return p.b.x == 56.1; }), "the switch's own place is kept");
+        }
+    }
 
     // A click on signal Н: hovered and clicked through ImGui's events, while
     // the canvas under it takes the mouse (as in the station window).

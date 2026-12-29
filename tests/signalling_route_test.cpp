@@ -33,6 +33,7 @@
 #include <openrts/signalling/route_crossings.hpp>
 #include <openrts/signalling/route_line.hpp>
 #include <openrts/signalling/route_profile.hpp>
+#include <openrts/signalling/session.hpp>
 #include <openrts/signalling/sim/line.hpp>
 #include <openrts/signalling/sim/simulator.hpp>
 #include <openrts/signalling/sim/timetable_line.hpp>
@@ -50,7 +51,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <functional>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <optional>
@@ -851,7 +854,7 @@ std::vector<std::string> sides_without_routes(const sg::Infrastructure& in) {
     std::vector<std::string> out;
     for (std::size_t i = 0; i < in.switches.size(); ++i)
         for (const int minus : {0, 1})
-            if (!passed[i][minus]) out.push_back(in.switches[i].key + (minus ? "−" : "+"));
+            if (!passed[i][minus] && !(in.switches[i].trap && minus == 0)) out.push_back(in.switches[i].key + (minus ? "−" : "+"));
     return out;
 }
 
@@ -2219,6 +2222,188 @@ void test_works_by_two_tracks() {
           "works: their names on the diagram");
 }
 
+// A trap switch T by track 3's east end (testers 2026-12-29: Немцово 3, Березовский 6 and 10): its normal position leads
+// into a dead end of 20 m, no route goes there, and it goes back by itself a minute after a throw or a route.
+//
+//   ─Н─<s1>───────[I]────────<s2>─Ч─
+//          \───────[3]───<T>──/
+//                           \─|
+void test_trap_switches() {
+    using F = sg::SignalFunction;
+    struct Made {
+        Maker m;
+        std::uint32_t t = 0, dead = 0, p_3 = 0;
+    };
+    // `crossover`: T's way on is s2's minus, else its plus; `side`: which of T's pieces the dead end is; `longer`: too long for a trap.
+    const auto make = [](const bool crossover, const int side, const bool longer = false) {
+        Made out;
+        auto& m = out.m;
+        const auto s1 = m.sw(1200, 0), s2 = m.sw(1800, 0), t = out.t = m.sw(1700, 5);
+        m.t.nodes[t].tile_x = -6159;
+        m.t.nodes[t].tile_z = 14840;
+        m.t.nodes[t].uid = 26;
+        const auto p_w = m.piece(m.end(0, 0), 0, s1, 0);
+        const auto p_1 = m.piece(s1, 1, s2, crossover ? 1 : 2);
+        const auto p_3 = out.p_3 = m.piece(s1, 2, t, 0, 510);
+        const auto p_on = m.piece(t, 3 - side, s2, crossover ? 2 : 1, 100);
+        out.dead = m.piece(t, side, m.end(1720, 10), 0, longer ? 200 : 20);
+        const auto p_e = m.piece(s2, 0, m.end(6000, 0), 0);
+        const auto st = m.station("Т");
+        m.signal(p_w, 900, +1, "Н", F::entry);
+        m.signal(p_e, 300, -1, "Ч", F::entry);
+        m.signal(p_1, 40, -1, "Ч1", F::exit);
+        m.signal(p_1, 560, +1, "Н1", F::exit);
+        m.signal(p_3, 40, -1, "Ч3", F::exit);
+        m.signal(p_3, 450, +1, "Н3", F::exit);
+        m.area(st, p_w, 900, 1200);
+        for (const auto p : {p_1, p_3, p_on, out.dead}) m.whole(st, p);
+        m.area(st, p_e, 0, 300);
+        m.track(st, "I", p_1, 40, 560);
+        m.track(st, "3", p_3, 40, 450);
+        return out;
+    };
+    std::string error;
+    const auto file = sg::parse_route_corrections("{ trap_switches: { \"Т\": [\"-6159,14840,26\"] } }", &error);
+    check(file && file->trap_switches.size() == 1, "traps: the corrections file reads: " + error);
+    if (!file) return;
+    for (const char* wrong : {"{ traps: {} }", "{ trap_switches: { \"Т\": [] } }", "{ trap_switches: { \"Т\": [\"1,2\"] } }", "{ trap_switches: { \"Т\": [3] } }", "[]"})
+        check(!sg::parse_route_corrections(wrong, &error) && !error.empty(), std::string("traps: refused: ") + wrong);
+    check(sg::route_corrections_path("ROUTES/Pavlovsk_RTS") == "GLOBAL/OPENRTS/SIGNALLING/Pavlovsk_RTS.json5", "traps: the route's file");
+    {
+        auto x = make(true, 2, true);
+        check(sg::mark_trap_switches(x.m.t, *file).size() == 1 && x.m.t.nodes[x.t].trap == 0, "traps: a dead end of 200 m is a track: said, left an ordinary switch");
+        x.m.t.nodes[x.t].uid = 27;
+        check(sg::mark_trap_switches(x.m.t, *file).size() == 1, "traps: one that is not on the map is said");
+    }
+    for (const auto& [crossover, side] : {std::pair{true, 2}, std::pair{false, 2}, std::pair{false, 1}}) {
+        const std::string what = std::string("traps, ") + (crossover ? "of a crossover" : "alone") + (side == 2 ? ": " : ", the dead end straight on: ");
+        auto x = make(crossover, side);
+        check(sg::mark_trap_switches(x.m.t, *file).empty() && x.m.t.nodes[x.t].trap == side, what + "marked");
+        const auto built = sg::build_route(x.m.t, x.m.rs);
+        check(built.ok() && built.report.traps == 1, what + "builds: " + built.error);
+        if (!built.ok()) continue;
+        const auto& in = *built.infra;
+        auto id = sg::SwitchId::none, other = sg::SwitchId::none;
+        for (std::size_t i = 0; i < in.switches.size(); ++i) {
+            if (in.switches[i].trap) id = static_cast<sg::SwitchId>(i);
+            if (built.binding.switch_junction[i] == x.m.t.nodes[1].tdb) other = static_cast<sg::SwitchId>(i);
+        }
+        if (id == sg::SwitchId::none || other == sg::SwitchId::none) {
+            check(false, what + "the switches are there");
+            continue;
+        }
+        const auto& trap = in.at(id);
+        check(in.edges[trap.plus].length_mm <= 20000 && trap.straight_minus == (side == 2), what + "its plus is the dead end");
+        check(built.binding.switch_ways[ix(id)][0] == x.m.t.pieces[x.dead].tdb, what + "in the game too");
+        check(trap.pair == (crossover ? other : sg::SwitchId::none), what + "its pair");
+        bool into = false;
+        for (const auto& r : in.routes) into = into || r.dead_end || std::find(r.path.begin(), r.path.end(), trap.plus) != r.path.end();
+        check(!into, what + "no route into the dead end:" + routes_of(in, in.station("Т")));
+        check(sides_without_routes(in).empty(), what + "every other side of a switch is in a route");
+        const auto reception = in.route("Т:Ч-3П");
+        check(reception != sg::RouteId::none, what + "Ч → 3П:" + routes_of(in, in.station("Т")));
+        if (reception == sg::RouteId::none) continue;
+        // Straight on over its minus, two yellows only for a real turn off.
+        check(in.at(reception).diverging == (crossover || side == 1), what + "a turn off is where the track turns off");
+        same_graph(in, {}, what);
+        {
+            std::string why;
+            sg::RouteSearch search;
+            std::shared_ptr<sg::Infrastructure> back;
+            why = sg::infrastructure_from(sg::infrastructure_value(in, search), back);
+            check(why.empty() && back && back->at(id).trap && back->at(id).straight_minus == trap.straight_minus, what + "the consoles are told of it: " + why);
+        }
+        const auto settings = sg::game_settings();
+        sg::World world(built.infra, settings, 9);
+        const auto station = in.station("Т");
+        world.set_control(station, sg::Control::dsp, 1);
+        sg::Field field;
+        sg::TickOutput out;
+        std::uint64_t number = 0;
+        std::size_t said = 0;
+        const auto run = [&](const std::uint32_t ticks) {
+            for (std::uint32_t i = 0; i < ticks; ++i) {
+                world.tick(field, out);
+                for (const auto& j : out.journal) said += j.text.find("сама возвращается") != std::string::npos ? 1 : 0;
+            }
+        };
+        const auto order = [&](sg::CommandBody body) {
+            sg::Command c;
+            c.id = ++number;
+            c.actor = sg::Actor{1, 1, sg::Role::dsp};
+            c.body = std::move(body);
+            world.submit(c);
+            world.tick(field, out);
+            const bool ok = out.replies.size() == 1 && out.replies[0].outcome != sg::Outcome::refused;
+            if (!ok) std::fprintf(stderr, "  %s\n", out.replies.empty() ? "no reply" : sg::describe(out.replies[0].reasons, in, &world.state()).c_str());
+            return ok;
+        };
+        const auto at = [&](const sg::SwitchId s) { return world.state().switches[ix(s)]; };
+        run(50);
+        check(!at(id).minus && at(id).return_at == 0, what + "it stands into the dead end");
+        // A directive.
+        check(order(sg::ThrowSwitch{id, true, false}), what + "thrown to the track by a directive");
+        run(60);
+        check(at(id).minus && at(other).minus == crossover && at(id).return_at > world.state().tick && at(id).return_at <= world.state().tick + settings.trap_return,
+              what + "it lies to the track and counts its minute");
+        {
+            auto older = world.state();
+            sg::for_level(9, older);
+            check(older.switches[ix(id)].return_at == 0, what + "a console of level 9 is not told when");
+            const auto saved = world.save();
+            sg::World copy(built.infra, settings, 10);
+            check(copy.load(saved).empty() && copy.state().switches[ix(id)].return_at == at(id).return_at, what + "the minute is saved with the state");
+        }
+        run(settings.trap_return - 100);
+        check(at(id).minus && said == 0, what + "not before the minute is out");
+        run(150);
+        check(!at(id).minus && at(id).position != sg::Position::moving && !at(other).minus && at(id).return_at == 0 && said == 1, what + "then both are back, the journal says so");
+        // Blocked: it stays, and counts anew once unblocked.
+        check(order(sg::ThrowSwitch{id, true, false}), what + "thrown again");
+        run(60);
+        check(order(sg::Block{sg::ref(id), true}), what + "blocked");
+        run(settings.trap_return + 100);
+        check(at(id).minus && at(id).return_at == 0, what + "blocked: it stays");
+        check(order(sg::Block{sg::ref(id), false}), what + "unblocked");
+        run(settings.trap_return - 50);
+        check(at(id).minus, what + "a whole minute from then");
+        run(100);
+        check(!at(id).minus, what + "and it is back");
+        // A route over it holds it, its release starts the minute; a train on its section holds it too.
+        said = 0;
+        const auto entry = in.signal("Т:Ч");
+        check(order(sg::SetRoute{entry, sg::end_of(in.at(reception)), sg::RouteKind::train, false, false}), what + "a route over it");
+        run(settings.trap_return + 200);
+        const auto* set = world.state().from_signal(in, entry);
+        check(set && at(id).minus && said == 0, what + "under a set route it stays");
+        check(set && order(sg::CancelRoute{set->id}), what + "the route is cancelled");
+        for (int i = 0; i < 3000 && world.state().from_signal(in, entry); ++i) run(1);
+        check(at(id).minus, what + "it does not go back at once");
+        field.extents = {extent(built, x.m.t, {x.p_3}, 509.0, 100.0)};
+        field.extents[0].standing = true;
+        run(settings.trap_return + 100);
+        check(at(id).minus && at(id).return_at == 0, what + "not under a train");
+        field.extents.clear();
+        run(settings.trap_return + 100);
+        check(!at(id).minus && said == 1, what + "a minute after nothing holds it");
+        // The drawing: its plus is the stub with no stop, the number's «СС».
+        const auto drawn = diagram::build(diagram::slice(x.m.t, x.m.rs.stations[0]), {}, diagram::console_spacing);
+        const diagram::SwitchGlyph* glyph = nullptr;
+        for (const auto& s : drawn.layout.switches)
+            if (s.trap) glyph = &s;
+        check(glyph && glyph->text() == glyph->number + "СС" && drawn.layout.buffers.empty(), what + "its number with «СС», no stop at the dead end");
+        if (!glyph) continue;
+        const double off = std::hypot(glyph->plus.x - glyph->at.x, glyph->plus.y - glyph->at.y);
+        const bool ends = std::none_of(drawn.layout.tracks.begin(), drawn.layout.tracks.end(), [&](const diagram::TrackPiece& p) {
+            const auto same = [&](const diagram::Point q) { return std::hypot(q.x - glyph->plus.x, q.y - glyph->plus.y) < 1e-6; };
+            return (same(p.a) || same(p.b)) && std::min(std::hypot(p.a.x - glyph->at.x, p.a.y - glyph->at.y), std::hypot(p.b.x - glyph->at.x, p.b.y - glyph->at.y)) > 1e-6;
+        });
+        check(off > 0.3 && off <= 1.01 && ends, what + "a short stub (" + std::to_string(off) + ")");
+        const auto read = diagram::parse_layout(diagram::write_layout(drawn.layout, &drawn.source));
+        check(read.ok() && std::count_if(read.layout->switches.begin(), read.layout->switches.end(), [](const auto& s) { return s.trap; }) == 1, what + "the layout file keeps it");
+    }
+}
+
 // The server's own routes are ways on the track; the interlocking is asked the table's routes along them.
 void test_way() {
     auto l = double_track(false, true);
@@ -2842,8 +3027,16 @@ Loaded load(const std::filesystem::path& root, const std::string& route_name, co
     const auto wire = simulation::Electrification::load(vfs, *route, *network);
     const auto lamps = formats::load_signal_config(vfs, *route); // as the server and the console: lenses, blocks' ends
     const auto crossings = assets::level_crossing_objects(vfs, *route, network->database());
+    // openRTS's own corrections of the route, as its pack beside the programs has them.
+    sg::RouteCorrections corrections;
+    if (std::ifstream file(core::utf8_path(std::string(OPENRTS_SOURCE_DIR) + "/packs/signalling/" + route_name + ".json5"), std::ios::binary); file) {
+        const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+        std::string wrong;
+        if (auto read = sg::parse_route_corrections(text, &wrong)) corrections = std::move(*read);
+        check(wrong.empty(), route_name + ": its corrections read: " + wrong);
+    }
     out.load_ms = since(t0);
-    auto built = sg::build_route_line(*network, database, {}, options, lamps.ok() ? &lamps : nullptr, wire.get(), &crossings);
+    auto built = sg::build_route_line(*network, database, {}, options, lamps.ok() ? &lamps : nullptr, wire.get(), &crossings, 0.0f, corrections);
     if (!built.ok()) {
         out.error = built.error;
         return out;
@@ -3962,6 +4155,14 @@ void triangles_on_route(const std::filesystem::path& root) {
     if (!loaded.line) return;
     const auto& in = *loaded.line->infra;
     check(loaded.line->report.slot_errors == 0, "Pavlovsk has no point with more than two ways one way");
+    // Its trap switches (packs/signalling): Немцово 3, Березовский 6 with 10.
+    check(loaded.line->report.traps == 2 && loaded.line->correction_notes.empty(), "Pavlovsk's trap switches are where its corrections say");
+    const auto nem3 = in.sw("Немцово:3"), ber6 = in.sw("Березовский:6"), ber10 = in.sw("Березовский:10");
+    check(nem3 != sg::SwitchId::none && in.at(nem3).trap && in.at(nem3).straight_minus && in.at(nem3).pair == sg::SwitchId::none, "Немцово: 3 is a trap switch, thrown alone");
+    check(ber6 != sg::SwitchId::none && in.at(ber6).trap && in.at(ber6).pair == ber10 && ber10 != sg::SwitchId::none && !in.at(ber10).trap, "Березовский: 6 is one, thrown with 10");
+    for (const auto& r : in.routes)
+        for (const auto id : {nem3, ber6})
+            check(id == sg::SwitchId::none || std::find(r.path.begin(), r.path.end(), in.at(id).plus) == r.path.end(), r.key + " does not lead into a trap");
     std::size_t turned = 0;
     std::set<std::uint32_t> over; // the points of a turn some route runs over
     for (const auto& r : in.routes) {
@@ -4752,6 +4953,7 @@ int main(int argc, char** argv) {
     test_access_track();
     test_works_without_tracks();
     test_works_by_two_tracks();
+    test_trap_switches();
     test_plain_sections();
     test_diamond();
     test_rules5();

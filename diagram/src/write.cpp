@@ -83,6 +83,7 @@ std::string write_layout(const Layout& layout, const LayoutSource* source, const
         if (std::abs(s.stroke_from - 0.32f) > 1e-4f || std::abs(s.stroke_to - 1.0f) > 1e-4f)
             o += ", stroke: [" + num(s.stroke_from) + ", " + num(s.stroke_to) + "]";
         if (s.other_side) o += ", other_side: true";
+        if (s.trap) o += ", trap: true";
         if (source && i < source->switches.size()) {
             const auto& w = source->switches[i];
             o += ", junction: " + std::to_string(w.tdb) + ", place: " + str(std::to_string(w.tile_x) + "," + std::to_string(w.tile_z) + "," + std::to_string(w.uid));

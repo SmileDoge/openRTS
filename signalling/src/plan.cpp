@@ -477,13 +477,18 @@ const Route* Infrastructure::find_route(SignalId start, SignalId end_signal, Sec
         const auto& r = routes[ix(id)];
         if (r.kind != kind || !r.ends_at(end_signal, end_section)) continue;
         // Several paths between the two: the main one, with the fewest switches on the minus.
-        const int minus = static_cast<int>(std::count_if(r.switches.begin(), r.switches.end(), [](const SwitchSetting& w) { return w.minus && !w.flank; }));
+        const int minus = static_cast<int>(diverging_of(r));
         if (!found || minus < found_minus) {
             found = &r;
             found_minus = minus;
         }
     }
     return found;
+}
+
+std::uint32_t Infrastructure::diverging_of(const Route& route) const {
+    return static_cast<std::uint32_t>(
+        std::count_if(route.switches.begin(), route.switches.end(), [&](const SwitchSetting& w) { return !w.flank && diverges(w.sw, w.minus); }));
 }
 
 void Infrastructure::find_blocks() {
@@ -519,7 +524,9 @@ void Infrastructure::find_blocks() {
         const auto plus_of = [&](const std::uint32_t at) {
             const auto* ways = out(at, dir);
             const auto sw = nodes[at].sw;
-            return ways[1] != no_edge && sw != SwitchId::none && switches[ix(sw)].minus == ways[0] ? ways[1] : ways[0];
+            if (ways[1] == no_edge || sw == SwitchId::none) return ways[0];
+            const auto& w = switches[ix(sw)];
+            return (w.trap ? w.plus : w.minus) == ways[0] ? ways[1] : ways[0];
         };
         const auto onward = [&](const std::uint32_t at) {
             const auto* ways = out(at, dir);

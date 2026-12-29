@@ -59,6 +59,7 @@ struct RouteDatabase;
 struct WorldObjectPlacement;
 }
 namespace openrts::signalling {
+struct RouteCorrections;
 class World;
 struct RouteLine;
 namespace sim {
@@ -85,7 +86,8 @@ public:
                                                                    const std::string& route, const std::filesystem::path& data,
                                                                    std::string& error, std::vector<std::string>& lines,
                                                                    const simulation::Electrification* wire = nullptr,
-                                                                   const std::vector<formats::WorldObjectPlacement>* world = nullptr, float route_limit = 0.0f);
+                                                                   const std::vector<formats::WorldObjectPlacement>* world = nullptr, float route_limit = 0.0f,
+                                                                   const signalling::RouteCorrections* corrections = nullptr);
     ~SignallingRouteHost();
     SignallingRouteHost(const SignallingRouteHost&) = delete;
     SignallingRouteHost& operator=(const SignallingRouteHost&) = delete;

@@ -208,7 +208,7 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
             p.minus = (*branches)[1];
             ++points_bound;
             by_junction.emplace(p.junction, static_cast<sg::SwitchId>(i));
-            // The points lie where the game has them.
+            // The points lie where the game has them (a trap switch goes to its normal position by itself in a minute).
             if (const auto minus = game_minus(p)) room->simulator().set_switch(static_cast<sg::SwitchId>(i), *minus);
         }
         lamps.assign(in.signals.size(), {});
@@ -1767,13 +1767,15 @@ std::unique_ptr<SignallingRouteHost> SignallingRouteHost::start(GameServer& game
                                                                const formats::RouteDatabase& database, const std::string& route,
                                                                const std::filesystem::path& data, std::string& error,
                                                                std::vector<std::string>& lines, const simulation::Electrification* wire,
-                                                               const std::vector<formats::WorldObjectPlacement>* world, const float route_limit) {
+                                                               const std::vector<formats::WorldObjectPlacement>* world, const float route_limit,
+                                                               const sg::RouteCorrections* corrections) {
     const auto began = std::chrono::steady_clock::now();
     // With the route's sigcfg: a white lens the heads' type names do not say is added to the signal's
     // letters (the invitation is asked only where the mast has one, rules 16).
     // With its electrification: the consoles hatch the tracks that have no wire. With the world's LevelCr
     // objects: they show the level crossings.
-    auto built = sg::build_route_line(network, database, {}, {}, signals ? &signals->config() : nullptr, wire, world, route_limit);
+    auto built = sg::build_route_line(network, database, {}, {}, signals ? &signals->config() : nullptr, wire, world, route_limit,
+                                      corrections ? *corrections : sg::RouteCorrections{});
     if (!built.ok()) {
         error = trf("the interlocking on the route: %s", built.error.c_str());
         return nullptr;
@@ -1845,6 +1847,9 @@ std::unique_ptr<SignallingRouteHost> SignallingRouteHost::start(GameServer& game
     lines.push_back(trf("the interlocking on the route: %zu stations, %zu routes, %zu switches (%zu on the game's junctions), %zu signals (%zu "
                         "open and close the game's); built in %.0f ms",
                         in.stations.size(), in.table_routes(), in.switches.size(), impl.points_bound, in.signals.size(), impl.lamps_bound, impl.built_ms));
+    for (const auto& note : impl.line->correction_notes) lines.push_back(trf("the interlocking on the route: %s", note.c_str()));
+    if (impl.line->report.traps != 0)
+        lines.push_back(trf("the interlocking on the route: %zu trap switches: they stand into their dead ends and go back there by themselves", impl.line->report.traps));
     if (impl.on_ways != 0)
         lines.push_back(trf("the interlocking on the route: %zu train signals of the game without a name stand on its routes: they open and close with them", impl.on_ways));
     if (!signals || !signals->dispatched())

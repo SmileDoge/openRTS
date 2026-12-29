@@ -1386,8 +1386,8 @@ void test_old_console(const std::shared_ptr<const sim::Line>& line) {
         for_level(5, sends);
         check(sends[0].code == ReasonCode::not_your_station && sends[0].subject == ref(StationId{2}), "and «not your station» for a direction asked by the station that sends");
         for_level(console_level, today);
-        check(today[0].code == ReasonCode::invitation_no_light && console_level == 9, "this program's console gets it as it is");
-        check(wire::join_level(wire::join_text(2)) == 2 && wire::join_level(wire::join_text()) == console_level && state_level == 9,
+        check(today[0].code == ReasonCode::invitation_no_light && console_level == 10, "this program's console gets it as it is");
+        check(wire::join_level(wire::join_text(2)) == 2 && wire::join_level(wire::join_text()) == console_level && state_level == 10,
               "a console says its level; the state's words are whole from level 7");
         // Level 5 has no compound routes: neither the reason nor the route a reason is about.
         std::vector<Reason> compound{Reason{ReasonCode::compound_off, ref(StationId{0}), {}, -1, false}, Reason{ReasonCode::section_occupied, ref(SectionId{1}), {}, -1, true, RouteId{3}}};

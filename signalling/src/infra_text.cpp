@@ -247,6 +247,17 @@ Value infrastructure_value(const Infrastructure& in, const RouteSearch& search) 
         }
         canon::put(root, "access", std::move(list));
     }
+    // The trap switches: the switch, is its minus the straight way. A program before rules 25 passes the word over.
+    if (std::any_of(in.switches.begin(), in.switches.end(), [](const Switch& w) { return w.trap; })) {
+        Value list = canon::array();
+        for (std::size_t i = 0; i < in.switches.size(); ++i) {
+            if (!in.switches[i].trap) continue;
+            Value r = canon::array();
+            r.items = {id_value(static_cast<SwitchId>(i)), canon::number(in.switches[i].straight_minus ? 1 : 0)};
+            list.items.push_back(std::move(r));
+        }
+        canon::put(root, "traps", std::move(list));
+    }
     // The level crossings: the name, the station, how far before it a train is told of, then an edge and where along
     // it, a pair a track. A program before rules 22 passes the word over.
     if (!in.road_crossings.empty()) {
@@ -482,6 +493,17 @@ std::string infrastructure_from(const Value& root, std::shared_ptr<Infrastructur
             const auto name = r.text();
             if (!r.ok || id == SectionId::none || name.empty()) return bad("access track", i);
             in.sections[ix(id)].access = name;
+            ++i;
+        }
+    i = 0;
+    if (const auto* list = root.find("traps"); list && list->is_array())
+        for (const auto& item : list->items) {
+            Row r(item);
+            const auto id = r.id<SwitchId>(n_switches);
+            const bool straight_minus = r.whole() != 0;
+            if (!r.ok || id == SwitchId::none) return bad("trap switch", i);
+            in.switches[ix(id)].trap = true;
+            in.switches[ix(id)].straight_minus = straight_minus;
             ++i;
         }
     i = 0;

@@ -42,7 +42,7 @@ constexpr Named palette[] = {
     {"other", rgb(255, 214, 90)},         {"ok", rgb(84, 204, 124)},             {"warn", rgb(242, 190, 72)},
     {"error", rgb(242, 84, 72)},          {"info", rgb(88, 164, 250)},           {"neutral", rgb(150, 154, 162)},
     {"callout", rgb(180, 132, 255)},      {"mast", rgb(150, 156, 166)},          {"label", rgb(214, 220, 230)},
-    {"section_label", rgb(126, 134, 146)}, {"switch_number", rgb(190, 196, 206)}, {"stroke", rgb(226, 230, 236)},
+    {"section_label", rgb(126, 134, 146)}, {"switch_number", rgb(190, 196, 206)}, {"trap_number", rgb(255, 84, 76)}, {"stroke", rgb(226, 230, 236)},
     {"platform_edge", rgb(176, 186, 204)}, {"variant", rgb(240, 243, 250)},
     {"bare", rgb(66, 118, 255)}, // no overhead wire: read on a dark ground and on a light one
 };
@@ -856,7 +856,8 @@ Geometry draw(ImDrawList* list, const ImRect& rect, const Layout& layout, const 
         bool nd = nodata_all;
         for (const auto& t : layout.tracks)
             if ((distance(t.a, s.at) < 1e-6 || distance(t.b, s.at) < 1e-6) && st.nodata.contains(t.section)) nd = true;
-        ImU32 col = named("switch_number");
+        const std::string number = s.text();
+        ImU32 col = named(s.trap ? "trap_number" : "switch_number");
         if (nd) col = named("nodata");
         if (state.local) col = named("local");
         const ImVec2 plus = G(s.plus);
@@ -866,7 +867,7 @@ Geometry draw(ImDrawList* list, const ImRect& rect, const Layout& layout, const 
         ImVec2 n{-u.y, u.x};
         if (n.x * (minus.x - at.x) + n.y * (minus.y - at.y) > 0) n = n * -1.0f;
         const float off = std::max(5.0f, U * 0.26f);
-        const ImVec2 size = f_sw.font->CalcTextSizeA(f_sw.size, FLT_MAX, 0.0f, s.number.c_str());
+        const ImVec2 size = f_sw.font->CalcTextSizeA(f_sw.size, FLT_MAX, 0.0f, number.c_str());
         const float cap = f_sw.size * 0.62f;
         const float reach = std::abs(n.x) * size.x / 2 + std::abs(n.y) * cap / 2 + 3.0f;
         float from = s.stroke_from, to = s.stroke_to;
@@ -886,7 +887,7 @@ Geometry draw(ImDrawList* list, const ImRect& rect, const Layout& layout, const 
         mark(sa, sb, 1.5f);
         mark(at, at, LW * 2.4f); // where a click is the switch's (object_box)
         const ImVec2 mid = (sa + sb) * 0.5f;
-        const ImRect tb = text(list, f_sw, at + (mid - at + n * reach) * side, "mm", col, s.number);
+        const ImRect tb = text(list, f_sw, at + (mid - at + n * reach) * side, "mm", col, number);
         backing(tb);
         placed_numbers.push_back(tb);
         taken.push_back(tb);

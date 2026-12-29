@@ -422,6 +422,7 @@ template <class Ar> void fields(Ar& ar, SwitchState& s) {
     ar("blocked", s.blocked);
     ar("local", s.local);
     ar("run_through", s.run_through);
+    ar("return_at", s.return_at);
 }
 template <class Ar> void fields(Ar& ar, SignalState& s) {
     ar("rev", s.rev);
@@ -501,6 +502,7 @@ template <class Ar> void fields(Ar& ar, Settings& s) {
     ar("beyond_consent", s.beyond_consent, d.beyond_consent);
     ar("crossing_notice", s.crossing_notice, d.crossing_notice);
     ar("crossing_release", s.crossing_release, d.crossing_release);
+    ar("trap_return", s.trap_return, d.trap_return);
 }
 
 template <class T> Value enc(Ctx& c, const std::vector<T>& list) {

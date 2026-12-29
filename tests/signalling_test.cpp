@@ -4025,7 +4025,7 @@ void test_three_yellows(const std::shared_ptr<const sim::Line>& plain) {
         check(rig.shown("Н") == Aspect::two_yellow, "onto a track the mark does not name: two yellows, a route signal at its end or not");
     }
     // The consoles by their level: before level 7 two yellows, every digest right.
-    check(state_level == 9 && for_level(6, Aspect::three_yellow) == Aspect::two_yellow && for_level(1, Aspect::three_yellow) == Aspect::two_yellow &&
+    check(state_level == 10 && for_level(6, Aspect::three_yellow) == Aspect::two_yellow && for_level(1, Aspect::three_yellow) == Aspect::two_yellow &&
               for_level(7, Aspect::three_yellow) == Aspect::three_yellow,
           "the three yellows are words of level 7");
     for (const int level : {1, 5, 6, console_level}) {

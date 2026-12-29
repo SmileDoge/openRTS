@@ -239,6 +239,8 @@ struct Builder {
             if (n.junction) {
                 is_switch[v] = legs[v][0].ok() && legs[v][1].ok() && legs[v][2].ok();
                 if (!is_switch[v]) ++report.bad_junctions;
+                // A trap switch stands normally into its dead end: that way is its plus, whatever the track's shape says.
+                if (n.trap == 2) std::swap(legs[v][1], legs[v][2]);
             }
         }
         works_on.assign(t.pieces.size(), {});
@@ -1338,6 +1340,9 @@ struct Builder {
             sw.plus = leg_edge(legs[v][1]);
             sw.minus = leg_edge(legs[v][2]);
             sw.station = m.station;
+            sw.trap = t.nodes[v].trap != 0;
+            sw.straight_minus = t.nodes[v].trap == 2;
+            if (sw.trap) ++report.traps;
             const auto id = static_cast<SwitchId>(in.switches.size());
             in.nodes[sw.node].sw = id;
             auto& p = protos[switch_proto(v)];

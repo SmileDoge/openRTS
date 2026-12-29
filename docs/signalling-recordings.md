@@ -520,6 +520,13 @@ no station"). The made-up line has none, so the recordings end in their states
 of rules 23 and keep their files. The rules' own checks are `test_access_track`
 and `test_works_by_two_tracks` in `tests/signalling_route_test.cpp`.
 
+### Rules 25 and these recordings
+
+Rules 25 add the trap switches (`native-signalling-implementation.md`). The
+made-up line has none, so the recordings end in their states of rules 24 and keep
+their files. The rules' own check is `test_trap_switches` in
+`tests/signalling_route_test.cpp`.
+
 ## Pictures of a moment
 
 For the documents and for a bug report a still picture of a recording's

@@ -102,6 +102,12 @@ struct Switch {
     SectionId section = SectionId::none;
     SwitchId pair = SwitchId::none; // the other switch of its crossover: thrown together
     StationId station = StationId::none;
+    // A trap switch («сбрасывающая», «СС»; route_corrections.hpp): its plus, the normal position, leads into a
+    // short dead end that stops what runs out toward the main tracks. No route goes there, and the interlocking
+    // puts it back by itself (Settings::trap_return). Its minus is then the way on, which may well be the straight
+    // one of its track: over it a train does not turn off (Infrastructure::diverges).
+    bool trap = false;
+    bool straight_minus = false;
 };
 
 enum class SignalKind : std::uint8_t { entry, exit, block, shunt, route };
@@ -409,6 +415,10 @@ struct Infrastructure {
     [[nodiscard]] std::span<const CrossingPass> crossings_of(RouteId id) const;
     // The level crossings it runs over, in the train's order (the same).
     [[nodiscard]] std::span<const RoadPass> roads_of(RouteId id) const;
+    // Does a train turn off at a switch set so: over its minus, but for a trap switch whose minus is the straight way.
+    [[nodiscard]] bool diverges(const SwitchId id, const bool minus) const { return minus != switches[ix(id)].straight_minus; }
+    // How many switches of its path a route turns off at.
+    [[nodiscard]] std::uint32_t diverging_of(const Route& route) const;
     // Sets road_crossings on an infrastructure finished already: they change neither its routes nor its hash.
     void set_road_crossings(std::vector<RoadCrossing> crossings);
 
