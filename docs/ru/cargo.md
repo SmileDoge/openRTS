@@ -478,8 +478,8 @@ openRTS: `viewer/src/object_bounds.cpp`; `simulation/src/track_attach.cpp`
 - Текстура насыпного груза: `GLOBAL/TEXTURES/<texture>1.ace`, иначе без
   номера, иначе `.png` / `.dds`; у RTS это `RTSCargo_coal1.ace` и
   подобные. Без текстуры груз рисуется щебнем RTS.
-  У первых тринадцати насыпных грузов openRTS текстуры в том же паке (автор razvalik,
-  512 x 512, `packs/cargo/CREDITS.txt`); такая же по имени в установке
+  У собственных насыпных грузов openRTS текстуры в том же паке (512 x 512, из
+  пака грузов к полувагонам: `packs/cargo/CREDITS.txt`); такая же по имени в установке
   или моде заменяет её.
 - Грузовые объекты: `TRAINS/OBJECTS/RTSObjects.dat`, затем маршрута (с тем
   же ID заменяет общий); их модели в `TRAINS/OBJECTS/CARGO`,

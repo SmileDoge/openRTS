@@ -461,8 +461,8 @@ to its places on the track.
 - A bulk cargo's texture: `GLOBAL/TEXTURES/<texture>1.ace`, else without
   the number, else `.png` / `.dds`; RTS's are `RTSCargo_coal1.ace` and
   the like. Without one a bulk cargo is drawn with RTS's gravel.
-  openRTS's first thirteen poured ones have theirs in the same pack (by razvalik, 512 x
-  512, `packs/cargo/CREDITS.txt`); one of the same name in the
+  openRTS's own poured ones have theirs in the same pack (512 x 512, from a
+  community pack for gondola cars: `packs/cargo/CREDITS.txt`); one of the same name in the
   installation or a mod replaces it.
 - Cargo objects: `TRAINS/OBJECTS/RTSObjects.dat`, then the route's (one
   with the same ID replaces the global one); their shapes in

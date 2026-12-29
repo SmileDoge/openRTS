@@ -589,6 +589,13 @@ Rain, A.wav» — InspectorJ (www.jshaw.co.uk), лицензия Creative Common
 Attribution 4.0; «Extreme Thunder Impact - Munich Trudering» — TSP-Talk,
 Creative Commons 0. Подробности — в `packs/thunder/CREDITS.txt`.
 
+Текстуры насыпных грузов (пак `openrts-cargo`, `packs/cargo`) взяты из «Пака
+грузов № 1» к полувагонам tsrFr_Gondola; в его readme названы Riddik007 и Indrikis,
+авторы вагонов, а автор самих текстур не указан. Лицензия openRTS на эти текстуры не
+распространяется. Если вы их правообладатель, свяжитесь с разработчиком в
+[Discord](https://discord.openrts.dev): укажем вас или уберём текстуры. Подробности —
+в `packs/cargo/CREDITS.txt`.
+
 openRTS распространяется по лицензии **GNU General Public License v3.0**:
 программу можно свободно использовать, изучать, изменять и распространять, а
 изменённые версии — только под той же лицензией и с исходным кодом. Полный
