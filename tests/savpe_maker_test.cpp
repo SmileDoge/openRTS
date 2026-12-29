@@ -43,6 +43,7 @@ void check(const bool ok, const std::string& what) {
 }
 
 constexpr const char* doors_label = "«Двери закрываются» before the next stop##savpe_doors";
+constexpr const char* arrival_label = "Arriving, the next stop is not announced##savpe_arrival";
 constexpr const char* terminus_label = "«Перед конечной» 200 m ahead##savpe_terminus";
 constexpr const char* voice_label = "Voice##savpe_voice";
 
@@ -93,6 +94,7 @@ struct Ui {
         return std::nullopt;
     }
     [[nodiscard]] std::optional<ImVec2> doors() { return find(window(), ImHashStr("##box", 0, ImHashStr(doors_label, 0, window()->ID)), 16.0f); }
+    [[nodiscard]] std::optional<ImVec2> arrival() { return find(window(), ImHashStr("##box", 0, ImHashStr(arrival_label, 0, window()->ID)), 16.0f); }
     [[nodiscard]] std::optional<ImVec2> terminus() { return find(window(), ImHashStr("##box", 0, ImHashStr(terminus_label, 0, window()->ID)), 16.0f); }
     [[nodiscard]] std::optional<ImVec2> voice() { return find(window(), ImHashStr(voice_label, 0, window()->ID)); }
     // The voice's list opened, its row `index` clicked.
@@ -284,12 +286,21 @@ int main(const int argc, char** argv) {
         check(terminus.has_value(), "the last stop's tick");
         if (terminus) ui.click(*terminus);
         check(!ui.maker.draft().terminus_ahead && ui.maker.settings_changed() && ui.maker.settings().terminus_ahead == false, "unticked: not ahead, kept");
+        // Arriving without the next stop (testers 2026-12-28): off until ticked, kept, in the timetable made.
+        check(!ui.maker.draft().arrival_alone && !ui.maker.settings().arrival_alone, "arriving: the next stop announced");
+        const auto arrival = ui.arrival();
+        check(arrival.has_value(), "its tick");
+        if (arrival) ui.click(*arrival);
+        check(ui.maker.draft().arrival_alone && ui.maker.settings_changed() && ui.maker.settings().arrival_alone == true, "ticked: not announced, kept");
+        ui.maker.open(source(file, "другой.pat"), nullptr);
+        ui.step(2);
+        check(ui.maker.draft().arrival_alone, "another path: as chosen");
         // The next start of the game with these settings.
         SavpeMaker next;
-        next.set_settings({.voice = "Женский голос", .doors_first = true, .terminus_ahead = false, .strict = false, .express = true});
+        next.set_settings({.voice = "Женский голос", .doors_first = true, .arrival_alone = true, .terminus_ahead = false, .strict = false, .express = true});
         next.open(source(file), nullptr);
         const auto& draft = next.draft();
-        check(draft.voice == "Женский голос" && draft.doors_first && !draft.terminus_ahead && !draft.strict && draft.express && !next.settings_changed(),
+        check(draft.voice == "Женский голос" && draft.doors_first && draft.arrival_alone && !draft.terminus_ahead && !draft.strict && draft.express && !next.settings_changed(),
               "started anew: all as it was left");
         // A timetable the train goes by: its own driving, announced as chosen last.
         auto now = simulation::savpe_new_timetable(source(file).stops);
@@ -301,7 +312,7 @@ int main(const int argc, char** argv) {
         coaches.passenger = true;
         coaches.voices.clear();
         next.open(coaches, nullptr);
-        check(next.draft().terminus_ahead && !next.draft().doors_first && !next.draft().express && !next.draft().strict, "without a САВПЭ: its driving alone");
+        check(next.draft().terminus_ahead && !next.draft().doors_first && !next.draft().arrival_alone && !next.draft().express && !next.draft().strict, "without a САВПЭ: its driving alone");
     }
     {
         // The window on the way: a platform with no stop has its time, is no

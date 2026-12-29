@@ -16218,6 +16218,7 @@ void TrainView::open_savpe_maker() {
         };
         savpe_maker_.set_settings({.voice = remembered("savpe_maker_voice"),
                                    .doors_first = flag("savpe_maker_doors_first"),
+                                   .arrival_alone = flag("savpe_maker_arrival_alone"),
                                    .terminus_ahead = flag("savpe_maker_terminus_ahead"),
                                    .strict = flag("savpe_maker_strict"),
                                    .express = flag("savpe_maker_express")});
@@ -16238,6 +16239,7 @@ void TrainView::draw_savpe_maker() {
         const auto& chosen = savpe_maker_.settings();
         if (chosen.voice) remember("savpe_maker_voice", *chosen.voice);
         const std::pair<const char*, std::optional<bool>> flags[] = {{"savpe_maker_doors_first", chosen.doors_first},
+                                                                     {"savpe_maker_arrival_alone", chosen.arrival_alone},
                                                                      {"savpe_maker_terminus_ahead", chosen.terminus_ahead},
                                                                      {"savpe_maker_strict", chosen.strict},
                                                                      {"savpe_maker_express", chosen.express}};

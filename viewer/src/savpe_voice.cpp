@@ -359,6 +359,17 @@ void SavpeVoice::make(const Setup& setup, const simulation::TrackNetwork& networ
         }
         log += "\n" + ui::trf("САВПЭ: train %u: «двери закрываются» before the next stop: %zu of %zu leavings", timetable->number, turned, said);
     }
+    // Arriving, the stop's name alone (the last stop's are its own; a whole
+    // recording is as it is).
+    if (timetable && timetable->arrival_alone && !silent()) {
+        device_.set_arrival_alone(true);
+        std::size_t alone = 0, said = 0;
+        for (std::size_t i = 1; i + 1 < device_.stops().size(); ++i) {
+            alone += device_.arrival_of_parts(i) ? 1 : 0;
+            said += device_.arrival_files(i).empty() ? 0 : 1;
+        }
+        log += "\n" + ui::trf("САВПЭ: train %u: arriving, the next stop is not announced: %zu of %zu arrivals", timetable->number, alone, said);
+    }
     if (timetable && !timetable->terminus_ahead && !silent()) {
         device_.set_terminus_ahead(false);
         log += "\n" + ui::trf("САВПЭ: train %u: the last stop is announced at its platform and after the stop, not ahead", timetable->number);
@@ -388,6 +399,7 @@ std::vector<simulation::SavpeVoiceChoice> SavpeVoice::voice_choices(const core::
     if (silent())
         for (auto& choice : out) {
             std::fill(choice.fixed.begin(), choice.fixed.end(), std::uint8_t{0});
+            std::fill(choice.joined.begin(), choice.joined.end(), std::uint8_t{0});
             choice.foretells = true;
         }
     return out;

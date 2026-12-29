@@ -524,11 +524,18 @@ instead of `сл<stop>.wav`; a stop that has a whole recording alone, own or
 installed, keeps its order (`doors_can_lead`). The log: `САВПЭ: поезд 6101:
 «двери закрываются» до следующей остановки — отправлений 13 из 14`.
 
+Arriving, the stop's name may be said alone (2026-12-28, testers;
+`SavpeDevice::set_arrival_alone`, off): without "следующая" and the next
+one's name. Leaving is as ever, and so are the last stop's and an arrival
+that is one recording whole, which the next name cannot be cut out of. The
+log: `САВПЭ: поезд 6101: при прибытии следующая остановка не объявляется —
+прибытий 13 из 14`.
+
 Announcements are played in the driver's own cab alone, so nothing of this
 goes over the network.
 
-`openrts-path-check ... --savpe --savpe-voice <folder> --savpe-doors-first`
-prints a path's announcements with them, and always the route's voices.
+`openrts-path-check ... --savpe --savpe-voice <folder> --savpe-doors-first
+--savpe-arrival-alone` prints a path's announcements with them, and always the route's voices.
 
 ### An informer without a screen of its own
 
@@ -745,13 +752,14 @@ can choose it again.
   ticks every stop, «Убрать все» all but the first and the last, for an
   express, 2026-12-24, testers). The times follow every
   change. Under the express tick: «Двери закрываются» before the next stop,
+  «Не объявлять следующую при прибытии» (2026-12-28; off),
   the last stop announced 200 m ahead (2026-12-28; on), and, on a route with
   more than one voice, the voice («Основной», then the folders by name),
   with how many of the train's stops it says (2026-12-27, testers; "Another
   voice, and the doors first" above). All of them belong to the train.
   Chosen once, they stay for the next timetables made, and since 2026-12-28
   (testers) are in the settings (`savpe_maker_voice`,
-  `savpe_maker_doors_first`, `savpe_maker_terminus_ahead`,
+  `savpe_maker_doors_first`, `savpe_maker_arrival_alone`, `savpe_maker_terminus_ahead`,
   `savpe_maker_strict`, `savpe_maker_express` in `viewer_state.ini`); not
   chosen yet, a timetable the train goes by gives its own, a new one the
   main voice and the usual order. Strict or easy and the express tick are
@@ -879,7 +887,8 @@ can choose it again.
   what its times were worked out with. A train with another voice or the doors
   first (2026-12-27; older openRTS skips them, and loses them when it saves
   a timetable of this route): `voice <folder>`, `doors first`. Since
-  2026-12-28 so are `terminus arrival` (the last stop not told of ahead)
+  2026-12-28 so are `arrival alone` (arriving, no next stop), `terminus
+  arrival` (the last stop not told of ahead)
   and, after a stop not ticked, `pass hh:mm:ss`, its passing time; a
   timetable saved before has none till it is made again.
 - **A saved game** (2026-12-21, testers) keeps the number the train goes
@@ -936,7 +945,9 @@ train), `own_voice_checks` (the phrases and
 names of a folder, a later folder's file, a name beginning with "сл", a
 name's first words, what the device says with them), 2026-12-27
 `doors_first_checks` (an ordinary departure turned, the welcome, the
-arrivals and the last stop's not, a whole recording, a phrase missing) and
+arrivals and the last stop's not, a whole recording, a phrase missing),
+2026-12-28 `arrival_alone_checks` (the name alone on arriving, all else as
+it was, one recording whole) and
 `other_voice_checks` (which folders are voices, a mod's and the route's as
 one, any case, one over the main one, a voice not there), and
 `timetable_checks` (a run at one limit, the top speed, a lower limit on

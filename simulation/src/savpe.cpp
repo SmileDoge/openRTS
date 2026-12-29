@@ -924,7 +924,10 @@ std::vector<SavpeVoiceChoice> savpe_voice_choices(std::vector<SavpeStop> stops, 
         // The last is no one's ordinary next stop here, so one more after it.
         voiced.push_back({});
         const SavpeDevice device(voiced, {}, voicing.phrases);
-        for (std::size_t i = 0; i + 1 < voiced.size(); ++i) choice.fixed.push_back(!device.departure_files(i).empty() && !device.doors_can_lead(i));
+        for (std::size_t i = 0; i + 1 < voiced.size(); ++i) {
+            choice.fixed.push_back(!device.departure_files(i).empty() && !device.doors_can_lead(i));
+            choice.joined.push_back(!device.arrival_files(i).empty() && !device.arrival_of_parts(i));
+        }
     }
     return out;
 }
@@ -1265,6 +1268,7 @@ std::vector<std::string> SavpeDevice::arrival_files(const std::size_t i) const {
         return out;
     }
     std::vector<std::string> out{stop.voice};
+    if (arrival_alone_) return out;
     if (const auto& following = stops_[i + 1]; !following.voice.empty()) {
         // "Следующая" in the voice that says the next name.
         const auto& n = !following.next.empty() ? following.next : !stop.next.empty() ? stop.next : phrases_.next;

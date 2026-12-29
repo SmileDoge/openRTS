@@ -111,6 +111,7 @@ int main(int argc, char** argv) {
     bool mileposts = false; // --mileposts: Engine::CurrentMilepost every 10 s
     std::string savpe_voice;       // --savpe-voice <folder>: another voice of the route's
     bool savpe_doors_first = false; // --savpe-doors-first: "двери закрываются" before the next stop
+    bool savpe_arrival_alone = false; // --savpe-arrival-alone: arriving, the stop's name without the next one's
     std::vector<std::filesystem::path> mounts; // --mount <folder | zip>: a mod's (as the viewer's --mount)
     for (int i = 4; i < argc; ++i) {
         const std::string arg = argv[i];
@@ -125,6 +126,8 @@ int main(int argc, char** argv) {
             savpe_voice = argv[++i];
         } else if (arg == "--savpe-doors-first") {
             savpe_doors_first = true;
+        } else if (arg == "--savpe-arrival-alone") {
+            savpe_arrival_alone = true;
         } else if (arg == "--together") {
             together = true;
         } else if (arg == "--following" && i + 1 < argc) {
@@ -860,9 +863,9 @@ int main(int argc, char** argv) {
     }
     // --savpe: each path's stops as openRTS's САВПЭ sees them (simulation/
     // savpe.hpp): the platforms in order, their kind, km and the voice of
-    // their name found in the installed САВПЭ's script. With --savpe-voice or
-    // --savpe-doors-first (a train's choice in the timetable maker) every
-    // announcement is printed.
+    // their name found in the installed САВПЭ's script. With --savpe-voice,
+    // --savpe-doors-first or --savpe-arrival-alone (a train's choice in the
+    // timetable maker) every announcement is printed.
     if (std::find(argv + 4, argv + argc, std::string("--savpe")) != argv + argc) {
         const auto script_path = core::VirtualPath::parse("TRAINS/TRAINSET/mdd_Libraries/Usavp/Usavp.sms");
         const auto script = script_path && vfs.exists(*script_path) ? formats::load_sound_script(vfs, *script_path) : formats::SoundScript{};
@@ -936,6 +939,7 @@ int main(int argc, char** argv) {
                 for (const auto& s : stops) along.push_back((s.leg < leg_start.size() ? leg_start[s.leg] : 0.0) + s.far);
                 simulation::SavpeDevice device(stops, along, voicing.phrases);
                 device.set_doors_first(savpe_doors_first);
+                device.set_arrival_alone(savpe_arrival_alone);
                 std::size_t said = 0, silent = 0, missing = 0;
                 std::string first_words;
                 const auto hear = [&](const std::vector<simulation::SavpeAnnouncement>& heard) {
@@ -956,7 +960,7 @@ int main(int argc, char** argv) {
                             words += (words.empty() ? "" : " + ") + base(f);
                         }
                         if (first_words.empty()) first_words = words;
-                        if (!savpe_voice.empty() || savpe_doors_first) {
+                        if (!savpe_voice.empty() || savpe_doors_first || savpe_arrival_alone) {
                             static constexpr const char* kinds[] = {"welcome", "leaving for", "arriving at", "last stop ahead", "stopped at the last"};
                             std::printf("  САВПЭ says, %s %s: %s\n", kinds[static_cast<std::size_t>(a.kind)], stops[a.stop].name.c_str(), words.c_str());
                         }

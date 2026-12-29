@@ -665,24 +665,26 @@ void timetable_checks() {
     {
         // How it is announced (testers 2026-12-27): lines of their own, only
         // when not the usual; a file without them is as before.
-        check(text.find("voice\t") == std::string::npos && text.find("doors\t") == std::string::npos && back[0].voice.empty() && !back[0].doors_first,
+        check(text.find("voice\t") == std::string::npos && text.find("doors\t") == std::string::npos &&
+                  text.find("arrival\t") == std::string::npos && back[0].voice.empty() && !back[0].doors_first && !back[0].arrival_alone,
               "the main voice and the usual order: no lines more in the file");
         auto other = timetable;
         other.number = 7163;
         other.voice = "Женский голос";
         other.doors_first = true;
+        other.arrival_alone = true;
         other.terminus_ahead = false;
         const auto two_text = savpe_write_timetables({timetable, other});
         const auto two = savpe_read_timetables(two_text);
         check(two.size() == 2 && two[0].voice.empty() && !two[0].doors_first && two[1].voice == "Женский голос" && two[1].doors_first &&
-                  two[0].terminus_ahead && !two[1].terminus_ahead &&
+                  two[0].terminus_ahead && !two[1].terminus_ahead && !two[0].arrival_alone && two[1].arrival_alone &&
                   two[1].stops.size() == 3 && two[1].start == other.start,
               "each train its own voice and order");
         // As an older openRTS reads it: a line it does not know, skipped.
         auto unknown = two_text;
-        for (const std::string key : {"voice\t", "doors\t"}) unknown.replace(unknown.find(key), key.size() - 1, "later");
+        for (const std::string key : {"voice\t", "doors\t", "arrival\t"}) unknown.replace(unknown.find(key), key.size() - 1, "later");
         const auto older = savpe_read_timetables(unknown);
-        check(older.size() == 2 && older[1].number == 7163 && older[1].voice.empty() && !older[1].doors_first && older[1].stops.size() == 3 &&
+        check(older.size() == 2 && older[1].number == 7163 && older[1].voice.empty() && !older[1].doors_first && !older[1].arrival_alone && older[1].stops.size() == 3 &&
                   older[1].stops[2].arrival == other.stops[2].arrival,
               "lines not known: skipped, the timetable whole");
     }
@@ -1827,6 +1829,50 @@ void doors_first_checks() {
     check(turned.departure_files(6).empty() && !turned.doors_can_lead(6), "no such stop: nothing");
 }
 
+// Arriving, the stop's name alone (testers 2026-12-28): the arrivals of parts
+// but the last stop's; leaving and all else as they are.
+void arrival_alone_checks() {
+    using namespace openrts::simulation;
+    using Files = std::vector<std::string>;
+    using Kind = SavpeAnnouncement::Kind;
+    std::vector<SavpeStop> stops(4);
+    const char* names[] = {"a", "b", "c", "z"};
+    for (std::size_t i = 0; i < stops.size(); ++i) {
+        stops[i].name = names[i];
+        stops[i].voice = std::string(names[i]) + ".wav";
+        stops[i].length = 100.0f;
+    }
+    stops[2].voice.clear();
+    stops[2].arrival = {"c_z.wav"}; // one recording: its name and the next one's
+    SavpePhrases phrases;
+    phrases.next = "next.wav";
+    phrases.doors = "doors.wav";
+    phrases.terminus = "terminus.wav";
+    phrases.welcome = "welcome.wav";
+    phrases.before_terminus = "ahead.wav";
+    phrases.belongings = "things.wav";
+    const std::vector<double> along = {100.0, 1100.0, 2100.0, 3100.0};
+    const SavpeDevice usual(stops, along, phrases);
+    SavpeDevice alone(stops, along, phrases);
+    alone.set_arrival_alone(true);
+    check(usual.arrival_files(0) == Files{"a.wav", "next.wav", "b.wav"}, "not ticked: its name, следующая, the next");
+    check(alone.arrival_files(0) == Files{"a.wav"} && alone.arrival_files(1) == Files{"b.wav"}, "ticked: its name alone");
+    check(alone.arrival_files(2) == Files{"c_z.wav"} && !alone.arrival_of_parts(2) && alone.arrival_of_parts(1) && !alone.arrival_of_parts(4), "one recording: whole");
+    bool leaving = alone.welcome_files() == usual.welcome_files() && alone.terminus_files() == usual.terminus_files() &&
+                   alone.terminus_stop_files() == usual.terminus_stop_files();
+    for (std::size_t i = 0; i < stops.size(); ++i) leaving = leaving && alone.departure_files(i) == usual.departure_files(i);
+    check(leaving && alone.departure_files(1) == Files{"next.wav", "b.wav", "doors.wav"}, "leaving, the welcome and the last stop's: the same");
+    alone.set_terminus_ahead(false);
+    check(alone.arrival_files(3) == Files{"z.wav", "terminus.wav"}, "the last stop at its platform: its name, конечная");
+    // On the way: what is heard at b.
+    alone.set_terminus_ahead(true);
+    Files heard;
+    for (double at = 100.0; at < 1100.0; at += 5.0)
+        for (const auto& a : alone.update(at, 10.0f, 0.5f))
+            if (a.kind == Kind::arrival) heard.insert(heard.end(), a.files.begin(), a.files.end());
+    check(heard == Files{"b.wav"}, "driven to b: its name and nothing after it");
+}
+
 // The route's other voices (testers 2026-12-27): the folders beside its main
 // one's files, and one of them over the main one, file by file.
 void other_voice_checks() {
@@ -2252,6 +2298,7 @@ int main() {
     voice_checks();
     own_voice_checks();
     doors_first_checks();
+    arrival_alone_checks();
     other_voice_checks();
     recording_checks();
     carry_on_checks();

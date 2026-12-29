@@ -284,6 +284,7 @@ struct SavpeVoiceChoice {
     std::string name;
     std::vector<std::uint8_t> says;  // per stop: said by this voice (the main one: said at all)
     std::vector<std::uint8_t> fixed; // per stop: leaving for it is told with no separate phrases to turn (SavpeDevice::doors_can_lead)
+    std::vector<std::uint8_t> joined; // per stop: arriving at it is told by one recording, whole (SavpeDevice::arrival_of_parts)
     bool foretells = true;           // it has a "перед конечной" to tell of the last stop ahead with
 };
 [[nodiscard]] std::vector<SavpeVoiceChoice> savpe_voice_choices(std::vector<SavpeStop> stops, const std::vector<SavpeVoiceLine>& lines,
@@ -475,6 +476,11 @@ public:
     void set_express(bool express) noexcept { express_ = express; }
     // "Двери закрываются" before the next stop (SavpeTimetable::doors_first).
     void set_doors_first(bool doors_first) noexcept { doors_first_ = doors_first; }
+    // Arriving, the stop's name alone (SavpeTimetable::arrival_alone).
+    void set_arrival_alone(bool alone) noexcept { arrival_alone_ = alone; }
+    // Arriving at stop `i` is told of parts (its name has a voice), so
+    // "следующая" can be left out of it.
+    [[nodiscard]] bool arrival_of_parts(std::size_t i) const noexcept { return i < stops_.size() && !stops_[i].voice.empty(); }
     // The last stop told of ahead (SavpeTimetable::terminus_ahead); not: at
     // its platform, without "перед конечной".
     void set_terminus_ahead(bool ahead) noexcept { terminus_ahead_ = ahead; }
@@ -524,6 +530,9 @@ public:
     // its name, of parts wherever there are the parts; a recording whole
     // stays as it is, and so do the welcome and all of the last stop's
     // (testers 2026-12-27).
+    // Arriving with the stop's name alone (set_arrival_alone, testers
+    // 2026-12-28): without "следующая" and the next one's; a recording whole
+    // as it is, leaving and the last stop's as ever.
     // Leaving for the last stop: "конечная" before the doors. The last stop
     // (a tester, 2026-12-28): ahead (terminus_files) "перед конечной", its
     // name, "вещи"; nothing on arriving; after the stop
@@ -546,6 +555,7 @@ private:
     std::vector<SavpeStop> left_out_;    // the timetable's stops passed: "кроме" them
     bool express_ = false;
     bool doors_first_ = false;
+    bool arrival_alone_ = false;
     bool terminus_ahead_ = true;
     std::vector<std::uint8_t> arrived_;  // arrival said
     std::vector<std::uint8_t> departed_; // the departure towards it said

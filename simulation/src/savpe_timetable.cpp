@@ -395,6 +395,7 @@ double savpe_parse_clock(const std::string_view text) {
 //   driving strict | easy
 //   voice <folder>   (another voice of the route; none: the main one)
 //   doors first      (before the next stop's name; none: after it)
+//   arrival alone    (the stop's name, no next one's; none: with it)
 //   terminus arrival (the last stop not told of ahead; none: it is)
 //   start hh:mm:ss
 //   stop <1 ticked | 0> <standing s> <km> <s station | h halt> <arrival> <departure> <name>   (tabs between)
@@ -413,6 +414,7 @@ std::string savpe_write_timetables(const std::vector<SavpeTimetable>& timetables
         if (t.express) out += "express\t1\n";
         if (!t.voice.empty()) out += "voice\t" + t.voice + "\n";
         if (t.doors_first) out += "doors\tfirst\n";
+        if (t.arrival_alone) out += "arrival\talone\n";
         if (!t.terminus_ahead) out += "terminus\tarrival\n";
         if (t.kind == SavpeTrainKind::passenger) {
             out += "kind\tpassenger\n";
@@ -484,6 +486,8 @@ std::vector<SavpeTimetable> savpe_read_timetables(const std::string_view text) {
             open->voice = std::string(value);
         } else if (key == "doors") {
             open->doors_first = value == "first";
+        } else if (key == "arrival") {
+            open->arrival_alone = value == "alone";
         } else if (key == "terminus") {
             open->terminus_ahead = value != "arrival";
         } else if (key == "kind") {

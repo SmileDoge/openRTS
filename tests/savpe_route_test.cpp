@@ -211,7 +211,8 @@ int main() {
         sounds.mount_directory(root);
         sounds.build_index();
         const auto route = simulation::build_route(*network, to(2900.0));
-        const auto told = [&](const std::string& chosen, const bool doors_first, std::string& log) {
+        std::string arrivals;
+        const auto told = [&](const std::string& chosen, const bool doors_first, std::string& log, const bool arrival_alone = false) {
             SavpeVoice voice;
             auto setup = setup_of(&route);
             voice.make(setup, *network, sounds, log);
@@ -221,6 +222,7 @@ int main() {
             timetable.start = 43200.0;
             timetable.voice = chosen;
             timetable.doors_first = doors_first;
+            timetable.arrival_alone = arrival_alone;
             simulation::savpe_make_times(timetable, voice.all_along(), {}, 300.0, 0.0f);
             setup.timetable = &timetable;
             setup.timetable_version = 1;
@@ -228,6 +230,8 @@ int main() {
             log.clear();
             voice.make(setup, *network, sounds, log);
             std::string out;
+            arrivals.clear();
+            for (std::size_t i = 1; i + 1 < voice.device().stops().size(); ++i) arrivals += std::to_string(voice.device().arrival_files(i).size()) + ' ';
             for (std::size_t i = 1; i < voice.device().stops().size(); ++i) {
                 for (const auto& file : voice.device().departure_files(i)) {
                     const auto folder = file.find("none/");
@@ -252,6 +256,10 @@ int main() {
                           "анна/двери закрываются.wav | ",
               "another voice, the main one's for what it lacks: " + anna);
         check(log.find("«Анна», 1 stops of 4") != std::string::npos, "the log tells the voice: " + log);
+        check(arrivals == "3 3 " && log.find("not announced: ") == std::string::npos, "arriving, the next stop announced: " + arrivals);
+        const auto alone = told("", false, log, true);
+        check(alone == usual && arrivals == "1 1 " && log.find("the next stop is not announced: 2 of 2 arrivals") != std::string::npos,
+              "ticked: the stop's name alone on arriving, leaving as it was: " + arrivals + log);
         const auto missing = told("Борис", false, log);
         check(missing == usual && log.find("no voice «Борис»") != std::string::npos, "a voice that is not here: the main one, told: " + missing + log);
         fs::remove_all(root, error);

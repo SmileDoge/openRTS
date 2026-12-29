@@ -127,6 +127,9 @@ struct SavpeTimetable {
     // lines, only when they are not the usual (older openRTS skips them).
     std::string voice;
     bool doors_first = false;
+    // Arriving, the stop's name alone, no "следующая" (testers 2026-12-28;
+    // off). Saved as an `arrival` line when so (older openRTS skips it).
+    bool arrival_alone = false;
     // The last stop told of ahead ("перед конечной"), 200 m before its
     // platform; not: at the platform (testers 2026-12-28; both once more
     // after the stop, SavpeDevice::terminus_before). Saved as a `terminus`

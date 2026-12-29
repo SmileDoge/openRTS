@@ -81,6 +81,7 @@ void SavpeMaker::open(Source source, const simulation::SavpeTimetable* current) 
     const Settings none;
     const auto& chosen = announced() ? settings_ : none;
     draft_.doors_first = chosen.doors_first.value_or(own && own->doors_first);
+    draft_.arrival_alone = chosen.arrival_alone.value_or(own && own->arrival_alone);
     draft_.terminus_ahead = chosen.terminus_ahead.value_or(!own || own->terminus_ahead);
     const auto wanted = chosen.voice.value_or(own ? own->voice : std::string());
     // A voice this route has not: the main one (the choice kept for the routes that have it).
@@ -157,7 +158,8 @@ std::optional<simulation::SavpeTimetable> SavpeMaker::save(const bool replace) {
 }
 
 // How the train is announced (testers 2026-12-27): the order of an ordinary
-// departure's words, the last stop ahead or at its platform, the route's voice
+// departure's words, arriving with or without the next stop, the last stop
+// ahead or at its platform, the route's voice
 // when it has more than one.
 void SavpeMaker::draw_voice() {
 #ifdef OPENRTS_HAS_IMGUI
@@ -166,8 +168,9 @@ void SavpeMaker::draw_voice() {
     if (ui::wrapped_checkbox(tr("«Двери закрываются» before the next stop##savpe_doors"), &draft_.doors_first))
         choose(settings_.doors_first, draft_.doors_first);
     // The stops made: said by the voice, and those whose leaving keeps its
-    // order (one recording, no such phrase), but the first and the last.
-    std::size_t made = 0, said = 0, fixed = 0;
+    // order (one recording, no such phrase) or whose arrival is one
+    // recording, but the first and the last.
+    std::size_t made = 0, said = 0, fixed = 0, joined = 0;
     if (chosen != voices.end()) {
         std::vector<std::size_t> stops;
         for (std::size_t i = 0; i < draft_.stops.size() && i < chosen->says.size() && i < chosen->fixed.size(); ++i)
@@ -175,10 +178,15 @@ void SavpeMaker::draw_voice() {
         made = stops.size();
         for (std::size_t k = 0; k < stops.size(); ++k) {
             said += chosen->says[stops[k]] ? 1 : 0;
-            if (k > 0 && k + 1 < stops.size()) fixed += chosen->fixed[stops[k]] ? 1 : 0;
+            if (k == 0 || k + 1 == stops.size()) continue;
+            fixed += chosen->fixed[stops[k]] ? 1 : 0;
+            joined += stops[k] < chosen->joined.size() && chosen->joined[stops[k]] ? 1 : 0;
         }
     }
     if (draft_.doors_first && fixed > 0) ui::wrapped_hint(trf("no separate phrases, the order stays: %zu stops", fixed).c_str());
+    if (ui::wrapped_checkbox(tr("Arriving, the next stop is not announced##savpe_arrival"), &draft_.arrival_alone))
+        choose(settings_.arrival_alone, draft_.arrival_alone);
+    if (draft_.arrival_alone && joined > 0) ui::wrapped_hint(trf("one recording, stays whole: %zu stops", joined).c_str());
     if (ui::wrapped_checkbox(tr("«Перед конечной» 200 m ahead##savpe_terminus"), &draft_.terminus_ahead))
         choose(settings_.terminus_ahead, draft_.terminus_ahead);
     if (draft_.terminus_ahead && chosen != voices.end() && !chosen->foretells)

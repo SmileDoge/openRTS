@@ -51,7 +51,7 @@ public:
     // kept in the viewer's state (testers 2026-12-28); empty: not chosen yet.
     struct Settings {
         std::optional<std::string> voice;
-        std::optional<bool> doors_first, terminus_ahead, strict, express;
+        std::optional<bool> doors_first, arrival_alone, terminus_ahead, strict, express;
     };
     void set_settings(Settings settings) { settings_ = std::move(settings); }
     [[nodiscard]] const Settings& settings() const noexcept { return settings_; }
@@ -59,7 +59,7 @@ public:
     [[nodiscard]] bool settings_changed() noexcept { return std::exchange(settings_changed_, false); }
     // Opened on the path's stops: the timetable the train goes by, if it
     // is for this path, else a new one. How it is announced (the voice, the
-    // doors' order, the last stop ahead): as the player chose it last
+    // doors' order, arriving, the last stop ahead): as the player chose it last
     // (`settings`), not chosen yet, that timetable's, else the usual ones.
     // The driving and the express: that timetable's, else as chosen last.
     void open(Source source, const simulation::SavpeTimetable* current);
