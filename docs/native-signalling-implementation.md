@@ -5791,11 +5791,25 @@ and the login are what remains of this stage.
   hand switches only (2026-12-29: «Немцово В/Ч 38765», 1.8 km past М5, its
   switches 1, 3 and 5; and «Новоданилово В/Ч 65440»): the station's diagram
   ends past М5 with «п/п В/Ч 38765». With a switch that is not thrown on
-  foot it is the station's park («Мыски карьер»). Not where both come out by the same throat (one station under
+  foot it is the station's park («Мыски карьер»). A works with no numbered
+  track of its own is found by the way to it (2026-12-29: «п/п ООО», 1 km past
+  Немцово's last switch): 500 m or more of plain track with no signal, and
+  past it only switches to dead ends, none of them a numbered track, no named
+  signal among them. The station ends 50 m past its own last switch, the name
+  is the labels' there («п/п» with none), and the works' switch is on no
+  console. Not where both come out by the same throat (one station under
   two names) and not across the other place's track. A shunting route
   leads onto the access track with a signal there to bring it back or
   without. A joint of two places with no signals at all (a narrow gauge
   line) keeps its arrows.
+  On a console such a track ends right past its last signal or switch, never
+  farther out than the outermost entry signal on that side (unless it is so
+  on the ground), and its name
+  stands past its end, by its level (2026-12-29, a dispatcher among the
+  testers: «ПНП не должны выходить за входные по расстоянию»; before, the
+  name lay over the track and pushed it out, Немцово's 3А eight columns past
+  «Н»). One that ends amid the drawing, a track of the station farther out on
+  its row, keeps its name over it.
   A mark of the border in the track database is not read yet.
   `openrts-signalling --route "*" --signals [--list]` lists the named
   signals, those on no console and the access joints.

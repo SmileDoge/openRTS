@@ -118,6 +118,21 @@ std::vector<std::size_t> longest(const std::size_t vars, const std::vector<Const
 
 } // namespace
 
+bool ends_access(const Work& w, const std::uint32_t node) {
+    const auto& n = w.nodes[node];
+    if (!w.options.spaced() || n.stub == 0 || n.slice_node == none || !w.slice || !w.slice->nodes[n.slice_node].access) return false;
+    return std::none_of(w.edges.begin(), w.edges.end(), [&](const auto& E) {
+        if (E.a == node || E.b == node) return false;
+        const auto &a = w.nodes[E.a], &b = w.nodes[E.b];
+        const auto [lo, hi] = std::minmax({a.row, b.row, E.bend == none ? E.home : a.row});
+        return lo <= n.row && n.row <= hi && (std::max(a.s * n.stub, b.s * n.stub) > n.s * n.stub);
+    });
+}
+
+double past_the_cut(const Work& w, const std::uint32_t node) {
+    return ends_access(w, node) ? access_columns : stub_columns;
+}
+
 std::vector<std::vector<std::uint32_t>> abreast_signals(const Work& w) {
     constexpr double spread = 75.0; // metres along the lines, a group's first signal to its last
     constexpr double apart = 60.0;  // metres across, from the group's nearest
@@ -425,8 +440,8 @@ void assign_columns(Work& w, const std::vector<double>* order) {
         const auto& n = w.nodes[v];
         Atom a;
         a.var_lo = a.var_hi = v;
-        a.c_lo = n.stub < 0 ? -stub_columns : 0.0;
-        a.c_hi = n.stub > 0 ? stub_columns : 0.0;
+        a.c_lo = n.stub < 0 ? -past_the_cut(w, v) : 0.0;
+        a.c_hi = n.stub > 0 ? past_the_cut(w, v) : 0.0;
         a.s_lo = a.s_hi = a.mid = n.s;
         a.touch[0] = v;
         rows[n.row].push_back(a);
@@ -605,6 +620,23 @@ void assign_columns(Work& w, const std::vector<double>* order) {
                     if (cut.stub > 0) add(c, v, 0.0, 5, 0.25);
                     else add(v, c, 0.0, 5, 0.25);
                 }
+    }
+    // On a console an access track ends no farther out than the station's entry signal on that side, the outermost
+    // one (a dispatcher among the testers, 2026-12-29: «подъездные пути не должны выходить за входные по
+    // расстоянию»; Немцово's way to the plywood works ran on eight columns past «Н»). Not one that ends farther out
+    // on the ground too: it would only draw the entries' tracks longer. Of the weakest kind.
+    for (const int side : {-1, +1}) {
+        std::uint32_t entry = none;
+        for (std::uint32_t v = 0; v < N; ++v) {
+            const auto& n = w.nodes[v];
+            if (n.stub != side || n.slice_node == none || !w.slice || ends_access(w, v) || w.slice->nodes[n.slice_node].signal < 0) continue;
+            if (entry == none || (n.s - w.nodes[entry].s) * side > 0.0) entry = v;
+        }
+        for (std::uint32_t v = 0; entry != none && v < N; ++v) {
+            if (w.nodes[v].stub != side || (w.nodes[v].s - w.nodes[entry].s) * side > 50.0 || !ends_access(w, v)) continue;
+            if (side > 0) add(v, entry, access_columns, 5, 0.25);
+            else add(entry, v, access_columns, 5, 0.25);
+        }
     }
     // The labels' room in each band. The whole station is an overview whose
     // labels hide by the zoom; a park's own view shows them all, so they get
@@ -1256,7 +1288,7 @@ void assign_columns(Work& w, const std::vector<double>* order) {
     }
     // From column 0.
     double lo = 1e300;
-    for (std::uint32_t v = 0; v < N; ++v) lo = std::min(lo, w.x[v] - (w.nodes[v].stub < 0 ? stub_columns : 0.0));
+    for (std::uint32_t v = 0; v < N; ++v) lo = std::min(lo, w.x[v] - (w.nodes[v].stub < 0 ? past_the_cut(w, v) : 0.0));
     if (N == 0) lo = 0.0;
     for (auto& v : w.x) v -= lo;
     for (std::uint32_t v = 0; v < N; ++v) w.nodes[v].col = w.x[v];

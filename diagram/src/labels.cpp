@@ -405,6 +405,15 @@ void label_items(Work& w) {
         it.band = w.nodes[v].row;
         it.s = w.nodes[v].s;
         it.text = text;
+        if (ends_access(w, v)) {
+            // Past the track's end, by its level (build.cpp).
+            it.half = -1;
+            const double from = access_columns + 0.25, to = from + wpx / UX + pad;
+            it.lo = key.second < 0 ? -to : access_columns;
+            it.hi = key.second < 0 ? -access_columns : to;
+            w.band_items.push_back(it);
+            continue;
+        }
         if (spaced) {
             // Over the stub, from its outer end inward, in the upper part of
             // the band over its row (build.cpp draws it so): the entry

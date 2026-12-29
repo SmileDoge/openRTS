@@ -29,6 +29,7 @@ inline constexpr double reference_yscale = 1.22;
 // column) takes about half the columns it takes at reference_unit.
 inline constexpr double park_label_room = 0.55;
 inline constexpr double stub_columns = 3.0; // a stretch's two arrows past the entry
+inline constexpr double access_columns = 1.0; // a console's: an access track past the last thing on it, its name beside its end
 
 struct Node {
     enum class Kind : std::uint8_t { switch_, end, cut, joint };
@@ -374,6 +375,11 @@ struct DrawnFaults {
 };
 
 // columns.cpp
+// The columns drawn past a cut (Node::stub not 0), and whether it is an access track's end on a console with
+// nothing of the station farther out on its row, as the rows are now: that ends right there and its name stands
+// past it. One amid the station (a depot's) is drawn as a stretch's: its name over it.
+[[nodiscard]] bool ends_access(const Work& w, std::uint32_t node);
+[[nodiscard]] double past_the_cut(const Work& w, std::uint32_t node);
 // The signals of one kind that face the station side by side on its lines in, before the first switch: the
 // entries, the shunting ones (Немцово's М1, М3, М5 and М7). Each group's nodes by their rows, one a line.
 [[nodiscard]] std::vector<std::vector<std::uint32_t>> abreast_signals(const Work& w);

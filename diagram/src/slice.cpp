@@ -101,6 +101,7 @@ Slice slice(const signalling::RouteTrack& t, const signalling::DerivedStation& s
     // the others are («п/п Фанерный комбинат»): «п/п В/Ч 38765».
     const auto past_cut = [&](const signalling::StationCut& c) {
         const std::string own = station.name + " ";
+        if (c.access && c.beyond.empty()) return std::string("п/п"); // a works nobody named on the map
         return c.access && c.beyond.size() > own.size() && c.beyond.starts_with(own) ? "п/п " + c.beyond.substr(own.size()) : c.beyond;
     };
     // `cut_at`: where the station's area ends on the piece; a short stub's cut is drawn past it.

@@ -696,7 +696,7 @@ void emit(Work& w, Layout& layout, LayoutSource& source) {
         const auto& n = w.nodes[v];
         if (n.stub == 0) continue;
         if (n.slice_node != none && sl.nodes[n.slice_node].access) {
-            const Point at{n.col, static_cast<double>(n.row)}, end{n.col + n.stub * detail::stub_columns, static_cast<double>(n.row)};
+            const Point at{n.col, static_cast<double>(n.row)}, end{n.col + n.stub * detail::past_the_cut(w, v), static_cast<double>(n.row)};
             const auto touches = [&](const Point& p) { return std::abs(p.x - at.x) < 1e-6 && std::abs(p.y - at.y) < 1e-6; };
             const auto edge = w.edges[w.adjacent[v].front()].slice_edge;
             for (std::size_t k = 0; k < layout.tracks.size(); ++k) {
@@ -788,6 +788,7 @@ void emit(Work& w, Layout& layout, LayoutSource& source) {
     for (std::uint32_t v = 0; v < w.nodes.size(); ++v)
         if (w.nodes[v].kind == Node::Kind::end) layout.buffers.push_back({w.nodes[v].col, static_cast<double>(w.nodes[v].row)});
     // The neighbours' names over their topmost stub.
+    std::vector<std::pair<double, double>> names; // a console's: where each begins, and its px from there (left: below 0)
     std::map<std::pair<std::string, int>, std::uint32_t> top;
     for (std::uint32_t v = 0; v < w.nodes.size(); ++v) {
         const auto& n = w.nodes[v];
@@ -811,6 +812,12 @@ void emit(Work& w, Layout& layout, LayoutSource& source) {
             // A console's own layout: over the stub, from its outer end inward (labels.cpp keeps its room).
             se.at.y = n.row + 0.56;
             se.right = key.second > 0;
+            // An access track's: past its end, by the track's level.
+            if (detail::ends_access(w, v)) {
+                se.at = {n.col + key.second * (detail::access_columns + 0.25), n.row - 0.03};
+                se.right = key.second < 0;
+            }
+            names.emplace_back(se.at.x, (se.right ? -15.0 : 15.0) * detail::text_width_em(text, true)); // labels.cpp's size at 100 %
         }
         layout.stretch_ends.push_back(se);
     }
@@ -849,6 +856,12 @@ void emit(Work& w, Layout& layout, LayoutSource& source) {
     for (const auto& it : w.band_items) {
         grow({w.x[it.var] + it.lo, static_cast<double>(it.band) + 0.5});
         grow({w.x[it.var] + it.hi, static_cast<double>(it.band) + 0.5});
+    }
+    // A neighbour's name is no smaller with the whole station in a window (1920 px): room for it by the edge then.
+    for (const auto& [from, px] : names) {
+        const double columns = (x1 - x0) * px / (1920.0 - std::min(std::abs(px), 960.0));
+        x0 = std::min(x0, from + columns);
+        x1 = std::max(x1, from + columns);
     }
     if (x0 > x1) x0 = x1 = y0 = y1 = 0.0;
     layout.view[0] = x0 - 0.6;

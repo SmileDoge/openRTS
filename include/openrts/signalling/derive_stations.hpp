@@ -162,7 +162,8 @@ struct StationCut {
     bool own = true;   // the signal is the station's own entry (faces into it)
     std::string beyond; // the station past it, found by walking on; empty: none (the route's end)
     // The two places' areas meet here with no entry signal on either side: a way to a works or a depot,
-    // not a stretch (no direction, no consent; a dispatcher among the testers, 2026-12-28).
+    // not a stretch (no direction, no consent; a dispatcher among the testers, 2026-12-28). Or a works with
+    // no numbered track, far along a way to dead ends alone: `beyond` its label, perhaps empty (2026-12-29).
     bool access = false;
 };
 

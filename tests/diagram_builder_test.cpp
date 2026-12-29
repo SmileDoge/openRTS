@@ -350,6 +350,26 @@ Maker abreast_station(const double apart) {
     return m;
 }
 
+// A station with an entry on the west and an access track (Slice::Node::access) to a works with a long name,
+// off its second track: it ends on the ground 100 m before the entry's place.
+Maker access_station(const std::string& works) {
+    Maker m;
+    const int t1 = m.track("I", true), t2 = m.track("2");
+    const auto w1 = m.cut(-1500, 0, "Западная"), w2 = m.cut(-1400, -5, works), e1 = m.cut(1500, 0, "Восточная");
+    m.s.nodes[w2].access = true;
+    const auto a1 = m.sw(-900, 0), a2 = m.sw(-850, -5), b1 = m.sw(900, 0);
+    const auto in = m.edge(w1, 0, a1, 0), way = m.edge(w2, 0, a2, 1);
+    m.edge(a1, 2, a2, 2);
+    m.edge(a1, 1, b1, 1, t1);
+    m.edge(a2, 0, b1, 2, t2);
+    m.edge(b1, 0, e1, 0);
+    m.signal(in, 0, +1, "Н", SignalKind::entry); // the station's area ends at it, as in a route's slice
+    m.s.nodes[w1].signal = 0;
+    m.signal(way, 100, +1, "М7", SignalKind::shunt, "БС");
+    m.signal(way, 250, -1, "М11", SignalKind::shunt, "БС");
+    return m;
+}
+
 // Two parks one after the other on a line: park А with tracks 1 and 2, then
 // park Б with tracks 3 and 4.
 Maker two_parks() {
@@ -861,6 +881,27 @@ void synthetic() {
                   std::to_string(built.report.abreast.straight) + ")");
         const auto far = diagram::build(abreast_station(200.0).s, {}, diagram::console_spacing);
         check(far.report.abreast.found == 1, name + ": 200 m apart they are no group (" + std::to_string(far.report.abreast.found) + ")");
+    }
+    {
+        // An access track no longer than to the entry, its name past its end however long (a dispatcher among the
+        // testers, 2026-12-29, Немцово: «ПНП не должны выходить за входные по расстоянию»; columns.cpp, ends_access).
+        const std::string name = "an access track, a console's layout";
+        double first = 0.0;
+        for (const std::string works : {"п/п", "п/п Фанерный комбинат имени кого-то"}) {
+            const auto built = diagram::build(access_station(works).s, {}, diagram::console_spacing);
+            expect_clean(built, name);
+            const auto* entry = built.layout.find_signal("Н");
+            const auto end = std::find_if(built.layout.stretch_ends.begin(), built.layout.stretch_ends.end(), [&](const auto& e) { return e.name == "← " + works; });
+            check(entry && end != built.layout.stretch_ends.end() && end->right, name + ": «" + works + "» stands past the end");
+            if (!entry || end == built.layout.stretch_ends.end()) continue;
+            double outer = 1e9;
+            for (const auto& t : built.layout.tracks)
+                if (std::abs(t.a.y - std::round(end->at.y)) < 1e-6 && std::abs(t.b.y - t.a.y) < 1e-6) outer = std::min({outer, t.a.x, t.b.x});
+            check(outer >= entry->at.x - 1e-6 && end->at.x < outer, name + ": it ends by Н (" + std::to_string(outer) + ", Н " + std::to_string(entry->at.x) + ")");
+            if (first == 0.0) first = built.layout.find_signal("М11")->at.x - outer;
+            check(std::abs(built.layout.find_signal("М11")->at.x - outer - first) < 1e-6, name + ": no longer for a longer name");
+            check(built.layout.view[0] < end->at.x - 1.0, name + ": the window has room for the name");
+        }
     }
     {
         // Two tracks of one number (Успенская's 43: a yard's and a depot's): each line of it has the number.

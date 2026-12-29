@@ -1606,11 +1606,75 @@ RouteStations derive(const RouteTrack& t, const simulation::StationRoutes& route
             if (!more) break;
             lay_areas();
         }
+        // A works with no numbered track of its own (Pavlovsk's «п/п ООО» past Немцово's switch 4; a dispatcher among
+        // the testers, 2026-12-29: «второй стрелки уже не должно быть в централизации, она ручная»): `access_way`
+        // metres and more of plain track with no signal and no station track, and past it nothing but switches to dead
+        // ends, none of them a station track, no named signal there either. The station ends `past_signal` metres on along
+        // that way. By piece: the name of its labels, empty with none. Not where a station has no signals at all.
+        std::map<std::uint32_t, std::string> works;
+        {
+            std::vector<char> tracked(t.pieces.size(), 0), signalled(t.pieces.size(), 0);
+            for (const auto& st : out.stations)
+                for (const auto& tr : st.tracks)
+                    for (const auto& sp : tr.spans) tracked[sp.piece] = 1;
+            for (const auto& s : t.signals) // not the unnamed red lamp at a buffer stop
+                if (!s.name.empty() || (s.function != SignalFunction::other && s.function != SignalFunction::shunt)) signalled[s.piece] = 1;
+            // The pieces past `piece` from its end `node` on; none when it is no such place.
+            const auto dead_ends = [&](const std::uint32_t piece, const std::uint32_t node) {
+                constexpr std::size_t most = 64;
+                std::set<std::uint32_t> pieces, nodes{node};
+                std::vector<std::uint32_t> open{node};
+                bool switches = false;
+                while (!open.empty()) {
+                    const auto& N = t.nodes[open.back()];
+                    open.pop_back();
+                    switches = switches || N.junction;
+                    for (std::uint8_t k = 0; k < N.count; ++k) {
+                        const auto q = N.pieces[k];
+                        if (q == no_piece || q == piece || !pieces.insert(q).second) continue;
+                        const auto& Q = t.pieces[q];
+                        if (tracked[q] || signalled[q] || pieces.size() > most) return std::set<std::uint32_t>{};
+                        for (const auto v : {Q.a, Q.b})
+                            if (nodes.insert(v).second) open.push_back(v);
+                    }
+                }
+                const auto& P = t.pieces[piece];
+                if (!switches || nodes.contains(P.a == node ? P.b : P.a)) return std::set<std::uint32_t>{};
+                return pieces;
+            };
+            for (const auto& st : out.stations) {
+                if (st.signals == 0) continue;
+                for (const auto& sp : st.area) {
+                    const auto& P = t.pieces[sp.piece];
+                    if (P.length < access_way || sp.from > 0.5 || sp.to < P.length - 0.5 || P.a == P.b) continue;
+                    if (tracked[sp.piece] || signalled[sp.piece] || partings.contains(sp.piece) || works.contains(sp.piece)) continue;
+                    for (const auto far : {P.a, P.b}) {
+                        const auto pieces = dead_ends(sp.piece, far);
+                        if (pieces.empty()) continue;
+                        std::map<std::string, std::size_t> names;
+                        for (const auto& m : t.marks) {
+                            if (m.kind != RouteTrack::Mark::Kind::siding || m.text.starts_with("%")) continue;
+                            if (std::none_of(m.spans.begin(), m.spans.end(), [&](const RouteTrack::Span& s) { return pieces.contains(s.piece); })) continue;
+                            if (const auto name = trim(std::string_view(m.text).substr(0, m.text.find_first_of("(["))); !name.empty()) ++names[name];
+                        }
+                        const auto most = std::max_element(names.begin(), names.end(), [](const auto& a, const auto& b) { return a.second < b.second; });
+                        works[sp.piece] = most == names.end() ? std::string{} : most->first;
+                        partings[sp.piece].push_back(far == P.b ? past_signal : P.length - past_signal);
+                        break;
+                    }
+                }
+            }
+            if (!works.empty()) lay_areas();
+        }
         // The arrows and the consent of a stretch stay where one of the two has its entry signal there, and between
         // two places with no signals at all (a narrow gauge line's: its author put none).
         for (auto& st : out.stations)
             for (auto& c : st.cuts) {
                 if (!c.access) continue;
+                if (const auto it = works.find(c.piece); it != works.end()) {
+                    if (c.beyond.empty()) c.beyond = it->second;
+                    continue;
+                }
                 const auto* past = c.beyond.empty() ? nullptr : &c.beyond;
                 const bool signals = st.signals != 0 || (past && std::any_of(out.stations.begin(), out.stations.end(), [&](const DerivedStation& o) { return o.name == *past && o.signals != 0; }));
                 c.access = past && signals && !entry_at(c);
