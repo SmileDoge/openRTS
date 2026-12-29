@@ -1382,6 +1382,16 @@ openrts_configure_target(openrts_event_pump_test)
 target_link_libraries(openrts_event_pump_test PRIVATE openrts_platform)
 add_test(NAME openrts.event_pump COMMAND openrts_event_pump_test)
 
+# The system's file and folder dialogs beside COM as the sound leaves it (viewer/src/file_dialog.cpp).
+add_executable(openrts_file_dialog_test file_dialog_test.cpp "${PROJECT_SOURCE_DIR}/viewer/src/file_dialog.cpp")
+openrts_configure_target(openrts_file_dialog_test)
+target_include_directories(openrts_file_dialog_test PRIVATE "${PROJECT_SOURCE_DIR}/viewer/src")
+if(WIN32)
+    target_link_libraries(openrts_file_dialog_test PRIVATE comdlg32 ole32 shell32)
+endif()
+add_test(NAME openrts.file_dialog COMMAND openrts_file_dialog_test)
+set_tests_properties(openrts.file_dialog PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 200)
+
 # The gamepad as the keyboard and the mouse (viewer/src/gamepad.cpp).
 add_executable(openrts_gamepad_test gamepad_test.cpp)
 openrts_configure_target(openrts_gamepad_test)

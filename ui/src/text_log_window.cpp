@@ -160,6 +160,8 @@ constexpr TextPair texts[] = {
     {"the frame: handing the commands to the video card", "кадр: передача команд видеокарте"},
     {"the frame: showing the image", "кадр: показ картинки"},
     {"closing the game", "закрытие игры"},
+    {"the system's file dialog opened", "открыто системное окно выбора файла"},
+    {"the system's file dialog closed", "системное окно выбора файла закрыто"},
     {"hang watch: \"%s\" ended after %lld s", "сторож: шаг «%s» закончился через %lld с"},
     {"hang watch: no answer for %lld s at: %s (%s, limit %d s); the main thread waits there, most likely "
      "on the video card's driver",
