@@ -3992,7 +3992,11 @@ every station of every installed route laid out at the console's spacing.
   off it with gaps at both ends; their meeting is no overlap.
 - *A dead end's length.* A siding that ends at a stop is drawn at least
   its length / 90 m columns long (1 to 5): 37's 228 m siding at
-  Усть-Богородск was one column and hung off its switch.
+  Усть-Богородск was one column and hung off its switch. The only signal
+  of a dead end stands by the switch and the slack goes past it, to the
+  stop, wherever the signal is on the ground (a tester, 2026-12-29:
+  Ильичёвская ГРЭС's М5, 69 m from switch 13 on a track of 130 m, was
+  drawn by the stop). Signals moved at 13 stations of 265.
 - *Labels clear of the tracks' lines* (Власово: a signal's head over the
   crossover 2-4). The console's spaced layout gives every diagonal of a
   track room in its band, half a band at a time, as it gives the labels;

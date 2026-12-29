@@ -306,6 +306,19 @@ LadderStation ladder_station(const int switches = 5) {
     return st;
 }
 
+// A dead end of 130 m off the station's west switch, its only signal `off` metres from the switch.
+Maker dead_end_station(const double off) {
+    Maker m;
+    const auto cw = m.cut(-900, 0, "Западная"), ce = m.cut(900, 0, "Восточная");
+    const auto a = m.sw(-300, 0), b = m.sw(300, 0);
+    m.edge(cw, 0, a, 1);
+    m.edge(a, 0, b, 1, m.track("I", true));
+    m.edge(b, 0, ce, 0);
+    m.signal(m.edge(a, 2, m.end(-430, -5), 0, m.track("7")), off, -1, "М5", SignalKind::shunt, "БК");
+    m.edge(b, 2, m.end(600, -5), 0, m.track("8"));
+    return m;
+}
+
 // A road over a station's two tracks at x -300 (Slice::roads), between two signals of each: on track I the
 // first two past the switch, on track 3 with four more before them. By their own things alone the first pair
 // is drawn at the switch, the other one a dozen columns on.
@@ -844,6 +857,21 @@ void synthetic() {
             }
             check(built.report.climbs.rows_left == 0, name + ": no track climbs to its row (" + std::to_string(built.report.climbs.rows_left) + ")");
             check(built.report.main_lines.steps_left == 0 && built.report.main_lines.turns == 0, name + ": the main line level");
+        }
+    }
+    {
+        // A dead end's only signal stands by its switch wherever it is on the ground, past the dead end's
+        // middle too (a tester, 2026-12-29, Ильичёвская ГРЭС's М5 at switch 13; columns.cpp).
+        for (const double off : {40.0, 69.0, 110.0}) {
+            const std::string name = "a dead end, its signal " + std::to_string(static_cast<int>(off)) + " m from the switch";
+            const auto built = diagram::build(dead_end_station(off).s, {}, diagram::console_spacing);
+            expect_clean(built, name);
+            const auto signal = std::find_if(built.layout.signals.begin(), built.layout.signals.end(), [](const auto& s) { return s.name == "М5"; });
+            check(signal != built.layout.signals.end() && built.layout.switches.size() == 2, name + ": drawn");
+            if (signal == built.layout.signals.end()) continue;
+            double nearest = 1e9;
+            for (const auto& sw : built.layout.switches) nearest = std::min(nearest, std::abs(sw.at.x - signal->at.x));
+            check(nearest < 3.5, name + ": by the switch (" + std::to_string(nearest) + " columns)");
         }
     }
     {
@@ -1590,6 +1618,12 @@ void okolicy_mains(core::Vfs& vfs) {
     };
     rows_of("Березовский", {{"33", "3"}, {"24", "3"}, {"13", "11"}, {"35", "4"}, {"37", "6"}});
     rows_of("Ильичёвская ГРЭС", {{"15", "9"}, {"11", "9"}, {"17", "10"}});
+    if (const auto* gres = stations.find("Ильичёвская ГРЭС")) {
+        const auto drawn = diagram::build(diagram::slice(track, *gres), {}, diagram::console_spacing);
+        const auto* s13 = drawn.layout.find_switch("13");
+        const auto m5 = std::find_if(drawn.layout.signals.begin(), drawn.layout.signals.end(), [](const auto& s) { return s.name == "М5"; });
+        check(s13 && m5 != drawn.layout.signals.end() && std::abs(s13->at.x - m5->at.x) < 3.5, "Ильичёвская ГРЭС: М5 by switch 13");
+    }
 }
 
 void content(const std::string& root) {

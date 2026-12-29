@@ -318,9 +318,16 @@ void assign_columns(Work& w, const std::vector<double>* order) {
     for (const auto& R : w.runs) {
         if (R.unit < 0) continue;
         double acc = 0.0;
-        for (const auto e : R.edges) {
+        for (std::size_t k = 0; k < R.edges.size(); ++k) {
+            auto e = R.edges[k];
             const double l = w.edges[e].length;
             if (acc + l >= R.length / 2) {
+                // A dead end's only signal stands by its switch, not by the stop: over its middle or not, the
+                // piece from the switch to the signal takes none of the slack, the one on to the stop does (a
+                // tester, 2026-12-29, Ильичёвская ГРЭС's М5, 69 m from switch 13 on a track of 130 m).
+                if (R.edges.size() == 2 && w.nodes[k == 0 ? R.first : R.last].kind == Node::Kind::switch_ &&
+                    w.nodes[k == 0 ? R.last : R.first].kind == Node::Kind::end)
+                    e = R.edges[1 - k];
                 middle[e] = 1;
                 if (w.nodes[R.first].kind == Node::Kind::end || w.nodes[R.last].kind == Node::Kind::end ||
                     ((access[R.first] != none || access[R.last] != none) && !on_ladder(R)))
