@@ -444,7 +444,7 @@ to its places on the track.
   shale, glass shards, wood chips, salt, ore-bearing rock, coke, slag, cast
   iron, sinter, oilcake and, since 2026-12-29, iron ore pellets `PELLETS`,
   rubble stone `STONE`, sugar beet `SUGARBEET`, beet pulp `BEETPULP`, limestone
-  `LIMESTONE`, cement clinker `CLINKER` (no textures of their own yet); nine
+  `LIMESTONE`, cement clinker `CLINKER`; nine
   liquids (LIQUID, since 2026-12-27), `KEROSENE`,
   `BITUMEN`, `LIQUIDNITROGEN`, `METHANOL`, `RESIN`, `VEGETABLEOIL`, `SYRUP`,
   `MILK`, `WINE`; and a gas (GAS), `AMMONIA`. The liquid racks (5, 7, 16) fill

@@ -459,7 +459,7 @@ openRTS: `viewer/src/object_bounds.cpp`; `simulation/src/track_attach.cpp`
   гипс, сланец, стеклобой, щепа, соль, рудная порода, кокс, шлак, чугун,
   агломерат, жмых и, с 2026-12-29, железорудные окатыши `PELLETS`, бутовый
   камень `STONE`, сахарная свёкла `SUGARBEET`, свекловичный жом `BEETPULP`,
-  известняк `LIMESTONE`, цементный клинкер `CLINKER` (их текстур пока нет);
+  известняк `LIMESTONE`, цементный клинкер `CLINKER`;
   девять наливных (LIQUID, с 2026-12-27) — керосин
   `KEROSENE`, битум `BITUMEN`, жидкий азот `LIQUIDNITROGEN`, метанол
   `METHANOL`, смола `RESIN`, растительное масло `VEGETABLEOIL`, патока

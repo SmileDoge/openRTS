@@ -2,9 +2,12 @@ openRTS cargo (the openrts-cargo pack) / грузы openRTS (пак openrts-carg
 
 openRTS's own bulk cargos (TRAINS/TRAINSET/DEFAULT/openRTSCargo.dat,
 docs/cargo.md) and their textures: ash, clay, gypsum, shale, glass shards,
-wood chips, salt, ore-bearing rock, coke, slag, cast iron, sinter, oilcake. Собственные
+wood chips, salt, ore-bearing rock, coke, slag, cast iron, sinter, oilcake, iron ore
+pellets, rubble stone, sugar beet, beet pulp, limestone, cement clinker. Собственные
 насыпные грузы openRTS и их текстуры: зола, глина, гипс, сланец, стеклобой,
-щепа, соль, рудная порода, кокс, шлак, чугун, агломерат, жмых.
+щепа, соль, рудная порода, кокс, шлак, чугун, агломерат, жмых, железорудные
+окатыши, бутовый камень, сахарная свёкла, свекловичный жом, известняк, цементный
+клинкер.
 
 Textures / текстуры (GLOBAL/TEXTURES/oRTSCargo_*1.ace): razvalik, shipped
 with openRTS by the author's leave (с разрешения автора).
@@ -14,6 +17,12 @@ oilcake compressed to BC7 (openrts-ace to-ace --format bc7, openRTS only;
 salt shrunk from 2048 x 2048); the rest are the author's DXT1. Щепа, соль,
 рудная порода, кокс, зола, гипс, стеклобой и жмых сжаты в BC7 (только openRTS;
 соль уменьшена с 2048 x 2048), остальные — DXT1 автора.
+
+Iron ore pellets, rubble stone, sugar beet, beet pulp, limestone and cement clinker
+are changed: shrunk to 512 x 512, their light evened out, their edges joined so that
+they repeat without a seam, BC7. Окатыши, бутовый камень, сахарная свёкла, жом,
+известняк и клинкер изменены: уменьшены до 512 x 512, свет выровнен, края сведены,
+чтобы повтор был без шва, BC7.
 
 A mod or the installation's GLOBAL/TEXTURES with the same name replaces
 them: openRTS's own packs are below everything (docs/vfs.md).
