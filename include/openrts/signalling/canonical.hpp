@@ -176,8 +176,13 @@ namespace openrts::signalling {
 // directives and with a route over it, whose signal waits a minute, till the
 // crossing is closed, where a train stands before it already (rules 1 to 21: the
 // interlocking knew of none). A line without them, the made-up one, ends as before.
+// Rules 23 (2026-12-29): a route runs over the point of a wye or a loop where the odd
+// direction turns (Node::turns), its way called the other one from there (rules 1 to 22:
+// no route passed it, so one side of the switch by it was shut to all of them). A track a
+// signal could then lead onto from both its ends is led onto from the nearer one. A line
+// with no such point, the made-up one among them, ends as before.
 inline constexpr int format_version = 3;
-inline constexpr int rules_version = 22;
+inline constexpr int rules_version = 23;
 
 [[nodiscard]] core::json5::Value state_value(const State& state, const Infrastructure& infra);
 // Empty on success, else what is wrong.

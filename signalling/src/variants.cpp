@@ -16,7 +16,7 @@ using Ends = std::tuple<SignalId, RouteKind, RouteClass, SectionId, SectionId, s
 
 // As the search groups its finds (routes.cpp): what the walk ended at, too.
 Ends ends_of(const Infrastructure& in, const Route& r) {
-    const auto end_node = r.path.empty() ? no_edge : in.far_node(r.path.back(), r.dir);
+    const auto end_node = r.path.empty() ? no_edge : in.far_node(r.path.back(), r.dir_at(r.path.size() - 1));
     return {r.start, r.kind, r.cls, r.destination, r.beyond, end_node, r.track_end, r.dead_end, r.behind_signal};
 }
 

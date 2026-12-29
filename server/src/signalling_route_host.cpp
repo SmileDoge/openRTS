@@ -285,8 +285,8 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
         for (std::size_t r = 0; r < in.routes.size(); ++r) {
             const auto& route = in.routes[r];
             if (route.kind != sg::RouteKind::train) continue;
-            for (const auto edge : route.path)
-                if (const auto it = by_edge.find({edge, route.dir}); it != by_edge.end()) {
+            for (std::size_t i = 0; i < route.path.size(); ++i)
+                if (const auto it = by_edge.find({route.path[i], static_cast<std::int8_t>(route.dir_at(i))}); it != by_edge.end()) {
                     on_way[r].insert(on_way[r].end(), it->second.begin(), it->second.end());
                     used.insert(it->second.begin(), it->second.end());
                 }
@@ -620,13 +620,14 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
                                                                                                                  : GameServer::RouteKind::train};
             s.label = trf("%s, %s (interlocking)", in.at(r.station).name.c_str(), r.name.c_str());
             double at = 0.0;
-            for (const auto edge : r.path) {
+            for (std::size_t i = 0; i < r.path.size(); ++i) {
+                const auto edge = r.path[i];
                 const auto section = in.edges[edge].section;
                 if (section == sg::SectionId::none || st.sections[ix(section)].locked_by != inst.id) continue;
                 if (s.train == 0)
                     if (const auto* on = st.train_in(section)) s.train = static_cast<std::uint32_t>(on->id);
                 for (const auto& [node, piece] : edge_pieces[edge]) {
-                    const bool forward = piece.forward == (r.dir > 0);
+                    const bool forward = piece.forward == (r.dir_at(i) > 0);
                     s.leg.spans.push_back({.node = node, .forward = forward, .from = forward ? piece.from : piece.to, .to = forward ? piece.to : piece.from, .start = at});
                     at += piece.to - piece.from;
                 }
@@ -693,23 +694,24 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
                                        [&](const sg::RouteBinding::Span& s) { return from.offset >= s.from && from.offset <= s.to; });
         if (span == pieces->second.end()) return out;
         auto edge = span->edge;
-        const std::int8_t dir = span->forward == from.forward ? std::int8_t{+1} : std::int8_t{-1};
+        int dir = span->forward == from.forward ? +1 : -1; // over `edge`
         // Along a route from its edge `at` on: its switches as it holds them; the edge left at.
         const auto follow = [&](const sg::Route& r, const std::size_t at) {
             for (std::size_t i = at; i + 1 < r.path.size(); ++i) {
-                const auto sw = in.nodes[in.far_node(r.path[i], dir)].sw;
+                const auto sw = in.nodes[in.far_node(r.path[i], r.dir_at(i))].sw;
                 if (sw == sg::SwitchId::none || !points[ix(sw)].bound()) continue;
                 const auto& def = in.at(sw);
                 const bool minus = r.path[i] == def.minus || r.path[i + 1] == def.minus;
                 out.emplace_back(points[ix(sw)].junction, minus ? points[ix(sw)].minus : points[ix(sw)].plus);
             }
+            dir = r.dir_at(r.path.size() - 1);
             return r.path.back();
         };
         for (const auto& inst : st.routes) {
             const auto& r = in.at(inst.route);
-            if (!stands(inst) || r.dir != dir) continue;
+            if (!stands(inst)) continue;
             const auto at = std::find(r.path.begin(), r.path.end(), edge);
-            if (at == r.path.end()) continue;
+            if (at == r.path.end() || r.dir_at(static_cast<std::size_t>(at - r.path.begin())) != dir) continue;
             edge = follow(r, static_cast<std::size_t>(at - r.path.begin()));
             break;
         }
@@ -724,7 +726,7 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
                 }
             }
             if (in.nodes[node].sw != sg::SwitchId::none) break;
-            const auto next = in.out(node, dir)[0];
+            const auto next = in.ways(node, dir, edge)[0];
             if (next == sg::no_edge) break;
             edge = next;
         }
@@ -822,7 +824,7 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
                     (reason.waits ? wait : stop).push_back(reason);
                     if (reason.code == sg::ReasonCode::section_occupied && a.block == 0) a.block = 2;
                     if (reason.code == sg::ReasonCode::stretch_direction && r.stretch != sg::StretchId::none)
-                        l.turns.push_back({r.stretch, r.stretch_track, r.dir, id, 0});
+                        l.turns.push_back({r.stretch, r.stretch_track, static_cast<std::int8_t>(r.end_dir()), id, 0});
                 }
                 if (!stop.empty()) hard += (hard.empty() ? "" : "; ") + trf("route %s: %s", r.name.c_str(), sg::describe(stop, in, &st).c_str());
                 if (!wait.empty()) waiting += (waiting.empty() ? "" : "; ") + trf("route %s: %s", r.name.c_str(), sg::describe(wait, in, &st).c_str());

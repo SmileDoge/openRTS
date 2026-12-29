@@ -423,7 +423,7 @@ PlanResult plan_of(const Line& line, const tt::LineModel& model, const tt::Train
             bool received = false, leaves = false;
             for (const auto id : station.routes) {
                 const auto& r = in.at(id);
-                if (r.kind != RouteKind::train || r.dir != dir) continue;
+                if (r.kind != RouteKind::train || r.dir != dir || r.end_dir() != dir) continue;
                 if (r.cls != RouteClass::departure && r.destination == track.section) received = true;
                 if (r.cls == RouteClass::departure && in.at(r.start).behind == track.section) leaves = true;
             }

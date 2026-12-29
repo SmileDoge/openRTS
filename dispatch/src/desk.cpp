@@ -201,7 +201,9 @@ std::vector<std::vector<diagram::Point>> route_runs(const sg::Infrastructure& in
     // A route that stands: with the dead-end track it has locked (Route::tail), by `keep`.
     auto edges = r.path;
     if (keep) edges.insert(edges.end(), r.tail.begin(), r.tail.end());
-    for (const auto e : edges) {
+    for (std::size_t i = 0; i < edges.size(); ++i) {
+        const auto e = edges[i];
+        const int dir = r.dir_at(i);
         const auto& edge = in.edges[e];
         if (keep && !keep(edge.section)) {
             if (run.size() > 1) runs.push_back(run);
@@ -218,7 +220,7 @@ std::vector<std::vector<diagram::Point>> route_runs(const sg::Infrastructure& in
                 continue;
             }
             auto points = it->second;
-            if (r.dir < 0) std::reverse(points.begin(), points.end());
+            if (dir < 0) std::reverse(points.begin(), points.end());
             const auto apart = [](const diagram::Point& p, const diagram::Point& q) { return std::abs(p.x - q.x) > 0.05f || std::abs(p.y - q.y) > 0.05f; };
             if (!run.empty() && apart(run.back(), points.front())) {
                 if (run.size() > 1) runs.push_back(run);
@@ -228,8 +230,8 @@ std::vector<std::vector<diagram::Point>> route_runs(const sg::Infrastructure& in
                 if (run.empty() || apart(run.back(), point)) run.push_back(point);
             continue;
         }
-        const auto& from = in.nodes[r.dir > 0 ? edge.a : edge.b];
-        const auto& to = in.nodes[r.dir > 0 ? edge.b : edge.a];
+        const auto& from = in.nodes[dir > 0 ? edge.a : edge.b];
+        const auto& to = in.nodes[dir > 0 ? edge.b : edge.a];
         if (run.empty()) run.push_back({from.x, from.y});
         run.push_back({to.x, to.y});
     }

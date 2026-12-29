@@ -14,8 +14,9 @@
 // The odd direction. Every piece gets a way along the line: at a switch the
 // stem runs one way and both branches the other; the way of the trains that
 // «Н» signals serve is the odd one (+1). A wye's or a loop's leg that cannot
-// keep this is cut by a joint no route passes (a «twist»): a train still
-// occupies it, a route does not lead through it.
+// keep this (a «twist») has a joint beside its switch where the direction
+// turns: a route, a train and the interlocking go on over it, their way
+// called the other one from there (Node::turns).
 //
 // The joints. A signal with a name is an insulated joint (signals within
 // 3 m share one); so is a station's border. Where no signal stands, a joint
@@ -124,8 +125,8 @@ struct RouteReport {
     std::size_t signals_through = 0;   // on the stretches, made or the route's: the game has no block's end there
     std::size_t signals_off_station = 0; // an exit, route or shunting signal outside every station: it stands, no route starts at it
     std::size_t renamed_signals = 0;   // a second «М1» of a station: «М1(2)»
-    std::size_t twists = 0;            // ways cut for the routes (a wye, a loop)
-    std::size_t twists_by_names = 0;   // loops whose cut the «Н» and «Ч» signals moved (Builder::turn_by_names)
+    std::size_t twists = 0;            // ways the direction turns on (a wye, a loop)
+    std::size_t twists_by_names = 0;   // loops whose turn the «Н» and «Ч» signals moved (Builder::turn_by_names)
     std::size_t orientation_classes = 0; // parts of the track nothing ties the directions of
     std::size_t bad_junctions = 0;     // a junction without its three ways: no switch made
     std::size_t slot_errors = 0;       // more than two ways from a point one way: an edge left unjoined

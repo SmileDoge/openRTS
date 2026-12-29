@@ -840,7 +840,22 @@ void test_variants() {
     check(single.ok() && !has_route(*single.infra, "В:Н-IIП в2") && has_route(*single.infra, "В:Н-IIП"), "a limit of one keeps the main ways only");
 }
 
-// A wye: three junctions joined in a triangle. One of its legs cannot keep the line's way.
+void same_graph(const sg::Infrastructure& in, const sg::RouteSearch& search, const std::string& what);
+
+// The switches' sides no route passes, "Березовский:12−": every one a train can take stands in some route.
+std::vector<std::string> sides_without_routes(const sg::Infrastructure& in) {
+    std::vector<std::array<bool, 2>> passed(in.switches.size());
+    for (const auto& r : in.routes)
+        for (const auto& s : r.switches)
+            if (!s.flank) passed[ix(s.sw)][s.minus ? 1 : 0] = true;
+    std::vector<std::string> out;
+    for (std::size_t i = 0; i < in.switches.size(); ++i)
+        for (const int minus : {0, 1})
+            if (!passed[i][minus]) out.push_back(in.switches[i].key + (minus ? "−" : "+"));
+    return out;
+}
+
+// A wye: three junctions joined in a triangle. On one of its legs the odd way turns, in its middle.
 void test_wye() {
     Maker m;
     const auto st = m.station("Г");
@@ -860,7 +875,9 @@ void test_wye() {
     if (!built.ok()) return;
     check(built.report.twists == 1, "one leg of the wye is cut by a twist (" + std::to_string(built.report.twists) + ")");
     check(built.report.slot_errors == 0, "and every point keeps at most two ways each way");
-    check(built.report.notes.size() == 1 && built.report.notes[0].find("треугольник") != std::string::npos, "the report says where, in Russian");
+    check(built.report.notes.empty(), "and no side of a switch is shut for it");
+    check(std::count_if(built.infra->nodes.begin(), built.infra->nodes.end(), [](const sg::Node& n) { return n.turns; }) == 1,
+          "the odd way turns at one point");
     check(built.infra->switches.size() == 3, "its three switches stand");
     // Every edge is found by its place on the track: a train on the cut leg still occupies it.
     std::size_t spans = 0;
@@ -872,7 +889,7 @@ void test_wye() {
 // main track I between the throats a and b, track 1Б from a up to c, track 2Б from c down to b, the
 // line on from c to the north. The union cuts at a's minus, the way of 1Б onto the line west: Ч1Б
 // would take the odd way and have no departure. The names say the direction turns at c, where the
-// only signal facing the turn is a shunting one: the cut goes there.
+// only signal facing the turn is a shunting one: the cut goes there. The routes run over it.
 //
 //                  north
 //                    │ ЧБ
@@ -919,10 +936,19 @@ void test_wye_by_names() {
     std::string at_c;
     for (std::size_t i = 0; i < in.switches.size() && i < built.binding.switch_junction.size(); ++i)
         if (built.binding.switch_junction[i] == m.t.nodes[c].tdb) at_c = in.switches[i].number;
-    bool noted = false;
-    for (const auto& note : r.notes) noted = noted || note.find("стрелку " + at_c + " по минусу") != std::string::npos;
-    check(!at_c.empty() && noted, "the cut is at c's minus, the way of 2Б (switch " + at_c + ")");
     const auto g = in.station("Г");
+    const auto c_id = in.sw("Г:" + at_c);
+    check(!at_c.empty() && c_id != sg::SwitchId::none, "c is a switch of the station");
+    if (c_id == sg::SwitchId::none) return;
+    std::vector<std::uint32_t> turns;
+    for (std::uint32_t n = 0; n < in.nodes.size(); ++n)
+        if (in.nodes[n].turns) turns.push_back(n);
+    const auto& leg_2b = in.edges[in.at(c_id).minus];
+    check(turns.size() == 1 && (leg_2b.a == turns[0] || leg_2b.b == turns[0]), "the odd way turns on c's minus, the way of 2Б (switch " + at_c + ")");
+    check(r.notes.empty(), "and c is not shut for it");
+    std::string shut;
+    for (const auto& side : sides_without_routes(in)) shut += " " + side;
+    check(shut.empty(), "routes pass both sides of all three switches, not of" + shut);
     const auto departs = [&](const std::string& name) {
         const auto s = in.signal("Г:" + name);
         if (s == sg::SignalId::none) return false;
@@ -934,6 +960,65 @@ void test_wye_by_names() {
     check(ch1 != sg::SignalId::none && in.at(ch1).dir == -1, "Ч1Б serves even trains");
     const auto text = routes_of(in, g);
     for (const auto* name : {"Ч1Б", "Н1Б", "Н2Б", "НI", "ЧI"}) check(departs(name), std::string("a departure from ") + name + " among:" + text);
+    // From the north onto 2Б: over the turn, so an even train at ЧБ is an odd one on the track, at Н2Б.
+    const auto* onto = in.find_route(in.signal("Г:ЧБ"), sg::SignalId::none, in.section("Г:2БП"), sg::RouteKind::train);
+    check(onto != nullptr, "ЧБ → 2Б is a route among:" + text);
+    if (!onto) return;
+    const auto n2b = in.signal("Г:Н2Б");
+    const auto signal_name = [&](const sg::SignalId id) { return id == sg::SignalId::none ? std::string("-") : in.at(id).name; };
+    check(onto->turns.size() == 1 && onto->dir == in.at(in.signal("Г:ЧБ")).dir && onto->end_dir() == in.at(n2b).dir && onto->next_signal == n2b,
+          "ЧБ → 2Б turns once and ends the way Н2Б faces (turns " + std::to_string(onto->turns.size()) + ", way " + std::to_string(onto->dir) + " then " +
+              std::to_string(onto->end_dir()) + ", Н2Б's " + std::to_string(in.at(n2b).dir) + ", to " + signal_name(onto->next_signal) + ")");
+    // Its edges join end to end the way it runs.
+    bool joined = true;
+    for (std::size_t i = 0; i + 1 < onto->path.size(); ++i) {
+        const auto far = in.far_node(onto->path[i], onto->dir_at(i));
+        joined = joined && far == in.far_node(onto->path[i + 1], -onto->dir_at(i + 1));
+    }
+    check(joined, "the route's edges join one after another over the turn");
+    same_graph(in, sg::RouteBuildOptions{}.search, "a wye");
+    // The route set, a train over it: ЧБ opens and closes behind the train, the throat is released after it, the
+    // train stands on 2Б and goes on from Н2Б.
+    sg::World world(built.infra, sg::game_settings(), 5);
+    world.set_control(g, sg::Control::dsp, 1);
+    sg::Field field;
+    sg::TickOutput tick;
+    world.tick(field, tick);
+    sg::Command set;
+    set.id = 1;
+    set.actor = sg::Actor{1, 1, sg::Role::dsp};
+    set.body = sg::SetRoute{onto->start, sg::RouteEnd{sg::SignalId::none, onto->destination}, sg::RouteKind::train, true, false};
+    world.submit(set);
+    for (int i = 0; i < 100; ++i) world.tick(field, tick);
+    const auto cb = ix(onto->start);
+    check(world.state().signals[cb].shown != sg::Aspect::red, "ЧБ opens onto 2Б");
+    check(in.at(onto->destination).edges.size() >= 1, "2Б has its edges");
+    // The way of the train: the route's edges, then the track's.
+    std::vector<std::uint32_t> way = onto->path;
+    for (int guard = 0, d = onto->end_dir(); guard < 32; ++guard) {
+        const auto node = in.far_node(way.back(), d);
+        const auto on = in.ways(node, d, way.back());
+        if (on[0] == sg::no_edge || on[1] != sg::no_edge || in.edges[on[0]].section != onto->destination) break;
+        way.push_back(on[0]);
+    }
+    sg::TrainExtent train;
+    train.train = sg::TrainId{2002};
+    train.number = "2002";
+    train.kind = 1;
+    for (std::size_t i = 0; i < way.size(); ++i) {
+        train.dir = static_cast<std::int8_t>(onto->dir_at(i));
+        train.edges = {way[i]};
+        if (i > 0) train.edges.push_back(way[i - 1]);
+        field.extents = {train};
+        for (int k = 0; k < 100; ++k) world.tick(field, tick);
+        if (i == 0) check(world.state().signals[cb].shown == sg::Aspect::red, "ЧБ closes behind the train");
+    }
+    train.edges = {way.back()};
+    train.standing = true;
+    field.extents = {train};
+    for (int k = 0; k < 300; ++k) world.tick(field, tick);
+    check(world.state().from_signal(in, onto->start) == nullptr, "the route over the turn is released behind the train");
+    check(world.state().sections[ix(onto->destination)].occupancy != sg::Occupancy::free, "the train stands on 2Б");
 }
 
 // What the files get wrong and the builder puts right: an area that reaches past its entry
@@ -1111,8 +1196,6 @@ void test_world() {
 
 // A train's place as the game has it (TDB vector nodes and metres) becomes the same edges, the
 // head's first, whichever end it runs with; a switch thrown in the field closes the signal over it.
-void same_graph(const sg::Infrastructure& in, const sg::RouteSearch& search, const std::string& what);
-
 // A stretch's block ends where the game's own does (rules 20): the double track's stretch from А to Б with its
 // block signal 3 made a barrier signal, at which none of the game's blocks ends. The departure waits for the whole
 // stretch, its exit signal looks on to Б's entry signal, and 3 stands dark. The other way the border at 3 is a head
@@ -2941,7 +3024,7 @@ void print_report(const Loaded& loaded, const std::string& route_name) {
             ++wrong;
             bool mast = false;
             for (const auto g : in.at(route.stretch).tracks[route.stretch_track].signals)
-                mast = mast || (in.at(g).kind == sg::SignalKind::block && in.at(g).dir == route.dir && !in.at(g).als_only);
+                mast = mast || (in.at(g).kind == sg::SignalKind::block && in.at(g).dir == route.end_dir() && !in.at(g).als_only);
             ++(mast ? masts : white);
         }
         for (const auto id : st.signals) {
@@ -2962,6 +3045,10 @@ void print_report(const Loaded& loaded, const std::string& route_name) {
                 timing.trains, timing.routes_set, timing.routes_asked);
     for (const auto& [why, count] : timing.refusals) std::printf("    refused %zu: %s\n", count, why.c_str());
     std::printf("  snapshot: %zu bytes fresh, %zu bytes with them\n", timing.snapshot_fresh, timing.snapshot_busy);
+    const auto shut = sides_without_routes(in);
+    std::printf("  switches' sides no route passes: %zu:", shut.size());
+    for (const auto& side : shut) std::printf(" %s;", side.c_str());
+    std::printf("\n");
     for (const auto& n : r.notes) std::printf("  note: %s\n", n.c_str());
 }
 
@@ -3735,6 +3822,95 @@ void wire_on_consoles(const sg::RouteLine& line, const sg::sim::Line& console) {
     check(mains > 20 && mains_bare == 0, "no main track is hatched (" + std::to_string(mains_bare) + " of " + std::to_string(mains) + ":" + where + ")");
 }
 
+// A map with triangles (dispatchers 2026-12-29, Pavlovsk's Ильичёвск-I — Березовский — Ильичёвск-II): every side
+// of a switch is in a route where the odd way turns by it, and a train runs over such a turn by a route.
+void triangles_on_route(const std::filesystem::path& root) {
+    namespace sim = sg::sim;
+    const auto loaded = load(root, "Pavlovsk_RTS");
+    check(loaded.line != nullptr, "Pavlovsk builds: " + loaded.error);
+    if (!loaded.line) return;
+    const auto& in = *loaded.line->infra;
+    check(loaded.line->report.slot_errors == 0, "Pavlovsk has no point with more than two ways one way");
+    std::size_t turned = 0;
+    std::set<std::uint32_t> over; // the points of a turn some route runs over
+    for (const auto& r : in.routes) {
+        turned += r.turns.empty() ? 0 : 1;
+        for (const auto t : r.turns) over.insert(in.far_node(r.path[t], r.dir_at(t)));
+        bool joined = true;
+        for (std::size_t i = 0; i + 1 < r.path.size(); ++i)
+            joined = joined && in.far_node(r.path[i], r.dir_at(i)) == in.far_node(r.path[i + 1], -r.dir_at(i + 1));
+        check(joined, r.key + "'s edges join one after another");
+    }
+    std::map<std::string, std::array<std::size_t, 2>> at; // of a station's turns: all, those with a route over them
+    for (std::uint32_t n = 0; n < in.nodes.size(); ++n) {
+        if (!in.nodes[n].turns) continue;
+        const auto e = in.nodes[n].odd[0] != sg::no_edge ? in.nodes[n].odd[0] : in.nodes[n].even[0];
+        const auto station = in.at(in.edges[e].section).station;
+        if (station == sg::StationId::none) continue;
+        auto& count = at[in.at(station).name];
+        ++count[0];
+        count[1] += over.contains(n) ? 1 : 0;
+    }
+    for (const auto* name : {"Березовский", "Ильичёвск-I"})
+        check(at[name][0] > 0 && at[name][1] == at[name][0], std::string(name) + ": routes run over every turn of the odd way (" + std::to_string(at[name][1]) +
+                                                                 " of " + std::to_string(at[name][0]) + ")");
+    const sg::RouteBuildOptions options;
+    same_graph(in, options.search, "Pavlovsk");
+    const auto files = sg::console_files(*loaded.line, "Pavlovsk_RTS", "pavlovsk_rts", options.search);
+    sim::LineFiles line_files;
+    line_files.main = files.main;
+    line_files.texts = files.texts;
+    const auto console = sim::load_line(line_files);
+    check(console.ok(), "Pavlovsk's line reads from its texts: " + console.error);
+    if (!console.ok()) return;
+    auto own = std::make_shared<sim::Line>(*console.line);
+    own->route.clear();
+    own->scenario = {};
+    const std::shared_ptr<const sim::Line> line = own;
+    // A train standing before the signal goes by its route onto the track, or out of the station.
+    const auto drive = [&](const std::string& station, const std::string& from, const std::string& to) {
+        sim::Simulator one(line, line->scenario);
+        sim::SimAction hold;
+        hold.kind = sim::SimAction::Kind::set_control;
+        hold.object = station;
+        hold.control = sg::Control::dsp;
+        hold.user = sim::player_user;
+        one.act(hold);
+        one.step();
+        const auto signal = in.signal(station + ":" + from);
+        const auto track = in.section(station + ":" + to);
+        if (signal == sg::SignalId::none || track == sg::SectionId::none) return "no " + from + " or " + to;
+        const auto* r = in.find_route(signal, sg::SignalId::none, track, sg::RouteKind::train);
+        if (!r) return "no route " + from + " → " + to;
+        if (r->turns.empty()) return from + " → " + to + " does not turn";
+        sim::SimAction add;
+        add.kind = sim::SimAction::Kind::add_train;
+        add.train.number = "2001";
+        add.train.kind = 1;
+        add.train.dir = in.at(signal).dir;
+        add.train.length_m = 300;
+        add.train.speed_kmh = 40;
+        add.train.where = in.at(in.at(signal).behind).key;
+        one.act(add);
+        one.step();
+        const sg::SetRoute set{signal, sg::RouteEnd{sg::SignalId::none, track}, sg::RouteKind::train, false, false};
+        const auto preview = one.world().preview(set);
+        if (!preview.reasons.empty()) return "refused: " + sg::describe(preview.reasons, in, &one.world().state());
+        one.submit(sg::Actor{sim::player_user, 1, sg::Role::dsp}, set, {}, 0);
+        for (int i = 0; i < 6000; ++i) one.step();
+        if (one.world().state().from_signal(in, signal)) return std::string("the route still stands");
+        std::string where;
+        for (const auto s : in.at(in.station(station)).sections)
+            if (one.world().state().sections[ix(s)].occupancy != sg::Occupancy::free) where += " " + in.at(s).name;
+        return where;
+    };
+    const auto b2 = drive("Ильичёвск-I", "ЧМ2Б", "2ВП");
+    check(b2 == " 2ВП", "a train from ЧМ2Б stands on track 2В, the way behind it released:" + b2);
+    const auto b4 = drive("Березовский", "Н", "4П");
+    check(b4 == " 4П", "a train from Березовский's Н stands on track 4, the way behind it released:" + b4);
+    std::printf("  Pavlovsk's triangle: %zu routes of %zu turn on their way; ЧМ2Б → 2В and Н → 4 driven:%s,%s\n", turned, in.routes.size(), b2.c_str(), b4.c_str());
+}
+
 void content(const std::filesystem::path& root) {
     const auto loaded = load(root, "Kuban_RTS");
     check(loaded.line != nullptr, "Kuban builds: " + loaded.error);
@@ -3839,7 +4015,9 @@ void content(const std::filesystem::path& root) {
                 const auto& places = cl.stations[ix(r.station)].shapes;
                 bool all = true, one = true;
                 const diagram::Point* last = nullptr;
-                for (const auto e : r.path) {
+                for (std::size_t i = 0; i < r.path.size(); ++i) {
+                    const auto e = r.path[i];
+                    const bool odd = r.dir_at(i) > 0;
                     if (in.at(in.edges[e].section).station != r.station) continue;
                     ++edges;
                     const auto it = places.find(e);
@@ -3848,9 +4026,9 @@ void content(const std::filesystem::path& root) {
                         continue;
                     }
                     ++placed;
-                    const auto& first = r.dir > 0 ? it->second.front() : it->second.back();
+                    const auto& first = odd ? it->second.front() : it->second.back();
                     if (last && (std::abs(last->x - first.x) > 0.05f || std::abs(last->y - first.y) > 0.05f)) one = false;
-                    last = r.dir > 0 ? &it->second.back() : &it->second.front();
+                    last = odd ? &it->second.back() : &it->second.front();
                 }
                 if (all) ++whole;
                 if (all && one) ++joined;
@@ -4452,7 +4630,10 @@ int main(int argc, char** argv) {
     test_shunting_on_automatic();
     test_level_crossings();
     test_crossing_watch();
-    if (argc > 1) content(core::utf8_path(argv[1]));
+    if (argc > 1) {
+        content(core::utf8_path(argv[1]));
+        triangles_on_route(core::utf8_path(argv[1]));
+    }
     if (failures == 0) std::printf("signalling route: all checks passed\n");
     return failures == 0 ? 0 : 1;
 }

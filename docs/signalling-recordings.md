@@ -504,6 +504,14 @@ made-up line has none, so the recordings end in their states of rules 21 and kee
 their files. The rules' own check is `test_crossings` in
 `tests/signalling_test.cpp`, on that line with two crossings added.
 
+### Rules 23 and these recordings
+
+Rules 23 let a route run over the place where a wye or a loop turns the odd way
+(`native-signalling-implementation.md`, "Where the odd way turns"). The made-up
+line has no wye, so the recordings end in their states of rules 22 and keep their
+files. The rules' own checks are `test_wye`, `test_wye_by_names` and
+`triangles_on_route` in `tests/signalling_route_test.cpp`.
+
 ## Pictures of a moment
 
 For the documents and for a bug report a still picture of a recording's

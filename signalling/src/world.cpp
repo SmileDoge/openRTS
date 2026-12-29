@@ -370,12 +370,22 @@ SignalId World::Impl::turned_back_by(const RouteInstance& inst) const {
         if (st.sections[ix(sec)].occupancy != Occupancy::free) break;
         came.push_back(sec);
     }
-    const auto dir = in.at(r.start).dir;
+    // The way the move came to the section before a signal, at the signal's joint where it runs over that.
+    const auto came_by = [&](const Signal& signal) {
+        int dir = r.dir;
+        for (std::size_t i = 0; i < r.path.size(); ++i) {
+            const auto& edge = in.edges[r.path[i]];
+            if (edge.section != signal.behind) continue;
+            dir = r.dir_at(i);
+            if (edge.a == signal.node || edge.b == signal.node) break;
+        }
+        return dir;
+    };
     for (const auto& other : st.routes) {
         if (other.phase != Phase::closed_by_train || other.invitation || other.id == inst.id) continue;
         const auto& back = in.at(other.route);
         const auto& signal = in.at(back.start);
-        if (signal.dir == dir || !contains(came, signal.behind) || other.progress.empty()) continue;
+        if (!contains(came, signal.behind) || signal.dir == came_by(signal) || other.progress.empty()) continue;
         if (other.progress.front() != 1 && other.progress.front() != 2) continue;
         return back.start;
     }
@@ -645,7 +655,7 @@ bool World::Impl::may_open(const RouteInstance& inst, Reason& why) const {
             why = Reason{ReasonCode::stretch_changing, ref(r.stretch, r.stretch_track), {}, -1, true};
             return false;
         }
-        if (t.dir != r.dir) {
+        if (t.dir != r.end_dir()) {
             why = Reason{ReasonCode::stretch_direction, ref(r.stretch, r.stretch_track), {}, -1, true};
             return false;
         }
@@ -744,7 +754,7 @@ static bool leaves_by_cab_signal(const Infrastructure& in, const Route& r) {
     if (!leaves_wrong_way(in, r) || r.stretch_track >= in.at(r.stretch).tracks.size()) return false;
     for (const auto id : in.at(r.stretch).tracks[r.stretch_track].signals) {
         const auto& g = in.at(id);
-        if (g.kind == SignalKind::block && g.dir == r.dir && !g.als_only && !g.through) return false;
+        if (g.kind == SignalKind::block && g.dir == r.end_dir() && !g.als_only && !g.through) return false;
     }
     return true;
 }

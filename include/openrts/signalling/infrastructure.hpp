@@ -54,6 +54,10 @@ struct Node {
     std::uint32_t odd[2] = {no_edge, no_edge};
     std::uint32_t even[2] = {no_edge, no_edge};
     SwitchId sw = SwitchId::none;
+    // The odd direction turns here: on a wye or a loop it cannot agree with itself all the way round, and at
+    // one joint beside a switch both pieces run out of the node (or both into it). A move goes on over such a
+    // joint, its way called the other one from there. Found by find_turns(): not written, not in the hash.
+    bool turns = false;
 };
 
 // A piece of track between two nodes, a → b in the odd direction.
@@ -156,7 +160,19 @@ struct Route {
     SectionId beyond = SectionId::none;      // the first section past the locked ones
     StretchId stretch = StretchId::none;     // a departure's
     std::uint8_t stretch_track = 0;
-    std::int8_t dir = +1;
+    std::int8_t dir = +1; // at its signal
+    // The places of its path past which the direction turns (Node::turns; the last edge: past its end). Most
+    // routes have none. Found by finish(), as `tail`.
+    std::vector<std::uint32_t> turns;
+    // The way it runs over an edge of its path (then of its tail), and past its end: on the track it leads
+    // onto, on the stretch it departs to.
+    [[nodiscard]] int dir_at(std::size_t place) const {
+        int d = dir;
+        for (const auto t : turns)
+            if (t < place) d = -d;
+        return d;
+    }
+    [[nodiscard]] int end_dir() const { return dir_at(path.size()); }
     bool diverging = false; // over a switch's minus: two yellows
     bool wrong_track = false;
     bool dead_end = false;
@@ -358,6 +374,19 @@ struct Infrastructure {
         return dir > 0 ? nodes[node].odd : nodes[node].even;
     }
     [[nodiscard]] std::uint32_t far_node(std::uint32_t edge, int dir) const { return dir > 0 ? edges[edge].b : edges[edge].a; }
+    // The edges a move running `dir` goes on by from a node it has come to over `came` (no_edge: it begins
+    // there). Where the direction turns (Node::turns) `dir` is turned, and the way on is the other piece.
+    [[nodiscard]] std::array<std::uint32_t, 2> ways(std::uint32_t node, int& dir, std::uint32_t came) const {
+        const auto* o = out(node, dir);
+        if (!nodes[node].turns || came == no_edge) return {o[0], o[1]};
+        dir = -dir;
+        o = out(node, dir);
+        return {o[0] == came ? o[1] : o[0], no_edge};
+    }
+    // Route::turns of a path that begins running `dir`.
+    [[nodiscard]] std::vector<std::uint32_t> turns_along(const std::vector<std::uint32_t>& path, int dir) const;
+    // Finds Node::turns; find_routes() and finish() call it.
+    void find_turns();
 
     // The routes that start at a signal, in the table's order (the main way between two ends
     // before its variants).

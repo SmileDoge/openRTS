@@ -15,6 +15,7 @@
 #include <openrts/ui/text.hpp>
 
 #include <algorithm>
+#include <tuple>
 
 namespace openrts::signalling {
 
@@ -34,11 +35,14 @@ void World::Impl::place_riders(const Field& f) {
     riders.clear();
     if (in.road_crossings.empty()) return;
     ridden.assign(in.edges.size(), 0);
-    for (const auto& e : f.extents)
+    for (const auto& e : f.extents) {
+        auto dir = e.dir;
         for (std::size_t i = 0; i < e.edges.size(); ++i) {
             const auto edge = e.edges[i];
             if (edge >= in.edges.size()) continue;
-            Rider r{edge, e.dir, e.standing, 0, in.edges[edge].length_mm};
+            // Behind a turn of the direction the train runs the other way (Node::turns).
+            if (i > 0 && dir != 0 && e.edges[i - 1] < in.edges.size() && in.nodes[in.far_node(e.edges[i - 1], -dir)].turns) dir = static_cast<std::int8_t>(-dir);
+            Rider r{edge, dir, e.standing, 0, in.edges[edge].length_mm};
             if (i < e.covers.size()) {
                 r.low_mm = e.covers[i][0];
                 r.high_mm = e.covers[i][1];
@@ -46,6 +50,7 @@ void World::Impl::place_riders(const Field& f) {
             riders.push_back(r);
             ridden[edge] = 1;
         }
+    }
 }
 
 bool World::Impl::road_covered(const RoadCrossing& road) const {
@@ -83,7 +88,7 @@ RouteInstanceId World::Impl::road_route(const RoadId road) const {
 // ends it: the train stops there. One that stands counts on a stretch, where its block is occupied, and where a route
 // is set for it; one standing at a station with none would hold the road closed till it goes.
 bool World::Impl::road_approached(const RoadCrossing& road, const RoadCrossing::Place& place, const int dir) const {
-    const int back = -dir;
+    int back = -dir; // turned with the track (Node::turns)
     const auto from = [&](const SignalId signal) {
         const auto* inst = st.from_signal(in, signal);
         return inst && set_from(*inst);
@@ -103,29 +108,30 @@ bool World::Impl::road_approached(const RoadCrossing& road, const RoadCrossing::
     const auto own = in.edges[edge].section;
     // The signal ahead of the crossing on its own track is open: the train before the crossing goes to it.
     bool going = false;
-    for (auto [e, step] = std::pair{edge, 0}; step < 64; ++step) {
-        const auto node = in.far_node(e, dir);
-        if (const auto signal = in.signal_at(node, dir); signal != SignalId::none) {
+    for (auto [e, way, step] = std::tuple{edge, dir, 0}; step < 64; ++step) {
+        const auto node = in.far_node(e, way);
+        if (const auto signal = in.signal_at(node, way); signal != SignalId::none) {
             going = in.at(signal).kind != SignalKind::block && from(signal);
             break;
         }
-        const auto* next = in.out(node, dir);
+        const auto next = in.ways(node, way, e);
         if (next[0] == no_edge || next[1] != no_edge || in.edges[next[0]].section != own) break;
         e = next[0];
     }
-    const auto runs = [&](const Rider& r) {
-        if (r.dir != 0 && r.dir != dir) return false;
+    const auto runs = [&](const Rider& r, const int way) {
+        if (r.dir != 0 && r.dir != way) return false;
         if (!r.standing || going) return true;
         const auto sec = in.edges[r.edge].section;
         return in.at(sec).stretch != StretchId::none || st.sections[ix(sec)].locked_by != RouteInstanceId::none;
     };
     if (ridden[edge])
         for (const auto& r : riders)
-            if (r.edge == edge && (dir > 0 ? r.low_mm < place.at_mm : r.high_mm > place.at_mm) && runs(r)) return true;
+            if (r.edge == edge && (dir > 0 ? r.low_mm < place.at_mm : r.high_mm > place.at_mm) && runs(r, dir)) return true;
     std::int64_t behind = dir > 0 ? place.at_mm : in.edges[edge].length_mm - place.at_mm;
     for (int step = 0; step < 512; ++step) {
         const auto node = in.far_node(edge, back);
-        const auto* ways = in.out(node, back);
+        const auto facing = in.signal_at(node, -back); // of the trains that come
+        const auto ways = in.ways(node, back, edge);
         if (ways[0] == no_edge) return false;
         const Switch* sw = nullptr;
         const bool minus = lies_minus(node, edge, ways[0], sw);
@@ -139,15 +145,15 @@ bool World::Impl::road_approached(const RoadCrossing& road, const RoadCrossing::
         if (next == no_edge) return false;
         const auto sec = in.edges[edge].section, before = in.edges[next].section;
         if (before != sec && behind >= road.notice_mm) return false;
-        if (const auto signal = in.signal_at(node, dir); signal != SignalId::none && in.at(signal).kind != SignalKind::block && !in.at(signal).through) {
+        if (facing != SignalId::none && in.at(facing).kind != SignalKind::block && !in.at(facing).through) {
             const auto route = st.sections[ix(sec)].locked_by;
-            if (from(signal)) going = true;
+            if (from(facing)) going = true;
             else if (route == RouteInstanceId::none || st.sections[ix(before)].locked_by != route) return false;
         }
         edge = next;
         if (ridden[edge])
             for (const auto& r : riders)
-                if (r.edge == edge && runs(r)) return true;
+                if (r.edge == edge && runs(r, -back)) return true;
         behind += in.edges[edge].length_mm;
     }
     return false;

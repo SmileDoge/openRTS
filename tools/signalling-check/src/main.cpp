@@ -1038,26 +1038,29 @@ int idle_report(core::Vfs& vfs, const std::string& name, const bool list) {
             if (r.cls != sg::RouteClass::reception || r.next_signal != sg::SignalId::none) continue;
             ++receptions;
             tracks[in.at(r.station).name].insert(in.at(r.destination).name);
-            const auto end = in.far_node(r.path.back(), r.dir);
-            std::string what = in.out(end, r.dir)[0] == sg::no_edge ? "a buffer" : "nothing";
+            int dir = r.end_dir();
+            auto came = r.path.back();
+            const auto end = in.far_node(came, dir);
+            std::string what = in.out(end, dir)[0] == sg::no_edge ? "a buffer" : "nothing";
             for (const auto& g : in.signals)
-                if (g.node == end && g.dir == r.dir) what = g.name + " (" + g.lenses + ")";
+                if (g.node == end && g.dir == dir) what = g.name + " (" + g.lenses + ")";
             {
                 auto at = end;
                 std::string ahead = "border";
                 bool track = false;
                 for (int step = 0; step < 200; ++step) {
-                    const auto* out = in.out(at, r.dir);
+                    const auto out = in.ways(at, dir, came);
                     if (out[0] == sg::no_edge) { ahead = "end"; break; }
                     auto e = out[0];
                     if (out[1] != sg::no_edge && in.nodes[at].sw != sg::SwitchId::none && in.at(in.nodes[at].sw).minus == e) e = out[1];
                     const auto& sec = in.at(in.edges[e].section);
                     if (sec.kind == sg::SectionKind::block || sec.station != r.station) break;
                     if (sec.kind == sg::SectionKind::track && !track) track = true;
-                    at = in.far_node(e, r.dir);
+                    came = e;
+                    at = in.far_node(e, dir);
                     bool stop = false;
                     for (const auto& g : in.signals)
-                        if (g.node == at && g.dir == r.dir && (g.kind == sg::SignalKind::exit || g.kind == sg::SignalKind::route)) stop = true;
+                        if (g.node == at && g.dir == dir && (g.kind == sg::SignalKind::exit || g.kind == sg::SignalKind::route)) stop = true;
                     if (stop) { ahead = track ? "signal" : "signal at once"; break; }
                 }
                 what += what == "a buffer" ? "" : " ahead " + ahead;

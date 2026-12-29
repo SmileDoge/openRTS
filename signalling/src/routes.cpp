@@ -24,7 +24,7 @@ struct Finder {
     std::map<std::uint64_t, SignalId> signals_at; // a node and a way: the first signal there
     // The routes of the station in work: where each one ends (its group of variants).
     std::vector<std::uint32_t> end_nodes;
-    // A search's scratch, by edge: the fewest diverging switches to it, the walks over it.
+    // A search's scratch, by edge and way over it (run()): the fewest diverging switches to it, the walks over it.
     std::vector<std::uint32_t> best;
     std::vector<std::uint32_t> visits;
     std::vector<std::uint32_t> touched;
@@ -42,6 +42,8 @@ struct Finder {
         const auto it = signals_at.find(static_cast<std::uint64_t>(at) * 2 + (dir > 0 ? 1 : 0));
         return it == signals_at.end() ? SignalId::none : it->second;
     }
+
+    static std::uint32_t run(std::uint32_t edge, int dir) { return edge * 2 + (dir > 0 ? 1u : 0u); }
 
     SectionId first_section(std::uint32_t at, int dir) const {
         const auto* out = in.out(at, dir);
@@ -69,13 +71,12 @@ struct Finder {
     // going dir, it runs with no switch to the station's border.
     bool adjoins_stretch(std::uint32_t edge, int dir) const {
         const auto sec = in.edges[edge].section;
-        auto at = in.far_node(edge, dir);
         for (int step = 0; step < 64; ++step) {
-            const auto* out = in.out(at, dir);
+            const auto out = in.ways(in.far_node(edge, dir), dir, edge);
             if (out[0] == no_edge || out[1] != no_edge) return false;
-            const auto next = in.edges[out[0]].section;
+            edge = out[0];
+            const auto next = in.edges[edge].section;
             if (next != sec) return border(in.sections[ix(next)], in.sections[ix(sec)].station);
-            at = in.far_node(out[0], dir);
         }
         return false;
     }
@@ -84,19 +85,19 @@ struct Finder {
     // a depot, not a stretch (StationCut::access).
     bool adjoins_access(std::uint32_t edge, int dir) const {
         const auto sec = in.edges[edge].section;
-        auto at = in.far_node(edge, dir);
         for (int step = 0; step < 64; ++step) {
-            const auto* out = in.out(at, dir);
+            const auto at = in.far_node(edge, dir);
+            const auto out = in.ways(at, dir, edge);
             if (out[0] == no_edge || out[1] != no_edge) return false;
-            const auto& next = in.sections[ix(in.edges[out[0]].section)];
-            if (in.edges[out[0]].section != sec) {
+            edge = out[0];
+            const auto& next = in.sections[ix(in.edges[edge].section)];
+            if (in.edges[edge].section != sec) {
                 const auto entry = [&](const int d) {
                     const auto id = signal_at(at, d);
                     return id != SignalId::none && in.signals[ix(id)].kind == SignalKind::entry;
                 };
                 return next.kind != SectionKind::block && next.station != StationId::none && next.station != in.sections[ix(sec)].station && !entry(dir) && !entry(-dir);
             }
-            at = in.far_node(out[0], dir);
         }
         return false;
     }
@@ -116,18 +117,25 @@ struct Finder {
 
     // Past the signal no way on for a train: no signal for trains its way and no border, by any switch.
     bool no_way_on(const Signal& s) const {
-        std::vector<std::uint32_t> open{s.node};
-        std::set<std::uint32_t> seen{s.node};
+        struct At {
+            std::uint32_t node;
+            int dir;
+            std::uint32_t came;
+            auto operator<=>(const At&) const = default;
+        };
+        std::vector<At> open{{s.node, s.dir, no_edge}};
+        std::set<At> seen{open.front()};
         while (!open.empty() && seen.size() <= 4 * static_cast<std::size_t>(limits.max_edges)) {
-            const auto at = open.back();
+            auto [at, dir, came] = open.back();
             open.pop_back();
-            const auto* out = in.out(at, s.dir);
-            for (int i = 0; i < 2; ++i) {
-                if (out[i] == no_edge) continue;
-                if (border(in.sections[ix(in.edges[out[i]].section)], s.station)) return false;
-                const auto far = in.far_node(out[i], s.dir);
-                if (const auto id = signal_at(far, s.dir); id != SignalId::none && in.signals[ix(id)].kind != SignalKind::shunt) return false;
-                if (seen.insert(far).second) open.push_back(far);
+            for (const auto e : in.ways(at, dir, came)) {
+                if (e == no_edge) continue;
+                if (border(in.sections[ix(in.edges[e].section)], s.station)) return false;
+                const auto far = in.far_node(e, dir);
+                if (const auto id = signal_at(far, dir); id != SignalId::none && in.signals[ix(id)].kind != SignalKind::shunt) return false;
+                // Which piece it came by tells where the way turns, and nowhere else.
+                const At next{far, dir, in.nodes[far].turns ? e : no_edge};
+                if (seen.insert(next).second) open.push_back(next);
             }
         }
         return open.empty() && seen.size() > 1;
@@ -154,8 +162,10 @@ struct Finder {
             const std::size_t wanted = s.kind == SignalKind::entry || s.kind == SignalKind::block ? 2 : 1;
             std::size_t found = 0;
             auto at = s.node;
+            auto came = no_edge;
+            int dir = -s.dir;
             for (int step = 0; step < 8; ++step) {
-                const auto* out = in.out(at, -s.dir);
+                const auto out = in.ways(at, dir, came);
                 if (out[0] == no_edge || out[1] != no_edge) break;
                 const auto sec = in.edges[out[0]].section;
                 if (s.approach.empty() || s.approach.back() != sec) {
@@ -164,16 +174,20 @@ struct Finder {
                     s.approach.push_back(sec);
                     if (!plain) ++found;
                 }
-                at = in.far_node(out[0], -s.dir);
+                came = out[0];
+                at = in.far_node(came, dir);
             }
             s.inward = s.kind == SignalKind::exit && green_and_red(s.lenses) && no_way_on(s);
             if (s.kind == SignalKind::shunt) continue;
             at = s.node;
+            came = no_edge;
+            dir = s.dir;
             for (int step = 0; step < 64; ++step) {
-                const auto* out = in.out(at, s.dir);
+                const auto out = in.ways(at, dir, came);
                 if (out[0] == no_edge || out[1] != no_edge) break;
-                at = in.far_node(out[0], s.dir);
-                const auto next = signal_at(at, s.dir);
+                came = out[0];
+                at = in.far_node(came, dir);
+                const auto next = signal_at(at, dir);
                 if (next != SignalId::none && in.signals[ix(next)].kind != SignalKind::shunt) {
                     s.next = next;
                     break;
@@ -214,7 +228,22 @@ struct Finder {
         std::vector<SwitchSetting> switches;
         std::uint32_t minus = 0; // of its switches
         std::uint32_t received = no_edge; // the last edge of the open-ended track it has come onto (open_ended)
+        int dir = +1;        // the way it runs over its last edge
+        bool turned = false; // it has come over a turn of the direction (Node::turns)
     };
+
+    // A way that has turned can come back to where it has been: round a wye or a loop to a piece or a section
+    // of its own, or to the train before its signal. No route.
+    bool comes_back(const Signal& s, const Walk& walk, std::uint32_t e) const {
+        const auto sec = in.edges[e].section;
+        if (sec == s.behind) return true;
+        bool left = false;
+        for (auto it = walk.path.rbegin(); it != walk.path.rend(); ++it) {
+            left = left || in.edges[*it].section != sec;
+            if (*it == e || (left && in.edges[*it].section == sec)) return true;
+        }
+        return false;
+    }
 
     // The track the walk comes onto by the edge e, from the node `at`: one trains leave the other way only.
     // A signal for trains stands at its near end, facing the walk, and none the walk's way at its far end, where
@@ -239,9 +268,10 @@ struct Finder {
             run.push_back(e);
             at = in.far_node(e, d);
             if (for_train(signal_at(at, d))) return {};
-            const auto* out = in.out(at, d);
+            const bool red = stop == 0 && red_light(at), last = stop == 0 && by_database(e);
+            const auto out = in.ways(at, d, e);
             const bool ends = out[0] == no_edge || in.edges[out[0]].section != in.edges[e].section;
-            if (stop == 0 && (red_light(at) || (ends && by_database(e)))) stop = run.size();
+            if (stop == 0 && (red || (ends && last))) stop = run.size();
             if (out[0] != no_edge && out[1] == no_edge) {
                 const auto& next = in.sections[ix(in.edges[out[0]].section)];
                 if (border(next, station)) return {}; // it leads straight out of the station
@@ -260,7 +290,7 @@ struct Finder {
     }
 
     void add_route(SignalId start, RouteKind kind, RouteClass cls, const Walk& walk, SectionId destination, SectionId beyond,
-                   bool track_end, std::uint32_t end_node, bool dead_end, bool behind_signal = false) {
+                   bool track_end, bool dead_end, bool behind_signal = false) {
         const auto& s = in.signals[ix(start)];
         Route r;
         r.kind = kind;
@@ -280,6 +310,9 @@ struct Finder {
             if (r.sections.empty() || r.sections.back() != sec) r.sections.push_back(sec);
         }
         if (r.sections.empty()) return;
+        r.turns = in.turns_along(r.path, r.dir);
+        const auto end_node = in.far_node(r.path.back(), r.dir_at(r.path.size() - 1));
+        int end_dir = r.end_dir();
         for (const auto& w : walk.switches) r.diverging = r.diverging || w.minus;
         // The crossover's other switch, not on the path: kept the same way.
         const auto on_path = [&](SwitchId id) {
@@ -292,14 +325,16 @@ struct Finder {
         }
         // Its end as clicked: the signal facing the train where the locked part ends.
         std::uint32_t click_node = end_node;
+        int click_dir = end_dir;
         if (track_end)
-            for (const auto e : walk.path)
-                if (in.edges[e].section == (r.to_signal() && destination != SectionId::none ? destination : r.sections.back())) {
-                    click_node = s.dir > 0 ? in.edges[e].a : in.edges[e].b; // where the receiving track begins
+            for (std::size_t i = 0; i < r.path.size(); ++i)
+                if (in.edges[r.path[i]].section == (r.to_signal() && destination != SectionId::none ? destination : r.sections.back())) {
+                    click_dir = r.dir_at(i);
+                    click_node = in.far_node(r.path[i], -click_dir); // where the receiving track begins
                     break;
                 }
-        r.end_signal = signal_at(click_node, -s.dir);
-        const auto same_way = signal_at(end_node, s.dir);
+        r.end_signal = signal_at(click_node, -click_dir);
+        const auto same_way = signal_at(end_node, end_dir);
         // A shunting signal at an open-ended track's far end is none a train goes on by.
         if (same_way != SignalId::none && !(cls == RouteClass::reception && in.signals[ix(same_way)].kind == SignalKind::shunt)) r.next_signal = same_way;
         const auto& station = in.stations[ix(s.station)];
@@ -312,14 +347,16 @@ struct Finder {
                 const auto& st = in.stretches[ix(r.stretch)];
                 const auto other = st.a == s.station ? st.b : st.a;
                 target = other == StationId::none ? std::string("перегон") : in.stations[ix(other)].name;
-                r.wrong_track = st.tracks[r.stretch_track].normal_dir != s.dir;
+                r.wrong_track = st.tracks[r.stretch_track].normal_dir != end_dir;
                 // The first block signal past the station.
                 auto at = end_node;
+                auto came = r.path.back();
                 for (int step = 0; step < 4 && r.next_signal == SignalId::none; ++step) {
-                    const auto* out = in.out(at, s.dir);
+                    const auto out = in.ways(at, end_dir, came);
                     if (out[0] == no_edge) break;
-                    at = in.far_node(out[0], s.dir);
-                    r.next_signal = signal_at(at, s.dir);
+                    came = out[0];
+                    at = in.far_node(came, end_dir);
+                    r.next_signal = signal_at(at, end_dir);
                 }
             } else {
                 // No stretch between the two stations: the neighbour's own track begins at the border.
@@ -340,13 +377,13 @@ struct Finder {
         end_nodes.push_back(end_node);
     }
 
-    // What the walk does with the edge e, the first of its path or not.
+    // What the walk does with the edge e it runs over going `dir`, the first of its path or not.
     enum class Step : std::uint8_t { border, onto_track, signal_ahead, on };
-    Step step_kind(const Signal& s, RouteKind kind, std::uint32_t e, bool path_empty) const {
+    Step step_kind(const Signal& s, RouteKind kind, std::uint32_t e, int dir, bool path_empty) const {
         const auto& section = in.sections[ix(in.edges[e].section)];
         if (border(section, s.station)) return Step::border;
         if (kind == RouteKind::shunting && section.kind == SectionKind::track && !path_empty) return Step::onto_track;
-        const auto there = signal_at(in.far_node(e, s.dir), s.dir);
+        const auto there = signal_at(in.far_node(e, dir), dir);
         if (there != SignalId::none) {
             const auto there_kind = in.signals[ix(there)].kind;
             if (kind == RouteKind::train && (there_kind == SignalKind::exit || there_kind == SignalKind::route)) return Step::signal_ahead;
@@ -366,34 +403,36 @@ struct Finder {
     // The fewest diverging switches to each edge the walks from the signal can take: what the
     // walks are held against.
     void bounds(const Signal& s, RouteKind kind) {
-        for (const auto e : touched) {
-            best[e] = unreached;
-            visits[e] = 0;
+        for (const auto k : touched) {
+            best[k] = unreached;
+            visits[k] = 0;
         }
         touched.clear();
         struct At {
             std::uint32_t node;
+            int dir;
             std::uint32_t prev;
             std::uint32_t cost;
             std::uint32_t depth;
         };
         std::deque<At> queue;
-        queue.push_back({s.node, no_edge, 0, 0});
+        queue.push_back({s.node, s.dir, no_edge, 0, 0});
         while (!queue.empty()) {
-            const At a = queue.front();
+            At a = queue.front();
             queue.pop_front();
-            if (a.prev != no_edge && best[a.prev] < a.cost) continue; // a better way came later
+            if (a.prev != no_edge && best[run(a.prev, a.dir)] < a.cost) continue; // a better way came later
             if (a.depth > limits.max_edges) continue;
-            const auto* out = in.out(a.node, s.dir);
+            const auto out = in.ways(a.node, a.dir, a.prev);
             const int count = (out[0] != no_edge ? 1 : 0) + (out[1] != no_edge ? 1 : 0);
             for (int i = 0; i < count; ++i) {
                 const auto e = out[i];
                 const auto cost = a.cost + (takes_minus(a.node, count, a.prev, e) ? 1u : 0u);
-                if (best[e] != unreached && best[e] <= cost) continue;
-                if (best[e] == unreached) touched.push_back(e);
-                best[e] = cost;
-                if (step_kind(s, kind, e, a.prev == no_edge) != Step::on) continue;
-                const At next{in.far_node(e, s.dir), e, cost, a.depth + 1};
+                auto& least = best[run(e, a.dir)];
+                if (least != unreached && least <= cost) continue;
+                if (least == unreached) touched.push_back(run(e, a.dir));
+                least = cost;
+                if (step_kind(s, kind, e, a.dir, a.prev == no_edge) != Step::on) continue;
+                const At next{in.far_node(e, a.dir), a.dir, e, cost, a.depth + 1};
                 if (cost == a.cost) queue.push_front(next);
                 else queue.push_back(next);
             }
@@ -402,41 +441,44 @@ struct Finder {
 
     void search(SignalId start, RouteKind kind) {
         const auto s = in.signals[ix(start)];
-        const int d = s.dir;
         const bool departure = s.kind == SignalKind::exit || s.kind == SignalKind::route;
         bounds(s, kind);
         std::function<void(std::uint32_t, const Walk&)> go = [&](std::uint32_t at, const Walk& walk) {
             if (walk.path.size() > limits.max_edges) return;
-            const auto* out = in.out(at, d);
+            int d = walk.dir; // past `at`
+            const auto out = in.ways(at, d, walk.path.empty() ? no_edge : walk.path.back());
+            const bool turned = walk.turned || d != walk.dir;
             const int count = (out[0] != no_edge ? 1 : 0) + (out[1] != no_edge ? 1 : 0);
             if (count == 0) {
                 // The track's end: a shunting move to the buffer.
                 if (kind == RouteKind::shunting && !walk.path.empty())
-                    add_route(start, kind, RouteClass::shunting, walk, in.edges[walk.path.back()].section, SectionId::none, false, at,
-                              true);
+                    add_route(start, kind, RouteClass::shunting, walk, in.edges[walk.path.back()].section, SectionId::none, false, true);
                 return;
             }
             for (int i = 0; i < count; ++i) {
                 const auto e = out[i];
+                if (turned && comes_back(s, walk, e)) continue;
                 Walk next = walk;
+                next.dir = d;
+                next.turned = turned;
                 if (const auto sw = in.nodes[at].sw; sw != SwitchId::none) {
                     const bool minus = takes_minus(at, count, walk.path.empty() ? no_edge : walk.path.back(), e);
                     next.switches.push_back(SwitchSetting{sw, minus, false});
                     if (minus) ++next.minus;
                 }
                 // A way with too many diverging switches for where it has come, or one walked over and over.
-                if (next.minus > best[e] + limits.variant_slack || ++visits[e] > limits.max_visits) {
+                if (next.minus > best[run(e, d)] + limits.variant_slack || ++visits[run(e, d)] > limits.max_visits) {
                     ++walks_dropped;
                     continue;
                 }
                 const auto sec = in.edges[e].section;
                 const auto& section = in.sections[ix(sec)];
-                const auto step = step_kind(s, kind, e, walk.path.empty());
+                const auto step = step_kind(s, kind, e, d, walk.path.empty());
                 if (step == Step::border) {
                     // The station's border.
                     if (walk.path.empty()) continue;
                     if (kind == RouteKind::train && departure && !through_a_park(walk.path))
-                        add_route(start, kind, RouteClass::departure, walk, SectionId::none, sec, false, at, false);
+                        add_route(start, kind, RouteClass::departure, walk, SectionId::none, sec, false, false);
                     continue;
                 }
                 if (step == Step::onto_track) {
@@ -450,7 +492,7 @@ struct Finder {
                     if (to_stretch && kind == RouteKind::shunting) {
                         Walk upto = walk;
                         upto.switches = next.switches;
-                        add_beyond(start, upto, e, at);
+                        add_beyond(start, upto, e, d);
                     }
                     // A way to a works or a depot is no stretch: onto it a move goes with such a signal there or not
                     // (behind the signal and named by it where one stands).
@@ -458,16 +500,16 @@ struct Finder {
                     if (to_stretch && !behind && !adjoins_access(e, d)) continue; // no route
                     Walk upto = walk;
                     upto.switches = next.switches;
-                    add_route(start, kind, RouteClass::shunting, upto, sec, sec, false, at, false, behind);
+                    add_route(start, kind, RouteClass::shunting, upto, sec, sec, false, false, behind);
                     continue;
                 }
                 if (limits.open_ends && kind == RouteKind::train && next.received == no_edge && section.kind == SectionKind::track)
-                    if (const auto run = open_ended(at, e, d); !run.empty()) {
+                    if (const auto track = open_ended(at, e, d); !track.empty()) {
                         Walk upto = next;
-                        upto.path.insert(upto.path.end(), run.begin(), run.end());
-                        const auto last = in.edges[run.back()].section;
-                        add_route(start, kind, RouteClass::reception, upto, last, SectionId::none, true, in.far_node(run.back(), d), false);
-                        next.received = run.back();
+                        upto.path.insert(upto.path.end(), track.begin(), track.end());
+                        const auto last = in.edges[track.back()].section;
+                        add_route(start, kind, RouteClass::reception, upto, last, SectionId::none, true, false);
+                        next.received = track.back();
                     }
                 next.path.push_back(e);
                 if (e == next.received) next.received = no_edge; // past it
@@ -479,39 +521,40 @@ struct Finder {
                         // inside the switch's section: the way on from it would run over the same one.
                         const auto& there = in.signals[ix(signal_at(far, d))];
                         if (section.kind == SectionKind::track)
-                            add_route(start, kind, RouteClass::reception, next, sec, SectionId::none, true, far, false);
+                            add_route(start, kind, RouteClass::reception, next, sec, SectionId::none, true, false);
                         else if (!there.inward && there.ahead != SectionId::none && there.ahead != sec)
-                            add_route(start, kind, RouteClass::reception, next, track_before(next.path), SectionId::none, true, far, false);
+                            add_route(start, kind, RouteClass::reception, next, track_before(next.path), SectionId::none, true, false);
                     } else {
-                        add_route(start, kind, RouteClass::shunting, next, SectionId::none, first_section(far, d), false, far, false);
+                        add_route(start, kind, RouteClass::shunting, next, SectionId::none, first_section(far, d), false, false);
                     }
                     continue;
                 }
                 go(far, next);
             }
         };
-        go(s.node, Walk{});
+        Walk first;
+        first.dir = s.dir;
+        go(s.node, first);
     }
 
-    // The way of a move out past the entry signal the track of edge e ends at (Route::beyond_entry):
-    // the best one from each start to each entry signal.
-    void add_beyond(SignalId start, const Walk& walk, std::uint32_t e, std::uint32_t at) {
+    // The way of a move out past the entry signal the track of edge e, run over going d, ends at
+    // (Route::beyond_entry): the best one from each start to each entry signal.
+    void add_beyond(SignalId start, const Walk& walk, std::uint32_t e, int d) {
         const auto& s = in.signals[ix(start)];
-        const int d = s.dir;
         const auto sec = in.edges[e].section;
         // The entry signal at the track's far end, facing the trains that come in.
         SignalId entry = SignalId::none;
-        auto node = in.far_node(e, d);
         for (int step = 0; step < 64 && entry == SignalId::none; ++step) {
+            const auto node = in.far_node(e, d);
             const auto there = signal_at(node, -d);
             if (there != SignalId::none && in.signals[ix(there)].kind == SignalKind::entry) entry = there;
-            const auto* out = in.out(node, d);
+            const auto out = in.ways(node, d, e);
             if (out[0] == no_edge || out[1] != no_edge || in.edges[out[0]].section != sec) break;
-            node = in.far_node(out[0], d);
+            e = out[0];
         }
         if (entry == SignalId::none) return;
         const auto before = in.routes.size();
-        add_route(start, RouteKind::shunting, RouteClass::shunting, walk, sec, sec, false, at, false);
+        add_route(start, RouteKind::shunting, RouteClass::shunting, walk, sec, sec, false, false);
         if (in.routes.size() == before) return;
         Route r = std::move(in.routes.back());
         in.routes.pop_back();
@@ -534,6 +577,47 @@ struct Finder {
         std::int64_t mm = 0;
         for (const auto e : r.path) mm += in.edges[e].length_mm;
         return mm;
+    }
+
+    // Where the direction turns a signal can lead onto a track from both its ends, the farther one round a loop or
+    // a wye (Чернышевск's Берёзка: 4.8 km round its loop back to the tracks right behind the entry signal). A
+    // dispatcher means the nearer one: no route from the other.
+    void round_the_loop(std::size_t first) {
+        using Onto = std::tuple<SignalId, RouteKind, RouteClass, SectionId>;
+        struct End {
+            std::int64_t mm = 0;
+            std::uint32_t node = 0;
+            bool turns = false; // some way onto the track does
+        };
+        const auto onto = [](const Route& r) { return Onto{r.start, r.kind, r.cls, r.destination}; };
+        std::map<Onto, End> nearest;
+        bool any = false;
+        for (std::size_t i = first; i < in.routes.size(); ++i) {
+            const auto& r = in.routes[i];
+            if (r.destination == SectionId::none) continue;
+            const auto mm = length_of(r);
+            auto& end = nearest.try_emplace(onto(r), End{mm, end_nodes[i - first]}).first->second;
+            if (mm < end.mm) {
+                end.mm = mm;
+                end.node = end_nodes[i - first];
+            }
+            end.turns = end.turns || !r.turns.empty();
+            any = any || !r.turns.empty();
+        }
+        if (!any) return;
+        std::size_t kept = first;
+        for (std::size_t i = first; i < in.routes.size(); ++i) {
+            const auto& r = in.routes[i];
+            const auto it = r.destination == SectionId::none ? nearest.end() : nearest.find(onto(r));
+            if (it != nearest.end() && it->second.turns && it->second.node != end_nodes[i - first]) continue;
+            if (kept != i) {
+                end_nodes[kept - first] = end_nodes[i - first];
+                in.routes[kept] = std::move(in.routes[i]);
+            }
+            ++kept;
+        }
+        in.routes.resize(kept);
+        end_nodes.resize(kept - first);
     }
 
     // The ways between the same two ends: the main one first, the best few kept, in the place of the first found.
@@ -580,8 +664,8 @@ struct Finder {
     }
 
     void routes() {
-        best.assign(in.edges.size(), unreached);
-        visits.assign(in.edges.size(), 0);
+        best.assign(in.edges.size() * 2, unreached);
+        visits.assign(in.edges.size() * 2, 0);
         for_trains.assign(in.sections.size(), 0);
         for (const auto& g : in.signals) {
             if (g.kind != SignalKind::entry && g.kind != SignalKind::exit && g.kind != SignalKind::route) continue;
@@ -604,6 +688,7 @@ struct Finder {
                 if (kind == SignalKind::exit || kind == SignalKind::shunt || kind == SignalKind::route) search(id, RouteKind::shunting);
             }
             counts.walks_dropped = walks_dropped;
+            round_the_loop(first);
             variants(first, counts);
             // Two departures from one signal onto one stretch: the one by the wrong track says so.
             for (std::size_t i = first; i < in.routes.size(); ++i) {
@@ -673,6 +758,7 @@ std::string find_routes(Infrastructure& infra, const RouteSearch& search, RouteS
     for (std::size_t i = 0; i < infra.signals.size(); ++i)
         f.signals_at.emplace(static_cast<std::uint64_t>(infra.signals[i].node) * 2 + (infra.signals[i].dir > 0 ? 1 : 0), static_cast<SignalId>(i));
     infra.routes.clear();
+    infra.find_turns();
     f.signal_links();
     f.pairs();
     f.routes();

@@ -1027,10 +1027,6 @@ std::span<const TextPair> signalling_texts() {
         {"station «%s»: the name of section «%s» is not applied: the station has no such section now",
          "станция «%s»: имя секции «%s» не применено: такой секции на станции сейчас нет"},
         {"the route has no station with a track: nothing to interlock", "на маршруте нет станций с путями: централизовать нечего"},
-        {"station «%s»: no route passes switch %s by its plus way: a wye or a loop turns the direction there",
-         "станция «%s»: через стрелку %s по плюсу маршруты не проходят: там треугольник или петля меняет направление"},
-        {"station «%s»: no route passes switch %s by its minus way: a wye or a loop turns the direction there",
-         "станция «%s»: через стрелку %s по минусу маршруты не проходят: там треугольник или петля меняет направление"},
         // The interlocking on the server's route (server/src/signalling_route_host.cpp, session.cpp).
         {"--signalling-route is left out: the consoles have the trainer's line (--signalling-line), one line a server",
          "--signalling-route пропущен: у пультов уже есть учебная линия (--signalling-line), на сервере линия одна"},

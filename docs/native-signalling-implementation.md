@@ -2973,9 +2973,9 @@ game and the consoles behave as before.
 - *Directions.* The pieces of track are tied at every switch (the stem runs
   against both branches) and each tied part takes the way its «Н» and «Ч»
   signals say; odd is +1. Where a wye or a loop makes that impossible, one
-  diverging way is cut for the routes (a twist: trains on it still occupy
-  their section) and the report names the switch. Kuban: one, at switch 42
-  of Староминская-Тимашевская. The cut first falls where the ties close the
+  diverging way is left untied (a twist): on it the odd way turns, and the
+  routes run over that place (below, "Where the odd way turns"). Kuban: one,
+  at switch 42 of Староминская-Тимашевская. The cut first falls where the ties close the
   loop, by their order alone; then, loop by loop, it moves to the tie round
   the same loop that leaves the most «Н» and «Ч» signals agreeing (entry
   and exit signals weigh 3, the rest 1), where that cuts no more ties, gains
@@ -2992,6 +2992,41 @@ game and the consoles behave as before.
   park. On Novokuznetsk cuts move at Новокузнецк-Восточный and from
   Новокузнецк-Сортировочный to one at Заводская-Сортировочная; Kuban,
   Uspensk, Kievskij hod and Chernyshevsk keep theirs.
+- *Where the odd way turns* (rules 23, 2026-12-29; a dispatcher among the
+  testers: no route from ЧМ2Б of Ильичёвск-I). Up to rules 22 no route
+  passed a twist, so one side of the switch beside it was shut to all of
+  them: 51 sides on seven maps (Kievskij hod 19, Novokuznetsk 11, Pavlovsk
+  6, Chernyshevsk 5, Uspensk 5, Stepy 4, Kuban 1), and at Березовский no
+  train route joined tracks I, 3, 5 with II, 4, 6, 8. No choice of the cut
+  helps: a wye has one wherever it is put.
+  Now the twist is a point of the graph with two edges on one side and none
+  on the other (`Node::turns`, found by `Infrastructure::find_turns`, not
+  written and not hashed), and the interlocking runs over it.
+  `Infrastructure::ways(node, dir, came)` gives the edges on from a node and
+  turns `dir` there; `Route::turns` holds the places of a route's path past
+  which it turned, `Route::dir_at(i)` its way over the path's edge i,
+  `Route::end_dir()` its way at the end. `Route::dir` is the way at its
+  signal. Everything that runs along a route reads these: the search, the
+  signals ahead, the blocks, the stretch's direction, the level crossings,
+  a move turned back, the variants, the trainer's trains, the server's trains
+  and the consoles' bands.
+  The point never stands at a joint: the builder cuts the turned piece in
+  its middle, so a signal and a station's border keep their one way.
+  After a turn a route does not come back over an edge or a section it has
+  left, nor into the section behind its signal. Where a signal could lead
+  onto a track from both its ends, the farther one round the loop is dropped
+  (`round_the_loop`; Берёзка of Chernyshevsk: 4.8 km round its loop back to
+  the tracks right behind the entry signal).
+  Of the 51 sides 41 are in routes now; nine stand in depots with no signal
+  to begin a route, and the last, Хутор-Михайловский's 7, has none on it for
+  the same reason. No station's diagram changed, no route a train had is
+  gone. Three shunting signals had routes that ran backwards from them
+  through such a point (Бекасово-1 М17, Брянск-Орловский М102, Свень М4):
+  those are gone. Outside the stations a chain of stretches still ends at a
+  turn. Checks: `test_wye`, `test_wye_by_names` and `triangles_on_route` in
+  `tests/signalling_route_test.cpp` (the last drives a train from ЧМ2Б onto
+  track 2В and from Березовский's Н onto track 4 in the trainer); its
+  `--report` lists the switches' sides no route passes.
 - *Joints.* At every named signal with a function (signals within 3 m are
   one joint), at a station's border, and 50 m from a switch's point where
   nothing nearer says (a quarter of the piece between two switches, half of
@@ -5860,7 +5895,7 @@ and the login are what remains of this stage.
   nearer than 50 m; before a switch's points, 50 m from them. What is left
   between is a section of its own when it is 50 m long or more
   (`RouteBuildOptions::plain_m`, 0 for none). A shorter piece, a crossover,
-  a piece the branches never part on and one cut by a wye's twist are as
+  a piece the branches never part on and one with a wye's twist are as
   before.
   *What it is.* `Section::plain`: the switches' kind with no switch in it,
   «К<tdb>», so a route runs over it to the ends it had, locks it and

@@ -403,6 +403,28 @@ StretchId Infrastructure::stretch(std::string_view name) const {
     return find_in<StretchId>(stretch_keys_, name);
 }
 
+void Infrastructure::find_turns() {
+    for (auto& n : nodes) {
+        n.turns = false;
+        if (n.sw != SwitchId::none) continue;
+        const auto* both = n.even[0] == no_edge ? n.odd : n.odd[0] == no_edge ? n.even : nullptr;
+        if (!both || both[0] == no_edge || both[1] == no_edge) continue;
+        // Two branches of a junction with no stem and no switch look the same: one piece of plain track.
+        const auto one = edges[both[0]].section, other = edges[both[1]].section;
+        n.turns = one != other || (one != SectionId::none && sections[ix(one)].kind == SectionKind::switch_area);
+    }
+}
+
+std::vector<std::uint32_t> Infrastructure::turns_along(const std::vector<std::uint32_t>& path, int dir) const {
+    std::vector<std::uint32_t> found;
+    for (std::size_t i = 0; i < path.size(); ++i)
+        if (nodes[far_node(path[i], dir)].turns) {
+            found.push_back(static_cast<std::uint32_t>(i));
+            dir = -dir;
+        }
+    return found;
+}
+
 SignalId Infrastructure::signal_at(std::uint32_t node, int dir) const {
     const auto it = signals_at_.find(static_cast<std::uint64_t>(node) * 2 + (dir > 0 ? 1 : 0));
     return it == signals_at_.end() ? SignalId::none : it->second;
@@ -533,7 +555,7 @@ void Infrastructure::find_blocks() {
     for (auto& r : routes) {
         if (r.cls != RouteClass::departure || r.path.empty() || !longer.contains({r.stretch, r.stretch_track})) continue;
         r.block_signal = SignalId::none;
-        walk(far_node(r.path.back(), r.dir), r.dir, r.stretch, r.stretch_track, r.block, r.block_signal);
+        walk(far_node(r.path.back(), r.end_dir()), r.end_dir(), r.stretch, r.stretch_track, r.block, r.block_signal);
     }
 }
 
@@ -641,18 +663,21 @@ void Infrastructure::finish() {
             auto& r = routes[ix(id)];
             if (r.kind == RouteKind::train && r.destination == d.part) r.three_yellows = true;
         }
+    find_turns();
+    for (auto& r : routes) r.turns = turns_along(r.path, r.dir);
     find_blocks();
     // A shunting route onto a track or behind a signal: that last section's edges past the route's own
     // (Route::tail), to where the section ends.
     for (auto& r : routes) {
         r.tail.clear();
         if (!r.locks_destination() || r.path.empty() || ix(r.destination) >= sections.size()) continue;
-        auto node = far_node(r.path.back(), r.dir);
-        for (int step = 0; step < 256 && node < nodes.size(); ++step) {
-            const auto* next = out(node, r.dir);
+        int dir = r.dir_at(r.path.size() - 1);
+        auto came = r.path.back();
+        for (int step = 0; step < 256; ++step) {
+            const auto next = ways(far_node(came, dir), dir, came);
             if (next[0] == no_edge || next[1] != no_edge || edges[next[0]].section != r.destination) break; // the buffer, a switch, another section
             r.tail.push_back(next[0]);
-            node = far_node(next[0], r.dir);
+            came = next[0];
         }
     }
     // The diamond crossings: in the hash, and each route's passes over them (its path and its tail).

@@ -154,7 +154,6 @@ struct Builder {
     std::vector<bool> is_switch;          // by track node: a junction with its three ways
     std::vector<int> way;                 // by piece: +1 the odd direction runs a → b
     std::vector<std::array<bool, 2>> twist; // by piece and end: its way is against its node's
-    std::vector<std::pair<std::uint32_t, int>> twisted; // the same by track node and way (1 plus, 2 minus)
     std::vector<double> potential;        // by track node: metres along the line
     std::vector<StationId> station_id;    // by the derivation's station
     std::vector<std::uint32_t> derived;   // by StationId: the derivation's station
@@ -551,7 +550,6 @@ struct Builder {
             for (const int k : {1, 2}) {
                 if (!l[k].ok() || out_sign(l[k]) == -stem_side) continue;
                 twist[l[k].piece][l[k].end] = true;
-                twisted.push_back({v, k});
                 ++report.twists;
             }
         }
@@ -928,7 +926,7 @@ struct Builder {
 
     // The section with no switch in a part of a throat with no label (Section::plain): its joints; nothing where
     // less than plain_m is left past the switches' ones. Not on a crossover: its two halves meet in its middle
-    // (Finder::pairs). Nor on a way cut by a twist: a route from its signal would end at the cut.
+    // (Finder::pairs). Nor on a way the direction turns on: its joint is the one behind the switch.
     std::optional<std::array<double, 2>> plain_part(const std::uint32_t p, const double from, const double to, const bool lo_sw, const bool hi_sw) const {
         const double l = to - from;
         if (opt.plain_m <= 0.0 || l < opt.plain_m + (lo_sw ? opt.fouling_m : 0.0) + (hi_sw ? opt.fouling_m : 0.0)) return std::nullopt;
@@ -1093,8 +1091,10 @@ struct Builder {
                     add_middle(lo.at, hi.at);
                 }
             }
-            // A way against its node's: its first part is turned, the joint behind it the twist.
-            // A piece of one part is cut in two for it; so is one joined to one switch at both its ends.
+            // A way against its node's: its first part is turned, the direction turns at the joint behind it
+            // (Node::turns). A piece of one part is cut in two for it; so is one joined to one switch at both
+            // its ends. That joint is never one of the track's own, with its signals or the station's border:
+            // there the part is cut in two as well, and the direction turns inside the switch's section.
             const bool loop = piece.a == piece.b;
             if (parts.size() == 1 && (twist[p][0] || twist[p][1] || loop) && parts[0].to - parts[0].from >= 2.0) {
                 const auto whole = parts[0];
@@ -1102,6 +1102,19 @@ struct Builder {
                 parts = {{whole.from, mid, whole.proto}, {mid, whole.to, whole.proto}};
             }
             if (parts.size() > 1) {
+                const auto own_joint = [&](const double at) {
+                    return std::any_of(hard.begin(), hard.end(), [&](const Point& h) { return h.kind == 2 && std::abs(h.at - at) < 1e-6; });
+                };
+                if (twist[p][0] && own_joint(parts.front().to)) {
+                    auto rest = parts.front();
+                    parts.front().to = rest.from = (rest.from + rest.to) / 2;
+                    parts.insert(parts.begin() + 1, rest);
+                }
+                if (twist[p][1] && own_joint(parts.back().from)) {
+                    auto rest = parts.back();
+                    parts.back().to = rest.from = (rest.from + rest.to) / 2;
+                    parts.push_back(rest);
+                }
                 parts.front().turned = twist[p][0];
                 parts.back().turned = parts.back().turned || twist[p][1];
             }
@@ -1306,17 +1319,6 @@ struct Builder {
             binding.switch_junction.push_back(t.nodes[v].tdb);
             binding.switch_ways.push_back({t.pieces[legs[v][1].piece].tdb, t.pieces[legs[v][2].piece].tdb});
             in.switches.push_back(std::move(sw));
-        }
-        for (const auto& [v, k] : twisted) {
-            if (!is_switch[v] || node_of[v] == none32 || in.nodes[node_of[v]].sw == SwitchId::none) continue;
-            const auto& sw = in.switches[ix(in.nodes[node_of[v]].sw)];
-            const auto& station = in.stations[ix(sw.station)].name;
-            if (k == 1)
-                note(trf("station «%s»: no route passes switch %s by its plus way: a wye or a loop turns the direction there", station.c_str(),
-                         sw.number.c_str()));
-            else
-                note(trf("station «%s»: no route passes switch %s by its minus way: a wye or a loop turns the direction there", station.c_str(),
-                         sw.number.c_str()));
         }
         // A junction that got no switch: its ways' parts are plain track.
         for (std::uint32_t v = 0; v < t.nodes.size(); ++v) {
@@ -1572,7 +1574,7 @@ struct Builder {
 
     [[nodiscard]] bool is_block(const std::uint32_t e) const { return e != no_edge && in.sections[ix(in.edges[e].section)].kind == SectionKind::block; }
 
-    // The one edge leaving a plain node a way; no_edge at a switch, an end, a twist.
+    // The one edge leaving a plain node a way; no_edge at a switch, an end, a turn of the direction.
     [[nodiscard]] std::uint32_t onward(const std::uint32_t node, const int dir) const {
         const auto& n = in.nodes[node];
         if (n.sw != SwitchId::none) return no_edge;

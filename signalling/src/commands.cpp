@@ -300,7 +300,7 @@ void World::Impl::check(const Route& r, bool invitation, RouteInstanceId self, s
         for (const auto& other : st.routes) {
             if (other.id == self || other.phase == Phase::waiting) continue;
             const auto& o = in.at(other.route);
-            if (o.destination == r.destination && o.dir != r.dir && st.sections[ix(r.destination)].locked_by != other.id &&
+            if (o.destination == r.destination && o.end_dir() != r.end_dir() && st.sections[ix(r.destination)].locked_by != other.id &&
                 !let_track_go(o, other))
                 reasons.push_back(reason(ReasonCode::conflicting_route, ref(other.route), {}, true));
         }
@@ -334,7 +334,7 @@ void World::Impl::check(const Route& r, bool invitation, RouteInstanceId self, s
     if (r.cls == RouteClass::departure && r.stretch != StretchId::none) {
         const auto& t = st.stretches[ix(r.stretch)][r.stretch_track];
         if (t.changing_until != 0) reasons.push_back(reason(ReasonCode::stretch_changing, ref(r.stretch, r.stretch_track), {}, true));
-        else if (t.dir != r.dir) reasons.push_back(reason(ReasonCode::stretch_direction, ref(r.stretch, r.stretch_track), {}, true));
+        else if (t.dir != r.end_dir()) reasons.push_back(reason(ReasonCode::stretch_direction, ref(r.stretch, r.stretch_track), {}, true));
         // A shunting move is let out onto that track past an entry signal: no train goes there.
         if (const auto* out = beyond_over(r.stretch, r.stretch_track, self))
             reasons.push_back(reason(ReasonCode::beyond_permitted, ref(in.at(out->route).end_signal), {}, true));
