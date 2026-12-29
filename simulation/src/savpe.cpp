@@ -1229,11 +1229,13 @@ std::vector<std::string> SavpeDevice::welcome_files() const {
 }
 
 bool SavpeDevice::doors_can_lead(const std::size_t next) const noexcept {
-    if (next + 1 >= stops_.size()) return false;
+    if (next >= stops_.size()) return false;
     const auto& stop = stops_[next];
     if (stop.voice.empty() || (stop.doors.empty() && phrases_.doors.empty())) return false;
-    // Its whole recording gives way to all three parts only.
-    return stop.approach.empty() || !stop.next.empty() || !phrases_.next.empty();
+    if (stop.approach.empty()) return true;
+    // Its whole recording gives way to all the parts only: the last stop's may say "конечная" itself.
+    if (stop.next.empty() && phrases_.next.empty()) return false;
+    return next + 1 < stops_.size() || stop.approach.size() > 1 || !phrases_.terminus.empty();
 }
 
 std::vector<std::string> SavpeDevice::departure_files(const std::size_t next) const {
@@ -1246,6 +1248,7 @@ std::vector<std::string> SavpeDevice::departure_files(const std::size_t next) co
         out.push_back(d);
         if (!n.empty()) out.push_back(n);
         out.push_back(stop.voice);
+        if (next + 1 == stops_.size() && !phrases_.terminus.empty()) out.push_back(phrases_.terminus); // testers 2026-12-29
         return out;
     }
     if (!stop.approach.empty()) return stop.approach;

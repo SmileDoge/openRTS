@@ -485,7 +485,7 @@ public:
     // its platform, without "перед конечной".
     void set_terminus_ahead(bool ahead) noexcept { terminus_ahead_ = ahead; }
     // Leaving for stop `next` can have the doors first: it is made of
-    // parts, and is no last stop's.
+    // parts (the last stop's whole recording gives way to a "конечная" too).
     [[nodiscard]] bool doors_can_lead(std::size_t next) const noexcept;
     [[nodiscard]] const std::vector<SavpeStop>& left_out() const noexcept { return left_out_; }
 
@@ -527,9 +527,9 @@ public:
     // one's (or "конечная"), else its whole phrase. "Следующая" and "двери
     // закрываются" in the voice that says the name where it has them.
     // The doors first (set_doors_first): "двери закрываются" + "следующая" +
-    // its name, of parts wherever there are the parts; a recording whole
-    // stays as it is, and so do the welcome and all of the last stop's
-    // (testers 2026-12-27).
+    // its name, of parts wherever there are the parts, and "конечная" after
+    // the last stop's (testers 2026-12-29); a recording whole stays as it
+    // is, and so do the welcome and the arrivals (testers 2026-12-27).
     // Arriving with the stop's name alone (set_arrival_alone, testers
     // 2026-12-28): without "следующая" and the next one's; a recording whole
     // as it is, leaving and the last stop's as ever.

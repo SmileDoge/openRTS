@@ -1779,7 +1779,7 @@ void own_voice_checks() {
 }
 
 // "Двери закрываются" before the next stop (testers 2026-12-27): the
-// ordinary departures alone, of parts; the welcome, the last stop's and the
+// departures of parts, the last stop's too (2026-12-29); the welcome and the
 // arrivals as they are.
 void doors_first_checks() {
     using namespace openrts::simulation;
@@ -1809,11 +1809,27 @@ void doors_first_checks() {
     check(turned.departure_files(2) == Files{"doors.wav", "next.wav", "c.wav"}, "of parts where there are the parts, not the whole recording");
     check(turned.departure_files(3) == Files{"sld.wav"} && !turned.doors_can_lead(3) && turned.doors_can_lead(2), "a whole recording alone stays as it is");
     check(turned.departure_files(4) == Files{"her_doors.wav", "her_next.wav", "e.wav"}, "in the voice that says the name");
-    check(turned.departure_files(5) == Files{"next.wav", "z.wav", "terminus.wav", "doors.wav"} && !turned.doors_can_lead(5), "leaving for the last stop: not turned");
+    check(usual.departure_files(5) == Files{"next.wav", "z.wav", "terminus.wav", "doors.wav"}, "not ticked, leaving for the last stop: the doors last");
+    check(turned.departure_files(5) == Files{"doors.wav", "next.wav", "z.wav", "terminus.wav"} && turned.doors_can_lead(5),
+          "leaving for the last stop: the doors first, and none after конечная");
     check(turned.welcome_files() == usual.welcome_files() && turned.arrival_files(1) == usual.arrival_files(1) &&
               turned.arrival_files(5) == usual.arrival_files(5) && turned.terminus_files() == usual.terminus_files() &&
               turned.terminus_stop_files() == usual.terminus_stop_files(),
-          "the welcome, the arrivals and the last stop's: the same");
+          "the welcome, the arrivals and the last stop's others: the same");
+    // The last stop's own recording of leaving for it: whole it gives way with a "конечная" beside it only, of parts always.
+    {
+        auto last = stops;
+        last[5].approach = {"slz.wav"};
+        auto without = phrases;
+        without.terminus.clear();
+        SavpeDevice whole(last, along, phrases), alone(last, along, without);
+        last[5].approach = {"m_next.wav", "z.wav", "m_doors.wav"};
+        SavpeDevice parts(last, along, without);
+        for (auto* d : {&whole, &alone, &parts}) d->set_doors_first(true);
+        check(whole.departure_files(5) == Files{"doors.wav", "next.wav", "z.wav", "terminus.wav"}, "the last stop's whole recording gives way to all four parts");
+        check(alone.departure_files(5) == Files{"slz.wav"} && !alone.doors_can_lead(5), "no «конечная» beside it: the recording as it is");
+        check(parts.departure_files(5) == Files{"doors.wav", "next.wav", "z.wav"}, "the installed line's, of parts: turned with no «конечная»");
+    }
     // Phrases that are not there: no doors, nothing to turn; no "следующая",
     // the doors and the name (but never instead of a whole recording).
     auto some = phrases;

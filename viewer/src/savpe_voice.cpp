@@ -349,11 +349,11 @@ void SavpeVoice::make(const Setup& setup, const simulation::TrackNetwork& networ
     device_.set_left_out(std::move(left_out));
     device_.set_express(express);
     // "Двери закрываются" before the next stop: how many of the leavings
-    // can (the last stop's are never turned, a whole recording is as it is).
+    // can (a whole recording is as it is).
     if (timetable && timetable->doors_first && !silent()) {
         device_.set_doors_first(true);
         std::size_t turned = 0, said = 0;
-        for (std::size_t i = 1; i + 1 < device_.stops().size(); ++i) {
+        for (std::size_t i = 1; i < device_.stops().size(); ++i) {
             turned += device_.doors_can_lead(i) ? 1 : 0;
             said += device_.departure_files(i).empty() ? 0 : 1;
         }

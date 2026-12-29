@@ -244,16 +244,15 @@ int main() {
         std::string log;
         const std::string usual = "следующая.wav Bravo.wav двери закрываются.wav | следующая.wav Charlie.wav двери закрываются.wav | "
                                   "следующая.wav Delta.wav конечная.wav двери закрываются.wav | ";
-        const std::string last = "следующая.wav Delta.wav конечная.wav ";
+        const std::string last = "следующая.wav Delta.wav конечная.wav | ";
         const auto main_voice = told("", false, log);
         check(main_voice == usual && log.find("анна") == std::string::npos, "nothing chosen: as it was: " + main_voice);
         const auto turned = told("", true, log);
-        check(turned == "двери закрываются.wav следующая.wav Bravo.wav | двери закрываются.wav следующая.wav Charlie.wav | " + last + "двери закрываются.wav | ",
-              "the doors first, not to the last stop: " + turned);
-        check(log.find("2 of 2") != std::string::npos, "the log tells how many: " + log);
+        check(turned == "двери закрываются.wav следующая.wav Bravo.wav | двери закрываются.wav следующая.wav Charlie.wav | двери закрываются.wav " + last,
+              "the doors first, to the last stop too: " + turned);
+        check(log.find("3 of 3") != std::string::npos, "the log tells how many: " + log);
         const auto anna = told("Анна", true, log);
-        check(anna == "анна/двери закрываются.wav следующая.wav анна/Bravo.wav | анна/двери закрываются.wav следующая.wav Charlie.wav | " + last +
-                          "анна/двери закрываются.wav | ",
+        check(anna == "анна/двери закрываются.wav следующая.wav анна/Bravo.wav | анна/двери закрываются.wav следующая.wav Charlie.wav | анна/двери закрываются.wav " + last,
               "another voice, the main one's for what it lacks: " + anna);
         check(log.find("«Анна», 1 stops of 4") != std::string::npos, "the log tells the voice: " + log);
         check(arrivals == "3 3 " && log.find("not announced: ") == std::string::npos, "arriving, the next stop announced: " + arrivals);

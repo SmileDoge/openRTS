@@ -516,13 +516,15 @@ given one in the timetable maker (stage 4).
   этого маршрута здесь нет: играет основной.`
 
 "Двери закрываются" may come first: leaving a stop, "двери закрываются" +
-"следующая" + the next stop's name (`SavpeDevice::set_doors_first`). Only
-the ordinary departures: the welcome, the arrivals and everything of the
-last stop (leaving for it too: "следующая", its name, "конечная", "двери
-закрываются") stay as they are. With the three parts there, they are said
-instead of `сл<stop>.wav`; a stop that has a whole recording alone, own or
-installed, keeps its order (`doors_can_lead`). The log: `САВПЭ: поезд 6101:
-«двери закрываются» до следующей остановки — отправлений 13 из 14`.
+"следующая" + the next stop's name (`SavpeDevice::set_doors_first`).
+Leaving for the last stop too, with "конечная" after its name and no doors
+at the end (testers, 2026-12-29). Only the departures: the welcome, the
+arrivals and the last stop's other announcements stay as they are. With the
+three parts there, they are said instead of `сл<stop>.wav` (the last
+stop's: with `конечная.wav` there too, as the whole recording may say it); a
+stop that has a whole recording alone, own or installed, keeps its order
+(`doors_can_lead`). The log: `САВПЭ: поезд 6101: «двери закрываются» до
+следующей остановки — отправлений 13 из 14`.
 
 Arriving, the stop's name may be said alone (2026-12-28, testers;
 `SavpeDevice::set_arrival_alone`, off): without "следующая" and the next

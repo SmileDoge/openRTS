@@ -451,8 +451,9 @@ cargo, and takes only what suits it:
 - For a car of your own: a `WagonType` in `RTSCargoCustom.dat` with
   `LoadingType ( TANK_OIL )` in place of `LIQUID` and `GAS`.
 - A cargo has the words beside its `LIQUID` or `GAS`: `LoadingType ( LIQUID
-  TANK_FOOD )`. A liquid without them goes only into tanks for nothing in
-  particular.
+  TANK_FOOD )`. A liquid of your own without them goes only into tanks for
+  nothing in particular; RTS's built-in ones openRTS has marked itself, by the
+  table above.
 - It is checked wherever the loading type was: the rack, a consist's cargo
   from the `.con` and the consist editor, the cargo given when a train is
   placed, the industries. A cargo a car already has (in a save) stays, and
