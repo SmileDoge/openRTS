@@ -66,8 +66,8 @@ struct Yard {
         }
         pickups.push_back(std::move(p));
     }
-    [[nodiscard]] industry::Industries build(const simulation::TrackNetwork& net, const std::vector<formats::CargoObject>& objects = {}) const {
-        return {net, pickups, tracks, formats::CargoKinds{}, objects};
+    [[nodiscard]] industry::Industries build(const simulation::TrackNetwork& net, const std::vector<formats::CargoObject>& objects = {}, const formats::CargoKinds& kinds = {}) const {
+        return {net, pickups, tracks, kinds, objects};
     }
 };
 

@@ -110,7 +110,7 @@ void test_kinds(const formats::CargoKinds& kinds, const std::string& whose, cons
         if (cargo) std::printf("  %-15s %s  %-22s %s\n", kind.id.c_str(), std::string(code).c_str(), (kind.russian_name.empty() ? kind.name : kind.russian_name).c_str(), std::string(cargo->name).c_str());
     }
     std::printf("%s: %zu kinds with a code, %zu without\n", whose.c_str(), with, without);
-    if (all) check(with == 44 && without == uncoded.size(), whose + ": forty-four of fifty-three have a code");
+    if (all) check(with == 53 && without == uncoded.size(), whose + ": fifty-three of sixty-two have a code");
 }
 
 void test_kinds() {
@@ -121,7 +121,7 @@ void test_kinds() {
     check(etsng::code_of_kind("COAL") == "161005" && etsng::code_of_kind("coal") == "161005" && etsng::code_of_kind("ash") == "235035" && etsng::code_of_kind("").empty() &&
               etsng::code_of_kind("unnamed").empty(),
           "a kind's id in any case");
-    check(etsng::kinds_of_code("161005") == std::vector<std::string_view>{"coal"} && etsng::kinds_of_code("011005").empty() && etsng::kinds_of_code("").empty(),
+    check(etsng::kinds_of_code("161005") == std::vector<std::string_view>{"coal"} && etsng::kinds_of_code("011005") == std::vector<std::string_view>{"WHEAT"} && etsng::kinds_of_code("018023").empty() && etsng::kinds_of_code("").empty(),
           "a code of a kind, a code the game has none for");
     check(etsng::kinds_of_code("191068").size() == 2, "both of the game's shales are the one of the classifier");
 }

@@ -3,7 +3,9 @@
 // suit a car, where it goes next. With an installation: Kuban's.
 #include <algorithm>
 #include <cmath>
+#include <fstream>
 #include <iostream>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <vector>
@@ -180,6 +182,55 @@ void test_names() {
     check(all.suits(at("Мельница п.5 (выгр. муки)"), boxes("muka"), Action::unload) == Fit::sure
               && all.suits(at("Мельница п.5 (выгр. муки)"), boxes("mebel"), Action::unload) == Fit::other,
           "flour by the cargo object's name");
+}
+
+// The grain kinds openRTS ships (packs/cargo): where grain is unloaded each of
+// them is, an elevator takes the seeds and the bran too, and RTS's own grain
+// goes everywhere it went. «Горох» is no «городской склад».
+void test_grain() {
+    const auto net = station();
+    std::ifstream file(OPENRTS_SOURCE_DIR "/packs/cargo/TRAINS/TRAINSET/DEFAULT/openRTSCargo.dat", std::ios::binary);
+    formats::CargoKinds kinds;
+    check(kinds.add_own(std::string{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()}) > 0, "the shipped kinds");
+    Yard y;
+    y.track("Порт п.1 (выгр. зерна)", 1, 100, 200);
+    y.pickup(13, {1}, 150);
+    y.track("Мельница п.2 (выгр. ржи)", 1, 600, 700);
+    y.pickup(13, {1}, 650);
+    y.track("Завод п.3 (выгр. подсолнечника)", 1, 800, 900);
+    y.pickup(13, {1}, 850);
+    y.track("База п.4 (городской склад, выгр. угля)", 4, 100, 200);
+    y.pickup(13, {4}, 150);
+    y.track("Комбинат п.5 (комбикорм, выгрузка)", 4, 500, 600);
+    y.pickup(13, {4}, 550);
+    y.track("Маслозавод п.6 (выгр. гороха)", 4, 800, 900);
+    y.pickup(13, {4}, 850);
+    const auto all = y.build(*net, {}, kinds);
+    const auto goes = [&](const char* id, const char* key) {
+        const auto* k = kinds.find(id);
+        const auto at = all.find(key);
+        check(k && at, std::string(id) + ", " + key + ": known");
+        return k && at && all.suits(*at, industry::CarSpec{.loading = k->loading, .loads = {{.kind = k->code, .loading = k->loading}}}, Action::unload) == Fit::sure;
+    };
+    for (const char* id : {"grain", "WHEAT", "RYE", "BARLEY", "CORN", "PEAS"}) {
+        check(goes(id, "Порт п.1 (выгр. зерна)"), std::string(id) + ": where grain is unloaded");
+        check(goes(id, "Комбинат п.5 (комбикорм, выгрузка)"), std::string(id) + ": to the feed mill");
+        check(!goes(id, "База п.4 (городской склад, выгр. угля)"), std::string(id) + ": not to a town's coal");
+    }
+    check(!goes("SUNFLOWER", "Порт п.1 (выгр. зерна)") && goes("SUNFLOWER", "Завод п.3 (выгр. подсолнечника)"), "sunflower seeds: to where they are named");
+    check(goes("RYE", "Мельница п.2 (выгр. ржи)") && goes("grain", "Мельница п.2 (выгр. ржи)") && !goes("WHEAT", "Мельница п.2 (выгр. ржи)"), "rye: it and the maps' plain grain");
+    check(goes("PEAS", "Маслозавод п.6 (выгр. гороха)") && !goes("RYE", "Маслозавод п.6 (выгр. гороха)"), "peas");
+    check(goes("OILMEAL", "Комбинат п.5 (комбикорм, выгрузка)") && goes("BRAN", "Комбинат п.5 (комбикорм, выгрузка)"), "a feed mill: the meal and the bran");
+    Yard e;
+    e.track("Мыски п.2 (элеватор, выгрузка)", 1, 100, 200);
+    e.pickup(13, {1}, 150);
+    const auto elevator = e.build(*net, {}, kinds);
+    const auto at = elevator.find("Мыски п.2 (элеватор, выгрузка)");
+    for (const char* id : {"grain", "WHEAT", "RYE", "BARLEY", "CORN", "PEAS", "BRAN", "SUNFLOWER", "RAPESEED"}) {
+        const auto* k = kinds.find(id);
+        check(at && k && elevator.suits(*at, industry::CarSpec{.loading = k->loading, .loads = {{.kind = k->code, .loading = k->loading}}}, Action::unload) == Fit::sure,
+              std::string(id) + ": to an elevator");
+    }
 }
 
 // A trestle whose file names what it takes (simulation::Pickup::takes): no other cargo goes there, by hand neither.
@@ -455,6 +506,7 @@ int main(int argc, char* argv[]) {
         test_labels();
         test_model();
         test_names();
+        test_grain();
         test_limited();
         test_destinations();
         test_terminal();

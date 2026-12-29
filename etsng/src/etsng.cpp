@@ -111,7 +111,9 @@ constexpr KindCode kind_codes[] = {
     {"SINTER", "141016"},     {"OILCAKE", "542050"},    {"KEROSENE", "212009"},       {"BITUMEN", "222073"},  {"LIQUIDNITROGEN", "488015"},
     {"METHANOL", "721484"},   {"VEGETABLEOIL", "556301"}, {"SYRUP", "515138"},        {"MILK", "551007"},     {"WINE", "591042"},
     {"AMMONIA", "488161"},    {"PELLETS", "141114"},    {"STONE", "232153"},          {"SUGARBEET", "044009"}, {"BEETPULP", "542072"},
-    {"LIMESTONE", "232130"},  {"CLINKER", "245003"},
+    {"LIMESTONE", "232130"},  {"CLINKER", "245003"},      {"WHEAT", "011005"},         {"RYE", "012008"},       {"BARLEY", "014003"},
+    {"CORN", "015006"},       {"PEAS", "018038"},       {"OILMEAL", "542224"},        {"BRAN", "505032"},     {"SUNFLOWER", "021098"},
+    {"RAPESEED", "021083"},
 };
 
 [[nodiscard]] bool same_id(const std::string_view a, const std::string_view b) {

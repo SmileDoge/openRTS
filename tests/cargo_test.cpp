@@ -254,7 +254,7 @@ void shipped_kinds() {
     const std::string bytes{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
     CargoKinds kinds;
     std::string error;
-    check(kinds.add_own(bytes, &error) == 29 && error.empty(), "openRTSCargo.dat: twenty-nine kinds (" + error + ")");
+    check(kinds.add_own(bytes, &error) == 38 && error.empty(), "openRTSCargo.dat: thirty-eight kinds (" + error + ")");
     const auto* oilcake = kinds.find("OILCAKE");
     check(oilcake && oilcake->russian_name == "Жмых" && near(oilcake->density, 600.0f) && oilcake->loading == cargo_pile &&
               oilcake->texture == "oRTSCargo_oilcake",
@@ -264,7 +264,8 @@ void shipped_kinds() {
     int code = 1000;
     for (const char* id : {"ASH", "CLAY", "GYPSUM", "SHALE", "GLASSSHARDS", "WOODCHIPS", "SALT", "PORODA", "COKE", "SLAG", "CASTIRON", "SINTER", "OILCAKE",
                            "KEROSENE", "BITUMEN", "LIQUIDNITROGEN", "METHANOL", "RESIN", "VEGETABLEOIL", "SYRUP", "MILK", "WINE", "AMMONIA",
-                           "PELLETS", "STONE", "SUGARBEET", "BEETPULP", "LIMESTONE", "CLINKER"}) {
+                           "PELLETS", "STONE", "SUGARBEET", "BEETPULP", "LIMESTONE", "CLINKER",
+                           "WHEAT", "RYE", "BARLEY", "CORN", "PEAS", "OILMEAL", "BRAN", "SUNFLOWER", "RAPESEED"}) {
         const auto* kind = kinds.find(id);
         check(kind && kind->code == code, std::string(id) + " keeps its number");
         ++code;
@@ -276,6 +277,16 @@ void shipped_kinds() {
         const auto* kind = kinds.find(id);
         check(kind && kind->russian_name == name && near(kind->density, density) && kind->loading == cargo_pile, std::string(id) + ": its name, its density, a pile");
     }
+    // The nine grain ones of the same day; RTS's own grain stays beside them.
+    for (const auto& [id, name, density] : {std::tuple{"WHEAT", "Пшеница", 770.0f}, std::tuple{"RYE", "Рожь", 720.0f}, std::tuple{"BARLEY", "Ячмень", 650.0f},
+                                            std::tuple{"CORN", "Кукуруза", 750.0f}, std::tuple{"PEAS", "Горох", 800.0f}, std::tuple{"OILMEAL", "Шрот", 600.0f},
+                                            std::tuple{"BRAN", "Отруби", 300.0f}, std::tuple{"SUNFLOWER", "Семена подсолнечника", 400.0f},
+                                            std::tuple{"RAPESEED", "Рапс", 670.0f}}) {
+        const auto* kind = kinds.find(id);
+        check(kind && kind->russian_name == name && near(kind->density, density) && kind->loading == cargo_pile, std::string(id) + ": its name, its density, a pile");
+        check(kind && kind->texture.starts_with("oRTSCargo_") && kind->texture_instead == "RTSCargo_grain", std::string(id) + ": its texture, RTS's grain till there is one");
+    }
+    check(kinds.find("grain") && kinds.find("grain")->code == 51 && kinds.find("CLINKER")->texture_instead.empty(), "RTS's grain as it was; no second texture where none is named");
     const auto* kerosene = kinds.find("kerosene");
     const auto* ammonia = kinds.find("ammonia");
     check(kerosene && kerosene->loading == (cargo_liquid | cargo_tank_oil) && near(kerosene->density, 800.0f) && kerosene->russian_name == "Керосин", "kerosene: a liquid, 800 kg/m³");

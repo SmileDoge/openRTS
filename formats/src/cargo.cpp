@@ -286,7 +286,9 @@ std::size_t CargoKinds::add_own(std::string_view bytes, std::string* error) {
         if (!kind.loading) kind.loading = cargo_pile;
         kind.texture = text(node->child("texture"));
         if (kind.texture.empty()) kind.texture = "oRTSCargo_" + lower_ascii(id);
-        if (const auto dot = kind.texture.rfind('.'); dot != std::string::npos) kind.texture.erase(dot);
+        kind.texture_instead = text(node->child("texture"), 1);
+        for (auto* stem : {&kind.texture, &kind.texture_instead})
+            if (const auto dot = stem->rfind('.'); dot != std::string::npos) stem->erase(dot);
         kind.own = true;
         kinds_.push_back(std::move(kind));
         ++added;

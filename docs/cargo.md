@@ -357,7 +357,9 @@ reaches, named by the siding's label. «Карьер п.3 (погр. щебня)
 place «Карьер», track 3, which loads; pickups of one station and purpose
 are one place («пути 1–4»). A trestle or a crane names no cargo in its
 file, and a rack's is often not the label's, so the label's word decides
-what is unloaded there. Not places for cars: locomotives' equipping and
+what is unloaded there: «зерно» is RTS's grain and openRTS's wheat, rye, barley,
+corn and peas, «элеватор» these, bran and the two seeds, «комбикорм» the
+cereals, the meal and the bran. Not places for cars: locomotives' equipping and
 fuel, depots, washing, platforms, main tracks. A pickup by a track whose
 label says no work is taken only when nothing surer suits.
 `openrts-industry-check <installation> <route>` prints a route's places.
@@ -440,12 +442,15 @@ to its places on the track.
   `TRAINS/TRAINSET/DEFAULT/openRTSCargo.dat` (its pack
   `PACKS/openrts-cargo.zip`; a mod may hold another): `Cargo ( ID ( ASH )
   Name ( "Ash" ) RussianName ( "Зола" ) Density ( 1000 ) Pile ( 0.3 )
-  LoadingType ( PILE ) Texture ( oRTSCargo_ash ) )`. Twenty-nine come with
-  openRTS (the testers' densities): nineteen poured, ash, clay, gypsum,
+  LoadingType ( PILE ) Texture ( oRTSCargo_ash ) )`. Thirty-eight come with
+  openRTS (the testers' densities): twenty-eight poured, ash, clay, gypsum,
   shale, glass shards, wood chips, salt, ore-bearing rock, coke, slag, cast
   iron, sinter, oilcake and, since 2026-12-29, iron ore pellets `PELLETS`,
   rubble stone `STONE`, sugar beet `SUGARBEET`, beet pulp `BEETPULP`, limestone
-  `LIMESTONE`, cement clinker `CLINKER`; nine
+  `LIMESTONE`, cement clinker `CLINKER`, and nine of grain: `WHEAT`, `RYE`,
+  `BARLEY`, `CORN`, `PEAS`, `OILMEAL` (oilseed meal), `BRAN`, `SUNFLOWER`
+  (its seeds), `RAPESEED`. RTS's own `GRAIN` stays as it was, for the content
+  that names it and for a grain loader with no cargo named. Nine
   liquids (LIQUID, since 2026-12-27), `KEROSENE`,
   `BITUMEN`, `LIQUIDNITROGEN`, `METHANOL`, `RESIN`, `VEGETABLEOIL`, `SYRUP`,
   `MILK`, `WINE`; and a gas (GAS), `AMMONIA`. The liquid racks (5, 7, 16) fill
@@ -464,6 +469,9 @@ to its places on the track.
   openRTS's own poured ones have theirs in the same pack (512 x 512, from a
   community pack for gondola cars: `packs/cargo/CREDITS.txt`); one of the same name in the
   installation or a mod replaces it.
+  A second name in `Texture ( oRTSCargo_wheat RTSCargo_grain )` is what is drawn
+  while there is no file of the first: the nine of grain have no textures of
+  their own yet and look like RTS's grain.
 - Cargo objects: `TRAINS/OBJECTS/RTSObjects.dat`, then the route's (one
   with the same ID replaces the global one); their shapes in
   `TRAINS/OBJECTS/CARGO`, `TRAINS/OBJECTS`, `GLOBAL/SHAPES`.
@@ -523,9 +531,10 @@ the server: there is no file of it beside the programs.
 - **The search**: by the beginning of a code, or by words of the name in any
   order, whole or not, any case, ё or е. First the cargo called just so, then
   those that begin so, then the others.
-- **The game's kinds:** 44 of the 53 have a code (`etsng.cpp`, `kind_codes`):
+- **The game's kinds:** 53 of the 62 have a code (`etsng.cpp`, `kind_codes`):
   coal is 161005, cement 281000. Where the classifier has no item of just that
-  name, it is its "not named elsewhere": grain 018057, gravel 232431.
+  name, it is its "not named elsewhere": grain 018057, gravel 232431,
+  oilseed meal 542224, bran 505032, rapeseed 021083 (the oil seeds').
   Limestone is the building one, 232130 (for fluxing it has its own, 291035).
   Without a code are ore (of what metal is not said), ore-bearing rock, resin, and what
   is no cargo of the classifier: electricity, mail, food, luggage, a message;

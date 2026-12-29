@@ -76,7 +76,10 @@ struct NamedCargo {
 
 // The beginnings of the words that name RTS's own kinds, Russian and
 // Ukrainian («ё» written «е»). openRTS's kinds are known by their
-// RussianName, the cargo objects by their names.
+// RussianName, the cargo objects by their names. The grain kinds of openRTS
+// are here too: by RussianName «горох» would be the «городской склад», and
+// «зерно», «элеватор» mean all of them. RTS's own grain is any cereal: the
+// loaders of the maps pour it whatever their labels say.
 struct Word {
     std::string_view beginning;
     std::vector<std::string_view> kinds;
@@ -100,11 +103,25 @@ const std::vector<Word>& words() {
         {"гравій", {"gravel"}},
         {"гальк", {"gravel"}},
         {"балласт", {"gravel"}},
-        {"зерн", {"grain"}},
-        {"пшениц", {"grain"}},
-        {"элеватор", {"grain"}},
-        {"елеватор", {"grain"}},
-        {"комбикорм", {"grain"}},
+        {"зерн", {"grain", "WHEAT", "RYE", "BARLEY", "CORN", "PEAS"}},
+        {"элеватор", {"grain", "WHEAT", "RYE", "BARLEY", "CORN", "PEAS", "BRAN", "SUNFLOWER", "RAPESEED"}},
+        {"елеватор", {"grain", "WHEAT", "RYE", "BARLEY", "CORN", "PEAS", "BRAN", "SUNFLOWER", "RAPESEED"}},
+        {"комбикорм", {"grain", "WHEAT", "RYE", "BARLEY", "CORN", "PEAS", "OILMEAL", "BRAN"}},
+        {"пшениц", {"grain", "WHEAT"}},
+        {"рожь", {"grain", "RYE"}},
+        {"ржи", {"grain", "RYE"}},
+        {"ячмен", {"grain", "BARLEY"}},
+        {"ячмін", {"grain", "BARLEY"}},
+        {"кукуруз", {"grain", "CORN"}},
+        {"кукурудз", {"grain", "CORN"}},
+        {"горох", {"grain", "PEAS"}},
+        {"шрот", {"OILMEAL"}},
+        {"отруб", {"BRAN"}},
+        {"висівк", {"BRAN"}},
+        {"подсолнечник", {"SUNFLOWER"}},
+        {"соняшник", {"SUNFLOWER"}},
+        {"рапс", {"RAPESEED"}},
+        {"ріпак", {"RAPESEED"}},
         {"цемент", {"cement"}},
         {"руд", {"ore", "iron_ore"}},
         {"удобрен", {"fertilizer"}},
@@ -141,6 +158,17 @@ const std::vector<Word>& words() {
     return list;
 }
 
+// Whether the table names the kind: then its RussianName is not looked at.
+bool in_words(const formats::CargoKind& kind) {
+    static const auto listed = [] {
+        std::vector<std::string_view> ids;
+        for (const auto& word : words())
+            for (const auto id : word.kinds) add_once(ids, id);
+        return ids;
+    }();
+    return std::find(listed.begin(), listed.end(), kind.id) != listed.end();
+}
+
 // What a word of a bulk loader's or a rack's label turned out to be on this
 // route: «погр. торфа» pours ore, so «выгр. торфа» takes it.
 using Learned = std::vector<std::pair<std::string, std::uint16_t>>;
@@ -159,7 +187,7 @@ NamedCargo named_cargo(const std::vector<std::string>& said, const std::uint32_t
             out.loading |= word.loading & loading;
         }
         for (const auto& kind : kinds.all()) {
-            if (kind.own && !kind.russian_name.empty() && same_word(w, lower(kind.russian_name))) take(&kind, out.kinds);
+            if (kind.own && !kind.russian_name.empty() && !in_words(kind) && same_word(w, lower(kind.russian_name))) take(&kind, out.kinds);
         }
         for (const auto& [name, kind] : learned)
             if (same_word(w, name)) take(kinds.find(kind), out.as_loaded);

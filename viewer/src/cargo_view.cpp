@@ -221,10 +221,13 @@ const formats::CargoObject* CargoCatalog::object(std::string_view id) const {
 std::optional<core::VirtualPath> CargoCatalog::texture(const formats::CargoKind& kind) const {
     if (const auto found = textures_.find(kind.code); found != textures_.end()) return found->second;
     std::optional<core::VirtualPath> result;
-    for (const char* tail : {"1.ace", ".ace", "1.png", ".png", "1.dds", ".dds"}) {
-        if (const auto path = core::VirtualPath::parse("GLOBAL/TEXTURES/" + kind.texture + tail); path && assets::exists(*vfs_, *path)) {
-            result = path;
-            break;
+    for (const auto& stem : {kind.texture, kind.texture_instead}) {
+        if (result || stem.empty()) continue;
+        for (const char* tail : {"1.ace", ".ace", "1.png", ".png", "1.dds", ".dds"}) {
+            if (const auto path = core::VirtualPath::parse("GLOBAL/TEXTURES/" + stem + tail); path && assets::exists(*vfs_, *path)) {
+                result = path;
+                break;
+            }
         }
     }
     // None of its own (RTS ships coal, grain, gravel, sand, ore and slate):

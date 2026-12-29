@@ -60,6 +60,7 @@ struct CargoKind {
     float pile = 1.0f;        // pile shape factor (RTS 0x50D1F0)
     std::uint32_t loading{};  // how it is carried (CargoLoading bits)
     std::string texture;      // the texture's stem: RTSCargo_coal, oRTSCargo_ash
+    std::string texture_instead; // the stem drawn while there is no file of `texture`; mostly empty
     bool own = false;         // openRTS's, not RTS's
 };
 
