@@ -272,7 +272,10 @@ Industries::Industries(const simulation::TrackNetwork& network, std::vector<Plac
     std::vector<std::vector<std::uint16_t>> limited(pickups_.size()); // a trestle for given cargoes: theirs
     for (std::size_t i = 0; i < pickups_.size(); ++i) {
         const simulation::Pickup pickup(pickups_[i].description, kinds);
-        poured[i] = pickup.cargo();
+        // A rack for loading and unloading (16) that names no cargo pours oil, as RTS: that says nothing
+        // of the place (Pavlovsk's stand at «слив керосина», «ГАЗ»).
+        const auto& file = pickups_[i].description;
+        poured[i] = file.type == 16 && file.cargo.empty() ? nullptr : pickup.cargo();
         limited[i] = pickup.takes();
         std::sort(limited[i].begin(), limited[i].end());
     }

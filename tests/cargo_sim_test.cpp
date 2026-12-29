@@ -181,6 +181,33 @@ void bulk_loading() {
     oil.toggle(true);
     oil.step(1.0f, tankers);
     check(tanker.empty(), "Ctrl+Num3 drains it");
+
+    // A rack whose file names no cargo pours its type's (rts1.exe 0x4E4208),
+    // and any rack drains any tank: a gas tank at an oil rack.
+    {
+        const auto poured = [&](const std::uint16_t type) {
+            formats::PickupDescription plain;
+            plain.type = type;
+            plain.speed = 100.0f;
+            const simulation::Pickup unnamed(plain, kinds);
+            return unnamed.cargo() ? unnamed.cargo()->id : std::string{};
+        };
+        check(poured(5) == "water" && poured(7) == "diesel" && poured(16) == "oil", "racks 5, 7, 16 without a CargoType: water, diesel, oil");
+        formats::WagonCargoDescription gas_tank = tank;
+        gas_tank.loading = formats::cargo_tank_gas;
+        simulation::CarCargo gas(&gas_tank, {3.0f, 4.0f, 10.0f});
+        gas.move_bulk(*kinds.find("gas"), 5.0f, 0);
+        std::vector<simulation::PickupCar> at_rack{{.cargo = &gas, .area = 0, .in_reach = true}};
+        formats::PickupDescription plain;
+        plain.type = 16;
+        plain.speed = 100.0f;
+        simulation::Pickup rack16(plain, kinds);
+        rack16.toggle(false);
+        rack16.toggle(false);
+        check(rack16.step(1.0f, at_rack).unsuitable && near(gas.bulk_volume(), 5.0f), "no oil into a gas tank");
+        rack16.toggle(true);
+        check(!rack16.step(1.0f, at_rack).unsuitable && near(gas.bulk_volume(), 4.0f), "but its gas is drained there");
+    }
     std::vector<simulation::PickupCar> hoppers{{.cargo = &car, .area = 1, .in_reach = true}};
     simulation::Pickup grain_on_tank(coal_loader, kinds);
     grain_on_tank.toggle(false);

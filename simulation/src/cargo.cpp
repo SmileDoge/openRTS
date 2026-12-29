@@ -586,6 +586,7 @@ Pickup::Pickup(formats::PickupDescription description, const formats::CargoKinds
         case 10: cargo_ = kinds.find("sand"); break;
         case 5: cargo_ = kinds.find("water"); break;
         case 7: cargo_ = kinds.find("diesel"); break;
+        case 16: cargo_ = kinds.find("oil"); break; // rts1.exe 0x4E4208
         default: break;
         }
     }
@@ -800,7 +801,9 @@ PickupStep Pickup::step(float dt, std::span<PickupCar> cars) {
             look.cost = 1.0f;
         } else if (cargo_ && (bulk || liquid)) {
             look.service = draining ? Service::drain : Service::load;
-            look.suitable = car.cargo && car.cargo->loadable() && (car.cargo->loading() & cargo_->loading) != 0;
+            // Any rack drains any tank, whatever it pours itself.
+            const auto takes = draining ? std::uint32_t{formats::cargo_tank} : cargo_->loading;
+            look.suitable = car.cargo && car.cargo->loadable() && (car.cargo->loading() & takes) != 0;
             look.moving = !in_range(car);
             look.scale = liquid ? 0.01f : 1.0f;
             look.cost = look.service == Service::load && cargo_->density > 0.0f ? cargo_->density : 0.0f;

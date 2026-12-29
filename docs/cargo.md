@@ -21,7 +21,8 @@ grows with its load, so the train feels it.
   several points it pours into a car at each ("Several points").
 - **A rack** (5, 7, 16) fills a tank at a hundredth of its speed, as
   RTS, a tank at each of its points; Ctrl+Num3 drains them (then it is
-  ready again, not filling them by itself).
+  ready again, not filling them by itself), whatever is in them. Without
+  a CargoType it pours, as RTS: 5 water, 7 diesel, 16 oil.
 - **Fuel and sand** (rts1.exe 0x4E59A0): a diesel rack (7) fills a
   diesel locomotive's tank at PickupSpeed l/s up to its `.eng`'s
   MaxDieselLevel (5000 l when none, as RTS's DLL host), a sand box (10)
