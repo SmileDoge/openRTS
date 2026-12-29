@@ -114,6 +114,8 @@ struct SignalConfig {
     std::vector<SignalLightColour> colours;
     std::vector<SignalType> types;
     std::vector<SignalShape> shapes;
+    // The script files taken, of one kind: openRTS's own (ORTS_ScriptFile)
+    // when there are any, else RTS's (RTS_ScriptFile), else ScriptFile.
     std::vector<std::string> script_files;
     bool shunting_auto_mode = false; // RTS_ShuntingAutoMode
     std::vector<std::string> warnings;

@@ -3,6 +3,7 @@
 #include <array>
 #include <cmath>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <memory>
 #include <string>
@@ -1673,10 +1674,45 @@ void test_uspensk_names(const std::filesystem::path& root) {
     }
 }
 
+// sigcfg.dat's script files for each simulator: openRTS's own alone, else
+// RTS's alone, else MSTS's.
+void test_script_files() {
+    const auto folder = std::filesystem::temp_directory_path() / "openrts_signal_test_scripts";
+    std::filesystem::remove_all(folder);
+    std::filesystem::create_directories(folder / "ROUTES" / "R");
+    // Each file the same script, giving a state of its own.
+    for (const auto& [name, state] : {std::pair{"sigscr.dat", "SIGASP_STOP"}, std::pair{"sigscr_RTS.dat", "SIGASP_APPROACH_1"}, std::pair{"own.dat", "SIGASP_CLEAR_2"}})
+        std::ofstream(folder / "ROUTES" / "R" / name, std::ios::binary)
+            << "  header line padding for the 32-character start of the search\nSCRIPT TestHead\n\textern float state;\n\tstate = " << state << ";\n";
+    core::Vfs vfs;
+    vfs.mount_directory(folder);
+    vfs.build_index();
+    const auto route = *core::VirtualPath::parse("ROUTES/R");
+    const std::string line = "ScriptFiles ( ScriptFile ( sigscr.dat ) )";
+    const auto assembly = [&](const std::string& files) {
+        auto text = test_config;
+        text.replace(text.find(line), line.size(), "ScriptFiles ( " + files + " )");
+        const auto config = formats::parse_signal_config(text);
+        check(config.ok(), "a sigcfg with " + files + ": " + config.error);
+        const auto scripts = formats::load_signal_scripts(vfs, route, config);
+        return scripts.messages.empty() ? scripts.assembly() : "message: " + scripts.messages.front();
+    };
+    const std::string msts = "ScriptFile ( sigscr.dat )", rts = "RTS_ScriptFile ( sigscr_RTS.dat )", own = "ORTS_ScriptFile ( own.dat )";
+    const auto a = assembly(msts), b = assembly(rts), c = assembly(own);
+    check(a != b && b != c && a != c && !a.starts_with("message") && !b.starts_with("message") && !c.starts_with("message"), "each kind of script file read by itself: " + a + b + c);
+    check(assembly(msts + rts) == b && assembly(rts + msts) == b, "RTS_ScriptFile before ScriptFile, in either order");
+    check(assembly(msts + rts + own) == c && assembly(own + rts + msts) == c && assembly(own + msts) == c, "ORTS_ScriptFile before both, in either order");
+    check(assembly(msts + "orts_scriptfile ( own.dat )") == c, "the kinds in any case of letters");
+    check(assembly(msts + "ORTS_ScriptFile ( none.dat )").starts_with("message: script file none.dat"), "a file that is not there: said, no other kind in its place");
+    std::error_code error;
+    std::filesystem::remove_all(folder, error);
+}
+
 } // namespace
 
 int main(int argc, char* argv[]) {
     test_compiler();
+    test_script_files();
     test_system();
     test_way_back(290.0, "the reverse point 10 m past the cars");
     test_way_back(400.0, "the reverse point under the cars");
