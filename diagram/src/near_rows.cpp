@@ -278,6 +278,18 @@ Rows::Rows(const Work& from, const std::vector<NearRuns>& near, const HeldFaults
             b.s_lo = std::min(b.s_lo, hi);
         }
     }
+    // What leads to a ladder ends at its first switch: the track that one sends off goes on from there in its row.
+    for (const auto& street : from.streets) {
+        const auto v = street.switches.front().node;
+        const auto e = from.nodes[v].ports[0];
+        const auto r = e == none ? none : from.edges[e].run;
+        if (r == none || piece_of[r] < 0) continue;
+        const auto& R = from.runs[r];
+        auto& p = pieces[static_cast<std::size_t>(piece_of[r])];
+        const double at = from.nodes[v].s;
+        if (std::abs(at - R.s_hi) < 1.0) p.s_hi = p.own_hi;
+        else if (std::abs(at - R.s_lo) < 1.0) p.s_lo = p.own_lo;
+    }
     const std::size_t N = pieces.size();
     for (const auto& p : pieces) {
         lowest = std::min(lowest, p.row);
@@ -592,6 +604,23 @@ void Rows::add_streets(const Work& from) {
         // What leads to it (a line, or the switch at the near end of a short way) comes the ladder's own way,
         // not over it and back; one that leaves a line which goes straight over its first switch may.
         const auto& first = street.switches.front();
+        // A short way with no number that leads to it from another switch: level into it, not a row off and back
+        // (testers 2026-12-29, Ильичёвская ГРЭС's 11 to 15).
+        if (const auto e = from.nodes[first.node].ports[0]; e != none && from.edges[e].run != none) {
+            const auto r = from.edges[e].run;
+            const auto& R = from.runs[r];
+            const auto far = R.first == first.node ? R.last : R.first;
+            const int here = piece_of[r], there = piece_of[first.run];
+            if (here >= 0 && there >= 0 && here != there && R.track < 0 && far != first.node && from.nodes[far].kind == Node::Kind::switch_ &&
+                from.nodes[far].ports[0] != R.edges.front() && from.nodes[far].ports[0] != R.edges.back()) {
+                Pair p;
+                p.below = here;
+                p.above = there;
+                p.order = false;
+                p.step.emplace_back(0, hump_cost);
+                terms.push_back(std::move(p));
+            }
+        }
         if (const auto e = from.nodes[first.node].ports[0]; first.side != 1 && e != none && from.edges[e].run != none) {
             const auto r = from.edges[e].run;
             const auto& R = from.runs[r];

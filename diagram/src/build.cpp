@@ -1503,7 +1503,7 @@ Drawing draw(const Work& prepared, const Report& found, const std::vector<std::v
                 auto& at = part.switches;
                 const auto off = std::find_if(at.rbegin(), at.rend(), [&](const auto& y) { return x.nodes[y.node].row != detail::street_row(x, y); });
                 at.erase(at.begin(), off.base());
-                return at.size() >= detail::least_ladder && detail::street_in_order(x, part) ? at.size() : 0;
+                return at.size() >= std::min(detail::least_ladder, s.switches.size()) && detail::street_in_order(x, part) ? at.size() : 0;
             };
             const auto count = [&](const std::vector<detail::Street>& all) {
                 return static_cast<std::size_t>(std::count_if(all.begin(), all.end(), [&](const auto& s) { return on_line(w, s) == s.switches.size(); }));
@@ -1514,7 +1514,10 @@ Drawing draw(const Work& prepared, const Report& found, const std::vector<std::v
             const auto beside = st.before < st.found ? detail::near_runs(start) : std::vector<detail::NearRuns>{};
             detail::HeldFaults held_streets;
             bool more_held = false; // the last drawing's faults, held for the next
-            long long least = detail::rows_cost(w, mains); // no drawing's rows cost more
+            const long long with_none = detail::rows_cost(w, mains); // no drawing's rows cost more
+            long long least = with_none;
+            // The ladders of the drawings kept, each as it was then and as it is now: none loses a switch to a later one.
+            std::vector<std::pair<detail::Street, detail::Street>> drawn;
             // `check`: up to the last solution only (lay_out), nothing kept of it.
             const auto draw_once = [&](const std::vector<detail::Street>& set, const bool check) {
                 detail::NearGapMoves moves;
@@ -1541,7 +1544,9 @@ Drawing draw(const Work& prepared, const Report& found, const std::vector<std::v
                 }
                 ++st.tries;
                 const bool labels = !check && (g_rep.labels_last > rep.labels_last || lamps_now > lamps);
+                const bool broken = std::any_of(drawn.begin(), drawn.end(), [&](const auto& s) { return on_line(g, s.second) < on_line(w, s.first); });
                 st.result = more                                         ? StreetResult::more_faults
+                            : broken                                     ? StreetResult::no_room
                             : labels                                     ? StreetResult::more_labels
                             : islands_over > detail::wide_islands(start) ? StreetResult::wider_islands
                             : cost > least                               ? StreetResult::dearer
@@ -1564,21 +1569,50 @@ Drawing draw(const Work& prepared, const Report& found, const std::vector<std::v
                 climbed = std::move(g_rows);
                 return true;
             };
-            bool done = st.before == st.found;
-            for (int attempt = 0; attempt < 3 && !done; ++attempt) {
-                done = draw_once(ladders, false);
-                if (st.result != StreetResult::more_faults || !more_held) break;
-            }
-            if (!done && ladders.size() > 1) {
-                std::vector<detail::Street> set;
-                for (const auto& s : ladders) {
-                    if (st.tries >= 12) break;
-                    set.push_back(s);
-                    if (!draw_once(set, true)) set.pop_back();
+            // The long ladders first, then those of two switches, then the switches by themselves (find_streets),
+            // each over the drawing the ones before gave: together a short one that does not pass took the
+            // long ones' places with it, and the drawings to try. Each time found anew: a way sent off to a
+            // shorter ladder's switch lies on that one's row, once it is drawn.
+            const auto straighten = [&](const std::size_t least_size, const std::size_t most_size, const std::size_t most_tries) {
+                std::vector<detail::Street> add, before_it;
+                for (const auto& s : detail::find_streets(start, least_size)) {
+                    const auto was = std::find_if(drawn.begin(), drawn.end(), [&](const auto& d) { return d.first.switches.front().node == s.switches.front().node; });
+                    if (was != drawn.end()) {
+                        was->second = s;
+                        before_it.push_back(s);
+                    } else if (s.switches.size() <= most_size) {
+                        add.push_back(s);
+                    }
                 }
-                least = detail::rows_cost(w, mains);
-                for (int attempt = 0; attempt < 3 && !set.empty() && !draw_once(set, false); ++attempt) set.pop_back();
-            }
+                if (count(add) == add.size()) return;
+                least = with_none;
+                auto set = before_it;
+                set.insert(set.end(), add.begin(), add.end());
+                bool done = false;
+                for (int attempt = 0; attempt < 3 && !done; ++attempt) {
+                    done = draw_once(set, false);
+                    if (st.result != StreetResult::more_faults || !more_held) break;
+                }
+                if (!done && add.size() > 1) {
+                    set = before_it;
+                    for (const auto& s : add) {
+                        if (st.tries >= most_tries) break;
+                        set.push_back(s);
+                        if (!draw_once(set, true)) set.pop_back();
+                    }
+                    least = with_none;
+                    for (int attempt = 0; attempt < 3 && set.size() > before_it.size() && !done; ++attempt) {
+                        done = draw_once(set, false);
+                        if (!done) set.pop_back();
+                    }
+                }
+                if (!done) return;
+                drawn.clear();
+                for (const auto& s : set) drawn.emplace_back(s, s);
+            };
+            straighten(3, detail::none, 12);
+            straighten(2, 2, st.tries + 8);
+            straighten(1, 1, st.tries + 8);
             st.straight = count(ladders);
             for (const auto& s : ladders) {
                 auto& at = st.ladders.emplace_back();
@@ -1799,8 +1833,8 @@ BuildResult build(const Slice& slice, const std::span<const Edit> edits, const B
     // (Work::join_slips), the lines that cross on site free of any order (Work::free_crossings: Околицы's
     // 40-32 kept past 38-28 had switch 28 drawn a column from 40 and their numbers by each other's switch);
     // side by side (a big station's drawing takes a second), the main lines stepping only where the first one's do.
-    // Of the ones with no more extra crossings, bad switches, overlaps, turns and steps of a main line or
-    // labels over one another than the first has, the one that costs the least, by its rows and those faults.
+    // Of the ones with no more extra crossings, bad switches and overlaps together, turns and steps of a main line
+    // or labels over one another than the first has, the one that costs the least, by its rows and those faults.
     Report::Slips slips;
     slips.found = w.slips.size();
     auto sets = slips_to_turn(w, mains, slips.better);
@@ -1811,7 +1845,8 @@ BuildResult build(const Slice& slice, const std::span<const Edit> edits, const B
     if (best.slips < w.slips.size() || pair) sets.emplace_back();
     slips.tries = sets.size();
     const std::set<std::pair<std::uint32_t, std::uint32_t>> joints(best.joints.begin(), best.joints.end());
-    const auto most_faults = std::make_tuple(best.result.report.extra_crossings, best.result.report.bad_switches, best.result.report.overlaps);
+    const std::size_t bad_or_over = best.result.report.bad_switches + best.result.report.overlaps;
+    const auto most_faults = std::make_tuple(best.result.report.extra_crossings, bad_or_over, bad_or_over);
     std::vector<std::future<Drawing>> others;
     for (std::size_t k = 0; k < sets.size(); ++k) {
         const auto& set = sets[k];
@@ -1836,7 +1871,7 @@ BuildResult build(const Slice& slice, const std::span<const Edit> edits, const B
             Drawing other = others[k].get();
             if (other.given_up) continue;
             const Report& r = other.result.report;
-            if (r.extra_crossings > as_is.extra_crossings || r.bad_switches > as_is.bad_switches || r.overlaps > as_is.overlaps ||
+            if (r.extra_crossings > as_is.extra_crossings || r.bad_switches + r.overlaps > bad_or_over ||
                 r.main_lines.turns > as_is.main_lines.turns || r.labels_last > as_is.labels_last || r.whole.overlaps > as_is.whole.overlaps ||
                 other.joints.size() > joints.size() || cost(other) >= least)
                 continue;

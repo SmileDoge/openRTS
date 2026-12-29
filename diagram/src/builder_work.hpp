@@ -152,7 +152,7 @@ struct BandItem {
 // the line goes on to the next switch by its other way. Drawn as one slanting line, each switch on the row
 // of the track it sends off (testers 2026-12-28, Краснодар-1's 37, 39, 45 and 59-75: some lay level, and
 // their tracks climbed from them one after another; its 47-53 «сделаны отлично»). streets.cpp.
-inline constexpr std::size_t least_ladder = 3; // its switches: four tracks
+inline constexpr std::size_t least_ladder = 2; // its switches: three tracks
 struct Street {
     struct Switch {
         std::uint32_t node = 0;
@@ -456,7 +456,9 @@ void near_gap_reasons(const Work& from, const std::vector<NearRuns>& near, const
 // streets.cpp
 // The station's ladders by the rows as they stand: three switches or more, the tracks they send off and
 // what is past the last one on rows one after another; no main line along one, no double slip in it.
-[[nodiscard]] std::vector<Street> find_streets(const Work& w);
+// The ones of `least` switches or more, a switch in one only, the longest first; `least` 1: the switches by
+// themselves too, entered from a line on the far side of both their ways.
+[[nodiscard]] std::vector<Street> find_streets(const Work& w, std::size_t least = 1);
 // The row a ladder's switch takes: of the way it sends off.
 [[nodiscard]] int street_row(const Work& w, const Street::Switch& s);
 // Its rows go one way all along, past the last switch too.

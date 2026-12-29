@@ -93,6 +93,17 @@ public:
         return found_[key] = std::move(best);
     }
 
+    // One switch by itself, entered from a line on the far side of both the ways it sends off (testers 2026-12-29,
+    // Березовский's tracks 10 and 11 past М7: «сделай просто двумя параллельными линиями» — the nearer one ran on in
+    // the line's row and went down to its own only at its end).
+    [[nodiscard]] bool alone(const Street& s) const {
+        if (s.switches.size() != 1) return false;
+        const auto& at = s.switches.front();
+        const auto lead = run_at(at.node, 0);
+        return lead != none && w_.runs[lead].unit >= 0 && w_.runs[at.run].unit >= 0 && run_at(at.node, at.side) == at.run &&
+               run_at(at.node, 3 - at.side) == s.last && (row(at.run) - row(lead)) * s.dir > 0;
+    }
+
 private:
     const Work& w_;
     std::vector<char> slip_;
@@ -112,13 +123,14 @@ bool street_in_order(const Work& w, const Street& street) {
     return true;
 }
 
-std::vector<Street> find_streets(const Work& w) {
+std::vector<Street> find_streets(const Work& w, const std::size_t least) {
     Finder finder(w);
     std::vector<Street> all;
     for (std::uint32_t v = 0; v < w.nodes.size(); ++v)
         for (const int port : {1, 2})
             for (const int dir : {-1, +1})
-                if (const Street& s = finder.from(v, port, dir); s.switches.size() >= least_ladder) all.push_back(s);
+                if (const Street& s = finder.from(v, port, dir); s.switches.size() >= std::max(least, least_ladder) || (least < least_ladder && finder.alone(s)))
+                    all.push_back(s);
     // The longest first; a switch in one only.
     std::stable_sort(all.begin(), all.end(), [&](const Street& a, const Street& b) {
         const auto key = [&](const Street& s) {

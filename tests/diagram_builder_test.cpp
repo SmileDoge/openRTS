@@ -280,7 +280,7 @@ struct LadderStation {
     std::uint32_t joint = 1;           // the signal between two of them is past this one (by number, from 0)
 };
 
-LadderStation ladder_station() {
+LadderStation ladder_station(const int switches = 5) {
     LadderStation st;
     auto& m = st.m;
     const int tI = m.track("I", true);
@@ -290,7 +290,7 @@ LadderStation ladder_station() {
     m.edge(a, 1, ce, 0, tI);
     const double xs[5] = {-445, -400, -248, -203, -158};
     std::uint32_t before = a;
-    for (int k = 0; k < 5; ++k) {
+    for (int k = 0; k < switches; ++k) {
         const auto s = m.sw(xs[k], -5.0 * (k + 1));
         const auto link = m.edge(before, k == 0 ? 2 : 1, s, 0);
         if (k == 0) m.signal(link, 60, +1, "М25", SignalKind::shunt, "БС");
@@ -299,7 +299,8 @@ LadderStation ladder_station() {
         st.ladder.push_back(s);
         before = s;
     }
-    m.edge(before, 1, m.end(1100, -30), 0, m.track("7"), {{-113, -30}});
+    const double last = -5.0 * (switches + 1);
+    m.edge(before, 1, m.end(1100, last), 0, m.track(std::to_string(switches + 2)), {{xs[switches - 1] + 45, last}});
     m.signal(ew, 10, +1, "Н", SignalKind::entry);
     m.s.nodes[cw].signal = 0;
     return st;
@@ -814,33 +815,36 @@ void synthetic() {
         // On a console a ladder of switches is one slanting line, its tracks on rows one after another from
         // it (a tester, 2026-12-28, Краснодар-1's west throat: tracks 13-18 were drawn so, 7-12 climbed each
         // by a step of its own from switches on one row; streets.cpp).
-        const std::string name = "a ladder of switches, a console's layout";
-        const auto st = ladder_station();
-        const auto built = diagram::build(st.m.s, {}, diagram::console_spacing);
-        expect_clean(built, name);
-        const auto& r = built.report.streets;
-        check(r.found == 1 && r.before == 0 && r.straight == 1 && r.result == diagram::Report::Streets::Result::kept,
-              name + ": one found, level before, one line now (" + std::to_string(r.found) + ", " + std::to_string(r.before) + ", " +
-                  std::to_string(r.straight) + ")");
-        std::vector<diagram::Point> at;
-        for (const auto v : st.ladder)
-            for (std::size_t i = 0; i < built.source.switches.size(); ++i)
-                if (built.source.switches[i].node == v) at.push_back(built.layout.switches[i].at);
-        check(at.size() == st.ladder.size(), name + ": its switches drawn");
-        for (std::size_t k = 0; k < at.size(); ++k) {
-            const auto own = track_row(built.layout, std::to_string(k + 2)), next = track_row(built.layout, std::to_string(k + 3));
-            check(own && std::abs(at[k].y - *own) < 1e-9,
-                  name + ": switch " + std::to_string(k + 1) + " on the row of track " + std::to_string(k + 2) + " (" + std::to_string(at[k].y) + ", " +
-                      std::to_string(own.value_or(-1.0)) + ")");
-            check(own && next && std::abs(*own - *next - 1.0) < 1e-9, name + ": track " + std::to_string(k + 3) + " on the next row");
-            if (k == 0) continue;
-            const double dx = at[k].x - at[k - 1].x, dy = at[k - 1].y - at[k].y;
-            // A column to a row; at the signal between two of them a level step for it.
-            check(k - 1 == st.joint ? dx > dy : std::abs(dx - dy) < 1e-9,
-                  name + ": from switch " + std::to_string(k) + " on by the slanting line (" + std::to_string(dx) + ", " + std::to_string(dy) + ")");
+        // Two switches are one as well (testers 2026-12-29, Березовский's 29-33 and 20-24: tracks 3 and 5).
+        for (const int switches : {5, 2}) {
+            const std::string name = "a ladder of " + std::to_string(switches) + " switches, a console's layout";
+            const auto st = ladder_station(switches);
+            const auto built = diagram::build(st.m.s, {}, diagram::console_spacing);
+            expect_clean(built, name);
+            const auto& r = built.report.streets;
+            check(r.found == 1 && r.before == 0 && r.straight == 1 && r.result == diagram::Report::Streets::Result::kept,
+                  name + ": one found, level before, one line now (" + std::to_string(r.found) + ", " + std::to_string(r.before) + ", " +
+                      std::to_string(r.straight) + ")");
+            std::vector<diagram::Point> at;
+            for (const auto v : st.ladder)
+                for (std::size_t i = 0; i < built.source.switches.size(); ++i)
+                    if (built.source.switches[i].node == v) at.push_back(built.layout.switches[i].at);
+            check(at.size() == st.ladder.size(), name + ": its switches drawn");
+            for (std::size_t k = 0; k < at.size(); ++k) {
+                const auto own = track_row(built.layout, std::to_string(k + 2)), next = track_row(built.layout, std::to_string(k + 3));
+                check(own && std::abs(at[k].y - *own) < 1e-9,
+                      name + ": switch " + std::to_string(k + 1) + " on the row of track " + std::to_string(k + 2) + " (" + std::to_string(at[k].y) + ", " +
+                          std::to_string(own.value_or(-1.0)) + ")");
+                check(own && next && std::abs(*own - *next - 1.0) < 1e-9, name + ": track " + std::to_string(k + 3) + " on the next row");
+                if (k == 0) continue;
+                const double dx = at[k].x - at[k - 1].x, dy = at[k - 1].y - at[k].y;
+                // A column to a row; at the signal between two of them a level step for it.
+                check(k - 1 == st.joint ? dx > dy : std::abs(dx - dy) < 1e-9,
+                      name + ": from switch " + std::to_string(k) + " on by the slanting line (" + std::to_string(dx) + ", " + std::to_string(dy) + ")");
+            }
+            check(built.report.climbs.rows_left == 0, name + ": no track climbs to its row (" + std::to_string(built.report.climbs.rows_left) + ")");
+            check(built.report.main_lines.steps_left == 0 && built.report.main_lines.turns == 0, name + ": the main line level");
         }
-        check(built.report.climbs.rows_left == 0, name + ": no track climbs to its row (" + std::to_string(built.report.climbs.rows_left) + ")");
-        check(built.report.main_lines.steps_left == 0 && built.report.main_lines.turns == 0, name + ": the main line level");
     }
     {
         // A level crossing's road is one line (a tester, 2026-12-28, on Немцово's four pieces of one: «переезд
@@ -1567,6 +1571,25 @@ void okolicy_mains(core::Vfs& vfs) {
                                               [&](const diagram::Point j) { return std::hypot(j.x - sw->minus.x, j.y - sw->minus.y) < 0.9; });
         check(clear, std::string("Околицы: no joint inside the slip of ") + number);
     }
+    // The ladders of two switches and the switches by themselves (testers, 2026-12-29; streets.cpp): Березовский's
+    // tracks 3 and 5 at both ends, its 10 and 11 «просто двумя параллельными линиями»; Ильичёвская ГРЭС's 15-17,
+    // and the way to it from 11 level.
+    const auto rows_of = [&](const char* station, const std::vector<std::pair<const char*, const char*>>& on) {
+        const auto* at = stations.find(station);
+        check(at != nullptr, std::string("Pavlovsk: ") + station + " is a station");
+        if (!at) return;
+        const auto drawn = diagram::build(diagram::slice(track, *at), {}, diagram::console_spacing);
+        const auto& s = drawn.report.streets;
+        std::printf("%s: ladders %zu, on one line %zu\n", station, s.found, s.straight);
+        check(s.straight == s.found, std::string(station) + ": every ladder on one line");
+        for (const auto& [number, own] : on) {
+            const auto* sw = drawn.layout.find_switch(number);
+            const auto row = track_row(drawn.layout, own);
+            check(sw && row && std::abs(sw->at.y - *row) < 0.5, std::string(station) + ": switch " + number + " on track " + own + "'s row");
+        }
+    };
+    rows_of("Березовский", {{"33", "3"}, {"24", "3"}, {"13", "11"}, {"35", "4"}, {"37", "6"}});
+    rows_of("Ильичёвская ГРЭС", {{"15", "9"}, {"11", "9"}, {"17", "10"}});
 }
 
 void content(const std::string& root) {

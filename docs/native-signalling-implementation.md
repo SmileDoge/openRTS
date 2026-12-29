@@ -4881,7 +4881,8 @@ numbers and the infrastructure hash stay as they were.
   switches 37, 39 and 45 stood on one row, and the ways to the fans of 41
   and 43 climbed five rows and three; the links between 47, 49, 51 and 53
   are of 45 m, no lines, and each of those switches stood on its track's
-  row. Now a *ladder* is found from the plan: three switches or more, each
+  row. Now a *ladder* is found from the plan: three switches or more (two or
+  more since 2026-12-29, below), each
   entered by its stem from the one before it over at most 200 m without a
   number, each sending a track (or a smaller fan) off to the same side, no
   main line and no double slip on the way along it. Each of its switches
@@ -4901,8 +4902,24 @@ numbers and the infrastructure hash stay as they were.
   columns. The other ladders have no room for their slant beside other
   lines, or it costs a crossing. The slowest station (Успенская) takes
   5.8 s instead of 2.9, a route's stations 0.4 to 3.1 s more in all.
-  `Report::streets`; `--layout` prints each ladder, `--all` the counts. A
-  switch's number over a signal's lamps now goes to its switch's other side
+  `Report::streets`; `--layout` prints each ladder, `--all` the counts.
+  *Short ladders* (2026-12-29; testers on Березовский, tracks 3 and 5 and
+  tracks 10 and 11 past М7, and on Ильичёвская ГРЭС, 11–15–17): a ladder is
+  of two switches or more now, and one switch counts as one where both its
+  ways lie on the same side of the line it is entered from (the nearer one
+  ran on in the line's row and went down to its own only at its end). A way
+  with no number from another switch to a ladder's first comes level into
+  it, not a row off and back (`hump_cost`). In order: the ladders of three
+  switches or more, as before, then the pairs, then the single ones, each
+  over the drawing the ones before gave; the later ones are not kept where a
+  ladder drawn before loses a switch off its slant. Drawings tried: up to
+  12, 8 and 8. In the choice of a drawing with double slips turned, bad
+  switches and overlaps count together. Over the consoles of 265 stations:
+  ladders 383 → 1011, on one line 303 → 809, rows climbed 3765 → 3469,
+  columns 15868 → 15749, bad switches 14 → 11, overlaps 51 → 50, extra
+  crossings 97 and main lines' steps 57 as before, humps 31 → 33; at no
+  station more extra crossings, bad switches or overlaps, the widest growth
+  8 columns (Солнечная). Успенская takes 1.7 s more. A switch's number over a signal's lamps now goes to its switch's other side
   (`ease_label_pairs`): 65 → 4 such texts on all consoles.
 - *Crossings as a console on site has them* (2026-12-28; photographs of one
   from the author of the consoles' rules). Where two crossovers cross, their
