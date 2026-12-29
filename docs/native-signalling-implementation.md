@@ -4032,7 +4032,9 @@ every station of every installed route laid out at the console's spacing.
   - Novokuznetsk (52 → 48): Мыски (Карьер, Склад, Элеватор), Калтан (ГРЭС).
   - Pavlovsk (42 → 33): Павловск-I (ТЧэ, ТЭЦ, ВЧДэ, ЭЧ), Ильичёвск-I
     (ПМС-37), Коромыслово (ДМВ), Околицы (ТЧэ), Новоданилово (В/Ч 65440),
-    Немцово (В/Ч 38765).
+    Немцово (В/Ч 38765). The two В/Ч are places of their own again since
+    2026-12-29 (an access track with hand switches only, "An access
+    track is no stretch").
   - Stepy_Priazovya (46 → 41): Просяна (Багаття), Успенская
     (Гос.Граница), Зернове (Елеватор), Вишнева (ВРЗ), Iловайськ (РПЧ-21).
   - Kievskij_hod, Kuban, Uspensk, DZHD, TestRoute: none.
