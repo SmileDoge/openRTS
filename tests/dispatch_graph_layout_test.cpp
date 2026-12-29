@@ -1321,6 +1321,61 @@ void test_variant_buttons() {
 }
 
 #ifdef OPENRTS_WITH_ROUTES
+// The tracks a station's console lists under its diagram («Перегон …: путь I, приём, Смена направления»): those of
+// its stretches, not the way to a works or a depot, which the diagram draws no arrows over either. A track an entry
+// signal leads off, at either end, is never left out.
+void stretch_rows_on(const sim::LineResult& loaded, const std::string& route) {
+    auto scenario = loaded.line->scenario;
+    scenario.trains.clear();
+    sim::Simulator simulator(loaded.line, scenario);
+    const auto& in = simulator.infra();
+    Fonts fonts;
+    fonts.ui = ImGui::GetIO().Fonts->Fonts[0];
+    std::size_t listed = 0, left_out = 0, wrong = 0;
+    std::string out_names, wrong_names;
+    for (std::size_t s = 0; s < in.stations.size(); ++s) {
+        const auto station = static_cast<sg::StationId>(s);
+        sim::LocalSession session(simulator, sg::Role::dsp, station);
+        Client client(session);
+        Desk desk(client, station, loaded.line->stations[s].layout);
+        client.pump();
+        desk.update();
+        ImGui::NewFrame();
+        desk.draw(fonts, 0.0);
+        ImGui::Render();
+        std::set<std::string> rows; // "stretch:track", as the buttons' actions have them
+        for (const auto& c : desk.console.cells)
+            for (const auto& t : c.tracks) rows.insert(t.change_action.substr(std::string("desk.dir:").size()));
+        for (const auto id : {in.stations[s].left, in.stations[s].right}) {
+            if (id == sg::StretchId::none) continue;
+            const auto& stretch = in.at(id);
+            for (std::size_t k = 0; k < stretch.tracks.size(); ++k) {
+                if (rows.contains(std::to_string(sg::ix(id)) + ":" + std::to_string(k))) {
+                    ++listed;
+                    continue;
+                }
+                ++left_out;
+                const std::string name = " " + in.stations[s].name + ": " + stretch.name + " " + stretch.tracks[k].name + ";";
+                out_names += name;
+                for (const auto& g : in.signals)
+                    if (g.kind == sg::SignalKind::entry && g.behind != sg::SectionId::none && in.at(g.behind).stretch == id && in.at(g.behind).stretch_track == k) {
+                        ++wrong;
+                        wrong_names += name;
+                    }
+            }
+        }
+        if (in.stations[s].name == "Немцово") {
+            std::string tracks;
+            for (const auto& c : desk.console.cells)
+                if (c.right)
+                    for (const auto& t : c.tracks) tracks += t.track + ";";
+            check(tracks == "путь II;путь I;", route + ": Немцово lists its two main tracks to the line's end and no way to a works: " + tracks);
+        }
+    }
+    std::cout << "stretch rows: " << route << ": " << listed << " tracks on the consoles, " << left_out << " left out:" << out_names << '\n';
+    check(wrong == 0, route + ": no track with an entry signal is left out (" + std::to_string(wrong) + ":" + wrong_names + ")");
+}
+
 // The variant buttons of a route's stations as their consoles draw them (at the unit a station's labels
 // have their room at): each has its place beside its own track (a tester 2026-12-26: a dot on the line, by a
 // switch, read as a signal's lens), and neither the dot nor the name lies over a track, a signal, a
@@ -1347,6 +1402,7 @@ void variant_names_on(const std::filesystem::path& root, const std::string& rout
     const auto line = sim::load_line(std::move(texts));
     check(line.ok(), route + ": the consoles' line reads: " + line.error);
     if (!line.ok()) return;
+    stretch_rows_on(line, route);
     const auto& in = *line.line->infra;
     std::size_t buttons = 0, undrawn = 0, under = 0, joined = 0, astray = 0;
     std::size_t dots_over = 0, names_over = 0; // over a track, a signal, a switch, a name or a button

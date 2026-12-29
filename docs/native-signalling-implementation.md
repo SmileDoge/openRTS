@@ -5810,6 +5810,12 @@ and the login are what remains of this stage.
   name lay over the track and pushed it out, Немцово's 3А eight columns past
   «Н»). One that ends amid the drawing, a track of the station farther out on
   its row, keeps its name over it.
+  Nor is it among the stretches' tracks under the diagram (2026-12-29: before,
+  «Перегон Немцово — конец линии» listed the ways to the two works as tracks
+  III and IV, with «Смена направления» and «Дача согласия»): a track with no
+  arrows on the diagram that no entry signal leads off at either end has no
+  row there. The check walks seven installed routes' consoles
+  (`tests/dispatch_graph_layout_test.cpp`, with a game folder).
   A mark of the border in the track database is not read yet.
   `openrts-signalling --route "*" --signals [--list]` lists the named
   signals, those on no console and the access joints.

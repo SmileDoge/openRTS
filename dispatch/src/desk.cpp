@@ -2094,7 +2094,19 @@ void Desk::build(const double time) {
         StretchCells c;
         c.title = trf("Stretch %s (automatic block on each track)", stretch.name.c_str());
         c.right = right;
+        // The way to a works or a depot (StationCut::access) has no direction to change and no consent to give, so no
+        // row (found 2026-12-29: Немцово's «Перегон Немцово — конец линии» listed «п/п Мебельный комбинат» and
+        // «п/п ООО» as tracks III and IV): no arrows over it on the diagram, and no entry signal at either end. An
+        // arrow whose track is not known may be this one's: then every track keeps its row.
+        const bool arrows_known = std::none_of(stubs_.begin(), stubs_.end(), [](const Stub& s) { return s.stretch == sg::StretchId::none; });
+        const auto access = [&](const std::size_t k) {
+            if (!arrows_known || std::any_of(stubs_.begin(), stubs_.end(), [&](const Stub& s) { return s.stretch == id && s.track == k; })) return false;
+            return std::none_of(in.signals.begin(), in.signals.end(), [&](const sg::Signal& s) {
+                return s.kind == sg::SignalKind::entry && s.behind != sg::SectionId::none && in.at(s.behind).stretch == id && in.at(s.behind).stretch_track == k;
+            });
+        };
         for (std::size_t k = stretch.tracks.size(); k-- > 0;) {
+            if (access(k)) continue;
             const auto& t = st.stretches[ix(id)][k];
             StretchTrack row;
             row.track = trf("track %s", stretch.tracks[k].name.c_str());
@@ -2157,7 +2169,7 @@ void Desk::build(const double time) {
                 c.keys.push_back(std::move(staff));
             }
         }
-        console.cells.push_back(std::move(c));
+        if (!c.tracks.empty()) console.cells.push_back(std::move(c));
     };
     cells(station.left, false);
     cells(station.right, true);
