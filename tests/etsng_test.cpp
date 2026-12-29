@@ -110,7 +110,7 @@ void test_kinds(const formats::CargoKinds& kinds, const std::string& whose, cons
         if (cargo) std::printf("  %-15s %s  %-22s %s\n", kind.id.c_str(), std::string(code).c_str(), (kind.russian_name.empty() ? kind.name : kind.russian_name).c_str(), std::string(cargo->name).c_str());
     }
     std::printf("%s: %zu kinds with a code, %zu without\n", whose.c_str(), with, without);
-    if (all) check(with == 38 && without == uncoded.size(), whose + ": thirty-eight of forty-seven have a code");
+    if (all) check(with == 44 && without == uncoded.size(), whose + ": forty-four of fifty-three have a code");
 }
 
 void test_kinds() {

@@ -399,10 +399,13 @@ to its places on the track.
   `TRAINS/TRAINSET/DEFAULT/openRTSCargo.dat` (its pack
   `PACKS/openrts-cargo.zip`; a mod may hold another): `Cargo ( ID ( ASH )
   Name ( "Ash" ) RussianName ( "Зола" ) Density ( 1000 ) Pile ( 0.3 )
-  LoadingType ( PILE ) Texture ( oRTSCargo_ash ) )`. Twenty-three come with
-  openRTS (the testers' densities): thirteen poured, ash, clay, gypsum,
+  LoadingType ( PILE ) Texture ( oRTSCargo_ash ) )`. Twenty-nine come with
+  openRTS (the testers' densities): nineteen poured, ash, clay, gypsum,
   shale, glass shards, wood chips, salt, ore-bearing rock, coke, slag, cast
-  iron, sinter, oilcake; nine liquids (LIQUID, since 2026-12-27), `KEROSENE`,
+  iron, sinter, oilcake and, since 2026-12-29, iron ore pellets `PELLETS`,
+  rubble stone `STONE`, sugar beet `SUGARBEET`, beet pulp `BEETPULP`, limestone
+  `LIMESTONE`, cement clinker `CLINKER` (no textures of their own yet); nine
+  liquids (LIQUID, since 2026-12-27), `KEROSENE`,
   `BITUMEN`, `LIQUIDNITROGEN`, `METHANOL`, `RESIN`, `VEGETABLEOIL`, `SYRUP`,
   `MILK`, `WINE`; and a gas (GAS), `AMMONIA`. The liquid racks (5, 7, 16) fill
   tank cars with a LIQUID or a GAS and drain them. A kind's number is its
@@ -417,7 +420,7 @@ to its places on the track.
 - A bulk cargo's texture: `GLOBAL/TEXTURES/<texture>1.ace`, else without
   the number, else `.png` / `.dds`; RTS's are `RTSCargo_coal1.ace` and
   the like. Without one a bulk cargo is drawn with RTS's gravel.
-  openRTS's thirteen poured ones have theirs in the same pack (by razvalik, 512 x
+  openRTS's first thirteen poured ones have theirs in the same pack (by razvalik, 512 x
   512, `packs/cargo/CREDITS.txt`); one of the same name in the
   installation or a mod replaces it.
 - Cargo objects: `TRAINS/OBJECTS/RTSObjects.dat`, then the route's (one
@@ -479,10 +482,11 @@ the server: there is no file of it beside the programs.
 - **The search**: by the beginning of a code, or by words of the name in any
   order, whole or not, any case, ё or е. First the cargo called just so, then
   those that begin so, then the others.
-- **The game's kinds:** 38 of the 47 have a code (`etsng.cpp`, `kind_codes`):
+- **The game's kinds:** 44 of the 53 have a code (`etsng.cpp`, `kind_codes`):
   coal is 161005, cement 281000. Where the classifier has no item of just that
-  name, it is its "not named elsewhere": grain 018057, gravel 232431. Without a
-  code are ore (of what metal is not said), ore-bearing rock, resin, and what
+  name, it is its "not named elsewhere": grain 018057, gravel 232431.
+  Limestone is the building one, 232130 (for fluxing it has its own, 291035).
+  Without a code are ore (of what metal is not said), ore-bearing rock, resin, and what
   is no cargo of the classifier: electricity, mail, food, luggage, a message;
   a container goes by what is in it.
 - A car's code comes from the server with its cargo

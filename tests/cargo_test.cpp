@@ -254,7 +254,7 @@ void shipped_kinds() {
     const std::string bytes{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
     CargoKinds kinds;
     std::string error;
-    check(kinds.add_own(bytes, &error) == 23 && error.empty(), "openRTSCargo.dat: twenty-three kinds (" + error + ")");
+    check(kinds.add_own(bytes, &error) == 29 && error.empty(), "openRTSCargo.dat: twenty-nine kinds (" + error + ")");
     const auto* oilcake = kinds.find("OILCAKE");
     check(oilcake && oilcake->russian_name == "Жмых" && near(oilcake->density, 600.0f) && oilcake->loading == cargo_pile &&
               oilcake->texture == "oRTSCargo_oilcake",
@@ -263,10 +263,18 @@ void shipped_kinds() {
     // kinds go to its end.
     int code = 1000;
     for (const char* id : {"ASH", "CLAY", "GYPSUM", "SHALE", "GLASSSHARDS", "WOODCHIPS", "SALT", "PORODA", "COKE", "SLAG", "CASTIRON", "SINTER", "OILCAKE",
-                           "KEROSENE", "BITUMEN", "LIQUIDNITROGEN", "METHANOL", "RESIN", "VEGETABLEOIL", "SYRUP", "MILK", "WINE", "AMMONIA"}) {
+                           "KEROSENE", "BITUMEN", "LIQUIDNITROGEN", "METHANOL", "RESIN", "VEGETABLEOIL", "SYRUP", "MILK", "WINE", "AMMONIA",
+                           "PELLETS", "STONE", "SUGARBEET", "BEETPULP", "LIMESTONE", "CLINKER"}) {
         const auto* kind = kinds.find(id);
         check(kind && kind->code == code, std::string(id) + " keeps its number");
         ++code;
+    }
+    // The testers' six of 2026-12-29.
+    for (const auto& [id, name, density] : {std::tuple{"PELLETS", "Железорудные окатыши", 2000.0f}, std::tuple{"STONE", "Бутовый камень", 1500.0f},
+                                            std::tuple{"SUGARBEET", "Сахарная свёкла", 600.0f}, std::tuple{"BEETPULP", "Свекловичный жом", 600.0f},
+                                            std::tuple{"LIMESTONE", "Известняк", 1300.0f}, std::tuple{"CLINKER", "Цементный клинкер", 1500.0f}}) {
+        const auto* kind = kinds.find(id);
+        check(kind && kind->russian_name == name && near(kind->density, density) && kind->loading == cargo_pile, std::string(id) + ": its name, its density, a pile");
     }
     const auto* kerosene = kinds.find("kerosene");
     const auto* ammonia = kinds.find("ammonia");
