@@ -182,6 +182,32 @@ void test_names() {
           "flour by the cargo object's name");
 }
 
+// A trestle whose file names what it takes (simulation::Pickup::takes): no other cargo goes there, by hand neither.
+void test_limited() {
+    const auto net = station();
+    const formats::CargoKinds kinds;
+    Yard y;
+    y.track("Стройка п.2 (выгр. торфа)", 1, 600, 800);
+    y.pickup(13, {1}, 700, "sand");
+    y.track("База п.3 (выгр. угля)", 4, 100, 200);
+    y.pickup(13, {4}, 150, "sand");
+    y.pickup(13, {4}, 160);
+    const auto all = y.build(*net);
+    const auto at = [&](const char* key) { return all.find(key).value_or(999); };
+    const auto load = [&](const char* kind) {
+        const auto* k = kinds.find(kind);
+        return industry::CarSpec{.loading = k->loading, .loads = {{.kind = k->code, .loading = k->loading}}};
+    };
+    const auto site = at("Стройка п.2 (выгр. торфа)"), base = at("База п.3 (выгр. угля)");
+    check(site < all.all().size() && base < all.all().size(), "the two trestles are places");
+    check(all.suits(site, load("sand"), Action::unload) == Fit::sure, "sand, whatever its label calls it");
+    check(!all.suits(site, load("coal"), Action::unload), "coal has no business there");
+    check(all.suits(site, industry::CarSpec{.loading = formats::cargo_pile, .loads = {{.loading = formats::cargo_pile, .unnamed = true}}}, Action::unload).has_value(),
+          "a cargo nobody has named may go there");
+    check(all.suits(base, load("coal"), Action::unload) == Fit::sure && all.suits(base, load("gravel"), Action::unload) == Fit::other,
+          "one of its two takes any: by the label, as before");
+}
+
 void test_destinations() {
     const auto net = station();
     const formats::CargoKinds kinds;
@@ -429,6 +455,7 @@ int main(int argc, char* argv[]) {
         test_labels();
         test_model();
         test_names();
+        test_limited();
         test_destinations();
         test_terminal();
         test_keeper();

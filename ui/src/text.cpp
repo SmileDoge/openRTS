@@ -1820,6 +1820,7 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"The pickup is out of cargo", "У пункта погрузки кончился груз"},
         {"Too fast for the pickup: stop the car under it", "Слишком быстро для погрузки: остановите вагон под пунктом"},
         {"This car does not take this cargo", "Этот вагон не берёт такой груз"},
+        {"Only this is unloaded here: %s", "Здесь выгружают только: %s"},
         {"Pickup ready", "Пункт погрузки готов"},
         {"Pickup activated", "Пункт погрузки включён"},
         {"Pickup off", "Пункт погрузки выключен"},

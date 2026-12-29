@@ -269,7 +269,13 @@ Industries::Industries(const simulation::TrackNetwork& network, std::vector<Plac
         for (const auto& span : tracks[i].spans) on_node.emplace(span.node, std::pair{i, span});
     }
     std::vector<const formats::CargoKind*> poured(pickups_.size());
-    for (std::size_t i = 0; i < pickups_.size(); ++i) poured[i] = simulation::Pickup(pickups_[i].description, kinds).cargo();
+    std::vector<std::vector<std::uint16_t>> limited(pickups_.size()); // a trestle for given cargoes: theirs
+    for (std::size_t i = 0; i < pickups_.size(); ++i) {
+        const simulation::Pickup pickup(pickups_[i].description, kinds);
+        poured[i] = pickup.cargo();
+        limited[i] = pickup.takes();
+        std::sort(limited[i].begin(), limited[i].end());
+    }
 
     // Each pickup to the labels it serves: of the tracks it reaches, those
     // whose labels mark a place of work best.
@@ -351,10 +357,14 @@ Industries::Industries(const simulation::TrackNetwork& network, std::vector<Plac
         const auto& p = pickups_[a.pickups.front()].description;
         const auto& q = pickups_[b.pickups.front()].description;
         if (a.text.empty() != b.text.empty()) return false;
-        if (a.text.empty()) return p.type == q.type && poured[a.pickups.front()] == poured[b.pickups.front()] && between(a, b) <= unlabelled_reach;
+        if (a.text.empty())
+            return p.type == q.type && poured[a.pickups.front()] == poured[b.pickups.front()] && limited[a.pickups.front()] == limited[b.pickups.front()]
+                   && between(a, b) <= unlabelled_reach;
         if (lower(a.label.name) != lower(b.label.name) || lower(a.label.purpose) != lower(b.label.purpose)) return false;
         // Tracks with a number only: of one work.
-        if (a.label.kind == LabelKind::plain && (p.type != q.type || poured[a.pickups.front()] != poured[b.pickups.front()])) return false;
+        if (a.label.kind == LabelKind::plain
+            && (p.type != q.type || poured[a.pickups.front()] != poured[b.pickups.front()] || limited[a.pickups.front()] != limited[b.pickups.front()]))
+            return false;
         return between(a, b) <= group_reach;
     };
     for (std::size_t i = 0; i < parts.size(); ++i)
@@ -429,6 +439,7 @@ Industries::Industries(const simulation::TrackNetwork& network, std::vector<Plac
         // Each pickup in the label's direction, where it can work in it.
         std::uint32_t crane_loading = 0;
         std::vector<std::uint16_t> racks;
+        bool any_poured = false; // something here takes any poured cargo off
         for (const auto i : own) {
             const auto can = ability(pickups_[i].description.type);
             const bool agrees = (label_loads && can.loads) || (label_unloads && can.unloads);
@@ -437,6 +448,10 @@ Industries::Industries(const simulation::TrackNetwork& network, std::vector<Plac
             if (loads && can.crane) crane_loading |= can.loading;
             if (loads && !can.crane && poured[i]) add_once(it.gives, poured[i]->code);
             if (unloads) it.takes_loading |= can.loading;
+            if (unloads && (can.loading & formats::cargo_pile)) {
+                any_poured = any_poured || limited[i].empty();
+                for (const auto code : limited[i]) add_once(it.takes_only, code);
+            }
             if (unloads && !can.crane && poured[i]) add_once(racks, poured[i]->code);
         }
         std::sort(it.gives.begin(), it.gives.end());
@@ -460,6 +475,19 @@ Industries::Industries(const simulation::TrackNetwork& network, std::vector<Plac
             for (const auto code : racks) add_once(it.takes, code);
             std::sort(it.takes.begin(), it.takes.end());
             std::erase_if(it.takes_as_loaded, [&](const auto code) { return std::binary_search(it.takes.begin(), it.takes.end(), code); });
+        }
+        if (any_poured) it.takes_only.clear();
+        if (!it.takes_only.empty()) {
+            std::sort(it.takes_only.begin(), it.takes_only.end());
+            const auto other = [&](const std::uint16_t code) {
+                const auto* kind = kinds.find(code);
+                return kind && (kind->loading & formats::cargo_pile) && !std::binary_search(it.takes_only.begin(), it.takes_only.end(), code);
+            };
+            std::erase_if(it.takes, other);
+            for (const auto code : it.takes_only) add_once(it.takes, code);
+            std::sort(it.takes.begin(), it.takes.end());
+            std::erase_if(it.takes_as_loaded, [&](const auto code) { return other(code) || std::binary_search(it.takes.begin(), it.takes.end(), code); });
+            it.names_unknown = false;
         }
         it.loads = it.gives_all_loading != 0;
         it.unloads = it.takes_loading != 0;
@@ -624,6 +652,7 @@ std::optional<Fit> Industries::suits(const std::size_t industry, const CarSpec& 
         // Kinds say nothing of cargo objects (they have none of their own),
         // objects nothing of bulk.
         const bool bulk = load.object.empty();
+        if (bulk && !it.takes_only.empty() && (load.loading & formats::cargo_pile) && !std::binary_search(it.takes_only.begin(), it.takes_only.end(), load.kind)) continue;
         const bool named = bulk ? !it.names_bulk() || std::binary_search(it.takes.begin(), it.takes.end(), load.kind)
                                 : !it.names_objects() || (load.loading & it.takes_named)
                                       || std::binary_search(it.takes_objects.begin(), it.takes_objects.end(), load.object);

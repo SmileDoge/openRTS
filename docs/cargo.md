@@ -31,7 +31,8 @@ grows with its load, so the train feels it.
   reads it as `FuelAmount` and burns it at its `FuelConsuming`.
 - **A trestle** (13) empties a loaded car standing over it at the car's
   DumpSpeed (else the pickup's), below its DumpMaxVelocity; one car at
-  each of its points.
+  each of its points. Any cargo, unless its file names its own ("A
+  trestle for given cargoes").
 - **A crane or a platform** (12, 14, 15), active with a car standing in
   its area, opens the **"Load cargo"** window: the car (of those in its
   area), the loading area, how the load is placed (centre, front, back,
@@ -109,6 +110,45 @@ points and fill twice as fast, or by none):
   stock and state are still each computer's own. From step 3 of protocol
   v2 on (`net-protocol-v2.md`: all motion on the server, cargo with one
   writer), the server computes the pickups and the clients show them.
+
+## A trestle for given cargoes
+
+**openRTS's own** (2026-12-29, a tester's request): an unloading trestle
+(PickupType 13) may take only the cargoes its file names. RTS reads no cargo
+for it and empties any car of bulk; without these lines openRTS does the same.
+
+In the shape's `.sd`, in `ESD_Pickup_Object`, one cargo:
+
+```
+PickupType ( 13 0 )
+CargoType ( SAND )
+```
+
+or several:
+
+```
+PickupType ( 13 0 )
+CargoTable (
+	Item ( PILE SAND SAND )
+	Item ( PILE GRAVEL GRAVEL )
+)
+```
+
+- A cargo is named by its ID, any case: RTS's or openRTS's own
+  (`SUGARBEET`). A name that is no poured cargo is left out and told in the
+  log; with none known left the trestle takes everything.
+- A car with another cargo is not unloaded: "Only this is unloaded here:
+  sand". Of a car with two cargoes only the named one goes.
+- A car loaded by its file whose cargo nobody has named is unloaded.
+- Destinations: a car with another cargo does not go there, by hand neither;
+  the named cargoes count over the track label's words. With a trestle of no
+  list beside it at the same place, the place takes everything, as before.
+- It is the shape's: one for all its copies on the route. Another cargo needs
+  a copy of the shape under another name.
+- Racks and cranes read no such list.
+
+openRTS: `Pickup::takes` (`simulation/src/cargo.cpp`), `Industry::takes_only`;
+`tests/cargo_sim_test.cpp`, `industry_test.cpp`.
 
 ## A car's weight limit
 

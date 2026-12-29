@@ -91,6 +91,57 @@ void bulk_loading() {
     for (int i = 0; i < 40; ++i) unloading.step(1.0f, cars);
     check(car.empty(), "emptied");
 
+    // A trestle for given cargoes (a tester, 2026-12-29): CargoType, or
+    // CargoTable's bulk items.
+    {
+        const auto code = [&](const char* id) { return kinds.find(id)->code; };
+        const auto run = [&](simulation::Pickup& pickup, simulation::CarCargo& on, const int seconds) {
+            std::vector<simulation::PickupCar> at(1);
+            at[0].cargo = &on;
+            at[0].in_reach = true;
+            at[0].area = 0;
+            bool other = false;
+            for (int i = 0; i < seconds; ++i) other = pickup.step(1.0f, at).other_cargo || other;
+            return other;
+        };
+        formats::PickupDescription of_sand = trestle;
+        of_sand.cargo = "sand";
+        simulation::Pickup sand(of_sand, kinds);
+        check(sand.takes() == std::vector<std::uint16_t>{code("sand")} && !sand.cargo() && sand.stock() < 0.0f, "CargoType ( SAND ): sand only, nothing it loads");
+        check(simulation::Pickup(trestle, kinds).takes().empty(), "no cargo named: any");
+        sand.toggle(false);
+        simulation::CarCargo gravel(&description, {3.2f, 4.0f, 14.0f});
+        gravel.move_bulk(*kinds.find("gravel"), 6.0f, 1);
+        check(run(sand, gravel, 5) && near(gravel.bulk_volume(), 6.0f) && sand.state() == simulation::PickupState::ready, "gravel stays in the car, and it is said; not done");
+        simulation::CarCargo of_it(&description, {3.2f, 4.0f, 14.0f});
+        of_it.move_bulk(*kinds.find("sand"), 6.0f, 1);
+        check(!run(sand, of_it, 10) && of_it.empty() && sand.state() == simulation::PickupState::done, "a car of sand is emptied");
+        // Both in one car: the sand goes, the gravel stays.
+        simulation::CarCargo both(&description, {3.2f, 4.0f, 14.0f});
+        both.move_bulk(*kinds.find("sand"), 3.0f, 1);
+        both.move_bulk(*kinds.find("gravel"), 5.0f, 2);
+        check(near(both.bulk_volume_of(sand.takes()), 3.0f), "the sand of it");
+        check(run(sand, both, 10) && near(both.bulk_volume(), 5.0f) && both.loads().size() == 1 && both.loads()[0].cargo == code("gravel"), "of two cargoes only the sand");
+
+        formats::PickupDescription of_two = trestle;
+        of_two.table = {{.loading = formats::cargo_pile, .cargo = "sand"}, {.loading = formats::cargo_pile, .cargo = "gravel"},
+                        {.loading = formats::cargo_pile, .cargo = "pesok"}, {.loading = formats::cargo_liquid, .cargo = "oil"},
+                        {.loading = formats::cargo_stack, .cargo = "metal", .object = "RAILS"}};
+        simulation::Pickup two(of_two, kinds);
+        check(two.takes() == std::vector<std::uint16_t>{code("sand"), code("gravel")}, "CargoTable: its poured kinds, as written");
+        check(two.takes_unknown() == std::vector<std::string>{"pesok", "oil"}, "what is no poured cargo is told");
+        two.toggle(false);
+        check(!run(two, gravel, 10) && gravel.empty(), "gravel too");
+
+        // The loaded file's own cargo: nobody named it, taken; named, by its name.
+        simulation::CarCargo own(&description, {3.2f, 4.0f, 14.0f}, 0.0f, 30000.0f);
+        const float whole = own.bulk_volume();
+        check(own.own_left() && !run(sand, own, 1) && own.bulk_volume() < whole, "a cargo nobody has named is unloaded");
+        check(own.name_own_load(kinds.find("coal")), "named coal");
+        const float left = own.bulk_volume();
+        check(run(sand, own, 5) && near(own.bulk_volume(), left), "coal is not");
+    }
+
     formats::PickupDescription limited = coal_loader;
     limited.table.push_back({.loading = formats::cargo_pile, .cargo = "coal", .count = -1, .mass = 4500.0f});
     simulation::Pickup small(limited, kinds);
