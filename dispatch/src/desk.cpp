@@ -284,6 +284,28 @@ Desk::Desk(Client& client, const sg::StationId station, const diagram::Layout& l
             return o.name.size() == s.name.size() && o.name.starts_with(base + "-") && o.name > s.name;
         });
     }
+    // Which way each of them leads off the station. A real route's diagram may lie turned about to the line's odd
+    // direction, whole or one of its parts (slice.cpp), so the direction alone does not say it (found 2026-12-29:
+    // both arrows of Березовский pointed off it while its tracks were set to receive).
+    // Two entry signals of one name (Новокузнецк-Северный's «Н» at both ends): their arrows cannot be told apart, and
+    // run by the line as ever.
+    const auto middle = [&](const std::string& name) -> std::optional<double> {
+        std::optional<double> x;
+        for (const auto& p : layout_.pieces) {
+            if (p.stretch_dir == 0 || p.section != name) continue;
+            if (x) return std::nullopt;
+            x = (p.a.x + p.b.x) / 2;
+        }
+        return x;
+    };
+    for (auto& s : stubs_) {
+        const auto base = s.name.substr(0, s.name.rfind('-'));
+        const auto nearer = middle(base + "-1"), farther = middle(base + "-2");
+        if (nearer && farther && *nearer != *farther) s.out = *farther > *nearer ? +1 : -1;
+        if (s.out == 0 || s.stretch == sg::StretchId::none) continue;
+        const auto& stretch = in.at(s.stretch);
+        if ((stretch.a == station_) != (stretch.b == station_)) s.odd = stretch.a == station_ ? s.out : -s.out;
+    }
     console.live = true;
     console.yscale = 1.22f;
     console.station_tabs = {{trf("Station %s", client.infra().at(station).name.c_str()), "station"}};
@@ -295,6 +317,20 @@ const std::string* Desk::drawn_as(const sg::SectionId section) const {
     for (const auto& s : stubs_)
         if (s.section == section) return &s.name;
     return nullptr;
+}
+
+int Desk::odd_on_diagram(const sg::SectionId section) const {
+    const auto& info = client_.infra().at(section);
+    if (info.station != station_) {
+        for (const auto& s : stubs_)
+            if (s.section == section) return s.odd;
+        return +1;
+    }
+    if (!shapes) return +1;
+    double along = 0.0;
+    for (const auto e : info.edges)
+        if (const auto it = shapes->find(e); it != shapes->end() && it->second.size() > 1) along += it->second.back().x - it->second.front().x;
+    return along < 0.0 ? -1 : +1;
 }
 
 std::string Desk::key(const std::string_view name) const {
@@ -1204,11 +1240,11 @@ void Desk::build_state() {
         }
         if (stub.stretch == sg::StretchId::none) continue;
         const auto& track = st.stretches[ix(stub.stretch)][stub.track];
-        const int dir = track.dir;
+        const int dir = track.dir * stub.odd; // as it runs on the diagram
         if (stub.farther) {
             const auto& stretch = in.at(stub.stretch);
             const auto& blocks = stretch.tracks[stub.track].sections;
-            live.stretch_controls[stub.name] = {dir, (dir > 0 ? stretch.a : stretch.b) != station_,
+            live.stretch_controls[stub.name] = {dir, (track.dir > 0 ? stretch.a : stretch.b) != station_,
                                                 std::any_of(blocks.begin(), blocks.end(), [&](const sg::SectionId s) { return st.sections[ix(s)].occupancy != sg::Occupancy::free; }),
                                                 track.changing_until != 0 || track.asked != 0};
         }
@@ -1281,7 +1317,9 @@ void Desk::build_state() {
             console.overlays.push_back(std::move(pill));
         }
     }
-    // Left to right: the plates of several trains in one section are drawn side by side in this order.
+    // Left to right: the plates of several trains in one section are drawn side by side in this order (by the line,
+    // so the other way round where the diagram lies turned about to it).
+    std::vector<diagram::TrainTag> turned;
     for (const auto* mark : client_.left_to_right()) {
         const auto& t = *mark;
         for (const auto id : t.sections) {
@@ -1290,13 +1328,15 @@ void Desk::build_state() {
             diagram::TrainTag tag;
             tag.number = t.number;
             tag.section = *drawn;
-            tag.dir = t.dir;
+            const int odd = odd_on_diagram(id);
+            tag.dir = t.dir * odd;
             tag.kind = static_cast<diagram::TrainKind>(std::min<int>(t.kind, 4));
             tag.selected = selected_ && selected_->kind == diagram::PickKind::train && selected_->key == t.number;
-            live.trains.push_back(std::move(tag));
+            (odd > 0 ? live.trains : turned).push_back(std::move(tag));
             break;
         }
     }
+    live.trains.insert(live.trains.end(), std::make_move_iterator(turned.rbegin()), std::make_move_iterator(turned.rend()));
 
     // What is picked.
     if (selected_) live.selected.push_back(*selected_);
@@ -1652,7 +1692,7 @@ void Desk::build_queue() {
             if (!train) train = st.train_in(sec);
         if (train && train->dir == start.dir) {
             row.train.number = train->number;
-            row.train.dir = train->dir;
+            row.train.dir = train->dir * (start.behind != sg::SectionId::none ? odd_on_diagram(start.behind) : +1);
             row.train.kind = static_cast<diagram::TrainKind>(std::min<int>(train->kind, 4));
         }
         switch (inst.phase) {
@@ -2112,7 +2152,8 @@ void Desk::build(const double time) {
             row.track = trf("track %s", stretch.tracks[k].name.c_str());
             row.busy = std::any_of(stretch.tracks[k].sections.begin(), stretch.tracks[k].sections.end(),
                                    [&](const sg::SectionId s) { return st.sections[ix(s)].occupancy != sg::Occupancy::free; });
-            row.dir = t.dir;
+            const auto arrow = std::find_if(stubs_.begin(), stubs_.end(), [&](const Stub& s) { return s.stretch == id && s.track == k; });
+            row.dir = t.dir * (arrow != stubs_.end() ? arrow->odd : +1); // as the arrow over the track
             const auto sender = t.dir > 0 ? stretch.a : stretch.b;
             row.receiving = sender != station_;
             if (t.changing_until != 0) row.pending = "changing";
@@ -2171,8 +2212,18 @@ void Desk::build(const double time) {
         }
         if (!c.tracks.empty()) console.cells.push_back(std::move(c));
     };
-    cells(station.left, false);
-    cells(station.right, true);
+    // Each at its own side of the diagram: where that lies turned about to the line, the stretch towards the even
+    // end is the right one. Both at one side (Березовский's): as the line has them.
+    const auto side_of = [&](const sg::StretchId id) {
+        int sum = 0;
+        if (id != sg::StretchId::none)
+            for (const auto& s : stubs_) sum += s.stretch == id ? s.out : 0;
+        return sum;
+    };
+    const int left = side_of(station.left), right = side_of(station.right);
+    const bool turned = left >= 0 && right <= 0 && left != right;
+    cells(turned ? station.right : station.left, false);
+    cells(turned ? station.left : station.right, true);
 }
 
 // ------------------------------------------------------------ the windows

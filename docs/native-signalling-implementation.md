@@ -1301,7 +1301,11 @@ any of its block sections whichever way it runs, flashing while the
 direction changes or the change waits for consent (another dispatcher
 among the testers, 2026-12-25; before that the lamp was a circle and the
 direction two more arrows). The same arrow stands on the diagram over the
-track's farther block. Then the «Смена направления»
+track's farther block. It points off the station where that sends and to
+it where it receives, also where the diagram lies against the line's
+direction (Ильичёвск-I towards Березовский and Ильичёвск-II; a tester,
+2026-12-29: a green arrow pointed to the station, and a departure seemed to
+be set against the direction). Then the «Смена направления»
 button (the ДСП of the station that wants to send and is set to receive
 now) and the «Дача согласия» button (the ДСП of the station that sends
 now, lit while a change waits for it). Where nobody controls that station,

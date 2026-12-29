@@ -1647,7 +1647,10 @@ void stretch_cells(StretchCells& cells, const float x, const float y, const bool
     const char* consent = tr("Give consent");
     const float width = label_w + control_w + word_w + b1 + 6 + columns.b2;
     const float x0 = right ? x - width : x;
-    list->AddText({x0, y}, ImGui::GetColorU32(ImGuiCol_TextDisabled), cells.title.c_str());
+    // A title longer than the row of buttons ends where they do at the right edge (found 2026-12-29: «Перегон
+    // Ильичёвская ГРЭС — Ильичёвск-I (автоблокировка по каждому пути)» was cut off by it).
+    const float title_x = right ? std::min(x0, x - ImGui::CalcTextSize(cells.title.c_str()).x) : x0;
+    list->AddText({title_x, y}, ImGui::GetColorU32(ImGuiCol_TextDisabled), cells.title.c_str());
     float yy = y + ImGui::GetTextLineHeight() + 5.0f;
     const bool phase = context.still || std::fmod(context.time, 1.0) < 0.6;
     // A button is known by its stretch and its place, never by where its cell

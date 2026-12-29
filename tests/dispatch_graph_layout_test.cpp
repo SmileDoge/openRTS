@@ -45,6 +45,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <iostream>
+#include <map>
 #include <memory>
 #include <set>
 #include <string>
@@ -1331,8 +1332,8 @@ void stretch_rows_on(const sim::LineResult& loaded, const std::string& route) {
     const auto& in = simulator.infra();
     Fonts fonts;
     fonts.ui = ImGui::GetIO().Fonts->Fonts[0];
-    std::size_t listed = 0, left_out = 0, wrong = 0;
-    std::string out_names, wrong_names;
+    std::size_t listed = 0, left_out = 0, wrong = 0, arrows = 0, turned = 0;
+    std::string out_names, wrong_names, wrong_arrows;
     for (std::size_t s = 0; s < in.stations.size(); ++s) {
         const auto station = static_cast<sg::StationId>(s);
         sim::LocalSession session(simulator, sg::Role::dsp, station);
@@ -1343,6 +1344,34 @@ void stretch_rows_on(const sim::LineResult& loaded, const std::string& route) {
         ImGui::NewFrame();
         desk.draw(fonts, 0.0);
         ImGui::Render();
+        // Every arrow past the station's borders, and the control over it, runs off the station where the station
+        // sends and to it where it receives, whichever way the diagram lies to the line's odd direction (found
+        // 2026-12-29: Березовский's pointed the other way). And the list's arrow is the one over the track.
+        std::map<std::string, double> middles;
+        std::map<std::string, int> named; // two entry signals of one name: not told apart
+        for (const auto& p : desk.console.layout->pieces)
+            if (p.stretch_dir != 0) middles[p.section] = (p.a.x + p.b.x) / 2, ++named[p.section];
+        for (const auto& p : desk.console.layout->pieces) {
+            if (p.stretch_dir == 0 || p.section.size() < 3 || named[p.section] > 1) continue;
+            const auto base = p.section.substr(0, p.section.size() - 2);
+            const auto id = in.section(in.stations[s].name + ":" + base + "-1");
+            if (id == sg::SectionId::none || in.at(id).stretch == sg::StretchId::none || !middles.contains(base + "-1") || !middles.contains(base + "-2")) continue;
+            const auto& stretch = in.at(in.at(id).stretch);
+            const auto k = in.at(id).stretch_track;
+            if ((stretch.a == station) == (stretch.b == station)) continue;
+            const int now = client.state().stretches[sg::ix(in.at(id).stretch)][k].dir;
+            const int out = middles[base + "-2"] > middles[base + "-1"] ? +1 : -1;
+            const int wanted = (now > 0 ? stretch.a : stretch.b) == station ? out : -out;
+            ++arrows;
+            turned += wanted != now;
+            bool right_way = p.stretch_dir == wanted;
+            if (const auto control = desk.console.state.stretch_controls.find(p.section); control != desk.console.state.stretch_controls.end())
+                right_way = right_way && control->second.dir == wanted;
+            for (const auto& c : desk.console.cells)
+                for (const auto& row : c.tracks)
+                    if (row.change_action == "desk.dir:" + std::to_string(sg::ix(in.at(id).stretch)) + ":" + std::to_string(k)) right_way = right_way && row.dir == wanted;
+            if (!right_way) wrong_arrows += " " + in.stations[s].name + ": " + p.section + ";";
+        }
         std::set<std::string> rows; // "stretch:track", as the buttons' actions have them
         for (const auto& c : desk.console.cells)
             for (const auto& t : c.tracks) rows.insert(t.change_action.substr(std::string("desk.dir:").size()));
@@ -1364,6 +1393,8 @@ void stretch_rows_on(const sim::LineResult& loaded, const std::string& route) {
                     }
             }
         }
+        for (const auto& c : desk.console.cells) // of a station turned about whole, each stretch is listed at its own side
+            if (in.stations[s].name == "Казарка") check(c.right == (c.title.find("Рзд. 17 км") != std::string::npos), "Казарка: " + c.title + (c.right ? " at the right" : " at the left"));
         if (in.stations[s].name == "Немцово") {
             std::string tracks;
             for (const auto& c : desk.console.cells)
@@ -1373,6 +1404,8 @@ void stretch_rows_on(const sim::LineResult& loaded, const std::string& route) {
         }
     }
     std::cout << "stretch rows: " << route << ": " << listed << " tracks on the consoles, " << left_out << " left out:" << out_names << '\n';
+    std::cout << "stretch arrows: " << route << ": " << arrows << ", " << turned << " of them on a diagram turned about to the line\n";
+    check(wrong_arrows.empty(), route + ": every arrow runs as its track does:" + wrong_arrows);
     check(wrong == 0, route + ": no track with an entry signal is left out (" + std::to_string(wrong) + ":" + wrong_names + ")");
 }
 
