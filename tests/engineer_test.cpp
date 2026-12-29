@@ -971,6 +971,43 @@ int main(int argc, char** argv) {
             out.clear();
             cab7->adjustments(&state, out);
             check(!hidden(out), "EP2K: the gauge dials lit with their light on, though LAMP 18 is at 0");
+            // A handle drawn by the player's own control desk
+            // (CabView::DrawnSwitch): between two positions, wherever the
+            // DLL has it; the others as they were.
+            const auto& all = cab7->description();
+            state.switches.resize(600);
+            std::uint32_t handle = UINT32_MAX;
+            std::int32_t node = -1;
+            for (const auto& s : all.switches) {
+                if (handle != UINT32_MAX) break;
+                if (s.num_states < 3 || (s.flags & formats::cab_key) != 0 || all.root_switch(s.id) != s.id || s.id >= state.switches.size()) continue;
+                for (std::size_t m = 0; m < rig.nodes.size(); ++m) {
+                    if (core::fold_case(rig.nodes[m].name) != core::fold_case(s.name)) continue;
+                    if (assets::last_key_frame(rig, 0, m) > assets::first_key_frame(rig, 0, m)) {
+                        handle = s.id;
+                        node = static_cast<std::int32_t>(m);
+                    }
+                    break;
+                }
+            }
+            check(handle != UINT32_MAX, "EP2K: a handle of three positions or more in the cab shape");
+            if (handle != UINT32_MAX) {
+                const auto frame_at = [&](const std::uint32_t position, const std::vector<viewer::CabView::DrawnSwitch>& drawn) {
+                    auto& s = state.switches[handle];
+                    s.state = s.set_state = position;
+                    s.current_frame = static_cast<float>(position);
+                    out.clear();
+                    cab7->adjustments(&state, out, 0, nullptr, nullptr, drawn);
+                    float frame = -1.0f;
+                    for (const auto& a : out)
+                        if (a.matrix == node) frame = (std::max)(frame, a.frame);
+                    return frame;
+                };
+                const float first = frame_at(1, {}), second = frame_at(2, {});
+                check(first != second && std::abs(frame_at(1, {{.id = handle, .state = 1.5f}}) - (first + second) * 0.5f) < 0.001f,
+                      "EP2K: the handle drawn half way between two positions, its State the first");
+                check(frame_at(1, {{.id = handle + 1, .state = 1.5f}}) == first, "EP2K: another handle's picture is not its own");
+            }
         } else {
             check(false, "EP2K: its cab and shape load");
         }

@@ -2603,6 +2603,11 @@ private:
     std::string message_;
     // The player's own control desk and the cab it works (step_desk).
     void step_desk(float dt, bool live, const std::optional<glm::vec3>& eye);
+    // The handles of car `car`'s cab drawn where the real ones stand
+    // (Desks::drawn). Asked as the cab is drawn: by what the desk and the
+    // programs said last. The picture here only: cab_state(), and with it
+    // the DLLs, the network and the saves, knows nothing of it.
+    [[nodiscard]] std::vector<CabView::DrawnSwitch> desk_drawn(std::size_t car) const;
     // The cab now, made again when it is another (its driving car, its DLLs, its plugin).
     void refresh_hands(bool live, const std::optional<glm::vec3>& eye);
     [[nodiscard]] bool hands_alive() const;

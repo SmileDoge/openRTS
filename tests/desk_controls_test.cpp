@@ -1,8 +1,8 @@
 // The player's own control desk (viewer/src/desk_controls.cpp): an axis
 // divided into a handle's positions, its trembling, buttons for positions,
 // the cab's handles kept where the real ones stand, a desk unplugged on the
-// move, the assignments' file, two boards of one make. The desk and the cab
-// are made up here.
+// move, the assignments' file, two boards of one make, the cab's handle
+// drawn where the axis is. The desk and the cab are made up here.
 #include <cmath>
 #include <functional>
 #include <iostream>
@@ -51,6 +51,7 @@ public:
     std::vector<std::string> log;
     std::map<std::size_t, bool> held;
     bool reverser_locks = false; // only with the controller at 0
+    bool deaf = false;           // takes every command and does nothing, as a far engineer's cab whose DLL refuses
     int refusals = 0;
 
     explicit FakeCab(const std::vector<std::string>& valve = valve_395, std::string file = "folder/cab.sd") {
@@ -76,8 +77,9 @@ public:
         }
         const int from = now[control].asked;
         if (from >= 0 && position >= 0 && std::abs(position - from) != 1) check(false, "a step of more than one position");
-        waiting_[control] = position;
         log.push_back(controls_[control].name + ">" + std::to_string(position));
+        if (deaf) return true;
+        waiting_[control] = position;
         return true;
     }
     bool slide(const std::size_t control, const float exact) override {
@@ -122,6 +124,11 @@ DeskDevice board(const std::uint32_t session = 1) {
 }
 
 DeskBinding axis(const std::string& role, const std::string& name) { return {.control = role, .device = "f0f0:0001", .axis = name}; }
+DeskBinding follow_axis(const std::string& role, const std::string& name) {
+    auto b = axis(role, name);
+    b.follow_axis = true;
+    return b;
+}
 DeskBinding button(const std::string& role, const std::string& name, const DeskBinding::Does does, const std::string& position = {}) {
     return {.control = role, .device = "f0f0:0001", .button = name, .does = does, .position = position};
 }
@@ -148,6 +155,10 @@ struct Bench {
             for (auto& n : desk.take_notes()) notes.push_back(std::move(n));
         }
     }
+    // One frame.
+    void frame() { run(0.02); }
+    // Where the cab's handle is drawn; -1: where the cab has it.
+    float drawn(const std::size_t control) const { return desk.drawn(cab, control).value_or(-1.0f); }
     void press(const std::size_t button, const bool down) {
         auto& b = device.buttons[button - 1];
         if (down && b.down == false) ++b.presses;
@@ -485,6 +496,13 @@ void smooth() {
     b.device.axes[2].value = 1.0f;
     b.run(1.0);
     check(near(b.cab.now[3].exact, 5.0f), "the end exactly");
+    // Turned so slowly that a frame changes nothing to speak of: followed all the way.
+    for (int i = 1; i <= 3000; ++i) {
+        b.device.axes[2].value = 1.0f - 0.0001f * static_cast<float>(i);
+        b.frame();
+    }
+    b.run(0.5);
+    check(near(b.cab.now[3].exact, 3.5f, 0.03f) && b.desk.status(3).state == DeskControls::State::follows, "turned slowly: " + std::to_string(b.cab.now[3].exact));
     // By steps when told to.
     b.desk.edit()[0].smooth = false;
     b.desk.changed();
@@ -499,6 +517,183 @@ void smooth() {
     check(c.independent == simulation::IndependentPosition::running && c.independent_between < 0.0f, "in running");
     simulation::set_independent_between(c, 3.5f);
     check(near(c.independent_between, 2.5f), "between the second and the third step");
+}
+
+void drawn_by_the_axis() {
+    // A valve whose places are not even: at each of them the handle is
+    // drawn exactly in its position, between two in between.
+    const float places[] = {0.05f, 0.2f, 0.4f, 0.5f, 0.6f, 0.75f, 0.95f};
+    const auto valve = [&] {
+        auto v = follow_axis("train_brake", "X");
+        auto l = even_layout(positions(valve_395), 0.0f, 1.0f);
+        for (std::size_t i = 0; i < 7; ++i) set_layout_point(l, i, places[i]);
+        v.layouts.push_back(l);
+        return v;
+    };
+    {
+        Bench b;
+        b.assign({valve(), axis("throttle", "Y")});
+        b.device.axes[1].value = 0.55f;
+        for (std::size_t i = 0; i < 7; ++i) {
+            b.device.axes[0].value = places[i];
+            b.run(1.0);
+            check(b.cab.now[2].asked == static_cast<int>(i) && near(b.drawn(2), static_cast<float>(i), 0.0001f),
+                  "in its position at its place on the axis: " + valve_395[i] + ", " + std::to_string(b.drawn(2)));
+        }
+        check(b.drawn(0) < 0.0f && b.cab.now[0].asked == 4, "without follow_axis: as the cab has it");
+        check(b.drawn(3) < 0.0f && b.drawn(5) < 0.0f, "a control the desk does not work too");
+        b.device.axes[0].value = 0.4f;
+        b.run(1.0);
+        const auto told = b.cab.log.size();
+        for (const float v : {0.41f, 0.43f, 0.4375f, 0.42f}) {
+            b.device.axes[0].value = v;
+            b.frame();
+            check(near(b.drawn(2), 2.0f + (v - 0.4f) * 10.0f), "between III and IV at once, by the last value: " + std::to_string(b.drawn(2)));
+        }
+        check(b.cab.log.size() == told && b.cab.now[2].asked == 2, "the cab is told nothing of it");
+        // Thrown over: the picture does not wait for the cab, position after position.
+        b.device.axes[0].value = 0.95f;
+        b.frame();
+        check(near(b.drawn(2), 6.0f) && b.cab.now[2].asked < 6, "on its way: drawn where the hand is");
+        for (int i = 0; i < 50; ++i) {
+            b.frame();
+            check(near(b.drawn(2), 6.0f), "all the way there");
+        }
+        check(b.cab.now[2].asked == 6, "and the cab comes after");
+    }
+    {
+        // What the cab gets is the same with it and without it.
+        Bench with, without;
+        auto plain = valve();
+        plain.follow_axis = false;
+        with.assign({valve()});
+        without.assign({plain});
+        for (int i = 0; i < 400; ++i) {
+            const float v = 0.5f + 0.5f * std::sin(static_cast<float>(i) * 0.031f);
+            with.device.axes[0].value = without.device.axes[0].value = v;
+            with.frame();
+            without.frame();
+        }
+        check(!with.cab.log.empty() && with.cab.log == without.cab.log && with.cab.now[2].asked == without.cab.now[2].asked, "the same steps to the cab");
+        check(without.drawn(2) < 0.0f && with.drawn(2) >= 0.0f, "only the picture is another");
+    }
+    {
+        // The cab does not let it: drawn where the cab has it, all the while.
+        Bench b;
+        b.cab.reverser_locks = true;
+        b.cab.by_itself(0, 4);
+        b.cab.by_itself(1, 2);
+        b.assign({follow_axis("reverser", "X")});
+        b.device.axes[0].value = 0.9f;
+        b.run(1.0);
+        check(near(b.drawn(1), 1.8f), "forward, a little off it");
+        b.device.axes[0].value = 0.5f;
+        for (int i = 0; i < 150; ++i) {
+            b.frame();
+            check(b.drawn(1) < 0.0f, "the lock: not drawn where the hand is");
+        }
+        b.device.axes[0].value = 1.0f;
+        b.frame();
+        check(near(b.drawn(1), 2.0f), "the hand back where the cab is: by the axis again");
+        b.device.axes[0].value = 0.5f;
+        b.run(0.5);
+        b.cab.by_itself(0, 0);
+        b.run(1.5);
+        check(b.cab.now[1].asked == 1 && near(b.drawn(1), 1.0f), "let go: it follows");
+        // The cab moved it itself.
+        b.cab.by_itself(1, 2);
+        b.run(0.5);
+        check(b.desk.status(1).state == DeskControls::State::taken && b.drawn(1) < 0.0f, "moved by the cab: as the cab has it");
+    }
+    {
+        // The mouse: the handle in its hand is its own; after, it goes back.
+        Bench b;
+        b.assign({valve()});
+        b.device.axes[0].value = 0.42f;
+        b.run(1.0);
+        b.cab.now[2].in_hand = true;
+        b.frame();
+        check(b.drawn(2) < 0.0f, "in the mouse's hand");
+        b.cab.by_hand(2, 4);
+        b.cab.now[2].in_hand = false;
+        b.run(0.3);
+        check(b.drawn(2) < 0.0f && b.cab.now[2].asked == 4, "where the mouse left it");
+        b.run(1.5);
+        check(b.cab.now[2].asked == 2 && near(b.drawn(2), 2.2f), "back where the real one stands");
+        // Unplugged.
+        b.plugged = false;
+        b.frame();
+        check(b.drawn(2) < 0.0f, "the desk gone: as the cab has it");
+    }
+    {
+        // On the move, the real handle elsewhere: it waits, and is seen to.
+        Bench b;
+        b.speed = 25.0;
+        b.assign({valve()});
+        b.device.axes[0].value = 0.95f;
+        b.run(1.0);
+        check(b.desk.status(2).state == DeskControls::State::waits && b.drawn(2) < 0.0f, "waiting for the hand: as the cab has it");
+        b.device.axes[0].value = 0.22f;
+        b.run(0.5);
+        check(b.desk.status(2).state == DeskControls::State::follows && near(b.drawn(2), 1.1f), "taken: by the axis");
+        // Switched off, and another cab: nothing left of it.
+        b.desk.set_enabled(false);
+        b.frame();
+        check(b.drawn(2) < 0.0f, "the desks switched off");
+        FakeCab other;
+        check(!b.desk.drawn(other, 2), "another cab");
+    }
+    {
+        // A cab that takes the command and does not move.
+        Bench b;
+        b.assign({valve()});
+        b.device.axes[0].value = 0.4f;
+        b.run(1.0);
+        b.cab.deaf = true;
+        b.device.axes[0].value = 0.5f;
+        b.run(0.3);
+        check(near(b.drawn(2), 3.0f), "its answer is waited for");
+        b.run(0.6);
+        check(b.cab.now[2].asked == 2 && b.drawn(2) < 0.0f, "no answer: as the cab has it");
+        b.run(2.0);
+        check(b.drawn(2) < 0.0f, "however often it is asked again");
+        b.cab.deaf = false;
+        b.run(0.5);
+        check(b.cab.now[2].asked == 3 && near(b.drawn(2), 3.0f), "it moved after all");
+    }
+    {
+        // A smooth control: the cab gets the value without its trembling,
+        // the picture the value itself. By steps: the cab steps, the picture not.
+        Bench b;
+        b.assign({follow_axis("independent_brake", "Z")});
+        b.device.axes[2].value = 0.5f;
+        b.run(1.0);
+        const float stood = b.cab.now[3].exact;
+        b.device.axes[2].value = 0.503f;
+        b.frame();
+        check(near(b.drawn(3), 2.515f) && near(b.cab.now[3].exact, stood), "a hair's turn is seen, the cab stands");
+        b.desk.edit()[0].smooth = false;
+        b.desk.changed();
+        b.device.axes[2].value = 1.0f;
+        b.run(1.0);
+        b.device.axes[2].value = 0.46f;
+        b.run(1.0);
+        check(near(b.cab.now[3].exact, 2.0f) && near(b.drawn(3), 2.3f), "by steps, drawn between them: apart from \"smooth\"");
+    }
+    {
+        // Two sources: the axis that works it now draws it. Buttons draw nothing.
+        Bench b;
+        b.assign({follow_axis("train_brake", "X"), axis("train_brake", "Y"), button("throttle", "2", DeskBinding::Does::up)});
+        b.device.axes[1].value = 0.5f;
+        b.run(1.0);
+        check(b.cab.now[2].asked == 3 && b.drawn(2) < 0.0f, "the other axis works it");
+        b.device.axes[0].value = 0.35f;
+        b.run(1.0);
+        check(b.cab.now[2].asked == 2 && near(b.drawn(2), 2.1f), "now the first one");
+        ++b.device.buttons[1].presses;
+        b.run(1.0);
+        check(b.cab.now[0].asked == 1 && b.drawn(0) < 0.0f, "a button has no place of its own");
+    }
 }
 
 void cabs() {
@@ -534,6 +729,7 @@ void files() {
     x.high = 0.9f;
     x.inverted = true;
     x.smooth = false;
+    x.follow_axis = true;
     x.layouts.push_back(even_layout(positions(valve_395), 0.9f, 0.12f));
     a.edit() = {x, button("throttle", "7", DeskBinding::Does::at, "5"), button("horn", "Hat up", DeskBinding::Does::at, "1"),
                 {.control = "SW \"1\"", .label = "Прожектор", .role = false, .cab = "folder/cab.sd", .device = "f0f0:0001#2", .button = "3", .does = DeskBinding::Does::on_off}};
@@ -546,6 +742,7 @@ void files() {
     check(b.bindings().size() == 4 && read.size() == 1 && read[0].path == known[0].path && read[0].name == "Пульт", "all of it");
     check(b.save(read) == text, "and written the same");
     check(b.bindings()[1] == a.bindings()[1] && b.bindings()[3] == a.bindings()[3], "the assignments as they were");
+    check(b.bindings()[0].follow_axis && b.bindings()[0].smooth == false, "the picture and the steps apart");
     // What cannot be: left out, the rest read.
     check(b.load(R"({ format: 1, enabled: false, assignments: [
         { role: "no such role", device: "a", axis: "X" },
@@ -556,6 +753,7 @@ void files() {
         { role: "throttle", device: "a", axis: "X", from: 0.5, to: 0.5, divisions: [ { positions: ["0", "1"], points: [0.1], borders: [] }, { positions: ["0", "1"], points: [0.1, 0.9], borders: [0.95] } ] },
         "nonsense", 5 ] })", read, error), "a file with nonsense in it");
     check(b.bindings().size() == 1 && !b.enabled(), "one of them is good: " + std::to_string(b.bindings().size()));
+    check(!b.bindings().empty() && !b.bindings()[0].follow_axis, "a file without follow_axis: drawn as the cab has it");
     check(near(b.bindings()[0].high, 1.0f) && b.bindings()[0].layouts.size() == 1 && near(b.bindings()[0].layouts[0].borders[0], 0.5f), "mended");
     check(!b.load("{ format: ", read, error) && !error.empty(), "a broken file says so");
 }
@@ -635,6 +833,9 @@ void cab_files() {
           "\"+\" is more traction whatever the keys");
     check(c[6].role == CabRole::throttle && c[6].neutral == 0 && c[6].positions[3].state == 3, "a controller by its keys: D is more");
     check(c[7].role == CabRole::none && c[7].smooth && c[7].positions.size() == 100, "a blind is smooth");
+    // Between two positions as the cab's States have it, whichever way they go.
+    check(near(state_between(c[2], 0.0f), 6.0f) && near(state_between(c[2], 1.5f), 4.5f), "between II and III of a valve numbered backwards");
+    check(near(state_between(c[1], 2.0f), 3.0f) && near(state_between(c[1], 0.5f), 1.5f), "a reverser's States from 1: 0 is its key out");
 }
 
 } // namespace
@@ -651,6 +852,7 @@ int main() {
     buttons();
     locked();
     smooth();
+    drawn_by_the_axis();
     cabs();
     files();
     devices();

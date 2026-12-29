@@ -84,6 +84,7 @@ public:
     bool step(const std::size_t i, const int position) override {
         ++asked;
         if (locked == static_cast<int>(i)) return false;
+        if (deaf) return true;
         waiting.emplace_back(i, position);
         return true;
     }
@@ -108,6 +109,7 @@ public:
     std::vector<bool> held;
     std::vector<std::pair<std::size_t, int>> waiting;
     int locked = -1, asked = 0, let = 0;
+    bool deaf = false; // takes every command and does nothing, as a far engineer's cab whose DLL refuses
 };
 
 struct Bench {
@@ -147,6 +149,8 @@ struct Bench {
         const auto all = of("error", client);
         return all.empty() ? "" : all.back()->find("error")->string;
     }
+    // Where a handle is drawn; -1: where the cab has it.
+    float drawn(const std::size_t control) const { return api.drawn(cab, control).value_or(-1.0f); }
     // Says one thing and has two seconds pass.
     void say(const std::string& line, const double seconds = 2.0) {
         heard.clear();
@@ -322,6 +326,107 @@ void buttons() {
     check(b.cab.let == 3, "let go before the cab goes");
 }
 
+// The real handle's place apart from the cab's position: "draw".
+void pictures() {
+    const auto same_place = [](const float a, const float b) { return std::abs(a - b) < 0.0001f; };
+    Bench b;
+    b.api.joined(1);
+    b.frame();
+    b.say(R"({"type":"set","control":"train_brake","position":"III"})");
+    check(b.cab.now[1].asked == 2 && b.drawn(1) < 0.0f, "nothing said of the picture: as the cab has it");
+    const int steps = b.cab.asked;
+    b.heard.clear();
+    b.api.said(1, R"({"type":"draw","control":"train_brake","at":2.4})");
+    b.frame();
+    check(same_place(b.drawn(1), 2.4f), "in the same frame, between two positions of a stepped one");
+    b.run(1.0);
+    check(same_place(b.drawn(1), 2.4f) && b.cab.asked == steps && b.cab.now[1].asked == 2, "the cab is told nothing");
+    check(b.heard[1].empty(), "nor is it answered without an id, nor told as a state");
+    b.say(R"({"type":"draw","control":"C_395","at":2.45,"id":9})");
+    check(b.of("done").size() == 1 && b.of("done")[0]->find("id")->number == 9.0 && same_place(b.drawn(1), 2.45f), "with an id it is");
+    // On its way: drawn where the hand is, the cab comes after.
+    b.api.said(1, R"({"type":"set","control":"train_brake","position":"V"})");
+    b.api.said(1, R"({"type":"draw","control":"train_brake","at":4.9})");
+    b.frame();
+    check(same_place(b.drawn(1), 4.9f) && b.cab.now[1].asked < 5, "on its way");
+    b.run(1.0);
+    check(same_place(b.drawn(1), 4.9f) && b.cab.now[1].asked == 5, "and there");
+    b.say(R"({"type":"draw","control":"train_brake","at":3.0})");
+    check(b.drawn(1) < 0.0f, "two positions from where it was sent: not believed");
+    // The cab does not let it.
+    b.cab.locked = 1;
+    b.api.said(1, R"({"type":"set","control":"train_brake","position":"VI"})");
+    b.api.said(1, R"({"type":"draw","control":"train_brake","at":5.9})");
+    for (int i = 0; i < 120; ++i) {
+        b.frame();
+        check(b.drawn(1) < 0.0f, "refused: as the cab has it");
+    }
+    b.cab.locked = -1;
+    b.say(R"({"type":"set","control":"train_brake","position":"V"})");
+    b.say(R"({"type":"draw","control":"train_brake","at":5.3})");
+    check(same_place(b.drawn(1), 5.3f), "the hand back: drawn by it again");
+    // The mouse.
+    b.cab.now[1].in_hand = true;
+    b.frame();
+    check(b.drawn(1) < 0.0f, "in the mouse's hand");
+    b.cab.now[1].in_hand = false;
+    b.cab.now[1].at = b.cab.now[1].asked = 4;
+    b.run(1.0);
+    check(b.drawn(1) < 0.0f, "moved by another hand");
+    // A cab that takes the command and does not move.
+    b.cab.deaf = true;
+    b.api.said(1, R"({"type":"set","control":"train_brake","position":"V"})");
+    b.api.said(1, R"({"type":"draw","control":"train_brake","at":5})");
+    b.run(0.3);
+    check(same_place(b.drawn(1), 5.0f), "its answer is waited for");
+    b.run(0.4);
+    check(b.drawn(1) < 0.0f, "no answer: as the cab has it");
+    b.cab.deaf = false;
+    b.run(2.0);
+    check(b.cab.now[1].asked == 5 && same_place(b.drawn(1), 5.0f), "it moved after all");
+    // A smooth one goes the same way.
+    b.api.said(1, R"({"type":"set","control":"independent_brake","at":2.35})");
+    b.api.said(1, R"({"type":"draw","control":"independent_brake","at":2.36})");
+    b.run(0.5);
+    check(same_place(b.drawn(2), 2.36f) && std::abs(b.cab.now[2].exact - 2.35f) < 0.001f, "a smooth one");
+    // Worked by something else (a lever's buttons): beside where it stands.
+    b.say(R"({"type":"draw","control":"throttle","at":0.6})");
+    check(same_place(b.drawn(0), 0.6f), "no position asked for by it: beside 0");
+    b.cab.now[0].at = b.cab.now[0].asked = 1;
+    b.frame();
+    check(same_place(b.drawn(0), 0.6f), "beside 1 as well");
+    b.cab.now[0].at = b.cab.now[0].asked = 3;
+    b.frame();
+    check(b.drawn(0) < 0.0f, "not from 3");
+    b.cab.now[0].at = b.cab.now[0].asked = 0;
+    // Two programs: the one that spoke last.
+    b.api.joined(2);
+    b.api.said(2, R"({"type":"draw","control":"throttle","at":0.2})");
+    b.frame();
+    check(same_place(b.drawn(0), 0.2f), "the last to speak");
+    b.api.left(2, &b.cab);
+    b.frame();
+    check(same_place(b.drawn(0), 0.6f), "it has gone: the other's");
+    b.say(R"({"type":"draw","control":"throttle","at":null})");
+    check(b.drawn(0) < 0.0f && b.error().empty(), "null: the cab's own again");
+    b.say(R"({"type":"draw","control":"throttle","at":99})");
+    check(b.drawn(0) < 0.0f, "past its end: its last position, far from 0");
+    // What cannot be.
+    b.say(R"({"type":"draw","control":"throttle"})");
+    check(b.error() == "bad_message", "no place given");
+    b.say(R"({"type":"draw","control":"windscreen","at":1})");
+    check(b.error() == "no_control", "no such control");
+    // The cab goes, the program goes.
+    b.api.leave(b.cab);
+    check(b.drawn(1) < 0.0f, "the cab left");
+    b.run(0.2);
+    check(b.drawn(1) < 0.0f, "back in it: till it is said again");
+    b.say(R"({"type":"draw","control":"train_brake","at":4.7})");
+    check(same_place(b.drawn(1), 4.7f), "said again");
+    b.api.left(1, &b.cab);
+    check(b.drawn(1) < 0.0f, "the program has gone");
+}
+
 // A program on this computer: a socket that waits a little.
 class Program {
 public:
@@ -475,6 +580,7 @@ int main() {
     commands();
     refusals();
     buttons();
+    pictures();
     the_port();
     instruments();
     if (failures == 0) std::cout << "cab API: all good\n";

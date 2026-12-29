@@ -3698,6 +3698,16 @@ void TrainView::read_cab(CabReadout& out) const {
     }
 }
 
+std::vector<CabView::DrawnSwitch> TrainView::desk_drawn(const std::size_t car) const {
+    std::vector<CabView::DrawnSwitch> out;
+    // The keys' handles (KeyboardHands) are no switches of a cab.
+    if (!desks_ || !hands_ || hands_of_.kind == HandsOf::Kind::keys || hands_of_.car != car || !hands_alive()) return out;
+    const auto& controls = hands_->controls();
+    for (std::size_t i = 0; i < controls.size(); ++i)
+        if (const auto at = desks_->drawn(*hands_, i)) out.push_back({.id = controls[i].id, .state = state_between(controls[i], *at)});
+    return out;
+}
+
 void TrainView::step_desk(const float dt, const bool live, const std::optional<glm::vec3>& eye) {
     if (!desks_ || (!desks_->active() && !hands_)) return;
     refresh_hands(live && desks_->active(), eye);
@@ -3719,9 +3729,11 @@ void TrainView::step_desk(const float dt, const bool live, const std::optional<g
             if (controls.bindings_of(*hands_, i).empty()) continue;
             const auto s = hands_->state(i);
             const auto status = controls.status(i);
+            char by_axis[24] = "";
+            if (const auto drawn = controls.drawn(*hands_, i)) std::snprintf(by_axis, sizeof by_axis, " drawn %.2f", static_cast<double>(*drawn));
             char text[160];
-            std::snprintf(text, sizeof text, "at %d asked %d frame %.2f, %d %s", s.at, s.asked, static_cast<double>(s.exact), static_cast<int>(status.state),
-                          status.text.c_str());
+            std::snprintf(text, sizeof text, "at %d asked %d frame %.2f%s, %d %s", s.at, s.asked, static_cast<double>(s.exact), by_axis,
+                          static_cast<int>(status.state), status.text.c_str());
             if (auto& last = shown[i]; last != text) {
                 last = text;
                 const auto& all = units_.front().train->cars();
@@ -16811,8 +16823,9 @@ void TrainView::submit(renderer::ModelRenderer& renderer, renderer::ModelLibrary
                 const CabView::Blend blend{&cab_switch_frames_before_, &cab_display_values_before_, alpha(),
                                            legacy_ ? legacy_->dragged_switch() : std::nullopt};
                 const auto gauges = air_gauges(unit, i);
+                const auto by_desk = &unit == &units_.front() ? desk_drawn(i) : std::vector<CabView::DrawnSwitch>{};
                 inside->adjustments(&unit == &units_.front() ? cab_state(i) : nullptr, adjustments, signal_aspect(unit),
-                                    i == cab_before_car_ ? &blend : nullptr, gauges ? &*gauges : nullptr);
+                                    i == cab_before_car_ ? &blend : nullptr, gauges ? &*gauges : nullptr, by_desk);
                 const glm::mat4 to_scene = transform * inside->placement();
                 // TextureChanges a DLL switched on (TexChange SetState): the
                 // cab's image TexID drawn as the change's file. With Change 1
