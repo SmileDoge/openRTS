@@ -909,11 +909,9 @@ Brakes.dll's way above.
   parks and the signals abreast; a number it does not list, the other
   stations and the lines as without the file. `codes`: a number entered
   standing for another on the line and at the stations not listing it
-  (101 for 1: a station's own track 1 where 1 leads along another). One
-  code for a whole line whose stations' main tracks change between 1 and
-  2: `codes` gives the number of its stretches (`"111": 1`), and each
-  station whose main track is another lists it (`"Казарка": { "111":
-  "2" }`); a number of 1 to 98 is a track's and is not taken as a code.
+  (101 for 1: a station's own track 1 where 1 leads along another), all
+  over the route; a number of 1 to 98 is a track's and is not taken as a
+  code.
 
   ```json5
   {
@@ -939,6 +937,42 @@ Brakes.dll's way above.
   2С and Промышленная's 2А with 1, 2 and 101 entered;
   `openrts-path-check … --ek-drive <track> --ek-file <file>` drives a
   route's paths with a file not yet installed.
+- **A line's own number** (2026-12-28, the testers' request: the main
+  tracks of a line's stations change between 1 and 2, and the number had
+  to be entered again at each): the corrections file's `lines`. `number`
+  entered (1 to 127 but 99) stands on that line for its stretches' track
+  `track` (1 or 2); `stations` are the line's stations in a row, as they
+  lie on the route.
+
+  ```json5
+  {
+    lines: [
+      { number: 11, track: 1, stations: ["Совхозная", "Рзд. 17 км", "Казарка"] },
+    ],
+    stations: {
+      "Рзд. 17 км": { "11": "2" },
+      "Казарка": { "11": "2" },
+    },
+  }
+  ```
+
+  A station of the line whose main track is another lists it for the
+  number in `stations`; one that does not leads the number along its
+  tracks of `track`. The line is the stretches between the list's
+  neighbouring stations, both ways, and the stations themselves on the
+  way to the next one: at a fork the ЭК leads along the line and not to
+  the `main` of `branches` (К1 works as ever). Off the line the number is
+  a track's as any other: at an end station, heading out of the line, the
+  ЭК goes up to the first signal past its exit, then "без ЭК" until a
+  stretch's track is entered. The line changes nothing for the same
+  number at the route's other stations, so 1 to 98 may be taken here too.
+  Noted in the log: stations that are no neighbours on the route (with
+  the neighbours' names), and a station of the line with a track of that
+  number not listed in `stations` (the line's number does not reach it).
+  The test (`electronic_map_test`) drives the line Бахметьево-2 —
+  Тимасовская (Chernyshevsk_RTS) with 11 and with a code of the whole
+  route, 111, for the same targets, out of the line and onto it, and at
+  Данилово (Pavlovsk_RTS) a line through a fork.
 - **К1 at a fork** (2026-12-23, the testers' request, as the real
   КЛУБ-У's): a station whose lines lead to more than one neighbouring
   station is listed in the corrections file's `branches`, by the

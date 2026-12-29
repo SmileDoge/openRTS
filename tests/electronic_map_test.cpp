@@ -1610,6 +1610,74 @@ int main(int argc, char* argv[]) {
                     ek.map.set_corrections({});
                     check(standing(ek, *bazarovo, 1) == before, "Базарово on 2 with 1: as before once the corrections are dropped");
                 }
+                // A line's own number (testers 2026-12-28, request 2026-12-28-25): 11 from Бахметьево-2 to Тимасовская,
+                // whose stations' main tracks change between 1 and 2. On the line as a code of the whole route (111) with
+                // the same tracks at the stations; off it a track's number, as before.
+                {
+                    const auto file = [](const std::string& number, const bool line) {
+                        std::string stations;
+                        for (const char* on_second : {"Бахметьево-2", "Рзд. 17 км", "Казарка", "Богуровка"})
+                            stations += std::string("\"") + on_second + "\": { \"" + number + "\": \"2\" }, ";
+                        return "{ codes: { \"111\": 1 }, stations: { " + stations + "}, " +
+                               (line ? "lines: [{ number: " + number +
+                                           ", track: 1, stations: [\"Бахметьево-2\", \"Совхозная\", \"Рзд. 17 км\", \"Казарка\", \"Рзд. 35 км\", "
+                                           "\"Зеленогорск\", \"Рзд. Ейский\", \"Богуровка\", \"Им. Евгения Савельева\", \"Тимасовская\"] }] }"
+                                     : std::string("}"));
+                    };
+                    const auto take = [&](const std::string& corrections_text) {
+                        std::string why;
+                        std::vector<std::string> notes;
+                        const auto read = simulation::parse_ek_corrections(corrections_text, &why);
+                        check(read.has_value(), "the line's test corrections read: " + why);
+                        if (read) ek.map.set_corrections(*read, &notes);
+                        for (const auto& note : notes) check(false, "the line's test corrections: " + note);
+                    };
+                    const auto* odd_17 = ek.route("Рзд. 17 км", "Н2 => Н Совхозная");
+                    const auto* even_17 = ek.route("Рзд. 17 км", "Ч2 => Ч Казарка");
+                    const auto* out_2 = ek.route("Бахметьево-2", "Н2 => НТ Базарово");
+                    const auto* onto_line = ek.route("Бахметьево-2", "Ч2 => 1Ч Совхозная");
+                    check(odd_17 && even_17 && out_2 && onto_line, "the routes of Рзд. 17 км and Бахметьево-2 (Chernyshevsk_RTS)");
+                    if (odd_17 && even_17 && out_2 && onto_line) {
+                        struct Case {
+                            const char* what;
+                            const simulation::MapRoute* route;
+                            double lead, past;
+                        };
+                        const Case cases[] = {{"odd, Казарка to Совхозная", odd_17, 9000.0, 9000.0}, {"even, Совхозная to Рзд. 35 км", even_17, 5000.0, 14000.0},
+                                              {"odd, out of the line at Бахметьево-2", out_2, 7000.0, 3500.0}, {"even, onto the line at Бахметьево-2", onto_line, 3000.0, 6000.0}};
+                        const auto driven = [&](const Case& c, const std::uint32_t number) {
+                            throw_for({onto_line, c.route}); // Бахметьево-2's track 2 open to the line for the way out of it too
+                            const auto events = drive_ek(ek, *c.route->leg.at(5.0), c.lead, c.past, number, number, 0.0, c.what);
+                            check(!events.empty() && events.front().first < 1.0 - c.lead, std::string("driven all the way: ") + c.what);
+                            return events;
+                        };
+                        take(file("111", false));
+                        std::vector<EkEvents> code;
+                        for (const auto& c : cases) code.push_back(driven(c, 111));
+                        take(file("11", true));
+                        for (std::size_t k = 0; k < 2; ++k)
+                            check(!ever_off(code[k]) && driven(cases[k], 11) == code[k], std::string("11 on the line as a code of the route: ") + cases[k].what);
+                        const auto left = driven(cases[2], 11);
+                        check(shown_at(left, -1500.0) == shown_at(code[2], -1500.0) && shown_at(left, 100.0) == "Н2" && shown_at(left, 3400.0) == "без ЭК" &&
+                                  shown_at(code[2], 3400.0) != "без ЭК",
+                              "11 out of the line: with the ЭК at Бахметьево-2, without it on the way to Базарово, got " + shown_at(left, 100.0) + ", " + shown_at(left, 3400.0));
+                        const auto came = driven(cases[3], 11);
+                        check(shown_at(came, -2900.0) == "без ЭК" && shown_at(came, 0.0) != "без ЭК" && shown_at(came, 2000.0) == shown_at(code[3], 2000.0) &&
+                                  shown_at(came, 5900.0) == shown_at(code[3], 5900.0) && shown_at(came, 5900.0) != "без ЭК",
+                              "11 onto the line: without the ЭК before Бахметьево-2, as the code from it on, got " + shown_at(came, -2900.0) + ", " +
+                                  shown_at(came, 0.0) + ", " + shown_at(came, 2000.0) + " and " + shown_at(code[3], 2000.0));
+                        // The line taken away: 11 on its stretches a side track's again.
+                        take(file("11", false));
+                        check(ever_off(driven(cases[0], 11)), "11 with no line of its own: without the ЭК on the stretches");
+                        // Stations that are no neighbours: said so, no line made.
+                        std::vector<std::string> notes;
+                        if (const auto apart = simulation::parse_ek_corrections("{ lines: [{ number: 11, track: 1, stations: [\"Казарка\", \"Совхозная\"] }] }", &error))
+                            ek.map.set_corrections(*apart, &notes);
+                        check(notes.size() == 1 && notes[0].find("no stretch between 'Казарка' and 'Совхозная'") != std::string::npos && notes[0].find("Рзд. 17 км") != std::string::npos,
+                              "a line of stations that are no neighbours: noted, " + (notes.empty() ? std::string("nothing") : notes[0]));
+                    }
+                    ek.map.set_corrections({});
+                }
                 // A malformed file: not taken, said why.
                 check(!simulation::parse_ek_corrections("{ stations: { \"А\": { \"x\": \"1\" } } }", &error) && !error.empty(),
                       "a corrections file with a number not a number: not taken");
@@ -2042,6 +2110,15 @@ int main(int argc, char* argv[]) {
             error.clear();
             check(!simulation::parse_ek_corrections(wrong, &error) && !error.empty(), std::string("a malformed fork not taken: ") + wrong);
         }
+        const auto line = simulation::parse_ek_corrections("{ lines: [{ number: 11, track: 2, stations: [\"А\", \"Б\"] }] }", &error);
+        check(line && line->lines.size() == 1 && line->lines[0].number == 11 && line->lines[0].track == 2 && line->lines[0].stations == std::vector<std::string>{"А", "Б"},
+              "a corrections file's line read");
+        for (const char* wrong : {"{ lines: [{ number: 11, track: 3, stations: [\"А\", \"Б\"] }] }", "{ lines: [{ number: 99, track: 1, stations: [\"А\", \"Б\"] }] }",
+                                  "{ lines: [{ number: 11, track: 1, stations: [\"А\"] }] }", "{ lines: [{ number: 11, stations: [\"А\", \"Б\"] }] }",
+                                  "{ lines: [{ number: 11, track: 1, station: [\"А\", \"Б\"] }] }", "{ lines: { number: 11 } }"}) {
+            error.clear();
+            check(!simulation::parse_ek_corrections(wrong, &error) && !error.empty(), std::string("a malformed line not taken: ") + wrong);
+        }
     }
     // К1 at a fork (testers 2026-12-23, as the real КЛУБ-У's): Pavlovsk's
     // Данилово, its even trains' lines out of track 1 to Краснодарская (a
@@ -2190,6 +2267,25 @@ int main(int argc, char* argv[]) {
                     const auto other_way = drive(*odd, 0.0, 15.0, 1, {10.0}, {});
                     check(other_way.answers.size() == 1 && other_way.answers[0].branch == simulation::EkBranch::one_line,
                           "Данилово, out the other way: К1 not taken (one line)");
+
+                    // A line's own number at the fork: along its line, not the fork's main one; К1 still turns it.
+                    if (const auto own = simulation::parse_ek_corrections(
+                            "{ branches: { \"Данилово\": { main: \"Краснодарская\", others: [\"Новоданилово\"] } }, "
+                            "lines: [{ number: 41, track: 1, stations: [\"Павловск-III\", \"Данилово\", \"Новоданилово\"] }] }",
+                            &error)) {
+                        std::vector<std::string> own_notes;
+                        ek.map.set_corrections(*own, &own_notes);
+                        check(own_notes.empty(), "Данилово on a line of its own number: " + (own_notes.empty() ? std::string() : own_notes[0]));
+                        const auto on_line = drive(*to_branch, ch1 - 400.0, ch1 + 70.0, 41, {}, {ch1 - 350.0, ch1 + 65.0});
+                        const auto as_main = drive(*to_branch, ch1 - 400.0, ch1 - 340.0, 1, {}, {ch1 - 350.0});
+                        const auto k1_there = drive(*to_branch, ch1 - 400.0, ch1 - 300.0, 41, {ch1 - 330.0}, {});
+                        check(on_line.shown == std::vector<std::string>{"Ч1", "Ч16"} && on_line.leads[0] == to_branch->name && as_main.leads.size() == 1 && krasnodarskaya(as_main.leads[0]),
+                              "Данилово, the line's own 41: out to Новоданилово, 1 to Краснодарская");
+                        check(k1_there.answers.size() == 1 && krasnodarskaya(k1_there.answers[0].leads), "Данилово, the line's own 41 and К1: to Краснодарская");
+                        ek.map.set_corrections(*corrections);
+                    } else {
+                        check(false, "the corrections with Данилово's line read: " + error);
+                    }
 
                     // "Без ЭК" (no track entered): not taken.
                     const auto off = drive(*to_branch, ch1 - 400.0, ch1 - 390.0, 0, {ch1 - 395.0}, {});
