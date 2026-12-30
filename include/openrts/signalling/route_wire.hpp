@@ -38,6 +38,13 @@ inline constexpr double shortest_bare = 60.0;
 // of its own from its switch; a wire shorter than that is taken for none where the track goes on without.
 void smooth_bare(const RouteTrack& track, std::vector<std::vector<std::array<double, 2>>>& bare);
 
+// Adds to `bare` the wire past the last fed one: `idle` are the pieces' metres under a wire in no
+// electrosection. Between two fed wires that is a neutral insert, and stays a wire; one that a fed wire
+// touches at one place only is how a route's author ends the wire there (Pavlovsk's Немцово: the wire of
+// the track past М6 ends behind switch 8; a dispatcher among the testers, 2026-12-30), and so is one that
+// none touches. One shorter than shortest_bare is the wire's end before a buffer stop.
+void add_unfed(const RouteTrack& track, const std::vector<std::vector<std::array<double, 2>>>& idle, std::vector<std::vector<std::array<double, 2>>>& bare);
+
 [[nodiscard]] RouteWire route_wire(const RouteTrack& track, const simulation::Electrification& line);
 
 } // namespace openrts::signalling

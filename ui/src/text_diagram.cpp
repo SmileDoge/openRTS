@@ -13,6 +13,8 @@ std::span<const TextPair> diagram_texts() {
         {"station «%s»: no track of it found", "станция «%s»: её путей не найдено"},
         {"«%s»: no switch, a stop or a mark on a stretch, not a station", "«%s»: стрелок нет — остановочный пункт или отметка на перегоне, не станция"},
         {"«%s»: a park of «%s», its tracks «%s 1», «%s 2»…", "«%s»: парк станции «%s», её пути «%s 1», «%s 2»…"},
+        {"the marker «%s» is not taken: which side of it is the works' cannot be told", "метка «%s» не учтена: не понять, с какой стороны от неё предприятие"},
+        {"the marker «%s» is not taken: a switch past it is not thrown on foot", "метка «%s» не учтена: за ней есть не ручная стрелка"},
         {"«%s»: access tracks of «%s», their switches (%zu) are thrown on foot", "«%s»: подъездные пути станции «%s», их стрелки (%zu) переводят пешком"},
         {"«%s» and «%s»: one station, its name written two ways", "«%s» и «%s»: одна станция, название написано по-разному"},
         {"the edit of «%s» is not applied: the station has no such object now", "правка «%s» не применена: такого объекта на станции больше нет"},

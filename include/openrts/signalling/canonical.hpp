@@ -187,8 +187,11 @@ namespace openrts::signalling {
 // ends as before.
 // Rules 25 (2026-12-29): the trap switches (Switch::trap): the normal position into the dead end, no route there, back to
 // it by themselves (rules 1 to 24: switches like any other). A line with none, the made-up one among them, ends as before.
+// Rules 26 (2026-12-31): a depot's place after a hyphen is its station's park, and a station ends at its author's marker
+// of an access track; receptions over switches behind a signal that faces them, as the route's database has them. A
+// line with none, the made-up one among them, ends as before.
 inline constexpr int format_version = 3;
-inline constexpr int rules_version = 25;
+inline constexpr int rules_version = 26;
 
 [[nodiscard]] core::json5::Value state_value(const State& state, const Infrastructure& infra);
 // Empty on success, else what is wrong.

@@ -1144,7 +1144,11 @@ same an engine has over it (docs/electrification.md);
 `signalling/route_wire.hpp` reads it when the line is built. Its scraps
 are smoothed over the switches (`shortest_bare`, 60 m): a gap shorter than
 that is no track without a wire, unless it is a whole spur; a wire's end
-of that length at the switch of a bare track is not drawn either. A route
+of that length at the switch of a bare track is not drawn either. A wire
+in no electrosection (section 0) is a neutral insert between two fed wires;
+where a fed one touches it at one place only, the route's author ends the
+wire so, and it is hatched (a dispatcher among the testers, 2026-12-30:
+Немцово's track past М6 has its wire up to switch 8). A route
 electrified with no `.electrodb` has its wire everywhere and nothing is
 hatched. On a route with no wire at all every line would be hatched, which
 tells nothing: none is, and the legend under the diagram says it once,
@@ -3088,6 +3092,14 @@ game and the consoles behave as before.
     `Infrastructure::open_tracks`; «3» is not taken for «3ч» when another
     part of the track has a signal for trains).
 
+  Since 2026-12-30 the near signal may stand before the switches of several
+  such tracks (a dispatcher among the testers: no route from Боровицкая's ЧМ2
+  and ЧМ12, whose tracks 4, 2А and 8 lie past НМ8 and the others). Which of
+  those tracks trains leave by it the track does not show, so there only the
+  database's own route counts: 52 receptions more on the installed maps
+  (Pavlovsk 27, Kievskij_hod 11, Chernyshevsk 8, Novokuznetsk 3, Kuban 2,
+  Uspensk 1).
+
   The track must have a number, and must not lead straight out of the
   station. Such a route has no signal to go on by: the one it starts from
   shows one yellow, or two over a switch's minus, never the green. Checked
@@ -4056,8 +4068,12 @@ every station of every installed route laid out at the console's spacing.
   plain numbers and no section name clashes. A park's former name still
   finds its station. A hyphen joins a name, not a park: Краснодар-1 and
   Краснодар-2, Москва-Пасс-Киевская and Москва-Сорт-Киевская, Успенская
-  and Успенская-II, Михаиловское-Депо, Сеченово-МВПС stay
-  stations of their own; so does a place with main tracks of its own
+  and Успенская-II stay stations of their own, and so does a name followed
+  by a number alone («Успенская 2»). But a depot's or a track gang's place
+  after a hyphen is a park of the station (МВПС, депо, ПМС, ТЧ, ВЧД, ПТОЛ;
+  a dispatcher among the testers, 2026-12-30): Сеченово-МВПС,
+  Михаиловское-Депо, with their own signals or not. A station of its own
+  stays a place with main tracks of its own
   (Pavlovsk's «ИВЦЖТ МТБ» with II and III, Stepy's «Просяна Iм.Приклонського
   В.В.» with I). Names that only differ in spelling are no park but one
   station (below). Whatever its name, a place with no named signal, no main
@@ -5878,7 +5894,8 @@ and the login are what remains of this stage.
   arrows on the diagram that no entry signal leads off at either end has no
   row there. The check walks seven installed routes' consoles
   (`tests/dispatch_graph_layout_test.cpp`, with a game folder).
-  A mark of the border in the track database is not read yet.
+  A map's author may mark the border: see "The boundary of an access track"
+  below.
   `openrts-signalling --route "*" --signals [--list]` lists the named
   signals, those on no console and the access joints.
   Checks: `test_access_track` in `tests/signalling_route_test.cpp`.
@@ -5907,6 +5924,30 @@ and the login are what remains of this stage.
   `openrts-signalling --route "*" --by-hand [--list]` lists the works and
   their switches. Checks: `test_access_track` and `test_works_by_two_tracks`
   in `tests/signalling_route_test.cpp`.
+- **The boundary of an access track** (2026-12-31; asked for by a map's
+  author). A siding whose name begins with `%P`, two ends a few metres apart
+  on the track to the works:
+
+  ```
+  %P граница подъездного пути ООО Фанера
+  ```
+
+  The station ends at its nearer end: nothing past it is on the console, the
+  dead ends with numbers there neither, and the switches past it are thrown on
+  foot. The words after «граница подъездного пути» are the works' name, and
+  the console writes «п/п ООО Фанера» at the edge; without them it writes
+  «п/п», or the name the labels of the works' own tracks give. No quotation
+  marks `"` in it: they end the name in the track database («…» are fine).
+  `%П` and `%Р` with a Cyrillic letter are read as well. САУТ says nothing
+  there, and КЛУБ does not show it.
+  The works' side is the one that leads to nothing but dead ends (and other
+  such markers: a works with two ways in has one on each) with no named signal.
+  The marker is not taken, with a line in the journal, where neither side is
+  such or both are, and where a switch past it is not thrown on foot
+  (`ManualJunctionShape`): that one is the interlocking's, and the console
+  must have it. The rules above then apply as before.
+  No installed map has the marker yet. Check: `test_access_marker` in
+  `tests/signalling_route_test.cpp`.
 - **Trap switches** (2026-12-29; the dispatchers among the testers: Немцово's
   3 and Березовский's 6). A switch whose one way is a short dead end that
   stops a runaway car before the main track.
