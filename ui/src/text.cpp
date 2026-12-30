@@ -1193,6 +1193,7 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"Snow from the wheels: off", "Снег из-под колёс: нет"},
         {"Snow from the wheels: little", "Снег из-под колёс: немного"},
         {"Snow from the wheels: normal", "Снег из-под колёс: обычно"},
+        {"Snow on the bodies (new renderer)", "Снег на кузовах (новый рендер)"},
         {"Water %zu patches, cars %zu, %s %zu, smoke puffs %zu", "Вода: %zu патчей, машин %zu, %s %zu, клубов дыма %zu"},
         {"snowflakes", "снежинок"},
         {"raindrops", "капель"},

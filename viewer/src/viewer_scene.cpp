@@ -1752,7 +1752,7 @@ public:
                 if (lighting.rain) lighting.rain->snow = precipitation_->snow();
             }
         }
-        lighting.snow_cover = effects_.precipitation ? snow_cover_ : 0.0f;
+        lighting.snow_cover = effects_.precipitation && effects_.body_snow ? snow_cover_ : 0.0f;
         lighting.fog_colour = sky_state_->fog_colour;
         lighting.fog_start = sky_state_->fog_start;
         lighting.fog_end = sky_state_->fog_end;
@@ -3112,6 +3112,15 @@ public:
             const char* levels[] = {tr("Snow from the wheels: off"), tr("Snow from the wheels: little"), tr("Snow from the wheels: normal")};
             ImGui::SetNextItemWidth(230.0f);
             if (ImGui::Combo("##snow_dust", &effects_.snow_dust, levels, 3)) remember("world_snow_dust", std::to_string(effects_.snow_dust));
+        }
+        {
+            // The snow maps' snow (the bodies'): none without "Rain and snow",
+            // nor in RTS's renderer (all_material_maps).
+            const char* label = tr("Snow on the bodies (new renderer)");
+            ui::same_line_if_fits(ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize(label).x);
+            ImGui::BeginDisabled(!effects_.precipitation || !experimental_);
+            if (ImGui::Checkbox(label, &effects_.body_snow)) remember("world_body_snow", effects_.body_snow ? "1" : "0");
+            ImGui::EndDisabled();
         }
         ImGui::SameLine();
         if (ImGui::Checkbox(tr("Raindrops on the cab's glass"), &effects_.rain_glass))
@@ -5215,6 +5224,7 @@ private:
         bool precipitation = true;
         bool smoke = true;
         int snow_dust = 2; // the snow from under the wheels: 0 none, 1 little, 2 normal
+        bool body_snow = true; // the snow maps' snow on the trains' bodies (docs/pbr-materials.md)
         bool rain_glass = true; // raindrops on the cab's glass, the wipers wiping them (openRTS)
         // How hard it rains or snows: 0 the weather's, 1 a drizzle, 2 rain,
         // 3 a downpour, 4 the player's (`strength_custom`, 0.1..3), 5 a
@@ -5301,6 +5311,7 @@ private:
         effects.precipitation = remembered("world_precipitation").value_or("1") != "0";
         effects.smoke = remembered("world_smoke").value_or("1") != "0";
         effects.snow_dust = std::clamp(std::atoi(remembered("world_snow_dust").value_or("2").c_str()), 0, 2);
+        effects.body_snow = remembered("world_body_snow").value_or("1") != "0";
         effects.rain_glass = remembered("world_rain_glass").value_or("1") != "0";
         effects.strength = std::clamp(std::atoi(remembered("world_precipitation_strength").value_or("0").c_str()), 0, 5);
         effects.strength_custom = std::clamp(static_cast<float>(std::atof(remembered("world_precipitation_custom").value_or("1").c_str())), 0.1f, 3.0f);
