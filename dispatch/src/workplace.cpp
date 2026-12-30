@@ -1975,7 +1975,6 @@ struct Workplace::Impl {
             ui::wrapped_hint(tr("On this server the faults, the trains and the time are the server's alone."));
             return;
         }
-        const sim::TrainerTrain* chosen = nullptr;
         const float rows = std::min<float>(static_cast<float>(trainer.trains.size()), 6.0f) + 1.3f;
         if (ImGui::BeginTable("##trains", 3, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY, {0.0f, rows * ImGui::GetTextLineHeightWithSpacing() + 6.0f})) {
             ImGui::TableSetupScrollFreeze(0, 1);
@@ -1989,7 +1988,6 @@ struct Workplace::Impl {
                 const bool is_chosen = chosen_train == t.number;
                 // Cars with no locomotive run no way: no arrow.
                 if (ImGui::Selectable(((!t.loco ? "  " : t.dir > 0 ? "→ " : "← ") + t.number).c_str(), is_chosen, ImGuiSelectableFlags_SpanAllColumns)) chosen_train = t.number;
-                if (chosen_train == t.number) chosen = &t;
                 ImGui::TableNextColumn();
                 if (t.section != sg::SectionId::none && ix(t.section) < in.sections.size()) {
                     const auto& section = in.at(t.section);
@@ -2012,6 +2010,9 @@ struct Workplace::Impl {
             }
             ImGui::EndTable();
         }
+        // Not by its row: the table is not drawn once it is scrolled out of the panel.
+        const auto of_number = std::find_if(trainer.trains.begin(), trainer.trains.end(), [&](const sim::TrainerTrain& t) { return t.number == chosen_train; });
+        const sim::TrainerTrain* chosen = of_number != trainer.trains.end() ? &*of_number : nullptr;
         ImGui::BeginDisabled(!chosen);
         const bool cut = chosen && !chosen->loco; // cars with no locomotive: only taken off
         const float third = (ImGui::GetContentRegionAvail().x - 2.0f * ImGui::GetStyle().ItemSpacing.x) / 3.0f;
@@ -2220,8 +2221,6 @@ struct Workplace::Impl {
                 std::snprintf(real_number, sizeof real_number, "%s", it->number.c_str());
             }
         }
-        const sim::LineTrain* chosen = nullptr;
-        const float rows = std::min<float>(static_cast<float>(trains.size()), 10.0f) + 1.3f;
         // Three columns for a narrow window: the number over its kind, who drives, where over what it does.
         if (ImGui::BeginTable("##real_trains", 3, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable,
                               {0.0f, std::min<float>(static_cast<float>(trains.size()), 6.0f) * 2.0f * ImGui::GetTextLineHeightWithSpacing() +
@@ -2244,7 +2243,6 @@ struct Workplace::Impl {
                     if (desk && !t.number.empty()) desk->select({diagram::PickKind::train, t.number});
                 }
                 ImGui::PopID();
-                if (chosen_real == t.id) chosen = &t;
                 ImGui::TextDisabled("%s", kinds[std::min<std::size_t>(t.kind, 4)]);
                 ImGui::TableNextColumn();
                 ui::wrapped_text(t.who == sim::LineTrain::Who::server ? tr("the server") : t.who == sim::LineTrain::Who::player ? t.driver.c_str() : tr("nobody (a train)"));
@@ -2272,6 +2270,10 @@ struct Workplace::Impl {
         }
         if (trains.empty()) ImGui::TextDisabled("%s", tr("no trains on the server now"));
         ui::wrapped_hint(tr("The trains are the players' and the server's: a console moves none. A row chosen here is the train chosen on the diagram."));
+        // Not by its row: the table is not drawn once it is scrolled out of the panel, and what stands under it went with
+        // it, so that the panel jumped at each step of the wheel (dispatchers 2026-12-31).
+        const auto of_id = std::find_if(trains.begin(), trains.end(), [&](const sim::LineTrain& t) { return t.id == chosen_real; });
+        const sim::LineTrain* chosen = of_id != trains.end() ? &*of_id : nullptr;
         if (chosen) destinations_part(*chosen);
         // A number is the ДНЦ's to give.
         if (role == sg::Role::dnc) {

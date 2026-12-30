@@ -322,13 +322,12 @@ const std::string* Desk::drawn_as(const sg::SectionId section) const {
 }
 
 int Desk::odd_on_diagram(const sg::SectionId section) const {
+    // A block past the entry signal is this station's section or the other one's: its arrow says it either way, and
+    // no shape does (dispatchers 2026-12-31: the plate of 2501 turned round as it left Ильичёвск-I for Березовский).
+    for (const auto& s : stubs_)
+        if (s.section == section) return s.odd;
     const auto& info = client_.infra().at(section);
-    if (info.station != station_) {
-        for (const auto& s : stubs_)
-            if (s.section == section) return s.odd;
-        return +1;
-    }
-    if (!shapes) return +1;
+    if (info.station != station_ || !shapes) return +1;
     double along = 0.0;
     for (const auto e : info.edges)
         if (const auto it = shapes->find(e); it != shapes->end() && it->second.size() > 1) along += it->second.back().x - it->second.front().x;
