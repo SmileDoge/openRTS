@@ -443,5 +443,12 @@ struct RtsObjectUnits {
 // " / " (a gantry over several tracks, a mast named both ways); empty when
 // no head has one.
 [[nodiscard]] std::string signal_object_name(const SignalSystem& signals, std::uint32_t object, const std::map<std::uint32_t, std::string>& item_names);
+// openRTS: where a signal's name hangs over the track, beside its own mast:
+// `item` (its place on the track, `heading` along it) moved along the track
+// to the mast. The two masts of a joint may stand crosswise, each beside the
+// other one's place, and a name over its place hung at the other mast
+// (testers 2026-12-28: Pavlovsk's Околицы, М44 and М46). A mast further than
+// 25 m along the track is not followed.
+[[nodiscard]] formats::RoutePosition signal_name_place(const formats::RoutePosition& item, float heading, const formats::RoutePosition& mast);
 
 } // namespace openrts::simulation

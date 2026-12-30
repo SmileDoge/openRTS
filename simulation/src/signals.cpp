@@ -2069,6 +2069,19 @@ std::string signal_object_name(const SignalSystem& signals, const std::uint32_t 
     return name;
 }
 
+formats::RoutePosition signal_name_place(const formats::RoutePosition& item, const float heading, const formats::RoutePosition& mast) {
+    const double dx = (mast.tile_x - item.tile_x) * 2048.0 + mast.x - item.x;
+    const double dz = (mast.tile_z - item.tile_z) * 2048.0 + mast.z - item.z;
+    const double along_x = std::sin(static_cast<double>(heading));
+    const double along_z = std::cos(static_cast<double>(heading));
+    const double metres = dx * along_x + dz * along_z;
+    auto place = item;
+    if (std::abs(metres) > 25.0) return place;
+    place.x += static_cast<decltype(place.x)>(metres * along_x);
+    place.z += static_cast<decltype(place.z)>(metres * along_z);
+    return place;
+}
+
 const std::vector<std::uint32_t>& SignalSystem::unit_items(const std::uint32_t unit) const {
     const auto& d = impl_->dispatch;
     return unit < d.items.size() ? d.items[unit] : no_list;

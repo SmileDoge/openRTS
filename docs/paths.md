@@ -103,7 +103,9 @@ train, else the driven one):
   20 m along the track: its unit stands there, 19–29 m from the signal (75–97
   % of the named units on the installed routes are at their item, these are
   the rest). The name goes to every item of its object, so to those heads
-  only, and stands over the object's place on the track; a unit that finds
+  only, and stands over the track beside its own mast (the two masts of a
+  joint may stand crosswise, each beside the other's place; testers
+  2026-12-28; a gantry of several names: over the object's place); a unit that finds
   no object (none within 3 m of its Position either: openRTS's place a little
   off RTS's) keeps its own position, as RTS draws it. Until 2026-12-13 the
   names went by the items' own places and else the nearest item within 30 m,

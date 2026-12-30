@@ -231,16 +231,19 @@ void SignalView::update(const float elapsed, const simulation::Train* train,
         // object of rts_server.exe (simulation::rts_signal_name_items: the
         // TDB signal items of one place and way; one moved 20 m stands at
         // that place in the file), the name to every item of it, so to their
-        // heads; it stands over its first item's place. A unit with no
-        // object keeps its own position, as RTS draws it.
+        // heads; it stands over the track beside its own mast (a gantry of
+        // several names: over its first item's place). A unit with no object
+        // keeps its own position, as RTS draws it.
         const auto& items = network_->database().items;
         const auto& units = loaded_->database->signal_units;
         const auto named = simulation::rts_signal_name_items(*network_, *loaded_->database, network_);
+        std::map<std::uint32_t, std::size_t> name_over; // TDB signal item -> the name over its place
         for (std::size_t u = 0; u < units.size(); ++u) {
             if (units[u].name.empty()) continue;
             const auto first = u < named.size() && !named[u].empty() ? named[u].front() : 0xFFFFFFFFu;
             if (first < items.size() && items[first].has_position) {
                 const auto& at = items[first];
+                name_over.emplace(first, names_.size());
                 names_.push_back({formats::RoutePosition{.tile_x = at.tile_x, .tile_z = at.tile_z, .x = at.x, .y = at.y, .z = at.z},
                                   units[u].name});
             } else {
@@ -252,6 +255,14 @@ void SignalView::update(const float elapsed, const simulation::Train* train,
         }
         for (std::uint32_t o = 0; o < system_->objects().size(); ++o) {
             if (auto name = simulation::signal_object_name(*system_, o, item_names_); !name.empty()) object_names_[o] = std::move(name);
+        }
+        for (const auto& head : system_->heads()) {
+            const auto over = name_over.find(head.track_item);
+            if (over == name_over.end() || !head.placed || head.object >= system_->objects().size()) continue;
+            auto& name = names_[over->second];
+            if (object_name(head.object) != name.text) continue;
+            if (const auto track = network_->point(head.node, head.offset))
+                name.position = simulation::signal_name_place(name.position, track->heading, system_->objects()[head.object].placement.position);
         }
         for (std::uint32_t i = 0; i < system_->objects().size(); ++i) {
             const auto& placement = system_->objects()[i].placement;

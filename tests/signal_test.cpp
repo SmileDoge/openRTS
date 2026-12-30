@@ -1017,6 +1017,26 @@ void test_signal_names() {
     check(simulation::signal_object_name(system, 0, both) == "М26 / Н", "a mast named both ways: both names");
 }
 
+// Two masts of one joint standing crosswise, each beside the other's place on
+// the track: a name hangs at its own mast (testers 2026-12-28, М44 and М46).
+void test_signal_name_places() {
+    const auto at = [](const double x, const double z, const std::int32_t tile = 0) {
+        return formats::RoutePosition{.tile_x = 0, .tile_z = tile, .x = x, .y = 5.0, .z = z};
+    };
+    const float north = 0.0f;
+    const auto m44 = simulation::signal_name_place(at(0.0, 75.1), north, at(2.5, 72.9));
+    const auto m46 = simulation::signal_name_place(at(0.0, 73.0), north, at(-2.4, 74.8));
+    check(std::abs(m44.z - 72.9) < 1e-3 && std::abs(m46.z - 74.8) < 1e-3 && std::abs(m44.x) < 1e-3 && std::abs(m46.x) < 1e-3 &&
+              std::abs(m44.y - 5.0) < 1e-3,
+          "each name over the track beside its own mast");
+    const auto back = simulation::signal_name_place(at(0.0, 75.1), 3.14159265f, at(2.5, 72.9));
+    check(std::abs(back.z - 72.9) < 1e-3, "the same with the track read the other way");
+    const auto next_tile = simulation::signal_name_place(at(0.0, 1023.0), north, at(2.5, -1024.0, 1));
+    check(next_tile.tile_z == 0 && std::abs(next_tile.z - 1024.0) < 1e-3, "a mast on the next tile");
+    const auto far_off = simulation::signal_name_place(at(0.0, 75.0), north, at(2.5, 175.0));
+    check(std::abs(far_off.z - 75.0) < 1e-6, "a mast 100 m off is not followed");
+}
+
 // Shunting signals the dispatcher's way (testers 2026-12-26, Kuban). A white
 // and blue one's script reads no `enabled`: closed, it lit white by itself
 // where the switches led to a signal at red. And a shunting white held on a
@@ -1723,6 +1743,7 @@ int main(int argc, char* argv[]) {
     test_hold_on_the_set_way();
     test_manual_repeater();
     test_signal_names();
+    test_signal_name_places();
     test_signal_name_over_a_switch();
     test_shunting_lights();
     test_head_lights();
