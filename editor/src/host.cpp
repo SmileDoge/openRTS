@@ -3198,6 +3198,11 @@ Host::Host(Options options) : impl_(std::make_unique<Impl>()) {
                        .say = [impl = impl_.get()](const std::string& line) { impl->project.say(line); }},
         impl_->options.version, impl_->options.autosave_seconds);
     impl_->play.want(impl_->options.play);
+    if (impl_->options.consist) {
+        impl_->consist.open_window();
+        impl_->wanted_window = "###editor_consist";
+        impl_->start_shown = false; // no project needed for a consist
+    }
     impl_->dock_class = ImHashStr("openrts_editor");
     // Saved scenes built (a build under way: once it ends).
     // Ctrl+S, the menu's Save, MCP's save: the ground's tiles with the scenes.

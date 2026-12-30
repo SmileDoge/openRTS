@@ -1102,10 +1102,14 @@ struct Launcher::State {
         return {};
     }
 
+    // The map editor, or its consist editor in front.
+    enum class Editor { none, map, consist };
+
     // The game's command line for a tab's choice (empty: not ready, or no
-    // game); `editor`: the map editor on the chosen route (docs/editor.md),
-    // the route all it needs.
-    [[nodiscard]] std::string command_line(const Tab which, const bool editor = false) const {
+    // game); `opened`: the editor on the chosen route (docs/editor.md), the
+    // route all it needs.
+    [[nodiscard]] std::string command_line(const Tab which, const Editor opened = Editor::none) const {
+        const bool editor = opened != Editor::none;
         if (editor ? route < 0 : !ready_for(which)) return {};
         const auto exe = game_exe();
         if (exe.empty()) return {};
@@ -1148,6 +1152,7 @@ struct Launcher::State {
         }
         if (editor) {
             args.insert(args.end(), {"--route", routes[static_cast<std::size_t>(route)], "--root", utf8(root), "--editor"});
+            if (opened == Editor::consist) args.push_back("--editor-consist");
         } else if (which == Tab::network) {
             // The route, its season and weather, the time and the train are the server's.
             args.insert(args.end(), {"--mp-connect", address_text(), "--mp-nick", nick_text(), "--root", utf8(root)});
@@ -1312,11 +1317,12 @@ struct Launcher::State {
 #endif
     }
 
-    void launch(const Tab which, const bool editor = false) {
+    void launch(const Tab which, const Editor opened = Editor::none) {
+        const bool editor = opened != Editor::none;
         if (running() || (editor ? route < 0 : !ready_for(which))) return;
         bench_game = which == Tab::benchmark && !editor;
         if (bench_game) bench_file = viewer::new_benchmark_file(bench_full, bench_ab);
-        const auto command = command_line(which, editor);
+        const auto command = command_line(which, opened);
         if (command.empty()) {
             status = tr("openrts_viewer.exe is not found next to the menu.");
             return;
@@ -3239,6 +3245,12 @@ void Launcher::State::draw_bar(const float button_width, const float button_heig
     const float bar_height = ImGui::GetContentRegionAvail().y - status_height;
     const float bar_top = ImGui::GetCursorPosY() + (std::max)(0.0f, (bar_height - button_height) * 0.5f);
     ImGui::SetCursorPosY(bar_top + (std::max)(0.0f, (button_height - 2.0f * line) * 0.5f));
+    // The editors on the chosen route (docs/editor.md): left of Start, the
+    // route all they need (no train, no scenario).
+    const bool editors = tab == Tab::single && !(running() && joining());
+    const float gap = ImGui::GetStyle().ItemSpacing.x, editor_width = button_width * 0.7f;
+    const float buttons_left = ImGui::GetWindowContentRegionMax().x - button_width - (editors ? 2.0f * (gap + editor_width) : 0.0f);
+    ImGui::PushTextWrapPos((std::max)(buttons_left - gap, ImGui::GetCursorPosX() + 1.0f));
     ImGui::BeginGroup();
     if (tab == Tab::benchmark) {
         const auto& scene = chosen_bench_scene();
@@ -3272,6 +3284,7 @@ void Launcher::State::draw_bar(const float button_width, const float button_heig
                             tr(weather_names[weather]));
     }
     ImGui::EndGroup();
+    ImGui::PopTextWrapPos();
 
     ImGui::SetCursorPos({ImGui::GetWindowContentRegionMax().x - button_width, bar_top});
     auto* large = viewer::large_font();
@@ -3299,13 +3312,12 @@ void Launcher::State::draw_bar(const float button_width, const float button_heig
         ImGui::EndDisabled();
     }
     if (large) ImGui::PopFont();
-    // The map editor on the chosen route (docs/editor.md): left of Start,
-    // the route all it needs (no train, no scenario).
-    if (tab == Tab::single && !(running() && joining())) {
-        const float editor_width = button_width * 0.7f;
-        ImGui::SetCursorPos({ImGui::GetWindowContentRegionMax().x - button_width - ImGui::GetStyle().ItemSpacing.x - editor_width, bar_top});
+    if (editors) {
         ImGui::BeginDisabled(running() || route < 0);
-        if (ImGui::Button(tr("Map editor"), {editor_width, button_height})) launch(Tab::single, true);
+        ImGui::SetCursorPos({buttons_left, bar_top});
+        if (ImGui::Button(tr("Consist editor"), {editor_width, button_height})) launch(Tab::single, Editor::consist);
+        ImGui::SetCursorPos({buttons_left + editor_width + gap, bar_top});
+        if (ImGui::Button(tr("Map editor"), {editor_width, button_height})) launch(Tab::single, Editor::map);
         ImGui::EndDisabled();
     }
 }

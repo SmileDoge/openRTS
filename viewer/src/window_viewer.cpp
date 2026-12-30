@@ -5500,6 +5500,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                 return x;
             }(),
             .play = options.editor_play,
+            .consist = options.editor_consist,
         });
         overlay.set_look_scale(editor->ui_scale());
         // Files dropped from Explorer go into the project.

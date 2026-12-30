@@ -573,6 +573,11 @@ int run_window(std::string_view mode, std::string_view path, const std::vector<s
             options.editor_play = std::string(flags[++i]);
             continue;
         }
+        if (flags[i] == "--editor-consist") {
+            // The map editor with its consist editor in front.
+            options.editor_consist = true;
+            continue;
+        }
         if (flags[i] == "--view" && has_value) {
             ++i;
         } else if (flags[i] == "--root" && has_value) {
@@ -1401,7 +1406,7 @@ void start_editor_again(const openrts::viewer::EditorRestart& again, const std::
             ++i;
             continue;
         }
-        if (flags[i] == "--editor") continue; // given first
+        if (flags[i] == "--editor" || flags[i] == "--editor-consist") continue; // given first; the track is worked on now
         args.emplace_back(flags[i]);
     }
     args.insert(args.end(), {"--project", again.project});
