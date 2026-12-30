@@ -435,15 +435,16 @@ int main() try {
     // for every primitive, in the scene or not. If only some have it, leave
     // it out by `!plain` and Impl::plain_for (model_renderer.cpp); if all do,
     // see what a driver makes of it (docs/shaders.md) and raise the number.
+    // One read more since 2026-12-30: the slits in the sun's shadows.
     struct Variant {
         const char* name;
         std::map<std::string, bool> constants;
         std::size_t reads, length;
     };
     const std::vector<Variant> variants{
-        {"an opaque primitive", {{"hdr_output", true}}, 17, 8200},
-        {"a cut-out after its depth", {{"hdr_output", true}, {"alpha_test", true}, {"alpha_to_coverage", true}, {"cut_before", true}}, 17, 8400},
-        {"a blended primitive", {{"hdr_output", true}, {"blended", true}}, 7, 7450},
+        {"an opaque primitive", {{"hdr_output", true}}, 18, 8200},
+        {"a cut-out after its depth", {{"hdr_output", true}, {"alpha_test", true}, {"alpha_to_coverage", true}, {"cut_before", true}}, 18, 8400},
+        {"a blended primitive", {{"hdr_output", true}, {"blended", true}}, 8, 7450},
     };
     for (const auto& variant : variants) {
         auto constants = variant.constants;

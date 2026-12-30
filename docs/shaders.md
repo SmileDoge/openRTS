@@ -204,6 +204,14 @@ gives a pipeline's registers, the size of its code and its disassembly. The
 SPIR-V is naga's from the module put together as above, the pipeline's
 constants filled in.
 
+The slits in the sun's shadows (2026-12-30, `effects_shadow_chink`: every lit
+pixel looks nine times more, by one read in a loop) by the same way, for an
+RX 6800 (`NAVI21:gfx1030`, the PC's own driver; 26.12.1's file for the RX 580
+was not at hand): the short shader takes 128 / 126 / 128 registers with it and
+without, the whole one 128 / 147 / 168, the ground's 128; the code is 3 %
+longer. For that chip v0.75.1's took 150 / 147 / 162 and v0.78.0's 168 each,
+so the step the RX 580 met is seen there too.
+
 Two tests keep it so:
 
 - `openrts.pixel_cost` reads the WGSL as a compiler would (the constants

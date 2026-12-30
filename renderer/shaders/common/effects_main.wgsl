@@ -173,6 +173,32 @@ fn effects_shadow(world: vec3<f32>, normal: vec3<f32>, frag: vec4<f32>) -> f32 {
     return min(effects_cascade_shadow(world, normal, frag), effects_ray_shadow(world, normal, frag)) * effects_cloud_shadow(world);
 }
 
+// What the sun's size leaves of a chink of light among far casters' shadows
+// (0..1). The maps take the sun for a point: a slit of some centimetres
+// between two houses drew a sharp bright line over a hundred metres of
+// ground (testers 2026-12-30), where the sun, 0.53 degrees wide, shows
+// through it hardly at all. Nine compares round the point, `ring` metres
+// off, each hidden by casters so far towards the sun that its half width
+// there covers the ring (43 m for 0.2 m; from half of that on in a grain,
+// `noise` the pixel's, so the line fades out). Open on two sides or less (a
+// slit leaves one or two, along it), the point is dark; at a shadow's edge
+// four of them are open and nothing changes. A slit cannot pass through two
+// points a third of the ring apart: both open, it ends there, as nearly
+// everywhere in the sun. (No textureLoad of the map: not on OpenGL.)
+fn effects_shadow_chink(uv: vec2<f32>, layer: u32, z: f32, texel: f32, per_metre: f32, noise: f32) -> f32 {
+    let ring = max(0.2, 1.5 * texel);
+    let behind = z - ring / 0.00465 * (0.5 + 0.5 * noise) * per_metre;
+    if (behind <= 0.0) { return 1.0; } // the map does not reach so far
+    let r = ring / (texel * effects.shadow.w);
+    var open = 0.0;
+    for (var i = 0; i < 9; i = i + 1) {
+        let angle = 2.0943951 * f32(i) + 0.6981317 * f32(i / 3); // three triangles, 40 degrees between
+        open = open + textureSampleCompareLevel(shadow_map, shadow_sampler, uv + vec2<f32>(cos(angle), sin(angle)) * r, layer, behind);
+        if (i == 1 && open > 1.5) { return 1.0; } // most lit points: nothing there
+    }
+    return smoothstep(2.0, 3.0, open);
+}
+
 // What things nearby leave of the sun's light: 1 lit, 0 in shadow (cascaded
 // shadow maps; 16 filtered compares on a disc of the softness's radius,
 // turned per pixel; the point pushed off its surface by a texel or more on
@@ -189,6 +215,7 @@ fn effects_cascade_shadow(world: vec3<f32>, normal: vec3<f32>, frag: vec4<f32>) 
     var texel = 0.0;
     var clip = vec4<f32>(0.0);
     var fade = 1.0;
+    var per_metre = 0.0; // the map's depth a metre towards the sun
     // The focus map (the cab) first, where it covers the point.
     if (effects.focus_params.x > 0.0) {
         let focus_texel = effects.focus_params.y;
@@ -197,6 +224,7 @@ fn effects_cascade_shadow(world: vec3<f32>, normal: vec3<f32>, frag: vec4<f32>) 
             layer = u32(effects.focus_params.x) - 1u;
             texel = focus_texel;
             clip = c;
+            per_metre = length(vec3<f32>(effects.focus[0].z, effects.focus[1].z, effects.focus[2].z));
         }
     }
     if (texel == 0.0) {
@@ -211,6 +239,7 @@ fn effects_cascade_shadow(world: vec3<f32>, normal: vec3<f32>, frag: vec4<f32>) 
         layer = cascade;
         texel = effects.texel[cascade];
         clip = effects.cascades[cascade] * vec4<f32>(world + n * texel * push, 1.0);
+        per_metre = length(vec3<f32>(effects.cascades[cascade][0].z, effects.cascades[cascade][1].z, effects.cascades[cascade][2].z));
         let last = effects.splits[count - 1u];
         fade = clamp((last - depth) / (last * 0.1), 0.0, 1.0);
     }
@@ -219,7 +248,8 @@ fn effects_cascade_shadow(world: vec3<f32>, normal: vec3<f32>, frag: vec4<f32>) 
     // A Vogel disc, turned by interleaved gradient noise; at least the
     // least penumbra wide.
     let radius = max(softness, effects.focus_params.w / texel) / effects.shadow.w;
-    let turn = 6.2831853 * fract(52.9829189 * fract(dot(floor(frag.xy), vec2<f32>(0.06711056, 0.00583715))));
+    let noise = fract(52.9829189 * fract(dot(floor(frag.xy), vec2<f32>(0.06711056, 0.00583715))));
+    let turn = 6.2831853 * noise;
     var lit = 0.0;
     for (var i = 0; i < 16; i = i + 1) {
         let r = sqrt((f32(i) + 0.5) / 16.0) * radius;
@@ -228,6 +258,7 @@ fn effects_cascade_shadow(world: vec3<f32>, normal: vec3<f32>, frag: vec4<f32>) 
         lit = lit + textureSampleCompareLevel(shadow_map, shadow_sampler, tap, layer, clip.z);
     }
     lit = lit / 16.0;
+    if (lit > 0.0) { lit = lit * effects_shadow_chink(uv, layer, clip.z, texel, per_metre, noise); }
     return mix(1.0, lit, fade * effects.shadow.y);
 }
 

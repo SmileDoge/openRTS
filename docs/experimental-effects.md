@@ -457,7 +457,22 @@ shadow distance are submitted as shadow casters only
 (`ModelRenderer::submit_shadow_caster`). The depth passes are biased by the
 slope; the lookup pushes the point off its surface by a texel (more on
 slopes and with the softness) and filters 16 compares on a disc (a Vogel
-disc turned per pixel), its radius the softness in texels. Shadows go with
+disc turned per pixel), its radius the softness in texels.
+
+The map sees the sun as a point, so a slit of some centimetres between two
+sections of a building threw a sharp bright line over a hundred metres of
+snow (a tester, 2026-12-30). The sun is half a degree wide: at that distance
+it is seen through such a slit only in part. A lit point is therefore looked
+at once more (`effects_shadow_chink`): nine compares on a ring of 0.2 m (1.5
+texels at least), only with casters so far off that the sun is as wide there
+as the ring, 21-43 m by the pixel's noise. Closed on nearly the whole ring,
+it is a slit and stays in the shadow; the shadows of trees and of buildings'
+edges, open on a third of the ring or more, are as before. Within some 21 m
+of the wall the line stays, as it does in life. Four runs each, 2560 x 1440,
+RTX 4070 Ti SUPER, a yard of Novokuznetsk: the main pass 6.53 ms without it,
+6.63 ms with it, the runs themselves 0.2 ms apart.
+
+Shadows go with
 the sun's strength, out over its last degree above the horizon (until
 2026-11-21 from 8 degrees down to 1 while its light stayed: a rising sun
 shone through walls, a cab's back wall cast nothing on the desk, testers),
