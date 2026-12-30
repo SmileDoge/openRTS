@@ -18,6 +18,7 @@ std::span<const TextPair> diagram_texts() {
         {"the edit of «%s» is not applied: the station has no such object now", "правка «%s» не применена: такого объекта на станции больше нет"},
         {"track %s has no piece of its own on the diagram", "у пути %s нет своего отрезка на схеме"},
         {"the trap switch of «%s» (%s) is not on this map", "сбрасывающей стрелки станции «%s» (%s) на этой карте нет"},
+        {"the switch of «%s» (%s) that is no trap switch is not on this map", "стрелки станции «%s» (%s), которая не сбрасывающая, на этой карте нет"},
         {"the trap switch of «%s» (%s) has no short dead end on one of its sides here: it stays an ordinary one",
          "у сбрасывающей стрелки станции «%s» (%s) здесь нет короткого тупика с одной стороны: она остаётся обычной"},
     };

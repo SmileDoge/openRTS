@@ -2014,10 +2014,12 @@ int main(int argc, char** argv) {
     if (o.stretches) return stretches_report(vfs, *route, *network, database);
     const auto t1 = std::chrono::steady_clock::now();
     auto track = signalling::route_track(*network, database);
-    for (const auto& note : signalling::mark_trap_switches(track, signalling::load_route_corrections(vfs, route->str()))) std::printf("  corrections: %s\n", note.c_str());
+    const auto corrections = signalling::load_route_corrections(vfs, route->str());
+    for (const auto& note : signalling::mark_trap_switches(track, corrections)) std::printf("  corrections: %s\n", note.c_str());
     // The masts' white lenses by the route's sigcfg, as the server's line has them (rules 16).
     if (const auto lamps = formats::load_signal_config(vfs, *route); lamps.ok()) signalling::add_white_lenses(track, network->database(), lamps);
     const auto stations = signalling::derive_stations(track, *network, database);
+    for (const auto& note : signalling::find_trap_switches(track, stations, corrections)) std::printf("  corrections: %s\n", note.c_str());
     const auto t2 = std::chrono::steady_clock::now();
     std::printf("%s: %zu pieces, %zu switches and ends, %zu named signals of %zu; loaded in %.0f ms, derived in %.0f ms\n", o.route.c_str(),
                 track.pieces.size(), track.nodes.size(),

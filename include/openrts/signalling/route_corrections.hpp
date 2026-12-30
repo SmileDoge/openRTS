@@ -5,13 +5,16 @@
 // own files do not say. GLOBAL/OPENRTS/SIGNALLING/<route folder>.json5, from
 // openRTS's own pack (packs/signalling), the route's pack or a mod:
 //
-//   { trap_switches: { "<station>": ["<tile x>,<tile z>,<uid>"] } }
+//   { trap_switches: { "<station>": ["<tile x>,<tile z>,<uid>"] },
+//     ordinary_switches: { "<station>": ["<tile x>,<tile z>,<uid>"] } }
 //
 // A trap switch («сбрасывающая стрелка», «улавливающий тупик»): its normal
 // position leads into a short dead end, away from the main tracks. The map has
 // it as an ordinary switch with a dead end on one side (a tester, 2026-12-29).
-// Each is named by its junction's object in the world, as the diagrams' layout
-// files have it (`place`): a switch's number is the diagram's own.
+// They are found on every map by find_trap_switches; the file names one the
+// rule does not see, and one that is no trap after all. Each is named by its
+// junction's object in the world, as the diagrams' layout files have it
+// (`place`): a switch's number is the diagram's own.
 
 #include <openrts/signalling/derive_stations.hpp>
 
@@ -33,12 +36,16 @@ struct RouteCorrections {
         std::uint32_t uid = 0;
         friend bool operator==(const Place&, const Place&) = default;
     };
-    std::map<std::string, std::vector<Place>> trap_switches; // by station: the name is for the reader and the notes
-    [[nodiscard]] bool empty() const noexcept { return trap_switches.empty(); }
+    // By station: the name is for the reader and the notes.
+    std::map<std::string, std::vector<Place>> trap_switches;
+    std::map<std::string, std::vector<Place>> ordinary_switches; // not trap ones, whatever the rule says
+    [[nodiscard]] bool empty() const noexcept { return trap_switches.empty() && ordinary_switches.empty(); }
 };
 
 // A dead end longer than this, metres, is a track of its own, no trap's.
 inline constexpr double longest_trap = 150.0;
+// No car stands in one so short: no track for loading or for standing.
+inline constexpr double bare_trap = 30.0;
 
 // The file's text read; none, `error` set, when it is not such a file.
 [[nodiscard]] std::optional<RouteCorrections> parse_route_corrections(std::string_view text, std::string* error = nullptr);
@@ -49,5 +56,14 @@ inline constexpr double longest_trap = 150.0;
 // Marks the switches it names on the track (RouteTrack::Node::trap): one whose one way is a dead end with no named
 // signal, no longer than longest_trap. What is not so on this map is said, one line each, and left as it is.
 [[nodiscard]] std::vector<std::string> mark_trap_switches(RouteTrack& track, const RouteCorrections& corrections);
+// Marks the others the track itself tells (the dispatchers among the testers, 2026-12-30: a dead end with no signal out
+// of it is a safety one). Of a station's switches, not thrown on foot, with a named signal toward its stem (else no
+// route could throw it), whose one way is a dead end as above:
+//  - labelled a safety or a catch one («предохр.», «улавл.», «сбрасыв.»);
+//  - or with no label and no longer than bare_trap;
+//  - or with no label and longer, the other way joining another switch's branch within 150 m, no signal between.
+// One with another label is a track cars are worked on; two switches whose ways on are one track, each with its dead end,
+// only lay that track aside. What `corrections` calls ordinary stays so.
+[[nodiscard]] std::vector<std::string> find_trap_switches(RouteTrack& track, const RouteStations& stations, const RouteCorrections& corrections);
 
 } // namespace openrts::signalling

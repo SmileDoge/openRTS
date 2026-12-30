@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <set>
 
 namespace openrts::signalling {
 
@@ -30,8 +31,46 @@ std::optional<RouteCorrections::Place> place_from(const std::string_view text) {
     return p;
 }
 
+// What the map's labels call such a dead end.
+constexpr const char* safety_words[] = {"предохр", "улавл", "сбрасыв"};
+// A shorter one is what the map left of a track taken up, no dead end at all.
+constexpr double shortest_trap = 5.0;
+
 std::string text_of(const RouteCorrections::Place& p) {
     return std::to_string(p.tile_x) + "," + std::to_string(p.tile_z) + "," + std::to_string(p.uid);
+}
+
+std::uint32_t far_end(const RouteTrack& t, const std::uint32_t piece, const std::uint32_t node) {
+    return t.pieces[piece].a == node ? t.pieces[piece].b : t.pieces[piece].a;
+}
+
+bool signalled(const RouteTrack& t, const std::uint32_t piece) {
+    return std::any_of(t.signals.begin(), t.signals.end(), [&](const RouteTrack::Signal& s) { return s.piece == piece && !s.name.empty(); });
+}
+
+// A way of the switch that is nothing but a short dead end.
+bool dead_end(const RouteTrack& t, const std::uint32_t v, const std::uint32_t p) {
+    if (p == no_piece || p >= t.pieces.size()) return false;
+    const auto far = far_end(t, p, v);
+    return far != v && far < t.nodes.size() && !t.nodes[far].junction && t.nodes[far].count == 1 && t.pieces[p].length <= longest_trap && !signalled(t, p);
+}
+
+// Which of the switch's pieces is one, 1 or 2; 0: neither, or both.
+std::uint8_t dead_way(const RouteTrack& t, const std::uint32_t v) {
+    const bool one = dead_end(t, v, t.nodes[v].pieces[1]), other = dead_end(t, v, t.nodes[v].pieces[2]);
+    return one == other ? std::uint8_t{0} : one ? std::uint8_t{1} : std::uint8_t{2};
+}
+
+// Do trains come to node `v` by piece `p` past a named signal, over `more` switches before it at most?
+bool guarded(const RouteTrack& t, const std::uint32_t p, const std::uint32_t v, const int more) {
+    if (p == no_piece || p >= t.pieces.size()) return false;
+    const auto& piece = t.pieces[p];
+    const int toward = piece.b == v ? +1 : -1;
+    if (std::any_of(t.signals.begin(), t.signals.end(), [&](const RouteTrack::Signal& s) { return s.piece == p && s.dir == toward && !s.name.empty(); })) return true;
+    const auto far = far_end(t, p, v);
+    if (more == 0 || far == v || far >= t.nodes.size() || !t.nodes[far].junction) return false;
+    const auto& n = t.nodes[far];
+    return n.pieces[0] == p ? guarded(t, n.pieces[1], far, more - 1) || guarded(t, n.pieces[2], far, more - 1) : guarded(t, n.pieces[0], far, more - 1);
 }
 
 } // namespace
@@ -47,12 +86,12 @@ std::optional<RouteCorrections> parse_route_corrections(const std::string_view t
     if (!root.is_object()) return fail("not an object");
     RouteCorrections out;
     for (const auto& [key, value] : root.members) {
-        if (key != "trap_switches") return fail("\"" + key + "\" (" + value.where() + ") is not known (trap_switches)");
-        if (!value.is_object()) return fail("trap_switches: not an object (" + value.where() + ")");
+        if (key != "trap_switches" && key != "ordinary_switches") return fail("\"" + key + "\" (" + value.where() + ") is not known (trap_switches, ordinary_switches)");
+        if (!value.is_object()) return fail(key + ": not an object (" + value.where() + ")");
         for (const auto& [station, places] : value.members) {
-            const auto what = "trap_switches: station \"" + station + "\" (" + places.where() + ")";
+            const auto what = key + ": station \"" + station + "\" (" + places.where() + ")";
             if (!places.is_array() || places.items.empty()) return fail(what + ": a list of \"tile x,tile z,uid\"");
-            auto& list = out.trap_switches[station];
+            auto& list = (key == "trap_switches" ? out.trap_switches : out.ordinary_switches)[station];
             for (const auto& item : places.items) {
                 const auto place = item.is_string() ? place_from(item.string) : std::nullopt;
                 if (!place) return fail(what + ": a junction's \"tile x,tile z,uid\"");
@@ -82,14 +121,6 @@ RouteCorrections load_route_corrections(const core::Vfs& vfs, const std::string_
 
 std::vector<std::string> mark_trap_switches(RouteTrack& t, const RouteCorrections& corrections) {
     std::vector<std::string> notes;
-    // A way of the switch that is nothing but a short dead end.
-    const auto dead_end = [&](const std::uint32_t v, const std::uint32_t p) {
-        if (p == no_piece || p >= t.pieces.size()) return false;
-        const auto& piece = t.pieces[p];
-        const auto far = piece.a == v ? piece.b : piece.a;
-        if (far == v || far >= t.nodes.size() || t.nodes[far].junction || t.nodes[far].count != 1 || piece.length > longest_trap) return false;
-        return std::none_of(t.signals.begin(), t.signals.end(), [&](const RouteTrack::Signal& s) { return s.piece == p && !s.name.empty(); });
-    };
     for (const auto& [station, places] : corrections.trap_switches)
         for (const auto& place : places) {
             const auto found = std::find_if(t.nodes.begin(), t.nodes.end(), [&](const RouteTrack::Node& n) {
@@ -100,14 +131,66 @@ std::vector<std::string> mark_trap_switches(RouteTrack& t, const RouteCorrection
                 continue;
             }
             const auto v = static_cast<std::uint32_t>(found - t.nodes.begin());
-            const bool one = dead_end(v, found->pieces[1]), other = dead_end(v, found->pieces[2]);
-            if (one == other) {
+            const auto way = dead_way(t, v);
+            if (way == 0) {
                 notes.push_back(trf("the trap switch of «%s» (%s) has no short dead end on one of its sides here: it stays an ordinary one",
                                     station.c_str(), text_of(place).c_str()));
                 continue;
             }
-            found->trap = one ? 1 : 2;
+            found->trap = way;
         }
+    return notes;
+}
+
+std::vector<std::string> find_trap_switches(RouteTrack& t, const RouteStations& rs, const RouteCorrections& corrections) {
+    std::vector<std::string> notes;
+    std::set<std::uint32_t> ordinary;
+    for (const auto& [station, places] : corrections.ordinary_switches)
+        for (const auto& place : places) {
+            const auto found = std::find_if(t.nodes.begin(), t.nodes.end(), [&](const RouteTrack::Node& n) {
+                return n.junction && n.tile_x == place.tile_x && n.tile_z == place.tile_z && n.uid == place.uid;
+            });
+            if (found == t.nodes.end())
+                notes.push_back(trf("the switch of «%s» (%s) that is no trap switch is not on this map", station.c_str(), text_of(place).c_str()));
+            else
+                ordinary.insert(static_cast<std::uint32_t>(found - t.nodes.begin()));
+        }
+    std::vector<char> on_station(t.pieces.size(), 0), named(t.pieces.size(), 0), safety(t.pieces.size(), 0);
+    for (const auto& s : rs.stations) {
+        for (const auto& span : s.area) on_station[span.piece] = 1;
+        for (const auto& track : s.tracks)
+            for (const auto& span : track.spans) named[span.piece] = 1;
+        for (const auto& cut : s.cuts)
+            if (cut.left_out != no_piece) ordinary.insert(cut.left_out);
+    }
+    for (const auto& w : rs.works) {
+        for (const auto& span : w.area) on_station[span.piece] = 0;
+        ordinary.insert(w.switches.begin(), w.switches.end());
+    }
+    for (const auto& mark : t.marks) {
+        if (mark.text.starts_with('%')) continue; // САУТ's
+        const auto text = station_key(mark.text);
+        const bool says = std::any_of(std::begin(safety_words), std::end(safety_words), [&](const char* word) { return text.find(station_key(word)) != std::string::npos; });
+        for (const auto& span : mark.spans) (says ? safety : named)[span.piece] = 1;
+    }
+    for (std::uint32_t v = 0; v < t.nodes.size(); ++v) {
+        auto& n = t.nodes[v];
+        if (!n.junction || n.by_hand || n.trap != 0 || n.count != 3 || ordinary.contains(v)) continue;
+        const auto way = dead_way(t, v);
+        if (way == 0) continue;
+        const auto dead = n.pieces[way], on = n.pieces[3 - way];
+        if (on == no_piece || !on_station[dead] || !guarded(t, n.pieces[0], v, 4)) continue;
+        if (!safety[dead]) {
+            const auto next = far_end(t, on, v);
+            const double length = t.pieces[dead].length;
+            if (named[dead] || length < shortest_trap || next == v || next >= t.nodes.size() || !t.nodes[next].junction) continue;
+            // Two that face each other so are a track laid aside by two switches (Pavlovsk's ИВЦЖТ, its main tracks), not traps.
+            if (const auto its = dead_way(t, next); its != 0 && t.nodes[next].pieces[3 - its] == on) continue;
+            const bool joins = t.nodes[next].pieces[0] != on && t.pieces[on].length <= 150.0 && !signalled(t, on);
+            if (length > bare_trap && !joins) continue;
+        }
+        n.trap = way;
+    }
     return notes;
 }
 

@@ -493,6 +493,7 @@ RouteLineResult build_route_line(const simulation::TrackNetwork& network, const 
         mark_block_ends(line->track, network.database(), *lamps);
     }
     line->stations = derive_stations(line->track, network, database);
+    for (auto& note : find_trap_switches(line->track, line->stations, corrections)) line->correction_notes.push_back(std::move(note));
     if (wire) line->wire = route_wire(line->track, *wire);
     if (world) line->crossings = route_crossings(network.database(), *world);
     line->derive_ms = since(t0);

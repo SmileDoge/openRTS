@@ -2277,6 +2277,54 @@ void test_trap_switches() {
         x.m.t.nodes[x.t].uid = 27;
         check(sg::mark_trap_switches(x.m.t, *file).size() == 1, "traps: one that is not on the map is said");
     }
+    // Found with nothing in a file (the dispatchers among the testers, 2026-12-30).
+    {
+        const auto found = [&](const std::string& what, const bool trap, const bool longer, const bool named, const auto& change, const sg::RouteCorrections& corrections = {}) {
+            auto x = make(true, 2, longer, named);
+            change(x);
+            const auto notes = sg::find_trap_switches(x.m.t, x.m.rs, corrections);
+            std::size_t marked = 0;
+            for (const auto& n : x.m.t.nodes) marked += n.trap != 0 ? 1 : 0;
+            check(notes.empty() && marked == (trap ? 1u : 0u) && (x.m.t.nodes[x.t].trap == 2) == trap, "traps found: " + what);
+        };
+        const auto as_is = [](Made&) {};
+        const auto length = [](const double metres) { return [metres](Made& x) { x.m.t.pieces[x.dead].length = metres; }; };
+        const auto label = [](const char* text) {
+            return [text](Made& x) { x.m.t.marks.push_back({.text = text, .spans = {{x.dead, 0.0, x.m.t.pieces[x.dead].length}}}); };
+        };
+        found("a dead end of 20 m", true, false, false, as_is);
+        found("one of 200 m is a track", false, true, false, as_is);
+        found("one of 95 m, another switch's branch 100 m on", true, false, false, length(95));
+        found("one of 95 m that is the station's track 20", false, false, true, as_is);
+        found("track 20 the label calls a catch one", true, false, true, label("Т п.20 [улавливающий тупик]"));
+        found("20 m a label calls a shed", false, false, false, label("Т п.7 (депо)"));
+        found("САУТ's mark says nothing", true, false, false, label("%3 100"));
+        found("what is left of a track taken up", false, false, false, length(1.5));
+        found("a switch thrown on foot", false, false, false, [](Made& x) { x.m.t.nodes[x.t].by_hand = true; });
+        found("no signal lets a train over it", false, false, false, [](Made& x) { std::erase_if(x.m.t.signals, [&](const auto& s) { return s.dir > 0 && s.name != "Ч"; }); });
+        found("a signal out of the dead end", false, false, false, [](Made& x) { x.m.signal(x.dead, 10, -1, "М1", F::shunt); });
+        sg::RouteCorrections ordinary;
+        ordinary.ordinary_switches["Т"] = {{-6159, 14840, 26}};
+        found("the route's file says it is none", false, false, false, as_is, ordinary);
+        ordinary.ordinary_switches["Т"] = {{-6159, 14840, 27}};
+        auto x = make(true, 2);
+        check(sg::find_trap_switches(x.m.t, x.m.rs, ordinary).size() == 1 && x.m.t.nodes[x.t].trap == 2, "traps found: one of the file that is not on the map is said");
+        const auto said = sg::parse_route_corrections("{ ordinary_switches: { \"Т\": [\"-6159,14840,26\"] } }", &error);
+        check(said && said->ordinary_switches.size() == 1 && said->trap_switches.empty() && !said->empty(), "traps found: the file's word for it reads: " + error);
+    }
+    // Two switches that lay a track aside, each with what was left of the straight one (Pavlovsk's ИВЦЖТ).
+    {
+        Maker m;
+        const auto one = m.sw(1000, 0), other = m.sw(1030, 5);
+        const auto p_w = m.piece(m.end(0, 0), 0, one, 0), p_between = m.piece(one, 2, other, 2, 30);
+        const auto p_a = m.piece(one, 1, m.end(1010, 0), 0, 10), p_b = m.piece(other, 1, m.end(1020, 5), 0, 10);
+        const auto p_e = m.piece(other, 0, m.end(3000, 5), 0);
+        const auto st = m.station("И");
+        m.signal(p_w, 700, +1, "Н", F::entry);
+        m.signal(p_e, 900, -1, "Ч", F::entry);
+        for (const auto p : {p_w, p_between, p_a, p_b, p_e}) m.whole(st, p);
+        check(sg::find_trap_switches(m.t, m.rs, {}).empty() && m.t.nodes[one].trap == 0 && m.t.nodes[other].trap == 0, "traps found: not two switches that face each other");
+    }
     for (const auto& [crossover, side, named] : {std::tuple{true, 2, false}, std::tuple{false, 2, false}, std::tuple{false, 1, false},
                                                  std::tuple{false, 2, true}, std::tuple{false, 1, true}}) {
         const std::string what = std::string("traps, ") + (crossover ? "of a crossover" : "alone") + (named ? ", a numbered track" : "") +
@@ -4164,8 +4212,18 @@ void triangles_on_route(const std::filesystem::path& root) {
     if (!loaded.line) return;
     const auto& in = *loaded.line->infra;
     check(loaded.line->report.slot_errors == 0, "Pavlovsk has no point with more than two ways one way");
-    // Its trap switches (packs/signalling): Немцово 3, Березовский 6 with 10, Данилово 3 into its track 20.
-    check(loaded.line->report.traps == 3, "Pavlovsk's trap switches are where its corrections say");
+    // Its trap switches: Немцово 3, Березовский 6 with 10, Данилово 3 into its track 20, and those the rule finds.
+    check(loaded.line->report.traps == 15, "Pavlovsk's trap switches: 15, not " + std::to_string(loaded.line->report.traps));
+    for (const auto* key : {"Ильичёвск-I:1", "Ильичёвск-I:14", "Ильичёвск-I:36", "Игнатово:1"}) {
+        const auto sw = in.sw(key);
+        check(sw != sg::SwitchId::none && in.at(sw).trap, std::string(key) + " is a trap switch");
+        bool on = false;
+        for (const auto& r : in.routes)
+            for (const auto& s : r.switches) on = on || (s.sw == sw && s.minus && !s.flank);
+        check(on, std::string(key) + ": a route runs over it");
+    }
+    for (const auto& w : in.switches)
+        if (w.key.starts_with("ИВЦЖТ")) check(!w.trap, w.key + " only lays a main track aside");
     const auto dan3 = in.sw("Данилово:3");
     check(dan3 != sg::SwitchId::none && in.at(dan3).trap, "Данилово: 3 is a trap switch");
     const auto nem3 = in.sw("Немцово:3"), ber6 = in.sw("Березовский:6"), ber10 = in.sw("Березовский:10");

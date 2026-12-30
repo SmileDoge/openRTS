@@ -5909,25 +5909,41 @@ and the login are what remains of this stage.
   in `tests/signalling_route_test.cpp`.
 - **Trap switches** (2026-12-29; the dispatchers among the testers: Немцово's
   3 and Березовский's 6). A switch whose one way is a short dead end that
-  stops a runaway car before the main track. Nothing in the map tells it from
-  a switch to an ordinary dead end, so the places are named by data:
-  `packs/signalling/<route's folder>.json5`, `GLOBAL/OPENRTS/SIGNALLING/…` in
-  the pack `openrts-signalling.zip` (`route_corrections.hpp`):
+  stops a runaway car before the main track.
+  *Which they are* (the dispatchers, 2026-12-30: a dead end with no signal out
+  of it is a safety one, on every map by one rule; `find_trap_switches`,
+  `route_corrections.hpp`). A switch on a station's console, not thrown on
+  foot, one way of which is a dead end of 5 to 150 m with no named signal on
+  it, and
+  - its label calls it so («предохр.», «улавл.», «сбрасыв.»); or
+  - it has no label and is no longer than 30 m: no car stands there; or
+  - it has no label, is longer, and the other way joins the branch of another
+    switch within 150 m with no signal between.
+
+  Not one of them: a dead end with another label (a shed, a store, a siding);
+  one with a signal out of it, a track to draw out onto whatever its label
+  (Ильичёвск-II 13 and 14, Коромыслово 25, Лаптево 15, ИВЦЖТ 33 and 34); a
+  switch no signal leads over from its stem, since no route could throw it;
+  two switches whose ways on are one track, each with a dead end of its own,
+  which only lay that track aside (ИВЦЖТ, on its main tracks).
+  The maps have 146: Novokuznetsk 69, Chernyshevsk 39, Pavlovsk 15, Uspensk
+  12, Kievskij hod 7, Kuban 3, Stepy Priazovya 1. Over four of them no route
+  runs, as none did before (Павловск-I 4, Озёрное-2 8, Аглофабрика 23,
+  Калачёво 4): the directive throws them.
+  *What the rule gets wrong* a file says: `packs/signalling/<route's
+  folder>.json5`, `GLOBAL/OPENRTS/SIGNALLING/…` in the pack
+  `openrts-signalling.zip`:
 
   ```json5
-  { trap_switches: { "Немцово": ["-6159,14840,26"] } }   // tile x, tile z, uid of the TDB's junction
+  {
+    trap_switches: { "Немцово": ["-6159,14840,26"] },   // tile x, tile z, uid of the TDB's junction
+    ordinary_switches: { "Нара": ["…"] },               // not a trap one, whatever the rule says
+  }
   ```
 
-  A place that is on the map no more, or whose switch has no dead end of 150 m
-  or less with no named signal, is left as it was, with a line in the server's
-  log. A map's update may move them.
-  Which they are (a dispatcher among the testers, 2026-12-30): the safety and
-  catch dead ends, "предохр." or "улавливающий" in the map's track labels,
-  with no signal out of them: Данилово 3, Красная Горка 26, Успенская-II 8,
-  Тимашевский обход 37, Лесной Посёлок 14. One with a signal out of it is a
-  track to draw out onto, whatever its label: it keeps its ordinary switch and
-  its shunting routes (Ильичёвск-II 13 and 14, Коромыслово 25, Лаптево 15,
-  ИВЦЖТ 33 and 34).
+  A place that is on the map no more, or a trap one whose switch has no dead
+  end of 150 m or less with no named signal, is left as it was, with a line in
+  the server's log. A map's update may move them.
   *Rules (25).* The normal position is into the dead end: its plus is that
   way, whichever the map's main one is (`Switch::trap`; `straight_minus`, the
   way on runs straight: a route over it shows no two yellows). No route leads
