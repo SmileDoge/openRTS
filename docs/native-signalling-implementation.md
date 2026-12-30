@@ -5921,6 +5921,13 @@ and the login are what remains of this stage.
   A place that is on the map no more, or whose switch has no dead end of 150 m
   or less with no named signal, is left as it was, with a line in the server's
   log. A map's update may move them.
+  Which they are (a dispatcher among the testers, 2026-12-30): the safety and
+  catch dead ends, "предохр." or "улавливающий" in the map's track labels,
+  with no signal out of them: Данилово 3, Красная Горка 26, Успенская-II 8,
+  Тимашевский обход 37, Лесной Посёлок 14. One with a signal out of it is a
+  track to draw out onto, whatever its label: it keeps its ordinary switch and
+  its shunting routes (Ильичёвск-II 13 and 14, Коромыслово 25, Лаптево 15,
+  ИВЦЖТ 33 and 34).
   *Rules (25).* The normal position is into the dead end: its plus is that
   way, whichever the map's main one is (`Switch::trap`; `straight_minus`, the
   way on runs straight: a route over it shows no two yellows). No route leads
@@ -5932,12 +5939,13 @@ and the login are what remains of this stage.
   occupied, it stays, and the minute counts anew.
   At a server's start the switches lie as the game has them, and the trap ones
   go to their normal position a minute later.
-  *On the console.* The dead end is a short stub with no buffer, the number
-  red with «СС»: «3СС» (`SwitchGlyph::trap`, `trap: true` in the layout file).
+  *On the console.* The dead end is a short stub, half a row or a column long,
+  with no buffer and no track number; the switch's number is red with «СС»:
+  «3СС» (`SwitchGlyph::trap`, `trap: true` in the layout file).
   Its card says when it goes back.
   `openrts-signalling` prints the corrections that found no place. Checks:
   `test_trap_switches` in `tests/signalling_route_test.cpp`, and Pavlovsk's
-  own two with the game's folder.
+  own with the game's folder; a place found on none of the maps fails it.
 - **Cars past the fouling point hold no switch** (2026-12-28; testers,
   Kievskij hod's Сухиничи-Главные: no shunting route over switches 56 and
   36, "occupied" by two cars that stand on neither). Between those two

@@ -2234,8 +2234,9 @@ void test_trap_switches() {
         Maker m;
         std::uint32_t t = 0, dead = 0, p_3 = 0;
     };
-    // `crossover`: T's way on is s2's minus, else its plus; `side`: which of T's pieces the dead end is; `longer`: too long for a trap.
-    const auto make = [](const bool crossover, const int side, const bool longer = false) {
+    // `crossover`: T's way on is s2's minus, else its plus; `side`: which of T's pieces the dead end is; `longer`: too long for a
+    // trap; `named`: a dead end of 95 m with a track's number of its own (Данилово's 20 «улавливающий тупик»).
+    const auto make = [](const bool crossover, const int side, const bool longer = false, const bool named = false) {
         Made out;
         auto& m = out.m;
         const auto s1 = m.sw(1200, 0), s2 = m.sw(1800, 0), t = out.t = m.sw(1700, 5);
@@ -2246,7 +2247,7 @@ void test_trap_switches() {
         const auto p_1 = m.piece(s1, 1, s2, crossover ? 1 : 2);
         const auto p_3 = out.p_3 = m.piece(s1, 2, t, 0, 510);
         const auto p_on = m.piece(t, 3 - side, s2, crossover ? 2 : 1, 100);
-        out.dead = m.piece(t, side, m.end(1720, 10), 0, longer ? 200 : 20);
+        out.dead = m.piece(t, side, m.end(1720, 10), 0, longer ? 200 : named ? 95 : 20);
         const auto p_e = m.piece(s2, 0, m.end(6000, 0), 0);
         const auto st = m.station("Т");
         m.signal(p_w, 900, +1, "Н", F::entry);
@@ -2260,6 +2261,7 @@ void test_trap_switches() {
         m.area(st, p_e, 0, 300);
         m.track(st, "I", p_1, 40, 560);
         m.track(st, "3", p_3, 40, 450);
+        if (named) m.track(st, "20", out.dead, 0, 95);
         return out;
     };
     std::string error;
@@ -2275,9 +2277,11 @@ void test_trap_switches() {
         x.m.t.nodes[x.t].uid = 27;
         check(sg::mark_trap_switches(x.m.t, *file).size() == 1, "traps: one that is not on the map is said");
     }
-    for (const auto& [crossover, side] : {std::pair{true, 2}, std::pair{false, 2}, std::pair{false, 1}}) {
-        const std::string what = std::string("traps, ") + (crossover ? "of a crossover" : "alone") + (side == 2 ? ": " : ", the dead end straight on: ");
-        auto x = make(crossover, side);
+    for (const auto& [crossover, side, named] : {std::tuple{true, 2, false}, std::tuple{false, 2, false}, std::tuple{false, 1, false},
+                                                 std::tuple{false, 2, true}, std::tuple{false, 1, true}}) {
+        const std::string what = std::string("traps, ") + (crossover ? "of a crossover" : "alone") + (named ? ", a numbered track" : "") +
+                                 (side == 2 ? ": " : ", the dead end straight on: ");
+        auto x = make(crossover, side, false, named);
         check(sg::mark_trap_switches(x.m.t, *file).empty() && x.m.t.nodes[x.t].trap == side, what + "marked");
         const auto built = sg::build_route(x.m.t, x.m.rs);
         check(built.ok() && built.report.traps == 1, what + "builds: " + built.error);
@@ -2293,7 +2297,7 @@ void test_trap_switches() {
             continue;
         }
         const auto& trap = in.at(id);
-        check(in.edges[trap.plus].length_mm <= 20000 && trap.straight_minus == (side == 2), what + "its plus is the dead end");
+        check(in.edges[trap.plus].length_mm <= (named ? 95000 : 20000) && trap.straight_minus == (side == 2), what + "its plus is the dead end");
         check(built.binding.switch_ways[ix(id)][0] == x.m.t.pieces[x.dead].tdb, what + "in the game too");
         check(trap.pair == (crossover ? other : sg::SwitchId::none), what + "its pair");
         bool into = false;
@@ -2394,11 +2398,15 @@ void test_trap_switches() {
         check(glyph && glyph->text() == glyph->number + "СС" && drawn.layout.buffers.empty(), what + "its number with «СС», no stop at the dead end");
         if (!glyph) continue;
         const double off = std::hypot(glyph->plus.x - glyph->at.x, glyph->plus.y - glyph->at.y);
+        // Nothing goes on from its end (a numbered one has a joint on the stub itself).
         const bool ends = std::none_of(drawn.layout.tracks.begin(), drawn.layout.tracks.end(), [&](const diagram::TrackPiece& p) {
             const auto same = [&](const diagram::Point q) { return std::hypot(q.x - glyph->plus.x, q.y - glyph->plus.y) < 1e-6; };
-            return (same(p.a) || same(p.b)) && std::min(std::hypot(p.a.x - glyph->at.x, p.a.y - glyph->at.y), std::hypot(p.b.x - glyph->at.x, p.b.y - glyph->at.y)) > 1e-6;
+            return (same(p.a) || same(p.b)) && std::min(std::hypot(p.a.x - glyph->at.x, p.a.y - glyph->at.y), std::hypot(p.b.x - glyph->at.x, p.b.y - glyph->at.y)) > off - 1e-6;
         });
         check(off > 0.3 && off <= 1.01 && ends, what + "a short stub (" + std::to_string(off) + ")");
+        check(std::none_of(drawn.layout.track_labels.begin(), drawn.layout.track_labels.end(), [](const diagram::Label& l) { return l.text == "20"; }) &&
+                  std::any_of(drawn.layout.track_labels.begin(), drawn.layout.track_labels.end(), [](const diagram::Label& l) { return l.text == "3"; }),
+              what + "no track number at the stub");
         const auto read = diagram::parse_layout(diagram::write_layout(drawn.layout, &drawn.source));
         check(read.ok() && std::count_if(read.layout->switches.begin(), read.layout->switches.end(), [](const auto& s) { return s.trap; }) == 1, what + "the layout file keeps it");
     }
@@ -3042,6 +3050,7 @@ Loaded load(const std::filesystem::path& root, const std::string& route_name, co
         return out;
     }
     out.line = std::move(built.line);
+    for (const auto& note : out.line->correction_notes) check(false, route_name + ": " + note);
     if (const auto definition = formats::load_route_definition(vfs, *route); definition.ok()) out.route_limit = definition.speed_limit;
     out.network = std::move(network);
     return out;
@@ -4155,13 +4164,15 @@ void triangles_on_route(const std::filesystem::path& root) {
     if (!loaded.line) return;
     const auto& in = *loaded.line->infra;
     check(loaded.line->report.slot_errors == 0, "Pavlovsk has no point with more than two ways one way");
-    // Its trap switches (packs/signalling): Немцово 3, Березовский 6 with 10.
-    check(loaded.line->report.traps == 2 && loaded.line->correction_notes.empty(), "Pavlovsk's trap switches are where its corrections say");
+    // Its trap switches (packs/signalling): Немцово 3, Березовский 6 with 10, Данилово 3 into its track 20.
+    check(loaded.line->report.traps == 3, "Pavlovsk's trap switches are where its corrections say");
+    const auto dan3 = in.sw("Данилово:3");
+    check(dan3 != sg::SwitchId::none && in.at(dan3).trap, "Данилово: 3 is a trap switch");
     const auto nem3 = in.sw("Немцово:3"), ber6 = in.sw("Березовский:6"), ber10 = in.sw("Березовский:10");
     check(nem3 != sg::SwitchId::none && in.at(nem3).trap && in.at(nem3).straight_minus && in.at(nem3).pair == sg::SwitchId::none, "Немцово: 3 is a trap switch, thrown alone");
     check(ber6 != sg::SwitchId::none && in.at(ber6).trap && in.at(ber6).pair == ber10 && ber10 != sg::SwitchId::none && !in.at(ber10).trap, "Березовский: 6 is one, thrown with 10");
     for (const auto& r : in.routes)
-        for (const auto id : {nem3, ber6})
+        for (const auto id : {nem3, ber6, dan3})
             check(id == sg::SwitchId::none || std::find(r.path.begin(), r.path.end(), in.at(id).plus) == r.path.end(), r.key + " does not lead into a trap");
     std::size_t turned = 0;
     std::set<std::uint32_t> over; // the points of a turn some route runs over

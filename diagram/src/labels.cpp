@@ -296,9 +296,12 @@ void label_items(Work& w) {
         while (meets[v] != v) v = meets[v] = meets[meets[v]];
         return v;
     };
+    std::vector<char> stub(w.edges.size(), 0); // a trap switch's dead end: too short on the drawing for its number
+    for (std::uint32_t v = 0; v < w.nodes.size(); ++v)
+        if (const auto e = w.trap_stub(v); e != none) stub[e] = 1;
     for (std::uint32_t e = 0; e < w.edges.size(); ++e) {
         const auto& E = w.edges[e];
-        if (E.track < 0) continue;
+        if (E.track < 0 || stub[e] != 0) continue;
         const auto L = w.low(E), H = w.high(E);
         // A level piece between its ends first.
         const bool level = w.nodes[L].row == E.home && w.nodes[H].row == E.home;

@@ -591,19 +591,17 @@ void emit(Work& w, Layout& layout, LayoutSource& source) {
     const auto trap_of = [&](const std::uint32_t v) {
         return v < w.nodes.size() && w.nodes[v].slice_node != none ? sl.nodes[w.nodes[v].slice_node].trap : std::uint8_t{0};
     };
-    // A trap switch's dead end: half of the step off the switch's row, or a column of its row.
+    // A trap switch's dead end: half a row off the switch's, or a column of its row.
     std::vector<char> trap_end(w.nodes.size(), 0);
     for (std::uint32_t v = 0; v < w.nodes.size(); ++v) {
-        const auto trap = trap_of(v);
-        const auto e = trap == 0 ? none : w.nodes[v].ports[trap];
-        if (e == none || w.edges[e].a == w.edges[e].b || lines[e].points.size() < 2) continue;
-        const auto far = w.edges[e].a == v ? w.edges[e].b : w.edges[e].a;
-        if (w.nodes[far].kind != Node::Kind::end) continue;
+        const auto e = w.trap_stub(v);
+        if (e == none || lines[e].points.size() < 2) continue;
+        const auto far = w.other(w.edges[e], v);
         auto& pts = lines[e].points;
         const bool low = w.low(w.edges[e]) == v;
         if (!low) std::reverse(pts.begin(), pts.end());
         const double dx = pts[1].x - pts[0].x, dy = pts[1].y - pts[0].y;
-        const double keep = std::abs(dy) > 1e-6 ? 0.5 : std::min(1.0, 1.0 / std::max(1e-9, std::abs(dx)));
+        const double keep = std::min(1.0, std::abs(dy) > 1e-6 ? 0.5 / std::abs(dy) : 1.0 / std::max(1e-9, std::abs(dx)));
         pts = {pts[0], {pts[0].x + dx * keep, pts[0].y + dy * keep}};
         if (!low) std::reverse(pts.begin(), pts.end());
         trap_end[far] = 1;

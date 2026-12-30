@@ -297,6 +297,12 @@ struct Work {
     // s at the low and high end of an edge.
     [[nodiscard]] std::uint32_t low(const Edge& e) const { return nodes[e.a].s <= nodes[e.b].s ? e.a : e.b; }
     [[nodiscard]] std::uint32_t high(const Edge& e) const { return nodes[e.a].s <= nodes[e.b].s ? e.b : e.a; }
+    // A trap switch's dead end, drawn as a short stub (Slice::Node::trap); none where v is no such switch.
+    [[nodiscard]] std::uint32_t trap_stub(const std::uint32_t v) const {
+        const auto trap = nodes[v].slice_node != none ? slice->nodes[nodes[v].slice_node].trap : std::uint8_t{0};
+        const auto e = trap == 0 ? none : nodes[v].ports[trap];
+        return e != none && edges[e].a != edges[e].b && nodes[other(edges[e], v)].kind == Node::Kind::end ? e : none;
+    }
 };
 
 // slice.cpp
