@@ -20,6 +20,7 @@
 #include <openrts/formats/route_database.hpp>
 #include <openrts/industry/destination.hpp>
 #include <openrts/industry/load.hpp>
+#include <openrts/industry/stores.hpp>
 #include <openrts/simulation/track_network.hpp>
 
 using namespace openrts;
@@ -79,7 +80,8 @@ int main(int argc, char* argv[]) {
         const auto database = formats::load_route_database(vfs, *route);
         const auto objects = formats::load_cargo_objects(vfs, route);
         const auto start = std::chrono::steady_clock::now();
-        const auto pickups = assets::route_pickups(vfs, *route);
+        std::vector<assets::RouteStore> grounds;
+        const auto pickups = assets::route_pickups(vfs, *route, &grounds);
         const auto read = std::chrono::steady_clock::now();
         const auto industries = industry::load_industries(pickups, *network, database, kinds, objects);
         const auto done = std::chrono::steady_clock::now();
@@ -98,6 +100,18 @@ int main(int argc, char* argv[]) {
             }
             std::printf(" | %zu pickups, type %u, %s\n", i.pickups.size(), i.type, i.key.c_str());
         }
+        // The open stores (docs/cargo.md): what lies on each, and those left out.
+        std::vector<std::string> problems;
+        for (const auto& s : industry::load_stores(vfs, *route, grounds, kinds, objects, &problems)) {
+            std::printf("store %s: tile %d %d, transfer %u, %.0f x %.0f m, ", s.place.cargo.c_str(), s.place.tile_x, s.place.tile_z, s.place.uid,
+                        s.place.width, s.place.length);
+            if (s.look == industry::Store::Look::goods) std::printf("%u x %u, %u high", s.columns, s.rows, s.tiers);
+            else std::printf("a heap %.1f m high", s.tall);
+            if (s.capacity > 0.0) std::printf(", %.0f t of %s", s.capacity / 1000.0, s.cargo.c_str());
+            else std::printf(", its cargo is not known: the cars do not move it");
+            std::printf("\n");
+        }
+        for (const auto& problem : problems) std::printf("store left out: %s\n", problem.c_str());
         std::set<std::uint16_t> given;
         for (const auto& i : industries.all()) given.insert(i.gives.begin(), i.gives.end());
         for (const auto code : given) {

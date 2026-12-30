@@ -44,6 +44,8 @@ constexpr TextPair texts[] = {
      "свободная камера: ПКМ — обзор, WASD — движение, Q/E — вверх и вниз, Shift — быстрее, F — включить или выключить"},
     {"saved game: %s: %s", "сохранение: %s: %s"},
     {"saved game: %s", "сохранение: записано %s"},
+    {"saved game: the open stores: %s", "сохранение: открытые склады: %s"},
+    {"an open store's model %s: %s", "модель открытого склада %s: %s"},
     {"saved game: %s put back (%zu junctions thrown)", "сохранение: %s загружено (переведено стрелок: %zu)"},
     {"loading: %d s, train settled %s, %zu of its shapes; tiles %zu, models %zu, uploads %zu, terrain %zu",
      "загрузка: %d с, поезд на месте: %s, его моделей ещё %zu; тайлов %zu, моделей %zu, загрузок на видеокарту %zu, земли %zu"},

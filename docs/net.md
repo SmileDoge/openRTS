@@ -1440,6 +1440,7 @@ skipped, so a newer peer's additions do not break an older one.
 | 41 | level_crossings (server, revision 7) | 1 all of them (what was told before forgotten), 2 a crossing each: 1 its number, 2 state (0 open, 1 closing, 2 closed), 3 with 1: its items of the track database (packed) |
 | 42 | tape_part (client, revision 8) | 1 tape (the client's number for it, from 1), 2 the zip's bytes in all, 3 offset, 4 data (32 KB at most); the next piece after the answer |
 | 43 | tape_answer (server, revision 8) | 1 tape, 2 state (0 go on, 1 all taken, being decoded, 2 decoded, 3 refused), 3 where to go on from, 4 text: with 2 what was found (a JSON5 object, `tape.md`, "Handed in for decoding"), with 3 why |
+| 44 | stores (server, revision 8) | 1 all of them (what was told before forgotten), 2 an open store each: 1, 2 its tile's x and z, 3 its transfer's UiD, 4 how full, 0..1000 (`cargo.md`, "Open stores"); whole to who comes in, then once a second what changed by 0.5 % or more |
 
 The revision is 8 (7 from 2026-12-28, 6 and 5 from 2026-12-25, 4 from 2026-12-20, 3 from 2026-12-18, 2 from 2026-12-14, 1 before). The hello offers a range;
 the server takes the newest both speak (`common_revision`) or refuses with

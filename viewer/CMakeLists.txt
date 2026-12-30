@@ -100,6 +100,7 @@ add_library(openrts_viewer_core STATIC
     src/mod_ui.cpp
     src/game_keys.cpp
     src/mod_objects_view.cpp
+    src/stores_view.cpp
     src/mod_shader_passes.cpp
     src/log_console.cpp)
 openrts_configure_target(openrts_viewer_core)

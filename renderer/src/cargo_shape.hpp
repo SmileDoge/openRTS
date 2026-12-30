@@ -18,5 +18,7 @@ struct CargoShape {
 };
 
 [[nodiscard]] CargoShape build_cargo_shape(const core::VirtualPath& path);
+// An open store's heap (`.storeheap`), by its transfer and the terrain.
+[[nodiscard]] CargoShape build_store_heap(const core::Vfs& vfs, const core::VirtualPath& path);
 
 } // namespace openrts::renderer

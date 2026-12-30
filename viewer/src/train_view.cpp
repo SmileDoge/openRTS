@@ -11888,6 +11888,22 @@ std::vector<industry::Destinations::Car> TrainView::work_cars(const Unit& unit) 
     return out;
 }
 
+std::vector<TrainView::WorkedCar> TrainView::worked_cars() const {
+    std::vector<WorkedCar> out;
+    for (const auto& unit : units_) {
+        if (!unit.train || unit.remote || !unit.train->placed()) continue;
+        if (std::none_of(unit.cars.begin(), unit.cars.end(), [](const auto& car) { return car.cargo.has_value(); })) continue;
+        const auto centres = unit.train->car_centres();
+        for (std::size_t i = 0; i < unit.cars.size() && i < centres.size(); ++i) {
+            if (!unit.cars[i].cargo) continue;
+            const auto at = centres[i].pose();
+            out.push_back({.id = unit.cars[i].key, .cargo = &*unit.cars[i].cargo, .x = at.tile_x * simulation::tile_size + at.x,
+                           .z = at.tile_z * simulation::tile_size + at.z});
+        }
+    }
+    return out;
+}
+
 void TrainView::tend_car_works(const float elapsed) {
     // A saved game's cars first: what they had is given back with their cargo.
     if (!car_works_.due(elapsed) || !pending_game_.empty()) return;

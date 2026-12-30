@@ -15,6 +15,7 @@
 #include <unordered_set>
 
 #include <openrts/assets/model_loader.hpp>
+#include <openrts/assets/route_pickups.hpp>
 #include <openrts/assets/msts_shape_import.hpp>
 #include <openrts/assets/texture.hpp>
 #include <openrts/core/core.hpp>
@@ -225,6 +226,8 @@ RecentImages& recent_images() {
         if (auto file = transfer.texture_folder->resolve(transfer.texture)) candidates.push_back(std::move(*file));
     }
     result.textures.push_back(resolve_texture(vfs, transfer.texture, std::move(candidates), result.texture_folders, cache));
+    // An open store's name may stand for no picture: its ground stays the terrain.
+    if (!result.textures.back().source_path && assets::store_cargo(transfer.texture)) result.model.draws.clear();
     return result;
 }
 
@@ -233,7 +236,7 @@ RecentImages& recent_images() {
 [[nodiscard]] StreamedModelAsset load_cargo_asset(const core::Vfs& vfs, const core::VirtualPath& path, TextureDecodeCache* cache,
                                                   const TextureVariant& variant) {
     StreamedModelAsset result{.source_path = path};
-    auto cargo = build_cargo_shape(path);
+    auto cargo = path.extension() == ".storeheap" ? build_store_heap(vfs, path) : build_cargo_shape(path);
     if (!cargo.error.empty()) {
         result.error = cargo.error;
         return result;
@@ -632,7 +635,7 @@ StreamedModelAsset load_model_asset_unguarded(const core::Vfs& vfs,
     if (shape.extension() == ".transfer") return load_transfer_asset(vfs, shape, cache, variant);
     if (shape.extension() == ".dyntrack") return load_dynamic_track_asset(vfs, shape, texture_directories, cache, variant);
     if (shape.extension() == ".forest") return load_forest_asset(vfs, shape, cache, variant);
-    if (shape.extension() == ".cargopile" || shape.extension() == ".cargostream") return load_cargo_asset(vfs, shape, cache, variant);
+    if (shape.extension() == ".cargopile" || shape.extension() == ".cargostream" || shape.extension() == ".storeheap") return load_cargo_asset(vfs, shape, cache, variant);
     if (shape.extension() == ".carbox") return load_car_box_asset(shape);
     if (shape.extension() == ".catenary") return load_catenary_asset(vfs, shape);
     if (shape.extension() == ".structure") return load_structure_asset(vfs, shape, variant);

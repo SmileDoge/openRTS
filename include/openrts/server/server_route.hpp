@@ -21,6 +21,7 @@
 #include <openrts/formats/route_world.hpp>
 #include <openrts/formats/train_path.hpp>
 #include <openrts/industry/load.hpp>
+#include <openrts/industry/stores.hpp>
 #include <openrts/net/snapshot.hpp>
 #include <openrts/server/station_routes.hpp>
 #include <openrts/simulation/electrification.hpp>
@@ -182,6 +183,10 @@ public:
     // The route's industries (docs/cargo.md, "Destinations"): its pickups by
     // the tracks they serve; empty on a route without them.
     [[nodiscard]] const std::shared_ptr<const industry::RouteIndustries>& industries() const noexcept { return industries_; }
+    // Its open stores (docs/cargo.md, "Open stores"), and for each the
+    // nearest place where cars are worked, "" none near.
+    [[nodiscard]] const std::shared_ptr<const std::vector<industry::Store>>& stores() const noexcept { return stores_; }
+    [[nodiscard]] const std::vector<std::string>& store_places() const noexcept { return store_places_; }
     // How the signals' modes were set at the load (from the route database).
     [[nodiscard]] const std::string& signal_modes() const noexcept { return signal_modes_; }
     // The route database the server writes and reads first:
@@ -246,6 +251,8 @@ private:
     std::vector<std::int32_t> unit_records_;         // by signal unit: its SignalUnit in route_database_, -1 none
     StationRoutes station_routes_;                   // points into route_database_
     std::shared_ptr<const industry::RouteIndustries> industries_;
+    std::shared_ptr<const std::vector<industry::Store>> stores_;
+    std::vector<std::string> store_places_;
     std::vector<std::string> notes_;
 };
 

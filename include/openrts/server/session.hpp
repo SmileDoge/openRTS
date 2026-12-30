@@ -207,6 +207,9 @@ private:
     // The industry's statistics: their changes when last written, and when.
     std::uint64_t industry_saved_ = 0;
     double industry_saved_at_ = 0.0;
+    // The open stores' stocks as last written, and when.
+    std::string stores_saved_;
+    double stores_saved_at_ = 0.0;
     // The script mods (session.cpp): their host, the clock as they last saw it.
     struct Mods;
     std::unique_ptr<Mods> mods_;

@@ -1163,6 +1163,15 @@ public:
     // key: single player's chosen here once the route's pickups are found
     // (SignalView's walk), a network game's as the server tells them.
     void find_car_works(std::shared_ptr<const formats::RouteDatabase> database, std::vector<assets::RoutePickup> pickups);
+    // The cars of this game's own trains that carry something or may, for
+    // the open stores (stores_view.hpp): their ids in the simulation, m east
+    // and north of the middle of the tile 0,0.
+    struct WorkedCar {
+        std::uint64_t id{};
+        const simulation::CarCargo* cargo{};
+        double x{}, z{};
+    };
+    [[nodiscard]] std::vector<WorkedCar> worked_cars() const;
     [[nodiscard]] CarWorks& car_works() noexcept { return car_works_; }
     [[nodiscard]] HandSwitches& hand_switches() noexcept { return hand_switches_; }
     [[nodiscard]] const CarWorks& car_works() const noexcept { return car_works_; }

@@ -138,6 +138,12 @@ void keep_previous_autosave(ServerRoute& route);
 [[nodiscard]] std::string load_industry(GameServer& server, ServerRoute& route);
 [[nodiscard]] std::string save_industry(const GameServer& server, ServerRoute& route);
 [[nodiscard]] std::string reset_industry(GameServer& server, ServerRoute& route);
+// The open stores' stocks (docs/cargo.md, "Open stores"): stores.json there,
+// as they change and at the stop. A line for the log, "" none; "" or why not.
+[[nodiscard]] std::string load_stores_file(GameServer& server, ServerRoute& route);
+[[nodiscard]] std::string save_stores_file(const GameServer& server, ServerRoute& route);
+// A store in words: «Уголь (Краснодар-2, путь 18)».
+[[nodiscard]] std::string store_text(const GameServer& server, const ServerRoute& route, std::size_t store);
 // The "industry" command's answer: each player's work, the total, the cargo.
 [[nodiscard]] std::string industry_text(const GameServer& server);
 

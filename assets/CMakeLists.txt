@@ -18,6 +18,7 @@ add_library(openrts_assets STATIC
     src/obj_import.cpp
     src/route_content.cpp
     src/route_pickups.cpp
+    src/store_heap.cpp
     src/scatter.cpp
     src/tail_disc.cpp
     src/terrain_holes.cpp

@@ -43,6 +43,7 @@ std::string_view message_name(const std::uint32_t type) noexcept {
     case MessageType::player_at: return "player_at";
     case MessageType::car_destinations: return "car_destinations";
     case MessageType::level_crossings: return "level_crossings";
+    case MessageType::stores: return "stores";
     case MessageType::tape_part: return "tape_part";
     case MessageType::tape_answer: return "tape_answer";
     }
@@ -1123,6 +1124,50 @@ std::optional<LevelCrossings> decode_level_crossings(const ByteView body) {
             }
             if (!c.ok()) return std::nullopt;
             m.crossings.push_back(std::move(crossing));
+            break;
+        }
+        default: break;
+        }
+    }
+    return done(r, std::move(m));
+}
+
+// Stores: 1 whole, 2 a store (repeated) { 1 tile x, 2 tile z (signed), 3 its
+// UiD, 4 how full, thousandths }.
+Bytes encode(const Stores& m) {
+    Writer w;
+    if (m.whole) w.boolean(1, true);
+    for (const auto& store : m.stores) {
+        Writer s;
+        s.sint(1, store.tile_x);
+        s.sint(2, store.tile_z);
+        s.uint(3, store.uid);
+        s.uint_if(4, store.share);
+        w.message(2, s);
+    }
+    return w.take();
+}
+
+std::optional<Stores> decode_stores(const ByteView body) {
+    Stores m;
+    Reader r(body);
+    while (r.next()) {
+        switch (r.field()) {
+        case 1: m.whole = r.boolean(); break;
+        case 2: {
+            StoreAt store;
+            Reader s = r.message();
+            while (s.next()) {
+                switch (s.field()) {
+                case 1: store.tile_x = static_cast<std::int32_t>(s.sint()); break;
+                case 2: store.tile_z = static_cast<std::int32_t>(s.sint()); break;
+                case 3: store.uid = static_cast<std::uint32_t>(s.uint()); break;
+                case 4: store.share = static_cast<std::uint32_t>((std::min)(s.uint(), std::uint64_t{1000})); break;
+                default: break;
+                }
+            }
+            if (!s.ok()) return std::nullopt;
+            m.stores.push_back(store);
             break;
         }
         default: break;

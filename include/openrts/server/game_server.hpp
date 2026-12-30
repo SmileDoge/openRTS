@@ -22,6 +22,7 @@
 #include <openrts/net/wire.hpp>
 #include <openrts/server/car_destinations.hpp>
 #include <openrts/server/industry_stats.hpp>
+#include <openrts/industry/stores.hpp>
 #include <openrts/server/server_route.hpp>
 #include <openrts/server/transport.hpp>
 #include <openrts/simulation/car_registry.hpp>
@@ -670,6 +671,13 @@ public:
     // The places for car `car` of the train (its index), or for any of its cars.
     [[nodiscard]] std::vector<PlaceForCars> places_for_cars(std::uint32_t train, std::optional<std::uint32_t> car = {}) const;
     [[nodiscard]] std::vector<RoutePlace> work_places() const; // the route's
+    // The route's open stores (industry/stores.hpp, docs/cargo.md "Open
+    // stores"): their stocks are kept here, moved by the cars worked near
+    // them, and told to the players.
+    void set_stores(std::shared_ptr<const std::vector<industry::Store>> stores);
+    [[nodiscard]] const industry::StoreStocks& stores() const noexcept;
+    bool read_stores(std::string_view text, std::string& error); // StoreStocks::text's
+    void set_store(std::size_t store, double share); // 0..1, by the host
     // The host's or a dispatcher's choice for a car or the whole train.
     struct DestinationOrder {
         enum class What : std::uint8_t { place, nowhere, by_itself }; // by_itself: the server's choice again
@@ -1182,6 +1190,9 @@ private:
     // The trains' cars given their destinations, the changes told to the
     // players (protocol v2, revision 5).
     void tend_destinations();
+    // The open stores back to their usual level by themselves, and those
+    // whose stock moved told to the players (protocol v2, revision 8).
+    void tend_stores(double seconds);
     void send_structure(const User& user, net::v2::TrainId train);
     void send_all_structures(const User& user);
     // 0x4619 to everyone, kept in the train's record for the snapshot.

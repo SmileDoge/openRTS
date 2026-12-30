@@ -110,6 +110,7 @@ constexpr const char* help_text =
     "                                 at a station of two kinds of current the section's kind\n"
     "  industry [reset]               what each player loaded and unloaded at the pickups, the loaded cars his trains moved,\n"
     "                                 their tonne-km, by cargo; reset: count anew (the old ones kept in a file)\n"
+    "  stores [<n> <percent>]         the open stores and how full they are; with a number: store n filled so far\n"
     "  destination [<train>]          where the cars go to be loaded and unloaded: the route's places by number, or a train's\n"
     "                                 cars and the places that suit them\n"
     "  destination <train> [car <n>] <place>|none|auto  send the train's cars (or one, from 1) to a place by its number,\n"
@@ -238,6 +239,7 @@ constexpr const char* help_text_ru =
     "  industry [reset]               сколько каждый игрок погрузил и выгрузил на пунктах погрузки, сколько гружёных\n"
     "                                 вагонов перевезли его поезда и их тонно-километры, по грузам; reset: считать\n"
     "                                 заново (прежнее остаётся в файле)\n"
+    "  stores [<n> <percent>]         открытые склады и сколько в них груза; с числом: заполнить склад n настолько\n"
     "  destination [<train>]          куда идут вагоны на погрузку и выгрузку: места маршрута по номерам или вагоны поезда\n"
     "                                 и места, которые им подходят\n"
     "  destination <train> [car <n>] <place>|none|auto  послать вагоны поезда (или один, с 1) на место по его номеру,\n"
@@ -1095,6 +1097,64 @@ std::string load_industry(GameServer& server, ServerRoute& route) {
 std::string save_industry(const GameServer& server, ServerRoute& route) {
     return write_industry(server, route, "statistics");
 }
+
+std::string load_stores_file(GameServer& server, ServerRoute& route) {
+    if (server.stores().empty()) return {};
+    const auto file = route.industry_folder() / "stores.json";
+    std::ifstream in(file, std::ios::binary);
+    if (!in) return {};
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    std::string error;
+    if (!server.read_stores(text, error)) return trf("open stores: %s: %s; all at their usual level", shown_path(file).c_str(), error.c_str());
+    return {};
+}
+
+std::string save_stores_file(const GameServer& server, ServerRoute& route) {
+    if (server.stores().empty()) return {};
+    const auto folder = route.industry_folder();
+    std::error_code error;
+    std::filesystem::create_directories(folder, error);
+    const auto file = folder / "stores.json";
+    return write_whole(file, server.stores().text() + "\n") ? std::string() : trf("could not write %s", shown_path(file).c_str());
+}
+
+std::string store_text(const GameServer& server, const ServerRoute& route, const std::size_t store) {
+    const auto& stores = server.stores().stores();
+    if (store >= stores.size()) return {};
+    const auto& s = stores[store];
+    auto text = !s.name.empty() ? s.name : s.cargo.empty() ? s.place.cargo : server.cargo_name(s.cargo);
+    if (store < route.store_places().size() && !route.store_places()[store].empty()) text += " (" + route.store_places()[store] + ")";
+    return text;
+}
+
+namespace {
+
+// stores | stores <n> <percent>
+[[nodiscard]] std::string stores_command(GameServer& server, const ServerRoute& route, const std::vector<std::string>& words) {
+    const auto& stocks = server.stores();
+    if (stocks.empty()) return tr("no open stores on this route");
+    const auto line = [&](const std::size_t i) {
+        const auto& s = stocks.stores()[i];
+        const double share = stocks.share(i);
+        auto text = trf("  %zu  %s: %.0f %%", i + 1, store_text(server, route, i).c_str(), share * 100.0);
+        if (s.capacity > 0.0) text += trf(", %.0f of %.0f t", share * s.capacity / 1000.0, s.capacity / 1000.0);
+        return text + trf("; transfer %u, tile %d %d", s.place.uid, s.place.tile_x, s.place.tile_z) + '\n';
+    };
+    if (words.size() >= 3) {
+        const auto n = std::strtoul(words[1].c_str(), nullptr, 10);
+        char* end = nullptr;
+        const double percent = std::strtod(words[2].c_str(), &end);
+        if (n == 0 || n > stocks.stores().size() || end == words[2].c_str() || !(percent >= 0.0 && percent <= 100.0))
+            return "usage: stores [<n> <percent>]";
+        server.set_store(n - 1, percent / 100.0);
+        return line(n - 1);
+    }
+    std::string text = std::string(tr("open stores:")) + '\n';
+    for (std::size_t i = 0; i < stocks.stores().size(); ++i) text += line(i);
+    return text;
+}
+
+} // namespace
 
 std::string reset_industry(GameServer& server, ServerRoute& route) {
     auto& stats = server.industry();
@@ -1998,6 +2058,7 @@ static std::string run_command_unchecked(GameServer& server, ServerRoute& route,
         if (lower(std::string(arg(1))) == "reset") return reset_industry(server, route);
         return industry_text(server);
     }
+    if (command == "stores") return stores_command(server, route, words);
     if (command == "destination") return destination_command(server, words);
     if (command == "retarders") {
         const auto* retarders = route.network().retarders();

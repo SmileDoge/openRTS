@@ -587,6 +587,22 @@ void level_crossings() {
     check(!decode_level_crossings(broken), "level_crossings: a cut one is not read");
 }
 
+// How full the open stores are (revision 8): there and back, a change small, more than full is full.
+void stores() {
+    check(stores_revision == 8 && message_name(static_cast<std::uint32_t>(MessageType::stores)) == "stores", "revision 8, stores");
+    const Stores m{.whole = true, .stores = {{.tile_x = -6159, .tile_z = 14840, .uid = 26, .share = 700}, {.tile_x = 1, .tile_z = -2, .uid = 40000, .share = 0}}};
+    const auto back = decode_stores(encode(m));
+    check(back && back->whole && back->stores.size() == 2 && back->stores[0].tile_x == -6159 && back->stores[0].tile_z == 14840 && back->stores[0].uid == 26 &&
+              back->stores[0].share == 700 && back->stores[1].tile_z == -2 && back->stores[1].uid == 40000 && back->stores[1].share == 0,
+          "stores: there and back");
+    const Stores one{.stores = {{.tile_x = -6159, .tile_z = 14840, .uid = 1200, .share = 655}}};
+    check(encode(one).size() <= 18, "stores: a change in " + std::to_string(encode(one).size()) + " bytes");
+    const auto full = decode_stores(encode(Stores{.stores = {{.uid = 3, .share = 5000}}}));
+    check(full && full->stores.size() == 1 && full->stores[0].share == 1000, "stores: more than full is full");
+    const Bytes broken{0x12, 0x7F, 0x08};
+    check(!decode_stores(broken), "stores: a cut one is not read");
+}
+
 void player_place() {
     check(player_place_revision == 4 && message_name(static_cast<std::uint32_t>(MessageType::player_place)) == "player_place",
           "revision 4, player_place");
@@ -652,6 +668,7 @@ int main() {
     player_place();
     car_destinations();
     level_crossings();
+    stores();
     tapes();
     compact();
     if (failures == 0) std::cout << "net v2 tests passed\n";

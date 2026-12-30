@@ -384,6 +384,7 @@ and stopped from its menu ("Traffic").
 | `lean on\|off` | the server's sending without what repeats unchanged (on from the start; net.md, "What the server sends"), or all of it as before 2026-12-25 |
 | `chat <text>` | a line in the openRTS players' and dispatchers' chat from the server (`0x45DF`, net.md, "Chat and voice"); the chat's lines to everyone are in the log |
 | `voice on\|off` | the voice between openRTS players and dispatchers relayed or not; the players are told at once |
+| `stores [<n> <percent>]` | the route's open stores: the cargo, how full, tonnes; the n-th made so full ("Open stores") |
 | `tapes [<number>\|on\|off]` | the drivers' tapes handed in and decoded, the newest last; one of them with all that was found; taken or not (tape.md, "Handed in for decoding") |
 | `pause`, `resume` | `0x4616`; nothing goes out while paused, as RTS |
 | `time [HH:MM[:SS]]` | shown or set (`0x460D` to everyone) |
@@ -1571,6 +1572,22 @@ did with the cargo (`include/openrts/server/industry_stats.hpp`):
   `statistics-<YYYY-MM-DD_HH-MM-SS>`.
 - Only openRTS's players count (RTS's own `0x461C` body says nothing the
   server reads). The players do not see it in the game yet.
+
+## Open stores (2026-12-30)
+
+The stores a route's author marked (`cargo.md`, "Open stores") have one stock
+for everyone: the server moves it by the loads the players' openRTS sends as
+they work a pickup, brings an idle one back to 70 %, and tells the players
+once a second what changed.
+
+- **Seen and set:** the window's tab "Индустрия", "Открытые склады": the
+  cargo with the nearest place of work, how full (a slider), tonnes; the
+  console's `stores`.
+- **Kept:** `<data>/server/<route>/industry/stores.json`, those not at the
+  usual share, written once a minute at most while they change and at the
+  stop; a new start goes on from it.
+- Players of the original RTS see the plain transfer; what they load does not
+  move a stock.
 
 ## Voice records (2026-12-06)
 

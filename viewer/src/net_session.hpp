@@ -24,6 +24,8 @@
 #include <openrts/net/world.hpp>
 #include <openrts/simulation/crossings.hpp>
 
+#include "stores_view.hpp"
+
 namespace openrts::simulation {
 class SignalSystem;
 class TrackNetwork;
@@ -79,6 +81,8 @@ public:
     [[nodiscard]] bool down() const noexcept { return down_; }
     // The level crossings the server's interlocking runs, by their track items; empty: none.
     [[nodiscard]] const simulation::CrossingSystem::Commands& level_crossings() const noexcept { return level_crossings_; }
+    // How full the server says the open stores are (StoresView::tell); once a change.
+    [[nodiscard]] const StoresView::Told* take_stores() noexcept { return std::exchange(stores_changed_, false) ? &stores_ : nullptr; }
     // Why the connection ended: the server's goodbye (protocol v2; none:
     // the link broke, or an older server), and our side's word on it (the
     // server silent too long, TCP stuck while UDP came).
@@ -529,6 +533,8 @@ private:
     bool car_works_changed_ = false;
     std::map<std::uint32_t, std::vector<std::uint32_t>> crossing_items_; // by the server's number for a crossing
     simulation::CrossingSystem::Commands level_crossings_;
+    StoresView::Told stores_;
+    bool stores_changed_ = false;
     double car_works_shown_at_ = -1.0;
     void show_car_works(TrainView& trains, double t);
     [[nodiscard]] net::v2::Stamp stamp(std::uint32_t train) const;

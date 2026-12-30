@@ -57,7 +57,9 @@ namespace openrts::net::v2 {
 // opens (LevelCrossings), for the gates and lights a player sees; an older
 // client is not told them and closes them by its own rule, as before.
 // Revision 8 (2026-12-30): a driver hands his speed recorder's tape in for
-// decoding (TapePart, TapeAnswer; docs/tape.md): an older server is sent none.
+// decoding (TapePart, TapeAnswer; docs/tape.md): an older server is sent
+// none. And how full the route's open stores are (Stores; docs/cargo.md): an
+// older client shows none of them.
 inline constexpr std::uint32_t revision = 8;
 inline constexpr std::uint32_t oldest_revision = 1;
 // The revision from which the server alone couples and cuts trains.
@@ -85,6 +87,8 @@ inline constexpr std::uint32_t voice_repeats_revision = 6;
 inline constexpr std::uint32_t level_crossings_revision = 7;
 // The revision from which a tape is handed in for decoding (TapePart).
 inline constexpr std::uint32_t tapes_revision = 8;
+// The revision from which the open stores' stocks are told (Stores).
+inline constexpr std::uint32_t stores_revision = 8;
 
 enum class MessageType : std::uint32_t {
     hello = 1,   // client -> server, first
@@ -135,6 +139,8 @@ enum class MessageType : std::uint32_t {
     // Revision 8: a speed recorder's tape handed in for decoding.
     tape_part = 42,         // client -> server: a piece of it
     tape_answer = 43,       // server -> client: go on, taken, decoded, refused
+    // Revision 8: how full the open stores are.
+    stores = 44,            // server -> client
 };
 
 [[nodiscard]] std::string_view message_name(std::uint32_t type) noexcept;
@@ -543,6 +549,19 @@ struct LevelCrossings {
     std::vector<LevelCrossingAt> crossings;
 };
 
+// The route's open stores (docs/cargo.md, "Open stores"), each by its
+// transfer in the world files, and how full it is, in thousandths.
+struct StoreAt {
+    std::int32_t tile_x{}, tile_z{};
+    std::uint32_t uid{};
+    std::uint32_t share{}; // 0..1000
+};
+
+struct Stores {
+    bool whole = false; // all of them: forget what was told before
+    std::vector<StoreAt> stores;
+};
+
 // A speed recorder's tape handed in for decoding (docs/tape.md, "Handed in
 // for decoding"; revision 8): the zip of the tape and its journal
 // (tape/archive.hpp) in pieces, one at a time, the next when the server has
@@ -628,6 +647,7 @@ struct PlayerAt {
 [[nodiscard]] Bytes encode(const PlayerPlace& m);
 [[nodiscard]] Bytes encode(const CarDestinations& m);
 [[nodiscard]] Bytes encode(const LevelCrossings& m);
+[[nodiscard]] Bytes encode(const Stores& m);
 [[nodiscard]] Bytes encode(const TapePart& m);
 [[nodiscard]] Bytes encode(const TapeAnswer& m);
 [[nodiscard]] Bytes encode(const Junctions& m);
@@ -664,6 +684,7 @@ struct PlayerAt {
 [[nodiscard]] std::optional<PlayerPlace> decode_player_place(ByteView body);
 [[nodiscard]] std::optional<CarDestinations> decode_car_destinations(ByteView body);
 [[nodiscard]] std::optional<LevelCrossings> decode_level_crossings(ByteView body);
+[[nodiscard]] std::optional<Stores> decode_stores(ByteView body);
 // None for a piece longer than tape_part_most, or past its total.
 [[nodiscard]] std::optional<TapePart> decode_tape_part(ByteView body);
 [[nodiscard]] std::optional<TapeAnswer> decode_tape_answer(ByteView body);

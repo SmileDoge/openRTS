@@ -22,6 +22,8 @@
 #include <openrts/net/world.hpp>
 #include <openrts/simulation/cargo.hpp>
 #include <openrts/simulation/pneumatic_devices.hpp>
+#include <openrts/simulation/track_traveller.hpp>
+#include <openrts/ui/cargo_text.hpp>
 #include <openrts/ui/text.hpp>
 
 namespace openrts::server {
@@ -41,6 +43,7 @@ struct RouteWorld {
     std::vector<formats::WorldObjectPlacement> signals; // every Signal (the shapes' heads come with them)
     std::vector<assets::RoutePickup> pickups;
     std::vector<formats::WorldObjectPlacement> crossings; // every LevelCr
+    std::vector<assets::RouteStore> stores;
 };
 RouteWorld route_world(const core::Vfs& vfs, const core::VirtualPath& route) {
     RouteWorld world;
@@ -56,7 +59,27 @@ RouteWorld route_world(const core::Vfs& vfs, const core::VirtualPath& route) {
         pickups.add(tile);
     }
     world.pickups = pickups.take();
+    world.stores = pickups.take_stores();
     return world;
+}
+
+// The nearest of the route's places of work to a store, within a kilometre:
+// «Краснодар-2, путь 18».
+std::string place_near(const industry::Store& store, const industry::Industries& industries, simulation::TrackNetwork& network) {
+    const double x = store.place.position.tile_x * simulation::tile_size + store.place.position.x;
+    const double z = store.place.position.tile_z * simulation::tile_size + store.place.position.z;
+    double nearest = 1000.0;
+    std::string out;
+    for (const auto& place : industries.all()) {
+        for (const auto& spot : place.spots) {
+            const auto at = simulation::TrackTraveller(network, spot.node, spot.offset, true).pose();
+            const double d = std::hypot(at.tile_x * simulation::tile_size + at.x - x, at.tile_z * simulation::tile_size + at.z - z);
+            if (d >= nearest) continue;
+            nearest = d;
+            out = ui::work_place_text(place.name, place.tracks);
+        }
+    }
+    return out;
 }
 
 } // namespace
@@ -284,6 +307,16 @@ std::unique_ptr<ServerRoute> ServerRoute::load(const std::filesystem::path& root
     r.industries_ = industry::load_route_industries(r.vfs_, r.route_, *r.network_, route_database, world.pickups);
     if (const auto places = r.industries_->industries.all().size(); places != 0)
         r.notes_.push_back(trf("%zu places where cars are loaded and unloaded (%zu pickups)", places, world.pickups.size()));
+    {
+        std::vector<std::string> problems;
+        auto stores = std::make_shared<std::vector<industry::Store>>();
+        if (!world.stores.empty())
+            *stores = industry::load_stores(r.vfs_, r.route_, world.stores, formats::load_cargo_kinds(r.vfs_), formats::load_cargo_objects(r.vfs_, r.route_), &problems);
+        for (const auto& store : *stores) r.store_places_.push_back(place_near(store, r.industries_->industries, *r.network_));
+        if (!stores->empty()) r.notes_.push_back(trf("open stores: %zu", stores->size()));
+        for (const auto& problem : problems) r.notes_.push_back(trf("an open store is left out: %s", problem.c_str()));
+        r.stores_ = std::move(stores);
+    }
     r.station_routes_ = StationRoutes::build(*r.network_, route_database);
     if (!route_database.routes.empty()) {
         const auto& c = r.station_routes_.counts();

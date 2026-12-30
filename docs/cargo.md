@@ -591,6 +591,47 @@ platform's field "The station".
   is emptied at a trestle (LoadingUnloading 2) or filled (1), and back
   after (no RTSCargo.dat of the build has one yet).
 
+## Open stores
+
+(2026-12-30, a tester's idea.) A map's author shows an open store of goods
+with an ordinary transfer: its texture is named `orts_store_<cargo>`, its
+place, turn and size are the store's ground. What lies there is seen, more or
+less of it as the store is full. RTS draws such a transfer as any other.
+
+- **The cargo** in the name, any case, the first of these that fits:
+  - a bulk kind's ID, RTS's or openRTS's own (`orts_store_coal`,
+    `orts_store_wheat`): a heap of openRTS's own, in the cargo's texture, as
+    large as the ground, laid on the terrain;
+  - a cargo object's ID or its model's name from `RTSObjects.dat`
+    (`orts_store_brevna_1`): the model set out in rows;
+  - any model's file name in the route's `SHAPES`, `GLOBAL/SHAPES` or
+    `TRAINS/OBJECTS` (`orts_store_pallet`): set out in rows too. A model
+    whose name holds a bulk kind as a word (`coal_heap2`), or of which only
+    one fits the ground, is a heap: it is let down into the ground by what is
+    missing.
+- **Rows:** as many as fit the ground, along its sides, 0.15 m apart, by the
+  model's bounding box in its `.sd` (`ESD_Bounding_Box`), else by the model
+  itself (most cargo models name no box), 1000 pieces at most. As many high
+  as the object's `Stackable`; `_x3` at the end of the name says it outright
+  (`orts_store_pallet_x3`, 1 to 10). The last come go first.
+- **The texture** itself is the ground under the goods: any picture copied to
+  the route's `TEXTURES` as `orts_store_<cargo>.ace`. Without the file the
+  terrain is seen.
+- **The stock** starts at 70 %. A car loaded within 500 m takes its tonnes
+  from the nearest store of that cargo, one unloaded there adds them. A store
+  nobody works at comes back to 70 % by itself (from empty to full it would
+  take three hours). The stock is only seen: a pickup never runs out, as in
+  RTS.
+- **Kept:** in a saved game; in a network game the server keeps the stocks
+  and tells the players (`server.md`, "Open stores").
+- **Check:** `openrts-industry-check <root> <route>` lists the stores: how
+  many pieces, the box, the tonnes when full, and which names say nothing the
+  game has. The game and the server write the latter to their log.
+
+Code: `industry/src/stores.cpp`, `assets/src/store_heap.cpp` (the heap's
+form), `viewer/src/stores_view.cpp`; test `openrts.stores`.
+`OPENRTS_TEST_STORES=<percent>` (automated runs): every store so full.
+
 ## Kept
 
 A saved game keeps each car's loads (`cargo=` lines of its train, a loaded

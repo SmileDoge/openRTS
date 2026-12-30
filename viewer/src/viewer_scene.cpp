@@ -88,6 +88,7 @@
 #include "particle_effects.hpp"
 #include "road_traffic.hpp"
 #include "mod_objects_view.hpp"
+#include "stores_view.hpp"
 #include "signal_view.hpp"
 #include "missing_models.hpp"
 #include "viewer_state.hpp"
@@ -642,6 +643,7 @@ public:
             // Cargo before any train: the cars' loading comes from its catalogue.
             cargo_ = std::make_unique<CargoView>(content_.vfs(), route_);
             train_->set_cargo_catalog(&cargo_->catalog());
+            stores_ = std::make_unique<StoresView>(content_.vfs(), route_, origin_);
             train_->set_rts_config(content_.rts_config());
             train_->set_install_root(content_.root());
             // A shape the route places too stays while the route keeps it.
@@ -1309,6 +1311,13 @@ public:
             if (train_ && !train_->hand_switches().sought()) train_->hand_switches().seek(track_->network(), signals_->database());
             if (train_)
                 if (auto found = signals_->take_pickups()) train_->find_car_works(std::move(found->database), std::move(found->pickups));
+            if (stores_ && train_) {
+                if (auto places = signals_->take_stores()) stores_->load(std::move(*places));
+                if (!net_) stores_->step(clock.elapsed + time_ahead_, *train_);
+                else if (stores_->read()) {
+                    if (const auto* told = net_->take_stores()) stores_->tell(*told);
+                }
+            }
             // OPENRTS_TEST_HELD_SIGNALS (automated runs): every 5 s the heads
             // a scenario holds (SignalOverride), as they show.
             if (static const bool trace = std::getenv("OPENRTS_TEST_HELD_SIGNALS") != nullptr; trace && signals_->system()) {
@@ -1957,6 +1966,9 @@ public:
             renderer.set_train(false);
         }
         if (cargo_) cargo_->submit(renderer, *library_);
+        if (stores_ && !stores_->empty())
+            stores_->submit(renderer, *library_, [this](const glm::vec3& at) { return train_ ? train_->ground_at(at) : std::nullopt; },
+                            culling_ ? &frustum : nullptr, frame.eye, culling_ ? draw_distance_now() : 0.0f);
         if (mod_objects_) {
             if (auto* displays = displays_.get())
                 mod_objects_->set_screens([displays](const std::uint64_t object, const renderer::RenderModel& model, renderer::ModelRenderer& r,
@@ -2758,6 +2770,7 @@ public:
             for (const auto& p : retarders->points()) out << "retarder=" << p.retarder << ' ' << p.index << ' ' << p.setting << '\n';
         }
         out << "@@ trains\n" << train_->save_game();
+        if (const auto stores = stores_ ? stores_->save() : std::string(); !stores.empty()) out << "@@ stores\n" << stores << '\n';
         if (activity_) out << "@@ activity\n" << activity_->save();
         std::ofstream output(file, std::ios::binary | std::ios::trunc);
         output << out.str();
@@ -2818,6 +2831,7 @@ public:
         }
         if (const auto error = train_->load_game(parts["trains"], none_allowed); !error.empty()) return error;
         if (activity_ && parts.contains("activity")) activity_->load(parts["activity"]);
+        if (stores_) stores_->restore(parts["stores"]);
         if (const auto cycle = header.find("weather_cycle"); cycle != header.end()) {
             std::istringstream fields(cycle->second);
             double time = 0.0;
@@ -3708,6 +3722,7 @@ private:
         if (train_) train_->set_origin(origin_);
         if (signals_) signals_->set_origin(origin_);
         if (roads_) roads_->set_origin(origin_);
+        if (stores_) stores_->set_origin(origin_);
         if (smoke_) smoke_->set_origin_shift(shift);
         if (snow_dust_) snow_dust_->set_origin_shift(shift);
         if (precipitation_) precipitation_->set_origin_shift(shift);
@@ -4661,7 +4676,9 @@ private:
         std::size_t let_go = 0;
         for (const auto& path : released) {
             const auto key = path.key();
-            if (trains.contains(key) || (roads_ && roads_->holds_shape(key)) || (mod_objects_ && mod_objects_->holds_shape(key))) continue;
+            if (trains.contains(key) || (roads_ && roads_->holds_shape(key)) || (mod_objects_ && mod_objects_->holds_shape(key))
+                || (stores_ && stores_->holds_shape(key)))
+                continue;
             // The still objects look their models up again before the next
             // use (StillObjects::refresh: ModelLibrary::changes).
             if (let_go == 0) grass_blockers_generation_ = ~std::uint64_t{0};
@@ -5258,6 +5275,7 @@ private:
     std::unordered_map<std::string, std::uint32_t> post_textures_; // ACE path key -> texture (0: failed)
     std::unique_ptr<RoadTraffic> roads_;
     std::unique_ptr<ModObjectsView> mod_objects_; // the script mods' world objects (stage 4)
+    std::unique_ptr<StoresView> stores_;          // the open stores
     std::vector<mods::DrawnLight> mod_lights_;    // and their lights (stage 6)
     std::map<std::uint64_t, std::vector<mods::DrawnNode>> mod_car_nodes_; // the cars' posed nodes, by simulation car id
     std::map<std::uint64_t, std::pair<glm::vec3, glm::vec3>> mod_car_colours_; // their colours: tint, emission

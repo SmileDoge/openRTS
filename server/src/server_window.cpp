@@ -598,7 +598,7 @@ public:
         beside_industry();
         panel(tr("Tapes"), "tapes", [&] { tapes_tab(); });
         panel(tr("Time and weather"), "clock", [&] { clock_tab(); });
-        // OPENRTS_SERVER_TAB=power|mods|clock|spawn|tapes|routes (automated captures): that panel
+        // OPENRTS_SERVER_TAB=power|mods|clock|spawn|tapes|industry|routes (automated captures): that panel
         // shown first (the line on the map; the mods' settings open; routes:<train's id>: it picked).
         static const std::string first_tab = [] {
             const char* tab = std::getenv("OPENRTS_SERVER_TAB");
@@ -626,7 +626,7 @@ public:
                 if (test->put) finish_placement();
             }
         }
-        if (frames_ == 1 && (first_tab == "power" || first_tab == "mods" || first_tab == "clock" || first_tab == "spawn" || first_tab == "tapes")) show_tab(first_tab);
+        if (frames_ == 1 && (first_tab == "power" || first_tab == "mods" || first_tab == "clock" || first_tab == "spawn" || first_tab == "tapes" || first_tab == "industry")) show_tab(first_tab);
         if (first_tab.rfind("routes", 0) == 0) {
             if (frames_ == 1) show_tab("routes");
             if (selected_train_ == 0 && first_tab.size() > 7) selected_train_ = static_cast<std::uint32_t>(std::atoi(first_tab.c_str() + 7));
@@ -3037,6 +3037,37 @@ private:
         ImGui::TextWrapped("%s", trf("Saved into %s (the installation is not touched).", utf8_path(s_.route().saved_database_path()).c_str()).c_str());
     }
 
+    // The open stores (docs/cargo.md): how full each is, set by the slider.
+    void stores_table(const ImGuiTableFlags flags) {
+        auto& game = s_.game();
+        const auto& stocks = game.stores();
+        if (stocks.empty()) return;
+        ImGui::SeparatorText(tr("Open stores"));
+        const auto rows = (std::min)(stocks.stores().size(), std::size_t{8}) + 1;
+        if (ImGui::BeginTable("open_stores", 3, flags | ImGuiTableFlags_ScrollY,
+                              ImVec2(0.0f, static_cast<float>(rows + 1) * ImGui::GetFrameHeightWithSpacing()))) {
+            ImGui::TableSetupScrollFreeze(0, 1);
+            ImGui::TableSetupColumn(tr("cargo"));
+            ImGui::TableSetupColumn(tr("filled"));
+            ImGui::TableSetupColumn(tr("there, t"));
+            ImGui::TableHeadersRow();
+            for (std::size_t i = 0; i < stocks.stores().size(); ++i) {
+                ImGui::PushID(static_cast<int>(i));
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(store_text(game, s_.route(), i).c_str());
+                ImGui::TableNextColumn();
+                float percent = static_cast<float>(stocks.share(i) * 100.0);
+                ImGui::SetNextItemWidth(ImGui::GetFontSize() * 10.0f);
+                if (ImGui::SliderFloat("##share", &percent, 0.0f, 100.0f, "%.0f %%", ImGuiSliderFlags_AlwaysClamp)) game.set_store(i, percent / 100.0);
+                ImGui::TableNextColumn();
+                if (const double capacity = stocks.stores()[i].capacity; capacity > 0.0) ImGui::Text("%.0f", stocks.share(i) * capacity / 1000.0);
+                ImGui::PopID();
+            }
+            ImGui::EndTable();
+        }
+    }
+
     // The industry's statistics (docs/server.md, "Industry statistics"):
     // each player's work at the pickups and the loaded cars his trains ran,
     // the total by cargo, where the files are, counting anew.
@@ -3072,6 +3103,7 @@ private:
             ImGui::Text("%.1f", r.tonne_km);
         };
         const auto flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders | ImGuiTableFlags_ScrollX | ImGuiTableFlags_SizingFixedFit;
+        stores_table(flags);
         if (stats.players().empty()) {
             ImGui::TextWrapped("%s", tr("Nothing loaded, unloaded or run yet."));
         } else if (ImGui::BeginTable("industry", 5, flags | ImGuiTableFlags_ScrollY, ImVec2(0.0f, 300.0f))) {

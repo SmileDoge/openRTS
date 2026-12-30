@@ -47,6 +47,8 @@ public:
         std::vector<assets::RoutePickup> pickups;
     };
     [[nodiscard]] std::optional<RoutePickups> take_pickups();
+    // The route's open stores (docs/cargo.md), once, when the walk has ended.
+    [[nodiscard]] std::optional<std::vector<assets::RouteStore>> take_stores();
     // The route's database, once read; null before that and for a route without one.
     [[nodiscard]] std::shared_ptr<const formats::RouteDatabase> database() const;
 

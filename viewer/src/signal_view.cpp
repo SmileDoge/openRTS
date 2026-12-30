@@ -43,6 +43,8 @@ namespace {
 struct SignalView::Loaded {
     std::shared_ptr<const formats::RouteDatabase> database;
     std::vector<assets::RoutePickup> pickups;
+    std::vector<assets::RouteStore> stores;
+    bool stores_taken = false;
     std::shared_ptr<formats::SignalConfig> config;
     std::map<std::string, formats::AceRgbaImage> light_images; // LightTex name (lower case)
     std::shared_ptr<formats::SignalScriptFile> scripts;
@@ -60,7 +62,7 @@ SignalView::SignalView(std::shared_ptr<const core::Vfs> vfs, core::VirtualPath r
         loaded->config = std::make_shared<formats::SignalConfig>(formats::load_signal_config(*vfs, route));
         if (!loaded->config->ok()) {
             loaded->error = loaded->config->error;
-            if (find_pickups) loaded->pickups = assets::route_pickups(*vfs, route);
+            if (find_pickups) loaded->pickups = assets::route_pickups(*vfs, route, &loaded->stores);
             return loaded;
         }
         loaded->scripts = std::make_shared<formats::SignalScriptFile>(formats::load_signal_scripts(*vfs, route, *loaded->config));
@@ -89,8 +91,10 @@ SignalView::SignalView(std::shared_ptr<const core::Vfs> vfs, core::VirtualPath r
                     if (object.kind == formats::WorldObjectKind::signal) loaded->signals.push_back(object);
                 }
                 if (find_pickups) pickups.add(tile);
+                else pickups.add_stores(tile);
             }
             loaded->pickups = pickups.take();
+            loaded->stores = pickups.take_stores();
         }
         return loaded;
     });
@@ -100,6 +104,11 @@ std::optional<SignalView::RoutePickups> SignalView::take_pickups() {
     if (!find_pickups_ || !loaded_ || !loaded_->database) return std::nullopt;
     find_pickups_ = false;
     return RoutePickups{.database = loaded_->database, .pickups = std::move(loaded_->pickups)};
+}
+
+std::optional<std::vector<assets::RouteStore>> SignalView::take_stores() {
+    if (!loaded_ || std::exchange(loaded_->stores_taken, true)) return std::nullopt;
+    return std::move(loaded_->stores);
 }
 
 std::shared_ptr<const formats::RouteDatabase> SignalView::database() const { return loaded_ ? loaded_->database : nullptr; }

@@ -1078,6 +1078,13 @@ void NetSession::v2_messages(const double t) {
                 }
             }
             break;
+        case MessageType::stores:
+            if (auto told = net::v2::decode_stores(message.body)) {
+                if (told->whole) stores_.clear();
+                for (const auto& store : told->stores) stores_[{store.tile_x, store.tile_z, store.uid}] = static_cast<float>(store.share) / 1000.0f;
+                stores_changed_ = true;
+            }
+            break;
         case MessageType::mod_event:
         case MessageType::mod_event_latest:
         case MessageType::mod_list:
