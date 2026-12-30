@@ -94,6 +94,11 @@ void CarDestinations::look(const std::span<const Train> trains) {
     cars_.keep(there);
 }
 
+void CarDestinations::set_works(const std::vector<industry::Works>& works) {
+    cars_.set_works(works);
+    looked_.clear();
+}
+
 net::v2::CarDestination CarDestinations::told(const std::uint64_t car) const {
     net::v2::CarDestination out{.car = static_cast<net::v2::CarId>(car)};
     const auto* destination = cars_.find(car);

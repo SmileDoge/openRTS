@@ -66,6 +66,8 @@ public:
     // since the last look get their cars' destinations; the cars gone are
     // forgotten. A train not on the track yet waits for its place.
     void look(std::span<const Train> trains);
+    // The works at the places (industry::with_works): every car looked at again.
+    void set_works(const std::vector<industry::Works>& works);
 
     // For the players' openRTS: all of it, and what changed since the last
     // call (nullopt: nothing).

@@ -56,9 +56,11 @@ std::optional<Destination> next_destination(const Industries& industries, const 
     if (now.by_hand && now.action == Action::none) return std::nullopt;
     const auto action = next_action(*car.cargo, kinds, now.action);
     const auto here = now.action == Action::none ? std::nullopt : industries.find(now.industry);
-    if (action == now.action && (here || now.industry.empty())) return std::nullopt;
-    const bool worked = now.action != Action::none && action != now.action;
     const auto spec = car_spec(*car.cargo, kinds, objects);
+    // (A works may have come to its place, that takes no such cargo.)
+    const bool still = !here || now.by_hand || !industries.all()[*here].at_works || industries.suits(*here, spec, action);
+    if (action == now.action && still && (here || now.industry.empty())) return std::nullopt;
+    const bool worked = now.action != Action::none && action != now.action;
     bool only_back = false; // the place that has just worked it would take it back
     const auto to = choose(industries, spec, action, car.place, assigned, [&](const std::size_t i) {
         if (!worked) return false;

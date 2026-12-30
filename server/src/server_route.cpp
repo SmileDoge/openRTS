@@ -333,7 +333,9 @@ std::unique_ptr<ServerRoute> ServerRoute::load(const std::filesystem::path& root
                 problems.push_back(core::path_text(file) + ": " + error);
             }
         }
-        if (const auto works = r.works(&problems); !works.empty())
+        const auto works = r.works(&problems);
+        r.industries_ = industry::with_works(r.industries_, works.works());
+        if (!works.empty())
             r.notes_.push_back(r.works_by_host_ ? trf("works set by the server's host: %zu", works.works().size()) : trf("the route's works: %zu", works.works().size()));
         for (const auto& problem : problems) r.notes_.push_back(trf("works: left out: %s", problem.c_str()));
     }
@@ -436,6 +438,7 @@ std::string ServerRoute::set_works(std::optional<std::vector<industry::WorksPlan
         if (error && std::filesystem::exists(file)) return trf("could not write %s", core::path_text(file).c_str());
         works_plan_ = route_works_;
         works_by_host_ = false;
+        industries_ = industry::with_works(industries_, this->works().works());
         return {};
     }
     // The groups that are not the route's are the host's own: kept in his file.
@@ -454,6 +457,7 @@ std::string ServerRoute::set_works(std::optional<std::vector<industry::WorksPlan
     if (error) return trf("could not write %s", core::path_text(file).c_str());
     works_plan_.works = std::move(host.works);
     works_by_host_ = true;
+    industries_ = industry::with_works(industries_, this->works().works());
     return {};
 }
 

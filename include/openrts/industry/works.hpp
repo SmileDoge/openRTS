@@ -101,6 +101,10 @@ struct Works {
 // there is left out, with the reason in `problems` (a line each).
 [[nodiscard]] std::vector<Works> set_up_works(const WorksPlan& plan, const RouteIndustries& route, std::vector<std::string>* problems = nullptr);
 
+// The route's industries with these works at their places (Industry::at_works)
+// and none at any other: where a car goes.
+[[nodiscard]] std::shared_ptr<const RouteIndustries> with_works(const std::shared_ptr<const RouteIndustries>& route, const std::vector<Works>& works);
+
 class WorksStocks {
 public:
     WorksStocks() = default;
@@ -114,6 +118,9 @@ public:
     [[nodiscard]] std::optional<std::size_t> at(std::int32_t tile_x, std::int32_t tile_z, std::uint32_t uid) const noexcept;
     // The works whose cargo such a load is (its index in Works::cargoes); nullopt: none of its.
     [[nodiscard]] std::optional<std::size_t> cargo(std::size_t works, std::string_view load) const;
+    // Nothing else is loaded or unloaded at its places. Not said of a loaded
+    // file's own cargo nobody has named ("unnamed"): it may be its.
+    [[nodiscard]] bool refuses(std::size_t works, std::string_view load) const;
 
     // A car's loads were `before` and are `now`, worked at that works: what
     // came off it is there now, what it took is not. A loaded file's own

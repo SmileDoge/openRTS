@@ -667,13 +667,18 @@ std::optional<Fit> Industries::suits(const std::size_t industry, const CarSpec& 
     if (industry >= industries_.size() || car.loading == 0) return std::nullopt;
     const auto& it = industries_[industry];
     const auto known = it.sure ? Fit::sure : Fit::unsure;
+    if (action == Action::load && it.at_works) {
+        if (car.loading & it.at_works->products.loads) return known;
+        return (car.loading & it.at_works->raw.loads) ? std::optional(Fit::other) : std::nullopt;
+    }
     if (action == Action::load) {
         return it.loads && (car.loading & it.gives_all_loading) ? std::optional(known) : std::nullopt;
     }
-    if (action != Action::unload || !it.unloads) return std::nullopt;
+    const auto takes_loading = it.takes_loading | (it.at_works ? it.at_works->cranes : 0u);
+    if (action != Action::unload || takes_loading == 0) return std::nullopt;
     std::optional<Fit> best;
     for (const auto& load : car.loads) {
-        if (!(load.loading & it.takes_loading)) continue;
+        if (!(load.loading & takes_loading)) continue;
         // Nobody said what it is: a place named for no cargo first, then any.
         if (load.unnamed) {
             const auto fit = it.names_bulk() || it.names_objects() || it.names_unknown ? Fit::unsure : known;
@@ -683,6 +688,17 @@ std::optional<Fit> Industries::suits(const std::size_t industry, const CarSpec& 
         // Kinds say nothing of cargo objects (they have none of their own),
         // objects nothing of bulk.
         const bool bulk = load.object.empty();
+        if (it.at_works) {
+            const auto of = [&](const Industry::AtWorks::Side& side) {
+                return bulk ? std::binary_search(side.kinds.begin(), side.kinds.end(), load.kind) : std::binary_search(side.objects.begin(), side.objects.end(), load.object);
+            };
+            const bool raw = of(it.at_works->raw);
+            if (!raw && !of(it.at_works->products)) continue;
+            if (bulk && !it.takes_only.empty() && (load.loading & formats::cargo_pile) && !std::binary_search(it.takes_only.begin(), it.takes_only.end(), load.kind)) continue;
+            const auto fit = raw ? known : Fit::other;
+            if (!best || fit < *best) best = fit;
+            continue;
+        }
         if (bulk && !it.takes_only.empty() && (load.loading & formats::cargo_pile) && !std::binary_search(it.takes_only.begin(), it.takes_only.end(), load.kind)) continue;
         const bool named = bulk ? !it.names_bulk() || std::binary_search(it.takes.begin(), it.takes.end(), load.kind)
                                 : !it.names_objects() || (load.loading & it.takes_named)

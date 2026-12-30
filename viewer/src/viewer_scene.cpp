@@ -1313,7 +1313,10 @@ public:
             if (train_)
                 if (auto found = signals_->take_pickups()) train_->find_car_works(std::move(found->database), std::move(found->pickups));
             if (train_ && !net_) {
-                if (const auto made = train_->car_works().take_industries()) works_.set_up(*content_.vfs(), route_, *made);
+                if (const auto made = train_->car_works().take_industries()) {
+                    works_.set_up(*content_.vfs(), route_, *made);
+                    if (const auto* stocks = works_.stocks()) train_->car_works().set_works(stocks->works());
+                }
                 works_.step(clock.elapsed + time_ahead_);
             } else if (net_) {
                 for (const auto& told : net_->take_works()) works_.tell(told);

@@ -42,6 +42,8 @@ public:
     [[nodiscard]] bool chooses() const noexcept { return own_ != nullptr; }
     // The route's industries, once, when they are made (WorksView::set_up).
     [[nodiscard]] std::shared_ptr<const industry::RouteIndustries> take_industries() noexcept { return std::exchange(made_, nullptr); }
+    // The works at them (single player's): the cars are looked over again.
+    void set_works(const std::vector<industry::Works>& works);
     struct Train {
         std::uint64_t id{};
         std::vector<industry::Destinations::Car> cars;

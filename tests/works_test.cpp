@@ -17,8 +17,10 @@
 #include <openrts/core/installation.hpp>
 #include <openrts/core/json5.hpp>
 #include <openrts/core/vfs.hpp>
+#include <openrts/industry/destinations.hpp>
 #include <openrts/industry/load.hpp>
 #include <openrts/industry/works.hpp>
+#include <openrts/simulation/cargo.hpp>
 #include <openrts/simulation/track_network.hpp>
 
 #include "industry_station.hpp"
@@ -170,6 +172,74 @@ void test_stocks(const industry::RouteIndustries& r) {
         check(!WorksStocks::from_whole(wrong), std::string("not read: ") + wrong);
 }
 
+// Nothing that is none of its cargoes at a works' places (a tester,
+// 2026-12-30), and where the cars go by that.
+void test_only_its_own(const industry::RouteIndustries& r) {
+    using industry::Action;
+    using industry::Fit;
+    const auto base = std::make_shared<const industry::RouteIndustries>(r);
+    const auto mill = industry::set_up_works(*industry::parse_works(sawmill), r);
+    const WorksStocks stocks(mill);
+    check(!stocks.refuses(0, "wood1") && !stocks.refuses(0, "Boards2") && stocks.refuses(0, "gravel") && !stocks.refuses(0, "unnamed") && !stocks.refuses(1, "gravel"),
+          "its raw material and products; no gravel; what nobody named may be its");
+    check(industry::with_works(base, {}) == base, "a route without works: as it was");
+    const auto with = industry::with_works(base, mill);
+    const auto port = *r.industries.find("Порт п.5 (конт. терминал)"), plant = *r.industries.find("Завод п.1 (выгр. угля)"), station = *r.industries.find("Станция п.2 (выгр. щебня)");
+    const auto model = [](const std::string& id) {
+        return industry::CarSpec{.loading = formats::cargo_container, .loads = {{.object = id, .loading = formats::cargo_container}}};
+    };
+    const auto poured = [&](const char* id) {
+        const auto* kind = r.kinds.find(std::string_view(id));
+        return industry::CarSpec{.loading = kind->loading, .loads = {{.kind = kind->code, .loading = kind->loading}}};
+    };
+    const auto suits = [&](const industry::RouteIndustries& in, const std::size_t place, const industry::CarSpec& car, const Action action) { return in.industries.suits(place, car, action); };
+    check(suits(*with, port, model("wood1"), Action::unload) == Fit::sure && suits(*with, port, model("boards1"), Action::unload) == Fit::other
+              && !suits(*with, port, model("steel"), Action::unload) && suits(*base, port, model("steel"), Action::unload),
+          "its crane: logs, its own lumber by hand, no steel");
+    check(suits(*with, plant, poured("coal"), Action::unload) == Fit::other && !suits(*with, plant, poured("gravel"), Action::unload)
+              && suits(*base, plant, poured("gravel"), Action::unload) == Fit::other,
+          "its trestle: coal is what it makes, gravel nothing to it");
+    check(suits(*with, station, poured("gravel"), Action::unload) == suits(*base, station, poured("gravel"), Action::unload), "another place: as before");
+    check(suits(*with, port, industry::CarSpec{.loading = formats::cargo_container}, Action::load) == Fit::sure
+              && !suits(*with, port, industry::CarSpec{.loading = formats::cargo_fridge}, Action::load),
+          "empty cars: for its lumber only");
+    check(industry::with_works(with, {})->industries.all()[port].at_works == std::nullopt, "the works taken away");
+
+    // A track labelled for loading logs, and a sawmill there: they are brought to its crane.
+    {
+        const auto network = industry_station::station();
+        Yard yard;
+        yard.track("Лес п.1 (погр. леса)", 4, 100, 300);
+        yard.pickup(12, {4}, 200);
+        auto forest = std::make_shared<industry::RouteIndustries>();
+        forest->objects = objects();
+        forest->industries = yard.build(*network, forest->objects);
+        const auto there = industry::parse_works("{ cargoes: { logs: { cargoes: ['wood1'] }, lumber: { cargoes: ['boards1'] } },"
+                                                 " works: { M: { places: ['Лес п.1 (погр. леса)'], recipes: [{ takes: { logs: 60 }, gives: { lumber: 60 } }] } } }");
+        const auto at = industry::with_works(forest, industry::set_up_works(*there, *forest));
+        const industry::CarSpec empty{.loading = formats::cargo_container};
+        check(!suits(*forest, 0, model("wood1"), Action::unload) && suits(*forest, 0, empty, Action::load) == Fit::sure, "its label: loaded there, not unloaded");
+        check(suits(*at, 0, model("wood1"), Action::unload) == Fit::sure && suits(*at, 0, empty, Action::load) == Fit::sure && !suits(*at, 0, model("steel"), Action::unload),
+              "a sawmill's: logs come, lumber goes");
+    }
+
+    // A car of coal on its way when a works that burns gravel comes there.
+    const auto type = gondola_type();
+    simulation::CarCargo cargo(&type, {3.2f, 4.0f, 14.0f});
+    cargo.move_bulk(*r.kinds.find(std::string_view("coal")), 10.0f, 1);
+    industry::Destinations cars(base);
+    const std::vector<industry::Destinations::Car> train{{.id = 7, .cargo = &cargo, .place = industry::TrackPlace{1, 50.0}}};
+    cars.look(train);
+    check(cars.find(7) && cars.find(7)->industry == "Завод п.1 (выгр. угля)", "coal goes to the plant");
+    const auto kiln = industry::set_up_works(*industry::parse_works("{ works: { K: { places: ['Завод п.1 (выгр. угля)'], recipes: [{ takes: { gravel: 60 } }] } } }"), r);
+    cars.set_works(kiln);
+    cars.look(train);
+    check(!cars.find(7) && !cars.send(train[0], plant, Action::unload), "not there any more, by hand neither: " + cars.line(7));
+    cars.set_works({});
+    cars.look(train);
+    check(cars.find(7) && cars.find(7)->industry == "Завод п.1 (выгр. угля)", "the works gone: there again");
+}
+
 // A quarry makes of nothing, a power station burns.
 void test_ends(const industry::RouteIndustries& r) {
     WorksStocks stocks(industry::set_up_works(*industry::parse_works("{ works: { Q: { places: ['Карьер п.3 (погр. щебня)'], recipes: [{ gives: { gravel: 60 }, minutes: 10 }] },"
@@ -225,6 +295,7 @@ int main(int argc, char* argv[]) {
         const auto r = route(*network);
         test_set_up(r);
         test_stocks(r);
+        test_only_its_own(r);
         test_ends(r);
         test_stores(r);
     }

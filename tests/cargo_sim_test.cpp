@@ -123,6 +123,34 @@ void bulk_loading() {
         check(near(both.bulk_volume_of(sand.takes()), 3.0f), "the sand of it");
         check(run(sand, both, 10) && near(both.bulk_volume(), 5.0f) && both.loads().size() == 1 && both.loads()[0].cargo == code("gravel"), "of two cargoes only the sand");
 
+        // A works' trestle: its cargoes alone, of those its file says.
+        simulation::Pickup works(trestle, kinds);
+        works.toggle(false);
+        works.set_only(std::vector<std::uint16_t>{code("coal")});
+        simulation::CarCargo mixed(&description, {3.2f, 4.0f, 14.0f});
+        mixed.move_bulk(*kinds.find("coal"), 3.0f, 1);
+        mixed.move_bulk(*kinds.find("gravel"), 5.0f, 2);
+        check(run(works, mixed, 10) && near(mixed.bulk_volume(), 5.0f) && mixed.loads().size() == 1, "a works for coal: the gravel stays, and it is said");
+        sand.set_only(std::vector<std::uint16_t>{code("coal")});
+        simulation::CarCargo sandy(&description, {3.2f, 4.0f, 14.0f});
+        sandy.move_bulk(*kinds.find("sand"), 3.0f, 1);
+        check(run(sand, sandy, 10) && near(sandy.bulk_volume(), 3.0f), "the file's sand is none of the works': nothing is taken");
+        sand.set_only(std::nullopt);
+        works.set_only(std::nullopt);
+        check(sand.takes() == std::vector<std::uint16_t>{code("sand")} && works.takes().empty(), "no works any more: as the file says");
+        check(!run(works, mixed, 10) && mixed.empty(), "the gravel goes too");
+        formats::PickupDescription of_gravel;
+        of_gravel.type = 6;
+        of_gravel.cargo = "gravel";
+        of_gravel.capacity = 2.0f;
+        simulation::Pickup hopper(of_gravel, kinds);
+        hopper.toggle(false);
+        hopper.set_only(std::vector<std::uint16_t>{code("coal")});
+        simulation::CarCargo empty(&description, {3.2f, 4.0f, 14.0f});
+        check(run(hopper, empty, 5) && empty.empty(), "a hopper whose gravel is none of its works': nothing is poured");
+        hopper.set_only(std::vector<std::uint16_t>{code("coal"), code("gravel")});
+        check(!run(hopper, empty, 5) && !empty.empty(), "one whose gravel is: poured");
+
         formats::PickupDescription of_two = trestle;
         of_two.table = {{.loading = formats::cargo_pile, .cargo = "sand"}, {.loading = formats::cargo_pile, .cargo = "gravel"},
                         {.loading = formats::cargo_pile, .cargo = "pesok"}, {.loading = formats::cargo_liquid, .cargo = "oil"},

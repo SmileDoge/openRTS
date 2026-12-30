@@ -86,6 +86,13 @@ void CarWorks::take(std::shared_ptr<const industry::RouteIndustries> route) {
         if (auto destination = industry::destination_from(line)) own_->restore(car, std::move(*destination));
 }
 
+void CarWorks::set_works(const std::vector<industry::Works>& works) {
+    if (!own_) return;
+    own_->set_works(works);
+    looked_.clear();
+    since_look_ = 1.0f;
+}
+
 bool CarWorks::due(const float elapsed) {
     take_loaded();
     if (!own_) return false;

@@ -678,14 +678,21 @@ in the server's window, and his replace all of the route's (`server.md`,
 **What happens.**
 
 - A car unloaded at a works' pickup adds its tonnes to the stock, one loaded
-  there takes them. A cargo the works has nothing to do with is worked as
-  anywhere else. A loaded file's own cargo that names no kind ("The loaded
-  file's own cargo") counts as the raw material when the works takes only one.
+  there takes them.
+- **Its own cargoes only.** At a works' pickups nothing is loaded or unloaded
+  but its raw material, its products and what `stock` names. A crane's list has
+  no other cargo, a hopper of another does not pour, a trestle leaves it in the
+  car, and the game says so. A locomotive gets its supplies as anywhere. A
+  loaded file's own cargo that names no kind ("The loaded file's own cargo") is
+  always taken; it counts as the raw material when the works takes only one.
+- **The cars' destinations** go by the works: its raw material is taken to it,
+  empty cars come for its products, a car with another cargo is not sent there,
+  by hand neither. Raw material taken away or a product brought back: by hand
+  only.
 - The work goes on by itself, a little every second, for as long as every raw
   material is there; the products lie in the stock without a limit.
 - A hopper or crane of a works loads its cargoes from the stock and stops when
-  there is none; it goes on again from 5 t. In a crane's window they stand
-  first in the list.
+  there is none; it goes on again from 5 t.
 - While a works' pickup is switched on the window «Переработка» shows its raw
   material, its products, what it waits for and what is in stock.
 - An open store of one of its cargoes within 500 m is as full as the stock.

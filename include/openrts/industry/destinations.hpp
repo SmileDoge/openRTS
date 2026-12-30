@@ -16,6 +16,7 @@
 
 #include <openrts/industry/destination.hpp>
 #include <openrts/industry/load.hpp>
+#include <openrts/industry/works.hpp>
 
 namespace openrts::industry {
 
@@ -30,6 +31,9 @@ public:
     explicit Destinations(std::shared_ptr<const RouteIndustries> route) : route_(std::move(route)), going_(route_->industries.all().size(), 0u) {}
 
     [[nodiscard]] const RouteIndustries& route() const noexcept { return *route_; }
+    // The same places, other works at them (with_works): the next look()
+    // sends the cars no longer worked where they go elsewhere.
+    void set_works(const std::vector<Works>& works) { route_ = with_works(route_, works); }
     [[nodiscard]] const Industries& industries() const noexcept { return route_->industries; }
     // The car's; nullptr: it goes nowhere.
     [[nodiscard]] const Destination* find(std::uint64_t car) const;

@@ -451,18 +451,18 @@ void CargoView::scan(const std::vector<renderer::StreamedInstance>& visible, con
 
 namespace {
 
-// What a car carries, by kinds' ids and cargo objects' (industry::StoreLoad).
+// A load as the works know it (industry::StoreLoad); empty: nothing known.
+[[nodiscard]] std::string load_id(const formats::CargoKinds& kinds, const simulation::CarLoad& load) {
+    if (!load.object.empty()) return load.object;
+    const auto* kind = kinds.find(load.cargo);
+    return kind ? kind->id : load.own() ? std::string(industry::unnamed_load) : std::string();
+}
+
+// What a car carries, by kinds' ids and cargo objects'.
 [[nodiscard]] std::vector<industry::StoreLoad> loads_of(const formats::CargoKinds& kinds, const simulation::CarCargo& cargo) {
     std::vector<industry::StoreLoad> out;
-    for (const auto& load : cargo.loads()) {
-        std::string id = load.object;
-        if (id.empty()) {
-            const auto* kind = kinds.find(load.cargo);
-            if (!kind && !load.own()) continue;
-            id = kind ? kind->id : std::string(industry::unnamed_load);
-        }
-        out.push_back({.cargo = std::move(id), .mass = load.mass});
-    }
+    for (const auto& load : cargo.loads())
+        if (auto id = load_id(kinds, load); !id.empty()) out.push_back({.cargo = std::move(id), .mass = load.mass});
     return out;
 }
 
@@ -480,6 +480,11 @@ std::optional<double> CargoView::works_stock(const Key& key, const std::string_v
     const auto works = works_at(key);
     const auto of = works ? works_->cargo(*works, cargo) : std::nullopt;
     return of ? std::optional(works_->works()[*works].cargoes[*of].mass) : std::nullopt;
+}
+
+bool CargoView::works_refuses(const Key& key, const std::string_view cargo) const {
+    const auto works = works_at(key);
+    return works && !cargo.empty() && works_->refuses(*works, cargo);
 }
 
 std::vector<std::size_t> CargoView::works_on() const {
@@ -687,8 +692,16 @@ void CargoView::update(float elapsed, const std::vector<renderer::StreamedInstan
         }
         // OPENRTS_CARGO_DEBUG_SPEED (automated runs): the pickups' pace scaled.
         static const float pace = std::getenv("OPENRTS_CARGO_DEBUG_SPEED") ? static_cast<float>(std::atof(std::getenv("OPENRTS_CARGO_DEBUG_SPEED"))) : 1.0f;
-        // A works' pickup: as much as the works has.
+        // A works' pickup: its cargoes alone, as much as the works has.
         const auto works = works_at(key);
+        if (works) {
+            std::vector<std::uint16_t> its;
+            for (const auto& kind : catalog_.kinds.all())
+                if (works_->cargo(*works, kind.id)) its.push_back(kind.code);
+            pickup.set_only(its);
+        } else {
+            pickup.set_only(std::nullopt);
+        }
         std::vector<std::vector<industry::StoreLoad>> before(works ? cars.size() : 0);
         for (std::size_t i = 0; i < before.size(); ++i)
             if (cars[i].cargo) before[i] = loads_of(catalog_.kinds, *cars[i].cargo);
@@ -843,7 +856,12 @@ void CargoView::update(float elapsed, const std::vector<renderer::StreamedInstan
             place.unsuitable_said = true;
         }
         if (step.other_cargo && !place.other_cargo_said) {
-            trains.say(trf("Only this is unloaded here: %s", catalog_.taken_names(pickup).c_str()));
+            const auto taken = catalog_.taken_names(pickup);
+            const std::string name = works ? works_->works()[*works].name : std::string();
+            if (works && !pickup.unloads() && pickup.cargo() && pickup.state() != simulation::PickupState::unloading)
+                trains.say(trf("The works \"%s\" does not load this: %s", name.c_str(), catalog_.name(*pickup.cargo()).c_str()));
+            else if (works && taken.empty()) trains.say(trf("The works \"%s\" does not take this cargo", name.c_str()));
+            else trains.say(trf("Only this is unloaded here: %s", taken.c_str()));
             place.other_cargo_said = true;
         }
         say_state(place, trains);
@@ -1141,12 +1159,10 @@ std::vector<CargoView::Offer> CargoView::offers(const Place& place) const {
         label(offer, catalog_.name(kind));
         result.push_back(std::move(offer));
     };
-    // A works' own cargoes at the top of its crane's list.
-    const auto own_first = [&] {
-        if (!window_ || !works_at(window_->pickup)) return;
-        std::stable_partition(result.begin(), result.end(), [&](const Offer& offer) {
-            return (offer.object || offer.kind) && works_stock(window_->pickup, offer.object ? offer.object->id : offer.kind->id).has_value();
-        });
+    // A works' crane: its cargoes alone.
+    const auto its_alone = [&] {
+        if (!window_) return;
+        std::erase_if(result, [&](const Offer& offer) { return works_refuses(window_->pickup, offer.object ? offer.object->id : offer.kind ? offer.kind->id : std::string()); });
     };
     if (!d.table.empty()) {
         for (const auto& item : d.table) {
@@ -1165,7 +1181,7 @@ std::vector<CargoView::Offer> CargoView::offers(const Place& place) const {
             label(offer, object->name);
             result.push_back(std::move(offer));
         }
-        own_first();
+        its_alone();
         return result;
     }
     // No table: every object and bulk kind of its loading types (RTS's one
@@ -1185,7 +1201,7 @@ std::vector<CargoView::Offer> CargoView::offers(const Place& place) const {
             if (kind.loading & formats::cargo_pile) bulk(kind, 10000.0f);
         }
     }
-    own_first();
+    its_alone();
     return result;
 }
 
@@ -1278,15 +1294,18 @@ void CargoView::unload_selected(Place& place, TrainView& trains, const std::opti
                                .loading = object ? object->loading : formats::cargo_stack});
         }
     };
+    const auto stays = [&](const simulation::CarLoad& load) { return works_refuses(w.pickup, load_id(catalog_.kinds, load)); };
     if (index) {
-        if (*index >= cargo->loads().size()) return;
+        if (*index >= cargo->loads().size() || stays(cargo->loads()[*index])) return;
         lift(cargo->loads()[*index]);
         cargo->unload(*index);
     } else {
-        for (const auto& load : cargo->loads()) {
-            if (w.area == 0 || load.area == w.area) lift(load);
+        for (std::size_t i = cargo->loads().size(); i-- > 0;) {
+            const auto& load = cargo->loads()[i];
+            if ((w.area != 0 && load.area != w.area) || stays(load)) continue;
+            lift(load);
+            cargo->unload(i);
         }
-        cargo->unload_all(w.area);
     }
     changed(w.pickup, trains, unit, car, had);
     w.loaded = -1;
@@ -1451,7 +1470,8 @@ void CargoView::draw_ui(TrainView& trains) {
             }
             ImGui::EndListBox();
         }
-        if (all.empty()) ImGui::TextWrapped("%s", tr("This pickup offers no cargo (no CargoTable, no cargo objects of its loading types)."));
+        if (all.empty()) ImGui::TextWrapped("%s", works_at(w.pickup) ? tr("This pickup loads none of its works' cargoes.")
+                                                                     : tr("This pickup offers no cargo (no CargoTable, no cargo objects of its loading types)."));
         const bool chosen = w.item >= 0 && static_cast<std::size_t>(w.item) < all.size();
         const auto* offer = chosen ? &all[static_cast<std::size_t>(w.item)] : nullptr;
         ImGui::BeginDisabled(!offer || offer->mass_maximum <= offer->mass);
@@ -1485,11 +1505,24 @@ void CargoView::draw_ui(TrainView& trains) {
             }
             ImGui::EndListBox();
         }
+        // What a works does not take stays in the car.
+        const auto stays = [&](const simulation::CarLoad& load) { return works_refuses(w.pickup, load_id(catalog_.kinds, load)); };
+        const auto& loads = cargo->loads();
+        if (std::any_of(loads.begin(), loads.end(), stays)) {
+            std::string names;
+            for (const auto& load : loads) {
+                const auto name = catalog_.name(load);
+                if (stays(load) && names.find(name) == std::string::npos) names += (names.empty() ? "" : ", ") + name;
+            }
+            ImGui::TextWrapped("%s", trf("The works does not take: %s", names.c_str()).c_str());
+        }
+        const bool chosen_stays = w.loaded >= 0 && static_cast<std::size_t>(w.loaded) < loads.size() && stays(loads[static_cast<std::size_t>(w.loaded)]);
+        const bool all_stay = std::all_of(loads.begin(), loads.end(), stays);
         // A cargo nobody has named: only at a pickup that works such a car.
-        ImGui::BeginDisabled(w.loaded < 0 || !may_unload);
+        ImGui::BeginDisabled(w.loaded < 0 || !may_unload || chosen_stays);
         if (ImGui::Button(tr("Unload"), ImVec2(-1.0f, 0.0f))) unload_selected(place, trains, static_cast<std::size_t>(w.loaded));
         ImGui::EndDisabled();
-        ImGui::BeginDisabled(cargo->empty() || !may_unload);
+        ImGui::BeginDisabled(cargo->empty() || !may_unload || all_stay);
         if (ImGui::Button(tr("Unload all"), ImVec2(-1.0f, 0.0f))) unload_selected(place, trains, std::nullopt);
         ImGui::EndDisabled();
         ImGui::EndTable();

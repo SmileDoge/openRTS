@@ -1610,7 +1610,7 @@ players once a second what changed.
   keeps what it has, by its name and its cargoes.
 - An openRTS from before 2026-12-30 does not say at which pickup it worked: the
   nearest works within 200 m that has the cargo is taken. Its pickups never run
-  out for it. What players of the original RTS load is not counted.
+  out for it and work any cargo. What players of the original RTS load is not counted.
 
 ## Voice records (2026-12-06)
 

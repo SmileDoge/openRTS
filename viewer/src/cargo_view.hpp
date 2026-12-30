@@ -261,6 +261,8 @@ private:
     // an object's), kg; nullopt: it is none of a works', there is no end of it.
     [[nodiscard]] std::optional<std::size_t> works_at(const Key& key) const;
     [[nodiscard]] std::optional<double> works_stock(const Key& key, std::string_view cargo) const;
+    // It is a works', and that cargo none of its: not loaded, not unloaded there.
+    [[nodiscard]] bool works_refuses(const Key& key, std::string_view cargo) const;
     // The car worked at that pickup: the network hears of it, a works too.
     void changed(const Key& key, TrainView& trains, std::size_t unit, std::size_t car, const std::vector<industry::StoreLoad>& before);
     void animate(float elapsed, TrainView& trains);

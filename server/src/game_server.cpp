@@ -7688,6 +7688,7 @@ std::vector<std::vector<IndustryStats::Load>> GameServer::car_loads(const std::u
 
 void GameServer::set_industries(std::shared_ptr<const industry::RouteIndustries> route) {
     impl_->destinations = route && !route->industries.empty() ? std::make_unique<CarDestinations>(std::move(route)) : nullptr;
+    if (impl_->destinations && !impl_->works.empty()) impl_->destinations->set_works(impl_->works.works());
 }
 
 bool GameServer::has_industries() const noexcept { return impl_->destinations != nullptr; }
@@ -7750,6 +7751,7 @@ void GameServer::set_works(industry::WorksStocks works) {
     std::string error;
     if (!impl.works.empty()) (void)works.read(impl.works.text(), error);
     impl.works = std::move(works);
+    if (impl.destinations) impl.destinations->set_works(impl.works.works());
     impl.works_told.clear();
     impl.works_whole_told = false;
 }

@@ -320,6 +320,56 @@ std::optional<std::size_t> WorksStocks::cargo(const std::size_t works, const std
     return std::nullopt;
 }
 
+bool WorksStocks::refuses(const std::size_t works, const std::string_view load) const {
+    return works < works_.size() && load != unnamed_load && !cargo(works, load);
+}
+
+std::shared_ptr<const RouteIndustries> with_works(const std::shared_ptr<const RouteIndustries>& route, const std::vector<Works>& works) {
+    if (!route) return route;
+    const auto& all = route->industries.all();
+    if (works.empty() && std::none_of(all.begin(), all.end(), [](const Industry& i) { return i.at_works.has_value(); })) return route;
+    auto out = std::make_shared<RouteIndustries>(*route);
+    for (std::size_t i = 0; i < all.size(); ++i) {
+        const Works* its = nullptr;
+        for (const auto p : all[i].pickups) {
+            const auto& pickup = route->industries.pickups()[p];
+            for (const auto& w : works)
+                if (!its && std::any_of(w.pickups.begin(), w.pickups.end(), [&](const auto& at) { return at.is(pickup.tile_x, pickup.tile_z, pickup.uid); })) its = &w;
+        }
+        if (!its) {
+            out->industries.set_at_works(i, std::nullopt);
+            continue;
+        }
+        Industry::AtWorks at;
+        for (const auto p : all[i].pickups)
+            if (const auto type = route->industries.pickups()[p].description.type; type == 12 || type == 14 || type == 15) at.cranes |= formats::pickup_loading(type);
+        for (const auto& cargo : its->cargoes) {
+            for (const bool raw : {true, false}) {
+                // What is only in its stock from the start is there to be loaded.
+                if (raw ? !cargo.taken : !cargo.made && cargo.taken) continue;
+                auto& side = raw ? at.raw : at.products;
+                for (const auto& load : cargo.loads) {
+                    if (const auto* kind = route->kinds.find(std::string_view(load))) {
+                        side.kinds.push_back(kind->code);
+                        const auto& gives = all[i].gives;
+                        side.loads |= std::find(gives.begin(), gives.end(), kind->code) != gives.end() ? kind->loading : kind->loading & at.cranes;
+                        continue;
+                    }
+                    side.objects.push_back(load);
+                    const auto object = std::find_if(route->objects.begin(), route->objects.end(), [&](const auto& o) { return core::fold_case(o.id) == load; });
+                    if (object != route->objects.end()) side.loads |= object->loading & at.cranes;
+                }
+            }
+        }
+        for (auto* side : {&at.raw, &at.products}) {
+            std::sort(side->kinds.begin(), side->kinds.end());
+            std::sort(side->objects.begin(), side->objects.end());
+        }
+        out->industries.set_at_works(i, std::move(at));
+    }
+    return out;
+}
+
 bool WorksStocks::move(const std::size_t works, const std::string_view load, const double mass) {
     const auto c = cargo(works, load);
     if (!c || !std::isfinite(mass)) return false;
