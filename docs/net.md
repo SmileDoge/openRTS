@@ -1437,8 +1437,11 @@ skipped, so a newer peer's additions do not break an older one.
 | 38 | junctions (server, revision 5) | 1 the switches' indexes (packed varints: the TDB node less one, as `0x460A` has it), 2 their branches (packed), 3 their locks (packed; absent: none locked) |
 | 39 | player_at (server, revision 5) | 1 user, 2 his place: the 40 bytes of the relayed `0x462D` after the user (the train he is in, the camera's tile, place and view) |
 | 40 | car_destinations (server, revision 5) | 1 all of it (what was told before forgotten), 2 a place each, with 1: 1 its number, 2 name, 3 its tracks, 4 purpose, 3 a car each: 1 car (its WagonId), 2 action (0 nowhere, 1 to be loaded, 2 to be unloaded), 3 by hand, 4 the place's number |
+| 41 | level_crossings (server, revision 7) | 1 all of them (what was told before forgotten), 2 a crossing each: 1 its number, 2 state (0 open, 1 closing, 2 closed), 3 with 1: its items of the track database (packed) |
+| 42 | tape_part (client, revision 8) | 1 tape (the client's number for it, from 1), 2 the zip's bytes in all, 3 offset, 4 data (32 KB at most); the next piece after the answer |
+| 43 | tape_answer (server, revision 8) | 1 tape, 2 state (0 go on, 1 all taken, being decoded, 2 decoded, 3 refused), 3 where to go on from, 4 text: with 2 what was found (a JSON5 object, `tape.md`, "Handed in for decoding"), with 3 why |
 
-The revision is 5 (4 from 2026-12-20, 3 from 2026-12-18, 2 from 2026-12-14, 1 before). The hello offers a range;
+The revision is 8 (7 from 2026-12-28, 6 and 5 from 2026-12-25, 4 from 2026-12-20, 3 from 2026-12-18, 2 from 2026-12-14, 1 before). The hello offers a range;
 the server takes the newest both speak (`common_revision`) or refuses with
 its own range. Revision 2 adds the couplings and cuts asked of the server
 ("Couplings and cuts by the server" below); with revision 1 they go as

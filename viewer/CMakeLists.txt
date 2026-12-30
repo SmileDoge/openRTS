@@ -56,6 +56,7 @@ add_library(openrts_viewer_core STATIC
     src/inspector_lamps.cpp
     src/mod_files.cpp
     src/tape_view.cpp
+    src/tape_handin.cpp
     src/air_inspector.cpp
     src/profile_strip.cpp
     src/key_repeat.cpp

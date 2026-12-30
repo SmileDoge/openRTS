@@ -94,6 +94,7 @@
 #include "track_control.hpp"
 #include "inspector.hpp"
 #include "desks.hpp"
+#include "tape_handin.hpp"
 #include "tape_view.hpp"
 #include "net_session.hpp"
 #include "chat_window.hpp"
@@ -1280,6 +1281,7 @@ public:
             train_->set_display_clock(clock.time_of_day_exact);
             train_->set_pace(clock.pace);
             train_->update(input, train_camera, clock.elapsed, *library_, audio_);
+            if (net_ && !net_->console()) step_tapes(clock.elapsed);
             // With no train to run the time goes as fast as asked.
             time_ahead_ = train_->ran() ? train_->time_ahead() : static_cast<double>(clock.elapsed) * (clock.pace - 1);
             // --load: the saved game once the world stands (a scenario's
@@ -2541,6 +2543,47 @@ public:
     [[nodiscard]] bool networked() const override { return net_ != nullptr; }
     [[nodiscard]] bool in_scenario() const override { return activity_ != nullptr; }
     [[nodiscard]] bool networked_without_train() const override { return net_ && net_->without_train(); }
+
+    // The driver's tape in a network game (tape_handin.hpp): kept by itself,
+    // the finished ones offered, what is handed in sent on.
+    void step_tapes(const double elapsed) {
+        train_->keep_tape(network_tape() && !net_->down(), elapsed);
+        tape_trip_over_ = net_->without_train() && !net_->down() ? tape_trip_over_ + elapsed : 0.0;
+        for (const auto& t : train_->take_tapes_done()) {
+            tape_handin_.add(t.file, t.way);
+            if (t.by_hand && net_->takes_tapes()) tape_handin_.open();
+        }
+        const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        // OPENRTS_TEST_TAPE_SEND=<s> (automated runs): the Exit page's row for the tape chosen so long after the start.
+        if (static const char* test = std::getenv("OPENRTS_TEST_TAPE_SEND"); test && tape_test_at_ >= 0.0 && (tape_test_at_ += elapsed) >= std::atof(test)) {
+            tape_test_at_ = -1.0;
+            tape_row_chosen();
+        }
+        for (const auto& answer : net_->take_tape_answers()) tape_handin_.answer(answer, now);
+        tape_handin_.step(now, net_->takes_tapes(), [this](const net::v2::TapePart& part) { return net_->send_tape_part(part); });
+    }
+    [[nodiscard]] std::optional<TapeRow> tape_row() const override {
+        if (!net_ || !net_->takes_tapes() || !train_) return std::nullopt;
+        if (train_->tape_rolling() && train_->tape_way() >= 100.0)
+            return TapeRow{.label = tr("Send the tape for decoding"), .note = trf("%.1f km", train_->tape_way() / 1000.0)};
+        if (tape_handin_.tapes().empty()) return std::nullopt;
+        const auto& last = tape_handin_.tapes().back();
+        using Stage = TapeHandIn::Stage;
+        const bool offered = last.stage == Stage::ready || last.stage == Stage::refused;
+        return TapeRow{.label = offered ? tr("Send the tape for decoding") : last.stage == Stage::decoded ? tr("The tape is decoded") : tr("The tape is sent for decoding"),
+                       .note = TapeHandIn::stage_text(last), .window = !offered};
+    }
+    void tape_row_chosen() override {
+        if (!net_ || !train_) return;
+        if (train_->tape_rolling() && train_->tape_way() >= 100.0) {
+            train_->finish_tape();
+            for (const auto& t : train_->take_tapes_done()) tape_handin_.add(t.file, t.way);
+        }
+        if (tape_handin_.tapes().empty()) return;
+        const auto file = tape_handin_.tapes().back().file;
+        tape_handin_.hand_in(file); // nothing when it is under way or done
+        tape_handin_.open();
+    }
     // The script mods' world (game_mods_world.hpp), made on its first use;
     // its parts asked anew each time (the signals come as they load).
     [[nodiscard]] GameModWorld* mod_world() override {
@@ -3313,7 +3356,15 @@ public:
         {
             // The tape window: the file rolling now, and the RTS installation's tapes.
             static const std::filesystem::path none;
-            tape_view_.draw(train_ && train_->tape_rolling() ? train_->tape_path() : none, content_.root());
+            const bool takes = net_ && net_->takes_tapes();
+            tape_view_.draw(train_ && train_->tape_rolling() ? train_->tape_path() : none, content_.root(),
+                            takes ? std::function<void(const std::filesystem::path&)>([this](const std::filesystem::path& tape) {
+                                tape_handin_.hand_in(tape);
+                                tape_handin_.open();
+                            })
+                                  : std::function<void(const std::filesystem::path&)>());
+            if (net_ && !net_->console())
+                if (const auto tape = tape_handin_.draw(takes, tape_trip_over_ > 3.0)) tape_view_.show(*tape);
         }
         desks_.draw(train_ ? train_->cab_hands() : nullptr);
         // The game's HUD: not in the map editor's Edit tab.
@@ -5075,6 +5126,9 @@ private:
     mutable Inspector inspector_;
     // Ctrl+F9: the tapes drawn as a speed recorder's paper.
     mutable TapeView tape_view_;
+    mutable TapeHandIn tape_handin_;
+    double tape_trip_over_ = 0.0; // s he has had no train
+    double tape_test_at_ = 0.0;
     // The player's own control desks: read here, at work in the train
     // (TrainView::step_desk), their window drawn with the others.
     mutable Desks desks_;

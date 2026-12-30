@@ -1139,6 +1139,7 @@ struct PanelState {
     GameMenuState game_menu;
     bool track_control_request = false;
     bool desks_request = false;
+    bool tape_request = false;
     std::optional<BrakeSettings> brake_request;
     GameMenuResult::Exit exit_request = GameMenuResult::Exit::none;
     std::optional<int> exit_code; // the window closed by the menu: the run's code
@@ -1626,6 +1627,7 @@ private:
         }
         if (result.brakes) panel.brake_request = *result.brakes;
         if (result.track_control) panel.track_control_request = true;
+        if (result.tape) panel.tape_request = true;
         if (result.desks) panel.desks_request = true;
         if (result.panel) set_panels_shown(true);
         if (result.train_panel) {
@@ -6884,6 +6886,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
             // The menu's track map and brakes (the scene changed out of the panels).
             if (std::exchange(panel.track_control_request, false)) scene.open_track_control();
             if (std::exchange(panel.desks_request, false)) scene.open_desks();
+            if (std::exchange(panel.tape_request, false)) scene.tape_row_chosen();
             if (panel.brake_request) scene.apply_brake_settings(*std::exchange(panel.brake_request, std::nullopt));
             if (panel.load_request) {
                 const auto file = *std::exchange(panel.load_request, std::nullopt);

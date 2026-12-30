@@ -380,6 +380,14 @@ bool NetSession::send_mods_message(const std::uint32_t type, const net::Bytes& b
     return connection_->send_message(static_cast<net::v2::MessageType>(type), body);
 }
 
+bool NetSession::takes_tapes() const noexcept {
+    return connection_ && !console_ && !down_ && connection_->protocol() == 2 && connection_->revision() >= net::v2::tapes_revision;
+}
+
+bool NetSession::send_tape_part(const net::v2::TapePart& part) {
+    return takes_tapes() && connection_->send_message(net::v2::MessageType::tape_part, net::v2::encode(part));
+}
+
 std::vector<std::pair<std::uint32_t, std::string>> NetSession::take_signalling() {
     signalling_in_bytes_ = 0;
     return std::exchange(signalling_in_, {});
@@ -1020,6 +1028,9 @@ void NetSession::v2_messages(const double t) {
                     if (refusals_.size() > 4) refusals_.erase(refusals_.begin());
                 }
             }
+            break;
+        case MessageType::tape_answer:
+            if (auto answer = net::v2::decode_tape_answer(message.body); answer && tape_answers_.size() < 64) tape_answers_.push_back(std::move(*answer));
             break;
         case MessageType::player_place:
             // Another player's place in the car he rides in (revision 4).

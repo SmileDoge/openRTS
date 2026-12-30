@@ -56,7 +56,7 @@ constexpr const char* usage =
     "                      [--season spring|summer|autumn|winter] [--weather clear|snow|rain|storm] [--time HH:MM]\n"
     "                      [--no-admit] [--old-versions] [--data <folder>] [--dispatcher-password <text>]\n"
     "                      [--discord-join] [--public-address <host:port>] [--max-players <n>] [--autosave <minutes>]\n"
-    "                      [--no-fast-positions] [--udp-positions] [--server-runs-trains] [--physical-air] [--no-derail] [--no-release-delay] [--tick-threads <n>|auto] [--no-voice] [--record-voice] [--run <seconds>] [--command \"<line>\"]... [--no-window]\n"
+    "                      [--no-fast-positions] [--udp-positions] [--server-runs-trains] [--physical-air] [--no-derail] [--no-release-delay] [--tick-threads <n>|auto] [--no-voice] [--record-voice] [--no-tapes] [--run <seconds>] [--command \"<line>\"]... [--no-window]\n"
     "                      [--protocol 1|2] [--mod <id>]... [--no-mod-watch] [--mods-folder <folder>]\n"
     "                      [--silence-limit <seconds>] [--packet-dump-keep <n>] [--proxy-protocol <address>[,<address>...]]\n"
     "                      [--native-modules] [--native-module <sha256>]...\n"
@@ -88,6 +88,7 @@ constexpr const char* usage =
     "  --protocol 1|2       the network protocol: 2, openRTS's protocol v2 (openRTS v0.72.0 and newer; the default);\n"
     "                      1, RTS's (older openRTS and RTS's programs). One game speaks one of them\n"
     "  --record-voice       each talk kept as an .opus file in <data>/voice_records/<the start>, with talks.csv\n"
+    "  --no-tapes           the drivers' speed recorder tapes are not taken for decoding (else into <data>/tapes)\n"
     "  --packet-dump [file] every package in and out written from the start, into <data>/packet_dumps/<the start>.mpdump\n"
     "                      or that file (tools/mp-capture/mp_dump.py reads it; also the console's packets on|off)\n"
     "  --packet-dump-keep <n>  past 4 GiB the dump goes on in a new file (<first>_2.mpdump, ...) and keeps the newest n\n"
@@ -239,6 +240,7 @@ int main(int argc, char** argv) {
     unsigned tick_threads = 1; // --tick-threads (0: auto)
     bool voice = true;
     bool record_voice = false;
+    bool tapes = true;
     bool packet_dump = false;
     fs::path packet_dump_file;
     unsigned packet_dump_keep = 4; // --packet-dump-keep
@@ -310,6 +312,8 @@ int main(int argc, char** argv) {
             voice = false;
         } else if (a == "--record-voice") {
             record_voice = true;
+        } else if (a == "--no-tapes") {
+            tapes = false;
         } else if (a == "--packet-dump") {
             packet_dump = true;
             if (has_value && !args[i + 1].starts_with("--")) {
@@ -405,7 +409,7 @@ int main(int argc, char** argv) {
                                      .dispatcher_password = dispatcher_password, .discord_join = discord_join,
                                      .public_address = public_address, .max_players = max_players,
                                      .fast_positions = fast_positions, .udp_positions = udp_positions, .server_runs_trains = server_runs_trains, .physical_air = physical_air, .derailment = derailment, .release_delay = release_delay, .tick_threads = tick_threads,
-                                     .voice = voice, .record_voice = voice && record_voice, .autosave_minutes = autosave_minutes,
+                                     .voice = voice, .record_voice = voice && record_voice, .tapes = tapes, .autosave_minutes = autosave_minutes,
                                      .packet_dump = packet_dump, .packet_dump_file = packet_dump_file,
                                      .packet_dump_keep = packet_dump_keep, .silence_limit = silence_limit, .protocol = protocol,
                                      .mods = mods, .mods_watch = mods_watch, .mods_folder = mods_folder,

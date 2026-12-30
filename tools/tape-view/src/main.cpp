@@ -6,7 +6,8 @@
 // rules. RTS's tapes and openRTS's, with or without an RTS installation.
 //
 //   openrts-tape                          the newest tape of openRTS's RTS_TAPES (and the RTS installation's)
-//   openrts-tape file_trainlog_rts.txt    that tape (its brake journal, _openrts.csv, opens it too)
+//   openrts-tape file_trainlog_rts.txt    that tape (its brake journal, _openrts.csv, opens it too, and a tape
+//                                         handed in on a server, _trainlog.zip)
 //   (a file dropped on the window opens it)
 //   openrts-tape file --capture out.png [--size 1600x1000] [--panel findings|table|rules] [--no-panels]
 //       [--line N] [--by-time]            a still picture, the line N (from 1) chosen
@@ -137,9 +138,9 @@ void write_settings(const fs::path& file, const std::map<std::string, std::strin
 std::wstring wide(const fs::path& path) { return path.wstring(); }
 
 std::optional<fs::path> open_dialog(const fs::path& folder) {
-    std::wstring filter = L"Ленты скоростемера (*_trainlog_rts.txt, *.txt)";
+    std::wstring filter = L"Ленты скоростемера (*_trainlog_rts.txt, *_trainlog.zip, *.txt)";
     filter.push_back(L'\0');
-    filter += L"*_trainlog_rts.txt;*.txt";
+    filter += L"*_trainlog_rts.txt;*_trainlog.zip;*.txt";
     filter.push_back(L'\0');
     filter += L"Тормозные журналы openRTS (*_openrts.csv)";
     filter.push_back(L'\0');

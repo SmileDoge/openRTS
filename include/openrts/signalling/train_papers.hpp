@@ -7,6 +7,7 @@
 // writes into it what the game does not know (wire::Type::papers, "sig_papers").
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -101,6 +102,26 @@ struct PapersAsk {
 [[nodiscard]] std::string papers_ask_from(std::string_view text, PapersAsk& out);
 [[nodiscard]] std::string papers_text(const TrainPapers& consist);
 [[nodiscard]] std::string papers_from(std::string_view text, TrainPapers& out);
+// The speed recorder tapes the drivers handed in to the server (docs/tape.md,
+// "Handed in for decoding"), by the same message from level 11 on: a console
+// asks for those after the last it has, while its window of them is open.
+struct TapePaper {
+    std::uint32_t id = 0;       // the server's, growing
+    std::string driver;
+    std::int64_t received = 0;  // the clock, s since 1970
+    std::uint32_t train_number = 0;
+    std::string report;         // what was found: the tape library's text (tape/report.hpp), not looked into here
+    friend bool operator==(const TapePaper&, const TapePaper&) = default;
+};
+struct TapePapers {
+    std::vector<TapePaper> tapes; // the oldest first
+    bool more = false;            // not all of them: ask on at once
+    bool taking = true;           // the server takes tapes
+};
+[[nodiscard]] std::string tapes_ask_text(std::uint32_t seen);
+[[nodiscard]] std::optional<std::uint32_t> tapes_ask_from(std::string_view text); // nothing: it is not of tapes
+[[nodiscard]] std::string tapes_text(const TapePapers& papers);
+[[nodiscard]] std::optional<TapePapers> tapes_from(std::string_view text); // nothing: it is not of tapes
 // A dispatcher's words as they are kept: one line, no spaces around it, car_text_limit characters at most.
 [[nodiscard]] std::string car_text(std::string_view words);
 

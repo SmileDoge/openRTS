@@ -71,6 +71,7 @@ namespace openrts::server {
 
 class GameServer;
 class SignallingCompare;
+class TapeDesk;
 
 class SignallingRouteHost {
 public:
@@ -94,6 +95,8 @@ public:
 
     // After the game's tick.
     void step(double real_seconds);
+    // The drivers' tapes for the consoles that ask for them (it outlives this).
+    void set_tapes(const TapeDesk* tapes) noexcept;
     // The server's own console: "signalling", "signalling stations|trains|routes|route|cancel|switch|snapshot …".
     [[nodiscard]] std::string command(const std::vector<std::string>& words);
 

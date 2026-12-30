@@ -1155,6 +1155,23 @@ void test_papers(const std::shared_ptr<const sim::Line>& line) {
     const auto got = a.link->take_papers();
     check(got.size() == 1 && got[0].revision == 9 && got[0].cars == papers.cars && b.link->take_papers().empty() && a.link->take_papers().empty(), "the answer comes to the one who asked");
 
+    // The drivers' tapes, by the same message: asked once however often before the answer, told to the one
+    // who asked, with or without a seat; the report is carried as it is.
+    a.link->ask_tapes(0);
+    a.link->ask_tapes(3);
+    b.link->ask_tapes(0);
+    rig.talk();
+    const auto tapes = rig.room.take_tapes_asks();
+    check(tapes.size() == 2 && tapes[0].user == 11 && tapes[0].seen == 3 && tapes[1].user == 12 && rig.room.take_tapes_asks().empty() && rig.room.take_papers_asks().empty(), "the tapes asked for, once each");
+    const TapePapers found{.tapes = {{.id = 4, .driver = "Маши\"нист", .received = 1798640000, .train_number = 2001, .report = "{ tape: '1', findings: [ [ 0, 5, \"км 3\" ] ] }"}}, .more = true};
+    rig.room.tell(11, found);
+    rig.room.tell(12, TapePapers{.taking = false});
+    rig.talk();
+    const auto told = a.link->take_tapes();
+    const auto none = b.link->take_tapes();
+    check(told.size() == 1 && told[0].tapes == found.tapes && told[0].more && told[0].taking && none.size() == 1 && none[0].tapes.empty() && !none[0].taking && !none[0].more && a.link->take_tapes().empty(),
+          "and told");
+
     // The line's level crossings: a change goes out with the next tick, to those already there and to one who comes.
     rig.run(1);
     check(a.link->crossings().empty(), "none closed");
@@ -1386,7 +1403,7 @@ void test_old_console(const std::shared_ptr<const sim::Line>& line) {
         for_level(5, sends);
         check(sends[0].code == ReasonCode::not_your_station && sends[0].subject == ref(StationId{2}), "and «not your station» for a direction asked by the station that sends");
         for_level(console_level, today);
-        check(today[0].code == ReasonCode::invitation_no_light && console_level == 10, "this program's console gets it as it is");
+        check(today[0].code == ReasonCode::invitation_no_light && console_level == 11, "this program's console gets it as it is");
         check(wire::join_level(wire::join_text(2)) == 2 && wire::join_level(wire::join_text()) == console_level && state_level == 10,
               "a console says its level; the state's words are whole from level 7");
         // Level 5 has no compound routes: neither the reason nor the route a reason is about.

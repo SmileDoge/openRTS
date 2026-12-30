@@ -858,7 +858,10 @@ void TrainView::load_user_paths() {
     for (auto& path : saved) paths_.push_back(std::move(path));
 }
 
-TrainView::~TrainView() = default;
+TrainView::~TrainView() {
+    // Closed as one stopped: kept by itself on a train that never moved, removed.
+    if (tape_.recording()) stop_tape();
+}
 
 bool TrainView::loaded() const noexcept {
     return !units_.empty() && units_.front().train != nullptr;
@@ -13440,7 +13443,9 @@ void TrainView::tape_key() {
     // RTS 0x414B40: Ctrl+Num5 stops a tape rolling (on whichever engine),
     // else starts one on the engine he drives.
     if (tape_.recording()) {
+        tape_declined_ = tape_car_key_;
         stop_tape();
+        if (!tapes_done_.empty()) tapes_done_.back().by_hand = true;
         return;
     }
     const auto car = driven_car();
@@ -13461,6 +13466,12 @@ bool TrainView::start_tape(const std::size_t u, const std::size_t i) {
     if (u >= units_.size() || i >= units_[u].cars.size()) return false;
     const auto& car = units_[u].cars[i];
     const std::string series = series_of(car.definition, car.file);
+    if (tape_.recording()) { // a DLL's new file in place of the one rolling
+        tape_.stop();
+        close_brake_log();
+        tape_ended(false);
+    }
+    tape_way_ = 0.0;
     if (!tape_.start(user_data_directory() / "RTS_TAPES", series, local_now())) {
         message_ = trf("the tape cannot be written: %s", utf8(tape_.path()).c_str());
         tape_car_key_ = 0;
@@ -13474,12 +13485,46 @@ bool TrainView::start_tape(const std::size_t u, const std::size_t i) {
     return true;
 }
 
+// The file closed: one the driver may hand in, or, kept by itself and its
+// train never moved, nothing to keep.
+void TrainView::tape_ended(const bool by_hand) {
+    constexpr double moved = 20.0;
+    if (tape_way_ >= moved) {
+        tapes_done_.push_back({.file = tape_.path(), .way = tape_way_, .by_hand = by_hand});
+    } else if (tape_kept_) {
+        std::error_code error;
+        std::filesystem::remove(tape_.path(), error);
+        std::filesystem::remove(brake_log_path_, error);
+    }
+    tape_way_ = 0.0;
+    tape_kept_ = false;
+    tape_left_ = 0.0;
+}
+
+void TrainView::keep_tape(const bool on, const double elapsed) {
+    const auto car = on ? driven_car() : SIZE_MAX;
+    const auto* driven = car != SIZE_MAX && units_.front().train ? &units_.front().cars[car] : nullptr;
+    if (driven && (!driven->definition || !driven->definition->engine)) driven = nullptr;
+    if (tape_.recording()) {
+        if (!tape_kept_) return; // his own, or a DLL's
+        const auto at = tape_car();
+        tape_left_ = driven && at && at->first == 0 ? 0.0 : tape_left_ + elapsed;
+        if (tape_left_ > 10.0) stop_tape(tr("the train is no longer yours"));
+        return;
+    }
+    if (!driven || driven->key == tape_declined_) return;
+    const auto key = driven->key;
+    if (start_tape(0, car)) tape_kept_ = true;
+    else tape_declined_ = key; // the disk: not tried again every frame
+}
+
 void TrainView::stop_tape(const char* why) {
     if (!tape_.recording()) return;
     const auto lines = tape_.lines();
     const auto name = utf8(tape_.path().filename());
     tape_.stop();
     close_brake_log();
+    tape_ended(false);
     tape_car_key_ = 0;
     message_ = why ? trf("tape stopped (%s): %s, %zu lines", why, name.c_str(), lines)
                    : trf("tape stopped: %s, %zu lines", name.c_str(), lines);
@@ -13493,6 +13538,7 @@ void TrainView::take_dll_tape() {
     const auto request = legacy_->take_tape_request();
     if (!request.set) return;
     if (request.car < 0) {
+        if (tape_.recording()) tape_declined_ = tape_car_key_;
         stop_tape(tr("by the locomotive's DLL"));
         return;
     }
@@ -13559,6 +13605,7 @@ void TrainView::update_tape() {
         stop_tape(tr("the locomotive is gone"));
         return;
     }
+    tape_way_ += std::abs(static_cast<double>(units_[at->first].train->speed())) * simulation::train_step;
     if (tape_.advance(simulation::train_step)) tape_.write(tape_record(at->first, at->second));
     log_brakes(simulation::train_step);
 }

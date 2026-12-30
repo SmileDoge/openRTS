@@ -82,6 +82,8 @@ struct Finding {
 // A finding's weight: its rule's severity, a note when the finding is a fact.
 [[nodiscard]] Severity severity_of(const Finding& finding, const std::vector<Rule>& rules);
 [[nodiscard]] bool is_violation(const Finding& finding, const std::vector<Rule>& rules);
+// What the finding measures, with its unit ("+12.0 km/h"); empty: nothing to show.
+[[nodiscard]] std::string finding_value_text(const Finding& finding, const std::vector<Rule>& rules);
 
 // What the checks read: the lines, the path at each (tape_distances), and
 // the brake journal when there is one; the train's kind (the journal's, or

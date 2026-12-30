@@ -14,6 +14,7 @@
 #include <openrts/signalling/sim/room.hpp>
 #include <openrts/signalling/sim/simulator.hpp>
 #include <openrts/signalling/sim/timetable_line.hpp>
+#include <openrts/tape/report_view.hpp>
 #include <openrts/ui/cargo_text.hpp>
 #include <openrts/ui/layout.hpp>
 #include <openrts/ui/text.hpp>
@@ -235,6 +236,9 @@ struct Workplace::Impl {
     std::map<ImGuiID, int> tab_order; // the file's order of the tabs, by window
     int resort_at = -1;               // the frame after which the tabs are put in that order
     bool selector_open = false;
+    bool tapes_open = false; // the drivers' tapes
+    bool tapes_facts = false;
+    std::uint32_t tape_chosen = 0;
     // The trainer's timetable: the plan, the forecast and the alarms told to the consoles; its windows.
     dispatch::TimetableDesk timetable;
     bool timetable_open = false;
@@ -321,6 +325,24 @@ struct Workplace::Impl {
         graph.reset();
         selector.reset();
         client.reset();
+    }
+
+    // The speed recorder tapes the drivers handed in to the server, with what was found on them.
+    void tapes_window() {
+        client->want_tapes(ImGui::GetTime());
+        const float font = ImGui::GetFontSize();
+        ImGui::SetNextWindowSize({font * 60.0f, font * 32.0f}, ImGuiCond_FirstUseEver);
+        if (ImGui::Begin(tr("The drivers' tapes###tapes"), &tapes_open, ImGuiWindowFlags_NoCollapse)) {
+            if (client->tapes.empty()) {
+                if (client->tapes_known) ImGui::TextUnformatted(client->tapes_taken ? tr("No tapes yet.") : tr("this server takes no tapes for decoding"));
+            } else {
+                std::vector<tape::HandedTape> rows;
+                for (auto t = client->tapes.rbegin(); t != client->tapes.rend(); ++t)
+                    rows.push_back({.id = t->paper.id, .driver = t->paper.driver, .when = tape::received_text(t->paper.received), .train_number = t->paper.train_number, .report = &t->report});
+                tape::draw_handed_tapes(rows, tape_chosen, tapes_facts);
+            }
+        }
+        ImGui::End();
     }
 
     // The consoles' windows on a session: the simulator's, or a seat's on a server's line.
@@ -1498,6 +1520,7 @@ struct Workplace::Impl {
             ImGui::Separator();
             if (ImGui::MenuItem(tr("Selector"), "F6", selector_open)) selector_open = !selector_open;
             if (ImGui::MenuItem(tr("Train graph (ГИД)"))) front = {"###graph"};
+            if (client && client->ask_tapes && ImGui::MenuItem(tr("The drivers' tapes"), nullptr, tapes_open)) tapes_open = !tapes_open;
             if (!embedded && simulator) {
                 if (ImGui::MenuItem(tr("Timetable"), nullptr, timetable_open)) timetable_open = !timetable_open;
                 if (ImGui::MenuItem(tr("The route's data"), nullptr, route_data_open)) route_data_open = !route_data_open;
@@ -2588,6 +2611,11 @@ struct Workplace::Impl {
                 auto& shown = dispatch::panels();
                 for (const auto& [name, on] : {std::pair<std::string_view, bool*>{"trains", &shown.line_trains}, {"journal", &shown.line_journal}, {"protocol", &shown.journal}, {"legend", &shown.legend}, {"mini", &shown.mini}})
                     if (std::string_view(token).substr(6).starts_with(name)) *on = !token.ends_with(":0");
+            } else if (token.starts_with("tapes:")) {
+                // tapes:<which from the newest, 1 on; 0 none>: «Ленты машинистов» open, that one chosen
+                tapes_open = true;
+                const auto k = static_cast<std::size_t>(std::max(0, std::atoi(token.c_str() + 6)));
+                tape_chosen = client && k >= 1 && k <= client->tapes.size() ? client->tapes[client->tapes.size() - k].paper.id : 0;
             } else if (token.starts_with("menu:")) {
                 script_menu = token.substr(5);
             } else if (token == "station.back") {
@@ -2652,6 +2680,14 @@ struct Workplace::Impl {
         else if (!tells) client->ask_papers = nullptr;
         if (remote)
             for (auto& consist : remote->take_papers()) client->take(std::move(consist));
+        // The drivers' tapes, from a server that has words for them.
+        if (tells && client->hello().knows(11)) {
+            if (!client->ask_tapes) client->ask_tapes = [this](const std::uint32_t seen) { if (remote) remote->ask_tapes(seen); };
+        } else {
+            client->ask_tapes = nullptr;
+        }
+        if (remote)
+            for (auto& papers : remote->take_tapes()) client->take(std::move(papers));
         std::vector<dispatch::TrainFacts> facts;
         if (remote && on_line)
             for (const auto& t : remote->trains()) {
@@ -2753,6 +2789,7 @@ struct Workplace::Impl {
                         continue;
                     }
                     if (id == "selector") selector_open = true;
+                    else if (id == "tapes") tapes_open = true;
                     else if (id == "timetable") timetable_open = true;
                     else if (id == "routedata") route_data_open = true;
                     else if (!id.empty()) front.push_back("###" + id);
@@ -2826,6 +2863,7 @@ struct Workplace::Impl {
         sim_window(time);
         if (!embedded) timetable.draw(&timetable_open, &route_data_open);
         if (selector_open) selector->draw(fonts, time, &selector_open);
+        if (tapes_open && client && client->ask_tapes) tapes_window();
         help_window();
         // «Вернуться к тренажёру» in one of these makes the simulator's windows anew: nothing of the old ones is used after.
         const auto before = windows_serial;

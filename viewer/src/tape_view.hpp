@@ -1,6 +1,7 @@
 #pragma once
 
 #include <filesystem>
+#include <functional>
 #include <string>
 
 #ifdef OPENRTS_HAS_IMGUI
@@ -24,7 +25,11 @@ public:
     // `rolling`: the file the tape writes now (empty: none); `rts_root`:
     // the RTS installation, whose RTS_TAPES is listed too. Draws the window
     // (ImGui builds); follows a new tape when it was on the one rolling.
-    void draw(const std::filesystem::path& rolling, const std::filesystem::path& rts_root);
+    // `hand_in`: a network game's "Send for decoding" (empty: none).
+    void draw(const std::filesystem::path& rolling, const std::filesystem::path& rts_root,
+              const std::function<void(const std::filesystem::path&)>& hand_in = {});
+    // The window opened on that tape.
+    void show(const std::filesystem::path& tape);
     // The tape shown, as text (--capture-tape).
     [[nodiscard]] std::string report() const;
 

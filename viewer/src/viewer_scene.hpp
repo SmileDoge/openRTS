@@ -446,6 +446,14 @@ public:
     [[nodiscard]] virtual bool networked() const { return false; }
     // A network game's player with no train of his own (nothing of his to save).
     [[nodiscard]] virtual bool networked_without_train() const { return false; }
+    // The driver's tape on the Esc menu's Exit page (tape_handin.hpp): what
+    // is offered or how it goes; none: no tape, or a server that takes none.
+    struct TapeRow {
+        std::string label, note;
+        bool window = false; // chosen, its window shows it: the menu closes
+    };
+    [[nodiscard]] virtual std::optional<TapeRow> tape_row() const { return std::nullopt; }
+    virtual void tape_row_chosen() {}
     // The script mods' world in this scene (game_mods_world.hpp: its trains,
     // track, ground, weather); nullptr: none.
     [[nodiscard]] virtual GameModWorld* mod_world() { return nullptr; }

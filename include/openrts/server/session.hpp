@@ -13,6 +13,7 @@
 #include <openrts/server/game_server.hpp>
 #include <openrts/server/packet_dump.hpp>
 #include <openrts/server/server_route.hpp>
+#include <openrts/server/tape_desk.hpp>
 #include <openrts/server/transport.hpp>
 
 namespace openrts::mods {
@@ -65,6 +66,9 @@ struct SessionSettings {
     // Each talk kept (VoiceRecorder) in <data>/voice_records/<the start's
     // date and time> (ServerOptions::voice_records).
     bool record_voice = false;
+    // The drivers' speed recorder tapes taken for decoding (tape_desk.hpp;
+    // --no-tapes, the console's `tapes on|off`): into <data>/tapes.
+    bool tapes = true;
     // Every train on the track saved as the placement "autosave" so often
     // and when the server stops (0: never); at the start the last run's is
     // kept as "autosave-previous" (docs/server.md, "Placements").
@@ -168,6 +172,8 @@ public:
     [[nodiscard]] SignallingRouteHost* signalling_route() noexcept { return signalling_route_.get(); }
     // The points where freight trains appear (spawn_points.hpp).
     [[nodiscard]] SpawnPoints& spawn_points() noexcept { return *spawn_points_; }
+    // The tapes the drivers handed in.
+    [[nodiscard]] TapeDesk& tapes() noexcept { return *tapes_; }
 
 private:
     ServerSession() = default;
@@ -184,6 +190,8 @@ private:
     std::shared_ptr<SignallingRouteHost> signalling_route_;
     // After game_ and route_: its trains' making reads them.
     std::unique_ptr<SpawnPoints> spawn_points_;
+    // After game_: it answers its players.
+    std::unique_ptr<TapeDesk> tapes_;
     double autosaved_at_ = 0.0; // `now` of the last autosave
     // The journal's status line a minute (server_log.hpp): its last `now`,
     // the network's counters then, the steps since.

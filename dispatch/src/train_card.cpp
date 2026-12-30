@@ -58,6 +58,26 @@ void Client::take(sg::TrainPapers consist) {
     told.consist = std::move(consist);
 }
 
+void Client::want_tapes(const double time) {
+    constexpr double period_s = 3.0;
+    if (!ask_tapes || (time - tapes_asked_ < period_s && time >= tapes_asked_)) return;
+    tapes_asked_ = time;
+    ask_tapes(tapes.empty() ? 0 : tapes.back().paper.id);
+}
+
+void Client::take(sg::TapePapers papers) {
+    tapes_known = true;
+    tapes_taken = papers.taking;
+    for (auto& paper : papers.tapes) {
+        if (!tapes.empty() && paper.id <= tapes.back().paper.id) continue; // asked twice before the answer
+        DriverTape t{.paper = std::move(paper)};
+        if (!tape::report_from(t.paper.report, t.report).empty()) t.report = {};
+        t.paper.report.clear();
+        tapes.push_back(std::move(t));
+    }
+    if (papers.more) tapes_asked_ = -1.0e9;
+}
+
 const sg::TrainPapers* Client::papers(const std::uint64_t train, const sg::TrainPapers::Part part) const {
     const auto it = told_papers_.find({train, part});
     return it == told_papers_.end() || !it->second.known ? nullptr : &it->second.consist;

@@ -2751,6 +2751,9 @@ void GameServer::received_message(const ConnectionId connection, const std::uint
         if (type >= static_cast<std::uint32_t>(MessageType::mod_event) && type <= static_cast<std::uint32_t>(MessageType::form_closed) &&
             user->revision >= net::v2::mods_revision && mods_handler_)
             mods_handler_(user->id, type, body);
+        // A tape handed in: the session's too (tape_desk.hpp).
+        if (type == static_cast<std::uint32_t>(MessageType::tape_part) && user->revision >= net::v2::tapes_revision && user->playing && mods_handler_)
+            mods_handler_(user->id, type, body);
         return;
     }
 }

@@ -935,6 +935,21 @@ public:
     void tape_which();
     [[nodiscard]] bool tape_rolling() const noexcept { return tape_.recording(); }
     [[nodiscard]] const std::filesystem::path& tape_path() const noexcept { return tape_.path(); }
+    // A tape kept by itself (a network game: docs/tape.md, "Handed in for
+    // decoding"), each frame: with `on` one starts when he drives an engine
+    // and ends when its train has not been his for 10 s; not on an engine
+    // whose tape he or its DLL has stopped. One whose train never moved is
+    // removed.
+    void keep_tape(bool on, double elapsed);
+    // The tape rolling ended as if by itself: another may begin at once.
+    void finish_tape() { stop_tape(); }
+    [[nodiscard]] double tape_way() const noexcept { return tape_way_; } // m, of the one rolling
+    struct TapeDone {
+        std::filesystem::path file;
+        double way{}; // m
+        bool by_hand = false; // he stopped it himself
+    };
+    [[nodiscard]] std::vector<TapeDone> take_tapes_done() { return std::exchange(tapes_done_, {}); }
     // A train's exterior sound for the network (0x4639, 0x463D): per car the
     // discrete triggers it played since the last call (the group's
     // NonDistributableTriggers left out) and its Var1..Var8 and distance
@@ -2064,6 +2079,12 @@ private:
     simulation::TapeRecorder tape_;
     std::uint32_t tape_car_key_{};
     float tape_signal_distance_{};
+    double tape_way_{};              // m gone since it started
+    bool tape_kept_ = false;         // started by keep_tape
+    double tape_left_{};             // s its train has not been his
+    std::uint32_t tape_declined_{};  // the engine whose tape was stopped: none by itself
+    std::vector<TapeDone> tapes_done_;
+    void tape_ended(bool by_hand);
     // The unit and car the tape rolls on, if they are still in the game.
     [[nodiscard]] std::optional<std::pair<std::size_t, std::size_t>> tape_car() const;
     // The car he drives in the driven unit (SIZE_MAX: none).

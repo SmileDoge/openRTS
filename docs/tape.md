@@ -202,13 +202,60 @@ be numbers (RTS 0.44.1's lines end at 44), 45 and 46 are read when there; a
 line that is not a tape's is counted and left out. `TapeReader` reads the
 whole lines added since the last time; the one being written waits.
 
+## Handed in for decoding (2026-12-30)
+
+In a network game (openRTS server and game, protocol revision 8) a driver
+hands his tape in at the trip's end, and the server decodes it by itself
+(testers).
+
+- **The tape is kept by itself** in a network game while the player drives:
+  it begins when he has an engine and ends 10 s after the train is no longer
+  his, or when the game closes. A tape he or the cab's DLL stops is not
+  begun again on that engine; one of less than 20 m is deleted. Off: Esc →
+  "Game" → "A tape in a network game" (`network_tape=0`); then the key starts
+  it as everywhere. The tapes stay in `RTS_TAPES`, sent or not.
+- **The button.** The window "Tape for decoding" opens by itself when the
+  trip is over (3 s without a train, or the tape stopped by the key): "Send
+  for decoding", "Show the tape". The same on the way: Esc → "Exit" → "Send
+  the tape for decoding" (from 100 m; the tape ends there and a new one
+  begins), and in the tape window (Ctrl+F9) for any tape shown. **Nothing
+  goes to the server without the button.**
+- **What goes:** the tape and its brake journal, one zip
+  `<tape>_trainlog.zip` (a four hours' tape about 1 MB), in pieces of 32 KB,
+  one at a time, at most 0.25 MB/s: the trains' messages and the voice are
+  not held up. The connection lost: sent again from the start after the
+  player is back.
+- **What comes back:** the figures of the run and the findings of the
+  automatic analysis below (300 at most, the count of the rest said), by the
+  server's rules: `tape-rules.json5` in the server's folder, or openRTS's
+  own. The driver sees them in the same window, the server's owner in the
+  panel "Tapes" (`tapes` in the console), the dispatchers in the АРМ:
+  "View" → "The drivers' tapes" (with the АРМ signalling on the server).
+- **On the server** the zip is kept in `<data>/tapes` as
+  `<start>_<series>_<nick>_trainlog.zip`, its findings beside it
+  (`.report.json5`); `openrts-tape.exe` and the game's tape window open the
+  zip as it is. A server started within 24 h lists the last tapes again.
+  Nothing there is deleted by the server; it takes no more when the folder
+  has 4 GB, the disk less than 1 GB free, a player has sent 20 within an
+  hour or 64 wait. The same tape sent twice is kept once.
+- **Off:** "Take the drivers' tapes for decoding" in the start form and in
+  the panel, `--no-tapes`, `tapes off`.
+
+An older server or game: no button, all else as before. RTS's own client
+and server have nothing of it.
+
+The code: `openrts/tape/archive.hpp` (the zip), `report.hpp` (what was
+found, as a text), `report_view.hpp` (its table), `server/tape_desk.hpp`,
+`viewer/src/tape_handin.hpp`; the messages in net.md (42, 43).
+
 ## openrts-tape.exe
 
 The tape window without the game (`tools/tape-view`, OpenGL; no wgpu, no
 RTS installation needed): `tools\openrts-tape.exe` in a release.
 
-- **Opening a tape:** drop a tape (`..._trainlog_rts.txt`) or its brake
-  journal (`..._openrts.csv`) on the window; give it on the command line
+- **Opening a tape:** drop a tape (`..._trainlog_rts.txt`), its brake
+  journal (`..._openrts.csv`) or a handed in one (`..._trainlog.zip`, above)
+  on the window; give it on the command line
   (`openrts-tape.exe tape.txt`, so Windows' "Open with" works); "Open a
   file..."; or choose it from the list: `RTS_TAPES` in openRTS's folder
   (`%LOCALAPPDATA%\openRTS`) and in the RTS installation (marked "RTS"),
@@ -513,6 +560,14 @@ reads with them not known). An empty cell is a value the game does not know
   the real tapes found
   (`OPENRTS_TAPE_DIR`, `OPENRTS_TEST_ROOT`'s and openRTS's `RTS_TAPES`):
   the findings agree with the summary, the profile is sane.
+- `openrts_tape_desk_test`: a tape and its journal packed and read back, a
+  zip with other files or paths in it refused; a report written, read, held
+  in bounds; the server's desk: the pieces, the answers, the same tape
+  again, the limits, a restart; with `OPENRTS_TAPE_FILES` (paths, ";"
+  between) real tapes, the times and sizes printed. `openrts_net_v2_test`:
+  the messages; `openrts_signalling_net_test`: the consoles' list.
+- `OPENRTS_TEST_TAPE_SEND=<s>` (automated runs): the Exit page's row chosen
+  so many seconds after the start.
 - `--capture-tape` (the viewer's capture): the tape starts at 0.2 of
   `--capture-at` and its window opens; it rolls until the capture ends,
   when the window's tape is printed (`tape window: <file>: <lines> ...`).

@@ -56,7 +56,9 @@ namespace openrts::net::v2 {
 // Revision 7 (2026-12-28): the level crossings the interlocking closes and
 // opens (LevelCrossings), for the gates and lights a player sees; an older
 // client is not told them and closes them by its own rule, as before.
-inline constexpr std::uint32_t revision = 7;
+// Revision 8 (2026-12-30): a driver hands his speed recorder's tape in for
+// decoding (TapePart, TapeAnswer; docs/tape.md): an older server is sent none.
+inline constexpr std::uint32_t revision = 8;
 inline constexpr std::uint32_t oldest_revision = 1;
 // The revision from which the server alone couples and cuts trains.
 inline constexpr std::uint32_t structure_by_server_revision = 2;
@@ -81,6 +83,8 @@ inline constexpr std::uint32_t compact_revision = 5;
 inline constexpr std::uint32_t voice_repeats_revision = 6;
 // The revision from which the level crossings' states are told (LevelCrossings).
 inline constexpr std::uint32_t level_crossings_revision = 7;
+// The revision from which a tape is handed in for decoding (TapePart).
+inline constexpr std::uint32_t tapes_revision = 8;
 
 enum class MessageType : std::uint32_t {
     hello = 1,   // client -> server, first
@@ -128,6 +132,9 @@ enum class MessageType : std::uint32_t {
     car_destinations = 40,  // server -> client
     // Revision 7: the level crossings the interlocking closes and opens.
     level_crossings = 41,   // server -> client
+    // Revision 8: a speed recorder's tape handed in for decoding.
+    tape_part = 42,         // client -> server: a piece of it
+    tape_answer = 43,       // server -> client: go on, taken, decoded, refused
 };
 
 [[nodiscard]] std::string_view message_name(std::uint32_t type) noexcept;
@@ -536,6 +543,32 @@ struct LevelCrossings {
     std::vector<LevelCrossingAt> crossings;
 };
 
+// A speed recorder's tape handed in for decoding (docs/tape.md, "Handed in
+// for decoding"; revision 8): the zip of the tape and its journal
+// (tape/archive.hpp) in pieces, one at a time, the next when the server has
+// answered with where to go on from, so the train's own messages and the
+// voice are never behind it.
+inline constexpr std::size_t tape_part_most = 32u << 10;
+struct TapePart {
+    std::uint32_t tape{};   // the client's number for it, from 1, never given twice in a connection
+    std::uint64_t total{};  // the zip's bytes
+    std::uint64_t offset{};
+    std::string data;       // tape_part_most at most
+};
+
+struct TapeAnswer {
+    enum class State : std::uint8_t {
+        go_on = 0,   // the pieces up to `next` are there
+        taken = 1,   // all of it is; being decoded
+        decoded = 2, // `text`: what was found (tape/report.hpp, report_text)
+        refused = 3, // `text`: why; nothing of it is kept
+    };
+    std::uint32_t tape{};
+    State state = State::go_on;
+    std::uint64_t next{};
+    std::string text;
+};
+
 // The switches as the server has them, several in one (revision 5): what
 // it tells again round and round (40 every 0.25 s, so a client that missed
 // one or moved one itself has it back within seconds), until then a
@@ -595,6 +628,8 @@ struct PlayerAt {
 [[nodiscard]] Bytes encode(const PlayerPlace& m);
 [[nodiscard]] Bytes encode(const CarDestinations& m);
 [[nodiscard]] Bytes encode(const LevelCrossings& m);
+[[nodiscard]] Bytes encode(const TapePart& m);
+[[nodiscard]] Bytes encode(const TapeAnswer& m);
 [[nodiscard]] Bytes encode(const Junctions& m);
 [[nodiscard]] Bytes encode(const PlayerAt& m);
 
@@ -629,6 +664,9 @@ struct PlayerAt {
 [[nodiscard]] std::optional<PlayerPlace> decode_player_place(ByteView body);
 [[nodiscard]] std::optional<CarDestinations> decode_car_destinations(ByteView body);
 [[nodiscard]] std::optional<LevelCrossings> decode_level_crossings(ByteView body);
+// None for a piece longer than tape_part_most, or past its total.
+[[nodiscard]] std::optional<TapePart> decode_tape_part(ByteView body);
+[[nodiscard]] std::optional<TapeAnswer> decode_tape_answer(ByteView body);
 // None when its lists are not as long as each other.
 [[nodiscard]] std::optional<Junctions> decode_junctions(ByteView body);
 // None when its place is not player_at_bytes long.

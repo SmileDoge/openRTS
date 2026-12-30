@@ -62,6 +62,8 @@ What the dispatcher does: [for dispatchers](dispatchers.md).
   weather, the dynamic weather.
 - **Players:** who is in, a message to one or to all, disconnecting a
   player.
+- **Tapes:** the drivers' speed recorder tapes, checked by the server, with
+  the violations found.
 - **The log** of the server and a line for commands (`help` lists them).
 
 ## Trains are not lost

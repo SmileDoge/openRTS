@@ -43,6 +43,8 @@ std::string_view message_name(const std::uint32_t type) noexcept {
     case MessageType::player_at: return "player_at";
     case MessageType::car_destinations: return "car_destinations";
     case MessageType::level_crossings: return "level_crossings";
+    case MessageType::tape_part: return "tape_part";
+    case MessageType::tape_answer: return "tape_answer";
     }
     return {};
 }
@@ -712,6 +714,68 @@ std::optional<ModPart> decode_mod_part(const ByteView body) {
         }
     }
     if (m.id.empty()) return std::nullopt;
+    return done(r, std::move(m));
+}
+
+// TapePart: 1 tape, 2 total, 3 offset, 4 data.
+Bytes encode(const TapePart& m) {
+    Writer w;
+    w.uint(1, m.tape);
+    w.uint(2, m.total);
+    w.uint_if(3, m.offset);
+    w.bytes(4, ByteView(reinterpret_cast<const std::uint8_t*>(m.data.data()), m.data.size()));
+    return w.take();
+}
+
+std::optional<TapePart> decode_tape_part(const ByteView body) {
+    TapePart m;
+    Reader r(body);
+    while (r.next()) {
+        switch (r.field()) {
+        case 1: m.tape = static_cast<std::uint32_t>(r.uint()); break;
+        case 2: m.total = r.uint(); break;
+        case 3: m.offset = r.uint(); break;
+        case 4: {
+            const auto b = r.bytes();
+            if (b.size() > tape_part_most) return std::nullopt;
+            m.data.assign(reinterpret_cast<const char*>(b.data()), b.size());
+            break;
+        }
+        default: break;
+        }
+    }
+    if (m.tape == 0 || m.offset > m.total || m.data.size() > m.total - m.offset) return std::nullopt;
+    return done(r, std::move(m));
+}
+
+// TapeAnswer: 1 tape, 2 state, 3 next, 4 text.
+Bytes encode(const TapeAnswer& m) {
+    Writer w;
+    w.uint(1, m.tape);
+    w.uint_if(2, static_cast<std::uint64_t>(m.state));
+    w.uint_if(3, m.next);
+    w.text_if(4, m.text);
+    return w.take();
+}
+
+std::optional<TapeAnswer> decode_tape_answer(const ByteView body) {
+    TapeAnswer m;
+    Reader r(body);
+    while (r.next()) {
+        switch (r.field()) {
+        case 1: m.tape = static_cast<std::uint32_t>(r.uint()); break;
+        case 2: {
+            const auto state = r.uint();
+            if (state > static_cast<std::uint64_t>(TapeAnswer::State::refused)) return std::nullopt;
+            m.state = static_cast<TapeAnswer::State>(state);
+            break;
+        }
+        case 3: m.next = r.uint(); break;
+        case 4: m.text = r.text(); break;
+        default: break;
+        }
+    }
+    if (m.tape == 0) return std::nullopt;
     return done(r, std::move(m));
 }
 

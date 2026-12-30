@@ -178,6 +178,13 @@ std::unique_ptr<ServerSession> ServerSession::start(SessionSettings settings, st
         s.game_->set_mods_handler(
             [self](const std::uint32_t user, const std::uint32_t type, const net::ByteView body) { self->mods_message(user, type, body); });
     }
+    s.tapes_ = std::make_unique<TapeDesk>(
+        settings.data / "tapes", settings.data / "tape-rules.json5",
+        [game_server = s.game_.get()](const std::uint32_t user, const net::v2::TapeAnswer& answer) {
+            (void)game_server->send_mods_message(user, static_cast<std::uint32_t>(net::v2::MessageType::tape_answer), net::v2::encode(answer));
+        },
+        [game_server = s.game_.get()](const std::string& line) { game_server->log_line(line); });
+    s.tapes_->take(settings.tapes);
     s.game_->set_packet_dump(s.dump_.get());
     if (settings.packet_dump) {
         std::string dump_error;
@@ -250,6 +257,7 @@ std::unique_ptr<ServerSession> ServerSession::start(SessionSettings settings, st
             std::string why;
             const auto corrections = signalling::load_route_corrections(route.vfs(), settings.route, &lines);
             s.signalling_route_ = SignallingRouteHost::start(game, route.network(), route.signals(), route.route_database(), settings.route, settings.data, why, lines, &route.line(), &route.level_crossings(), route.speed_limit(), &corrections);
+            if (s.signalling_route_) s.signalling_route_->set_tapes(s.tapes_.get());
             if (!s.signalling_route_) lines.push_back(std::string(tr("error: ")) + why + tr("; the server runs without the interlocking"));
             else if (settings.signalling_compare) lines.push_back(s.signalling_route_->compare(true));
         }
@@ -460,6 +468,22 @@ void ServerSession::mods_message(const std::uint32_t user, const std::uint32_t t
     case MessageType::form_closed:
         (void)forms_->received(user, type, body, now_);
         return;
+    case MessageType::tape_part:
+        if (const auto part = net::v2::decode_tape_part(body); part && tapes_) {
+            // Whose it is and his train's number: his first piece's alone.
+            std::string nick;
+            std::uint32_t number = 0;
+            if (part->offset == 0) {
+                for (const auto& u : game_->users()) {
+                    if (u.id != user) continue;
+                    nick = u.nick;
+                    for (const auto& t : game_->trains())
+                        if (number == 0 && std::find(u.trains.begin(), u.trains.end(), t.id) != u.trains.end()) number = t.number;
+                }
+            }
+            tapes_->part(user, nick, number, *part, now_);
+        }
+        return;
     default:
         return; // the server's own messages coming back: left
     }
@@ -473,6 +497,7 @@ void ServerSession::step_players(const double real_dt) {
     for (const auto id : players_) {
         if (now.contains(id)) continue;
         forms_->user_left(id);
+        tapes_->user_left(id);
         if (mods_) {
             mods_->offered.erase(id);
             mods_->old.erase(id);
@@ -725,6 +750,8 @@ ServerSession::~ServerSession() {
     // The mods first: MOD.Unloading while the game is there.
     mods_.reset();
     spawn_points_.reset();
+    // Those whose tapes came are told before the goodbye.
+    tapes_.reset();
     server_activity(ServerActivity::saving);
     if (game_ && route_ && settings_.autosave_minutes > 0.0) (void)autosave_placement(*game_, *route_);
     if (game_ && route_ && game_->industry().changes() != industry_saved_) (void)save_industry(*game_, *route_);
@@ -804,6 +831,7 @@ void ServerSession::step(const double now) {
     if (signalling_route_) signalling_route_->step(real_dt);
 #endif
     step_players(real_dt);
+    tapes_->step();
     // Trains lifted off the track once their player's openRTS sent their
     // state (lift_train; told in the journal and to the consoles).
     (void)finish_lifts(*game_, *route_);
@@ -866,6 +894,15 @@ std::string ServerSession::command(const std::string_view line, bool& quit) {
     const auto first = words.empty() ? std::string{} : core::fold_case(words[0]);
     if (first == "mods" || first == "mod") return mods_command(words);
     if (first == "spawn") return spawn_points_->command(words);
+    if (first == "tapes") {
+        if (words.size() > 2) return "usage: tapes [<number> | on | off]";
+        if (words.size() == 2) {
+            const auto what = core::fold_case(words[1]);
+            if (what != "on" && what != "off") return tape_text(*tapes_, static_cast<std::uint32_t>(std::strtoul(what.c_str(), nullptr, 10)));
+            tapes_->take(what == "on");
+        }
+        return tapes_text(*tapes_);
+    }
     // What the sending and the receiving are made of (KindTraffic).
     if (first == "packets" && words.size() >= 2 && core::fold_case(words[1]) == "counts") {
         const bool reset = words.size() == 3 && core::fold_case(words[2]) == "reset";
@@ -899,6 +936,9 @@ std::string ServerSession::command(const std::string_view line, bool& quit) {
                      "  mod native allow <sha256>      a native module's file confirmed: it may be loaded");
         answer += '\n';
         answer += tr("  signalling [pause|go|speed <n>|restart]  the dispatchers' consoles' line: who sits where, its time, its scenario anew");
+        answer += '\n';
+        answer += tr("  tapes [<number>]               the speed recorder tapes the drivers handed in and what was found on them; one's findings\n"
+                     "  tapes on|off                   the drivers' tapes taken for decoding or not");
         answer += '\n';
         answer += tr("  spawn                          the points where freight trains appear: how many of each's trains are there, what holds it\n"
                      "  spawn add <node> <offset> <forward|back> [name]  a point put: the trains' front there; the cars suit the route's industries,\n"

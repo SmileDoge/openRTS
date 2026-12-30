@@ -370,6 +370,11 @@ endif()
 # The points where freight trains appear (docs/server.md): the train made of
 # what is installed, the track it is put on, how many are kept, their file;
 # with the content, an electrified route's and one without a wire.
+add_executable(openrts_tape_desk_test tape_desk_test.cpp)
+openrts_configure_target(openrts_tape_desk_test)
+target_link_libraries(openrts_tape_desk_test PRIVATE openrts_server openrts_tape)
+add_test(NAME openrts.tape_desk COMMAND openrts_tape_desk_test)
+
 add_executable(openrts_spawn_points_test spawn_points_test.cpp)
 openrts_configure_target(openrts_spawn_points_test)
 target_link_libraries(openrts_spawn_points_test PRIVATE openrts_server)

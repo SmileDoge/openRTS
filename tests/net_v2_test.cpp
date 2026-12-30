@@ -531,11 +531,39 @@ void car_destinations() {
     check(!decode_car_destinations(broken), "car_destinations: a cut one is not read");
 }
 
+// A tape handed in for decoding (revision 8): there and back; a piece too
+// long, past its total or without the tape's number is not read.
+void tapes() {
+    check(tapes_revision == 8 && message_name(static_cast<std::uint32_t>(MessageType::tape_part)) == "tape_part" &&
+              message_name(static_cast<std::uint32_t>(MessageType::tape_answer)) == "tape_answer",
+          "revision 8, the tape's messages");
+    const std::string data("PK\x03\x04\0\xFF", 6);
+    const auto part = decode_tape_part(encode(TapePart{.tape = 3, .total = 100'000, .offset = 65'536, .data = data}));
+    check(part && part->tape == 3 && part->total == 100'000 && part->offset == 65'536 && part->data == data, "tape_part: there and back");
+    check(decode_tape_part(encode(TapePart{.tape = 1, .total = tape_part_most, .data = std::string(tape_part_most, 'x')})).has_value(), "tape_part: the longest piece");
+    check(!decode_tape_part(encode(TapePart{.tape = 1, .total = 1u << 20, .data = std::string(tape_part_most + 1, 'x')})), "tape_part: one longer is not read");
+    check(!decode_tape_part(encode(TapePart{.tape = 1, .total = 5, .offset = 3, .data = "abc"})), "tape_part: past its total is not read");
+    check(!decode_tape_part(encode(TapePart{.tape = 1, .total = 5, .offset = 6})), "tape_part: beginning past its total is not read");
+    check(!decode_tape_part(encode(TapePart{.total = 5, .data = "abc"})), "tape_part: without its number is not read");
+    using State = TapeAnswer::State;
+    for (const auto& m : {TapeAnswer{.tape = 1, .next = 32'768}, TapeAnswer{.tape = 2, .state = State::taken, .next = 7},
+                          TapeAnswer{.tape = 9, .state = State::decoded, .text = "{ violations: 2 }"}, TapeAnswer{.tape = 4, .state = State::refused, .text = "нет места"}}) {
+        const auto back = decode_tape_answer(encode(m));
+        check(back && back->tape == m.tape && back->state == m.state && back->next == m.next && back->text == m.text, "tape_answer: there and back");
+    }
+    Writer later;
+    later.uint(1, 1);
+    later.uint(2, 9);
+    check(!decode_tape_answer(later.data()), "tape_answer: a state not known is not read");
+    const Bytes broken{0x08, 0x01, 0x22, 0x7F, 0x08};
+    check(!decode_tape_part(broken) && !decode_tape_answer(broken), "the tape's messages: a cut one is not read");
+}
+
 // The level crossings the interlocking runs (revision 7): there and back, a change small, what a newer server
 // adds left.
 void level_crossings() {
-    check(revision == 7 && level_crossings_revision == 7 && message_name(static_cast<std::uint32_t>(MessageType::level_crossings)) == "level_crossings",
-          "revision 7, level_crossings");
+    check(revision == 8 && level_crossings_revision == 7 && message_name(static_cast<std::uint32_t>(MessageType::level_crossings)) == "level_crossings",
+          "revision 8, level_crossings");
     const LevelCrossings m{.whole = true, .crossings = {{.id = 0, .items = {17, 40210}}, {.id = 3, .state = 2, .items = {9}}}};
     const auto back = decode_level_crossings(encode(m));
     check(back && back->whole && back->crossings.size() == 2 && back->crossings[0].id == 0 && back->crossings[0].state == 0 &&
@@ -624,6 +652,7 @@ int main() {
     player_place();
     car_destinations();
     level_crossings();
+    tapes();
     compact();
     if (failures == 0) std::cout << "net v2 tests passed\n";
     return failures == 0 ? 0 : 1;

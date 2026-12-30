@@ -9,6 +9,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <glm/vec3.hpp>
@@ -18,6 +19,7 @@
 #include <openrts/net/placement.hpp>
 #include <openrts/net/play.hpp>
 #include <openrts/net/snapshot.hpp>
+#include <openrts/net/v2/messages.hpp>
 #include <openrts/net/voice.hpp>
 #include <openrts/net/world.hpp>
 #include <openrts/simulation/crossings.hpp>
@@ -258,6 +260,11 @@ public:
     // docs/mods-api.md §1.4, §6.8, §6.10): those the server sent since the
     // last take (type, body), and ours to it; false when this server takes none.
     [[nodiscard]] std::vector<std::pair<std::uint32_t, net::Bytes>> take_mods_messages();
+    // A speed recorder's tape handed in for decoding (tape_handin.hpp): the
+    // server knows of it at all, a piece of it, the server's answers.
+    [[nodiscard]] bool takes_tapes() const noexcept;
+    bool send_tape_part(const net::v2::TapePart& part);
+    [[nodiscard]] std::vector<net::v2::TapeAnswer> take_tape_answers() { return std::exchange(tape_answers_, {}); }
     bool send_mods_message(std::uint32_t type, const net::Bytes& body);
     // The interlocking's messages of a dispatcher's console (protocol v2,
     // types 48 to 79, net/v2/signalling.hpp; the АРМ's window, arm_console.cpp):
@@ -641,6 +648,7 @@ private:
     std::vector<net::VoiceFrame> voice_in_;
     std::vector<std::pair<double, net::v2::RadioCall>> radio_calls_; // as they came (now()), with the call
     std::vector<std::pair<std::uint32_t, net::Bytes>> mods_in_; // take_mods_messages
+    std::vector<net::v2::TapeAnswer> tape_answers_;
     std::size_t mods_in_bytes_ = 0;
     bool mods_in_full_told_ = false;
     std::vector<std::pair<std::uint32_t, std::string>> signalling_in_; // take_signalling

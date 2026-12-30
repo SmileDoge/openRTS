@@ -48,6 +48,10 @@ instead: `91.231.182.3:800`. It is the same server.
   "Calling: …" on their screens.
 - **Your train is saved:** Esc → "Saves". When you join next time, you
   are offered it back.
+- **The tape for decoding:** the speed recorder's tape is kept by itself. At
+  the trip's end press "Send for decoding" in the window that opens (or
+  Esc → "Exit" on the way): the server checks the tape and shows you what
+  it found; its owner and the dispatchers see it too.
 - In a network game the server sets the time, its speed and the weather:
   your own environment settings are then greyed out.
 

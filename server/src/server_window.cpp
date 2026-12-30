@@ -31,6 +31,7 @@
 #ifdef _WIN32
 #define GLFW_EXPOSE_NATIVE_WIN32
 #include <GLFW/glfw3native.h>
+#include <shellapi.h>
 #endif
 
 #include <imgui.h>
@@ -54,6 +55,7 @@
 #include <openrts/server/spawn_points.hpp>
 #include <openrts/simulation/electrification.hpp>
 #include <openrts/simulation/track_traveller.hpp>
+#include <openrts/tape/report_view.hpp>
 #include <openrts/trackmap/track_map.hpp>
 #include <openrts/ui/cargo_text.hpp>
 #include <openrts/ui/fonts.hpp>
@@ -352,6 +354,7 @@ struct StartForm {
     bool udp_positions = false; // ServerOptions::udp_positions (experimental)
     bool voice = true; // ServerOptions::voice
     bool record_voice = false; // SessionSettings::record_voice
+    bool tapes = true;         // SessionSettings::tapes
     bool packet_dump = false;  // SessionSettings::packet_dump
     bool protocol2 = true;     // SessionSettings::protocol 2 (off: 1, RTS's)
     char mods[512]{};          // SessionSettings::mods: the script mods' ids, by spaces
@@ -413,6 +416,7 @@ struct StartForm {
                 else if (key == "udp_positions") udp_positions = value == "1";
                 else if (key == "voice") voice = value == "1";
                 else if (key == "record_voice") record_voice = value == "1";
+                else if (key == "tapes") tapes = value != "0";
                 else if (key == "packet_dump") packet_dump = value == "1";
                 else if (key == "protocol") protocol2 = value != "1";
                 else if (key == "mods") std::snprintf(mods, sizeof mods, "%s", value.c_str());
@@ -434,7 +438,7 @@ struct StartForm {
             << "\nweather_dynamic=" << (weather_dynamic ? 1 : 0) << "\nfast_positions=" << (fast_positions ? 1 : 0) 
             << "\nphysical_air=" << (physical_air ? 1 : 0) << "\nderailment=" << (derailment ? 1 : 0) << "\nrelease_delay=" << (release_delay ? 1 : 0) << "\nsignalling_route=" << (signalling_route ? 1 : 0) << "\nsignalling_compare=" << (signalling_compare ? 1 : 0)
             << "\nudp_positions=" << (udp_positions ? 1 : 0) << "\nvoice=" << (voice ? 1 : 0)
-            << "\nrecord_voice=" << (record_voice ? 1 : 0) << "\npacket_dump=" << (packet_dump ? 1 : 0) << "\nprotocol=" << (protocol2 ? 2 : 1)
+            << "\nrecord_voice=" << (record_voice ? 1 : 0) << "\ntapes=" << (tapes ? 1 : 0) << "\npacket_dump=" << (packet_dump ? 1 : 0) << "\nprotocol=" << (protocol2 ? 2 : 1)
             << "\nmods=" << mods << "\nmods_watch=" << (mods_watch ? 1 : 0) << "\nnative_modules=" << (native_modules ? 1 : 0)
             << "\nprecipitation=" << static_cast<int>(weather_effects.strength) << "\nprecipitation_amount=" << weather_effects.amount
             << "\nwind=" << static_cast<int>(weather_effects.wind) << "\nwind_speed=" << weather_effects.wind_speed << "\nwind_from=" << weather_effects.wind_from << '\n';
@@ -584,12 +588,17 @@ public:
         panel(tr("Signals"), "signals", [&] { signals_tab(); });
         panel(tr("Players"), "players", [&] { players_tab(); });
         panel(tr("Industry"), "industry", [&] { industry_tab(); });
-        // A layout kept from before this panel was: beside the industry's.
-        if (const auto* beside = ImGui::FindWindowByName(window_name("industry").c_str()); beside && beside->DockId != 0)
-            ImGui::SetNextWindowDockID(beside->DockId, ImGuiCond_FirstUseEver);
+        // A layout kept from before these panels were: beside the industry's.
+        const auto beside_industry = [] {
+            if (const auto* beside = ImGui::FindWindowByName(window_name("industry").c_str()); beside && beside->DockId != 0)
+                ImGui::SetNextWindowDockID(beside->DockId, ImGuiCond_FirstUseEver);
+        };
+        beside_industry();
         panel(tr("Train points"), "spawn", [&] { spawn_tab(); });
+        beside_industry();
+        panel(tr("Tapes"), "tapes", [&] { tapes_tab(); });
         panel(tr("Time and weather"), "clock", [&] { clock_tab(); });
-        // OPENRTS_SERVER_TAB=power|mods|clock|spawn|routes (automated captures): that panel
+        // OPENRTS_SERVER_TAB=power|mods|clock|spawn|tapes|routes (automated captures): that panel
         // shown first (the line on the map; the mods' settings open; routes:<train's id>: it picked).
         static const std::string first_tab = [] {
             const char* tab = std::getenv("OPENRTS_SERVER_TAB");
@@ -617,7 +626,7 @@ public:
                 if (test->put) finish_placement();
             }
         }
-        if (frames_ == 1 && (first_tab == "power" || first_tab == "mods" || first_tab == "clock" || first_tab == "spawn")) show_tab(first_tab);
+        if (frames_ == 1 && (first_tab == "power" || first_tab == "mods" || first_tab == "clock" || first_tab == "spawn" || first_tab == "tapes")) show_tab(first_tab);
         if (first_tab.rfind("routes", 0) == 0) {
             if (frames_ == 1) show_tab("routes");
             if (selected_train_ == 0 && first_tab.size() > 7) selected_train_ = static_cast<std::uint32_t>(std::atoi(first_tab.c_str() + 7));
@@ -646,7 +655,7 @@ public:
         ImGuiID map = 0;
         ImGui::DockBuilderSplitNode(right, ImGuiDir_Down, 0.32f, &bottom, &map);
         for (const char* id : {"trains", "routes", "signals", "players"}) ImGui::DockBuilderDockWindow(window_name(id).c_str(), left);
-        for (const char* id : {"log", "clock", "industry", "spawn", "power", "retarders", "mods"}) ImGui::DockBuilderDockWindow(window_name(id).c_str(), bottom);
+        for (const char* id : {"log", "clock", "industry", "spawn", "tapes", "power", "retarders", "mods"}) ImGui::DockBuilderDockWindow(window_name(id).c_str(), bottom);
         ImGui::DockBuilderDockWindow(window_name("map").c_str(), map);
         if (auto* node = ImGui::DockBuilderGetNode(map))
             node->LocalFlags |= ImGuiDockNodeFlags_NoTabBar | ImGuiDockNodeFlags_NoWindowMenuButton | ImGuiDockNodeFlags_NoCloseButton;
@@ -662,6 +671,7 @@ public:
                             : id == "players"   ? tr("Players")
                             : id == "industry"  ? tr("Industry")
                             : id == "spawn"     ? tr("Train points")
+                            : id == "tapes"     ? tr("Tapes")
                             : id == "clock"     ? tr("Time and weather")
                             : id == "power"     ? tr("Power supply")
                             : id == "retarders" ? tr("Track retarders")
@@ -3427,6 +3437,31 @@ private:
         }
     }
 
+    // The speed recorder tapes the drivers handed in (tape_desk.hpp).
+    void tapes_tab() {
+        auto& desk = s_.tapes();
+        bool taking = desk.taking();
+        if (ui::wrapped_checkbox(tr("Take the drivers' tapes for decoding"), &taking)) desk.take(taking);
+        if (!desk.entries().empty()) {
+            ImGui::SameLine();
+            if (ImGui::SmallButton(tr("Open the folder"))) {
+#ifdef _WIN32
+                ShellExecuteW(nullptr, L"open", desk.folder().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+#endif
+            }
+        }
+        if (const auto waiting = desk.waiting(); waiting > 0) ImGui::TextUnformatted(trf("being decoded: %zu", waiting).c_str());
+        if (desk.entries().empty()) {
+            ImGui::TextUnformatted(tr("No tapes yet."));
+            return;
+        }
+        std::vector<tape::HandedTape> rows;
+        for (auto e = desk.entries().rbegin(); e != desk.entries().rend(); ++e)
+            rows.push_back({.id = e->id, .driver = e->driver, .when = tape::received_text(e->received), .train_number = e->train_number, .report = &e->report});
+        if (tape_ == 0 && std::getenv("OPENRTS_SERVER_TAB")) tape_ = rows.front().id;
+        tape::draw_handed_tapes(rows, tape_, tape_facts_);
+    }
+
     void power_tab() {
         auto& game = s_.game();
         const auto* electro = game.electrification();
@@ -3795,6 +3830,8 @@ private:
     int type_ = -1;
     char message_[256]{};
     std::string player_;
+    std::uint32_t tape_ = 0;   // the tape chosen in the tapes' panel
+    bool tape_facts_ = false; // its facts shown too
     bool quit_ = false;
     bool seen_train_ = false;
     // The consist being placed (seen on the map, put when confirmed).
@@ -3895,6 +3932,7 @@ bool draw_form(StartForm& form) {
     ImGui::TextWrapped("%s", form.voice && form.record_voice
                                  ? tr("Each talk an .opus file in voice_records in the server's folder, with a table of the talks' times (talks.csv); the players are told it is recorded.")
                                  : tr("The talks are not kept."));
+    ui::wrapped_checkbox(tr("Take the drivers' tapes for decoding"), &form.tapes);
     ImGui::Checkbox(tr("Packet dump from the start"), &form.packet_dump);
     ImGui::TextWrapped("%s", form.packet_dump
                                  ? tr("Every package in and out into packet_dumps in the server's folder, for taking a game apart (tools/mp-capture/mp_dump.py reads it); no passwords, voice or chat text.")
@@ -4207,6 +4245,7 @@ int run_server_window(SessionSettings settings, const std::vector<std::string>& 
                 chosen.udp_positions = form.udp_positions;
                 chosen.voice = form.voice;
                 chosen.record_voice = form.voice && form.record_voice;
+                chosen.tapes = form.tapes;
                 chosen.packet_dump = form.packet_dump;
                 chosen.protocol = form.protocol2 ? 2 : 1;
                 chosen.max_players = static_cast<std::uint32_t>(form.places);

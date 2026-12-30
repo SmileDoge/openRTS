@@ -47,6 +47,7 @@ openrts-server --route Kuban_RTS --root D:\Games\MDDRTS --port 800 --season summ
 | `--udp-positions` | experimental: those positions by UDP on the same port number where it gets through, else TCP (net.md, "Positions by UDP"; the window's "Positions by UDP (experimental)", the console's `udppos on\|off`). The voice goes so too, a dispatcher's console's as well from protocol revision 6 (2026-12-27, net.md, "Voice at a poor link") |
 | `--no-voice` | no voice between openRTS players and dispatchers, the text chat alone (net.md, "Chat and voice"; the window's "Voice between players and dispatchers", the console's `voice on\|off` at any time) |
 | `--record-voice` | each talk kept, with the times of the talks ("Voice records" below; the window's "Record the voice") |
+| `--no-tapes` | the drivers' tapes are not taken for decoding (tape.md, "Handed in for decoding"; the window's "Take the drivers' tapes for decoding", the console's `tapes on\|off` at any time) |
 | `--packet-dump [file]` | every package in and out written from the start, for taking a game apart ("The packet dump" below; the window's "Packet dump", the console's `packets on\|off`) |
 | `--packet-dump-keep <n>` | how many of a dump's 4 GiB files to keep (4 by default, 0..1000; 0: the dump stops at its limit as before 2026-12-20). "The packet dump" below |
 | `--silence-limit <s>` | a player heard of nothing for so long is let go (45 s by default, 10..600; 2026-12-20). His openRTS learns it from the welcome and waits as long; net.md, "Keep-alive and drops" |
@@ -308,6 +309,9 @@ wgpu-native, which tells the refusal by the frame's status;
   - "Появление поездов" (2026-12-25): the points where freight trains
     appear, each with what it has and what holds it, the chosen one's
     settings and the limit of all ("Points where trains appear").
+  - "Ленты" (2026-12-30): the tapes the drivers handed in, the chosen one's
+    findings, whether they are taken, the button to their folder
+    (`tape.md`, "Handed in for decoding").
   - "Моды" (2026-12-18): the script mods, each with its state, time a
     tick, memory, timers, handlers, errors and last lines, and the buttons
     "Приостановить мод", "Снова запустить мод", "Перезагрузить мод",
@@ -380,6 +384,7 @@ and stopped from its menu ("Traffic").
 | `lean on\|off` | the server's sending without what repeats unchanged (on from the start; net.md, "What the server sends"), or all of it as before 2026-12-25 |
 | `chat <text>` | a line in the openRTS players' and dispatchers' chat from the server (`0x45DF`, net.md, "Chat and voice"); the chat's lines to everyone are in the log |
 | `voice on\|off` | the voice between openRTS players and dispatchers relayed or not; the players are told at once |
+| `tapes [<number>\|on\|off]` | the drivers' tapes handed in and decoded, the newest last; one of them with all that was found; taken or not (tape.md, "Handed in for decoding") |
 | `pause`, `resume` | `0x4616`; nothing goes out while paused, as RTS |
 | `time [HH:MM[:SS]]` | shown or set (`0x460D` to everyone) |
 | `speed [1\|60\|600\|3600]` | how fast the clock runs (1 to 3600): the server's time and its dynamic weather run so; `0x45EF` `openrts_clock` to openRTS players and consoles, who run their clocks alike, and the time again to everyone (RTS's players see it jump at each sync) |
