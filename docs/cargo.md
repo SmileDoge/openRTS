@@ -613,7 +613,9 @@ less of it as the store is full. RTS draws such a transfer as any other.
   model's bounding box in its `.sd` (`ESD_Bounding_Box`), else by the model
   itself (most cargo models name no box), 1000 pieces at most. As many high
   as the object's `Stackable`; `_x3` at the end of the name says it outright
-  (`orts_store_pallet_x3`, 1 to 10). The last come go first.
+  (`orts_store_pallet_x3`, 1 to 10). `_x1` keeps goods in one layer: nearly
+  every object of the build's `RTSObjects.dat` allows three. The last come go
+  first.
 - **The texture** itself is the ground under the goods: any picture copied to
   the route's `TEXTURES` as `orts_store_<cargo>.ace`. Without the file the
   terrain is seen.

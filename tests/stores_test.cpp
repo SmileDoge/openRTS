@@ -131,6 +131,8 @@ void test_what(const Made& made) {
           "pallets by the box of their .sd, one high");
     const auto high = made.stores({ground("pallet_x3", 10.0f, 5.0f)});
     check(high.size() == 1 && high[0].tiers == 3 && high[0].most() == 105, "three high by the name");
+    const auto low = made.stores({ground("crate2_x1", 20.0f, 12.0f)});
+    check(low.size() == 1 && low[0].cargo == "Crate2" && low[0].tiers == 1, "one high by the name, though the object may be stacked");
 
     const auto model = made.stores({ground("coal_heap2", 25.0f, 45.0f)});
     check(model.size() == 1 && model[0].look == Store::Look::heap_shape && model[0].cargo == "coal" && near_to(model[0].tall, 6.0) && model[0].capacity > 0.0,
