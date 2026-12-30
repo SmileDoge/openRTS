@@ -449,6 +449,58 @@ void CargoView::scan(const std::vector<renderer::StreamedInstance>& visible, con
     }
 }
 
+namespace {
+
+// What a car carries, by kinds' ids and cargo objects' (industry::StoreLoad).
+[[nodiscard]] std::vector<industry::StoreLoad> loads_of(const formats::CargoKinds& kinds, const simulation::CarCargo& cargo) {
+    std::vector<industry::StoreLoad> out;
+    for (const auto& load : cargo.loads()) {
+        std::string id = load.object;
+        if (id.empty()) {
+            const auto* kind = kinds.find(load.cargo);
+            if (!kind && !load.own()) continue;
+            id = kind ? kind->id : std::string(industry::unnamed_load);
+        }
+        out.push_back({.cargo = std::move(id), .mass = load.mass});
+    }
+    return out;
+}
+
+// A works out of a cargo loads again once it has made this much, kg: not a
+// few kilograms at a time as they come.
+constexpr double works_again = 5000.0;
+
+} // namespace
+
+std::optional<std::size_t> CargoView::works_at(const Key& key) const {
+    return works_ ? works_->at(std::get<0>(key), std::get<1>(key), std::get<2>(key)) : std::nullopt;
+}
+
+std::optional<double> CargoView::works_stock(const Key& key, const std::string_view cargo) const {
+    const auto works = works_at(key);
+    const auto of = works ? works_->cargo(*works, cargo) : std::nullopt;
+    return of ? std::optional(works_->works()[*works].cargoes[*of].mass) : std::nullopt;
+}
+
+std::vector<std::size_t> CargoView::works_on() const {
+    std::vector<std::size_t> out;
+    if (!works_) return out;
+    for (const auto& [key, place] : pickups_) {
+        if (!place.seen || !place.pickup || place.pickup->state() == simulation::PickupState::off) continue;
+        if (const auto works = works_at(key); works && std::find(out.begin(), out.end(), *works) == out.end()) out.push_back(*works);
+    }
+    // A crane's, its window open.
+    if (const auto works = window_ ? works_at(window_->pickup) : std::nullopt; works && std::find(out.begin(), out.end(), *works) == out.end()) out.push_back(*works);
+    return out;
+}
+
+void CargoView::changed(const Key& key, TrainView& trains, const std::size_t unit, const std::size_t car, const std::vector<industry::StoreLoad>& before) {
+    trains.cargo_changed(unit, car, key);
+    const auto works = works_at(key);
+    const auto* cargo = works ? trains.car_cargo(unit, car) : nullptr;
+    if (cargo) (void)works_->worked(*works, before, loads_of(catalog_.kinds, *cargo));
+}
+
 void CargoView::say_state(Place& place, TrainView& trains) {
     const auto state = place.pickup->state();
     if (state == place.said_state) return;
@@ -635,6 +687,13 @@ void CargoView::update(float elapsed, const std::vector<renderer::StreamedInstan
         }
         // OPENRTS_CARGO_DEBUG_SPEED (automated runs): the pickups' pace scaled.
         static const float pace = std::getenv("OPENRTS_CARGO_DEBUG_SPEED") ? static_cast<float>(std::atof(std::getenv("OPENRTS_CARGO_DEBUG_SPEED"))) : 1.0f;
+        // A works' pickup: as much as the works has.
+        const auto works = works_at(key);
+        std::vector<std::vector<industry::StoreLoad>> before(works ? cars.size() : 0);
+        for (std::size_t i = 0; i < before.size(); ++i)
+            if (cars[i].cargo) before[i] = loads_of(catalog_.kinds, *cars[i].cargo);
+        if (const auto stock = works && pickup.cargo() ? works_stock(key, pickup.cargo()->id) : std::nullopt)
+            pickup.set_stock(pickup.state() == simulation::PickupState::empty && *stock < works_again ? 0.0f : static_cast<float>(*stock));
         const auto step = pickup.step(elapsed * pace, seen);
         // The cars it serves are its own this frame: no later pickup takes them.
         for (const auto& served : pickup.served()) claimed.insert(served.car);
@@ -707,7 +766,7 @@ void CargoView::update(float elapsed, const std::vector<renderer::StreamedInstan
             const auto& c = cars[static_cast<std::size_t>(work.car)];
             // Each car's new load to the network (0x461C), from the one
             // computer that loads its train.
-            if (work.volume != 0.0f) trains.cargo_changed(c.unit, c.car);
+            if (work.volume != 0.0f) changed(key, trains, c.unit, c.car, works ? before[static_cast<std::size_t>(work.car)] : std::vector<industry::StoreLoad>{});
             // The activity window's line for it.
             if (work.volume == 0.0f && !work.engine) continue;
             Activity a;
@@ -1082,6 +1141,13 @@ std::vector<CargoView::Offer> CargoView::offers(const Place& place) const {
         label(offer, catalog_.name(kind));
         result.push_back(std::move(offer));
     };
+    // A works' own cargoes at the top of its crane's list.
+    const auto own_first = [&] {
+        if (!window_ || !works_at(window_->pickup)) return;
+        std::stable_partition(result.begin(), result.end(), [&](const Offer& offer) {
+            return (offer.object || offer.kind) && works_stock(window_->pickup, offer.object ? offer.object->id : offer.kind->id).has_value();
+        });
+    };
     if (!d.table.empty()) {
         for (const auto& item : d.table) {
             if (item.object.empty()) {
@@ -1099,6 +1165,7 @@ std::vector<CargoView::Offer> CargoView::offers(const Place& place) const {
             label(offer, object->name);
             result.push_back(std::move(offer));
         }
+        own_first();
         return result;
     }
     // No table: every object and bulk kind of its loading types (RTS's one
@@ -1118,6 +1185,7 @@ std::vector<CargoView::Offer> CargoView::offers(const Place& place) const {
             if (kind.loading & formats::cargo_pile) bulk(kind, 10000.0f);
         }
     }
+    own_first();
     return result;
 }
 
@@ -1136,10 +1204,19 @@ void CargoView::load_selected(Place& place, TrainView& trains) {
     auto* cargo = trains.car_cargo(unit, car);
     if (!cargo) return;
     const auto& offer = all[static_cast<std::size_t>(w.item)];
-    const float mass = std::clamp(w.weight_t * 1000.0f, 1.0f, (std::max)(offer.mass_maximum, offer.mass));
+    float mass = std::clamp(w.weight_t * 1000.0f, 1.0f, (std::max)(offer.mass_maximum, offer.mass));
+    // A works' cargo: no more than it has.
+    const auto stock = offer.object || offer.kind ? works_stock(w.pickup, offer.object ? offer.object->id : offer.kind->id) : std::nullopt;
+    if (stock && *stock < (offer.object ? mass : 1.0f)) {
+        trains.say(tr("The pickup is out of cargo"));
+        return;
+    }
+    if (stock && !offer.object) mass = (std::min)(mass, static_cast<float>(*stock));
+    const auto had = loads_of(catalog_.kinds, *cargo);
     if (offer.object) {
         const bool many = (offer.object->loading & (formats::cargo_stack | formats::cargo_box)) != 0;
-        const int count = many ? (std::max)(1, w.amount) : 1;
+        int count = many ? (std::max)(1, w.amount) : 1;
+        if (stock) count = (std::min)(count, static_cast<int>(*stock / mass));
         std::string why;
         std::vector<int> before;
         for (const auto& load : cargo->loads()) before.push_back(load.count);
@@ -1154,7 +1231,7 @@ void CargoView::load_selected(Place& place, TrainView& trains) {
             }
             const bool known = std::any_of(lowering_.begin(), lowering_.end(), [&](const Lowering& l) { return l.unit == unit && l.car == car; });
             if (!known) lowering_.push_back({.pickup = window_->pickup, .unit = unit, .car = car, .drop = 6.0f});
-            trains.cargo_changed(unit, car);
+            changed(w.pickup, trains, unit, car, had);
             place.pickup->take(mass * static_cast<float>(placed));
             trains.say(trf("Loaded: %s x%d", offer.object->name.c_str(), placed));
         }
@@ -1162,7 +1239,7 @@ void CargoView::load_selected(Place& place, TrainView& trains) {
     } else if (offer.kind && offer.kind->density > 0.0f) {
         const float moved = cargo->move_bulk(*offer.kind, mass / offer.kind->density, w.area);
         if (moved > 0.0f) {
-            trains.cargo_changed(unit, car);
+            changed(w.pickup, trains, unit, car, had);
             place.pickup->take(moved * offer.kind->density);
             trains.say(trf("Loaded: %s, %.1f t", catalog_.name(*offer.kind).c_str(), moved * offer.kind->density * 0.001f));
             place.triggers.push_back(crane_trigger(formats::cargo_pile, false));
@@ -1177,6 +1254,7 @@ void CargoView::unload_selected(Place& place, TrainView& trains, const std::opti
     const auto& [unit, car] = w.cars[static_cast<std::size_t>(w.car)];
     auto* cargo = trains.car_cargo(unit, car);
     if (!cargo) return;
+    const auto had = loads_of(catalog_.kinds, *cargo);
     // What goes up on the crane's rope (objects; bulk is grabbed away).
     const auto lift = [&](const simulation::CarLoad& load) {
         if (load.object.empty()) {
@@ -1210,7 +1288,7 @@ void CargoView::unload_selected(Place& place, TrainView& trains, const std::opti
         }
         cargo->unload_all(w.area);
     }
-    trains.cargo_changed(unit, car);
+    changed(w.pickup, trains, unit, car, had);
     w.loaded = -1;
 }
 

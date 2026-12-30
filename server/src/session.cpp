@@ -199,6 +199,7 @@ std::unique_ptr<ServerSession> ServerSession::start(SessionSettings settings, st
     s.game_->set_content(&route.vfs(), route.route_path(), &route.route_database());
     s.game_->set_industries(route.industries());
     s.game_->set_stores(route.stores());
+    s.game_->set_works(route.works());
     {
         // The journal names the signals as the route database does (any
         // item of a named signal object).
@@ -236,6 +237,8 @@ std::unique_ptr<ServerSession> ServerSession::start(SessionSettings settings, st
     s.industry_saved_ = game.industry().changes();
     if (const auto line = load_stores_file(game, route); !line.empty()) lines.push_back(line);
     s.stores_saved_ = game.stores().text();
+    if (const auto line = load_works_file(game, route); !line.empty()) lines.push_back(line);
+    s.works_saved_ = game.works().text();
     s.spawn_points_ = std::make_unique<SpawnPoints>(game, SpawnPoints::Route::of(route));
     if (const auto line = s.spawn_points_->load(); !line.empty()) lines.push_back(line);
     if (!settings.mods.empty()) s.start_mods(lines);
@@ -758,6 +761,7 @@ ServerSession::~ServerSession() {
     if (game_ && route_ && settings_.autosave_minutes > 0.0) (void)autosave_placement(*game_, *route_);
     if (game_ && route_ && game_->industry().changes() != industry_saved_) (void)save_industry(*game_, *route_);
     if (game_ && route_ && game_->stores().text() != stores_saved_) (void)save_stores_file(*game_, *route_);
+    if (game_ && route_ && game_->works().text() != works_saved_) (void)save_works_file(*game_, *route_);
     // Protocol v2's goodbye, a moment to go out before the sockets shut.
     if (game_ && game_->farewell() > 0) std::this_thread::sleep_for(std::chrono::milliseconds(200));
     // Before the game: each takes its hook off it as it goes.
@@ -857,17 +861,20 @@ void ServerSession::step(const double now) {
             server_log(problem);
         }
     }
-    // The open stores' stocks, at most once a minute.
-    if (!game_->stores().empty() && now - stores_saved_at_ >= 60.0) {
+    // The open stores' and the works' stocks, at most once a minute.
+    if (now - stores_saved_at_ >= 60.0) {
         stores_saved_at_ = now;
-        if (auto text = game_->stores().text(); text != stores_saved_) {
-            stores_saved_ = std::move(text);
+        const auto save = [&](std::string text, std::string& saved, const auto& write) {
+            if (text == saved) return;
+            saved = std::move(text);
             server_activity(ServerActivity::saving);
-            if (const auto problem = save_stores_file(*game_, *route_); !problem.empty()) {
+            if (const auto problem = write(*game_, *route_); !problem.empty()) {
                 std::cout << problem << std::endl;
                 server_log(problem);
             }
-        }
+        };
+        if (!game_->stores().empty()) save(game_->stores().text(), stores_saved_, save_stores_file);
+        if (!game_->works().empty()) save(game_->works().text(), works_saved_, save_works_file);
     }
     server_activity(ServerActivity::idle);
     const double took = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();

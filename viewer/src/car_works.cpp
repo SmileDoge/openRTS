@@ -80,6 +80,7 @@ void CarWorks::take(std::shared_ptr<const industry::RouteIndustries> route) {
         kept_.clear();
         return;
     }
+    made_ = route;
     own_ = std::make_unique<industry::Destinations>(std::move(route));
     for (const auto& [car, line] : std::exchange(kept_, {}))
         if (auto destination = industry::destination_from(line)) own_->restore(car, std::move(*destination));

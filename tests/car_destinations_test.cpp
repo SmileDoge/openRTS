@@ -4,6 +4,8 @@
 // orders, keeps each car's through cuts, couplings and placements. With an
 // installation: Kuban's industries, a consist of it, the console's command.
 #include <algorithm>
+#include <chrono>
+#include <filesystem>
 #include <iostream>
 #include <map>
 #include <memory>
@@ -160,6 +162,117 @@ void level_crossings() {
           "Eve, who joins then, has them all as they are");
     game.level_crossings_now(std::vector<std::uint8_t>{2, 0, 2});
     check(told(1).size() == 1 && told(2).empty() && told(3).size() == 1, "and the changes after it");
+}
+
+// The works (docs/cargo.md, "Works"): told to who joins, moved by the cars
+// worked at their pickups, run by the server.
+void works_game() {
+    auto network = station();
+    const auto car = wagon();
+    Recorder rec;
+    server::ServerOptions options;
+    options.route_id = "testroute";
+    options.description = server::game_description("TestRoute", 1);
+    options.protocol = 2;
+    server::GameServer game(rec, options, *network, nullptr);
+    const auto industries = made_up(*network);
+    game.set_industries(industries);
+    const auto plan = industry::parse_works("{ works: { Kiln: { places: ['" + trestle + "', '" + quarry + "'], recipes: [{ takes: { gravel: 60 }, gives: { sand: 30, stone: 30 }, minutes: 1 }] } } }");
+    std::vector<std::string> problems;
+    const auto set_up = [&](const industry::WorksPlan& p) { return industry::WorksStocks(industry::set_up_works(p, *industries, &problems)); };
+    if (!plan) {
+        check(false, "the kiln's file");
+        return;
+    }
+    auto known = *plan;
+    known.works[0].recipes[0].gives = {{.cargo = "sand", .mass = 60000.0}}; // stone is openRTS's own kind: not in a made-up game
+    game.set_works(set_up(known));
+    check(problems.empty() && game.works().works().size() == 1, "the kiln stands");
+    std::string error;
+    double now = 0.0;
+    std::uint64_t pings = 0;
+    game.tick(now);
+    const auto pass = [&](const double seconds) {
+        for (double t = 0.0; t < seconds; t += 0.25) {
+            game.tick(now += 0.25);
+            // Both are heard: a silent one is let go after 45 s.
+            for (const server::ConnectionId c : {1, 2}) game.received_message(c, static_cast<std::uint32_t>(MessageType::ping), net::v2::encode(net::v2::Ping{.sequence = ++pings}));
+        }
+    };
+    const auto told = [&](const server::ConnectionId c) {
+        std::vector<net::v2::Works> out;
+        for (const auto& m : rec.messages[c])
+            if (m.type == static_cast<std::uint32_t>(MessageType::works))
+                if (auto read = net::v2::decode_works(m.body)) out.push_back(std::move(*read));
+        rec.messages[c].clear();
+        return out;
+    };
+    const auto join = [&](const server::ConnectionId c, const std::string& nick, const std::uint32_t newest) {
+        game.connected(c, "127.0.0.1:" + std::to_string(c));
+        game.received_message(c, static_cast<std::uint32_t>(MessageType::hello),
+                              net::v2::encode(net::v2::Hello{.oldest = 1, .newest = newest, .program = "test", .nick = nick}));
+        game.received(c, P(net::Package::openrts_hello), net::encode_openrts_hello(net::openrts_player_features));
+        game.received(c, P(net::Package::snapshot), {});
+        game.tick(now += 0.25);
+    };
+    // At the quarry's pickup 1 (z 200): the train stands with its cars about it.
+    const auto a = game.add_train(rake(car, {u"t\\gondola.wag", u"t\\gondola.wag"}, 220.0, 2001), error);
+    check(a.has_value(), "a rake: " + error);
+    if (!a) return;
+    join(1, "Ann", net::v2::revision);
+    join(2, "Bob", 7);
+    {
+        const auto got = told(1);
+        const auto all = got.empty() || !got.back().whole ? std::nullopt : industry::WorksStocks::from_whole(*got.back().whole);
+        check(all && all->works().size() == 1 && all->works()[0].name == "Kiln" && all->works()[0].cargoes.size() == 2, "Ann has the works with the world");
+        check(told(2).empty(), "Bob of revision 7: not told");
+    }
+    const auto mass = [&](const std::size_t c) { return game.works().works()[0].cargoes[c].mass; };
+    const auto gravel = formats::CargoKinds{}.find(std::string_view("gravel"))->code;
+    const auto cargo = [&](const std::uint32_t car_index, const float kg, const std::optional<net::OpenrtsCarCargo::Pickup>& pickup) {
+        net::OpenrtsCarCargo c{.train = *a, .car = car_index, .pickup = pickup};
+        if (kg > 0.0f) c.loads.push_back({.cargo = gravel, .area = 1, .volume = kg / 1500.0f, .mass = kg});
+        return net::encode_openrts_car_cargo(c);
+    };
+    check(game.assign(*a, "Ann", error), "Ann drives it: " + error);
+    // Loaded elsewhere (a pickup that is not the works'), then unloaded at its trestle.
+    game.received(1, P(net::Package::car_cargo), cargo(0, 60000.0f, net::OpenrtsCarCargo::Pickup{.uid = 77}));
+    check(mass(0) == 0.0, "loaded at another's pickup: nothing of the works'");
+    game.received(1, P(net::Package::car_cargo), cargo(0, 0.0f, std::nullopt));
+    check(mass(0) == 0.0, "her game says no pickup: no work");
+    game.received(1, P(net::Package::car_cargo), cargo(0, 60000.0f, net::OpenrtsCarCargo::Pickup{.uid = 77}));
+    game.received(1, P(net::Package::car_cargo), cargo(0, 0.0f, net::OpenrtsCarCargo::Pickup{.uid = 3}));
+    check(std::abs(mass(0) - 60000.0) < 1.0, "unloaded at its trestle: 60 t of gravel there");
+    pass(30.0);
+    check(mass(0) > 20000.0 && mass(0) < 40000.0 && std::abs(mass(0) + mass(1) - 60000.0) < 1.0, "half a minute: about half of it is sand");
+    {
+        const auto got = told(1);
+        check(got.size() >= 25 && !got.back().whole && !got.back().stocks.empty() && got.back().stocks.size() <= 2, "Ann is told once a second: " + std::to_string(got.size()));
+        const auto now_there = static_cast<std::uint64_t>(std::llround(mass(got.back().stocks.back().cargo)));
+        check(got.back().stocks.back().mass == now_there, "what is there now");
+    }
+    pass(60.0);
+    check(mass(0) == 0.0 && std::abs(mass(1) - 60000.0) < 1.0, "all of it");
+    (void)told(1);
+    pass(5.0);
+    check(told(1).empty() && told(2).empty(), "nothing goes on: nothing told");
+    // A game from before the works says no pickup: by the car's place.
+    check(game.unassign(*a, error) && game.assign(*a, "Bob", error), "Bob drives it: " + error);
+    game.set_works_stock(0, 0, 100000.0);
+    game.received(2, P(net::Package::car_cargo), cargo(1, 60000.0f, std::nullopt));
+    check(std::abs(mass(0) - 40000.0) < 1.0, "Bob loaded gravel at the works' quarry: 60 t less there: " + std::to_string(mass(0)));
+    // The host changes it: the stock stays, everyone is told anew.
+    known.works[0].recipes[0].seconds = 6000.0;
+    known.works[0].name = "Kiln";
+    game.set_works(set_up(known));
+    check(std::abs(mass(0) - 40000.0) < 1.0, "changed: what it had is there");
+    pass(1.25);
+    const auto anew = told(1);
+    check(!anew.empty() && anew.front().whole, "Ann told of all of it again");
+    game.set_works({});
+    pass(1.25);
+    const auto none = told(1);
+    check(!none.empty() && none.front().whole == "[]", "and of none left");
 }
 
 std::string text(const std::vector<server::CarsGoing>& going) {
@@ -490,15 +603,67 @@ void content(const std::string& root) {
     check(one.find(ui::cars_destination_text(0, "", "")) != std::string::npos, "a car's own: " + one);
 }
 
+// The host's own works: written, read again at the next start, set aside; the
+// console's command.
+void content_works(const std::string& root) {
+    const auto data = std::filesystem::temp_directory_path() / ("openrts-works-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::error_code gone;
+    std::string error;
+    bool quit = false;
+    Recorder rec;
+    server::ServerOptions options;
+    options.route_id = "kuban";
+    std::string place;
+    {
+        const auto route = server::ServerRoute::load(core::utf8_path(root), "kuban_rts", error, data);
+        check(route != nullptr, "Kuban: " + error);
+        if (!route) return;
+        check(route->works_plan().works.empty() && !route->works_by_host() && route->works().empty(), "Kuban has no works of its own");
+        server::GameServer game(rec, options, route->network(), nullptr);
+        game.set_industries(route->industries());
+        place = game.work_places().front().key;
+        const industry::WorksPlan::Works mine{.name = "Мой завод",
+                                              .places = {place},
+                                              .recipes = {{.takes = {{.cargo = "coal", .mass = 60000.0}}, .gives = {{.cargo = "sand", .mass = 50000.0}}, .seconds = 600.0}},
+                                              .stock = {{.cargo = "sand", .mass = 20000.0}}};
+        check(route->set_works(std::vector{mine}).empty() && route->works_by_host(), "the host's works written");
+        std::vector<std::string> problems;
+        game.set_works(route->works(&problems));
+        check(problems.empty() && game.works().works().size() == 1, "and stands" + (problems.empty() ? std::string() : ": " + problems.front()));
+        check(server::run_command(game, *route, "works", quit).find("Мой завод") != std::string::npos, "the console shows it");
+        (void)server::run_command(game, *route, "works 1 coal 35", quit);
+        check(!game.works().empty() && std::abs(game.works().works()[0].cargoes[0].mass - 35000.0) < 1.0, "and gives it coal");
+        check(server::run_command(game, *route, "works 1 gravel 35", quit).find("gravel") != std::string::npos, "a cargo it has nothing to do with: said");
+        check(server::run_command(game, *route, "works places", quit).find(place) != std::string::npos, "the places by their keys");
+        check(server::save_works_file(game, *route).empty(), "its stock written");
+    }
+    {
+        const auto route = server::ServerRoute::load(core::utf8_path(root), "kuban_rts", error, data);
+        if (!route) return;
+        check(route->works_by_host() && route->works_plan().works.size() == 1 && route->works_plan().works[0].places == std::vector{place}, "there at the next start");
+        server::GameServer game(rec, options, route->network(), nullptr);
+        game.set_industries(route->industries());
+        game.set_works(route->works());
+        (void)server::load_works_file(game, *route);
+        check(!game.works().empty() && std::abs(game.works().works()[0].cargoes[0].mass - 35000.0) < 1.0 && std::abs(game.works().works()[0].cargoes[1].mass - 20000.0) < 1.0,
+              "with what it had");
+        check(route->set_works(std::nullopt).empty() && !route->works_by_host() && route->works().empty(), "the route's again: none");
+        check(std::filesystem::exists(route->industry_folder() / "works.old.json5") && !std::filesystem::exists(route->industry_folder() / "works.json5"), "the host's set aside");
+    }
+    std::filesystem::remove_all(data, gone);
+}
+
 } // namespace
 
 int main(int argc, char* argv[]) {
     ui::set_ui_language(ui::UiLanguage::english);
     if (argc > 1) {
         content(argv[1]);
+        content_works(argv[1]);
     } else {
         network_game();
         level_crossings();
+        works_game();
         full_by_weight();
         loaded_files();
         route_without();

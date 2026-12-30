@@ -21,6 +21,7 @@
 #include <openrts/core/vfs.hpp>
 #include <openrts/formats/route_world.hpp>
 #include <openrts/industry/stores.hpp>
+#include <openrts/industry/works.hpp>
 #include <openrts/renderer/frustum.hpp>
 #include <openrts/renderer/model_assets.hpp>
 #include <openrts/renderer/model_library.hpp>
@@ -49,7 +50,8 @@ public:
     }
 
     // --- Single player: once a second, what the cars took and gave.
-    void step(double elapsed, const TrainView& trains);
+    // `works`: the route's, whose own stores are as full as they have in stock.
+    void step(double elapsed, const TrainView& trains, const industry::WorksStocks* works);
     // Kept in a saved game: "" none; whether the stores are read yet or not.
     [[nodiscard]] std::string save() const;
     void restore(const std::string& text);

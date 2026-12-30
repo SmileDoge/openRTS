@@ -225,6 +225,9 @@ struct OpenrtsCarAction {
 // mass kg as the sender's file has it. A program from before reads the loads
 // and stops: the car is loaded for it as its file says, whatever is left. No
 // such tail: the sender does not know of it, the file's own cargo is whole.
+// And, since 2026-12-30, by which pickup the loads were changed (a works'
+// stock goes by it; docs/cargo.md, "Works"): u8 'p', u8 version 1, i32 x and
+// i32 z of its tile, u32 its UiD. A program from before reads no further.
 struct OpenrtsCarCargo {
     std::uint32_t train{}, car{};
     struct Load {
@@ -241,6 +244,11 @@ struct OpenrtsCarCargo {
         float volume{}, mass{}, whole{};
     };
     std::optional<Own> own;
+    struct Pickup {
+        std::int32_t tile_x{}, tile_z{};
+        std::uint32_t uid{};
+    };
+    std::optional<Pickup> pickup;
 };
 [[nodiscard]] Bytes encode_openrts_car_cargo(const OpenrtsCarCargo& cargo);
 // nullopt: not openRTS's (RTS's own body) or broken.

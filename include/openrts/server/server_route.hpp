@@ -22,6 +22,7 @@
 #include <openrts/formats/train_path.hpp>
 #include <openrts/industry/load.hpp>
 #include <openrts/industry/stores.hpp>
+#include <openrts/industry/works.hpp>
 #include <openrts/net/snapshot.hpp>
 #include <openrts/server/station_routes.hpp>
 #include <openrts/simulation/electrification.hpp>
@@ -187,6 +188,15 @@ public:
     // nearest place where cars are worked, "" none near.
     [[nodiscard]] const std::shared_ptr<const std::vector<industry::Store>>& stores() const noexcept { return stores_; }
     [[nodiscard]] const std::vector<std::string>& store_places() const noexcept { return store_places_; }
+    // Its works (docs/cargo.md, "Works"): the route's own file's, or the
+    // host's instead of them all once he has changed any (works.json5 in
+    // industry_folder). `problems`: those left out, and why.
+    [[nodiscard]] const industry::WorksPlan& works_plan() const noexcept { return works_plan_; }
+    [[nodiscard]] bool works_by_host() const noexcept { return works_by_host_; }
+    [[nodiscard]] industry::WorksStocks works(std::vector<std::string>* problems = nullptr) const;
+    // The host's, written; without: the route's own again, the host's file
+    // kept as works.old.json5. "" or why not.
+    std::string set_works(std::optional<std::vector<industry::WorksPlan::Works>> works);
     // How the signals' modes were set at the load (from the route database).
     [[nodiscard]] const std::string& signal_modes() const noexcept { return signal_modes_; }
     // The route database the server writes and reads first:
@@ -253,6 +263,8 @@ private:
     std::shared_ptr<const industry::RouteIndustries> industries_;
     std::shared_ptr<const std::vector<industry::Store>> stores_;
     std::vector<std::string> store_places_;
+    industry::WorksPlan route_works_, works_plan_; // the route's own; those that are
+    bool works_by_host_ = false;
     std::vector<std::string> notes_;
 };
 

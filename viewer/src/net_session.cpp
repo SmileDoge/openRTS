@@ -1085,6 +1085,12 @@ void NetSession::v2_messages(const double t) {
                 stores_changed_ = true;
             }
             break;
+        case MessageType::works:
+            if (auto told = net::v2::decode_works(message.body)) {
+                if (told->whole) works_.clear();
+                works_.push_back(std::move(*told));
+            }
+            break;
         case MessageType::mod_event:
         case MessageType::mod_event_latest:
         case MessageType::mod_list:
@@ -3048,7 +3054,9 @@ void NetSession::send_states(TrainView& trains, const double t) {
     for (const auto& change : trains.take_cargo_changes(t)) {
         const auto sid = server_train(change.train);
         if (!sid) continue;
-        const auto cargo = net::car_cargo_of(sid, static_cast<std::uint32_t>(change.car), change.loads);
+        auto cargo = net::car_cargo_of(sid, static_cast<std::uint32_t>(change.car), change.loads);
+        if (change.pickup)
+            cargo.pickup = {.tile_x = std::get<0>(*change.pickup), .tile_z = std::get<1>(*change.pickup), .uid = std::get<2>(*change.pickup)};
         connection_->send(net::id(net::Package::car_cargo), net::encode_openrts_car_cargo(cargo), 0, stamp(sid));
     }
     // Car menu items done here, on any train (0x45FE).

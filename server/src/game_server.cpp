@@ -738,6 +738,34 @@ struct GameServer::Impl {
         const auto& place = stores.stores()[i].place;
         return {.tile_x = place.tile_x, .tile_z = place.tile_z, .uid = place.uid, .share = static_cast<std::uint32_t>(std::lround(stores.share(i) * 1000.0))};
     }
+    // The route's works (set_works); each stock as last told to the players,
+    // kg; whether they were told of the works at all.
+    industry::WorksStocks works;
+    std::vector<std::vector<std::uint64_t>> works_told;
+    bool works_whole_told = true;
+    double works_at = -1.0;
+    std::vector<bool> works_stores; // by open store: a works' own
+    [[nodiscard]] static std::vector<industry::StoreLoad> store_loads(const std::span<const IndustryStats::Load> loads) {
+        std::vector<industry::StoreLoad> out;
+        for (const auto& load : loads) out.push_back({.cargo = load.cargo, .mass = load.mass_kg});
+        return out;
+    }
+    // Car `car` of the train had `before` on it and has `now`: at the pickup
+    // its player's game names, or (a game from before 2026-12-30) by the
+    // nearest of a works.
+    void work_works(const Train& t, const std::uint32_t car, const std::optional<net::OpenrtsCarCargo::Pickup>& pickup, const bool may_name,
+                    const std::span<const IndustryStats::Load> before, const std::span<const IndustryStats::Load> now) {
+        if (works.empty()) return;
+        if (pickup) {
+            if (const auto at = works.at(pickup->tile_x, pickup->tile_z, pickup->uid)) (void)works.worked(*at, store_loads(before), store_loads(now));
+            return;
+        }
+        if (may_name || !t.run.train || !t.run.train->placed()) return;
+        const auto centres = t.run.train->car_centres();
+        if (car >= centres.size()) return;
+        const auto at = centres[car].pose();
+        (void)works.worked_near(at.tile_x * simulation::tile_size + at.x, at.tile_z * simulation::tile_size + at.z, store_loads(before), store_loads(now));
+    }
     // Car `car` of the train had `before` on it and has `now`.
     void work_stores(const Train& t, const std::uint32_t car, const std::span<const IndustryStats::Load> before,
                      const std::span<const IndustryStats::Load> now) {
@@ -3123,6 +3151,9 @@ void GameServer::send_world(User& user_ref) {
         for (std::size_t i = 0; i < impl.stores.stores().size(); ++i) all.stores.push_back(impl.store_now(i));
         transport_.send_message(user->connection, static_cast<std::uint32_t>(net::v2::MessageType::stores), net::v2::encode(all));
     }
+    if (user->connection && !impl.works.empty() && user->revision >= net::v2::works_revision)
+        transport_.send_message(user->connection, static_cast<std::uint32_t>(net::v2::MessageType::works),
+                                net::v2::encode(net::v2::Works{.whole = impl.works.whole()}));
     impl.note(trf("user %s got the world as one message: %zu trains, %zu packages, %zu looks, %zu KB", utf8(user->nick).c_str(), s.trains.size(),
                   world.packages.size(), world.looks.size(), (size + 1023) / 1024));
 }
@@ -3936,6 +3967,7 @@ void GameServer::handle_package(const ConnectionId connection, const std::uint16
                     if (!now->own && !before.empty() && before.front().own) loads.insert(loads.begin(), before.front());
                     impl.industry.set_loads(ids[car].value, loads, utf8(user->nick), before);
                     impl.work_stores(*t, car, before, loads);
+                    impl.work_works(*t, car, now->pickup, user->revision >= net::v2::works_revision, before, loads);
                 }
             }
             std::erase_if(t->record.cargo, [&](const net::Bytes& b) {
@@ -4596,6 +4628,10 @@ void GameServer::tick(const double now) {
         if (impl.destinations && now - impl.destinations_at >= 1.0) {
             impl.destinations_at = now;
             tend_destinations();
+        }
+        if ((!impl.works.empty() || !impl.works_whole_told) && now - impl.works_at >= 1.0) {
+            tend_works(impl.works_at < 0.0 ? 0.0 : now - impl.works_at);
+            impl.works_at = now;
         }
         if (!impl.stores.empty() && now - impl.stores_at >= 1.0) {
             tend_stores(impl.stores_at < 0.0 ? 0.0 : now - impl.stores_at);
@@ -7675,6 +7711,7 @@ void GameServer::tend_destinations() {
 void GameServer::set_stores(std::shared_ptr<const std::vector<industry::Store>> stores) {
     impl_->stores = industry::StoreStocks(std::move(stores));
     impl_->stores_told.assign(impl_->stores.stores().size(), 0xFFFFFFFFu);
+    impl_->works_stores.clear();
 }
 
 const industry::StoreStocks& GameServer::stores() const noexcept { return impl_->stores; }
@@ -7686,6 +7723,7 @@ void GameServer::set_store(const std::size_t store, const double share) { impl_-
 void GameServer::tend_stores(const double seconds) {
     auto& impl = *impl_;
     impl.stores.run(seconds);
+    impl.works_stores = impl.works.fill(impl.stores);
     // What is seen of it: half a hundredth, or its very end.
     net::v2::Stores changed;
     for (std::size_t i = 0; i < impl.stores_told.size(); ++i) {
@@ -7701,6 +7739,53 @@ void GameServer::tend_stores(const double seconds) {
     for (const auto& [_, user] : impl.users) {
         if (user.v2 && user.connection && user.playing && user.revision >= net::v2::stores_revision)
             transport_.send_message(user.connection, static_cast<std::uint32_t>(net::v2::MessageType::stores), body);
+    }
+}
+
+bool GameServer::store_of_works(const std::size_t store) const noexcept { return store < impl_->works_stores.size() && impl_->works_stores[store]; }
+
+void GameServer::set_works(industry::WorksStocks works) {
+    auto& impl = *impl_;
+    if (works.empty() && impl.works.empty()) return;
+    std::string error;
+    if (!impl.works.empty()) (void)works.read(impl.works.text(), error);
+    impl.works = std::move(works);
+    impl.works_told.clear();
+    impl.works_whole_told = false;
+}
+
+const industry::WorksStocks& GameServer::works() const noexcept { return impl_->works; }
+
+bool GameServer::read_works(const std::string_view text, std::string& error) { return impl_->works.read(text, error); }
+
+void GameServer::set_works_stock(const std::size_t works, const std::size_t cargo, const double mass) { impl_->works.set(works, cargo, mass); }
+
+void GameServer::tend_works(const double seconds) {
+    auto& impl = *impl_;
+    impl.works.run(seconds);
+    net::v2::Works changed;
+    const auto& all = impl.works.works();
+    const bool whole = !std::exchange(impl.works_whole_told, true);
+    if (whole) changed.whole = impl.works.whole();
+    impl.works_told.resize(all.size());
+    for (std::size_t w = 0; w < all.size(); ++w) {
+        auto& told = impl.works_told[w];
+        const bool fresh = told.size() != all[w].cargoes.size();
+        told.resize(all[w].cargoes.size());
+        for (std::size_t c = 0; c < told.size(); ++c) {
+            // A hundred kilograms, or its very end.
+            const auto now = static_cast<std::uint64_t>(std::llround(all[w].cargoes[c].mass));
+            const auto difference = now > told[c] ? now - told[c] : told[c] - now;
+            if (!fresh && (difference == 0 || (difference < 100 && now != 0))) continue;
+            told[c] = now;
+            if (!whole) changed.stocks.push_back({.works = static_cast<std::uint32_t>(w), .cargo = static_cast<std::uint32_t>(c), .mass = now});
+        }
+    }
+    if (!changed.whole && changed.stocks.empty()) return;
+    const auto body = net::v2::encode(changed);
+    for (const auto& [_, user] : impl.users) {
+        if (user.v2 && user.connection && user.playing && user.revision >= net::v2::works_revision)
+            transport_.send_message(user.connection, static_cast<std::uint32_t>(net::v2::MessageType::works), body);
     }
 }
 

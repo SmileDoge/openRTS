@@ -775,6 +775,17 @@ void car_cargo_round_trip() {
     rts.u32(3);
     rts.u16(4);
     check(!decode_openrts_car_cargo(rts.take()), "car_cargo: RTS's own body is not openRTS's");
+    // The pickup it was worked at, with the file's own cargo before it or without.
+    for (const bool own : {false, true}) {
+        OpenrtsCarCargo worked{.train = 7, .car = 3};
+        if (own) worked.own = OpenrtsCarCargo::Own{.cargo = 10, .volume = 1.0f, .mass = 1000.0f, .whole = 60000.0f};
+        check(!decode_openrts_car_cargo(encode_openrts_car_cargo(worked))->pickup, "car_cargo: no pickup said");
+        worked.pickup = OpenrtsCarCargo::Pickup{.tile_x = -6151, .tile_z = 14890, .uid = 1368};
+        const auto read = decode_openrts_car_cargo(encode_openrts_car_cargo(worked));
+        check(read && read->pickup && read->pickup->tile_x == -6151 && read->pickup->tile_z == 14890 && read->pickup->uid == 1368 && read->own.has_value() == own
+                  && (!own || read->own->whole == 60000.0f),
+              "car_cargo: the pickup it was worked at");
+    }
 
     // Kept with records through cuts and couplings (2026-12-12).
     const auto at = [](const std::vector<Bytes>& bodies, const std::uint32_t car) -> std::optional<OpenrtsCarCargo> {

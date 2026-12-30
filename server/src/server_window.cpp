@@ -3038,7 +3038,244 @@ private:
         ImGui::TextWrapped("%s", trf("Saved into %s (the installation is not touched).", utf8_path(s_.route().saved_database_path()).c_str()).c_str());
     }
 
-    // The open stores (docs/cargo.md): how full each is, set by the slider.
+    // The works (docs/cargo.md, "Works"): what each makes of what, what it
+    // has (typed anew: so much from now on), and the host's own: added,
+    // changed, removed.
+    void works_part(const ImGuiTableFlags flags) {
+        auto& game = s_.game();
+        if (!game.has_industries()) return;
+        ImGui::SeparatorText(tr("Works"));
+        const auto& all = game.works().works();
+        const auto& plan = s_.route().works_plan().works;
+        // OPENRTS_SERVER_WORKS=<n> (automated captures): the n-th's form open, 0 a new one's.
+        static bool first = true;
+        if (const char* form = std::getenv("OPENRTS_SERVER_WORKS"); form && std::exchange(first, false)) {
+            const auto n = static_cast<std::size_t>(std::strtoul(form, nullptr, 10));
+            if (n >= 1 && n <= plan.size()) works_form_ = WorksForm{.place = n - 1, .works = plan[n - 1]};
+            else works_form_ = WorksForm{.works = {.recipes = {{}}}};
+        }
+        if (works_told_ != &s_.route()) {
+            works_told_ = &s_.route();
+            works_left_out_.clear();
+            (void)s_.route().works(&works_left_out_);
+        }
+        for (std::size_t n = 0; n < plan.size(); ++n) {
+            if (works_form_ && works_form_->place == n) {
+                works_form();
+                continue;
+            }
+            const auto found = std::find_if(all.begin(), all.end(), [&](const auto& one) { return one.name == plan[n].name; });
+            const bool stands = found != all.end();
+            const industry::Works none{.name = plan[n].name};
+            const auto& works = stands ? *found : none;
+            const auto w = static_cast<std::size_t>(found - all.begin());
+            ImGui::PushID(static_cast<int>(n));
+            ImGui::TextUnformatted(works.name.c_str());
+            for (const auto& why : works_left_out_)
+                if (!stands && why.starts_with(works.name + ": ")) ImGui::TextWrapped("%s", trf("left out: %s", why.substr(works.name.size() + 2).c_str()).c_str());
+            for (const auto& recipe : works.recipes) {
+                std::string missing;
+                for (const auto& part : recipe.takes)
+                    if (works.cargoes[part.cargo].mass <= 0.0) missing += (missing.empty() ? "" : ", ") + works_cargo_text(game, works.cargoes[part.cargo]);
+                ImGui::TextWrapped("%s \xE2\x80\x94 %s", recipe_text(game, works, recipe).c_str(),
+                                  missing.empty() ? tr("working") : trf("waits for %s", missing.c_str()).c_str());
+            }
+            if (stands && ImGui::BeginTable("stock", 2, (flags & ~ImGuiTableFlags_ScrollX) | ImGuiTableFlags_NoHostExtendX)) {
+                ImGui::TableSetupColumn(tr("cargo"));
+                ImGui::TableSetupColumn(tr("in stock, t"));
+                ImGui::TableHeadersRow();
+                for (std::size_t c = 0; c < works.cargoes.size(); ++c) {
+                    ImGui::PushID(static_cast<int>(c));
+                    ImGui::TableNextRow();
+                    ImGui::TableNextColumn();
+                    ImGui::TextUnformatted(works_cargo_text(game, works.cargoes[c]).c_str());
+                    ImGui::TableNextColumn();
+                    double tonnes = works.cargoes[c].mass / 1000.0;
+                    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 9.0f);
+                    if (ImGui::InputDouble("##t", &tonnes, 0.0, 0.0, "%.1f", ImGuiInputTextFlags_EnterReturnsTrue)) game.set_works_stock(w, c, tonnes * 1000.0);
+                    ImGui::PopID();
+                }
+                ImGui::EndTable();
+            }
+            if (ImGui::Button(tr("Change it"))) works_form_ = WorksForm{.place = n, .works = plan[n]};
+            ui::same_line_for(tr("Remove"));
+            const bool remove = ImGui::Button(tr("Remove"));
+            ImGui::PopID();
+            if (remove) {
+                auto rest = plan;
+                rest.erase(rest.begin() + static_cast<std::ptrdiff_t>(n));
+                works_form_.reset();
+                change_works(std::move(rest));
+                return; // the works are others now
+            }
+            ImGui::Spacing();
+        }
+        if (works_form_) {
+            if (!works_form_->place) works_form();
+            return;
+        }
+        if (ImGui::Button(tr("Add a works"))) works_form_ = WorksForm{.works = {.recipes = {{}}}};
+        if (s_.route().works_by_host()) {
+            ui::same_line_for(tr("As the route has them"));
+            if (ImGui::Button(tr("As the route has them"))) change_works(std::nullopt);
+        }
+    }
+
+    // The works set anew: written, set up, told to the players.
+    void change_works(std::optional<std::vector<industry::WorksPlan::Works>> works) {
+        auto problem = s_.route().set_works(std::move(works));
+        works_left_out_.clear();
+        s_.game().set_works(s_.route().works(&works_left_out_));
+        for (const auto& one : works_left_out_) problem += (problem.empty() ? "" : "; ") + trf("works: left out: %s", one.c_str());
+        report(problem.empty(), tr("the works are changed"), problem);
+    }
+
+    // A cargo to choose: the groups, the poured kinds, RTSObjects.dat's.
+    [[nodiscard]] std::string works_cargo_name(const std::string& id) const {
+        const auto same = [&](const auto& one) { return core::fold_case(one.id) == core::fold_case(id); };
+        const auto& groups = s_.route().works_plan().groups;
+        if (const auto g = std::find_if(groups.begin(), groups.end(), same); g != groups.end()) return g->name.empty() ? g->id : g->name;
+        const auto& objects = s_.route().industries()->objects;
+        if (s_.route().industries()->kinds.find(std::string_view(id))) return s_.game().cargo_name(id);
+        if (const auto o = std::find_if(objects.begin(), objects.end(), same); o != objects.end()) return o->name;
+        return id;
+    }
+    void works_cargo_combo(std::string& id) {
+        ImGui::SetNextItemWidth((std::min)(ImGui::GetFontSize() * 18.0f, ImGui::GetContentRegionAvail().x * 0.5f));
+        if (!ImGui::BeginCombo("##cargo", id.empty() ? tr("cargo") : works_cargo_name(id).c_str())) return;
+        if (ImGui::IsWindowAppearing()) {
+            works_filter_[0] = 0;
+            ImGui::SetKeyboardFocusHere();
+        }
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        ImGui::InputTextWithHint("##filter", tr("search"), works_filter_, sizeof works_filter_);
+        const auto wanted = core::fold_case(works_filter_);
+        const auto offer = [&](const std::string& one) {
+            const auto name = works_cargo_name(one);
+            if (!wanted.empty() && core::fold_case(name).find(wanted) == std::string::npos && core::fold_case(one).find(wanted) == std::string::npos) return;
+            if (ImGui::Selectable((name + "##" + one).c_str(), core::fold_case(one) == core::fold_case(id))) id = one;
+        };
+        for (const auto& group : s_.route().works_plan().groups) offer(group.id);
+        for (const auto& kind : s_.route().industries()->kinds.all()) offer(kind.id);
+        for (const auto& object : s_.route().industries()->objects) offer(object.id);
+        ImGui::EndCombo();
+    }
+
+    void works_form() {
+        auto& form = *works_form_;
+        auto& works = form.works;
+        ImGui::PushID("works_form");
+        ImGui::SeparatorText(form.place ? tr("Change the works") : tr("A new works"));
+        if (!form.typed) {
+            std::snprintf(form.name, sizeof form.name, "%s", works.name.c_str());
+            form.typed = true;
+        }
+        ImGui::SetNextItemWidth((std::min)(ImGui::GetFontSize() * 22.0f, ImGui::GetContentRegionAvail().x * 0.7f));
+        ImGui::InputText(tr("name"), form.name, sizeof form.name);
+        const auto place_name = [](const RoutePlace& p) { return ui::work_place_text(p.name, p.tracks) + (p.purpose.empty() ? "" : " (" + p.purpose + ")"); };
+        const auto places = s_.game().work_places();
+        ImGui::TextUnformatted(tr("Its places:"));
+        for (std::size_t i = 0; i < works.places.size(); ++i) {
+            ImGui::PushID(static_cast<int>(i));
+            const auto known = std::find_if(places.begin(), places.end(), [&](const auto& p) {
+                return core::fold_case(p.key) == core::fold_case(works.places[i]) || core::fold_case(place_name(p)) == core::fold_case(works.places[i]);
+            });
+            if (ImGui::SmallButton("X")) {
+                works.places.erase(works.places.begin() + static_cast<std::ptrdiff_t>(i));
+                ImGui::PopID();
+                break;
+            }
+            ImGui::SameLine();
+            ImGui::TextUnformatted(known == places.end() ? works.places[i].c_str() : place_name(*known).c_str());
+            ImGui::PopID();
+        }
+        ImGui::SetNextItemWidth((std::min)(ImGui::GetFontSize() * 22.0f, ImGui::GetContentRegionAvail().x * 0.7f));
+        if (ImGui::BeginCombo("##place", tr("add a place"))) {
+            for (const auto& p : places) {
+                if (std::find(works.places.begin(), works.places.end(), p.key) != works.places.end()) continue;
+                ImGui::PushID(static_cast<int>(p.number));
+                if (ImGui::Selectable(place_name(p).c_str())) works.places.push_back(p.key);
+                ImGui::PopID();
+            }
+            ImGui::EndCombo();
+        }
+        const auto parts = [&](std::vector<industry::WorksPlan::Part>& list, const char* title, const char* add) {
+            ImGui::PushID(title);
+            ImGui::TextUnformatted(title);
+            for (std::size_t i = 0; i < list.size(); ++i) {
+                ImGui::PushID(static_cast<int>(i));
+                if (ImGui::SmallButton("X")) {
+                    list.erase(list.begin() + static_cast<std::ptrdiff_t>(i));
+                    ImGui::PopID();
+                    break;
+                }
+                ImGui::SameLine();
+                works_cargo_combo(list[i].cargo);
+                ImGui::SameLine();
+                double tonnes = list[i].mass / 1000.0;
+                ImGui::SetNextItemWidth(ImGui::GetFontSize() * 5.0f);
+                if (ImGui::InputDouble(tr("t"), &tonnes, 0.0, 0.0, "%.1f")) list[i].mass = std::clamp(tonnes, 0.0, 1.0e6) * 1000.0;
+                ImGui::PopID();
+            }
+            if (ImGui::SmallButton(add)) list.push_back({.mass = 60000.0});
+            ImGui::PopID();
+        };
+        for (std::size_t r = 0; r < works.recipes.size(); ++r) {
+            auto& recipe = works.recipes[r];
+            ImGui::PushID(static_cast<int>(r));
+            ImGui::Separator();
+            parts(recipe.takes, tr("Raw material:"), tr("Add what it takes"));
+            parts(recipe.gives, tr("Products:"), tr("Add what it makes"));
+            // Not typed: a car of 60 t in a quarter of an hour.
+            double minutes = (recipe.seconds > 0.0 ? recipe.seconds : industry::usual_seconds(recipe)) / 60.0;
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 5.0f);
+            if (ImGui::InputDouble(tr("minutes for all of it"), &minutes, 0.0, 0.0, "%.1f")) recipe.seconds = std::clamp(minutes, 0.1, 1.0e5) * 60.0;
+            if (works.recipes.size() > 1 && ImGui::SmallButton(tr("Remove the recipe"))) {
+                works.recipes.erase(works.recipes.begin() + static_cast<std::ptrdiff_t>(r));
+                ImGui::PopID();
+                break;
+            }
+            ImGui::PopID();
+        }
+        ImGui::Separator();
+        if (ImGui::SmallButton(tr("One more recipe"))) works.recipes.push_back({});
+        ImGui::Separator();
+        parts(works.stock, tr("In stock at first:"), tr("Add to the stock"));
+        works.name = form.name;
+        if (ImGui::Button(tr("Save"))) save_works_form();
+        ui::same_line_for(tr("Cancel"));
+        if (ImGui::Button(tr("Cancel"))) works_form_.reset();
+        ImGui::PopID();
+    }
+
+    void save_works_form() {
+        auto works = works_form_->works;
+        for (auto& recipe : works.recipes) {
+            for (auto* list : {&recipe.takes, &recipe.gives}) std::erase_if(*list, [](const auto& p) { return p.cargo.empty() || p.mass < 1.0; });
+            if (!(recipe.seconds > 0.0)) recipe.seconds = industry::usual_seconds(recipe);
+        }
+        std::erase_if(works.recipes, [](const auto& r) { return r.takes.empty() && r.gives.empty(); });
+        std::erase_if(works.stock, [](const auto& p) { return p.cargo.empty() || p.mass < 1.0; });
+        auto all = s_.route().works_plan().works;
+        const auto same = std::find_if(all.begin(), all.end(), [&](const auto& w) { return core::fold_case(w.name) == core::fold_case(works.name); });
+        const bool taken = same != all.end() && (!works_form_->place || static_cast<std::size_t>(same - all.begin()) != *works_form_->place);
+        const char* wrong = works.name.empty()      ? tr("the works needs a name")
+                            : taken                 ? tr("there is another works of that name")
+                            : works.places.empty()  ? tr("the works needs a place")
+                            : works.recipes.empty() ? tr("the works needs a cargo with its tonnes")
+                                                    : nullptr;
+        if (wrong) {
+            report(false, wrong, wrong);
+            return;
+        }
+        if (works_form_->place && *works_form_->place < all.size()) all[*works_form_->place] = std::move(works);
+        else all.push_back(std::move(works));
+        works_form_.reset();
+        change_works(std::move(all));
+    }
+
+    // The open stores (docs/cargo.md): how full each is, set by the slider;
+    // a works' own is as full as that has in stock.
     void stores_table(const ImGuiTableFlags flags) {
         auto& game = s_.game();
         const auto& stocks = game.stores();
@@ -3060,7 +3297,8 @@ private:
                 ImGui::TableNextColumn();
                 float percent = static_cast<float>(stocks.share(i) * 100.0);
                 ImGui::SetNextItemWidth(ImGui::GetFontSize() * 10.0f);
-                if (ImGui::SliderFloat("##share", &percent, 0.0f, 100.0f, "%.0f %%", ImGuiSliderFlags_AlwaysClamp)) game.set_store(i, percent / 100.0);
+                if (game.store_of_works(i)) ImGui::Text("%.0f %%", percent);
+                else if (ImGui::SliderFloat("##share", &percent, 0.0f, 100.0f, "%.0f %%", ImGuiSliderFlags_AlwaysClamp)) game.set_store(i, percent / 100.0);
                 ImGui::TableNextColumn();
                 if (const double capacity = stocks.stores()[i].capacity; capacity > 0.0) ImGui::Text("%.0f", stocks.share(i) * capacity / 1000.0);
                 ImGui::PopID();
@@ -3104,6 +3342,7 @@ private:
             ImGui::Text("%.1f", r.tonne_km);
         };
         const auto flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders | ImGuiTableFlags_ScrollX | ImGuiTableFlags_SizingFixedFit;
+        works_part(flags);
         stores_table(flags);
         if (stats.players().empty()) {
             ImGui::TextWrapped("%s", tr("Nothing loaded, unloaded or run yet."));
@@ -3813,6 +4052,17 @@ private:
     // settings as they are typed.
     std::uint32_t selected_point_ = 0, menu_point_ = 0;
     SpawnPoint spawn_form_;
+    // A works being made or changed (works_form).
+    struct WorksForm {
+        std::optional<std::size_t> place; // in the plan; none: a new one
+        industry::WorksPlan::Works works;
+        bool typed = false; // `name` is filled
+        char name[96]{};
+    };
+    std::optional<WorksForm> works_form_;
+    std::vector<std::string> works_left_out_; // "<name>: <why>"
+    const void* works_told_ = nullptr;        // the route they are of
+    char works_filter_[64]{};
     bool spawn_typing_ = false;
     char spawn_name_[96]{};
     char spawn_consists_[128]{};

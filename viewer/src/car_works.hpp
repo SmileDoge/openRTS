@@ -40,6 +40,8 @@ public:
     void take(std::shared_ptr<const industry::RouteIndustries> route);
     // They are here, and the route has some.
     [[nodiscard]] bool chooses() const noexcept { return own_ != nullptr; }
+    // The route's industries, once, when they are made (WorksView::set_up).
+    [[nodiscard]] std::shared_ptr<const industry::RouteIndustries> take_industries() noexcept { return std::exchange(made_, nullptr); }
     struct Train {
         std::uint64_t id{};
         std::vector<industry::Destinations::Car> cars;
@@ -72,6 +74,7 @@ private:
 
     std::future<std::shared_ptr<const industry::RouteIndustries>> loading_;
     std::unique_ptr<industry::Destinations> own_;
+    std::shared_ptr<const industry::RouteIndustries> made_;
     std::map<std::uint64_t, std::string> kept_; // restore()'s before the industries are read
     float since_look_ = 1.0f;
     std::map<std::uint64_t, std::uint64_t> looked_; // by train: its cars and their cargo as last looked at

@@ -314,6 +314,8 @@ public:
     PickupStep step(float dt, std::span<PickupCar> cars);
     // The stock after a crane took `mass` of an item (CargoTable's).
     void take(float mass);
+    // Its stock is somebody else's (a works', industry/works.hpp): as much as this now, kg.
+    void set_stock(const float mass) noexcept { stock_ = mass > 0.0f ? mass : 0.0f; }
     // Its points: PickupPoints, 1 without them (its origin).
     [[nodiscard]] std::size_t point_count() const noexcept;
     // A point's rate, in PickupCapacity's units: its own (openRTS's

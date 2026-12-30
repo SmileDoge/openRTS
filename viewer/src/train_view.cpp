@@ -11862,12 +11862,12 @@ const simulation::CarCargo* TrainView::cargo_of(const std::uint32_t key) const {
     return c.cargo ? &*c.cargo : nullptr;
 }
 
-void TrainView::cargo_changed(const std::size_t unit, const std::size_t car) {
+void TrainView::cargo_changed(const std::size_t unit, const std::size_t car, const std::optional<CargoPickup> pickup) {
     if (unit >= units_.size() || car >= units_[unit].cars.size()) return;
     auto& c = units_[unit].cars[car];
     if (!c.cargo || !c.definition) return;
     c.weigh_cargo();
-    if (units_[unit].train) cargo_dirty_.insert({units_[unit].train->id(), car});
+    if (units_[unit].train) cargo_dirty_[{units_[unit].train->id(), car}] = pickup;
 }
 
 void TrainView::find_car_works(std::shared_ptr<const formats::RouteDatabase> database, std::vector<assets::RoutePickup> pickups) {
@@ -11924,12 +11924,13 @@ std::vector<TrainView::CargoChange> TrainView::take_cargo_changes(const double n
     std::vector<CargoChange> out;
     if (cargo_dirty_.empty() || (cargo_sent_at_ >= 0.0 && now - cargo_sent_at_ < 0.5)) return out;
     cargo_sent_at_ = now;
-    for (const auto& [train, car] : std::exchange(cargo_dirty_, {})) {
+    for (const auto& [key, pickup] : std::exchange(cargo_dirty_, {})) {
+        const auto& [train, car] = key;
         const auto* unit = find_unit(train);
         if (!unit || car >= unit->cars.size() || !unit->cars[car].cargo) continue;
         auto loads = unit->cars[car].cargo->kept();
         for (auto& load : loads) load.arriving = 0, load.lift = 0.0f;
-        out.push_back({train, car, std::move(loads)});
+        out.push_back({train, car, std::move(loads), pickup});
     }
     return out;
 }

@@ -111,6 +111,8 @@ constexpr const char* help_text =
     "  industry [reset]               what each player loaded and unloaded at the pickups, the loaded cars his trains moved,\n"
     "                                 their tonne-km, by cargo; reset: count anew (the old ones kept in a file)\n"
     "  stores [<n> <percent>]         the open stores and how full they are; with a number: store n filled so far\n"
+    "  works [<n> <cargo> <t>]        the works, what they make and have in stock; with numbers: so many tonnes of its cargo\n"
+    "  works places                   the route's places by the names a works' file calls them\n"
     "  destination [<train>]          where the cars go to be loaded and unloaded: the route's places by number, or a train's\n"
     "                                 cars and the places that suit them\n"
     "  destination <train> [car <n>] <place>|none|auto  send the train's cars (or one, from 1) to a place by its number,\n"
@@ -240,6 +242,8 @@ constexpr const char* help_text_ru =
     "                                 вагонов перевезли его поезда и их тонно-километры, по грузам; reset: считать\n"
     "                                 заново (прежнее остаётся в файле)\n"
     "  stores [<n> <percent>]         открытые склады и сколько в них груза; с числом: заполнить склад n настолько\n"
+    "  works [<n> <груз> <т>]         заводы: что из чего делают и что у них есть; с числами: столько тонн этого груза\n"
+    "  works places                   места маршрута под теми именами, какими их называют в файле заводов\n"
     "  destination [<train>]          куда идут вагоны на погрузку и выгрузку: места маршрута по номерам или вагоны поезда\n"
     "                                 и места, которые им подходят\n"
     "  destination <train> [car <n>] <place>|none|auto  послать вагоны поезда (или один, с 1) на место по его номеру,\n"
@@ -1118,6 +1122,45 @@ std::string save_stores_file(const GameServer& server, ServerRoute& route) {
     return write_whole(file, server.stores().text() + "\n") ? std::string() : trf("could not write %s", shown_path(file).c_str());
 }
 
+std::string load_works_file(GameServer& server, ServerRoute& route) {
+    if (server.works().empty()) return {};
+    const auto file = route.industry_folder() / "works_stock.json";
+    std::ifstream in(file, std::ios::binary);
+    if (!in) return {};
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    std::string error;
+    if (!server.read_works(text, error)) return trf("works: %s: %s; all have what they began with", shown_path(file).c_str(), error.c_str());
+    return {};
+}
+
+std::string save_works_file(const GameServer& server, ServerRoute& route) {
+    if (server.works().empty()) return {};
+    const auto folder = route.industry_folder();
+    std::error_code error;
+    std::filesystem::create_directories(folder, error);
+    const auto file = folder / "works_stock.json";
+    return write_whole(file, server.works().text() + "\n") ? std::string() : trf("could not write %s", shown_path(file).c_str());
+}
+
+std::string works_cargo_text(const GameServer& server, const industry::Works::Cargo& cargo) {
+    return cargo.name.empty() ? server.cargo_name(cargo.id) : cargo.name;
+}
+
+std::string recipe_text(const GameServer& server, const industry::Works& works, const industry::Works::Recipe& recipe) {
+    const auto side = [&](const std::vector<industry::Works::Recipe::Part>& parts) {
+        std::string out;
+        for (const auto& part : parts) {
+            char mass[32];
+            std::snprintf(mass, sizeof mass, "%.4g", part.mass / 1000.0);
+            out += (out.empty() ? "" : ", ") + trf("%s %s t", works_cargo_text(server, works.cargoes[part.cargo]).c_str(), mass);
+        }
+        return out.empty() ? std::string(tr("nothing")) : out;
+    };
+    char minutes[32];
+    std::snprintf(minutes, sizeof minutes, "%.4g", recipe.seconds / 60.0);
+    return side(recipe.takes) + " \xE2\x86\x92 " + side(recipe.gives) + trf(", %s min", minutes);
+}
+
 std::string store_text(const GameServer& server, const ServerRoute& route, const std::size_t store) {
     const auto& stores = server.stores().stores();
     if (store >= stores.size()) return {};
@@ -1151,6 +1194,40 @@ namespace {
     }
     std::string text = std::string(tr("open stores:")) + '\n';
     for (std::size_t i = 0; i < stocks.stores().size(); ++i) text += line(i);
+    return text;
+}
+
+// works | works places | works <n> <cargo> <t>
+[[nodiscard]] std::string works_command(GameServer& server, const ServerRoute& route, const std::vector<std::string>& words) {
+    if (words.size() == 2 && core::fold_case(words[1]) == "places") {
+        std::string text;
+        for (const auto& place : server.work_places())
+            text += "  \"" + place.key + "\": " + ui::work_place_text(place.name, place.tracks) + (place.purpose.empty() ? "" : " (" + place.purpose + ")") + '\n';
+        return text.empty() ? std::string(tr("the route has no places where cars are loaded or unloaded")) : text;
+    }
+    const auto& stocks = server.works();
+    if (stocks.empty()) return tr("no works on this route");
+    const auto& all = stocks.works();
+    if (words.size() >= 4) {
+        const auto n = std::strtoul(words[1].c_str(), nullptr, 10);
+        char* end = nullptr;
+        const double tonnes = std::strtod(words[3].c_str(), &end);
+        if (n == 0 || n > all.size() || end == words[3].c_str() || !(tonnes >= 0.0 && tonnes <= 1.0e7)) return "usage: works [<n> <cargo> <t>]";
+        const auto& cargoes = all[n - 1].cargoes;
+        const auto wanted = core::fold_case(words[2]);
+        const auto found = std::find_if(cargoes.begin(), cargoes.end(), [&](const auto& c) { return c.id == wanted; });
+        const auto cargo = found != cargoes.end() ? std::optional(static_cast<std::size_t>(found - cargoes.begin())) : stocks.cargo(n - 1, wanted);
+        if (!cargo) return trf("%s has no cargo \"%s\"", all[n - 1].name.c_str(), words[2].c_str());
+        server.set_works_stock(n - 1, *cargo, tonnes * 1000.0);
+        return trf("%s: %s: %.1f t", all[n - 1].name.c_str(), works_cargo_text(server, cargoes[*cargo]).c_str(), cargoes[*cargo].mass / 1000.0);
+    }
+    std::string text = std::string(route.works_by_host() ? tr("works, set by the server's host:") : tr("works, as the route has them:")) + '\n';
+    for (std::size_t w = 0; w < all.size(); ++w) {
+        text += "  " + std::to_string(w + 1) + "  " + all[w].name + '\n';
+        for (const auto& recipe : all[w].recipes) text += "       " + recipe_text(server, all[w], recipe) + '\n';
+        for (const auto& cargo : all[w].cargoes)
+            text += "       " + trf("%s (%s): %.1f t", works_cargo_text(server, cargo).c_str(), cargo.id.c_str(), cargo.mass / 1000.0) + '\n';
+    }
     return text;
 }
 
@@ -2059,6 +2136,7 @@ static std::string run_command_unchecked(GameServer& server, ServerRoute& route,
         return industry_text(server);
     }
     if (command == "stores") return stores_command(server, route, words);
+    if (command == "works") return works_command(server, route, words);
     if (command == "destination") return destination_command(server, words);
     if (command == "retarders") {
         const auto* retarders = route.network().retarders();

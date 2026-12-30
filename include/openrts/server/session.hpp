@@ -210,6 +210,7 @@ private:
     // The open stores' stocks as last written, and when.
     std::string stores_saved_;
     double stores_saved_at_ = 0.0;
+    std::string works_saved_; // the works' the same way, at the same time
     // The script mods (session.cpp): their host, the clock as they last saw it.
     struct Mods;
     std::unique_ptr<Mods> mods_;

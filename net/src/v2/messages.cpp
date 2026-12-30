@@ -44,6 +44,7 @@ std::string_view message_name(const std::uint32_t type) noexcept {
     case MessageType::car_destinations: return "car_destinations";
     case MessageType::level_crossings: return "level_crossings";
     case MessageType::stores: return "stores";
+    case MessageType::works: return "works";
     case MessageType::tape_part: return "tape_part";
     case MessageType::tape_answer: return "tape_answer";
     }
@@ -1168,6 +1169,48 @@ std::optional<Stores> decode_stores(const ByteView body) {
             }
             if (!s.ok()) return std::nullopt;
             m.stores.push_back(store);
+            break;
+        }
+        default: break;
+        }
+    }
+    return done(r, std::move(m));
+}
+
+// Works: 1 all of them (text, industry::WorksStocks::whole), 2 a stock
+// (repeated) { 1 the works, 2 its cargo, 3 kg }.
+Bytes encode(const Works& m) {
+    Writer w;
+    if (m.whole) w.text(1, *m.whole);
+    for (const auto& stock : m.stocks) {
+        Writer s;
+        s.uint_if(1, stock.works);
+        s.uint_if(2, stock.cargo);
+        s.uint_if(3, stock.mass);
+        w.message(2, s);
+    }
+    return w.take();
+}
+
+std::optional<Works> decode_works(const ByteView body) {
+    Works m;
+    Reader r(body);
+    while (r.next()) {
+        switch (r.field()) {
+        case 1: m.whole = r.text(); break;
+        case 2: {
+            WorksStock stock;
+            Reader s = r.message();
+            while (s.next()) {
+                switch (s.field()) {
+                case 1: stock.works = static_cast<std::uint32_t>(s.uint()); break;
+                case 2: stock.cargo = static_cast<std::uint32_t>(s.uint()); break;
+                case 3: stock.mass = s.uint(); break;
+                default: break;
+                }
+            }
+            if (!s.ok()) return std::nullopt;
+            m.stocks.push_back(stock);
             break;
         }
         default: break;

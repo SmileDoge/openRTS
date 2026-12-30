@@ -89,6 +89,7 @@
 #include "road_traffic.hpp"
 #include "mod_objects_view.hpp"
 #include "stores_view.hpp"
+#include "works_view.hpp"
 #include "signal_view.hpp"
 #include "missing_models.hpp"
 #include "viewer_state.hpp"
@@ -1311,9 +1312,15 @@ public:
             if (train_ && !train_->hand_switches().sought()) train_->hand_switches().seek(track_->network(), signals_->database());
             if (train_)
                 if (auto found = signals_->take_pickups()) train_->find_car_works(std::move(found->database), std::move(found->pickups));
+            if (train_ && !net_) {
+                if (const auto made = train_->car_works().take_industries()) works_.set_up(*content_.vfs(), route_, *made);
+                works_.step(clock.elapsed + time_ahead_);
+            } else if (net_) {
+                for (const auto& told : net_->take_works()) works_.tell(told);
+            }
             if (stores_ && train_) {
                 if (auto places = signals_->take_stores()) stores_->load(std::move(*places));
-                if (!net_) stores_->step(clock.elapsed + time_ahead_, *train_);
+                if (!net_) stores_->step(clock.elapsed + time_ahead_, *train_, works_.stocks());
                 else if (stores_->read()) {
                     if (const auto* told = net_->take_stores()) stores_->tell(*told);
                 }
@@ -1604,6 +1611,7 @@ public:
             coupler_sounds_->update(clock.elapsed, jerks, camera.eye(), audio_, outside_gain);
         }
         if (roads_ && effects_.traffic) roads_->update(clock.elapsed, streamer_->visible_instances(), scene_lists_.spawners(), crossings_.get(), *library_);
+        if (cargo_) cargo_->set_works(works_.stocks());
         if (cargo_ && train_) cargo_->update(clock.elapsed + static_cast<float>(time_ahead_), streamer_->visible_instances(), scene_lists_.pickups(), *library_, *train_, camera.eye(), audio_, outside_gain);
         parts.mark(UpdatePart::world);
         refresh_wind();
@@ -2771,6 +2779,7 @@ public:
         }
         out << "@@ trains\n" << train_->save_game();
         if (const auto stores = stores_ ? stores_->save() : std::string(); !stores.empty()) out << "@@ stores\n" << stores << '\n';
+        if (const auto works = net_ ? std::string() : works_.save(); !works.empty()) out << "@@ works\n" << works << '\n';
         if (activity_) out << "@@ activity\n" << activity_->save();
         std::ofstream output(file, std::ios::binary | std::ios::trunc);
         output << out.str();
@@ -2832,6 +2841,7 @@ public:
         if (const auto error = train_->load_game(parts["trains"], none_allowed); !error.empty()) return error;
         if (activity_ && parts.contains("activity")) activity_->load(parts["activity"]);
         if (stores_) stores_->restore(parts["stores"]);
+        works_.restore(parts["works"]);
         if (const auto cycle = header.find("weather_cycle"); cycle != header.end()) {
             std::istringstream fields(cycle->second);
             double time = 0.0;
@@ -3384,7 +3394,10 @@ public:
         // The game's HUD: not in the map editor's Edit tab.
         if (!editor_edit_) {
             if (train_) train_->draw_hud();
-            if (cargo_ && train_) cargo_->draw_ui(*train_);
+            if (cargo_ && train_) {
+                cargo_->draw_ui(*train_);
+                works_.draw_ui(cargo_->works_on(), cargo_->catalog());
+            }
             if (activity_) activity_->draw();
         }
         if (developer_mode()) content_.draw_overlay(library_.get()); // the content: VFS, hot reload
@@ -5276,6 +5289,7 @@ private:
     std::unique_ptr<RoadTraffic> roads_;
     std::unique_ptr<ModObjectsView> mod_objects_; // the script mods' world objects (stage 4)
     std::unique_ptr<StoresView> stores_;          // the open stores
+    WorksView works_;                             // the route's works
     std::vector<mods::DrawnLight> mod_lights_;    // and their lights (stage 6)
     std::map<std::uint64_t, std::vector<mods::DrawnNode>> mod_car_nodes_; // the cars' posed nodes, by simulation car id
     std::map<std::uint64_t, std::pair<glm::vec3, glm::vec3>> mod_car_colours_; // their colours: tint, emission

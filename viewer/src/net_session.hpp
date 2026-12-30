@@ -83,6 +83,8 @@ public:
     [[nodiscard]] const simulation::CrossingSystem::Commands& level_crossings() const noexcept { return level_crossings_; }
     // How full the server says the open stores are (StoresView::tell); once a change.
     [[nodiscard]] const StoresView::Told* take_stores() noexcept { return std::exchange(stores_changed_, false) ? &stores_ : nullptr; }
+    // What it said of the route's works since the last call (WorksView::tell).
+    [[nodiscard]] std::vector<net::v2::Works> take_works() { return std::exchange(works_, {}); }
     // Why the connection ended: the server's goodbye (protocol v2; none:
     // the link broke, or an older server), and our side's word on it (the
     // server silent too long, TCP stuck while UDP came).
@@ -535,6 +537,7 @@ private:
     simulation::CrossingSystem::Commands level_crossings_;
     StoresView::Told stores_;
     bool stores_changed_ = false;
+    std::vector<net::v2::Works> works_;
     double car_works_shown_at_ = -1.0;
     void show_car_works(TrainView& trains, double t);
     [[nodiscard]] net::v2::Stamp stamp(std::uint32_t train) const;

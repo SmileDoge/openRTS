@@ -4,8 +4,11 @@
 //   openrts-industry-check <installation> [<route's folder> ...]
 //
 // Each industry: + sure or ? not, its name, tracks and purpose, what it
-// loads and unloads, its pickups. Then every cargo the route loads with the
-// industries that take it, the nearest to a place that gives it first.
+// loads and unloads, its pickups, where the first of them is on the track
+// (its node and metres along it, as the server's `place` takes them) and its
+// key, the name a works' file calls it by. The open stores, the works. Then
+// every cargo the route loads with the industries that take it, the nearest
+// to a place that gives it first.
 
 #include <algorithm>
 #include <chrono>
@@ -21,6 +24,7 @@
 #include <openrts/industry/destination.hpp>
 #include <openrts/industry/load.hpp>
 #include <openrts/industry/stores.hpp>
+#include <openrts/industry/works.hpp>
 #include <openrts/simulation/track_network.hpp>
 
 using namespace openrts;
@@ -98,7 +102,8 @@ int main(int argc, char* argv[]) {
                     std::printf(" [%s | %s | %s | %zu objects]", kind_names(i.takes, kinds).c_str(), kind_names(i.takes_as_loaded, kinds).c_str(),
                                 loading_names(i.takes_named).c_str(), i.takes_objects.size());
             }
-            std::printf(" | %zu pickups, type %u, %s\n", i.pickups.size(), i.type, i.key.c_str());
+            std::printf(" | %zu pickups, type %u, at %u %.0f, %s\n", i.pickups.size(), i.type, i.spots.empty() ? 0 : i.spots.front().node,
+                        i.spots.empty() ? 0.0 : i.spots.front().offset, i.key.c_str());
         }
         // The open stores (docs/cargo.md): what lies on each, and those left out.
         std::vector<std::string> problems;
@@ -112,6 +117,24 @@ int main(int argc, char* argv[]) {
             std::printf("\n");
         }
         for (const auto& problem : problems) std::printf("store left out: %s\n", problem.c_str());
+        // The works (docs/cargo.md, "Works").
+        problems.clear();
+        const auto plan = industry::load_works(vfs, *route, &problems);
+        for (const auto& works : industry::set_up_works(plan, {.kinds = kinds, .objects = objects, .industries = industries}, &problems)) {
+            std::printf("works %s: %zu pickups\n", works.name.c_str(), works.pickups.size());
+            const auto side = [&](const std::vector<industry::Works::Recipe::Part>& parts) {
+                std::string out;
+                for (const auto& part : parts) {
+                    char mass[32];
+                    std::snprintf(mass, sizeof mass, " %.4g t", part.mass / 1000.0);
+                    out += (out.empty() ? "" : ", ") + works.cargoes[part.cargo].id + mass;
+                }
+                return out.empty() ? std::string("nothing") : out;
+            };
+            for (const auto& recipe : works.recipes) std::printf("    %s -> %s, %.4g min\n", side(recipe.takes).c_str(), side(recipe.gives).c_str(), recipe.seconds / 60.0);
+            for (const auto& cargo : works.cargoes) std::printf("    %s: %zu cargoes, %.1f t at first\n", cargo.id.c_str(), cargo.loads.size(), cargo.mass / 1000.0);
+        }
+        for (const auto& problem : problems) std::printf("works left out: %s\n", problem.c_str());
         std::set<std::uint16_t> given;
         for (const auto& i : industries.all()) given.insert(i.gives.begin(), i.gives.end());
         for (const auto code : given) {

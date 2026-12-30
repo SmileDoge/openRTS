@@ -110,7 +110,7 @@ std::vector<industry::StoreLoad> StoresView::loads_of(const simulation::CarCargo
     return out;
 }
 
-void StoresView::step(const double elapsed, const TrainView& trains) {
+void StoresView::step(const double elapsed, const TrainView& trains, const industry::WorksStocks* works) {
     take_loaded();
     if (stocks_.empty()) return;
     if (trains.loading_game()) {
@@ -128,6 +128,7 @@ void StoresView::step(const double elapsed, const TrainView& trains) {
         now.emplace(car.id, std::move(loads));
     }
     cars_ = std::move(now);
+    if (works && !test_share_) (void)works->fill(stocks_);
 }
 
 std::string StoresView::save() const { return !kept_.empty() ? kept_ : stocks_.empty() ? std::string() : stocks_.text(); }

@@ -4,8 +4,8 @@
 // tracks they serve. One industry is a station's tracks of one purpose near
 // each other («Березовский п.12–14 (склад)») with every pickup that reaches
 // them; what it does with cars comes from its pickups' types and, where
-// these leave it open, from its tracks' labels. Nothing of its stocks or
-// output is kept: only where a car can be worked.
+// these leave it open, from its tracks' labels. Nothing of stocks or output
+// here, only where a car can be worked: those are the works' (works.hpp).
 //
 // For whoever makes trains for it (the traffic's freight trains later): the
 // industries (all), what each gives and takes, which car it suits (suits)

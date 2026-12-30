@@ -384,6 +384,7 @@ and stopped from its menu ("Traffic").
 | `lean on\|off` | the server's sending without what repeats unchanged (on from the start; net.md, "What the server sends"), or all of it as before 2026-12-25 |
 | `chat <text>` | a line in the openRTS players' and dispatchers' chat from the server (`0x45DF`, net.md, "Chat and voice"); the chat's lines to everyone are in the log |
 | `voice on\|off` | the voice between openRTS players and dispatchers relayed or not; the players are told at once |
+| `works [<n> <cargo> <t>]`, `works places` | the route's works: what each makes of what, what it has; the n-th given so much of a cargo; the places a works can have ("Works") |
 | `stores [<n> <percent>]` | the route's open stores: the cargo, how full, tonnes; the n-th made so full ("Open stores") |
 | `tapes [<number>\|on\|off]` | the drivers' tapes handed in and decoded, the newest last; one of them with all that was found; taken or not (tape.md, "Handed in for decoding") |
 | `pause`, `resume` | `0x4616`; nothing goes out while paused, as RTS |
@@ -1588,6 +1589,28 @@ once a second what changed.
   stop; a new start goes on from it.
 - Players of the original RTS see the plain transfer; what they load does not
   move a stock.
+
+## Works (2026-12-30)
+
+The works (`cargo.md`, "Works") are the server's: it moves their stocks by what
+the players load and unload at their pickups, runs the work, and tells the
+players once a second what changed.
+
+- **Seen and set:** the window's tab "Индустрия", "Переработка": each works
+  with its recipes, whether it works or what it waits for, and its stock, typed
+  anew where it should be another. "Изменить", "Удалить", "Добавить завод": the
+  name, the places, the raw material and the products in tonnes, the minutes,
+  what is there at first. The console's `works` shows them and sets a stock.
+- **The host's own:** the first change copies the route's works into
+  `<data>/server/<route>/industry/works.json5`; from then on that file is
+  read in place of the route's. "Вернуть заводы карты" sets it aside as
+  `works.old.json5`.
+- **Stocks:** `works_stock.json` there, written once a minute at most while
+  they change and at the stop; a new start goes on from it. A works changed
+  keeps what it has, by its name and its cargoes.
+- An openRTS from before 2026-12-30 does not say at which pickup it worked: the
+  nearest works within 200 m that has the cargo is taken. Its pickups never run
+  out for it. What players of the original RTS load is not counted.
 
 ## Voice records (2026-12-06)
 

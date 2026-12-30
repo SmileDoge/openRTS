@@ -317,6 +317,26 @@ std::unique_ptr<ServerRoute> ServerRoute::load(const std::filesystem::path& root
         for (const auto& problem : problems) r.notes_.push_back(trf("an open store is left out: %s", problem.c_str()));
         r.stores_ = std::move(stores);
     }
+    {
+        std::vector<std::string> problems;
+        r.route_works_ = r.works_plan_ = industry::load_works(r.vfs_, r.route_, &problems);
+        std::error_code missing;
+        if (const auto file = r.industry_folder() / "works.json5"; !r.data_.empty() && std::filesystem::is_regular_file(file, missing)) {
+            std::ifstream input(file, std::ios::binary);
+            const std::string text((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+            std::string error;
+            if (auto host = industry::parse_works(text, &error)) {
+                r.works_plan_.groups.insert(r.works_plan_.groups.begin(), host->groups.begin(), host->groups.end());
+                r.works_plan_.works = std::move(host->works);
+                r.works_by_host_ = true;
+            } else {
+                problems.push_back(core::path_text(file) + ": " + error);
+            }
+        }
+        if (const auto works = r.works(&problems); !works.empty())
+            r.notes_.push_back(r.works_by_host_ ? trf("works set by the server's host: %zu", works.works().size()) : trf("the route's works: %zu", works.works().size()));
+        for (const auto& problem : problems) r.notes_.push_back(trf("works: left out: %s", problem.c_str()));
+    }
     r.station_routes_ = StationRoutes::build(*r.network_, route_database);
     if (!route_database.routes.empty()) {
         const auto& c = r.station_routes_.counts();
@@ -399,6 +419,42 @@ std::filesystem::path ServerRoute::placements_folder() const {
 
 std::filesystem::path ServerRoute::industry_folder() const {
     return data_ / "server" / std::filesystem::path(net::from_utf8(folder_)) / "industry";
+}
+
+industry::WorksStocks ServerRoute::works(std::vector<std::string>* problems) const {
+    if (!industries_ || works_plan_.works.empty()) return {};
+    return industry::WorksStocks(industry::set_up_works(works_plan_, *industries_, problems));
+}
+
+std::string ServerRoute::set_works(std::optional<std::vector<industry::WorksPlan::Works>> works) {
+    if (data_.empty()) return tr("the server has no data folder (--data)");
+    const auto folder = industry_folder();
+    const auto file = folder / "works.json5";
+    std::error_code error;
+    if (!works) {
+        std::filesystem::rename(file, folder / "works.old.json5", error);
+        if (error && std::filesystem::exists(file)) return trf("could not write %s", core::path_text(file).c_str());
+        works_plan_ = route_works_;
+        works_by_host_ = false;
+        return {};
+    }
+    // The groups that are not the route's are the host's own: kept in his file.
+    industry::WorksPlan host{.works = std::move(*works)};
+    if (works_plan_.groups.size() > route_works_.groups.size())
+        host.groups.assign(works_plan_.groups.begin(), works_plan_.groups.end() - static_cast<std::ptrdiff_t>(route_works_.groups.size()));
+    std::filesystem::create_directories(folder, error);
+    const auto fresh = folder / "works.json5.new";
+    {
+        std::ofstream output(fresh, std::ios::binary | std::ios::trunc);
+        output << industry::write_works(host);
+        output.flush();
+        if (!output) return trf("could not write %s", core::path_text(file).c_str());
+    }
+    std::filesystem::rename(fresh, file, error);
+    if (error) return trf("could not write %s", core::path_text(file).c_str());
+    works_plan_.works = std::move(host.works);
+    works_by_host_ = true;
+    return {};
 }
 
 bool ServerRoute::save_signal_defaults(std::string& result) {

@@ -23,6 +23,7 @@
 #include <openrts/server/car_destinations.hpp>
 #include <openrts/server/industry_stats.hpp>
 #include <openrts/industry/stores.hpp>
+#include <openrts/industry/works.hpp>
 #include <openrts/server/server_route.hpp>
 #include <openrts/server/transport.hpp>
 #include <openrts/simulation/car_registry.hpp>
@@ -678,6 +679,16 @@ public:
     [[nodiscard]] const industry::StoreStocks& stores() const noexcept;
     bool read_stores(std::string_view text, std::string& error); // StoreStocks::text's
     void set_store(std::size_t store, double share); // 0..1, by the host
+    // Whether an open store is a works' own: as full as that has in stock.
+    [[nodiscard]] bool store_of_works(std::size_t store) const noexcept;
+    // The route's works (industry/works.hpp, docs/cargo.md "Works"): they
+    // run here, their stocks moved by the cars worked at their pickups, all
+    // of it told to the players. Set again (the host changed them), those
+    // that stay keep their stocks.
+    void set_works(industry::WorksStocks works);
+    [[nodiscard]] const industry::WorksStocks& works() const noexcept;
+    bool read_works(std::string_view text, std::string& error); // WorksStocks::text's
+    void set_works_stock(std::size_t works, std::size_t cargo, double mass); // kg, by the host
     // The host's or a dispatcher's choice for a car or the whole train.
     struct DestinationOrder {
         enum class What : std::uint8_t { place, nowhere, by_itself }; // by_itself: the server's choice again
@@ -1193,6 +1204,8 @@ private:
     // The open stores back to their usual level by themselves, and those
     // whose stock moved told to the players (protocol v2, revision 8).
     void tend_stores(double seconds);
+    // The works run, and what changed of them told (protocol v2, revision 8).
+    void tend_works(double seconds);
     void send_structure(const User& user, net::v2::TrainId train);
     void send_all_structures(const User& user);
     // 0x4619 to everyone, kept in the train's record for the snapshot.

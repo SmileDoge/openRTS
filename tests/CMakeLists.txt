@@ -592,6 +592,17 @@ if(OPENRTS_TEST_ROOT)
     add_test(NAME openrts.content.stores COMMAND openrts_stores_test "${OPENRTS_TEST_ROOT}")
 endif()
 
+# The works: their file, their stocks, what they make (docs/cargo.md, "Works"); with the content,
+# openRTS's groups of its cargo objects.
+add_executable(openrts_works_test works_test.cpp)
+openrts_configure_target(openrts_works_test)
+target_link_libraries(openrts_works_test PRIVATE openrts_industry openrts_assets openrts_formats openrts_core)
+target_compile_definitions(openrts_works_test PRIVATE OPENRTS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+add_test(NAME openrts.works COMMAND openrts_works_test)
+if(OPENRTS_TEST_ROOT)
+    add_test(NAME openrts.content.works COMMAND openrts_works_test "${OPENRTS_TEST_ROOT}")
+endif()
+
 # A car loaded from the start (docs/cargo.md, "Loaded from the start"): a
 # consist's FreightAnim that names a cargo is the car's load, one that names
 # none stays fastened; the loads a placement keeps.

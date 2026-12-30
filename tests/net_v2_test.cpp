@@ -587,6 +587,21 @@ void level_crossings() {
     check(!decode_level_crossings(broken), "level_crossings: a cut one is not read");
 }
 
+// The works and their stocks (revision 8): there and back.
+void works() {
+    check(works_revision == 8 && message_name(static_cast<std::uint32_t>(MessageType::works)) == "works", "revision 8, works");
+    const auto whole = decode_works(encode(Works{.whole = "[{\"name\":\"Лесозавод\"}]"}));
+    check(whole && whole->whole == "[{\"name\":\"Лесозавод\"}]" && whole->stocks.empty(), "works: all of them");
+    const Works some{.stocks = {{.works = 0, .cargo = 0, .mass = 0}, {.works = 3, .cargo = 2, .mass = 5'000'000'000}}};
+    const auto back = decode_works(encode(some));
+    check(back && !back->whole && back->stocks.size() == 2 && back->stocks[0].mass == 0 && back->stocks[1].works == 3 && back->stocks[1].cargo == 2
+              && back->stocks[1].mass == 5'000'000'000,
+          "works: their stocks");
+    auto broken = encode(some);
+    broken.pop_back();
+    check(!decode_works(broken), "works: a cut one is not read");
+}
+
 // How full the open stores are (revision 8): there and back, a change small, more than full is full.
 void stores() {
     check(stores_revision == 8 && message_name(static_cast<std::uint32_t>(MessageType::stores)) == "stores", "revision 8, stores");
@@ -669,6 +684,7 @@ int main() {
     car_destinations();
     level_crossings();
     stores();
+    works();
     tapes();
     compact();
     if (failures == 0) std::cout << "net v2 tests passed\n";

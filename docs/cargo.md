@@ -623,7 +623,7 @@ less of it as the store is full. RTS draws such a transfer as any other.
   from the nearest store of that cargo, one unloaded there adds them. A store
   nobody works at comes back to 70 % by itself (from empty to full it would
   take three hours). The stock is only seen: a pickup never runs out, as in
-  RTS.
+  RTS, unless it is a works' ("Works").
 - **Kept:** in a saved game; in a network game the server keeps the stocks
   and tells the players (`server.md`, "Open stores").
 - **Check:** `openrts-industry-check <root> <route>` lists the stores: how
@@ -633,6 +633,69 @@ less of it as the store is full. RTS draws such a transfer as any other.
 Code: `industry/src/stores.cpp`, `assets/src/store_heap.cpp` (the heap's
 form), `viewer/src/stores_view.cpp`; test `openrts.stores`.
 `OPENRTS_TEST_STORES=<percent>` (automated runs): every store so full.
+
+## Works
+
+(2026-12-30, testers' wish.) A place of work can use what is brought to it
+and make products: five cars of logs unloaded, four of lumber and one of wood
+chips to be loaded. openRTS's own; RTS has nothing of the kind. A route whose
+author and whose server's host name no works is as it was: every pickup
+endless.
+
+**The file.** The route's own `ROUTES/<route>/openrts_works.json5` (a mod may
+bring it); in a network game the server's host adds, changes and removes works
+in the server's window, and his replace all of the route's (`server.md`,
+"Works").
+
+```json5
+{
+  works: {
+    "Лесозавод": {
+      places: ["Калачи п.13 (погр. леса)"],
+      recipes: [{ takes: { logs: 300 }, gives: { lumber: 240, woodchips: 60 }, minutes: 75 }],
+      stock: { lumber: 120 },
+    },
+  },
+}
+```
+
+- `places`: the route's places of work ("Destinations") by their key or as the
+  programs show them; `openrts-industry-check <root> <route>` prints the keys,
+  the server's `works places` both. Several places may be one works (the logs
+  unloaded on one track, the lumber loaded on another); a place is of one works.
+- `recipes`: tonnes taken and tonnes given, and the minutes for all of it;
+  without them a car of 60 t takes a quarter of an hour. No `takes` is a quarry,
+  no `gives` a power station. Several recipes work at once; a cargo two of them
+  take goes to the first first.
+- `stock`: what is there at first, tonnes; what is not named begins empty and
+  is to be brought or made.
+- A cargo is a bulk kind's ID (`coal`, `woodchips`), a cargo object's ID from
+  `RTSObjects.dat`, or a group: the same goods in several models counted as one.
+  openRTS's own groups are `logs`, `lumber`, `firewood`, `rails`, `wheels`,
+  `flour` (`packs/cargo/GLOBAL/OPENRTS/INDUSTRY/cargoes.json5`); a route adds
+  its own: `cargoes: { bricks: { name: "Кирпич", cargoes: ["..."] } }`.
+
+**What happens.**
+
+- A car unloaded at a works' pickup adds its tonnes to the stock, one loaded
+  there takes them. A cargo the works has nothing to do with is worked as
+  anywhere else. A loaded file's own cargo that names no kind ("The loaded
+  file's own cargo") counts as the raw material when the works takes only one.
+- The work goes on by itself, a little every second, for as long as every raw
+  material is there; the products lie in the stock without a limit.
+- A hopper or crane of a works loads its cargoes from the stock and stops when
+  there is none; it goes on again from 5 t. In a crane's window they stand
+  first in the list.
+- While a works' pickup is switched on the window «Переработка» shows its raw
+  material, its products, what it waits for and what is in stock.
+- An open store of one of its cargoes within 500 m is as full as the stock.
+
+**Kept:** in a saved game; in a network game by the server. A scenario has no
+works. A name that means nothing leaves its works out, and the game's and the
+server's log say why.
+
+Code: `industry/src/works.cpp`, `viewer/src/works_view.cpp`; test
+`openrts.works`.
 
 ## Kept
 
@@ -654,5 +717,3 @@ in the train that took it in).
 ## Not yet
 
 - Sockets (11).
-- Industries with stocks, that use what is brought and make products
-  (`reverse/cargo.md`, stage 7).

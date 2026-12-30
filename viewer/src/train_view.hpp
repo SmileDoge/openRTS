@@ -1187,13 +1187,16 @@ public:
     [[nodiscard]] std::optional<glm::mat4> car_body(std::size_t unit, std::size_t car) const;
     // A car's load changed here: its mass follows (the physics reads it),
     // and the network hears of it (take_cargo_changes).
-    void cargo_changed(std::size_t unit, std::size_t car);
+    // `pickup`: the one that changed it (its tile's x and z, its UiD).
+    using CargoPickup = std::tuple<std::int32_t, std::int32_t, std::uint32_t>;
+    void cargo_changed(std::size_t unit, std::size_t car, std::optional<CargoPickup> pickup = {});
     // The cars whose loads changed here since the last call, at most twice
     // a second: train id, car, its loads (net_session.cpp, 0x461C).
     struct CargoChange {
         std::uint64_t train{};
         std::size_t car{};
         std::vector<simulation::CarLoad> loads;
+        std::optional<CargoPickup> pickup;
     };
     [[nodiscard]] std::vector<CargoChange> take_cargo_changes(double now);
     // Another computer's car loaded (0x461C): its loads, its mass with them.
@@ -2586,7 +2589,7 @@ private:
     const CargoCatalog* cargo_catalog_ = nullptr;
     // Cars whose consist's cargo no pickup works, told in the log already.
     mutable std::set<std::string> consist_cargo_told_;
-    std::set<std::pair<std::uint64_t, std::size_t>> cargo_dirty_; // cars whose loads changed here, by train id
+    std::map<std::pair<std::uint64_t, std::size_t>, std::optional<CargoPickup>> cargo_dirty_; // cars whose loads changed here, by train id: by which pickup
     double cargo_sent_at_ = -1.0;
     // Cargo models the cars' loads need (submit asks, update loads them).
     mutable std::vector<core::VirtualPath> cargo_wanted_;
