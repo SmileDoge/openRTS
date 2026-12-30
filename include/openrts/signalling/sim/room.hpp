@@ -269,12 +269,6 @@ public:
     };
     [[nodiscard]] std::vector<PapersAsked> take_papers_asks();
     void tell(std::uint32_t user, const TrainPapers& papers);
-    // Who asked for the drivers' tapes, and the last he has; answered by the other tell().
-    struct TapesAsked {
-        std::uint32_t user = 0, seen = 0;
-    };
-    [[nodiscard]] std::vector<TapesAsked> take_tapes_asks();
-    void tell(std::uint32_t user, const TapePapers& papers);
     // The host frees a person's seat (the server's console): his console stays on the line.
     bool free_seat(std::uint32_t user);
     // What to send, in order; taken by the call.

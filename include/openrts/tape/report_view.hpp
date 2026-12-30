@@ -8,7 +8,7 @@
 
 // The reports of the tapes handed in (docs/tape.md, "Handed in for
 // decoding") drawn into the current ImGui window, the same in the server's
-// window, on the dispatchers' consoles and in the driver's game.
+// window and in the driver's game.
 namespace openrts::tape {
 
 // A tape handed in, as the lists show it.

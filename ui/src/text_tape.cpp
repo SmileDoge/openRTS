@@ -57,8 +57,6 @@ std::span<const TextPair> tape_texts() {
         {"%s, train %u: %s; %s", "%s, поезд %u: %s; %s"},
         {"no tape %u", "ленты %u нет"},
         {"Tapes", "Ленты"},
-        {"The drivers' tapes", "Ленты машинистов"},
-        {"The drivers' tapes###tapes", "Ленты машинистов###tapes"},
         // The driver's side (viewer/src/tape_handin.cpp).
         {"The tape for decoding###tape_handin", "Лента в расшифровку###tape_handin"},
         {"Send for decoding", "Отправить в расшифровку"},
@@ -67,7 +65,7 @@ std::span<const TextPair> tape_texts() {
         {"tape: %s is decoded: %s", "лента: %s расшифрована: %s"},
         {"Send again", "Отправить ещё раз"},
         {"Show the tape", "Показать ленту"},
-        {"You, the server's host and the dispatchers see what is found.", "Что найдено, увидите вы, владелец сервера и диспетчеры."},
+        {"You and the server's host see what is found.", "Что найдено, увидите вы и владелец сервера."},
         {"being sent: %.0f %%", "отправляется: %.0f %%"},
         {"being decoded", "расшифровывается"},
         {"not taken: %s", "не принята: %s"},

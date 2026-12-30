@@ -1420,11 +1420,7 @@ message 79; nothing in the messages before it has changed, and a console
 asks it only of a server of that level. Level 9 (rules 22): the level
 crossings' states in the state and its changes (`road_crossings`), the
 command `crossing` and the reasons `crossing_…`. Level 10 (rules 25): when a
-trap switch goes back by itself (`return_at`). Level 11: the drivers'
-tapes by the message 79 (`what: "tapes"`: the console asks with the last it
-has, every 3 s while its window «Ленты машинистов» is open; the server
-tells those after it, about 96 KB at once, `more` when there are others;
-any console on the line may ask; `tape.md`, "Handed in for decoding"). The
+trap switch goes back by itself (`return_at`). The
 server says its own level in `sig_seated` (`level`; a
 server that does not say it is of level 4), and a console offers its
 dispatcher nothing an older server has no words for.

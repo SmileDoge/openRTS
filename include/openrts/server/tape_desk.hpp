@@ -23,7 +23,8 @@ namespace openrts::server {
 // tape and its journal (tape/archive.hpp), is kept in <data>/tapes and
 // decoded on a thread of its own: the same rules as the game's tape window,
 // <data>/tape-rules.json5 over the built-in ones. The driver is told what
-// was found, the dispatchers' consoles and the server's window list it.
+// was found, the server's window lists it for its owner; the dispatchers are
+// not told (the testers, 2026-12-30: the tape is the organiser's).
 // Beside each zip its report (<name>.report.json5), so a server started
 // again within a day lists it still.
 class TapeDesk {
@@ -66,6 +67,7 @@ public:
     void wait();
 
     [[nodiscard]] const std::filesystem::path& folder() const noexcept { return folder_; }
+    [[nodiscard]] const std::filesystem::path& rules_file() const noexcept { return rules_file_; }
     // The oldest first.
     [[nodiscard]] const std::vector<Entry>& entries() const noexcept { return entries_; }
     [[nodiscard]] std::size_t waiting() const; // being decoded

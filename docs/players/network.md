@@ -51,7 +51,7 @@ instead: `91.231.182.3:800`. It is the same server.
 - **The tape for decoding:** the speed recorder's tape is kept by itself. At
   the trip's end press "Send for decoding" in the window that opens (or
   Esc → "Exit" on the way): the server checks the tape and shows you what
-  it found; its owner and the dispatchers see it too.
+  it found; its owner sees it too.
 - In a network game the server sets the time, its speed and the weather:
   your own environment settings are then greyed out.
 

@@ -33,7 +33,6 @@ struct RemoteLink::Impl {
     diagram::CrossingStates crossings;
     std::optional<DestinationOffer> destinations;
     std::vector<TrainPapers> papers; // not yet taken
-    std::vector<TapePapers> tapes;
     bool seat_pending = false;
     std::string seat_refusal;
     wire::Seated seat;
@@ -199,10 +198,6 @@ void RemoteLink::pump() {
             break;
         }
         case T::papers: {
-            if (auto tapes = tapes_from(text)) {
-                m.tapes.push_back(std::move(*tapes));
-                break;
-            }
             TrainPapers papers;
             if (papers_from(text, papers).empty()) m.papers.push_back(std::move(papers));
             else ++m.counts.broken;
@@ -311,14 +306,6 @@ void RemoteLink::ask_papers(const PapersAsk& ask) {
 
 std::vector<TrainPapers> RemoteLink::take_papers() {
     return std::exchange(impl_->papers, {});
-}
-
-void RemoteLink::ask_tapes(const std::uint32_t seen) {
-    impl_->send(wire::Type::papers, tapes_ask_text(seen));
-}
-
-std::vector<TapePapers> RemoteLink::take_tapes() {
-    return std::exchange(impl_->tapes, {});
 }
 
 void RemoteLink::ask_seat(const wire::SeatAsk& ask) {

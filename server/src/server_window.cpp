@@ -55,6 +55,7 @@
 #include <openrts/server/spawn_points.hpp>
 #include <openrts/simulation/electrification.hpp>
 #include <openrts/simulation/track_traveller.hpp>
+#include <openrts/tape/files.hpp>
 #include <openrts/tape/report_view.hpp>
 #include <openrts/trackmap/track_map.hpp>
 #include <openrts/ui/cargo_text.hpp>
@@ -3470,6 +3471,36 @@ private:
     }
 
     // The speed recorder tapes the drivers handed in (tape_desk.hpp).
+    // openrts-tape.exe: beside the server (a release) or in the build's tools; empty: neither.
+    static const std::filesystem::path& tape_program() {
+        static const std::filesystem::path program = [] {
+            std::filesystem::path found;
+#ifdef _WIN32
+            const auto here = core::program_directory();
+            for (const auto& candidate : {here / "tools" / "openrts-tape.exe",
+                                          here.parent_path().parent_path() / "tools" / "tape-view" / here.filename() / "openrts-tape.exe"}) {
+                std::error_code error;
+                if (found.empty() && std::filesystem::is_regular_file(candidate, error)) found = candidate;
+            }
+#endif
+            return found;
+        }();
+        return program;
+    }
+
+    // One handed in on its paper, by the rules it was decoded by here.
+    static void show_tape(const TapeDesk& desk, const TapeDesk::Entry& tape) {
+#ifdef _WIN32
+        std::error_code error;
+        const auto file = std::filesystem::absolute(desk.folder() / tape::from_utf8(tape.file), error);
+        const auto rules = std::filesystem::absolute(desk.rules_file(), error);
+        const auto arguments = L"\"" + file.wstring() + L"\" --rules \"" + rules.wstring() + L"\"";
+        ShellExecuteW(nullptr, L"open", tape_program().c_str(), arguments.c_str(), nullptr, SW_SHOWNORMAL);
+#else
+        (void)desk, (void)tape;
+#endif
+    }
+
     void tapes_tab() {
         auto& desk = s_.tapes();
         bool taking = desk.taking();
@@ -3481,6 +3512,11 @@ private:
                 ShellExecuteW(nullptr, L"open", desk.folder().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 #endif
             }
+        }
+        const auto chosen = std::find_if(desk.entries().begin(), desk.entries().end(), [&](const TapeDesk::Entry& e) { return e.id == tape_; });
+        if (chosen != desk.entries().end() && !tape_program().empty()) {
+            ImGui::SameLine();
+            if (ImGui::SmallButton(tr("Show the tape"))) show_tape(desk, *chosen);
         }
         if (const auto waiting = desk.waiting(); waiting > 0) ImGui::TextUnformatted(trf("being decoded: %zu", waiting).c_str());
         if (desk.entries().empty()) {

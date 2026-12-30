@@ -71,9 +71,6 @@ public:
     // (signalling/train_papers.hpp); the server's answers since the last call.
     void ask_papers(const PapersAsk& ask);
     [[nodiscard]] std::vector<TrainPapers> take_papers();
-    // The drivers' tapes after the last this console has; the answers since the last call.
-    void ask_tapes(std::uint32_t seen);
-    [[nodiscard]] std::vector<TapePapers> take_tapes();
 
     // A seat asked for; the answer comes later: session() is then the new
     // seat's, or seat_refusal() says why not.

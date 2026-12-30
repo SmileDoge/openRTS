@@ -11,7 +11,6 @@
 
 #include <openrts/diagram/layout.hpp>
 #include <openrts/signalling/train_papers.hpp>
-#include <openrts/tape/report.hpp>
 #include <openrts/signalling/schedule.hpp>
 #include <openrts/signalling/session.hpp>
 
@@ -117,17 +116,6 @@ struct Client {
     void take(signalling::TrainPapers consist);
     [[nodiscard]] const signalling::TrainPapers* papers(std::uint64_t train, signalling::TrainPapers::Part part) const; // the last told; null: none
     std::string papers_refusal; // why the server did not write what it was last asked to
-    // The drivers' speed recorder tapes the server told of (signalling::TapePapers), the oldest first; asked
-    // for by the window of them while it is open. Set by the workplace; empty: nobody tells them.
-    struct DriverTape {
-        signalling::TapePaper paper; // its report's text dropped once read
-        tape::TapeReport report;
-    };
-    std::function<void(std::uint32_t seen)> ask_tapes;
-    std::vector<DriverTape> tapes;
-    bool tapes_known = false, tapes_taken = true; // an answer has come; the server takes them
-    void want_tapes(double time);
-    void take(signalling::TapePapers papers);
     // What the trains did, with the marks put by hand among it (graph_marks.hpp, with_hand_marks).
     [[nodiscard]] const std::vector<signalling::GraphEvent>& events() const;
 
@@ -140,7 +128,6 @@ private:
         double asked = -1.0e9;
     };
     std::map<std::pair<std::uint64_t, signalling::TrainPapers::Part>, Told> told_papers_;
-    double tapes_asked_ = -1.0e9;
 };
 
 // A train's card, the same wherever a console shows one (beside the pointer

@@ -310,8 +310,8 @@ wgpu-native, which tells the refusal by the frame's status;
     appear, each with what it has and what holds it, the chosen one's
     settings and the limit of all ("Points where trains appear").
   - "Ленты" (2026-12-30): the tapes the drivers handed in, the chosen one's
-    findings, whether they are taken, the button to their folder
-    (`tape.md`, "Handed in for decoding").
+    findings, "Show the tape" for it, whether they are taken, the button to
+    their folder (`tape.md`, "Handed in for decoding").
   - "Моды" (2026-12-18): the script mods, each with its state, time a
     tick, memory, timers, handlers, errors and last lines, and the buttons
     "Приостановить мод", "Снова запустить мод", "Перезагрузить мод",

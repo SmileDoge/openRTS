@@ -10,7 +10,6 @@
 #include <openrts/formats/signal_config.hpp>
 #include <openrts/net/v2/signalling.hpp>
 #include <openrts/server/game_server.hpp>
-#include <openrts/server/tape_desk.hpp>
 #include <openrts/server/train_sheets.hpp>
 #include <openrts/signalling/canonical.hpp>
 #include <openrts/signalling/chain.hpp>
@@ -67,7 +66,6 @@ constexpr std::uint64_t direction_again = 50; // ticks: a stretch's direction a 
 
 struct SignallingRouteHost::Impl : GameServer::RouteSystem {
     GameServer& game;
-    const TapeDesk* tapes = nullptr; // the drivers', the session's
     simulation::TrackNetwork& network;
     simulation::SignalSystem* signals = nullptr;
     std::filesystem::path data;
@@ -1245,24 +1243,6 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
         return cars;
     }
 
-    // The drivers' tapes after the last a console has: so many at once that the message stays small.
-    void tell_tapes(const sim::Room::TapesAsked& asked) {
-        constexpr std::size_t most = 96u << 10;
-        sg::TapePapers papers{.taking = tapes && tapes->taking()};
-        std::size_t size = 0;
-        if (tapes)
-            for (const auto& e : tapes->entries()) {
-                if (e.id <= asked.seen) continue;
-                if (size > most) {
-                    papers.more = true;
-                    break;
-                }
-                papers.tapes.push_back({.id = e.id, .driver = e.driver, .received = e.received, .train_number = e.train_number, .report = tape::report_text(e.report)});
-                size += papers.tapes.back().report.size();
-            }
-        room->tell(asked.user, papers);
-    }
-
     // A console's card of a train: its cars or its locomotives asked, or something written for them.
     void papers(const sim::Room::PapersAsked& asked) {
         using What = sg::PapersAsk::What;
@@ -1362,7 +1342,6 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
         }
         for (const auto& asked : room->take_destination_asks()) destinations(asked);
         for (const auto& asked : room->take_papers_asks()) papers(asked);
-        for (const auto& asked : room->take_tapes_asks()) tell_tapes(asked);
         for (auto& o : room->take()) {
             ++sent;
             sent_bytes += o.text.size();
@@ -1884,8 +1863,6 @@ std::unique_ptr<SignallingRouteHost> SignallingRouteHost::start(GameServer& game
         lines.push_back(trf("the interlocking on the route: %s", impl.consoles_note.c_str()));
     return host;
 }
-
-void SignallingRouteHost::set_tapes(const TapeDesk* tapes) noexcept { impl_->tapes = tapes; }
 
 void SignallingRouteHost::step(const double real_seconds) {
     impl_->step(real_seconds);

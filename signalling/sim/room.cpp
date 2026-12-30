@@ -516,7 +516,6 @@ struct Room::Impl {
     std::vector<NumberGiven> numbers;
     std::vector<DestinationAsked> destination_asks;
     std::vector<PapersAsked> papers_asks;
-    std::vector<TapesAsked> tapes_asks;
 
     Impl(Room& r, std::shared_ptr<const Line> l, Options o) : room(r), line(std::move(l)), options(o) { fresh(); }
 
@@ -846,12 +845,6 @@ struct Room::Impl {
             return;
         }
         if (kind == T::papers) {
-            if (const auto seen = tapes_ask_from(text)) {
-                if (!options.outside) return;
-                std::erase_if(tapes_asks, [&](const TapesAsked& a) { return a.user == m.user; });
-                tapes_asks.push_back({m.user, *seen});
-                return;
-            }
             PapersAsk ask;
             if (!options.outside || !papers_ask_from(text, ask).empty()) return;
             if (ask.writes() && !m.seated) {
@@ -1161,14 +1154,6 @@ std::vector<Room::PapersAsked> Room::take_papers_asks() {
 
 void Room::tell(const std::uint32_t user, const TrainPapers& papers) {
     if (auto* m = impl_->find(user); m && m->joined) impl_->send(*m, wire::Type::papers, papers_text(papers));
-}
-
-std::vector<Room::TapesAsked> Room::take_tapes_asks() {
-    return std::exchange(impl_->tapes_asks, {});
-}
-
-void Room::tell(const std::uint32_t user, const TapePapers& papers) {
-    if (auto* m = impl_->find(user); m && m->joined) impl_->send(*m, wire::Type::papers, tapes_text(papers));
 }
 
 bool Room::free_seat(const std::uint32_t user) {

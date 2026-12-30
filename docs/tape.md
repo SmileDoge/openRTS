@@ -229,8 +229,9 @@ hands his tape in at the trip's end, and the server decodes it by itself
   automatic analysis below (300 at most, the count of the rest said), by the
   server's rules: `tape-rules.json5` in the server's folder, or openRTS's
   own. The driver sees them in the same window, the server's owner in the
-  panel "Tapes" (`tapes` in the console), the dispatchers in the АРМ:
-  "View" → "The drivers' tapes" (with the АРМ signalling on the server).
+  panel "Tapes" (`tapes` in the console); "Show the tape" there opens the
+  chosen one in `openrts-tape.exe`, by the same rules. The dispatchers are
+  not told: the tape is the organiser's (testers).
 - **On the server** the zip is kept in `<data>/tapes` as
   `<start>_<series>_<nick>_trainlog.zip`, its findings beside it
   (`.report.json5`); `openrts-tape.exe` and the game's tape window open the
@@ -565,7 +566,7 @@ reads with them not known). An empty cell is a value the game does not know
   in bounds; the server's desk: the pieces, the answers, the same tape
   again, the limits, a restart; with `OPENRTS_TAPE_FILES` (paths, ";"
   between) real tapes, the times and sizes printed. `openrts_net_v2_test`:
-  the messages; `openrts_signalling_net_test`: the consoles' list.
+  the messages.
 - `OPENRTS_TEST_TAPE_SEND=<s>` (automated runs): the Exit page's row chosen
   so many seconds after the start.
 - `--capture-tape` (the viewer's capture): the tape starts at 0.2 of

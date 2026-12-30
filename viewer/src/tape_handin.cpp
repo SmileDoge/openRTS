@@ -221,7 +221,7 @@ std::optional<fs::path> TapeHandIn::draw(const bool linked, const bool trip_over
                 ImGui::EndDisabled();
                 ui::same_line_for(tr("Show the tape"));
                 if (ImGui::Button(tr("Show the tape"))) on_paper = t.file;
-                if (t.stage == Stage::ready) ui::wrapped_hint(tr("You, the server's host and the dispatchers see what is found."));
+                if (t.stage == Stage::ready) ui::wrapped_hint(tr("You and the server's host see what is found."));
                 break;
             case Stage::packing:
             case Stage::sending: ImGui::ProgressBar(sent(t), {-1.0f, 0.0f}, stage_text(t).c_str()); break;

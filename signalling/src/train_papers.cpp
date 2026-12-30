@@ -20,7 +20,6 @@ namespace {
 
 constexpr std::array<std::string_view, 5> asks{"cars", "locos", "write_cars", "write_ends", "write_depot"};
 constexpr std::array<std::string_view, car_fields> fields{"destination", "consignee", "oversize", "dangerous", "note", "cargo"};
-constexpr std::string_view of_tapes = "tapes";
 constexpr std::size_t most_cars = 2000; // of a message: a train has some hundred at most
 
 Value read(const std::string_view text, std::string& error) {
@@ -114,49 +113,6 @@ std::string papers_ask_from(const std::string_view text, PapersAsk& out) {
     ask.to = car_text(canon::string(v.find("to")));
     out = std::move(ask);
     return {};
-}
-
-std::string tapes_ask_text(const std::uint32_t seen) {
-    Value v = canon::object();
-    canon::put(v, "what", canon::text(std::string(of_tapes)));
-    canon::put(v, "seen", whole(seen));
-    return core::json5::write(v);
-}
-
-std::optional<std::uint32_t> tapes_ask_from(const std::string_view text) {
-    std::string error;
-    const Value v = read(text, error);
-    if (!error.empty() || canon::string(v.find("what")) != of_tapes) return std::nullopt;
-    return static_cast<std::uint32_t>(amount(v.find("seen"), 0));
-}
-
-std::string tapes_text(const TapePapers& papers) {
-    Value v = canon::object();
-    canon::put(v, "what", canon::text(std::string(of_tapes)));
-    if (papers.more) canon::put(v, "more", canon::number(1));
-    if (!papers.taking) canon::put(v, "closed", canon::number(1));
-    Value rows = canon::array();
-    for (const auto& t : papers.tapes) {
-        Value row = canon::array();
-        row.items = {whole(t.id), canon::text(t.driver), canon::number(static_cast<double>(t.received)), whole(t.train_number), canon::text(t.report)};
-        rows.items.push_back(std::move(row));
-    }
-    canon::put(v, "tapes", std::move(rows));
-    return core::json5::write(v);
-}
-
-std::optional<TapePapers> tapes_from(const std::string_view text) {
-    std::string error;
-    const Value v = read(text, error);
-    if (!error.empty() || canon::string(v.find("what")) != of_tapes) return std::nullopt;
-    TapePapers out{.more = canon::integer(v.find("more")) != 0, .taking = canon::integer(v.find("closed")) == 0};
-    if (const Value* rows = v.find("tapes"); rows && rows->is_array())
-        for (const auto& row : rows->items) {
-            if (!row.is_array() || row.items.size() < 5) continue;
-            out.tapes.push_back({.id = static_cast<std::uint32_t>(amount(&row.items[0], 0)), .driver = canon::string(&row.items[1]), .received = canon::integer(&row.items[2]),
-                                 .train_number = static_cast<std::uint32_t>(amount(&row.items[3], 0)), .report = canon::string(&row.items[4])});
-        }
-    return out;
 }
 
 std::string papers_text(const TrainPapers& c) {

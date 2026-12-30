@@ -260,7 +260,6 @@ std::unique_ptr<ServerSession> ServerSession::start(SessionSettings settings, st
             std::string why;
             const auto corrections = signalling::load_route_corrections(route.vfs(), settings.route, &lines);
             s.signalling_route_ = SignallingRouteHost::start(game, route.network(), route.signals(), route.route_database(), settings.route, settings.data, why, lines, &route.line(), &route.level_crossings(), route.speed_limit(), &corrections);
-            if (s.signalling_route_) s.signalling_route_->set_tapes(s.tapes_.get());
             if (!s.signalling_route_) lines.push_back(std::string(tr("error: ")) + why + tr("; the server runs without the interlocking"));
             else if (settings.signalling_compare) lines.push_back(s.signalling_route_->compare(true));
         }
