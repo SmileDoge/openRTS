@@ -62,7 +62,7 @@ Services (
 			Train ( ID ( 1 ) Consist ( "My loco" 1 ) TrainMaxSpeed ( 25 ) TrainStartTime ( 02:59:00 ) TrainFlags ( CRITICAL_TRAIN )
 				WagonParameters ( 2
 					WagonGroup ( PlaceDrag ( 3 ) )
-					WagonGroup ( Range ( 2 5 ) HandbrakePercent ( 50 ) CloseEndValves ( 2 ) DisconnectTrainPipe ( 1 ) ConnectEPCable ( 3 ) RaisePanto ( 1 ) )
+					WagonGroup ( Range ( 2 5 ) HandbrakePercent ( 50 ) CloseEndValves ( 2 ) DisconnectTrainPipe ( 1 ) ConnectEPCable ( 3 ) RaisePanto ( 1 ) OpenDoors ( 2 ) SandPercent ( 30 ) )
 				) )
 		)
 		ServiceEvents ( 1
@@ -147,7 +147,8 @@ int main(int argc, char* argv[]) {
                 check(some.first == 2 && some.last == 5 && some.place_drag == 0 && some.handbrake && *some.handbrake == 0.5f,
                       "a range and a handbrake percentage");
                 check(some.ends_set == (0x80 | 0x01) && some.ends_clear == 0x30, "the end bits: cock rear, hose front shut; EP cables joined");
-                check(some.other.size() == 1 && some.other.front() == "raisepanto", "what is not run is named");
+                check(some.raise_panto == 1 && some.lower_panto == 0 && some.open_doors == 2, "a pantograph raised, a side's doors open");
+                check(some.other.size() == 1 && some.other.front() == "sandpercent", "what is not run is named");
             }
         }
         const auto* standing = a.service(2);

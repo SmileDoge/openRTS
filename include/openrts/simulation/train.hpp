@@ -369,6 +369,7 @@ enum class TrainEventKind : std::uint8_t {
     derailment,
     wheel_flat,    // a wheel set of `bogie` struck the rail at its flat (`amount`: the flat's depth, mm)
     coupler_jerk,  // openRTS's couplers: the joint behind `car` pulled out to its end (`amount`: how fast, m/s)
+    junction_forced, // the train ran onto a junction another train's route holds (RTS 0x47ECD0)
 };
 
 // openRTS's couplers' swing (testers 2026-12-13): at a joint a compression,

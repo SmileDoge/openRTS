@@ -97,6 +97,9 @@ class Desks;
 
 class CargoCatalog; // cargo_view.hpp
 class TrainDisplays; // train_displays.hpp
+struct ActivityAssignment; // activity_view.hpp
+struct ActivityCutOrder;
+enum class ActivityFailure : std::uint8_t;
 
 // A consist from the content on the route: simulated (simulation::Train on a
 // fixed step), driven with the keyboard, drawn with posed bogies and wheels,
@@ -523,8 +526,9 @@ public:
     // earlier one's, the player's); a train given another id (AssignService).
     using ActivityId = std::pair<std::uint32_t, std::uint32_t>;
     [[nodiscard]] bool activity_in_cab(ActivityId train) const;
-    // `reach`: WAGON_ANY (any car; also ""), WAGON_ALL, WAGON_FRONT,
-    // WAGON_BACK, WAGON_PLAYER and PLAYER (the player's car).
+    // `reach`: WAGON_ANY (any car; also ""), WAGON_ALL (the first and the
+    // last one), WAGON_FRONT, WAGON_BACK, WAGON_NUM n (from 0, negative from
+    // the tail), WAGON_PLAYER and PLAYER (the player's car).
     [[nodiscard]] bool activity_near(ActivityId train, const formats::RoutePosition& at, double radius, std::string_view reach) const;
     // A car by its place in the train (negative from the tail) or by its
     // scenario ID (`by_id`: the train it started in and its consist UiD):
@@ -546,8 +550,27 @@ public:
     [[nodiscard]] std::vector<std::pair<ActivityId, ActivityId>> take_activity_couplings() {
         return std::exchange(activity_couplings_, {});
     }
-    // A train given another id (AssignService): a new service's path with it.
-    void retag_activity(ActivityId from, ActivityId to);
+    // A train given over to a service (AssignService): its id, its kind (the
+    // driven one keeps the player), its path where `how` says so.
+    void retag_activity(ActivityId from, ActivityId to, const ActivityAssignment& how);
+    // The scenario's train the player drives; its Train's id (none on the track: nullopt).
+    [[nodiscard]] std::optional<ActivityId> activity_player_train() const;
+    [[nodiscard]] std::optional<std::uint64_t> activity_train_id(ActivityId train) const;
+    // ReachEndPoint: m from its head to its path's end (0: it stands there).
+    [[nodiscard]] std::optional<double> activity_to_path_end(ActivityId train) const;
+    // StopAtStation, DepartFromStation: the boarding at stop `station` (from
+    // 0, -1 any) of the driven train's timetable begun, or over (`left`).
+    [[nodiscard]] bool activity_station(ActivityId train, std::int32_t station, bool left) const;
+    // RemoveTrain: gone as at its remove time (update_traffic).
+    void activity_remove_train(ActivityId train);
+    // UncoupleCars; false: no such cars.
+    bool activity_uncouple(const ActivityCutOrder& order);
+    // ApplyEmergencyBrake: the emergency valve of car `car` of a player's
+    // train open for `time` s; not positive: every one shut.
+    void activity_emergency_brake(ActivityId train, std::int32_t car, double time);
+    // What the driven train did since the last call that FailActivityOn...
+    // may forbid (the signals passed come from the SignalView).
+    [[nodiscard]] std::vector<ActivityFailure> take_activity_failures();
     // Traffic (docs/traffic.md): the scenario's traffic trains that started
     // since the last call; its block points released or enabled (service 0
     // the global ones, point -1 all of them); ModifyVelocity (not positive:
@@ -568,6 +591,7 @@ public:
         ActivityId train{};
         std::size_t head{}, tail{};
         std::vector<std::pair<ActivityId, std::uint32_t>> cut;
+        std::optional<ActivityId> cut_id; // the id the cut has now
     };
     [[nodiscard]] std::vector<ActivityCut> take_activity_cuts() { return std::exchange(activity_cuts_, {}); }
     // SetDefaultUncouple: a cut from `train` becomes `new_id` (standing:
@@ -581,7 +605,7 @@ public:
     void activity_default_uncouple(ActivityId train, UncoupleRule rule) { uncouple_rules_[train] = std::move(rule); }
     // ChangeServiceStartupType: the service's trains not started yet wait
     // (NONE, `starts` false) or start at their times.
-    // SpawnTrain: that traffic train starts now (one waiting for it).
+    // SpawnTrain: that train, not on the track yet, is put there now.
     void activity_spawn_train(std::uint32_t service, std::uint32_t train);
     void activity_service_startup(std::uint32_t service, bool starts);
     // SetSpeedLimit: the train's limit, m/s (not positive: none); the
@@ -1405,8 +1429,10 @@ private:
     void route_supply_step();
     // Uncouples unit `unit` behind car `index - 1`; the driver stays with
     // the part he drives from (the cab's car, else the master engine).
-    // `announce` false: a cut the server made, not told to it again.
-    void split(std::size_t unit, std::size_t index, bool close_cocks, bool keep_open, bool announce = true);
+    // `announce` false: a cut the server made, not told to it again. `order`:
+    // a scenario's UncoupleCars, which says itself which part goes and as what.
+    void split(std::size_t unit, std::size_t index, bool close_cocks, bool keep_open, bool announce = true,
+               const ActivityCutOrder* order = nullptr);
     // The cars the cab and the engineer are in (Car::key), taken before the
     // driven train's cars change.
     struct DrivenKeys {
@@ -1480,7 +1506,8 @@ private:
     // negative first: the first car; a last out of the train: the last),
     // chocks and the end bits at the first car's front and the last car's
     // rear, the handbrake and Cold on every car between.
-    static void apply_wagon_group(Unit& unit, const formats::ActivityWagonGroup& group);
+    void apply_wagon_group(Unit& unit, const formats::ActivityWagonGroup& group);
+    static void raise_scenario_pantos(Unit& unit, const formats::ActivityTrain& train);
     // A consist from the scenario's own folder (nullopt: none there).
     [[nodiscard]] std::optional<formats::ConsistDefinition> activity_consist(std::string_view name) const;
     // A path from the scenario's own folder, else the route's.
@@ -1532,6 +1559,12 @@ private:
     std::map<ActivityId, UncoupleRule> uncouple_rules_;                  // SetDefaultUncouple
     std::set<std::uint32_t> services_held_;                              // ChangeServiceStartupType NONE
     std::map<ActivityId, float> activity_speed_limits_;                  // SetSpeedLimit, m/s
+    std::vector<ActivityFailure> activity_failures_;                     // take_activity_failures
+    double activity_valves_left_ = 0.0;                                  // ApplyEmergencyBrake's s left
+    double activity_clock_ = -1.0;                                       // the day's s at the last update_traffic
+    void shut_activity_valves();
+    // A scenario's PLAYER train: the driven one, or one waiting for the player.
+    [[nodiscard]] bool activity_players(const Unit& unit) const;
     core::VirtualPath pending_activity_folder_;
     std::optional<core::VirtualPath> activity_folder_;
     std::vector<formats::TrainPath> activity_paths_;
@@ -1681,14 +1714,15 @@ private:
     void attach_role(Unit& unit);
     [[nodiscard]] Unit* find_unit(std::uint64_t id);
     [[nodiscard]] const Unit* find_unit(std::uint64_t id) const;
-    // A scenario's traffic train not yet started (start_activity).
+    // A scenario's train not on the track yet (start_activity): traffic, and
+    // the standing and the player's other trains whose time comes later.
     struct TrafficPlan {
         ActivityId id{};
         std::int32_t start{};               // s into the day
         std::optional<std::int32_t> remove; // TrainRemoveTime
         bool started = false;               // started, or given up
         bool waiting = false;               // CHECK_IF_BUSY: its place was taken
-        bool on_spawn = false;              // no TrainStartTime and a SpawnTrain names it: it waits for that
+        bool on_spawn = false;              // no TrainStartTime: only a SpawnTrain brings it
     };
     // A scenario's block point (service 0: a global one).
     struct ActivityBlock {
@@ -1698,7 +1732,11 @@ private:
     };
     // The service's path to the unit's train in the dispatcher, with the
     // block points that hold it; empty, or why not.
-    std::string give_activity_path(Unit& unit, const formats::ActivityService& service);
+    // `file`: another path than the service's own (NewPathLoad).
+    std::string give_activity_path(Unit& unit, const formats::ActivityService& service, const std::string& file = {});
+    [[nodiscard]] float drive_by_path(const Unit& unit, float most) const; // OPENRTS_DRIVE=path:<m/s>
+    // The train over to `to` (AssignService, UncoupleCars's NewID).
+    void give_service(Unit& unit, ActivityId to, const ActivityAssignment& how);
     [[nodiscard]] std::vector<simulation::RouteBlock> activity_blocks(const formats::ActivityService& service, ActivityId train,
                                                                       const simulation::TrainRoute& route) const;
     void start_traffic(TrafficPlan& plan);

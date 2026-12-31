@@ -6646,7 +6646,11 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
             const auto board = static_cast<std::size_t>(capture_board_step / 3);
             const int phase = capture_board_step % 3;
             const double slot = 0.6 / static_cast<double>(boards);
-            if (board < boards && since >= options.capture_at * (0.3 + slot * (static_cast<double>(board) + phase / 3.0))) {
+            // OPENRTS_TEST_BOARD_AT=<s>: at that second instead, 6 s for each cab (long runs of a scenario).
+            static const char* board_at = std::getenv("OPENRTS_TEST_BOARD_AT");
+            const double due = board_at ? std::atof(board_at) + 6.0 * (static_cast<double>(board) + phase / 3.0)
+                                        : options.capture_at * (0.3 + slot * (static_cast<double>(board) + phase / 3.0));
+            if (board < boards && since >= due) {
                 if (phase == 0) {
                     scene.stand_at_cab_door(options.capture_board[board]);
                 } else {

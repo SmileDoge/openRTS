@@ -2792,6 +2792,7 @@ void Train::advance_clearance(const MoveResult& leading, const MoveResult& trail
     };
     auto& clearing = impl.clearing;
     for (const auto& pass : leading.junctions) {
+        if (pass.forced) impl.events.push_back({.kind = TrainEventKind::junction_forced});
         if (std::erase_if(clearing, [&](const auto& c) { return c.first == pass.junction; }) > 0)
             write({.kind = JunctionWrite::Kind::drop_clearance, .junction = pass.junction, .owner = id_});
     }

@@ -667,6 +667,14 @@ if(OPENRTS_TEST_ROOT)
     add_test(NAME openrts.content.activity_run COMMAND openrts_activity_run_test "${OPENRTS_TEST_ROOT}")
 endif()
 
+# Every scenario of the installation played through on a made-up world.
+add_executable(openrts_activity_play_test activity_play_test.cpp ../viewer/src/activity_view.cpp)
+openrts_configure_target(openrts_activity_play_test)
+target_link_libraries(openrts_activity_play_test PRIVATE openrts_formats openrts_simulation openrts_text)
+if(OPENRTS_TEST_ROOT)
+    add_test(NAME openrts.content.activity_play COMMAND openrts_activity_play_test "${OPENRTS_TEST_ROOT}")
+endif()
+
 # A traffic train's lines of a saved game; one saved up to 0.78.0.
 add_executable(openrts_saved_traffic_test saved_traffic_test.cpp ../viewer/src/saved_traffic.cpp)
 openrts_configure_target(openrts_saved_traffic_test)

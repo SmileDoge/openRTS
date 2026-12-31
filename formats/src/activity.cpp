@@ -239,6 +239,22 @@ ActivityWagonGroup read_wagon_group(const ActivityNode& group) {
             out.handbrake = static_cast<float>(value(p, 0, 0.0) * 0.01);
         } else if (key == "cold") {
             out.cold = value(p, 0, 0.0) != 0.0;
+        } else if (key == "trainpipepressure") {
+            out.pipe = static_cast<float>(value(p, 0, 0.0));
+        } else if (key == "chargingpipepressure") {
+            out.charging_pipe = static_cast<float>(value(p, 0, 0.0));
+        } else if (key == "brakecylinderpressure") {
+            out.cylinder = static_cast<float>(value(p, 0, 0.0));
+        } else if (key == "auxiliarypressure") {
+            out.auxiliary = static_cast<float>(value(p, 0, 0.0));
+        } else if (key == "raisepanto") {
+            out.raise_panto |= static_cast<std::uint8_t>(static_cast<int>(value(p, 0, 0.0)));
+        } else if (key == "lowerpanto") {
+            out.lower_panto |= static_cast<std::uint8_t>(static_cast<int>(value(p, 0, 0.0)));
+        } else if (key == "opendoors") {
+            out.open_doors |= bits(p);
+        } else if (key == "closedoors") {
+            out.close_doors |= bits(p);
         } else {
             out.other.push_back(key);
         }
@@ -377,6 +393,15 @@ Activity parse_activity(const std::string_view bytes) {
         }
         activity.traffic_limits = std::move(limits);
     }
+    const auto fails = [&](const std::string_view key) {
+        const auto* value = parameter(key);
+        return value && value->number(0) != 0.0;
+    };
+    activity.fail_on_red_signal = fails("failactivityonpassingredsignal");
+    activity.fail_on_stop_signal = fails("failactivityonpassingstopsignal");
+    activity.fail_on_forced_junction = fails("failactivityonforcingjunction");
+    activity.fail_on_coupling_break = fails("failactivityoncouplingbreak");
+    activity.fail_on_derail = fails("failactivityonderail");
     read_block_points(parameter("globalblockpoints"), activity.global_block_points);
     if (const auto* objects = root.child("staticobjects")) {
         for (const auto& node : objects->children) {

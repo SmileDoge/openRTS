@@ -137,9 +137,35 @@ void test_gone_train_forgotten() {
     gone.reset();
 }
 
+// A junction another train's route holds, run onto: said once for each
+// junction, in a train's events (a scenario's FailActivityOnForcingJunction;
+// RTS 0x47ECD0); one held for the train itself, or by nobody, is no matter.
+void test_forced_junction() {
+    const Stock stock;
+    const auto forced_by_run = [&](const std::uint64_t holder) {
+        auto network = passing_loop();
+        simulation::Train train(stock.cars(2));
+        check(train.place(*network, 1, 395.0, true), "a train placed before J20");
+        const auto owner = holder == 0 ? train.id() : holder;
+        if (holder != 1) network->junction(20)->reservations.emplace_back(owner, 0u);
+        train.add_velocity(5.0f);
+        int forced = 0;
+        for (int i = 0; i < 600; ++i) {
+            train.step();
+            for (const auto& event : train.take_events()) forced += event.kind == simulation::TrainEventKind::junction_forced;
+        }
+        check(train.front_end() && train.front_end()->node() != 1, "it ran past J20");
+        return forced;
+    };
+    check(forced_by_run(999) == 1, "a junction held by another train's route is forced, once");
+    check(forced_by_run(0) == 0, "its own is not");
+    check(forced_by_run(1) == 0, "nor one nobody holds");
+}
+
 } // namespace
 
 int main() {
+    test_forced_junction();
     test_release_with_another_on_it();
     test_following_closer_than_clearance();
     test_gone_train_forgotten();

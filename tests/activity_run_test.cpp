@@ -9,6 +9,8 @@
 #include <cmath>
 #include <filesystem>
 #include <iostream>
+#include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -61,6 +63,35 @@ struct FakeWorld final : viewer::ActivityWorld {
     std::optional<viewer::ActivityUncoupleRule> rule;
     std::vector<std::pair<std::uint32_t, bool>> startups;
     std::vector<float> limits;
+    std::vector<ActivityTrainId> arrivals; // trains to come onto the track
+    [[nodiscard]] std::vector<ActivityTrainId> take_started() override { return std::exchange(arrivals, {}); }
+    mutable std::set<std::string> reaches; // the ReachWith words asked
+    std::pair<std::int32_t, bool> station{-5, false}; // the stop the boarding is at, over or not
+    [[nodiscard]] bool station_reached(ActivityTrainId, const std::int32_t number, const bool left) const override {
+        return station.second == left && station.first >= 0 && (number < 0 || number == station.first);
+    }
+    std::map<ActivityTrainId, double> ends; // how far a train is from its path's end
+    [[nodiscard]] std::optional<double> to_path_end(const ActivityTrainId train) const override {
+        const auto at = ends.find(train);
+        return at == ends.end() ? std::nullopt : std::optional(at->second);
+    }
+    std::vector<ActivityTrainId> removed;
+    void remove_train(const ActivityTrainId train) override { removed.push_back(train); }
+    [[nodiscard]] bool has_train(const ActivityTrainId train) const override {
+        return std::find(removed.begin(), removed.end(), train) == removed.end();
+    }
+    std::vector<viewer::ActivityCutOrder> orders;
+    bool uncouple(const viewer::ActivityCutOrder& order) override {
+        orders.push_back(order);
+        cuts.push_back({.train = order.train, .head = 1, .tail = 18, .cut = {}, .cut_id = order.new_id});
+        return true;
+    }
+    std::vector<std::pair<std::int32_t, double>> brakes;
+    void emergency_brake(ActivityTrainId, const std::int32_t car, const double time) override { brakes.emplace_back(car, time); }
+    std::optional<bool> shunting;
+    void set_signal_mode(ActivityTrainId, const bool on) override { shunting = on; }
+    std::vector<viewer::ActivityFailure> failed;
+    [[nodiscard]] std::vector<viewer::ActivityFailure> take_failures() override { return std::exchange(failed, {}); }
     [[nodiscard]] std::size_t car_count(ActivityTrainId) const override { return cars; }
     [[nodiscard]] std::vector<viewer::ActivityUncoupling> take_uncouplings() override { return std::exchange(cuts, {}); }
     void set_default_uncouple(ActivityTrainId, const viewer::ActivityUncoupleRule& r) override { rule = r; }
@@ -82,7 +113,8 @@ struct FakeWorld final : viewer::ActivityWorld {
     }
 
     [[nodiscard]] bool in_cab(const ActivityTrainId train) const override { return cab && *cab == train; }
-    [[nodiscard]] bool near(const ActivityTrainId train, const formats::ActivityPoint& at, const double radius, std::string_view) const override {
+    [[nodiscard]] bool near(const ActivityTrainId train, const formats::ActivityPoint& at, const double radius, const std::string_view reach) const override {
+        reaches.emplace(reach);
         for (const auto& [who, p] : visited) {
             if (!(who == train)) continue;
             const double dx = (p.tile_x - at.tile_x) * 2048.0 + p.x - at.x;
@@ -110,8 +142,10 @@ struct FakeWorld final : viewer::ActivityWorld {
         if (group.ends_set & 0xC0u) valves.push_back(false);
     }
     [[nodiscard]] std::vector<std::pair<ActivityTrainId, ActivityTrainId>> take_couplings() override { return std::exchange(couplings, {}); }
-    void reassign(const ActivityTrainId from, const ActivityTrainId to) override {
+    std::vector<viewer::ActivityAssignment> assignments;
+    void reassign(const ActivityTrainId from, const ActivityTrainId to, const viewer::ActivityAssignment& how) override {
         reassigned.emplace_back(from, to);
+        assignments.push_back(how);
         if (cab && *cab == from) cab = to;
         for (auto& [who, p] : visited)
             if (who == from) who = to;
@@ -179,12 +213,13 @@ Services (
 // time it comes true, sounds and end valves.
 constexpr const char* semantics = R"(SIMISA@@@@@@@@@@JINX0a1t______
 Tr_Activity_Header ( RouteID ( R ) Name ( "Rules" ) ActivityStarts ( 10:00:00 ) )
-GlobalEvents ( 4
+GlobalEvents ( 5
+	ServiceEvent ( ID ( 5 ) ActivationLevel ( 0 ) Enabled ( 1 ) Action ( ActivateByTimer ( 0 ) ) Outcome ( PostMessage ( Text ( "too early" ) ) ) )
 	ServiceEvent ( ID ( 1 ) Enabled ( 1 ) Action ( ActivityStarts (  ) )
 		Outcome ( ShowMessage ( MsgID ( 7 ) Text ( "ask" ) Buttons ( MB_YESNO ) ) Suspend ( 0 ) PostMessage ( Text ( "resumed" ) ) ) )
 	ServiceEvent ( ID ( 2 ) Enabled ( 1 ) Action ( OnCloseMessageBox ( MsgID ( 7 ) ButtonID ( ID_NO ) ) )
-		Outcome ( IncreaseActivationLevel ( -1 3 1 ) ActivateEvent ( -1 1 ) StartWagonStateTracking ( Enable ( 1 ) TrainID ( 1 1 ) ) ) )
-	ServiceEvent ( ID ( 3 ) ActivationLevel ( 0 ) Enabled ( 1 ) Action ( ActivateByTimer ( 0 ) )
+		Outcome ( IncreaseActivationLevel ( -1 3 1 ) IncreaseActivationLevel ( -1 5 1 ) ActivateEvent ( -1 1 ) StartWagonStateTracking ( Enable ( 1 ) TrainID ( 1 1 ) ) ) )
+	ServiceEvent ( ID ( 3 ) ActivationLevel ( 0 ) Enabled ( 1 ) Action ( ActivateByTimer ( 2 ) )
 		Outcome ( PostMessage ( Text ( "levelled" ) ) SendSoundTrigger ( 0 901 ) ) )
 	ServiceEvent ( ID ( 4 ) Enabled ( 1 ) Permanent ( 1 ) Action ( WagonState ( TrainID ( 1 1 ) WagonNum ( 0 ) IncPast ( WAGON Velocity 0 0 5 ) ) )
 		Outcome ( PostMessage ( Text ( "fast" ) ) ModifyWagons ( WagonParameters ( 1 WagonGroup ( OpenEndValves ( 1 ) ) ) ) ) )
@@ -358,6 +393,241 @@ Services ( Service ( ID ( 1 ) Name ( "Me" ) Type ( PLAYER ) Path ( A 1 ) Service
           "Start / StopIgnoringSignals and SpeedLimits reach their trains: " + said);
 }
 
+// What rts1.exe does with an event that has fired, its pauses and timers
+// (0x5C9DB4, 0x5CC91C; read 2026-12-31).
+constexpr const char* rules = R"(SIMISA@@@@@@@@@@JINX0a1t______
+Tr_Activity_Header ( RouteID ( R ) Name ( "Rules 2" ) ActivityStarts ( 10:00:00 ) )
+ActivityMenus ( 1 ActivityMenu ( MenuID ( 1 ) Name ( "M" ) MainActivityMenu ( 1 ) MenuItems ( 9
+	MenuItem ( ItemLabel ( "1" ) MenuItemID ( 1 ) ) MenuItem ( ItemLabel ( "2" ) MenuItemID ( 2 ) ) MenuItem ( ItemLabel ( "3" ) MenuItemID ( 3 ) )
+	MenuItem ( ItemLabel ( "4" ) MenuItemID ( 4 ) ) MenuItem ( ItemLabel ( "5" ) MenuItemID ( 5 ) ) MenuItem ( ItemLabel ( "6" ) MenuItemID ( 6 ) )
+	MenuItem ( ItemLabel ( "7" ) MenuItemID ( 7 ) ) MenuItem ( ItemLabel ( "8" ) MenuItemID ( 8 ) ) MenuItem ( ItemLabel ( "9" ) MenuItemID ( 9 ) ) ) ) )
+GlobalEvents ( 1
+	ServiceEvent ( ID ( 1 ) Enabled ( 1 ) Action ( ActivateByTimer ( Time ( 1.0 ) ) ) Outcome ( PostMessage ( Text ( "once" ) ) ) )
+	ServiceEvent ( ID ( 2 ) Enabled ( 1 ) Permanent ( 1 ) Action ( OnMenuSelect ( MenuID ( 1 ) MenuItemID ( 1 ) ) ) Outcome ( EnableEvent ( -1 1 ) ) )
+	ServiceEvent ( ID ( 3 ) Enabled ( 1 ) Permanent ( 1 ) Action ( OnMenuSelect ( MenuID ( 1 ) MenuItemID ( 2 ) ) ) Outcome ( ActivateEvent ( -1 1 ) ) )
+	ServiceEvent ( ID ( 4 ) Enabled ( 1 ) Action ( OnMenuSelect ( MenuID ( 1 ) MenuItemID ( 3 ) ) )
+		Outcome ( PostMessage ( Text ( "before" ) ) Suspend ( 3.0 ) PostMessage ( Text ( "after" ) ) ) )
+	ServiceEvent ( ID ( 5 ) Enabled ( 1 ) Action ( OnMenuSelect ( MenuID ( 1 ) MenuItemID ( 4 ) ) ) Outcome ( DisableEvent ( -1 4 ) DisableEvent ( -1 6 ) ) )
+	ServiceEvent ( ID ( 6 ) Enabled ( 0 ) Action ( ActivateByTimer ( Time ( 4.0 ) ) ) Outcome ( PostMessage ( Text ( "four" ) ) ) )
+	ServiceEvent ( ID ( 7 ) Enabled ( 1 ) Permanent ( 1 ) Action ( OnMenuSelect ( MenuID ( 1 ) MenuItemID ( 5 ) ) ) Outcome ( EnableEvent ( -1 6 ) ) )
+	ServiceEvent ( ID ( 8 ) Enabled ( 0 ) Permanent ( 1 ) Action ( ActivateByTimer ( Time ( 2.0 ) ) ) Outcome ( PostMessage ( Text ( "every two" ) ) ) )
+	ServiceEvent ( ID ( 9 ) Enabled ( 1 ) Action ( OnMenuSelect ( MenuID ( 1 ) MenuItemID ( 6 ) ) ) Outcome ( EnableEvent ( -1 8 ) ) )
+	ServiceEvent ( ID ( 10 ) ActivationLevel ( 0 ) Enabled ( 1 ) Permanent ( 1 ) Action ( OnActivationLevel ( WhenAbove ( 0 ) ) ) Outcome ( PostMessage ( Text ( "level" ) ) ) )
+	ServiceEvent ( ID ( 11 ) Enabled ( 1 ) Permanent ( 1 ) Action ( OnMenuSelect ( MenuID ( 1 ) MenuItemID ( 7 ) ) ) Outcome ( SetActivationLevel ( -1 10 1 ) ) )
+	ServiceEvent ( ID ( 12 ) Enabled ( 1 ) Action ( OnMenuSelect ( MenuID ( 1 ) MenuItemID ( 8 ) ) )
+		Outcome ( SuccessfullyCompleteActivity (  ) Suspend ( 1.0 ) PostMessage ( Text ( "still on" ) ) ) )
+	ServiceEvent ( ID ( 13 ) Enabled ( 1 ) Permanent ( 1 ) Action ( OnMenuSelect ( MenuID ( 1 ) MenuItemID ( 9 ) ) )
+		Outcome ( SetEventCompletion ( -1 4 0 ) _ActivateEvent ( -1 4 ) ShowMessage ( Text ( "plain" ) ) ShowMessage ( Text ( "modal" ) ShowModal ( 1 ) Colour ( FFFF0000 ) ) ) )
+	ServiceEvent ( ID ( 14 ) Enabled ( 1 ) Permanent ( 1 ) Action ( OnMenuSelect ( MenuID ( -1 ) MenuItemID ( -1 ) ) ) Outcome ( PostMessage ( Text ( "any item" ) ) ) )
+	ServiceEvent ( ID ( 15 ) Enabled ( 1 ) Permanent ( 1 ) Action ( ActivateOnTime ( Time ( 10:00:01 ) ) ) Outcome ( PostMessage ( Text ( "the hour" ) ) ) )
+	ServiceEvent ( ID ( 16 ) Enabled ( 1 ) Action ( ActivateOnTime ( Time ( 10:01:41 ) ) ) Outcome ( PostMessage ( Text ( "later" ) ) ) )
+)
+Services ( Service ( ID ( 1 ) Name ( "Me" ) Type ( PLAYER ) Path ( A 1 ) ServiceTrains ( 1 Train ( ID ( 1 ) Consist ( A 1 ) TrainStartTime ( 10:00:00 ) ) ) ) )
+)";
+
+void test_rules() {
+    const auto activity = std::make_shared<const formats::Activity>(formats::parse_activity(rules));
+    check(activity->ok() && activity->global_events.size() == 16, "the second rules read");
+    ActivityView view(activity);
+    FakeWorld world;
+    double clock = 10 * 3600;
+    view.start(clock, world);
+    const auto pick = [&](const std::int32_t item, const double seconds = 0.3) {
+        view.choose(1, item);
+        run(view, world, clock, seconds, false);
+    };
+    run(view, world, clock, 1.5, false);
+    check(journal_count(view, "once") == 1, "the timer's event, once");
+    pick(1, 2.0);
+    check(journal_count(view, "once") == 1, "EnableEvent does not bring back an event that has fired");
+    pick(2);
+    check(journal_count(view, "once") == 2, "ActivateEvent runs it again, fired or not");
+    check(journal_count(view, "any item") == 2, "OnMenuSelect ( -1 -1 ): any item of any menu");
+    pick(3);
+    pick(4, 5.0);
+    check(journal_count(view, "before") == 1 && journal_count(view, "after") == 0, "DisableEvent drops the outcomes after a Suspend");
+    pick(9);
+    check(view.open_messages() == 2 && view.holds(), "a modal message comes before one that is not");
+    view.close_message();
+    check(!view.holds() && view.open_messages() == 1, "the other after it");
+    view.close_message();
+    check(!view.not_run().contains("_activateevent"), "a word commented out is not one");
+    pick(3);
+    check(journal_count(view, "before") == 1, "SetEventCompletion ( 0 ): not fired, but not enabled either");
+    // The timer: 2.5 s of its 4, off for 5 s, the other 1.5.
+    pick(5, 2.5);
+    pick(3);
+    ActivityView again(activity);
+    again.load(view.save());
+    check(journal_count(view, "four") == 0, "4 s to wait");
+    run(view, world, clock, 1.5, false);
+    check(journal_count(view, "four") == 1, "the timer's time");
+    double later = clock;
+    run(again, world, later, 1.0, false);
+    check(journal_count(again, "four") == 0, "a save keeps what is left of a timer");
+    run(again, world, later, 0.7, false);
+    check(journal_count(again, "four") == 1, "and it comes when that is over");
+    check(journal_count(again, "once") == 2, "a save keeps the events that have fired");
+    pick(6, 6.3);
+    check(journal_count(view, "every two") == 3, "a Permanent timer comes again and again: " + std::to_string(journal_count(view, "every two")));
+    check(journal_count(view, "the hour") == 1, "a Permanent time of day comes once, not every frame");
+    pick(7);
+    pick(7);
+    check(journal_count(view, "level") == 2, "OnActivationLevel at every SetActivationLevel, the same level too");
+    pick(8, 1.5);
+    check(view.outcome() == ActivityView::Outcome::succeeded && journal_count(view, "still on") == 1, "completed: the events go on");
+}
+
+// A timer turned off keeps what is left; off and on again is not from the start.
+void test_timer_off() {
+    const auto activity = std::make_shared<const formats::Activity>(formats::parse_activity(R"(SIMISA@@@@@@@@@@JINX0a1t______
+Tr_Activity_Header ( RouteID ( R ) Name ( "Off" ) ActivityStarts ( 10:00:00 ) )
+GlobalEvents ( 1
+	ServiceEvent ( ID ( 1 ) Enabled ( 1 ) Action ( ActivateByTimer ( Time ( 4.0 ) ) ) Outcome ( PostMessage ( Text ( "four" ) ) ) )
+	ServiceEvent ( ID ( 2 ) Enabled ( 1 ) Action ( ActivateByTimer ( Time ( 2.5 ) ) ) Outcome ( DisableEvent ( -1 1 ) Suspend ( 5.0 ) EnableEvent ( -1 1 ) ) )
+)
+Services ( Service ( ID ( 1 ) Name ( "Me" ) Type ( PLAYER ) Path ( A 1 ) ServiceTrains ( 1 Train ( ID ( 1 ) Consist ( A 1 ) TrainStartTime ( 10:00:00 ) ) ) ) )
+)"));
+    ActivityView view(activity);
+    FakeWorld world;
+    double clock = 10 * 3600;
+    view.start(clock, world);
+    run(view, world, clock, 8.5, false);
+    check(journal_count(view, "four") == 0, "a timer does not count while its event is off");
+    run(view, world, clock, 0.9, false);
+    check(journal_count(view, "four") == 1, "and goes on from what it had left");
+}
+
+// A save from before 2026-12-31: an event that had fired was one not enabled,
+// a timer had the time it began, the services were kept, not the trains.
+void test_old_save() {
+    const auto activity = std::make_shared<const formats::Activity>(formats::parse_activity(rules));
+    ActivityView view(activity);
+    view.load("now=36100\noutcome=0\nmain_menu=1\nplayer=1 1\nevent=0 0 1 36000 0 0\nevent=3 0 1 36000 0 0\nevent=5 1 1 36097 0 0\n"
+              "event=14 1 1 36000 1 0\nevent=15 1 1 36000 0 0\n"
+              "script=3 0 1 1 2 inf\nservice=1\n");
+    FakeWorld world;
+    double clock = 36100;
+    run(view, world, clock, 0.6, false);
+    check(journal_count(view, "four") == 0, "an old save: 1 s of the timer's 4 is left");
+    run(view, world, clock, 0.8, false);
+    check(journal_count(view, "four") == 1, "an old save: the timer comes");
+    check(journal_count(view, "the hour") == 0 && journal_count(view, "later") == 1, "an old save: a time of day that had come, and one that had not");
+    view.choose(1, 2);
+    run(view, world, clock, 0.3, false);
+    check(journal_count(view, "after") == 0 && view.waiting().size() > 0, "an old save: the endless pause goes on");
+    check(view.player() == ActivityTrainId{1, 1}, "an old save: the player's train");
+}
+
+// What the trains do: the places, the ends of the paths, the stations, the
+// cuts, another service.
+constexpr const char* deeds = R"(SIMISA@@@@@@@@@@JINX0a1t______
+Tr_Activity_Header ( RouteID ( R ) Name ( "Deeds" ) ActivityStarts ( 10:00:00 ) )
+FailActivityOnDerail ( 1 )
+FailActivityOnCouplingBreak ( 0 )
+Services (
+	Service ( ID ( 0 ) Name ( "Standing" ) Type ( STATIC ) ServiceTrains ( 1 Train ( ID ( 1 ) Consist ( Cars 1 ) ) )
+		ServiceEvents ( 1 ServiceEvent ( ID ( 1 ) Enabled ( 1 ) Action ( OnStart (  ) ) Outcome ( PostMessage ( Text ( "standing" ) ) ) ) ) )
+	Service ( ID ( 1 ) Name ( "Me" ) Type ( PLAYER ) Path ( A 1 ) ServiceTrains ( 1 Train ( ID ( 1 ) Consist ( A 1 ) TrainStartTime ( 10:00:00 ) ) )
+		ServiceEvents ( 1
+			ServiceEvent ( ID ( 1 ) Enabled ( 1 ) Action ( ReachLocation ( Location ( 1 2 0 0 0 ) Radius ( 5 ) ) ) Outcome ( PostMessage ( Text ( "head" ) ) ) )
+			ServiceEvent ( ID ( 2 ) Enabled ( 1 ) Action ( ReachLocation ( Location ( 1 2 0 0 0 ) Radius ( 0.0 ) ReachWith ( WAGON_ANY ) ) ) Outcome ( PostMessage ( Text ( "no radius" ) ) ) )
+			ServiceEvent ( ID ( 3 ) Enabled ( 1 ) Action ( ReachLocation ( Location ( 1 2 0 0 0 ) Radius ( 5 ) ReachWith ( WAGON_NUM 3 ) ) ) Outcome ( PostMessage ( Text ( "third" ) ) ) )
+			ServiceEvent ( ID ( 4 ) Enabled ( 1 ) Action ( StopAtStation ( StationNum ( 2 ) ) ) Outcome ( PostMessage ( Text ( "boarding" ) ) ) )
+			ServiceEvent ( ID ( 5 ) Enabled ( 1 ) Action ( DepartFromStation (  ) ) Outcome ( PostMessage ( Text ( "boarded" ) ) ) )
+			ServiceEvent ( ID ( 6 ) Enabled ( 1 ) Action ( CoupleCars ( ConjTrainID ( 6 -1 ) ) ) Outcome ( PostMessage ( Text ( "coupled" ) )
+				SetSignalMode ( SignalMode ( SHUNTING ) TrainID ( 1 1 ) ) ApplyEmergencyBrake ( 51 2.5 ) ) )
+		) )
+	Service ( ID ( 2 ) Name ( "Shunter" ) Type ( TRAFFIC ) Path ( B 1 ) ServiceTrains ( 1 Train ( ID ( 1 ) Consist ( B 1 ) TrainStartTime ( 10:00:00 ) ) Train ( ID ( 2 ) Consist ( B 1 ) TrainStartTime ( 10:00:00 ) ) )
+		ServiceEvents ( 1
+			ServiceEvent ( ID ( 1 ) Enabled ( 1 ) Action ( ReachEndPoint ( Distance ( 20.0 ) ) )
+				Outcome ( UncoupleCars ( StartNum ( -18 ) NewID ( 3 1 ) NewPathLoad (  ) ) Suspend ( 1.0 ) PostMessage ( Text ( "gone" ) ) RemoveTrain (  ) ) )
+		) )
+	Service ( ID ( 3 ) Name ( "Left" ) Type ( TRAFFIC ) Path ( C 1 )
+		ServiceEvents ( 1
+			ServiceEvent ( ID ( 1 ) Enabled ( 1 ) Action ( OnStart (  ) ) Outcome ( PostMessage ( Text ( "left" ) ) AssignService ( NewID ( 0 4 ) NewType ( STATIC ) ) ) )
+		) )
+	Service ( ID ( 4 ) Name ( "Next" ) Type ( PLAYER ) Path ( D 1 ) ServiceTrains ( 1 Train ( ID ( 1 ) Consist ( A 1 ) ) )
+		ServiceEvents ( 1
+			ServiceEvent ( ID ( 1 ) Enabled ( 1 ) Action ( ActivateByTimer ( Time ( 30.0 ) ) )
+				Outcome ( AssignService ( NewID ( 4 1 ) NewPathLoad ( other 1 ) TrainID ( 1 1 ) ) Suspend ( 1.0 ) PostMessage ( Text ( "mine now" ) ) ) )
+		) )
+)
+)";
+
+void test_deeds() {
+    const auto activity = std::make_shared<const formats::Activity>(formats::parse_activity(deeds));
+    check(activity->ok() && activity->services.size() == 5 && activity->fail_on_derail && !activity->fail_on_coupling_break, "the deeds read");
+    ActivityView view(activity);
+    FakeWorld world;
+    double clock = 10 * 3600;
+    view.start(clock, world);
+    world.arrivals = {{0, 1}, {2, 1}, {2, 2}};
+    run(view, world, clock, 0.3, false);
+    check(journal_count(view, "standing") == 1, "a standing train's service has its OnStart, its number 0 or not");
+    world.visited.emplace_back(ActivityTrainId{1, 1}, formats::ActivityPoint{.tile_x = 1, .tile_z = 2});
+    run(view, world, clock, 0.3, false);
+    check(journal_count(view, "head") == 1 && world.reaches.contains("WAGON_FRONT") && !world.reaches.contains(""), "ReachLocation without ReachWith: the first car");
+    check(journal_count(view, "no radius") == 0, "Radius ( 0.0 ): the place is not one");
+    check(journal_count(view, "third") == 1 && world.reaches.contains("WAGON_NUM 3"), "ReachWith ( WAGON_NUM 3 )");
+    world.station = {1, false};
+    run(view, world, clock, 0.3, false);
+    check(journal_count(view, "boarding") == 0, "StopAtStation ( 2 ): not at the second stop");
+    world.station = {2, false};
+    run(view, world, clock, 0.3, false);
+    check(journal_count(view, "boarding") == 1 && journal_count(view, "boarded") == 0, "StopAtStation ( 2 )");
+    world.station = {2, true};
+    run(view, world, clock, 0.3, false);
+    check(journal_count(view, "boarded") == 1, "DepartFromStation: any stop");
+    world.couplings.emplace_back(ActivityTrainId{1, 1}, ActivityTrainId{6, 7});
+    run(view, world, clock, 0.3, false);
+    check(journal_count(view, "coupled") == 1 && world.shunting == std::optional<bool>{true}, "ConjTrainID ( 6 -1 ): any train of the service; SetSignalMode");
+    check(world.brakes.size() == 1 && world.brakes[0] == std::pair<std::int32_t, double>{51, 2.5}, "ApplyEmergencyBrake ( 51 2.5 )");
+    // The second train of the traffic's service at its path's end.
+    world.ends[{2, 2}] = 25.0;
+    run(view, world, clock, 0.3, false);
+    check(world.orders.empty(), "ReachEndPoint ( Distance ( 20 ) ): 25 m from the end");
+    world.ends[{2, 2}] = 12.0;
+    run(view, world, clock, 0.3, false);
+    check(world.orders.size() == 1 && world.orders[0].train == ActivityTrainId{2, 2} && world.orders[0].start == -18 && !world.orders[0].reversed
+              && world.orders[0].new_id == ActivityTrainId{3, 1},
+          "UncoupleCars of the train that came to its end, not of the service's first");
+    check(journal_count(view, "left") == 1, "the cut has its own service: OnStart");
+    check(world.reassigned.size() == 1 && world.reassigned[0].second == ActivityTrainId{0, 4} && world.assignments[0].type == "STATIC" && !world.assignments[0].new_path,
+          "AssignService ( NewID ( 0 4 ) NewType ( STATIC ) ): service 0, its path left as it is");
+    run(view, world, clock, 1.2, false);
+    check(world.removed == std::vector<ActivityTrainId>{{2, 2}}, "RemoveTrain: the event's own train");
+    // A service without a train takes the player's.
+    run(view, world, clock, 30.0, false);
+    check(world.reassigned.size() == 2 && world.reassigned[1].first == ActivityTrainId{1, 1} && view.player() == ActivityTrainId{4, 1}
+              && world.assignments[1].new_path && world.assignments[1].path == "other",
+          "AssignService ( TrainID ( 1 1 ) NewPathLoad ( other ) ) from a service without a train");
+    check(journal_count(view, "mine now") == 1, "its own Suspend goes on");
+    world.failed = {viewer::ActivityFailure::coupling_break};
+    run(view, world, clock, 0.3, false);
+    check(view.outcome() == ActivityView::Outcome::running, "FailActivityOnCouplingBreak ( 0 )");
+    world.failed = {viewer::ActivityFailure::derailed};
+    run(view, world, clock, 0.3, false);
+    check(view.outcome() == ActivityView::Outcome::failed && view.open_messages() == 1, "FailActivityOnDerail ( 1 )");
+}
+
+// WagonGroup's pressures, pantographs and doors.
+void test_wagon_group() {
+    const auto activity = formats::parse_activity(R"(SIMISA@@@@@@@@@@JINX0a1t______
+Tr_Activity_Header ( RouteID ( R ) Name ( "Groups" ) ActivityStarts ( 10:00:00 ) )
+Services ( Service ( ID ( 1 ) Name ( "Me" ) Type ( STATIC ) ServiceTrains ( 1 Train ( ID ( 1 ) Consist ( A 1 )
+	WagonParameters ( 1 WagonGroup ( Range ( 0 3 ) TrainPipePressure ( 0.0 ) BrakeCylinderPressure ( 4.0 ) ChargingPipePressure ( 0.5 )
+		AuxiliaryPressure ( 5.1 ) RaisePanto ( 2 ) LowerPanto ( 1 ) OpenDoors ( 2 ) CloseDoors ( 1 ) SandLeft ( 7 ) ) ) ) ) ) )
+)");
+    check(activity.ok() && activity.services.size() == 1 && activity.services[0].trains.size() == 1 && activity.services[0].trains[0].wagon_groups.size() == 1,
+          "the wagon group reads");
+    if (activity.services.empty() || activity.services[0].trains.empty() || activity.services[0].trains[0].wagon_groups.empty()) return;
+    const auto& g = activity.services[0].trains[0].wagon_groups[0];
+    check(g.pipe == 0.0f && g.cylinder == 4.0f && g.charging_pipe == 0.5f && g.auxiliary && std::abs(*g.auxiliary - 5.1f) < 1e-4f, "its pressures");
+    check(g.raise_panto == 2 && g.lower_panto == 1 && g.open_doors == 2 && g.close_doors == 1, "its pantographs and doors");
+    check(g.other == std::vector<std::string>{"sandleft"}, "what is not run is named");
+}
+
 void test_reports() {
     auto activity = std::make_shared<const formats::Activity>(formats::parse_activity(reports));
     check(activity->ok() && activity->menus.size() == 2 && activity->services.size() == 2, "the reports read");
@@ -391,7 +661,7 @@ void test_reports() {
 
 void test_semantics() {
     auto activity = std::make_shared<const formats::Activity>(formats::parse_activity(semantics));
-    check(activity->ok() && activity->global_events.size() == 4 && activity->global_events[3].permanent, "the rules read");
+    check(activity->ok() && activity->global_events.size() == 5 && activity->global_events[4].permanent, "the rules read");
     ActivityView view(activity);
     FakeWorld world;
     double clock = 10 * 3600;
@@ -405,10 +675,11 @@ void test_semantics() {
     check(journal_count(view, "levelled") == 0, "an event at level 0 waits");
     check(journal_count(view, "resumed") == 0, "Suspend ( 0 ): till ActivateEvent");
     view.close_message("ID_NO");
-    run(view, world, clock, 0.5, false);
+    run(view, world, clock, 1.0, false);
     check(journal_count(view, "resumed") == 1, "OnCloseMessageBox ( 7 ID_NO ): its ActivateEvent resumes the suspended event");
     check(journal_count(view, "levelled") == 1 && world.sounds.size() == 1 && world.sounds[0] == std::pair<std::int32_t, std::uint32_t>{0, 901},
           "its IncreaseActivationLevel arms the timer, whose sound trigger goes to object 0");
+    check(journal_count(view, "too early") == 0, "a timer that came to its end at level 0 has turned its event off (RTS 0x5CC91C)");
     world.speed = 3.0;
     run(view, world, clock, 0.3, false);
     world.speed = 6.0;
@@ -466,7 +737,7 @@ void test_sample() {
     check(!journal_has(view, "go"), "10 s to wait");
     run(view, world, clock, 6.0, false);
     check(journal_has(view, "go"), "then the next message");
-    check(world.overrides == 0, "the signal waits for the message's OK");
+    check(world.overrides == 1, "the outcomes after the message come at once, the game standing (RTS 0x5C9DB4)");
     view.close_message();
     run(view, world, clock, 0.2);
     check(world.overrides == 1 && world.last && world.last->mode == simulation::SignalMode::shunt
@@ -689,6 +960,11 @@ int main(int argc, char* argv[]) {
     test_sample();
     test_main_menu(nullptr);
     test_reports();
+    test_rules();
+    test_timer_off();
+    test_old_save();
+    test_deeds();
+    test_wagon_group();
     test_semantics();
     test_timers();
     test_faster_time();

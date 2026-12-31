@@ -9,6 +9,7 @@
 #include <openrts/assets/height_field.hpp>
 #include <openrts/assets/model_loader.hpp>
 #include <openrts/assets/tail_disc.hpp>
+#include "activity_view.hpp"
 #include "car_attach.hpp"
 #include "cargo_view.hpp"
 #include "desks.hpp"
@@ -679,6 +680,7 @@ struct TrainView::Car {
         bool tried = false;
     };
     std::vector<ActivitySound> activity_sounds;
+    std::uint8_t pantos_raised{}; // a scenario's standing car: bit n - 1 the pantograph n left up (raise_scenario_pantos)
     std::vector<std::pair<std::int32_t, bool>> bogies; // matrix, is front bogie (in the shape)
     // The wheel chocks drawn on the car's shape (.sd WagonObjects DragA /
     // DragB with FirstStateInvisible: the BASH nodes of the MaDaDev cars):
@@ -920,7 +922,12 @@ bool TrainView::activity_near(const ActivityId train, const formats::RoutePositi
     };
     const auto mode = lower(std::string(reach));
     const auto& cars = ends;
-    if (mode == "wagon_all") return std::all_of(cars.begin(), cars.end(), within);
+    if (mode == "wagon_all") return within(cars.front()) && within(cars.back()); // as RTS (0x5068C8)
+    if (mode.starts_with("wagon_num")) {
+        const long wanted = std::strtol(mode.c_str() + 9, nullptr, 10);
+        const long i = wanted >= 0 ? wanted : static_cast<long>(cars.size()) + wanted;
+        return i >= 0 && i < static_cast<long>(cars.size()) && within(cars[static_cast<std::size_t>(i)]);
+    }
     if (mode == "wagon_front") return within(cars.front());
     if (mode == "wagon_back") return within(cars.back());
     if (mode == "wagon_player" || mode == "player") {
@@ -1144,6 +1151,14 @@ void TrainView::activity_modify_wagons(const ActivityId train, const formats::Ac
     if (unit != units_.end()) apply_wagon_group(*unit, group);
 }
 
+// RTS 0x4EF740: a scenario's train put down with a TrainState other than 0
+// has pantograph 1 up on its engines.
+void TrainView::raise_scenario_pantos(Unit& unit, const formats::ActivityTrain& train) {
+    if (train.state.value_or(0) == 0) return;
+    for (auto& car : unit.cars)
+        if (car.definition && car.definition->engine && car.definition->engine->kind == formats::EngineKind::electric) car.pantos_raised |= 1u;
+}
+
 void TrainView::apply_wagon_group(Unit& unit, const formats::ActivityWagonGroup& group) {
     auto& train = *unit.train;
     const auto count = static_cast<std::int32_t>(train.cars().size());
@@ -1167,9 +1182,21 @@ void TrainView::apply_wagon_group(Unit& unit, const formats::ActivityWagonGroup&
     flags(b, Flags::pipe_ends, group.ends_clear & 0xAAu, false);
     flags(a, Flags::chocks, group.place_drag & simulation::chock_front, true);
     flags(b, Flags::chocks, group.place_drag & simulation::chock_rear, true);
+    for (std::size_t i = a; i <= b && i < unit.cars.size(); ++i) {
+        const auto& state = train.cars()[i];
+        if (group.pipe || group.charging_pipe || group.cylinder || group.auxiliary)
+            train.set_air(i, {.pipe = group.pipe.value_or(state.pipe), .charging_pipe = group.charging_pipe.value_or(state.charging_pipe),
+                              .cylinder = group.cylinder.value_or(state.cylinder), .auxiliary = group.auxiliary.value_or(state.auxiliary),
+                              .control = state.control, .main_reservoir = state.main_reservoir});
+        auto& car = unit.cars[i];
+        car.pantos_raised = static_cast<std::uint8_t>((car.pantos_raised | group.raise_panto) & ~group.lower_panto);
+        // The doors of GlobalID 1 and 2: bits 0 and 1, as the network sends them.
+        auto& doors = doors_of(car).groups_open;
+        doors = static_cast<std::uint8_t>((doors | (group.open_doors & 3u)) & ~(group.close_doors & 3u));
+    }
 }
 
-void TrainView::retag_activity(const ActivityId from, const ActivityId to) {
+void TrainView::retag_activity(const ActivityId from, const ActivityId to, const ActivityAssignment& how) {
     // Its SetSpeedLimit and SetDefaultUncouple go with it.
     if (const auto limit = activity_speed_limits_.find(from); limit != activity_speed_limits_.end() && from != to) {
         activity_speed_limits_[to] = limit->second;
@@ -1179,19 +1206,186 @@ void TrainView::retag_activity(const ActivityId from, const ActivityId to) {
         uncouple_rules_[to] = rule->second;
         uncouple_rules_.erase(from);
     }
-    for (auto& unit : units_) {
-        if (unit.activity_id != from) continue;
-        unit.activity_id = to;
-        // Another service: its path (PROBABLE: AssignService with an empty
-        // NewPathLoad takes the new service's own path).
-        const auto* service = activity_ && to.first != from.first ? activity_->service(to.first) : nullptr;
-        if (service && !service->path.empty() && unit.role != Role::standing) {
-            const auto error = give_activity_path(unit, *service);
-            std::cout << trf("activity: train %u %u on the path of %s", to.first, to.second, service->name.c_str())
-                      << (error.empty() ? std::string() : ": " + error) << std::endl;
+    for (auto& unit : units_)
+        if (unit.activity_id == from) give_service(unit, to, how);
+}
+
+// RTS 0x5C9DB4 (AssignService), 0x5067A4: the train takes the service and
+// its number there; its kind is NewType, else the service's; its path is
+// touched only where NewPathLoad is written: that file, or with no name in
+// it the service's own path.
+void TrainView::give_service(Unit& unit, const ActivityId to, const ActivityAssignment& how) {
+    const bool another = unit.activity_id != to;
+    unit.activity_id = to;
+    const auto* service = activity_ ? activity_->service(to.first) : nullptr;
+    const auto* train = service ? service->train(to.second) : nullptr;
+    const bool driven = &unit == units_.data() && unit.role == Role::driven;
+    auto type = lower(how.type);
+    if (type.empty() && another && service) {
+        type = service->type == formats::ActivityServiceType::traffic    ? "traffic"
+             : service->type == formats::ActivityServiceType::standing ? "static"
+                                                                       : "player";
+    }
+    // The train the player drives stays the player's whatever it is called now.
+    if (!driven) {
+        if (type == "traffic") {
+            if (train) unit.traffic_settings = scenario_traffic_settings(*train);
+            unit.scenario_traffic = true;
+            unit.remove_at_end = service && !service->flag("NO_REMOVE");
+            if (train && train->finish_speed > 0.0f) unit.remove_at_end = true;
+            unit.role = Role::ai;
+            attach_role(unit); // it says why it is no traffic, if so
+        } else if (!type.empty()) {
+            unit.scenario_traffic = false;
+            if (unit.role == Role::ai) {
+                unit.role = Role::standing;
+                attach_role(unit);
+            }
+            if (type == "static") unit.train->add_velocity(-static_cast<float>(unit.train->speed()));
+        }
+        if (service && another) {
+            unit.force_removal = service->flag("FORCE_REMOVAL") || (train && train->finish_speed > 0.0f);
+            unit.remove_time = train ? train->remove_time : std::nullopt;
         }
     }
+    if (!service || (!driven && type == "static")) return;
+    const auto file = how.path.empty() ? service->path : how.path;
+    if (!how.new_path || file.empty()) {
+        if (driven && another) set_timetable(unit, *service);
+        return;
+    }
+    // The path it is on already: it goes on along it, with the service's block points.
+    const auto id = unit.train->id();
+    const auto* path = find_activity_path(file);
+    const auto had = route_path_of_.find(id);
+    if (const auto* route = dispatcher_->route(id); path && route && had != route_path_of_.end() && had->second == path->file) {
+        dispatcher_->set_blocks(id, activity_blocks(*service, to, *route));
+        if (driven && another) set_timetable(unit, *service);
+        return;
+    }
+    const auto error = give_activity_path(unit, *service, file);
+    std::cout << trf("activity: train %u %u on the path of %s", to.first, to.second, service->name.c_str())
+              << (error.empty() ? std::string() : ": " + error) << std::endl;
 }
+
+std::optional<TrainView::ActivityId> TrainView::activity_player_train() const {
+    if (units_.empty() || units_.front().role != Role::driven) return std::nullopt;
+    return units_.front().activity_id;
+}
+
+std::optional<std::uint64_t> TrainView::activity_train_id(const ActivityId train) const {
+    for (const auto& unit : units_)
+        if (unit.activity_id == train && unit.train) return unit.train->id();
+    return std::nullopt;
+}
+
+std::optional<double> TrainView::activity_to_path_end(const ActivityId train) const {
+    const auto id = activity_train_id(train);
+    const auto* progress = id ? dispatcher_->progress(*id) : nullptr;
+    const auto* route = id ? dispatcher_->route(*id) : nullptr;
+    if (!progress || !route) return std::nullopt;
+    if (progress->finished) return 0.0;
+    if (!progress->on_route || progress->leg >= route->legs.size()) return std::nullopt;
+    double left = route->legs[progress->leg].length() - progress->head;
+    for (std::size_t k = progress->leg + 1; k < route->legs.size(); ++k) left += route->legs[k].length();
+    return (std::max)(left, 0.01);
+}
+
+bool TrainView::activity_station(const ActivityId train, const std::int32_t station, const bool left) const {
+    if (units_.empty() || units_.front().activity_id != train || timetable_owner_ != units_.front().train->id()) return false;
+    const auto& stops = timetable_.stops();
+    const auto met = [&](const simulation::TimetableStop& stop) { return left ? stop.departed : stop.arrived; };
+    if (station < 0) return std::any_of(stops.begin(), stops.end(), met);
+    return static_cast<std::size_t>(station) < stops.size() && met(stops[static_cast<std::size_t>(station)]);
+}
+
+// RTS (0x5C9DB4): the train's flag 0x200, or 0x400 with FORCE_REMOVAL, the
+// ones its TrainRemoveTime sets.
+void TrainView::activity_remove_train(const ActivityId train) {
+    for (std::size_t u = 0; u < units_.size(); ++u) {
+        auto& unit = units_[u];
+        if (unit.activity_id != train) continue;
+        if (u == 0) {
+            std::cout << trf("activity: train %u %u is the player's, not removed", train.first, train.second) << std::endl;
+            return;
+        }
+        const auto* service = activity_ ? activity_->service(train.first) : nullptr;
+        unit.force_removal = service && service->flag("FORCE_REMOVAL");
+        unit.remove_time = static_cast<std::int32_t>(day_time_);
+        return;
+    }
+}
+
+// RTS 0x5C9DB4 (UncoupleCars): StartNum cars stay at the head, a negative one
+// counts from the tail; StartID the first car of the tail part; at least a
+// car on each side. Reversed: the head part is the one that goes.
+bool TrainView::activity_uncouple(const ActivityCutOrder& order) {
+    const ActivityId id{order.train.service, order.train.train};
+    const auto at = std::find_if(units_.begin(), units_.end(), [&](const Unit& u) { return u.activity_id == id; });
+    if (at == units_.end() || !at->train) return false;
+    const auto count = static_cast<std::int32_t>(at->cars.size());
+    std::int32_t k = order.start >= 0 ? order.start : count + order.start;
+    if (order.start_car) {
+        const auto& car = *order.start_car;
+        k = car.number >= 0 ? car.number : count + car.number;
+        if (car.by_id) {
+            const auto found = std::find_if(at->cars.begin(), at->cars.end(), [&](const Car& c) {
+                return c.activity_origin == ActivityId{car.train.service, car.train.train} && c.uid == static_cast<std::uint32_t>(car.number);
+            });
+            k = static_cast<std::int32_t>(found - at->cars.begin());
+        }
+    }
+    if (k <= 0 || k >= count) return false;
+    const auto index = static_cast<std::size_t>(at - units_.begin());
+    const auto first = at->cars.front().key;
+    const auto units = units_.size();
+    at->train->set_asleep(false);
+    // Without ShutValves the cocks stay open and both parts brake, as RTS's.
+    // Another's train is not left braked for good: openRTS's traffic has
+    // nobody to shut them (the scenario's author sees it go in RTS).
+    split(index, static_cast<std::size_t>(k), order.shut_valves || !activity_players(*at), true, true, &order);
+    if (units_.size() != units + 1) return false;
+    if (!order.new_id) return true;
+    auto& a = units_[index];
+    auto& b = units_.back();
+    auto& head = a.cars.front().key == first ? a : b;
+    auto how = order.assignment;
+    how.type = order.new_type;
+    auto& goes = order.reversed ? head : &head == &a ? b : a;
+    goes.activity_id.reset(); // over from nothing: its new service's kind
+    give_service(goes, {order.new_id->service, order.new_id->train}, how);
+    return true;
+}
+
+bool TrainView::activity_players(const Unit& unit) const {
+    if (!units_.empty() && &unit == &units_.front() && unit.role == Role::driven) return true;
+    const auto* service = unit.activity_id && activity_ ? activity_->service(unit.activity_id->first) : nullptr;
+    return service && service->type == formats::ActivityServiceType::player && unit.role != Role::ai;
+}
+
+void TrainView::activity_emergency_brake(const ActivityId train, const std::int32_t car, const double time) {
+    if (time <= 0.0) return shut_activity_valves();
+    for (auto& unit : units_) {
+        if (unit.activity_id != train || !activity_players(unit)) continue;
+        if (car < 0 || static_cast<std::size_t>(car) >= unit.train->cars().size()) return;
+        unit.train->set_car_flags(static_cast<std::size_t>(car), simulation::Train::CarFlags::valves, simulation::valve_emergency, true);
+        activity_valves_left_ = time;
+        return;
+    }
+}
+
+// RTS 0x5084C8: every player's train's emergency valves shut.
+void TrainView::shut_activity_valves() {
+    activity_valves_left_ = 0.0;
+    for (auto& unit : units_) {
+        if (!unit.train || !activity_players(unit)) continue;
+        for (std::size_t i = 0; i < unit.train->cars().size(); ++i)
+            if (unit.train->cars()[i].valves & simulation::valve_emergency)
+                unit.train->set_car_flags(i, simulation::Train::CarFlags::valves, simulation::valve_emergency, false);
+    }
+}
+
+std::vector<ActivityFailure> TrainView::take_activity_failures() { return std::exchange(activity_failures_, {}); }
 
 float TrainView::distance_to(const Unit& unit, const glm::vec3& point) const {
     if (unit.current.empty()) return 0.0f;
@@ -3887,7 +4081,7 @@ void TrainView::ask_coupling(const simulation::Train& ours, const simulation::Tr
 }
 
 void TrainView::split(const std::size_t unit_index, const std::size_t index, const bool close_cocks, const bool keep_open,
-                      const bool announce) {
+                      const bool announce, const ActivityCutOrder* order) {
     if (unit_index >= units_.size()) return;
     auto& unit = units_[unit_index];
     const auto keys = driven_keys();
@@ -3937,14 +4131,22 @@ void TrainView::split(const std::size_t unit_index, const std::size_t index, con
         };
         // `unit` is the driver's part when he drives this train, else the head.
         bool unit_keeps = true;
-        if (rule != uncouple_rules_.end() && rule->second.main) unit_keeps = !has(cut, *rule->second.main);
+        std::optional<ActivityId> new_id;
+        if (order) {
+            // UncoupleCars says it itself: the tail part goes, or the head (Reversed).
+            unit_keeps = swapped == order->reversed;
+            if (order->new_id) new_id = ActivityId{order->new_id->service, order->new_id->train};
+        } else if (rule != uncouple_rules_.end()) {
+            if (rule->second.main) unit_keeps = !has(cut, *rule->second.main);
+            new_id = rule->second.new_id;
+        }
         auto& keeper = unit_keeps ? unit : cut;
         auto& other = unit_keeps ? cut : unit;
         keeper.activity_id = scenario_id;
-        other.activity_id = rule != uncouple_rules_.end() && rule->second.new_id ? rule->second.new_id : std::nullopt;
-        if (&other == &cut && rule != uncouple_rules_.end() && rule->second.standing) cut.role = Role::standing;
+        other.activity_id = new_id;
+        if (!order && &other == &cut && rule != uncouple_rules_.end() && rule->second.standing) cut.role = Role::standing;
         ActivityCut report{.train = *scenario_id, .head = swapped ? cut.cars.size() : unit.cars.size(),
-                           .tail = swapped ? unit.cars.size() : cut.cars.size(), .cut = {}};
+                           .tail = swapped ? unit.cars.size() : cut.cars.size(), .cut = {}, .cut_id = new_id};
         for (const auto& c : other.cars) if (c.activity_origin) report.cut.emplace_back(*c.activity_origin, c.uid);
         activity_cuts_.push_back(std::move(report));
         if (activity_cuts_.size() > 16) activity_cuts_.erase(activity_cuts_.begin());
@@ -4232,8 +4434,12 @@ void TrainView::step_trains() {
         case simulation::TrainEventKind::coupler_jerk:
             if (car && coupler_jerks_.size() < 256) coupler_jerks_.push_back({.unit = u, .car = event.car, .speed = event.amount});
             break;
+        case simulation::TrainEventKind::junction_forced:
+            if (u == 0 && activity_) activity_failures_.push_back(ActivityFailure::forced_junction);
+            break;
         case simulation::TrainEventKind::derailment:
             ++derailments_;
+            if (u == 0 && activity_) activity_failures_.push_back(ActivityFailure::derailed);
             if (u == 0 && network_game_) {
                 // RTS: only the dispatcher puts a train back on the rails.
                 message_ = trf("derailed: car %u; the dispatcher puts the train back (removes it from the world and places it again)",
@@ -4248,6 +4454,7 @@ void TrainView::step_trains() {
     // A broken coupler uncouples there with the cocks open (RTS: "Train
     // damaged"); both parts lose their air and brake.
     hooks.coupler_broke = [this](const std::size_t u, const std::uint32_t cars_before) {
+        if (u == 0 && activity_) activity_failures_.push_back(ActivityFailure::coupling_break);
         split(u, cars_before, false, false);
         message_ = trf("train damaged: the coupler behind car %zu broke", static_cast<std::size_t>(cars_before));
     };
@@ -4482,7 +4689,8 @@ std::string TrainView::set_role(const std::uint64_t id, const Role role) {
             index = static_cast<std::size_t>(unit - units_.data());
         }
         const bool host = legacy_ && index != 0 && unit->host;
-        if (index != 0) {
+        const bool moved = index != 0;
+        if (moved) {
             units_.front().role = Role::standing;
             // The one left goes on as RTS's PLAYER type (its DLLs in the host).
             units_.front().live = units_.front().host;
@@ -4500,6 +4708,13 @@ std::string TrainView::set_role(const std::uint64_t id, const Role role) {
         }
         // A part the host runs: its DLLs go on as they are.
         if (!(host && take_over_host_unit())) reattach_driver();
+        // Another train of the scenario's player: its path and its timetable.
+        if (auto& now = units_.front(); moved && activity_ && now.activity_id) {
+            if (const auto* service = activity_->service(now.activity_id->first)) {
+                dispatcher_->set_player_service(now.train->id(), true);
+                set_timetable(now, *service);
+            }
+        }
         follow_id_ = 0;
         consist_ = units_.front().name;
         // He was in a cab: now in the one he drives from.
@@ -5319,7 +5534,7 @@ std::string TrainView::save_game() const {
         if (const auto* progress = dispatcher_->progress(id); progress && dispatcher_->route(id)) {
             const auto path = route_path_of_.find(id);
             out << "route=" << progress->leg << ' ' << progress->next_mark << '\n';
-            if (path != route_path_of_.end() && !unit.activity_id) out << "path=" << path->second << '\n';
+            if (path != route_path_of_.end()) out << "path=" << path->second << '\n';
         }
         simulation::StateWriter state;
         unit.train->save_state(state);
@@ -6165,7 +6380,7 @@ void TrainView::apply_saved_game() {
             if (unit.activity_id && activity_) {
                 const auto service = std::find_if(activity_->services.begin(), activity_->services.end(),
                                                   [&](const formats::ActivityService& s) { return s.id == unit.activity_id->first; });
-                if (service != activity_->services.end()) error = give_activity_path(unit, *service);
+                if (service != activity_->services.end()) error = give_activity_path(unit, *service, saved.path);
             } else if (!saved.path.empty()) {
                 const auto path = std::find_if(paths_.begin(), paths_.end(), [&](const formats::TrainPath& p) { return p.file == saved.path; });
                 if (path != paths_.end()) error = assign_route_path(id, *path);
@@ -6188,6 +6403,7 @@ void TrainView::apply_saved_game() {
         unit.settle();
     }
     pending_game_.clear();
+    traffic_started_.clear(); // the saved scenario knows its trains in play
     // In the cab he was in, where he was in it.
     if (pending_engineer_in_cab_ && pending_engineer_spot_ && !units_.empty() && pending_engineer_spot_->first != cab_car_)
         change_cab(pending_engineer_spot_->first);
@@ -7007,9 +7223,36 @@ std::vector<simulation::RouteBlock> TrainView::activity_blocks(const formats::Ac
     return blocks;
 }
 
-std::string TrainView::give_activity_path(Unit& unit, const formats::ActivityService& service) {
-    const auto* path = find_activity_path(service.path);
-    if (!path) return trf("no path %s", service.path.c_str());
+// OPENRTS_DRIVE=path:<m/s>: the speed to go at now, m/s towards the train's front;
+// none till the engineer is in the cab.
+float TrainView::drive_by_path(const Unit& unit, const float most) const {
+    if (!engineer_.inside()) return 0.0f;
+    const auto id = unit.train->id();
+    const auto* progress = dispatcher_->progress(id);
+    const auto* route = dispatcher_->route(id);
+    if (!progress || !route || !progress->on_route || progress->leg >= route->legs.size()) return 0.0f;
+    const double left = route->legs[progress->leg].length() - progress->head;
+    double room = (std::min)(progress->authority - progress->head, left);
+    if (signals_) {
+        const auto ahead = signals_->ahead(*unit.train);
+        if (ahead.valid && ahead.aspect <= formats::SignalAspect::stop_and_proceed) room = (std::min)(room, ahead.distance - 10.0);
+    }
+    double speed = (std::min)(static_cast<double>(most), std::sqrt(2.0 * 0.4 * (std::max)(room - 2.0, 0.0)));
+    std::vector<simulation::Train*> others;
+    for (const auto& other : units_) others.push_back(other.train.get());
+    if (const auto contact = simulation::end_contact(*unit.train, progress->front_leads, others, 400.0)) {
+        const bool to_it = progress->leg + 1 == route->legs.size() && contact->gap < left + 60.0;
+        const double gap = to_it ? contact->gap : (std::max)(contact->gap - 30.0, 0.0);
+        const double near_it = std::sqrt(2.0 * 0.3 * (std::max)(gap - 10.0, 0.0));
+        speed = to_it ? (std::max)((std::min)(static_cast<double>(most), near_it), 0.7) : (std::min)(speed, near_it);
+    }
+    return static_cast<float>(progress->front_leads ? speed : -speed);
+}
+
+std::string TrainView::give_activity_path(Unit& unit, const formats::ActivityService& service, const std::string& file) {
+    const auto& name = file.empty() ? service.path : file;
+    const auto* path = find_activity_path(name);
+    if (!path) return trf("no path %s", name.c_str());
     std::string error;
     auto plan = simulation::plan_from_path(*network_, *path, &error);
     if (!plan) return path->file + ": " + error;
@@ -7024,6 +7267,7 @@ std::string TrainView::give_activity_path(Unit& unit, const formats::ActivitySer
                   << std::endl;
     dispatcher_->assign(id, std::move(*plan), std::move(route));
     dispatcher_->set_blocks(id, std::move(blocks));
+    route_path_of_[id] = path->file;
     // A player's reverse points are taken as RTS takes them (set_player_service).
     dispatcher_->set_player_service(id, unit.role == Role::driven || service.type == formats::ActivityServiceType::player);
     if (count > 0) std::cout << trf("activity: %s: %zu block points on its path", service.name.c_str(), static_cast<std::size_t>(count)) << std::endl;
@@ -7311,21 +7555,36 @@ simulation::TrafficSettings TrainView::scenario_traffic_settings(const formats::
 // RTS 0x4EF740 for a scenario's traffic train: its consist at its path's
 // start (TrainStartOffset further on), its speeds and rates from the
 // scenario (without a positive maximum speed and acceleration RTS does not
-// place it, message 0x88), its path reserved at once.
+// place it, message 0x88), its path reserved at once. A STATIC or PLAYER
+// service's train comes the same way at its time (0x4774CC, whatever the
+// service's type): it stands at its own points or its path's start, the
+// player's other trains waiting for the player.
 void TrainView::start_traffic(TrafficPlan& plan) {
     plan.started = true; // tried: a failure is not retried
     const auto* service = activity_ ? activity_->service(plan.id.first) : nullptr;
     const auto* train = service ? service->train(plan.id.second) : nullptr;
     if (!train) return;
+    const bool traffic = service->type == formats::ActivityServiceType::traffic;
     const auto fail = [&](const std::string& why) {
-        std::cout << trf("activity: traffic %s (%s): %s", service->name.c_str(), train->consist.c_str(), why.c_str()) << std::endl;
+        std::cout << (traffic ? trf("activity: traffic %s (%s): %s", service->name.c_str(), train->consist.c_str(), why.c_str())
+                              : trf("activity: %s (%s): %s", service->name.c_str(), train->consist.c_str(), why.c_str()))
+                  << std::endl;
     };
     const auto settings = scenario_traffic_settings(*train);
-    if (const auto problem = settings.problem(); !problem.empty()) return fail(problem);
-    const auto* path = find_activity_path(service->path);
-    if (!path) return fail(trf("no path %s", service->path.c_str()));
-    const auto rear = path_rear(*path);
-    if (!rear) return fail(tr("no track at its path's start"));
+    if (const auto problem = settings.problem(); traffic && !problem.empty()) return fail(problem);
+    std::optional<simulation::TrackLocation> rear;
+    if (!traffic && train->start && train->heading) {
+        const auto point = [](const formats::ActivityPoint& p) {
+            return formats::RoutePosition{.tile_x = p.tile_x, .tile_z = p.tile_z, .x = p.x, .y = p.y, .z = p.z};
+        };
+        rear = placement_rear(point(*train->start), point(*train->heading));
+        if (!rear) return fail(tr("no track at its place"));
+    } else {
+        const auto* path = find_activity_path(service->path);
+        if (!path) return fail(trf("no path %s", service->path.c_str()));
+        rear = path_rear(*path);
+        if (!rear) return fail(tr("no track at its path's start"));
+    }
     auto consist = activity_consist(train->consist).value_or(formats::ConsistDefinition{});
     if (consist.entries.empty() && consist.error.empty()) consist = formats::load_consist(*vfs_, train->consist);
     if (!consist.ok() || consist.entries.empty())
@@ -7339,6 +7598,16 @@ void TrainView::start_traffic(TrafficPlan& plan) {
     front.move(unit.train->length(), simulation::JunctionMode::plain, placement_owner);
     std::string error;
     if (!unit.train->place(*network_, front.node(), front.offset(), front.forward(), &error)) return fail(error);
+    // CHECK_PLAYER_APPROACH: not where the player is, the tile and the ones
+    // round it (RTS 0x477560); that start is over.
+    if (service->flag("CHECK_PLAYER_APPROACH") && !units_.empty() && !units_.front().current.empty()) {
+        const auto& here = units_.front().current.front().front;
+        const auto ends = unit.train->car_ends();
+        if (!ends.empty() && std::abs(ends.back().rear.tile_x - here.tile_x) <= 1 && std::abs(ends.back().rear.tile_z - here.tile_z) <= 1) {
+            unit.train->vacate();
+            return fail(tr("the player is near its place"));
+        }
+    }
     // Its place taken: CHECK_IF_BUSY waits for it to clear (till the remove
     // time), else the start fails (activity.pdf).
     if (traffic_place_taken(*unit.train)) {
@@ -7353,13 +7622,15 @@ void TrainView::start_traffic(TrafficPlan& plan) {
     }
     for (auto& definition : stock) stock_.push_back(std::move(definition));
     number_cars(unit);
-    unit.role = Role::ai;
+    unit.role = traffic ? Role::ai : Role::standing;
     unit.activity_id = plan.id;
     for (auto& car : unit.cars) car.activity_origin = plan.id;
+    if (!traffic) raise_scenario_pantos(unit, *train);
     for (const auto& group : train->wagon_groups) apply_wagon_group(unit, group); // RTS 0x4EF740 -> 0x4FA374
     if (!train->service_type.empty()) unit.category = simulation::category_from_cars(lower(train->service_type) == "freight");
-    unit.traffic_settings = settings;
-    unit.scenario_traffic = true;
+    if (traffic) unit.traffic_settings = settings;
+    else if (service->type == formats::ActivityServiceType::player) unit.start_state = train->state.value_or(0);
+    unit.scenario_traffic = traffic;
     // FinishSpeed: removed at the end whatever the flags say.
     unit.remove_at_end = !service->flag("NO_REMOVE") || train->finish_speed > 0.0f;
     unit.force_removal = service->flag("FORCE_REMOVAL") || train->finish_speed > 0.0f;
@@ -7368,9 +7639,16 @@ void TrainView::start_traffic(TrafficPlan& plan) {
     units_.push_back(std::move(unit));
     auto& placed = units_.back();
     attach_role(placed);
+    traffic_started_.push_back(plan.id);
+    if (!traffic) {
+        if (service->type == formats::ActivityServiceType::player && !service->path.empty())
+            if (const auto problem = give_activity_path(placed, *service); !problem.empty()) fail(problem);
+        std::cout << trf("activity: %s (%s, %zu cars) at its place", service->name.c_str(), train->consist.c_str(), placed.cars.size())
+                  << std::endl;
+        return;
+    }
     if (const auto problem = give_activity_path(placed, *service); !problem.empty()) fail(problem);
     if (train->startup_speed > 0.0f) placed.train->add_velocity(train->startup_speed);
-    traffic_started_.push_back(plan.id);
     std::cout << trf("activity: traffic %s (%s, %zu cars) on its path", service->name.c_str(), train->consist.c_str(), placed.cars.size())
               << std::endl;
 }
@@ -7383,12 +7661,16 @@ void TrainView::activity_spawn_train(const std::uint32_t service, const std::uin
         start_traffic(plan);
         return;
     }
-    std::cout << trf("activity: spawn train %u %u: no traffic train waiting for it", service, train) << std::endl;
+    std::cout << trf("activity: spawn train %u %u: no train waiting for it", service, train) << std::endl;
 }
 
 void TrainView::update_traffic() {
     if (!activity_ || units_.empty()) return;
     const double now = day_time_;
+    // ApplyEmergencyBrake's time.
+    const double passed = activity_clock_ < 0.0 ? 0.0 : std::fmod(now - activity_clock_ + 86400.0, 86400.0);
+    activity_clock_ = now;
+    if (activity_valves_left_ > 0.0 && (activity_valves_left_ -= passed) <= 0.0) shut_activity_valves();
     for (auto& plan : traffic_plans_) {
         if (plan.started || plan.on_spawn || !due(now, plan.start)) continue;
         // ChangeServiceStartupType NONE: its trains wait till it starts again.
@@ -7451,16 +7733,17 @@ void TrainView::update_traffic() {
             std::cout << line << std::endl;
         }
     }
-    // Traffic at its path's end or its remove time goes: one a frame, and
+    // Traffic at its path's end goes, and any train of the scenario at its
+    // remove time (RTS 0x424488, whatever its type): one a frame, and
     // without FORCE_REMOVAL only 1 km or more from the player's train (RTS:
     // "not near the player", the distance UNKNOWN).
     for (std::size_t u = 1; u < units_.size(); ++u) {
         auto& unit = units_[u];
-        if (!unit.scenario_traffic || !unit.activity_id) continue;
+        if ((!unit.scenario_traffic && !unit.remove_time) || !unit.activity_id) continue;
         const auto id = unit.train->id();
         const auto* progress = dispatcher_->progress(id);
         const auto* route = dispatcher_->route(id);
-        bool at_end = progress && progress->finished;
+        bool at_end = unit.scenario_traffic && progress && progress->finished;
         if (!at_end && progress && route && progress->on_route && unit.traffic && unit.traffic->settings().finish_speed > 0.0f
             && progress->leg + 1 >= route->legs.size() && progress->head >= route->legs[progress->leg].length() - 1.0)
             at_end = true;
@@ -7539,8 +7822,10 @@ const formats::TrainPath* TrainView::find_activity_path(const std::string_view n
     return find_path(name);
 }
 
-// RTS scenarios (docs/activities.md): the trains of the player's service
-// and of the standing services; traffic services are not run yet.
+// RTS scenarios (docs/activities.md): the player's train and the trains
+// that stand from the start; the others wait for their TrainStartTime, and
+// without one for a SpawnTrain (RTS 0x4245AA: the tick places a train of any
+// service once its time has come, and only one that has a time).
 std::string TrainView::start_activity(const formats::Activity& activity, const core::VirtualPath& folder) {
     activity_folder_ = folder;
     activity_paths_ = formats::load_train_paths_in(*vfs_, folder);
@@ -7549,7 +7834,8 @@ std::string TrainView::start_activity(const formats::Activity& activity, const c
         return formats::RoutePosition{.tile_x = p.tile_x, .tile_z = p.tile_z, .x = p.x, .y = p.y, .z = p.z};
     };
     std::vector<PlacedTrain> trains;
-    std::size_t traffic = 0, later = 0, unplaced = 0;
+    std::size_t traffic = 0, unplaced = 0;
+    std::vector<TrafficPlan> others; // after the traffic's: a saved game names its plans by their places
     traffic_plans_.clear();
     traffic_started_.clear();
     activity_block_list_.clear();
@@ -7578,23 +7864,15 @@ std::string TrainView::start_activity(const formats::Activity& activity, const c
         trains.push_back(std::move(placed));
     };
     const auto* player = activity.player_service();
-    // The trains a SpawnTrain outcome starts (ServiceID TrainID).
-    std::set<std::pair<std::uint32_t, std::uint32_t>> spawned;
-    {
-        const auto collect = [&](const std::uint32_t own, const formats::ActivityEvent& event) {
-            for (const auto& o : event.outcomes) {
-                if (lower(o.name) != "spawntrain" || o.values.empty()) continue;
-                const long first = std::strtol(o.values[0].c_str(), nullptr, 10);
-                const auto service = first == -2 ? own : static_cast<std::uint32_t>(first < 0 ? 0 : first);
-                const auto train = o.values.size() > 1 ? static_cast<std::uint32_t>(std::strtoul(o.values[1].c_str(), nullptr, 10)) : 1u;
-                spawned.insert({service, train});
-            }
-        };
-        for (const auto& event : activity.global_events) collect(0, event);
-        for (const auto& each : activity.services)
-            for (const auto& event : each.events) collect(each.id, event);
-    }
+    const auto plan = [](const formats::ActivityService& service, const formats::ActivityTrain& train) {
+        return TrafficPlan{.id = {service.id, train.id}, .start = train.start_time.value_or(0), .remove = train.remove_time,
+                           .on_spawn = !train.start_time};
+    };
+    services_held_.clear();
     for (const auto& service : activity.services) {
+        // ServiceStarts NONE: held till a ChangeServiceStartupType; a
+        // SpawnTrain brings its trains one by one.
+        if (lower(service.starts) == "none") services_held_.insert(service.id);
         if (&service == player) {
             const auto* train = activity.player_train ? service.train(activity.player_train->train) : nullptr;
             if (!train && !service.trains.empty()) train = &service.trains.front();
@@ -7608,12 +7886,19 @@ std::string TrainView::start_activity(const formats::Activity& activity, const c
                 std::cout << trf("activity: %s: no path %s", service.name.c_str(), service.path.c_str()) << '\n';
             }
             add(service, *train, Role::driven, rear);
-        } else if (service.type == formats::ActivityServiceType::standing) {
-            // At its own points or the service's; else at the start of the
+        } else if (service.type != formats::ActivityServiceType::traffic) {
+            // A STATIC service's train, or another one of the player's: at its
+            // own points or the service's; else at the start of the
             // service's path (activity.pdf 5: a service has the one or the other).
             const auto* path = service.path.empty() ? nullptr : find_activity_path(service.path);
             for (const auto& train : service.trains) {
                 const bool points = train.start && train.heading;
+                // Not there yet, or gone already.
+                if (!train.start_time || services_held_.contains(service.id) || !due(activity.start_time, *train.start_time)
+                    || (train.remove_time && due(activity.start_time, *train.remove_time))) {
+                    others.push_back(plan(service, train));
+                    continue;
+                }
                 if (!points && !path) {
                     if (!service.path.empty()) // named, and its file is not there
                         std::cout << trf("activity: %s: no path %s", service.name.c_str(), service.path.c_str()) << '\n';
@@ -7624,34 +7909,21 @@ std::string TrainView::start_activity(const formats::Activity& activity, const c
                 }
                 add(service, train, Role::standing, points ? placement_rear(to_route(*train.start), to_route(*train.heading)) : path_rear(*path));
             }
-        } else if (service.type == formats::ActivityServiceType::traffic) {
-            // ServiceStarts NONE: started by hand or by the events (not run
-            // yet); SINGLE (and for now SERIAL): each train at its time, the
-            // scenario's start without one.
-            if (lower(service.starts) == "none") {
-                ++later;
-                continue;
-            }
-            if (lower(service.starts) == "serial") std::cout << trf("activity: %s: SERIAL starts as SINGLE", service.name.c_str()) << '\n';
-            for (const auto& train : service.trains) {
-                // Without a TrainStartTime and named by a SpawnTrain: it
-                // waits for that event (testers 2026-11-21: "Наливной до
-                // Чернышевска"'s freight trains all started at 5:00 and
-                // their events called the player before he had reported).
-                const bool on_spawn = !train.start_time && spawned.contains({service.id, train.id});
-                traffic_plans_.push_back({.id = {service.id, train.id},
-                                          .start = train.start_time.value_or(activity.start_time),
-                                          .remove = train.remove_time,
-                                          .on_spawn = on_spawn});
-                ++traffic;
-            }
         } else {
-            ++later;
+            // SINGLE (and for now SERIAL): each train at its time.
+            if (lower(service.starts) == "serial") std::cout << trf("activity: %s: SERIAL starts as SINGLE", service.name.c_str()) << '\n';
+            // Without a TrainStartTime it waits for a SpawnTrain (testers
+            // 2026-11-21: "Наливной до Чернышевска"'s freight trains all
+            // started at 5:00 and their events called the player before he
+            // had reported).
+            for (const auto& train : service.trains) traffic_plans_.push_back(plan(service, train));
+            traffic += service.trains.size();
         }
     }
+    traffic_plans_.insert(traffic_plans_.end(), others.begin(), others.end());
     std::cout << trf("activity: \"%s\": %zu trains to put on the track, %zu without a consist or a place; %zu traffic trains to start at "
-                     "their times, %zu other services (the player's later ones)",
-                     activity.name.c_str(), trains.size(), unplaced, traffic, later)
+                     "their times, %zu others that come later",
+                     activity.name.c_str(), trains.size(), unplaced, traffic, others.size())
               << std::endl;
     // The block points, at their first states.
     for (const auto& service : activity.services)
@@ -7690,6 +7962,20 @@ std::string TrainView::start_activity(const formats::Activity& activity, const c
         if (!unit.activity_id) continue;
         const auto* train = record(*unit.activity_id);
         if (!train) continue;
+        // The standing trains: in play from the start, gone at their remove
+        // time; one of the player's others on its path, cold or as its
+        // TrainState says when he takes it.
+        if (const auto* service = activity.service(unit.activity_id->first); service && &unit != units_.data()) {
+            traffic_started_.push_back(*unit.activity_id);
+            unit.remove_time = train->remove_time;
+            unit.force_removal = service->flag("FORCE_REMOVAL");
+            if (service->type == formats::ActivityServiceType::player) {
+                unit.start_state = train->state.value_or(0);
+                if (const auto problem = service->path.empty() ? std::string{} : give_activity_path(unit, *service); !problem.empty())
+                    std::cout << trf("activity: %s (%s): %s", service->name.c_str(), train->consist.c_str(), problem.c_str()) << std::endl;
+            }
+        }
+        if (&unit != units_.data()) raise_scenario_pantos(unit, *train);
         for (const auto& group : train->wagon_groups) {
             apply_wagon_group(unit, group);
             ++groups;
@@ -9470,11 +9756,19 @@ void TrainView::update(const SceneInput& given_input, ViewerCamera& camera, cons
         // <m/s>[:<until s>]: then slowing at 0.7 m/s² to a stand.
         static double drive_clock = 0.0;
         drive_clock += elapsed;
-        float want = static_cast<float>(std::atof(drive));
-        if (const char* colon = std::strchr(drive, ':'); colon && drive_clock >= std::atof(colon + 1)) want = 0.0f;
         const float v = tr.cars().front().velocity;
         tr.set_kinematic(true);
-        tr.set_drive_acceleration(v < want ? 0.5f : v > want + 0.05f ? -0.7f : 0.0f);
+        if (std::string_view(drive).starts_with("path:")) {
+            // path:<m/s>: along its path at most so fast, as a careful player
+            // would: to the end of the way reserved for it, to a signal at
+            // danger, slowly up to the cars its path ends at.
+            const float want = drive_by_path(units_.front(), static_cast<float>(std::atof(drive + 5)));
+            tr.set_drive_acceleration(std::clamp((want - v) * 2.0f, -0.7f, 0.5f));
+        } else {
+            float want = static_cast<float>(std::atof(drive));
+            if (const char* colon = std::strchr(drive, ':'); colon && drive_clock >= std::atof(colon + 1)) want = 0.0f;
+            tr.set_drive_acceleration(v < want ? 0.5f : v > want + 0.05f ? -0.7f : 0.0f);
+        }
     }
     // OPENRTS_TEST_END_COCK=<s> (automated runs): the Train window's brake
     // continuity check (the tail's end cock for 10 s) that long after the train is placed.
@@ -15153,6 +15447,11 @@ void TrainView::update_exterior_doors(const float elapsed) {
                     target = *door.wanted;
                     decided = true;
                 }
+                // Opened by a scenario (OpenDoors) in a car no DLL runs.
+                if (!decided && !out && !unit.remote && door.group != 0 && car_doors.group_sent_open(door.group)) {
+                    target = true;
+                    decided = true;
+                }
                 // Another computer's train: its doors as its owner sends them (0x45FC).
                 if (!decided && unit.remote && door.group >= 1 && door.group <= 8) {
                     target = car_doors.group_sent_open(door.group);
@@ -15240,6 +15539,9 @@ void TrainView::update_pantographs(const float elapsed) {
             } else {
                 pantos.wanted = 0;
             }
+            // A scenario's standing cars: as it left them (its TrainState,
+            // RaisePanto and LowerPanto; a running train works its own).
+            if (unit.role == Role::standing && !unit.remote && !out && !plugin) pantos.wanted = car.pantos_raised;
             // Without a DLL the pantographs sound as MSTS scripts expect:
             // 45 / 46 the first up / down, 66 / 67 the second.
             if (!out && pantos.wanted != pantos.heard) {

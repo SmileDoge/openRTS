@@ -237,7 +237,7 @@ void apply_snapshot(const net::Snapshot& snapshot, simulation::TrackNetwork& net
 // scenario ids (TrainView), the signals by their world objects.
 class SceneActivityWorld final : public ActivityWorld {
 public:
-    SceneActivityWorld(TrainView& trains, simulation::SignalSystem* signals) : trains_(trains), signals_(signals) {}
+    SceneActivityWorld(TrainView& trains, SignalView* view) : trains_(trains), view_(view), signals_(view ? view->system() : nullptr) {}
 
     [[nodiscard]] bool in_cab(const ActivityTrainId train) const override { return trains_.activity_in_cab({train.service, train.train}); }
     [[nodiscard]] std::optional<std::size_t> reverse_points_reached(const ActivityTrainId train) const override {
@@ -252,6 +252,7 @@ public:
             ActivityUncoupling u{.train = {cut.train.first, cut.train.second}, .head = cut.head, .tail = cut.tail, .cut = {}};
             for (const auto& [origin, uid] : cut.cut)
                 u.cut.push_back({.train = {origin.first, origin.second}, .number = static_cast<std::int32_t>(uid), .by_id = true});
+            if (cut.cut_id) u.cut_id = ActivityTrainId{cut.cut_id->first, cut.cut_id->second};
             out.push_back(std::move(u));
         }
         return out;
@@ -291,8 +292,44 @@ public:
         for (const auto& [a, b] : trains_.take_activity_couplings()) out.emplace_back(ActivityTrainId{a.first, a.second}, ActivityTrainId{b.first, b.second});
         return out;
     }
-    void reassign(const ActivityTrainId from, const ActivityTrainId to) override {
-        trains_.retag_activity({from.service, from.train}, {to.service, to.train});
+    void reassign(const ActivityTrainId from, const ActivityTrainId to, const ActivityAssignment& how) override {
+        trains_.retag_activity({from.service, from.train}, {to.service, to.train}, how);
+    }
+    [[nodiscard]] bool has_train(const ActivityTrainId train) const override {
+        return trains_.activity_train_id({train.service, train.train}).has_value();
+    }
+    [[nodiscard]] std::optional<ActivityTrainId> player_train() const override {
+        const auto id = trains_.activity_player_train();
+        return id ? std::optional{ActivityTrainId{id->first, id->second}} : std::nullopt;
+    }
+    [[nodiscard]] std::optional<double> to_path_end(const ActivityTrainId train) const override {
+        return trains_.activity_to_path_end({train.service, train.train});
+    }
+    [[nodiscard]] bool station_reached(const ActivityTrainId train, const std::int32_t station, const bool left) const override {
+        return trains_.activity_station({train.service, train.train}, station, left);
+    }
+    void remove_train(const ActivityTrainId train) override { trains_.activity_remove_train({train.service, train.train}); }
+    bool uncouple(const ActivityCutOrder& order) override { return trains_.activity_uncouple(order); }
+    void emergency_brake(const ActivityTrainId train, const std::int32_t car, const double time) override {
+        trains_.activity_emergency_brake({train.service, train.train}, car, time);
+    }
+    void set_signal_mode(const ActivityTrainId train, const bool shunting) override {
+        const auto id = trains_.activity_train_id({train.service, train.train});
+        if (!id || !signals_) return;
+        auto settings = signals_->train_settings(*id);
+        settings.mode = shunting ? std::optional{simulation::SignalMode::shunt} : std::nullopt;
+        signals_->set_train_settings(*id, settings);
+    }
+    [[nodiscard]] std::vector<ActivityFailure> take_failures() override {
+        auto out = trains_.take_activity_failures();
+        if (!view_) return out;
+        const auto* player = trains_.train();
+        for (const auto& pass : view_->take_danger_passes()) {
+            if (!player || pass.train != player->id()) continue;
+            out.push_back(pass.aspect == static_cast<std::uint8_t>(formats::SignalAspect::stop) ? ActivityFailure::stop_signal
+                                                                                               : ActivityFailure::red_signal);
+        }
+        return out;
     }
     [[nodiscard]] std::vector<ActivityTrainId> take_started() override {
         std::vector<ActivityTrainId> out;
@@ -346,6 +383,7 @@ private:
         return {.tile_x = p.tile_x, .tile_z = p.tile_z, .x = p.x, .y = p.y, .z = p.z};
     }
     TrainView& trains_;
+    SignalView* view_;
     simulation::SignalSystem* signals_;
 };
 
@@ -1318,7 +1356,7 @@ public:
             if (activity_) {
                 // The start's events once the trains stand and the loading
                 // screen is gone; then the events every frame.
-                SceneActivityWorld world(*train_, signals_ ? signals_->system() : nullptr);
+                SceneActivityWorld world(*train_, signals_.get());
                 if (!activity_->started() && train_->activity_started() && loading_.done) activity_->start(clock.time_of_day_exact, world);
                 activity_->update(clock.elapsed, clock.time_of_day_exact, world, clock.elapsed + static_cast<float>(time_ahead_));
             }
@@ -1358,6 +1396,14 @@ public:
                     since = 0.0;
                     const auto& system = *signals_->system();
                     const auto& heads = system.heads();
+                    if (activity_) {
+                        std::cout << "scenario: " << activity_->events_fired() << " of " << activity_->activity().event_count() << " events, waits for";
+                        for (const auto& w : activity_->waiting()) {
+                            std::cout << ' ' << w.service << '/' << w.event->id << ' '
+                                      << (w.suspended > 0.0 ? std::string("suspend") : w.event->conditions.front().name) << (w.in_play ? "," : " (no train),");
+                        }
+                        std::cout << '\n';
+                    }
                     if (const auto* player = train_ ? train_->train() : nullptr) {
                         const auto ahead = system.ahead(*player);
                         if (const auto* p = train_->dispatcher().progress(player->id())) {
@@ -2938,7 +2984,27 @@ public:
     void report_activity() override {
         if (!activity_) return;
         const auto* menu = activity_->activity().menu(activity_->main_menu());
-        if (!menu || menu->items.empty() || reported_.contains(menu->id)) return;
+        if (!menu || menu->items.empty()) return;
+        // The report an event waits for, if the menu shows it now.
+        for (const auto& w : activity_->waiting()) {
+            if (w.suspended > 0.0) continue;
+            for (const auto& condition : w.event->conditions) {
+                if (condition.name != "onmenuselect") continue;
+                const auto asked = [&](const char* name) {
+                    const auto* node = condition.child(name);
+                    return node && !node->values.empty() ? static_cast<std::int32_t>(std::strtol(node->values.front().c_str(), nullptr, 10)) : -1;
+                };
+                if (const auto of = asked("menuid"); of >= 0 && of != menu->id) continue;
+                for (const auto& item : menu->items) {
+                    const auto state = activity_->menu_item(menu->id, item.id);
+                    if (const auto of = asked("menuitemid"); (of >= 0 && of != item.id) || !state || !state->first || !state->second) continue;
+                    std::cout << trf("activity: reported %s: %s", menu->name.c_str(), item.label.c_str()) << std::endl;
+                    activity_->choose(menu->id, item.id);
+                    return;
+                }
+            }
+        }
+        if (reported_.contains(menu->id)) return;
         reported_.insert(menu->id);
         std::cout << trf("activity: reported %s: %s", menu->name.c_str(), menu->items.front().label.c_str()) << std::endl;
         activity_->choose(menu->id, menu->items.front().id);
