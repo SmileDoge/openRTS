@@ -373,6 +373,22 @@ struct NodeAdjustment {
     bool hidden = false;
 };
 
+// How a model held by bones stands (docs/animation.md): what each of its
+// rig's bones does to the vertices tied to it (anim::Figure::bones). Nothing
+// for a bone: as at rest.
+struct BonePose {
+    std::span<const anim::Matrix34> bones;
+    // As it was drawn a frame ago, for the screen's motion (the TAA, DLSS);
+    // empty: the same.
+    std::span<const anim::Matrix34> before;
+    // Where the model itself stood a frame ago (this frame's route space);
+    // none: where it stands.
+    std::optional<ModelTransform> stood;
+    // Another number for another pose, never 0: the shadow maps are kept
+    // while nothing that moves changed. 0: worked out of the matrices.
+    std::uint64_t stamp = 0;
+};
+
 // RTS object pass of an instance (the object's pass byte, 0x408574).
 enum class ObjectPass : std::uint8_t {
     // Statics and trains: pass 1, and pass 2 for translucent primitives.
@@ -449,6 +465,9 @@ public:
     [[nodiscard]] ModelAnimationInfo animation() const noexcept;
     // Matrices (with names), hierarchy and animations of the shape.
     [[nodiscard]] const assets::Model* rig() const noexcept;
+    // The skeleton its bones hang on and its clips (docs/animation.md);
+    // none: no vertex of it is held by bones.
+    [[nodiscard]] std::shared_ptr<const anim::Rig> skeleton() const noexcept;
     // Where a car's shape would carry the shared tail disc (assets/tail_disc.hpp).
     [[nodiscard]] assets::TailDiscPlaces tail_discs() const noexcept;
     // Choosing it by its mesh: where a ray (in the shape's space; `direction`
@@ -619,6 +638,9 @@ public:
     // ... with some of its images drawn as other textures, in an object pass.
     void submit(RenderModel& model, const ModelTransform& transform, std::span<const NodeAdjustment> adjustments,
                 std::span<const TextureOverride> textures, ObjectPass object_pass = ObjectPass::by_model);
+    // Draws a model held by bones in a pose. The other submits draw one as it
+    // is at rest.
+    void submit(RenderModel& model, const ModelTransform& transform, const BonePose& pose);
     // A texture for overrides: the ACE decoded and uploaded the first time
     // (null when it does not read); kept while something holds it.
     [[nodiscard]] std::shared_ptr<const GpuTexture> texture(const core::Vfs& vfs, const core::VirtualPath& path);
@@ -741,15 +763,25 @@ public:
     // Depth slots: the cascades, the camera, the focus, 8 lamps, the shadow
     // cache's pieces (8 a cascade), its check (a cascade each), the moving
     // models' camera depth, the untraced cascades (one each), the snow's
-    // shelters seen from above (snow_wind.hpp) and the map editor's pick (the last).
-    static constexpr std::uint32_t depth_slots = 57;
+    // shelters seen from above (snow_wind.hpp) and the map editor's pick (the
+    // last); before those two what bones hold (render_motion).
+    static constexpr std::uint32_t depth_slots = 58;
     static constexpr std::uint32_t pick_slot = depth_slots - 1;
     static constexpr std::uint32_t cover_slot = depth_slots - 2;
+    static constexpr std::uint32_t motion_slot = depth_slots - 3; // render_motion()
+    // The motion of what bones hold (BonePose), into the screen's motion
+    // (MotionVectors) where the camera's depth has it in front: a waving arm
+    // moves otherwise than the ground behind it. `steady` this frame's
+    // view-projection without the jitter, `last` the last frame's. After
+    // prepare(); has_posed(): there is any to draw.
+    [[nodiscard]] bool has_posed() const noexcept;
+    void render_motion(WGPURenderPassEncoder pass, const glm::mat4& view_projection, const glm::mat4& steady, const glm::mat4& last);
     // The last frame's instances' owners (set_owner) by index, for a pick
     // (its ids are instance indices + 1): copied when the pick is drawn.
     [[nodiscard]] std::vector<std::uint32_t> instance_owners() const;
     // An instance out of view that casts a shadow into it: shadow passes only.
     void submit_shadow_caster(RenderModel& model, const ModelTransform& transform);
+    void submit_shadow_caster(RenderModel& model, const ModelTransform& transform, const BonePose& pose);
     // Group 2 of the experimental path (SceneEffects::bind_group); nullptr: a
     // built-in one with every effect off. `ordinary`: SceneEffects::ordinary,
     // without which nothing is drawn by the short shader (plain_shaders).
@@ -770,6 +802,7 @@ public:
 private:
     void work_out_still(std::size_t index, const StillObject& object);
     void submit_posed(RenderModel& model, const ModelTransform& transform, std::span<const NodeAdjustment> adjustments);
+    void enqueue(RenderModel& model, const ModelTransform& transform);
 
     struct Impl;
     std::unique_ptr<Impl> impl_;

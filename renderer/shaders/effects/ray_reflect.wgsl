@@ -271,7 +271,7 @@ fn ray_reflect(@builtin(global_invocation_id) id: vec3<u32>) {
     }
 
     // Through the scene.
-    let meets = ray_meets(origin, towards, effects.reflect.z, far > cut_out_reach, 0u, true);
+    let meets = ray_meets(origin, towards, effects.reflect.z, far > cut_out_reach, 0u, true, ray_mask_all);
     if (meets.at < 0.0) {
         // The sky: the probe's, less what the glass on the way takes.
         textureStore(reflect_raw, p, vec4<f32>(0.0, 0.0, 0.0, 1.0 - dot(meets.through, reflect_luma)));

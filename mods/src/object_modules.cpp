@@ -3258,6 +3258,7 @@ std::vector<DrawnObject> ModHost::drawn_objects() const {
     std::vector<DrawnObject> out;
     auto posed = object_nodes(*impl_);
     const auto coloured = object_materials(*impl_);
+    const auto animated = object_animations(*impl_);
     for (auto* o : os.scene.ordered()) {
         const auto& info = os.info[o->id()];
         if (info.dying || !info.visual.visible || !o->active_in_hierarchy()) continue;
@@ -3290,6 +3291,7 @@ std::vector<DrawnObject> ModHost::drawn_objects() const {
             out.back().tint = it->second.first;
             out.back().emission = it->second.second;
         }
+        if (const auto it = animated.find(o->id()); it != animated.end()) out.back().animation = it->second;
     }
     return out;
 }

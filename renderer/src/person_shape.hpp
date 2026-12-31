@@ -3,6 +3,7 @@
 // Builds a person's model (openrts/renderer/person_shape.hpp). Internal to
 // openrts_renderer.
 
+#include <openrts/assets/model.hpp>
 #include <openrts/core/vfs.hpp>
 #include <openrts/core/virtual_path.hpp>
 #include <openrts/formats/ace_file.hpp>
@@ -17,6 +18,8 @@ namespace openrts::renderer {
 struct PersonModel {
     formats::ShapeModel model; // a primitive and an image a level
     std::vector<std::shared_ptr<const formats::AceRgbaImage>> images;
+    std::shared_ptr<const anim::Rig> rig;    // what holds it; null: nothing
+    std::vector<assets::Influence> influences; // by the model's vertices
     std::string error;
 };
 

@@ -19,6 +19,7 @@ add_library(openrts_viewer_core STATIC
     src/cargo_view.cpp
     src/object_bounds.cpp
     src/road_traffic.cpp
+    src/animated_figures.cpp
     src/person_models.cpp
     src/player_figures.cpp
     src/people_places.cpp
@@ -116,7 +117,7 @@ if(MSVC)
     set_source_files_properties(src/train_view.cpp PROPERTIES COMPILE_OPTIONS /bigobj)
 endif()
 target_include_directories(openrts_viewer_core PUBLIC src)
-target_link_libraries(openrts_viewer_core PUBLIC openrts_assets openrts_industry openrts_formats openrts_renderer openrts_platform openrts_simulation openrts_audio openrts_trainplugin openrts_net_world)
+target_link_libraries(openrts_viewer_core PUBLIC openrts_anim openrts_assets openrts_industry openrts_formats openrts_renderer openrts_platform openrts_simulation openrts_audio openrts_trainplugin openrts_net_world)
 # Luau: the trains' displays' scripts (docs/train-displays.md, "The canvas").
 target_link_libraries(openrts_viewer_core PRIVATE openrts_script)
 # The works' switches thrown on foot (hand_switches.cpp).

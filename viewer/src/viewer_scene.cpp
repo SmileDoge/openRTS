@@ -624,8 +624,9 @@ public:
             posts_ = std::make_unique<SpeedPostView>(content_.vfs(), route_, &track_->network());
         }
         people_ = std::make_unique<PersonModels>(content_.vfs());
-        player_figures_ = std::make_unique<PlayerFigures>(content_.vfs(), *people_);
-        if (track_) platform_people_ = std::make_unique<PlatformPeopleView>(content_.vfs(), route_, track_->network(), *people_);
+        if (!figures_) figures_ = std::make_unique<AnimatedFigures>(content_.vfs());
+        player_figures_ = std::make_unique<PlayerFigures>(*people_, *figures_);
+        if (track_) platform_people_ = std::make_unique<PlatformPeopleView>(content_.vfs(), route_, track_->network(), *people_, *figures_);
         if (platform_people_ && !platform_people_->ready()) platform_people_.reset();
         roads_ = std::make_unique<RoadTraffic>(content_.vfs(), route_, origin_);
         if (!roads_->ready()) roads_.reset();
@@ -1533,6 +1534,7 @@ public:
         // stood on as they are now.
         if (const auto changed = content_.forward_changes(*library_); !changed.empty()) {
             if (terrain_) terrain_->notify_changes(changed);
+            if (figures_) figures_->notify_changes(changed);
             if (train_) train_->forget_ground();
             terrain_files_changed_ = true;
         }
@@ -1639,6 +1641,7 @@ public:
         }
         if (roads_ && effects_.traffic) roads_->update(clock.elapsed, streamer_->visible_instances(), scene_lists_.spawners(), crossings_.get(), *library_);
         if (people_) people_->update(*library_);
+        if (figures_) figures_->begin(clock.elapsed);
         if (platform_people_)
             platform_people_->update(renderer::route_position(last_eye_, origin_),
                                      static_cast<PeopleAmount>(platform_people_shown(platform_people_setting(), experimental_)));
@@ -1999,7 +2002,7 @@ public:
             if (instance.kind == formats::WorldObjectKind::forest) renderer.set_forest(true);
         }
         if (platform_people_)
-            platform_people_->submit(last_clock_.season, origin_, renderer, *library_, culling_ ? &frustum : nullptr, frame.eye);
+            platform_people_->submit(last_clock_.season, origin_, renderer, *library_, culling_ ? &frustum : nullptr, frame.eye, frame.pool);
         // Trains and road traffic move (the sun's shadow cache).
         renderer.set_moving(true);
         if (train_) {
@@ -2019,12 +2022,12 @@ public:
                                                      std::vector<renderer::TextureOverride>& out) { displays->mod_object_overrides(object, model, r, out); });
             else
                 mod_objects_->set_screens(nullptr);
-            mod_objects_->submit(renderer, *library_, origin_, culling_ ? &frustum : nullptr, frame.eye, culling_ ? draw_distance_now() : 0.0f);
+            mod_objects_->submit(renderer, *library_, origin_, culling_ ? &frustum : nullptr, frame.eye, culling_ ? draw_distance_now() : 0.0f, frame.pool);
         }
         // The other players of a network game, on foot and in the cabs.
         if (net_ && player_figures_)
             player_figures_->submit(*net_, train_.get(), origin_, last_clock_.season == renderer::rts::Season::winter, renderer, *library_,
-                                    culling_ ? &frustum : nullptr, frame.eye);
+                                    culling_ ? &frustum : nullptr, frame.eye, frame.pool);
         if (roads_ && effects_.traffic) roads_->submit(renderer, *library_, culling_ ? &frustum : nullptr, frame.eye, culling_ ? draw_distance_now() : 0.0f);
         renderer.set_moving(false);
         // The lists as the visible instances are now (an editor's change
@@ -2771,8 +2774,12 @@ public:
     }
     void set_mod_objects(std::vector<mods::DrawnObject> objects) override {
         if (!mod_objects_ && objects.empty()) return;
-        if (!mod_objects_) mod_objects_ = std::make_unique<ModObjectsView>(content_.vfs());
+        if (!figures_) figures_ = std::make_unique<AnimatedFigures>(content_.vfs());
+        if (!mod_objects_) mod_objects_ = std::make_unique<ModObjectsView>(content_.vfs(), *figures_);
         mod_objects_->set(std::move(objects));
+    }
+    [[nodiscard]] std::vector<mods::AnimationNews> take_mod_animations() override {
+        return mod_objects_ ? mod_objects_->take_news() : std::vector<mods::AnimationNews>{};
     }
     [[nodiscard]] std::optional<ServerClock> server_clock() const override {
         if (!net_) return std::nullopt;
@@ -5577,6 +5584,7 @@ private:
     std::unordered_map<std::string, std::uint32_t> post_textures_; // ACE path key -> texture (0: failed)
     std::unique_ptr<RoadTraffic> roads_;
     std::unique_ptr<PersonModels> people_; // the figures of people, for those below
+    std::unique_ptr<AnimatedFigures> figures_;
     std::unique_ptr<PlayerFigures> player_figures_;
     std::unique_ptr<PlatformPeopleView> platform_people_;
     std::unique_ptr<ModObjectsView> mod_objects_; // the script mods' world objects (stage 4)

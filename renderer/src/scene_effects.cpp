@@ -859,7 +859,7 @@ struct SceneEffects::Impl {
     static constexpr std::uint32_t untraced_slot = moving_slot + 1;
     // The last two: the snow's shelters (ModelRenderer::cover_slot) and the
     // map editor's pick (ModelRenderer::pick_slot).
-    static_assert(untraced_slot + max_cascades + 2 == ModelRenderer::depth_slots, "the renderers' depth slots");
+    static_assert(untraced_slot + max_cascades + 3 == ModelRenderer::depth_slots, "the renderers' depth slots");
     // Their map: half the cascades' size (a few cut-outs, mostly soft), drawn
     // every frame with the cascades' matrices; 1 x 1 without rays.
     Texture untraced;

@@ -72,7 +72,7 @@ fn probe(@builtin(global_invocation_id) id: vec3<u32>) {
         results[id.x * 4u] = vec4<f32>(light_through(start.xyz, towards, 100.0, true, 0u), start.w);
         return;
     }
-    let meets = ray_meets(p.origin.xyz, towards, 100.0, true, 0u, true);
+    let meets = ray_meets(p.origin.xyz, towards, 100.0, true, 0u, true, ray_mask_all);
     let s = ray_surface(meets, towards);
     results[id.x * 4u] = vec4<f32>(meets.at, f32(s.known.x), f32(s.known.y), 0.0);
     results[id.x * 4u + 1u] = vec4<f32>(s.normal, 0.0);

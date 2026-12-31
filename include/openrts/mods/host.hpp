@@ -133,6 +133,7 @@ struct Limits {
     // Stage 6: a mod's lights at once (render.Light; an error past it).
     std::size_t lights = 64;
     std::size_t nodes = 1024; // Visual:Node's posed nodes a mod
+    std::size_t animators = 256; // anim.Of's a mod
     std::size_t materials = 64; // render.MaterialParam's objects and cars a mod
     std::size_t post_effects = 4; // render.PostEffect's a mod (a server's mods: none)
     std::size_t targets = 8;      // render.Target's images a mod (2048 px each way at most)
@@ -381,6 +382,9 @@ public:
     [[nodiscard]] std::string server_objects_state() const;
     // The client: the objects with a model as the game draws them.
     [[nodiscard]] std::vector<DrawnObject> drawn_objects() const;
+    // How the ones the mods animate are (anim.Of, §1.20): the game's news of
+    // them, after each frame it drew; their events are fired at the next one.
+    void animations_said(std::vector<AnimationNews> news);
     // Stage 6, the debugger (docs/mods-api.md §1.14): a breakpoint at a
     // line of a mod's file never stops the game; each pass records the
     // stack and the innermost frame's locals (a snapshot), the mod running on.

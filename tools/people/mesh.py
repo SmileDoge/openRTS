@@ -2,6 +2,7 @@
 import numpy as np
 from skimage import measure
 
+import moves
 import paint as painter
 from sculpt import F, Volume
 
@@ -271,7 +272,9 @@ def colours(level, table):
     return (c[level.paint & 15] * (1 - share) + c[level.paint >> 4] * share) * level.tone[..., None]
 
 
-def level(figure, spec, volume, v, f, triangles, size, frames=()):
+def level(figure, spec, volume, v, f, triangles, size, poses=()):
+    """One level: its triangles, its picture, how much of each bone every
+    corner goes with (at most 4). `poses`: figures the shares are fitted to."""
     a, b = simplify(figure, v, f, triangles)
     if triangles > 600:
         a = onto(figure, a, 2, .006).astype(float)
@@ -285,13 +288,10 @@ def level(figure, spec, volume, v, f, triangles, size, frames=()):
     out.size = size
     out.uv, out.f = uv, i
     out.paint, out.share, out.tone, out.filled = picture(figure, spec, volume, p, n, uv, i, size)
-    out.places, out.normals = [p], [n]
-    if frames:
-        out.places, out.normals = [], []
-        w = weights(figure, a)
-        for frame in frames:
-            q = moved(figure, frame, a, w)
-            q = onto(frame, q, 3, .008).astype(float)
-            out.places.append(q[m])
-            out.normals.append(frame.normal(q, .006)[m])
+    out.places, out.normals = p, n
+    w = weights(figure, a)
+    if poses:
+        # Where the solids themselves are in those poses.
+        w = moves.fitted(figure, a, w, [(o.pose, onto(o, moved(figure, o, a, w), 3, .012).astype(float)) for o in poses])
+    out.weights = w[m]
     return out

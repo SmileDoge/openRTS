@@ -1,6 +1,6 @@
 # Passengers: a plan
 
-Status: **the motionless people on the platforms are built** (2026-12-31,
+Status: **the people waiting on the platforms are built** (2026-12-31,
 "What is built" below), with the figures other players of a network game are
 drawn as; **the rest is a plan** (2026-12-19, the user's idea, written with
 him): nobody walks, boards or is counted yet. It builds on the editor (`editor.md`), the mods' API
@@ -82,10 +82,9 @@ places), the crowd is made from a shared seed, not sent:
   for its prediction; ours is a hash of the session's seed and the key, with
   no state, so it costs nothing and never drifts.
 
-Drawing: instanced people with vertex animation textures (walk, several
-idles, board, alight), several hundred near the camera; far ones as flat
-cards. Skeletal animation is not in the renderer yet; vertex animation is the
-first step and enough for crowds.
+Drawing: people with bones near the camera (built, `animation.md`); several
+hundred walking ones farther off instanced, with vertex animation textures
+baked from the same clips; the farthest as flat cards.
 
 ## What is built
 
@@ -108,6 +107,10 @@ first step and enough for crowds.
   from their own tracks.
 - *Alone, by twos and threes*; most look towards the track or along it. The
   clothes are of the season.
+- *They live* (bones, `animation.md`): breathe, shift from leg to leg, look
+  about; those with a phone read it and at times talk. What one does and when
+  is by the person's own number, so no two do the same at once; it is not
+  sent, so at two players a head may be turned at different moments.
 - The world's objects round a platform are read off the frame when the camera
   comes within 420 m; a person is drawn up to 300 m.
 - *Setting*: "People on the platforms" (`platform_people`): none, few (one a
@@ -118,13 +121,19 @@ first step and enough for crowds.
 openRTS's own: solids put together, dressed, posed and painted by a script,
 nothing of others' in them. A file has three levels of detail (5000, 1400 and
 340 triangles), a picture of paint numbers and several sets of colours for
-them; steps are 24 frames of the vertices. `python tools/people/make_people.py`
+them, 18 bones, the clips and the name of the graph that plays them
+(`packs/people/*.animgraph.json5`). The clips are made by the same script
+(`tools/people/moves.py`): the feet of a gait are put on the ground and stay
+there while the body goes over them. `python tools/people/make_people.py`
 makes them again.
 
 **Other players** (`viewer/src/player_figures.*`, `net/player_figures.hpp`;
 `player_body`, `net-protocol-v2.md`): on foot a driver in a vest (in winter in
-a coat) stands on the ground or a car's floor, turned where the player looks,
-and steps as far as they go; at the desk it sits on the cab's seat. The free
+a coat) stands on the ground or a car's floor and lives as the platforms'
+people do; sets off, walks, runs and stops as fast as they really go, the
+legs along their way and backwards too, the head and the shoulders turned
+where the player looks; at the desk it sits on the cab's seat and looks over
+the dials. Up and down one looks is not sent, so the head only turns. The free
 camera has no figure, the player's own is not drawn to them, nor is there one
 at a train whose cab has no model. In both renderers. A player put on foot
 beside a train stands on the platform there, not on the terrain under it.

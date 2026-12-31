@@ -3995,6 +3995,52 @@ end
 return M
 )";
 
+// The module anim: an object with bones and its graph.
+constexpr const char* anim10_lib = R"(local util = require('@openrts/util')
+local world = require('@openrts/world')
+local anim = require('@openrts/anim')
+local M = { heard = {} }
+function M.start()
+  M.man = world.Create('man', { Position = Vector.new(0, 0, 0), Components = { Model = { File = '@anim10/models/man.glb' } } }).Result
+  M.a = anim.Of(M.man, { Graph = 'man.animgraph.json5', Seed = 5 })
+  M.a:Set('speed', 1.5)
+  M.a:Set('goes', true)
+  M.a:Fire('hit')
+  M.a:Fire('hit')
+  M.step = M.a:On('step', function(name) table.insert(M.heard, name) end)
+  util.Debug('kinds', typeof(M.a) .. ' ' .. tostring(M.a.Ready) .. ' ' .. tostring(M.a.Error) .. ' ' .. tostring(M.a:Get('speed')) .. ' ' .. tostring(M.a:Get('other')) .. ' '
+    .. tostring(M.a:State()) .. ' ' .. tostring(anim.Of(M.man) == M.a) .. ' ' .. tostring(M.a.Object == M.man))
+end
+function M.tell()
+  local names = {}
+  for _, p in M.a.Parameters do table.insert(names, p.Name .. ':' .. p.Type .. ':' .. tostring(p.Max)) end
+  util.Debug('told', tostring(M.a.Ready) .. ' ' .. table.concat(M.a.Clips, ',') .. ' ' .. table.concat(names, ',') .. ' ' .. tostring(M.a:State()) .. ' ' .. tostring(M.a:State('top/arm')) .. ' '
+    .. tostring(M.a:Get('goes')) .. ' ' .. tostring(M.a:Get('wind')) .. ' ' .. table.concat(M.heard, ','))
+end
+function M.try(what)
+  local ok, e = pcall(function()
+    if what == 'name' then M.a:Set('sped', 1)
+    elseif what == 'trigger' then M.a:Set('hit', 1)
+    elseif what == 'fire' then M.a:Fire('speed')
+    elseif what == 'value' then M.a:Set('speed', 'fast')
+    elseif what == 'infinite' then M.a:Set('speed', 0 / 0)
+    elseif what == 'graph' then anim.Of(M.man, { Graph = 'none.animgraph.json5' })
+    elseif what == 'target' then anim.Of(5)
+    elseif what == 'member' then return (anim :: any).Off
+    elseif what == 'off' then M.step:Disconnect()
+    elseif what == 'destroy' then M.a:Destroy() return tostring(IsValid(M.a))
+    elseif what == 'many' then
+      for k = 1, 200 do
+        anim.Of(world.Create('m', { Position = Vector.new(k, 0, 0), Components = { Model = { File = 'x/m.s' } } }).Result)
+      end
+    end
+    return ''
+  end)
+  util.Debug('try', tostring(ok) .. ' ' .. tostring(e))
+end
+return M
+)";
+
 // render.Target and Draw (after stage 6).
 constexpr const char* target9_lib = R"(local util = require('@openrts/util')
 local world = require('@openrts/world')
@@ -4409,6 +4455,166 @@ void test_render_mods(const fs::path& root) {
         (void)run(host);
         const auto status = host.status();
         check(!status.empty() && contains(errors_of(status.front()), "PostEffect"), "a server's mod: no post effects: " + (status.empty() ? std::string() : errors_of(status.front())));
+    }
+}
+
+void test_anim(const fs::path& root) {
+    const auto folder = root / "MODS_OPENRTS" / "anim10";
+    write(folder / "mod.json5", manifest("anim10", "permissions: [\"world\"]"));
+    write(folder / "client" / "lib10.luau", anim10_lib);
+    write(folder / "client" / "main.luau", std::string(mod_prelude) + "require('./lib10').start()\n");
+    write(folder / "client" / "man.animgraph.json5", "{}");
+    FakeWorld world;
+    const auto start = [&](mods::ModHost& host, std::string& journal, mods::Snapshot& seen) {
+        host.set_log([&journal](mods::LogLevel, const std::string& line) { journal += line + "\n"; });
+        host.set_world_data(&world);
+        host.load(mods::load_order(mods::server_mods(root, {"anim10"})).mods, seen);
+        seen.tick += 1;
+        host.frame(seen, 1.0 / 60.0);
+    };
+    mods::ModHost host(mods::Side::client);
+    std::string journal, error;
+    mods::Snapshot seen{};
+    start(host, journal, seen);
+    check(debug_of(host, "anim10", "kinds") == "Animator false nil 1.5 nil nil true true", "anim.Of's handle: " + debug_of(host, "anim10", "kinds") + journal);
+    auto drawn = host.drawn_objects();
+    check(drawn.size() == 1 && drawn[0].animation, "the object is drawn by a graph");
+    if (drawn.empty() || !drawn[0].animation) return;
+    const auto asked = drawn[0].animation;
+    check(asked->graph == "client/man.animgraph.json5" && asked->files && asked->seed == 5, "its graph, the mod's own: " + asked->graph);
+    check(asked->values == std::vector<std::pair<std::string, float>>{{"speed", 1.5f}, {"goes", 1.0f}} && asked->fired == std::vector<std::pair<std::string, std::uint32_t>>{{"hit", 2}},
+          "its parameters and triggers as set");
+    check(host.drawn_objects()[0].animation == asked, "nothing new: the same");
+
+    // What the game says of it after a frame.
+    const auto say = [&](std::vector<std::string> events, const bool about) {
+        mods::AnimationNews news{.key = asked->key, .ready = true, .states = {{"body", "go"}, {"top/arm", "waves"}}, .events = std::move(events)};
+        if (about) {
+            using Type = mods::AnimationNews::Parameter::Type;
+            auto all = std::make_shared<mods::AnimationNews::About>();
+            all->parameters = {{.name = "speed", .type = Type::number, .max = 12.0f}, {.name = "goes", .type = Type::boolean}, {.name = "wind", .type = Type::number, .otherwise = 0.5f},
+                               {.name = "hit", .type = Type::trigger}};
+            all->clips = {"stand", "walk"};
+            news.about = std::move(all);
+        }
+        std::vector<mods::AnimationNews> list;
+        list.push_back(std::move(news));
+        list.push_back({.key = 999999}); // of one that is gone
+        host.animations_said(std::move(list));
+    };
+    const auto frame = [&] {
+        seen.tick += 1;
+        host.frame(seen, 1.0 / 60.0);
+    };
+    say({"step", "other"}, true);
+    say({"step"}, false); // two frames drawn between the mods'
+    frame();
+    check(host.run("anim10", "require('./lib10').tell()\n", "client/test.luau", error), "tell: " + error);
+    check(debug_of(host, "anim10", "told") == "true stand,walk speed:float:12,goes:bool:nil,wind:float:nil,hit:trigger:nil go waves true 0.5 step,step",
+          "its states, clips, parameters, events: " + debug_of(host, "anim10", "told"));
+
+    const auto attempt = [&](const char* what) {
+        check(host.run("anim10", std::string("require('./lib10').try('") + what + "')\n", "client/test.luau", error), what + std::string(": ") + error);
+        return debug_of(host, "anim10", "try");
+    };
+    check(contains(attempt("name"), "false") && contains(debug_of(host, "anim10", "try"), "speed, goes, wind"), "an unknown parameter: an error with those there are");
+    check(contains(attempt("trigger"), "false") && contains(attempt("fire"), "false"), "a trigger is not a parameter: an error");
+    check(contains(attempt("value"), "false") && contains(attempt("infinite"), "false"), "a value not a number: an error");
+    check(contains(attempt("graph"), "false") && contains(debug_of(host, "anim10", "try"), "none.animgraph.json5"), "no such graph: an error");
+    check(contains(attempt("target"), "false") && contains(attempt("member"), "false"), "a number as the object, no such member: errors");
+    check(contains(attempt("off"), "true"), "a connection off");
+    say({"step"}, false);
+    frame();
+    check(host.run("anim10", "require('./lib10').tell()\n", "client/test.luau", error) && contains(debug_of(host, "anim10", "told"), " step,step") && !contains(debug_of(host, "anim10", "told"), "step,step,step"),
+          "a connection off hears no more");
+    // A graph that does not do: the reason, once in the journal.
+    journal.clear();
+    for (int k = 0; k < 3; ++k) {
+        host.animations_said({{.key = asked->key, .error = "its graph is broken"}});
+        frame();
+    }
+    check(host.run("anim10", "local util = require('@openrts/util')\nutil.Debug('error', require('./lib10').a.Error)\n", "client/test.luau", error) &&
+              debug_of(host, "anim10", "error") == "its graph is broken",
+          "why it does not play: " + debug_of(host, "anim10", "error"));
+    check(journal.find("its graph is broken") != std::string::npos && journal.find("its graph is broken") == journal.rfind("its graph is broken"), "said once: " + journal);
+    check(contains(attempt("destroy"), "true false") && !host.drawn_objects()[0].animation, "destroyed: the object as it was");
+    check(contains(attempt("many"), "true"), "200 of them");
+    frame(); // (256 commands a tick)
+    const auto many = attempt("many");
+    check(contains(many, "false") && contains(many, "256"), "over 256: an error: " + many);
+    {
+        // A server's mods at a player: half of it.
+        mods::ModHost servers(mods::Side::client, mods::servers_mods_limits());
+        mods::Snapshot its{};
+        start(servers, journal, its);
+        check(servers.run("anim10", "require('./lib10').try('many')\n", "client/test.luau", error) && contains(debug_of(servers, "anim10", "try"), "128"),
+              "a server's mod: over 128: " + debug_of(servers, "anim10", "try"));
+    }
+    {
+        // The server does not draw.
+        write(folder / "server" / "main.luau", std::string(mod_prelude) + "util.Debug('server', tostring((pcall(function() require('@openrts/anim').Of(nil) end))))\n");
+        mods::ModHost server(mods::Side::server);
+        server.set_world_data(&world);
+        mods::Snapshot its{};
+        server.load(mods::load_order(mods::server_mods(root, {"anim10"})).mods, its);
+        check(debug_of(server, "anim10", "server") == "false", "anim.Of on the server: an error: " + debug_of(server, "anim10", "server"));
+    }
+}
+
+// The example of the module anim: the crane turns to a train that stands.
+void test_example_water_crane() {
+    const fs::path folder = fs::path(OPENRTS_SOURCE_DIR) / "sdk" / "mods" / "examples" / "water_crane";
+    std::vector<std::string> problems;
+    auto for_server = mods::open_mod(folder, "water_crane", "sdk", problems);
+    auto for_client = mods::open_mod(folder, "water_crane", "sdk", problems);
+    check(for_server && for_client && problems.empty(), "water_crane opens");
+    if (!for_server || !for_client) return;
+    mods::ModHost server(mods::Side::server), client(mods::Side::client);
+    FakeWorld world;
+    world.player_list = {{.id = 1, .nick = "Ann", .position = mods::Point{100, 0, 0}}};
+    server.set_world_data(&world);
+    server.set_objects_out([&client](std::uint64_t, std::string body) { client.receive_objects(std::move(body)); });
+    Ticker2 ticker{server, world};
+    std::vector<mods::ModSource> list;
+    list.push_back(std::move(*for_server));
+    server.load(std::move(list), ticker.seen);
+    mods::Snapshot frame;
+    list.clear();
+    list.push_back(std::move(*for_client));
+    client.load(std::move(list), frame);
+    const auto both = [&](const int n) {
+        for (int k = 0; k < n; ++k) {
+            ticker.tick();
+            frame.tick += 1;
+            client.frame(frame, 1.0 / 60.0);
+        }
+    };
+    const auto out = [&]() -> std::optional<float> {
+        const auto drawn = client.drawn_objects();
+        if (drawn.size() != 1 || !drawn[0].animation || drawn[0].model != "@water_crane/models/crane.glb") return std::nullopt;
+        for (const auto& [name, value] : drawn[0].animation->values)
+            if (name == "out") return value;
+        return std::nullopt;
+    };
+    both(2);
+    check(out() == 0.0f, "no train: the crane aside");
+    world.train_list = {fake_train(25, {1, 2, 3})};
+    for (auto& train : world.train_list) train.speed = 5.0f;
+    both(12);
+    check(out() == 0.0f, "a train goes by: aside still");
+    for (auto& train : world.train_list) train.speed = 0.0f;
+    both(12);
+    check(out() == 1.0f, "a train stands: the crane turned to it");
+    const auto drawn = client.drawn_objects();
+    if (!drawn.empty() && drawn[0].animation) {
+        client.animations_said({{.key = drawn[0].animation->key, .ready = true, .events = {"goes_out", "clank"}}});
+        both(1);
+        const auto now = client.drawn_objects();
+        check(debug_of(client, "water_crane", "clanks") == "1" && now[0].animation->fired == std::vector<std::pair<std::string, std::uint32_t>>{{"jolt", 1}}, "its events: the sleeve jolted, a clank counted");
+    }
+    for (const auto* h : {&server, &client}) {
+        const auto status = h->status();
+        check(!status.empty() && status.front().errors.empty(), "water_crane runs without errors: " + (status.empty() ? std::string() : errors_of(status.front())));
     }
 }
 
@@ -5503,6 +5709,8 @@ int main(int argc, char** argv) {
     test_stage6(root);
     test_visual_nodes(root);
     test_render_mods(root);
+    test_anim(root);
+    test_example_water_crane();
     test_targets(root);
     test_shader_check();
     test_shader_guard(root);

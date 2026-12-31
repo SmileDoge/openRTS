@@ -160,7 +160,7 @@ fn cache_update(@builtin(global_invocation_id) id: vec3<u32>) {
     let r = sqrt(r0);
     let a = 6.2831853 * r1;
     let towards = cache_basis(n) * vec3<f32>(cos(a) * r, sin(a) * r, sqrt(max(1.0 - r0, 0.0)));
-    let meets = ray_meets(start, towards, effects.rays.z, distant, 0u, true);
+    let meets = ray_meets(start, towards, effects.rays.z, distant, 0u, true, ray_mask_all);
     if (meets.at < 0.0) {
         reaching = reaching + cache_sky(n) * meets.through;
     } else {

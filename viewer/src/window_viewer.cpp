@@ -6992,7 +6992,9 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                              .from_server = scene.take_mods_messages(),
                              .to_server = [&scene](const std::uint32_t type, const std::vector<std::uint8_t>& body) { return scene.send_mods_message(type, body); }},
                             scene_elapsed);
-            // Their world objects with a model (stage 4), drawn with the route's.
+            // Their world objects with a model (stage 4), drawn with the
+            // route's; what those with bones did in the last frame.
+            game_mods.animations_said(scene.take_mod_animations());
             scene.set_mod_objects(game_mods.drawn_objects());
             // Their lights (stage 6), with the scene's further lights.
             scene.set_mod_lights(game_mods.drawn_lights());
@@ -7752,6 +7754,12 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
             WGPUTextureView toned = hdr_view;
             // The frame's motion when an AA drew it (the light shafts' history).
             WGPUTextureView frame_motion = nullptr;
+            // What moves of itself in it: figures held by bones.
+            std::function<void(WGPURenderPassEncoder, const glm::mat4&, const glm::mat4&, const glm::mat4&)> posed_motion;
+            if (renderer.has_posed())
+                posed_motion = [&](const WGPURenderPassEncoder pass, const glm::mat4& now, const glm::mat4& steady, const glm::mat4& last) {
+                    renderer.render_motion(pass, now, steady, last);
+                };
             if (taa_resolves) {
                 // The screen's motion since the last frame, then the blend.
                 const auto motion = motion_vectors->compute(encoder, effects.camera_depth(), effects.moving_depth(),
@@ -7761,6 +7769,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                                                              .train = scene.player_train_place(),
                                                              .riding = scene.riding_body(),
                                                              .cars = moving_cars.boxes(),
+                                                             .over = posed_motion,
                                                              .width = static_cast<std::uint32_t>(width),
                                                              .height = static_cast<std::uint32_t>(height)});
                 frame_motion = motion;
@@ -7798,6 +7807,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                                                              .train = scene.player_train_place(),
                                                              .riding = scene.riding_body(),
                                                              .cars = moving_cars.boxes(),
+                                                             .over = posed_motion,
                                                              .width = static_cast<std::uint32_t>(width),
                                                              .height = static_cast<std::uint32_t>(height)},
                                                             dlss->motion_view());

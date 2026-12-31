@@ -16,6 +16,7 @@ add_library(openrts_assets STATIC
     src/model_loader.cpp
     src/msts_shape_import.cpp
     src/obj_import.cpp
+    src/rigged_model.cpp
     src/route_content.cpp
     src/route_pickups.cpp
     src/store_heap.cpp
@@ -26,5 +27,5 @@ add_library(openrts_assets STATIC
     src/world_scene.cpp
     src/texture.cpp)
 openrts_configure_target(openrts_assets)
-target_link_libraries(openrts_assets PUBLIC openrts_core openrts_formats openrts_scene openrts_track)
+target_link_libraries(openrts_assets PUBLIC openrts_anim openrts_core openrts_formats openrts_scene openrts_track)
 target_link_libraries(openrts_assets PRIVATE openrts_cgltf openrts_ufbx)

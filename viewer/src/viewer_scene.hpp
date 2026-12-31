@@ -493,6 +493,8 @@ public:
     // The script mods' world objects with a model this frame (stage 4,
     // mod_objects_view.hpp): drawn with the route's.
     virtual void set_mod_objects(std::vector<mods::DrawnObject> /*objects*/) {}
+    // How those with bones are since it was last taken (ModObjectsView::take_news).
+    [[nodiscard]] virtual std::vector<mods::AnimationNews> take_mod_animations() { return {}; }
     // Their lights this frame (stage 6, render.Light): with the scene's
     // further lights, after the train's.
     virtual void set_mod_lights(std::vector<mods::DrawnLight> /*lights*/) {}

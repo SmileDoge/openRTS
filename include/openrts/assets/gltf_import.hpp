@@ -35,7 +35,7 @@ namespace openrts::assets {
 
 // 3: TEXCOORD_1, maps' uv sets. 4: scaled and mirrored nodes, textures
 // shifted and turned, names in other letters, every node's animation in one.
-inline constexpr std::uint32_t gltf_importer_version = 4;
+inline constexpr std::uint32_t gltf_importer_version = 5;
 
 using GltfImportOptions = ModelImportOptions;
 using GltfImage = ImportedImage;

@@ -73,5 +73,7 @@ struct TextPair {
 [[nodiscard]] std::span<const TextPair> signalling_editor_texts();
 // The cases of wrong signals: the server's history, the console's windows (text_signal_cases.cpp).
 [[nodiscard]] std::span<const TextPair> signal_case_texts();
+// The animation and the graphs it is written in (text_anim.cpp).
+[[nodiscard]] std::span<const TextPair> anim_texts();
 
 } // namespace openrts::ui

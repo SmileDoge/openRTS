@@ -268,8 +268,8 @@ RecentImages& recent_images() {
     return result;
 }
 
-// A person (person_shape.hpp), loaded as a shape: a picture a level, one for
-// all the frames of its steps. Cloth for the experimental path, no snow on it.
+// A person (person_shape.hpp), loaded as a shape: a picture a level, with the
+// bones that hold it. Cloth for the experimental path, no snow on it.
 [[nodiscard]] StreamedModelAsset load_person_asset(const core::Vfs& vfs, const core::VirtualPath& path) {
     StreamedModelAsset result{.source_path = path};
     auto built = build_person_model(vfs, path);
@@ -278,6 +278,11 @@ RecentImages& recent_images() {
         return result;
     }
     result.model = procedural_model(built.model, "person");
+    if (built.rig && result.model.vertices.size() == built.influences.size()) {
+        result.model.rig = std::move(built.rig);
+        result.model.influences = std::move(built.influences);
+        for (auto& draw : result.model.draws) draw.node = -1; // the bones place it
+    }
     for (std::size_t i = 0; i < built.images.size(); ++i) {
         StreamedTextureAsset texture{.image_name = result.model.images[i]};
         texture.source_path = core::VirtualPath::parse("GLOBAL/TEXTURES/" + result.model.images[i] + ".ace");

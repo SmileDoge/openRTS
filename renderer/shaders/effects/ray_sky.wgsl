@@ -223,7 +223,7 @@ fn ray_sky(@builtin(global_invocation_id) id: vec3<u32>) {
         let going_up = towards.y > 0.0;
         // Without the light thrown back a ray down has nothing to find.
         if (!going_up && !thrown) { continue; }
-        let meets = ray_meets(base, towards, effects.rays.z, far > cut_out_reach, 0u, thrown);
+        let meets = ray_meets(base, towards, effects.rays.z, far > cut_out_reach, 0u, thrown, ray_mask_shadows);
         if (going_up) {
             up = up + 1.0;
             if (meets.at < 0.0) { seen = seen + dot(meets.through, vec3<f32>(0.2126, 0.7152, 0.0722)); }

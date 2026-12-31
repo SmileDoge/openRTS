@@ -817,7 +817,7 @@ endif()
 
 add_executable(openrts_ui_text_test ui_text_test.cpp)
 openrts_configure_target(openrts_ui_text_test)
-target_link_libraries(openrts_ui_text_test PRIVATE openrts_text openrts_pneumatics)
+target_link_libraries(openrts_ui_text_test PRIVATE openrts_text openrts_pneumatics openrts_anim)
 # It reads the server's sources for the keys it writes.
 target_compile_definitions(openrts_ui_text_test PRIVATE OPENRTS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 add_test(NAME openrts.ui_text COMMAND openrts_ui_text_test)
@@ -1637,6 +1637,15 @@ target_link_libraries(openrts_ray_hit_test PRIVATE openrts_renderer)
 # The surface a ray meets on the GPU, once a graphics API (skipped without ray queries).
 add_test(NAME openrts.ray_hit.vulkan COMMAND openrts_ray_hit_test vulkan)
 add_test(NAME openrts.ray_hit.dx12 COMMAND openrts_ray_hit_test dx12)
+# Figures held by bones, once a graphics API (skipped where there is none).
+add_executable(openrts_bones_gpu_test bones_gpu_test.cpp)
+openrts_configure_target(openrts_bones_gpu_test)
+openrts_copy_wgpu_runtime(openrts_bones_gpu_test)
+target_link_libraries(openrts_bones_gpu_test PRIVATE openrts_renderer openrts_anim)
+target_compile_definitions(openrts_bones_gpu_test PRIVATE OPENRTS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+foreach(api vulkan dx12 opengl)
+    add_test(NAME openrts.bones_gpu.${api} COMMAND openrts_bones_gpu_test ${api})
+endforeach()
 # The rays' tables filled by the loading threads while they are first read from: nothing lost.
 add_executable(openrts_ray_tables_test ray_tables_test.cpp)
 openrts_configure_target(openrts_ray_tables_test)
@@ -2030,6 +2039,14 @@ openrts_configure_target(openrts_gltf_import_test)
 target_link_libraries(openrts_gltf_import_test PRIVATE openrts_assets openrts_formats openrts_core)
 add_test(NAME openrts.gltf_import COMMAND openrts_gltf_import_test)
 
+# Skeletal animation (docs/animation.md): the graphs, the clips, those who
+# play them, a glTF with bones made by the test. `--bench` measures.
+add_executable(openrts_anim_test anim_test.cpp)
+openrts_configure_target(openrts_anim_test)
+target_link_libraries(openrts_anim_test PRIVATE openrts_anim openrts_assets openrts_text)
+target_compile_definitions(openrts_anim_test PRIVATE OPENRTS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+add_test(NAME openrts.anim COMMAND openrts_anim_test)
+
 # BMP and TGA: every kind read, wrong headers refused, spoilt and cut files.
 add_executable(openrts_bmp_tga_test bmp_tga_test.cpp)
 openrts_configure_target(openrts_bmp_tga_test)
@@ -2119,16 +2136,16 @@ add_test(NAME openrts.file_time COMMAND openrts_file_time_test)
 # the pack of figures (packs/people), another player's figure between its words.
 add_executable(openrts_people_test people_test.cpp ../viewer/src/people_places.cpp)
 openrts_configure_target(openrts_people_test)
-target_link_libraries(openrts_people_test PRIVATE openrts_renderer openrts_net openrts_core glm::glm)
+target_link_libraries(openrts_people_test PRIVATE openrts_anim openrts_renderer openrts_net openrts_core glm::glm)
 add_test(NAME openrts.people COMMAND openrts_people_test "${PROJECT_SOURCE_DIR}/packs/people")
 
 # The same crowd on an installed route's own platforms.
 if(OPENRTS_TEST_ROOT AND TARGET openrts_viewer)
     add_executable(openrts_platform_people_test platform_people_test.cpp
-        ../viewer/src/platform_people.cpp ../viewer/src/people_places.cpp ../viewer/src/person_models.cpp
+        ../viewer/src/platform_people.cpp ../viewer/src/people_places.cpp ../viewer/src/animated_figures.cpp ../viewer/src/person_models.cpp
         ../viewer/src/cab_view.cpp ../viewer/src/cab_screens.cpp ../viewer/src/screen_glyphs.cpp ../viewer/src/screen_glow.cpp ../viewer/src/walk_rules.cpp)
     openrts_configure_target(openrts_platform_people_test)
-    target_link_libraries(openrts_platform_people_test PRIVATE openrts_assets openrts_audio openrts_formats openrts_renderer openrts_simulation openrts_trainplugin openrts_text)
+    target_link_libraries(openrts_platform_people_test PRIVATE openrts_anim openrts_assets openrts_audio openrts_formats openrts_renderer openrts_simulation openrts_trainplugin openrts_text)
     add_test(NAME openrts.content.platform_people COMMAND openrts_platform_people_test "${OPENRTS_TEST_ROOT}")
 endif()
 

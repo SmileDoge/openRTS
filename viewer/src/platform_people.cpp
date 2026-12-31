@@ -233,8 +233,8 @@ std::vector<std::vector<StandingPerson>> PlatformPeopleView::work_out(const core
 }
 
 PlatformPeopleView::PlatformPeopleView(std::shared_ptr<const core::Vfs> vfs, core::VirtualPath route, const simulation::TrackNetwork& network,
-                                       PersonModels& models)
-    : vfs_(std::move(vfs)), route_(std::move(route)), models_(models) {
+                                       PersonModels& models, AnimatedFigures& figures)
+    : vfs_(std::move(vfs)), route_(std::move(route)), models_(models), figures_(figures) {
     auto pack = renderer::load_platform_people(*vfs_);
     if (!pack.error.empty()) std::cout << trf("people: %s: %s", "people.json5", pack.error.c_str()) << std::endl;
     people_ = std::move(pack.people);
@@ -265,7 +265,8 @@ void PlatformPeopleView::update(const formats::RoutePosition& eye, const PeopleA
         auto done = working_.get();
         for (std::size_t k = 0; k < done.platforms.size(); ++k) {
             auto& shown = shown_[done.platforms[k]];
-            shown = {.people = std::move(done.people[k]), .amount = done.amount, .known = true};
+            shown = {.people = std::move(done.people[k]), .alive = {}, .amount = done.amount, .known = true};
+            shown.alive.resize(shown.people.size());
         }
     }
     if (amount == PeopleAmount::none) return;
@@ -297,34 +298,62 @@ void PlatformPeopleView::update(const formats::RoutePosition& eye, const PeopleA
 }
 
 void PlatformPeopleView::submit(const renderer::rts::Season season, const formats::RoutePosition& origin, renderer::ModelRenderer& renderer,
-                                renderer::ModelLibrary& library, const renderer::Frustum* frustum, const glm::vec3& eye) {
+                                renderer::ModelLibrary& library, const renderer::Frustum* frustum, const glm::vec3& eye, renderer::TaskPool* pool) {
     drawn_ = 0;
     if (near_.empty()) return;
     const auto& dressed = of_season_[static_cast<std::size_t>(season) % 4];
     if (dressed.empty()) return;
+    drawing_.clear();
+    due_.clear();
     for (const auto k : near_) {
         const auto& platform = platforms_[k];
-        const auto& shown = shown_[k];
+        auto& shown = shown_[k];
         const glm::vec3 middle{static_cast<float>((platform.middle.tile_x - origin.tile_x) * simulation::tile_size + platform.middle.x - origin.x),
                                static_cast<float>(platform.middle.y - origin.y),
                                static_cast<float>((platform.middle.tile_z - origin.tile_z) * simulation::tile_size + platform.middle.z - origin.z)};
-        for (const auto& person : shown.people) {
+        for (std::size_t n = 0; n < shown.people.size(); ++n) {
+            const auto& person = shown.people[n];
+            auto& alive = shown.alive[n];
             const auto at = middle + person.at;
             const float far = glm::distance(at, eye);
             if (far > static_cast<float>(seen_from)) continue;
-            const auto& who = people_[dressed[person.looks % dressed.size()]];
-            auto* model = models_.find(library, who.figure, static_cast<std::uint32_t>((person.looks >> 32) % (std::max)(who.colours, 1u)));
+            const bool in_view = !frustum || frustum->intersects_sphere(at + glm::vec3{0.0f, 0.9f, 0.0f}, 1.1f);
+            // Its shadow may still fall into view.
+            if (!in_view && far >= 40.0f) continue;
+            const auto& figure = people_[dressed[person.looks % dressed.size()]];
+            const auto colours = static_cast<std::uint32_t>((person.looks >> 32) % (std::max)(figure.colours, 1u));
+            const auto* who = &models_.ask(figure.figure, colours);
+            if (alive.who != who) alive = {.who = who};
+            auto* model = PersonModels::model(library, *who);
             if (!model) continue;
-            const auto place = glm::rotate(glm::translate(glm::mat4{1.0f}, at), person.heading, glm::vec3{0.0f, 1.0f, 0.0f});
-            if (frustum && !frustum->intersects_sphere(at + glm::vec3{0.0f, 0.9f, 0.0f}, 1.1f)) {
-                // Its shadow may still fall into view.
-                if (far < 40.0f) renderer.submit_shadow_caster(*model, place);
-                continue;
+            if (!alive.figure && model->skeleton() && !who->graph.empty()) {
+                const auto seed = static_cast<std::uint32_t>(person.looks ^ (person.looks >> 32));
+                alive.figure = figures_.make(who->graph, model->skeleton(), seed);
+                // They were here before the player looked: not all at the
+                // beginning of what they do.
+                if (alive.figure)
+                    for (std::uint32_t s = 0; s < 8 + seed % 32; ++s) alive.figure->body.animator.update(1.0f);
             }
-            renderer.submit(*model, place);
-            ++drawn_;
+            if (alive.figure) {
+                alive.figure->body.distance = far;
+                due_.push_back(alive.figure.get());
+            }
+            drawing_.push_back({.model = model,
+                                .figure = alive.figure.get(),
+                                .place = glm::rotate(glm::translate(glm::mat4{1.0f}, at), person.heading, glm::vec3{0.0f, 1.0f, 0.0f}),
+                                .shadow_only = !in_view});
         }
     }
+    figures_.work_out(due_, pool);
+    // They move: the sun's shadow cache draws them every frame.
+    renderer.set_moving(true);
+    for (const auto& one : drawing_) {
+        if (one.figure) figures_.submit(renderer, *one.model, *one.figure, one.place, true, one.shadow_only);
+        else if (one.shadow_only) renderer.submit_shadow_caster(*one.model, one.place);
+        else renderer.submit(*one.model, one.place);
+        if (!one.shadow_only) ++drawn_;
+    }
+    renderer.set_moving(false);
 }
 
 std::string PlatformPeopleView::report() const {
@@ -334,7 +363,8 @@ std::string PlatformPeopleView::report() const {
         ++known;
         people += shown.people.size();
     }
-    return trf("platform people: %zu platforms, %zu worked out, %zu people, %zu drawn", platforms_.size(), known, people, drawn_);
+    return trf("platform people: %zu platforms, %zu worked out, %zu people, %zu drawn", platforms_.size(), known, people, drawn_)
+           + trf("; bones: %zu figures, %.2f ms", figures_.worked_out(), static_cast<double>(figures_.milliseconds()));
 }
 
 } // namespace openrts::viewer

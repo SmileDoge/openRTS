@@ -1168,8 +1168,9 @@ Built 2026-12-09 as shared lamps, a prefab's (the user's choice): see
     metallic-roughness (and the older specular-glossiness) as the model's
     own PBR layer, the base colour texture drawn; a glass seen through by
     its transmission is blended; a double-sided material's triangles drawn
-    from behind too; a skinned mesh as it stands; translation and rotation
-    animations at 30 frames a second. Tangents are made by MikkTSpace as
+    from behind too; a skeleton with its weights and clips (`animation.md`;
+    a placed object stands at rest, a mod's plays); translation and rotation
+    animations of nodes at 30 frames a second. Tangents are made by MikkTSpace as
     for every model.
   - **Textures' places:** each by its uv set and its shift, turn and tiling
     (`KHR_texture_transform`), two ways of laying on one material: the
@@ -1181,8 +1182,8 @@ Built 2026-12-09 as shared lamps, a prefab's (the user's choice): see
     map of either (glTF's numbers where a file says nothing) is taken as
     matte: openRTS's metals only reflect the sky, and such a model was
     black in its shade.
-  - left out with a warning: morph targets, scale animation, a skeleton's
-    movement. A file that needs Draco's or meshopt's compression, or an
+  - left out with a warning: morph targets, scale animation of nodes (a
+    skeleton's is kept). A file that needs Draco's or meshopt's compression, or an
     extension openRTS cannot do without, is refused, the extension named.
   - Z is mirrored and the winding reversed (`mirror_z: false` in its
     `.import.json5` keeps the axes as they are).
@@ -1239,7 +1240,8 @@ Built 2026-12-09 as shared lamps, a prefab's (the user's choice): see
     in the interface's language. `openrts.model_import` spoils and cuts
     files of each: OBJ and its `.mtl`, binary and text FBX, `.glb`, `.gltf`
     and its `.bin`; `openrts.bmp_tga` does the same to BMP and TGA.
-  - Not taken: skeletons' movement, morph targets, cameras and lights;
+  - Not taken: an FBX's skeletons' movement (a glTF's is, `animation.md`),
+    morph targets, cameras and lights;
     several images layered on one material (one is drawn).
   - Checked on one wagon written by Blender 5.3 as OBJ, FBX, glTF and
     GLB: the same sizes, sides, nodes and materials.

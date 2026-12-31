@@ -1960,6 +1960,10 @@ HandleKind kind_named(ModHost::Impl& impl, std::string name, std::function<bool(
 
 } // namespace
 
+std::optional<std::string> file_of_side(const Mod& mod, const std::string_view path, const char* side) {
+    return mod_file(mod, path, side);
+}
+
 void open_view(ModHost::Impl& impl) {
     impl.view_state = std::make_shared<ViewState>();
     auto& vs = *impl.view_state;

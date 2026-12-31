@@ -17,7 +17,11 @@
 #include <glm/geometric.hpp>
 #include <glm/vec2.hpp>
 
+#include <openrts/anim/crowd.hpp>
+#include <openrts/anim/program.hpp>
+#include <openrts/anim/schema.hpp>
 #include <openrts/core/vfs.hpp>
+#include <openrts/graph/document.hpp>
 #include <openrts/net/player_figures.hpp>
 #include <openrts/renderer/person_shape.hpp>
 
@@ -165,6 +169,93 @@ std::string bytes_of(const std::filesystem::path& file) {
     return {std::istreambuf_iterator<char>(in), {}};
 }
 
+glm::vec3 place_of(const anim::Figure& figure, const std::string_view joint) {
+    return figure.joint(joint).point({0.0f, 0.0f, 0.0f});
+}
+
+// How far a knee is from straight, degrees.
+float knee_of(const anim::Figure& figure, const std::string& side) {
+    const auto hip = place_of(figure, "thigh_" + side), knee = place_of(figure, "shin_" + side), foot = place_of(figure, "foot_" + side);
+    return glm::degrees(std::acos(std::clamp(glm::dot(glm::normalize(knee - hip), glm::normalize(foot - knee)), -1.0f, 1.0f)));
+}
+
+// A figure's bones and its graph: it stands as it was made, lives, its feet
+// where they were.
+void plays(const core::Vfs& vfs, const std::string& name) {
+    const auto figure = renderer::load_person_figure(vfs, name);
+    check(figure && figure->ok(), "the figure " + name + (figure ? ": " + figure->error : ""));
+    if (!figure || !figure->ok()) return;
+    check(figure->rig && figure->rig->bones.size() == 18 && figure->rig->clips.size() >= 4, name + ": its bones and clips");
+    if (!figure->rig) return;
+    for (const auto& level : figure->levels) check(level.bones.size() * 3 == level.places.size(), name + ": every corner held by bones");
+    const auto text = vfs.read(*core::VirtualPath::parse(std::string(renderer::people_folder) + "/" + figure->graph + std::string(anim::graph_extension)));
+    check(text.has_value(), name + ": its graph " + figure->graph);
+    if (!text) return;
+    std::vector<graph::Message> messages;
+    const auto document = graph::read(*text, messages);
+    const auto program = document ? anim::make_program(*document, figure->rig, messages) : nullptr;
+    check(program && messages.empty(), name + ": its graph does" + (messages.empty() ? "" : ": " + messages.front().shown()));
+    if (!program) return;
+
+    anim::Figure one(program, 7), other(program, 8);
+    // Standing (sitting): its head moves, the feet stay.
+    const auto foot = place_of(one, "foot_l");
+    float head = 0.0f, feet = 0.0f, apart = 0.0f;
+    glm::vec3 first{0.0f};
+    for (int k = 0; k < 60 * 60; ++k) {
+        anim::Figure* const both[] = {&one, &other};
+        anim::update(both, 1.0f / 60.0f);
+        const auto at = place_of(one, "head");
+        if (k == 0) first = at;
+        head = (std::max)(head, glm::distance(at, first));
+        if (name != "driver" && name != "driver_winter") feet = (std::max)(feet, glm::distance(place_of(one, "foot_l"), foot));
+        apart = (std::max)(apart, glm::distance(at, place_of(other, "head")));
+    }
+    check(head > 0.01f && head < 0.4f, name + ": it lives: " + std::to_string(head));
+    check(feet < 0.004f, name + ": its feet stay: " + std::to_string(feet));
+    check(apart > 0.005f, name + ": two of them are not one");
+    if (figure->graph != "driver") return;
+
+    // It sets off, walks at some speeds, runs, goes back: the foot on the
+    // ground stays there while the body goes over it. Then it stops.
+    for (const float speed : {0.6f, 0.9f, 1.6f, 4.5f, -0.7f}) {
+        one.animator.set("goes", 1.0f);
+        one.animator.set("speed", speed);
+        double slid = 0.0, way = 0.0, bent = 0.0;
+        int looked = 0;
+        constexpr float dt = 1.0f / 120.0f;
+        std::array<glm::vec3, 4> last{};
+        for (int k = 0; k < 120 * 6; ++k) {
+            anim::Figure* const alone[] = {&one};
+            anim::update(alone, dt);
+            const auto left = one.joint("foot_l"), right = one.joint("foot_r");
+            constexpr glm::vec3 heel{0.0f, -0.085f, -0.063f}, toe{0.0f, -0.085f, 0.177f};
+            const std::array<glm::vec3, 4> soles{left.point(heel), left.point(toe), right.point(heel), right.point(toe)};
+            if (k > 120 * 2) {
+                // The lowest heel or toe is what stands.
+                const auto lower = static_cast<std::size_t>(std::min_element(soles.begin(), soles.end(), [](const auto& a, const auto& b) { return a.y < b.y; }) - soles.begin());
+                if (soles[lower].y < 0.02f) slid += std::abs(speed * dt + (soles[lower].z - last[lower].z));
+                way += std::abs(speed) * dt;
+                bent += (std::min)(knee_of(one, "l"), knee_of(one, "r"));
+                ++looked;
+            }
+            last = soles;
+        }
+        check(slid < 0.10 * way, name + " at " + std::to_string(speed) + " m/s: its feet slide " + std::to_string(slid / way) + " of its way");
+        // Upright: the leg that carries is nearly straight, but for a run.
+        bent /= looked;
+        check(bent < (speed > 2.0f ? 40.0 : 16.0), name + " at " + std::to_string(speed) + " m/s: goes on bent knees: " + std::to_string(bent));
+        std::cout << name << " at " << speed << " m/s: the standing foot slides " << slid / way << " of the way, the straighter knee " << bent << " degrees\n";
+    }
+    check(one.animator.state("body") == "go", name + ": on the go");
+    one.animator.set("goes", 0.0f);
+    for (int k = 0; k < 60; ++k) {
+        anim::Figure* const alone[] = {&one};
+        anim::update(alone, 1.0f / 60.0f);
+    }
+    check(one.animator.state("body") == "stand", name + ": stopped");
+}
+
 void pack(const std::filesystem::path& folder) {
     auto vfs = std::make_shared<core::Vfs>();
     vfs->mount_directory(folder, {.mount_point = *core::VirtualPath::parse(renderer::people_folder)});
@@ -172,7 +263,9 @@ void pack(const std::filesystem::path& folder) {
     const auto platform = renderer::load_platform_people(*vfs);
     check(platform.error.empty(), "people.json5 reads: " + platform.error);
     std::array<std::size_t, 4> seasons{};
+    std::vector<std::string> names;
     for (const auto& who : platform.people) {
+        names.push_back(who.figure);
         const auto figure = renderer::load_person_figure(*vfs, who.figure);
         check(figure && figure->ok(), "the figure of " + who.figure + " reads" + (figure ? ": " + figure->error : ""));
         if (!figure || !figure->ok()) continue;
@@ -190,15 +283,10 @@ void pack(const std::filesystem::path& folder) {
         for (std::size_t k = 0; k < 4; ++k) seasons[k] += worn[k] ? who.colours : 0;
     }
     for (const auto count : seasons) check(count >= 12, "people for every season");
-    for (const char* name : {"driver_stand", "driver_sit", "driver_walk", "driver_stand_winter", "driver_walk_winter"}) {
-        const auto figure = renderer::load_person_figure(*vfs, name);
-        check(figure && figure->ok(), std::string("the figure ") + name);
-        if (!figure || !figure->ok()) continue;
-        const bool walks = std::string_view(name).find("walk") != std::string_view::npos;
-        check(walks ? figure->frames >= 12 && figure->stride > 1.0f && figure->stride < 2.0f : figure->frames == 1, std::string(name) + ": its frames");
-    }
+    for (const char* name : {"driver", "driver_sit", "driver_winter"}) names.emplace_back(name);
+    for (const auto& name : names) plays(*vfs, name);
     // A broken file says so.
-    const auto whole = bytes_of(folder / "driver_stand.figure");
+    const auto whole = bytes_of(folder / "driver.figure");
     for (const std::size_t size : {std::size_t{0}, std::size_t{3}, std::size_t{40}, whole.size() / 3, whole.size() - 1})
         check(!renderer::parse_person_figure(std::string_view(whole).substr(0, size)).ok(), "a file cut at " + std::to_string(size) + " bytes: an error");
 }

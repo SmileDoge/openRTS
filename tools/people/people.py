@@ -1,6 +1,7 @@
 """Who there is: the driver and the people of the platforms, summer and winter."""
 import numpy as np
 
+import moves
 import wardrobe as W
 from sculpt import Capsule, Ellipsoid, F, Figure, Part, Pose, noise, reach
 
@@ -56,8 +57,9 @@ class Person:
     def __init__(self, name, build, parts, turns, folds, spec, paints, seasons=(), move=(0, 0, 0)):
         self.name, self.build, self.parts, self.folds, self.spec, self.paints, self.seasons = name, build, parts, folds, spec, paints, seasons
         self.pose = grounded(Pose(turns, move, build.bones), build.bones)
-        self.frames = []
-        self.stride = 0.0
+        self.poses = []  # those the bones' shares are fitted to besides (moves.fitted)
+        self.clips = []
+        self.graph = "person"  # the graph that plays them: <graph>.animgraph.json5
 
     def figure(self, pose=None):
         return Figure(self.parts, pose or self.pose, self.folds)
@@ -83,9 +85,9 @@ def driver(winter=False, how="stand"):
         parts += W.vest(b, .013)
         spec = dict(woman=False, beard="stubble", top_look="shirt", hem=.86, crease=True)
     curl = (16, 18)
-    turns, move = easy(1), (0, 0, 0)
-    if how == "stand":
-        turns.update(hanging())
+    # On foot: one mesh for every pose, made standing evenly with the arms
+    # held out: a sleeve that touches the side would be sewn to it.
+    turns, move = {**even(1.5), **hanging((0, 0, -27), (0, 0, 27), (-6, -6))}, (0, 0, 0)
     if how == "sit":
         move = (0, -.43, 0)
         turns = {"pelvis": (-6, 0, 0), "chest": (5, 0, 0), "neck": (5, 0, 0), "head": (-2, 0, 0), "thigh_l": (-79, -7, -2), "thigh_r": (-81, 9, 2), "shin_l": (74, 0, 0), "shin_r": (66, 0, 0), "foot_l": (9, 0, 0),
@@ -98,12 +100,18 @@ def driver(winter=False, how="stand"):
     folds = {"top": W.together(W.sleeves(b, .0050 if winter else .0045), W.cloth(.003)), "trousers": W.together(W.legs_folds(b, .0042), W.cloth(.0028, .06, 4)), "hair": W.strands(), "vest": W.cloth(.0035, .075, 2.4, 5)}
     if winter:
         folds["hat"] = fur
-    d = Person("driver_" + how + ("_winter" if winter else ""), b, parts, turns, folds, spec, [paints], move=move)
+    d = Person("driver" + ("_sit" if how == "sit" else "") + ("_winter" if winter else ""), b, parts, turns, folds, spec, [paints], move=move)
     if how == "sit":
         d.pose = Pose(turns, move, b.bones)
-    if how == "walk":
-        d.pose = grounded(Pose({**even(1.5), **hanging((0, 0, -13), (0, 0, 13), (0, 0))}, (0, 0, 0), b.bones), b.bones)
-        d.frames, d.stride = walk(b, 24)
+        d.graph, d.clips = "driver_sit", moves.sitting(d.pose)
+        return d
+    stands = grounded(Pose({**easy(1), **hanging()}, (0, 0, 0), b.bones), b.bones)
+    going, way = moves.planted(walk(b, 24), .58)
+    slow, near = moves.planted(walk(b, 24, .55), .60)
+    fast, far = moves.planted(run(b, 20), .28)
+    d.graph = "driver"
+    d.poses = [stands] + [moves.pose_of(r, b.bones) for r in going[::3] + fast[::4]]
+    d.clips = moves.standing(stands, 11) + [moves.steps("stroll", slow, near, .8, (.06, .56)), moves.steps("walk", going, way, 1.6, (.06, .56)), moves.steps("run", fast, far, 5.0, (.04, .54))]
     return d
 
 
@@ -121,6 +129,14 @@ LEAN = 9  # of the pelvis in those curves: the thigh from the vertical is so muc
 FOOT = [0, -7, -2, 3, 6, 8, 10, 9, 0, -14, -6, 2, 5, 5, 3, 0]
 
 
+# And his run, from the foot's strike: it is off the ground from RUN_OFF on,
+# both of them for a while.
+RUN_HIP = [36, 21, 1, -15, -17, -5, 18, 40, 49, 45, 36]
+RUN_KNEE = [22, 41, 35, 22, 34, 78, 102, 94, 62, 28, 22]
+RUN_FOOT = [4, 8, -6, -24, -22, -12, -4, 2, 4, 5, 4]
+RUN_OFF, RUN_LEAN = .29, 9
+
+
 def swing(table, t):
     """The cycle's curve at `t` (0..1), smooth and closed."""
     n = len(table) - 1  # the last is the first again
@@ -135,33 +151,59 @@ def ease(x):
     return x * x * (3 - 2 * x)
 
 
-def walk(b, count):
-    frames, soles = [], []
+def walk(b, count, size=1.0):
+    """A cycle of steps, `size` of the ordinary ones, in the air as yet: the
+    feet are put on the ground by moves.planted()."""
+    frames = []
+    bend = .4 + .6 * size
     for k in range(count):
         t = k / count
         turns = {}
         for side, s, at in (("l", -1, t), ("r", 1, t + .5)):
-            hip, knee, foot = swing(HIP, at), swing(KNEE, at), swing(FOOT, at)
+            hip, knee, foot = swing(HIP, at) * size, swing(KNEE, at) * bend, swing(FOOT, at) * bend
             turns["thigh_" + side] = (LEAN - hip, 4 * s, 0)
             turns["shin_" + side] = (knee * .95, 0, 0)
             # The sole is flat on the ground while the body goes over it.
             flat = ease((at % 1) / .10) * (1 - ease(((at % 1) - .30) / .16))
             turns["foot_" + side] = (-foot * .8 * (1 - flat) - (LEAN - hip + knee * .95 + 2) * flat, 0, 0)
             a = np.cos(2 * np.pi * (at - .04))  # the arm against the leg
-            turns["arm_" + side] = (4 + 19 * a, 0, 5.5 * s)
-            turns["fore_" + side] = (-19 + 10 * a, 0, -4 * s)
-        sway = np.cos(2 * np.pi * t)
+            turns["arm_" + side] = (4 + 19 * a * size, 0, 5.5 * s)
+            turns["fore_" + side] = (-19 + 10 * a * size, 0, -4 * s)
+        sway = np.cos(2 * np.pi * t) * size
         turns["pelvis"] = (2, 5 * sway, 2.2 * np.sin(2 * np.pi * t))
         turns["chest"] = (1.5, -9 * sway, -2.6 * np.sin(2 * np.pi * t))
         turns["neck"] = (2, 2 * sway, .4 * np.sin(2 * np.pi * t))
         turns["head"] = (-1, 2 * sway, 0)
+        frames.append(grounded(Pose(turns, (0, 0, 0), b.bones), b.bones))
+    return frames
+
+
+def run(b, count):
+    """As walk(): at a run, the body let fly between the feet."""
+    frames = []
+    for k in range(count):
+        t = k / count
+        turns = {}
+        for side, s, at in (("l", -1, t), ("r", 1, t + .5)):
+            hip, knee, foot = swing(RUN_HIP, at), swing(RUN_KNEE, at), swing(RUN_FOOT, at)
+            turns["thigh_" + side] = (RUN_LEAN * .6 - hip, 3 * s, 0)
+            turns["shin_" + side] = (knee, 0, 0)
+            flat = ease((at % 1) / .05) * (1 - ease(((at % 1) - .15) / .10))
+            turns["foot_" + side] = (-foot * (1 - flat) - (RUN_LEAN * .6 - hip + knee + 3) * flat, 0, 0)
+            a = np.cos(2 * np.pi * (at - .02))
+            turns["arm_" + side] = (8 + 33 * a, -14 * s, 9 * s)
+            turns["fore_" + side] = (-82 + 14 * a, 0, -9 * s)
+        sway = np.cos(2 * np.pi * t)
+        turns["pelvis"] = (4, 8 * sway, 1.6 * np.sin(2 * np.pi * t))
+        turns["chest"] = (RUN_LEAN - 2, -15 * sway, -2 * np.sin(2 * np.pi * t))
+        turns["neck"] = (-3, 4 * sway, 0)
+        turns["head"] = (-5, 3 * sway, 0)
         pose = grounded(Pose(turns, (0, 0, 0), b.bones), b.bones)
-        frames.append(pose)
-        soles.append(pose.to_pose("foot_l", (-.092, 0, .05))[2])
-    # The way a cycle covers: as the flat sole goes back under the body.
-    a, z = round(.14 * count), round(.28 * count)
-    way = (soles[a] - soles[z]) / (z - a) * count
-    return frames, way
+        # Off the ground after either foot's push until the other's strike.
+        off = ((t % .5) - RUN_OFF) / (.5 - RUN_OFF)
+        up = .055 * np.sin(np.pi * off) if off > 0 else 0.0
+        frames.append(Pose(turns, pose.move + [0, up, 0], b.bones))
+    return frames
 
 
 # --- the people of the platforms ----------------------------------------------
@@ -338,10 +380,32 @@ def crowd():
     return out
 
 
+def waiting(p):
+    """The clips of one of the platforms: which hands are in the pockets,
+    which holds a phone, is read off what they are made of."""
+    pocketed = [side for side, s in W.SIDES if any(isinstance(part.solid, Pocket) and part.solid.s.c[0] * s > 0 for part in p.parts)]
+    phone = next((part.bone[-1] for part in p.parts if part.garment == "phone"), None)
+    # The hair and the hats are thicker than the head.
+    wide = max([0.0] + [.012 if part.garment == "hat" else .006 for part in p.parts if part.garment == "hat" or (part.garment == "hair" and p.build.woman)])
+    seed = sum(map(ord, p.name))
+    p.clips = moves.standing(p.pose, seed, pocketed, phone, wide)
+    p.graph = "person_phone" if phone else "person"
+    if phone:
+        # The arm goes from the breast to the ear: made held out, as the
+        # driver's are, and tied to its bones by where it is in both.
+        b, reads = p.build.bones, p.pose
+        s = 1 if phone == "r" else -1
+        out = reach(reads.turns, b, phone, (.46 * s, 1.20, .27), (.7 * s, -1, -.2), 40, (0, 0, 8 * s), reads.move)
+        talks = moves.Standing(reads, pocketed, phone, wide).at(ear=1.0, nod=-20)
+        p.pose = Pose(out, reads.move, b)
+        p.poses = [reads, moves.pose_of(talks, b)]
+    return p
+
+
 def drivers():
     # At the desk the coat is off, the winter's too.
-    return [driver(False, h) for h in ("stand", "sit", "walk")] + [driver(True, h) for h in ("stand", "walk")]
+    return [driver(), driver(how="sit"), driver(True)]
 
 
 def everyone():
-    return drivers() + crowd()
+    return drivers() + [waiting(p) for p in crowd()]

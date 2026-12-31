@@ -1,9 +1,10 @@
 #pragma once
 
-// The motionless people of the platforms (docs/passengers.md): each client
-// works out the same ones by the platform's seed (people_places.hpp) from
-// the surfaces of the world's objects round it, off the frame, near the
-// camera only.
+// The people of the platforms (docs/passengers.md): each client works out
+// the same ones by the platform's seed (people_places.hpp) from the surfaces
+// of the world's objects round it, off the frame, near the camera only. They
+// stand and wait: breathe, change the leg, look about, each at its own pace
+// (docs/animation.md); what one of them does at a moment is each client's.
 
 #include <cstdint>
 #include <future>
@@ -23,8 +24,10 @@
 #include <openrts/renderer/model_renderer.hpp>
 #include <openrts/renderer/person_shape.hpp>
 #include <openrts/renderer/rts_season.hpp>
+#include <openrts/renderer/task_pool.hpp>
 #include <openrts/simulation/track_network.hpp>
 
+#include "animated_figures.hpp"
 #include "people_places.hpp"
 #include "person_models.hpp"
 
@@ -32,7 +35,8 @@ namespace openrts::viewer {
 
 class PlatformPeopleView {
 public:
-    PlatformPeopleView(std::shared_ptr<const core::Vfs> vfs, core::VirtualPath route, const simulation::TrackNetwork& network, PersonModels& models);
+    PlatformPeopleView(std::shared_ptr<const core::Vfs> vfs, core::VirtualPath route, const simulation::TrackNetwork& network, PersonModels& models,
+                       AnimatedFigures& figures);
     ~PlatformPeopleView();
     PlatformPeopleView(const PlatformPeopleView&) = delete;
     PlatformPeopleView& operator=(const PlatformPeopleView&) = delete;
@@ -41,7 +45,7 @@ public:
     // Each frame: the platforms that came near are worked out, those left far let go.
     void update(const formats::RoutePosition& eye, PeopleAmount amount);
     void submit(renderer::rts::Season season, const formats::RoutePosition& origin, renderer::ModelRenderer& renderer, renderer::ModelLibrary& library,
-                const renderer::Frustum* frustum, const glm::vec3& eye);
+                const renderer::Frustum* frustum, const glm::vec3& eye, renderer::TaskPool* pool);
     [[nodiscard]] std::size_t drawn() const noexcept { return drawn_; }
     // The platforms near and their people, for the log.
     [[nodiscard]] std::string report() const;
@@ -61,8 +65,14 @@ public:
                                                                            const renderer::ForestClearance* ways, PeopleAmount amount);
 
 private:
+    // One of them as it is dressed for the season, playing its graph.
+    struct Alive {
+        const PersonModels::Person* who = nullptr;
+        std::shared_ptr<AnimatedFigure> figure; // null: not begun, its graph does not do (then it stands still)
+    };
     struct Shown {
         std::vector<StandingPerson> people; // of `amount`
+        std::vector<Alive> alive;           // as people
         PeopleAmount amount = PeopleAmount::none;
         bool known = false;
     };
@@ -70,6 +80,7 @@ private:
     std::shared_ptr<const core::Vfs> vfs_;
     core::VirtualPath route_;
     PersonModels& models_;
+    AnimatedFigures& figures_;
     std::vector<Platform> platforms_;
     std::vector<Shown> shown_; // as platforms_
     std::vector<std::size_t> near_;
@@ -81,6 +92,15 @@ private:
         PeopleAmount amount = PeopleAmount::none;
     };
     std::future<Worked> working_;
+    // This frame's, in submit().
+    struct Drawn {
+        renderer::RenderModel* model = nullptr;
+        AnimatedFigure* figure = nullptr;
+        glm::mat4 place{1.0f};
+        bool shadow_only = false;
+    };
+    std::vector<Drawn> drawing_;
+    std::vector<AnimatedFigure*> due_;
     std::size_t drawn_ = 0;
 };
 

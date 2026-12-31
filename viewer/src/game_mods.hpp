@@ -82,6 +82,8 @@ public:
     // The world's objects with a model (stage 4): the player's own mods'
     // and the server's (single player: the game's own server side's).
     [[nodiscard]] std::vector<mods::DrawnObject> drawn_objects() const;
+    // How those with bones are, after a frame drew them (ModHost::animations_said).
+    void animations_said(std::vector<mods::AnimationNews> news);
     // Their lights (render.Light, stage 6), added to the scene's this frame.
     [[nodiscard]] std::vector<mods::DrawnLight> drawn_lights() const;
     [[nodiscard]] std::vector<mods::DrawnCar> drawn_cars() const;

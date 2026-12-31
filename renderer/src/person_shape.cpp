@@ -10,6 +10,7 @@
 #include <map>
 #include <mutex>
 
+#include <openrts/anim/pose.hpp>
 #include <openrts/core/json5.hpp>
 #include <openrts/formats/png_file.hpp>
 
@@ -17,11 +18,12 @@ namespace openrts::renderer {
 
 namespace {
 
-constexpr std::uint32_t file_version = 1;
+constexpr std::uint32_t file_version = 2;
 constexpr float place_unit = 1.0f / 8192.0f;
 // A figure's own sizes are thousands of corners and one picture of 512; a
 // broken file may say anything.
-constexpr std::uint32_t most_corners = 60000, most_triangles = 100000, most_side = 2048, most_frames = 64, most_sets = 64, most_levels = 8;
+constexpr std::uint32_t most_corners = 60000, most_triangles = 100000, most_side = 2048, most_frames = 64, most_sets = 64, most_levels = 8,
+                        most_clips = 256, most_keys = 20000, most_events = 1000;
 
 class Bytes {
 public:
@@ -40,6 +42,8 @@ public:
         at_ += count;
         return part;
     }
+    // A name: its length in a byte, its letters.
+    [[nodiscard]] std::string name() { return std::string(take(take<std::uint8_t>())); }
     [[nodiscard]] bool good() const noexcept { return good_; }
 
 private:
@@ -54,13 +58,13 @@ template <class T> [[nodiscard]] T value_at(const std::string_view bytes, const 
     return value;
 }
 
-// The figures read lately: a cycle's frames are loaded one after another,
-// each a model of its own out of the one file.
+// The figures read lately: the sets of colours of one are loaded one after
+// another, each a model of its own out of the one file.
 struct Figures {
     struct Kept {
         std::string key;
         std::shared_ptr<const PersonFigure> figure;
-        // By set and level: a cycle's frames draw one picture.
+        // By set and level.
         std::map<std::pair<std::uint32_t, std::size_t>, std::shared_ptr<const formats::AceRgbaImage>> pictures;
     };
     std::mutex mutex;
@@ -79,6 +83,87 @@ Figures& figures() {
 
 [[nodiscard]] std::optional<core::VirtualPath> figure_file(const std::string_view name) {
     return core::VirtualPath::parse(std::string(people_folder) + "/" + std::string(name) + ".figure");
+}
+
+// The bones as the figure was made on them: at rest it stands so.
+[[nodiscard]] bool read_bones(Bytes& in, anim::Rig& rig) {
+    const auto count = in.take<std::uint32_t>();
+    if (!in.good() || count == 0 || count > anim::most_bones) return false;
+    for (std::uint32_t k = 0; k < count; ++k) {
+        anim::Joint joint{.name = in.name(), .parent = in.take<std::int32_t>()};
+        for (int c = 0; c < 3; ++c) joint.rest.move[c] = in.take<float>();
+        for (auto* q : {&joint.rest.turn.x, &joint.rest.turn.y, &joint.rest.turn.z, &joint.rest.turn.w}) *q = in.take<float>();
+        const auto& t = joint.rest;
+        const float turn = glm::dot(t.turn, t.turn);
+        if (!in.good() || joint.parent < -1 || joint.parent >= static_cast<std::int32_t>(k) || !std::isfinite(t.move.x + t.move.y + t.move.z)
+            || !(std::abs(turn - 1.0f) < 0.01f))
+            return false;
+        joint.rest.turn = glm::normalize(t.turn);
+        rig.joints.push_back(std::move(joint));
+    }
+    anim::Pose rest;
+    anim::rest_pose(rig, rest);
+    std::vector<anim::Matrix34> places(count);
+    anim::place_joints(rig, rest, places);
+    for (std::uint32_t k = 0; k < count; ++k) rig.bones.push_back({.joint = static_cast<std::uint16_t>(k), .inverse_bind = anim::inverse(places[k])});
+    return true;
+}
+
+// Its clips: keys evenly spaced, those that say nothing left out by make_clip.
+[[nodiscard]] bool read_clips(Bytes& in, anim::Rig& rig) {
+    const auto count = in.take<std::uint32_t>();
+    if (!in.good() || count > most_clips) return false;
+    const auto joints = rig.joints.size();
+    for (std::uint32_t k = 0; k < count; ++k) {
+        anim::RawClip raw{.name = in.name()};
+        raw.duration = in.take<float>();
+        raw.stride = in.take<float>();
+        raw.loop = in.take<std::uint32_t>() != 0;
+        const std::size_t keys = in.take<std::uint32_t>();
+        const auto events = in.take<std::uint32_t>();
+        if (!in.good() || !(raw.duration > 0.0f) || !(raw.duration < 3600.0f) || !std::isfinite(raw.stride) || keys < 2 || keys > most_keys || events > most_events)
+            return false;
+        for (std::uint32_t e = 0; e < events; ++e) {
+            const auto time = in.take<float>();
+            raw.events.push_back({.name = in.name(), .time = time});
+        }
+        const auto how = in.take(joints * 2);
+        if (!in.good()) return false;
+        raw.tracks.resize(joints);
+        const auto times_of = [&](const char many) {
+            std::vector<float> times;
+            const auto n = many == 1 ? std::size_t{1} : keys;
+            for (std::size_t i = 0; i < n; ++i) times.push_back(raw.duration * static_cast<float>(i) / static_cast<float>(keys - 1));
+            return times;
+        };
+        for (std::size_t j = 0; j < joints; ++j) {
+            auto& track = raw.tracks[j];
+            track.joint = static_cast<std::uint16_t>(j);
+            if (how[j * 2] == 0) continue;
+            track.turn_times = times_of(how[j * 2]);
+            const auto bytes = in.take(track.turn_times.size() * 8);
+            if (!in.good()) return false;
+            for (std::size_t i = 0; i < track.turn_times.size(); ++i) {
+                const auto part = [&](const std::size_t c) { return static_cast<float>(value_at<std::int16_t>(bytes, i * 4 + c)) / 32767.0f; };
+                const glm::quat turn(part(3), part(0), part(1), part(2));
+                if (!(glm::dot(turn, turn) > 0.5f)) return false;
+                track.turns.push_back(glm::normalize(turn));
+            }
+        }
+        for (std::size_t j = 0; j < joints; ++j) {
+            auto& track = raw.tracks[j];
+            if (how[j * 2 + 1] == 0) continue;
+            track.move_times = times_of(how[j * 2 + 1]);
+            const auto bytes = in.take(track.move_times.size() * 6);
+            if (!in.good()) return false;
+            for (std::size_t i = 0; i < track.move_times.size(); ++i) {
+                const auto part = [&](const std::size_t c) { return static_cast<float>(value_at<std::int16_t>(bytes, i * 3 + c)) * place_unit; };
+                track.moves.emplace_back(part(0), part(1), part(2));
+            }
+        }
+        rig.clips.push_back(std::make_shared<const anim::Clip>(anim::make_clip(std::move(raw), rig.joints)));
+    }
+    return in.good();
 }
 
 [[nodiscard]] float linear(const float srgb) { return srgb <= 0.04045f ? srgb / 12.92f : std::pow((srgb + 0.055f) / 1.055f, 2.4f); }
@@ -127,19 +212,29 @@ PersonFigure parse_person_figure(const std::string_view bytes) {
     };
     Bytes in(bytes);
     if (in.take(4) != "ORFG") return broken("not a figure");
-    if (const auto version = in.take<std::uint32_t>(); version != file_version) return broken("a figure of version " + std::to_string(version));
+    // Version 1 has no bones, its steps are meshes ready made: the first of
+    // them is read, it stands still.
+    const auto version = in.take<std::uint32_t>();
+    if (version != file_version && version != 1) return broken("a figure of version " + std::to_string(version));
     figure.eye.x = in.take<float>();
     figure.eye.y = in.take<float>();
     figure.eye.z = in.take<float>();
-    figure.stride = in.take<float>();
-    figure.frames = in.take<std::uint32_t>();
+    std::uint32_t frames = 1;
+    if (version == 1) {
+        (void)in.take<float>();
+        frames = in.take<std::uint32_t>();
+    } else {
+        figure.graph = in.name();
+    }
     figure.colour_sets = in.take<std::uint32_t>();
-    if (!in.good() || figure.frames == 0 || figure.frames > most_frames || figure.colour_sets == 0 || figure.colour_sets > most_sets
-        || !std::isfinite(figure.eye.x + figure.eye.y + figure.eye.z + figure.stride)) {
+    if (!in.good() || frames == 0 || frames > most_frames || figure.colour_sets == 0 || figure.colour_sets > most_sets
+        || !std::isfinite(figure.eye.x + figure.eye.y + figure.eye.z)) {
         return broken("a broken figure: its head");
     }
     const auto colours = in.take(figure.colour_sets * PersonFigure::paints * 3);
     for (const char c : colours) figure.colours.push_back(static_cast<std::uint8_t>(c));
+    const auto rig = std::make_shared<anim::Rig>();
+    if (version > 1 && !read_bones(in, *rig)) return broken("a broken figure: its bones");
     const auto levels = in.take<std::uint32_t>();
     if (!in.good() || levels == 0 || levels > most_levels) return broken("a broken figure: its levels");
     for (std::uint32_t k = 0; k < levels; ++k) {
@@ -150,24 +245,41 @@ PersonFigure parse_person_figure(const std::string_view bytes) {
         if (!in.good() || level.side == 0 || level.side > most_side || corners == 0 || corners > most_corners || triangles == 0 || triangles > most_triangles)
             return broken("a broken figure: a level's sizes");
         const auto uv = in.take(corners * 4);
-        const auto places = in.take(corners * figure.frames * 6);
-        const auto normals = in.take(corners * figure.frames * 3);
+        const auto places = in.take(corners * frames * 6);
+        const auto normals = in.take(corners * frames * 3);
+        const auto bones = version > 1 ? in.take(corners * 4) : std::string_view{};
+        const auto shares = version > 1 ? in.take(corners * 4) : std::string_view{};
         const auto indices = in.take(triangles * 6);
         const auto length = in.take<std::uint32_t>();
         level.picture = std::string(in.take(length));
         if (!in.good()) return broken("a figure cut short");
         level.uv.resize(corners * 2);
         for (std::size_t i = 0; i < level.uv.size(); ++i) level.uv[i] = static_cast<float>(value_at<std::uint16_t>(uv, i)) / 65535.0f;
-        level.places.resize(corners * figure.frames * 3);
+        level.places.resize(corners * 3);
         for (std::size_t i = 0; i < level.places.size(); ++i) level.places[i] = static_cast<float>(value_at<std::int16_t>(places, i)) * place_unit;
         level.normals.resize(level.places.size());
         for (std::size_t i = 0; i < level.normals.size(); ++i) level.normals[i] = static_cast<float>(value_at<std::int8_t>(normals, i)) / 127.0f;
+        if (version > 1) level.bones.resize(corners);
+        for (std::size_t i = 0; i < level.bones.size(); ++i) {
+            int sum = 0;
+            for (std::size_t b = 0; b < 4; ++b) {
+                level.bones[i].bones[b] = static_cast<std::uint8_t>(bones[i * 4 + b]);
+                level.bones[i].shares[b] = static_cast<std::uint8_t>(shares[i * 4 + b]);
+                sum += level.bones[i].shares[b];
+                if (level.bones[i].bones[b] >= rig->bones.size()) return broken("a broken figure: a corner's bone");
+            }
+            if (sum != 255) return broken("a broken figure: a corner's bones");
+        }
         level.indices.resize(triangles * 3);
         for (std::size_t i = 0; i < level.indices.size(); ++i) {
             level.indices[i] = value_at<std::uint16_t>(indices, i);
             if (level.indices[i] >= corners) return broken("a broken figure: a triangle's corner");
         }
         figure.levels.push_back(std::move(level));
+    }
+    if (version > 1) {
+        if (!read_clips(in, *rig)) return broken("a broken figure: its clips");
+        figure.rig = rig;
     }
     return figure;
 }
@@ -194,34 +306,30 @@ std::shared_ptr<const PersonFigure> load_person_figure(const core::Vfs& vfs, con
     return figure;
 }
 
-core::VirtualPath person_path(const std::string_view name, const std::uint32_t colours, const std::uint32_t frame) {
-    const auto text = std::string(people_folder) + "/" + std::string(name) + "." + std::to_string(colours) + "." + std::to_string(frame) + ".person";
+core::VirtualPath person_path(const std::string_view name, const std::uint32_t colours) {
+    const auto text = std::string(people_folder) + "/" + std::string(name) + "." + std::to_string(colours) + ".person";
     return core::VirtualPath::parse(text).value_or(core::VirtualPath{});
 }
 
 PersonModel build_person_model(const core::Vfs& vfs, const core::VirtualPath& path) {
     PersonModel built;
-    // <name>.<colours>.<frame>.person
+    // <name>.<colours>.person
     std::string name(path.with_extension("").filename());
-    std::array<std::uint32_t, 2> numbers{}; // the colours, the frame
-    for (std::size_t k = numbers.size(); k-- > 0;) {
-        const auto dot = name.rfind('.');
-        if (dot == std::string::npos) {
-            built.error = "not a person's path";
-            return built;
-        }
-        numbers[k] = static_cast<std::uint32_t>(std::strtoul(name.c_str() + dot + 1, nullptr, 10));
-        name.resize(dot);
+    const auto dot = name.rfind('.');
+    if (dot == std::string::npos) {
+        built.error = "not a person's path";
+        return built;
     }
+    const auto wanted = static_cast<std::uint32_t>(std::strtoul(name.c_str() + dot + 1, nullptr, 10));
+    name.resize(dot);
     const auto figure = load_person_figure(vfs, name);
     if (!figure || !figure->ok()) {
         built.error = figure ? figure->error : "no such figure";
         return built;
     }
-    const auto set = numbers[0] % figure->colour_sets;
-    const auto frame = numbers[1] % figure->frames;
+    const auto set = wanted % figure->colour_sets;
+    built.rig = figure->rig;
 
-    // The pictures: one for all the frames of a cycle.
     const auto key = key_of(vfs, *figure_file(name));
     auto& held = figures();
     for (std::size_t k = 0; k < figure->levels.size(); ++k) {
@@ -260,7 +368,7 @@ PersonModel build_person_model(const core::Vfs& vfs, const core::VirtualPath& pa
         const auto start = static_cast<std::uint32_t>(model.indices.size());
         const std::size_t corners = level.uv.size() / 2;
         for (std::size_t i = 0; i < corners; ++i) {
-            const std::size_t at = (frame * corners + i) * 3;
+            const std::size_t at = i * 3;
             formats::ShapeMeshVertex vertex;
             for (std::size_t c = 0; c < 3; ++c) {
                 vertex.position[c] = level.places[at + c];
@@ -271,6 +379,7 @@ PersonModel build_person_model(const core::Vfs& vfs, const core::VirtualPath& pa
             vertex.colour1 = 0xFFFFFFFFu;
             vertex.colour2 = 0xFF000000u;
             model.vertices.push_back(vertex);
+            if (built.rig) built.influences.push_back(level.bones[i]);
         }
         for (const auto index : level.indices) model.indices.push_back(first + index);
         const auto state = static_cast<std::uint32_t>(k);

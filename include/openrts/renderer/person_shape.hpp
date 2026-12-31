@@ -4,12 +4,13 @@
 // driver other players are seen as and the people of the platforms
 // (docs/passengers.md). A figure is one file, GLOBAL/OPENRTS/PEOPLE/
 // <name>.figure: a few distance levels of a mesh, each with a picture of
-// paint numbers, and the sets of colours those paints may have. It is drawn
-// as a model like any other, asked of load_model_asset by a path that names
-// the set of colours and the frame of the steps:
+// paint numbers, the sets of colours those paints may have, the bones that
+// hold it and its clips (docs/animation.md). It is drawn as a model like any
+// other, asked of load_model_asset by a path that names the set of colours:
 //
-//     GLOBAL/OPENRTS/PEOPLE/<name>.<colours>.<frame>.person
+//     GLOBAL/OPENRTS/PEOPLE/<name>.<colours>.person
 //
+// What plays its clips is a graph beside it, <graph>.animgraph.json5.
 // Its origin is on the ground between the feet, its front +z, metres.
 
 #include <cstdint>
@@ -21,6 +22,7 @@
 
 #include <glm/vec3.hpp>
 
+#include <openrts/assets/model.hpp>
 #include <openrts/core/vfs.hpp>
 #include <openrts/core/virtual_path.hpp>
 
@@ -38,16 +40,17 @@ struct PersonFigure {
     struct Level {
         std::uint32_t side = 0;                // of its picture, texels
         std::vector<float> uv;                 // 2 a corner
-        std::vector<float> places;             // 3 a corner, frame after frame
+        std::vector<float> places;             // 3 a corner, in the pose it was made in
         std::vector<float> normals;            // the same
+        std::vector<assets::Influence> bones;  // which bones each goes with; empty: none hold it
         std::vector<std::uint16_t> indices;    // 3 a triangle, counter-clockwise from outside
         std::string picture;                   // a PNG: the paints, the second one's share, the tone
     };
 
     std::string name;
     glm::vec3 eye{0.0f};   // where the eyes are
-    float stride = 0.0f;   // the way a cycle of steps covers, m; 0: none
-    std::uint32_t frames = 1;
+    std::string graph;     // the graph that plays its clips, no folder nor extension
+    std::shared_ptr<const anim::Rig> rig; // its bones and clips; none in a file of before them (version 1)
     std::uint32_t colour_sets = 0;
     std::vector<std::uint8_t> colours; // sRGB, 3 x paints a set
     std::vector<Level> levels;
@@ -57,12 +60,12 @@ struct PersonFigure {
 };
 
 // The figure as its file has it (the bytes checked: a broken one says what
-// is wrong). Kept a while: a cycle's frames are asked for one after another.
+// is wrong). Kept a while: its sets of colours are asked for one after another.
 [[nodiscard]] PersonFigure parse_person_figure(std::string_view bytes);
 [[nodiscard]] std::shared_ptr<const PersonFigure> load_person_figure(const core::Vfs& vfs, std::string_view name);
 
 // The model's path (no file is there).
-[[nodiscard]] core::VirtualPath person_path(std::string_view name, std::uint32_t colours = 0, std::uint32_t frame = 0);
+[[nodiscard]] core::VirtualPath person_path(std::string_view name, std::uint32_t colours = 0);
 
 // Who stands on the platforms: the pack's people.json5.
 struct PlatformPerson {

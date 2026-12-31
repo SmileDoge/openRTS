@@ -18,7 +18,7 @@ fn vs_main(input: VertexIn) -> VertexOut {
     var out: VertexOut;
     out.draw_slot = instance_ids[input.instance].y;
     draw = draws[out.draw_slot];
-    let place = placement(input.instance);
+    let place = placement(input.instance, input.colour1, input.colour2, input.normal);
     var from_eye = place.model * vec4<f32>(input.position, 1.0);
     // openRTS: a thin wire no thinner than a pixel (widen_thin_wire), in
     // its own pipelines (blended by its share).

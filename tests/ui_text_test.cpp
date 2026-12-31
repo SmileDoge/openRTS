@@ -16,6 +16,7 @@
 
 #include "../viewer/src/ui_text.hpp"
 
+#include <openrts/anim/schema.hpp>
 #include <openrts/assets/import_message.hpp>
 #include <openrts/pneumatics/inspect.hpp>
 
@@ -138,7 +139,7 @@ int main() {
     const std::filesystem::path root = OPENRTS_SOURCE_DIR;
     std::size_t missing = 0;
     for (const char* folder : {"server/src", "viewer/src", "ui/src", "platform/src", "renderer/src", "audio/src", "trainplugin/src", "editor/src", "project/src", "mcp/src", "diagram/src", "mods/src",
-                               "dispatch/src", "arm/src", "signalling/src", "signalling/sim", "signalling/route", "timetables/src", "tape/src", "tools/tape-view/src"}) {
+                               "dispatch/src", "arm/src", "signalling/src", "signalling/sim", "signalling/route", "timetables/src", "tape/src", "tools/tape-view/src", "graph/src", "anim/src"}) {
         for (const auto& entry : std::filesystem::directory_iterator(root / folder)) {
             if (entry.path().extension() != ".cpp") continue;
             for (const auto& written : keys_in(entry.path())) {
@@ -173,6 +174,34 @@ int main() {
         check(!text.empty() && said.insert(text).second, "an import text empty or twice: " + std::string(text));
         check(known.contains(text), "no Russian for the import text \"" + std::string(text) + "\"");
     }
+
+    // The kinds of an animation graph, for an editor's lists and forms
+    // (labels pass through tr() as variables too).
+    const auto labelled = [&](const std::string& label) {
+        if (!label.empty()) check(known.contains(label), "no Russian for the graph's label \"" + label + "\"");
+    };
+    const auto properties = [&](const auto& self, const std::vector<openrts::graph::PropertyType>& all) -> void {
+        for (const auto& p : all) {
+            labelled(p.label);
+            for (const auto& [_, label] : p.choices) labelled(label);
+            self(self, p.fields);
+        }
+    };
+    const auto& schema = openrts::anim::graph_schema();
+    labelled(schema.label);
+    properties(properties, schema.properties);
+    const auto kind = [&](const openrts::graph::NodeKind& node) {
+        labelled(node.label);
+        labelled(node.group);
+        properties(properties, node.properties);
+        properties(properties, node.child_properties);
+        if (node.links) {
+            labelled(node.links->label);
+            properties(properties, node.links->properties);
+        }
+    };
+    kind(schema.top);
+    for (const auto& node : schema.nodes) kind(node);
 
     if (failures == 0) std::cout << "ui text: all checks passed\n";
     return failures == 0 ? 0 : 1;
