@@ -108,8 +108,12 @@ constexpr Names<12> phase_names{"requested", "waiting", "locked_preliminary", "l
 constexpr Names<5> role_names{"dsp", "dnc", "admin", "automation", "server"};
 
 constexpr Names<3> road_names{"open", "closing", "closed"};
+constexpr Names<5> line_block_names{"neutral", "consent", "sent", "running", "arrived"};
+constexpr Names<5> block_signal_names{"ask", "consent", "withdraw", "arrival", "artificial_arrival"};
 
 constexpr const Names<3>& names_of(RoadState) { return road_names; }
+constexpr const Names<5>& names_of(LineBlock) { return line_block_names; }
+constexpr const Names<5>& names_of(BlockSignal) { return block_signal_names; }
 constexpr const Names<3>& names_of(Occupancy) { return occupancy_names; }
 constexpr const Names<4>& names_of(Position) { return position_names; }
 constexpr const Names<15>& names_of(Aspect) { return aspect_names; }
@@ -435,6 +439,7 @@ template <class Ar> void fields(Ar& ar, StretchTrackState& s) {
     ar("dir", s.dir, std::int8_t{+1});
     ar("asked", s.asked);
     ar("changing_until", s.changing_until);
+    ar("block", s.block);
 }
 template <class Ar> void fields(Ar& ar, RoadCrossingState& s) {
     ar("rev", s.rev);
@@ -758,6 +763,12 @@ Value command_value(const Command& command, const Infrastructure& in) {
             put_stretch(b.stretch, b.track);
             canon::put(v, "on", canon::boolean(b.on));
         }
+        void operator()(const SendBlockSignal& b) const {
+            canon::put(v, "cmd", canon::text("block_signal"));
+            put_stretch(b.stretch, b.track);
+            canon::put(v, "station", enc(c, b.station));
+            canon::put(v, "signal", enc(c, b.signal));
+        }
         void operator()(const CloseTrack& b) const {
             canon::put(v, "cmd", canon::text("close_track"));
             canon::put(v, "section", enc(c, b.section));
@@ -881,6 +892,12 @@ std::string command_from(const Value& v, const Infrastructure& in, Command& comm
         GiveConsent b;
         stretch(b.stretch, b.track);
         b.on = canon::flag(v.find("on"), true);
+        command.body = b;
+    } else if (cmd == "block_signal") {
+        SendBlockSignal b;
+        stretch(b.stretch, b.track);
+        get("station", b.station);
+        get("signal", b.signal);
         command.body = b;
     } else if (cmd == "close_track") {
         CloseTrack b;

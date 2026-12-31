@@ -76,6 +76,12 @@ themselves on the signals).
   way to the same end: press one between the start and the end.
 - Blue strokes along a track: no overhead wire there, an electric engine
   cannot go.
+- On a stretch with a semi-automatic block (ПАБ) a train leaves by the
+  neighbouring station's consent: «Запрос согласия» asks for it, the
+  neighbour presses «Дача согласия». When the train is in, the receiving
+  station presses «Дача прибытия»: no other train goes before that. The exit
+  signal closed again and no train gone: «Искусственное прибытие» at the
+  receiving station.
 - Responsible commands (such as releasing a route by hand) have their own
   window, with a reason and a counter, as on a real console.
 - The "Тренажёр" (trainer) window: pause, speed from ×1 to ×10, faults

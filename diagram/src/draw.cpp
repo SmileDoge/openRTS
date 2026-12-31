@@ -286,6 +286,7 @@ void LiveState::set_route(const RouteDef& route) {
 
 ImU32 control_colour(const StretchControl& control, const bool lit) {
     if (control.changing && !lit) return named("lamp_off");
+    if (control.idle && !control.busy) return named(control.changing ? "lamp_yellow" : "lamp_off");
     return named(control.busy ? "lamp_red" : control.receiving ? "lamp_yellow" : "lamp_green");
 }
 

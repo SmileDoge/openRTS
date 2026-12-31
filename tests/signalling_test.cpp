@@ -1498,7 +1498,7 @@ void test_ask_back_for_a_train(const std::shared_ptr<const sim::Line>& line) {
 
 // The same rules on a single track both ways run on, in a whole line (dynamics): a line of two passing
 // stations made from the trainer's one with track II taken off the stretches.
-std::shared_ptr<const sim::Line> single_track_line() {
+std::shared_ptr<const sim::Line> single_track_line(const bool semi_automatic = false) {
     std::ifstream file(OPENRTS_SOURCE_DIR "/arm/demo/sim-passing.layout.json5", std::ios::binary);
     std::string layout((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
     // A checkout with CRLF line ends (CI's Windows runner, 2026-12-21): the lines below are matched with LF.
@@ -1535,7 +1535,7 @@ std::shared_ptr<const sim::Line> single_track_line() {
     if (!ok) return nullptr;
     sim::LineFiles files;
     files.main = "single-track.json5";
-    files.texts.push_back({"single-track.json5", R"({
+    std::string text = R"({
   name: "Ясеневая — Рябиновая",
   stations: [
     {name: "Ясеневая", km: 0.0, layout: "single.layout.json5", axis: 22},
@@ -1547,7 +1547,14 @@ std::shared_ptr<const sim::Line> single_track_line() {
     {name: "подход к Рябиновой", a: "Рябиновая", block_m: 1200},
   ],
   scenario: {start: "08:00", seed: 1, rules: "game"},
-})"});
+})";
+    if (semi_automatic) {
+        const std::string was = "b: \"Рябиновая\", middle: 2}";
+        const auto at = text.find(was);
+        check(at != std::string::npos, "the stretch is found in the line's file");
+        if (at != std::string::npos) text.replace(at, was.size(), "b: \"Рябиновая\", middle: 2, semi_automatic: true}");
+    }
+    files.texts.push_back({"single-track.json5", text});
     files.texts.push_back({"single.layout.json5", layout});
     auto loaded = sim::load_line(std::move(files));
     check(loaded.ok(), "the single-track line loads: " + loaded.error);
@@ -1587,6 +1594,158 @@ void test_single_track_turns(const std::shared_ptr<const sim::Line>& line) {
     // All three waiting from the start: the normal way's two first, then the other way's.
     const auto ties = run_order(false);
     check(ties == "2001, 2003, 2002" || ties == "2003, 2001, 2002", "waiting as long, the track's normal way goes first: " + ties);
+}
+
+// The semi-automatic block (rules 27): a departure by the neighbour's consent, one train between the
+// stations, the stretch closed until the arrival is given.
+void test_semi_automatic(const std::shared_ptr<const sim::Line>& line, const std::shared_ptr<const sim::Line>& automatic) {
+    if (!line || !automatic) return;
+    check(line->infra->hash != automatic->infra->hash, "a semi-automatic block is another line by its hash");
+    const auto& in = *line->infra;
+    const auto stretch = in.stretch("Ясеневая — Рябиновая");
+    check(stretch != StretchId::none && in.at(stretch).tracks.size() == 1 && in.at(stretch).tracks[0].semi_automatic, "its track has the semi-automatic block");
+    if (stretch == StretchId::none) return;
+    const auto west = in.station("Ясеневая"), east = in.station("Рябиновая");
+    const Actor there{77, 1, Role::dsp};
+    const auto has = [](const Reply& reply, const ReasonCode code) {
+        return std::any_of(reply.reasons.begin(), reply.reasons.end(), [&](const Reason& r) { return r.code == code; });
+    };
+    const auto scenario = [&](const bool train) {
+        sim::Scenario s;
+        s.dynamics = true;
+        s.controls.push_back({"Ясеневая", Control::dsp, sim::player_user});
+        s.controls.push_back({"Рябиновая", Control::dsp, there.user});
+        if (train) s.trains.push_back({"2001", 1, +1, 0, "Ясеневая:IП", 300, 80, {}, false});
+        return s;
+    };
+    const auto signal = [&](const StationId station, const BlockSignal s) { return SendBlockSignal{stretch, 0, station, s}; };
+    // The departure from track I onto it.
+    RouteId out = RouteId::none;
+    for (const auto id : in.stations[ix(west)].routes)
+        if (const auto& r = in.at(id); r.cls == RouteClass::departure && r.stretch == stretch && in.at(r.start).ahead != SectionId::none && r.start == in.signal("Ясеневая:НI")) out = id;
+    check(out != RouteId::none, "a departure from track I onto the stretch");
+    if (out == RouteId::none) return;
+    const auto set = [&] {
+        SetRoute c;
+        c.start = in.at(out).start;
+        c.end.signal = in.at(out).end_signal;
+        c.end.section = in.at(out).end_signal == SignalId::none ? in.at(out).beyond : SectionId::none;
+        return c;
+    };
+    const auto block = [&](const Rig& rig) { return rig.st().stretches[ix(stretch)][0].block; };
+    {
+        Rig rig(line, scenario(true), "Ясеневая");
+        rig.run(5);
+        const auto early = rig.command(set());
+        check(early.outcome == Outcome::refused && has(early, ReasonCode::no_consent), "no departure without the consent: " + rig.why(early));
+        const auto turn = rig.command(ChangeDirection{stretch, 0});
+        check(turn.outcome == Outcome::refused && has(turn, ReasonCode::semi_automatic), "its direction is not changed: " + rig.why(turn));
+        const auto alien = rig.command(signal(east, BlockSignal::consent));
+        check(alien.outcome == Outcome::refused && block(rig) == LineBlock::neutral, "the neighbour's consent is not given from this desk: " + rig.why(alien));
+        const auto ask = rig.command(signal(west, BlockSignal::ask));
+        check(ask.outcome == Outcome::done && rig.st().stretches[ix(stretch)][0].asked == +1, "the consent is asked for: " + rig.why(ask));
+        check(has(rig.command(signal(west, BlockSignal::ask)), ReasonCode::already_so), "asked once");
+        const auto give = rig.command(signal(east, BlockSignal::consent), {}, 0, &there);
+        check(give.outcome == Outcome::done && rig.st().stretches[ix(stretch)][0].consent_for(+1), "the neighbour gives it: " + rig.why(give));
+        check(has(rig.command(signal(west, BlockSignal::consent)), ReasonCode::consent_stands), "no consent the other way while one stands");
+        const auto route = rig.command(set());
+        check(route.outcome != Outcome::refused, "the departure is set by the consent: " + rig.why(route));
+        for (int i = 0; i < 600 && block(rig) == LineBlock::consent; ++i) rig.run(1);
+        check(block(rig) == LineBlock::sent && rig.said("пока станция Рябиновая не даст прибытие"), "the exit signal open, the stretch is closed");
+        check(has(rig.command(signal(east, BlockSignal::arrival), {}, 0, &there), ReasonCode::stretch_departure) || block(rig) != LineBlock::sent,
+              "no arrival while the departure stands");
+        for (int i = 0; i < 6000 && block(rig) == LineBlock::sent; ++i) rig.run(1);
+        check(block(rig) == LineBlock::running, "the train is on its way");
+        const auto over = rig.command(signal(east, BlockSignal::arrival), {}, 0, &there);
+        check(over.outcome == Outcome::refused && has(over, ReasonCode::stretch_occupied), "no arrival under the train: " + rig.why(over));
+        const auto second = rig.command(signal(west, BlockSignal::ask));
+        check(second.outcome == Outcome::refused && has(second, ReasonCode::waits_arrival), "no consent for a second train: " + rig.why(second));
+        // The state with a train on its way is written and read back.
+        State copy;
+        const auto parsed = openrts::core::json5::parse(canonical_text(state_value(rig.st(), in)));
+        check(parsed.ok() && state_from(*parsed.value, in, copy).empty() && copy == rig.st(), "the state with the block is read back the same");
+        // Received on track I.
+        RouteId reception = RouteId::none;
+        for (const auto id : in.stations[ix(east)].routes)
+            if (const auto& r = in.at(id); r.cls == RouteClass::reception && r.kind == RouteKind::train && r.start == in.signal("Рябиновая:Н") &&
+                                           r.destination == in.section("Рябиновая:IП")) reception = id;
+        check(reception != RouteId::none, "a reception on track I");
+        if (reception == RouteId::none) return;
+        SetRoute c;
+        c.start = in.at(reception).start;
+        c.end.section = in.at(reception).destination;
+        const auto received = rig.command(c, {}, 0, &there);
+        check(received.outcome != Outcome::refused, "the reception is set: " + rig.why(received));
+        for (int i = 0; i < 20000 && block(rig) == LineBlock::running; ++i) rig.run(1);
+        check(block(rig) == LineBlock::arrived, "the train is in, the stretch waits for the arrival");
+        rig.run(600);
+        check(block(rig) == LineBlock::arrived, "it is not freed by itself");
+        check(has(rig.command(signal(west, BlockSignal::arrival)), ReasonCode::waits_arrival), "the arrival is given by the station that received");
+        const auto arrival = rig.command(signal(east, BlockSignal::arrival), {}, 0, &there);
+        check(arrival.outcome == Outcome::done && block(rig) == LineBlock::neutral, "the arrival frees the stretch: " + rig.why(arrival));
+    }
+    {
+        // The exit opened and closed again with no train: only the artificial arrival frees the stretch.
+        Rig rig(line, scenario(false), "Ясеневая");
+        rig.run(5);
+        (void)rig.command(signal(east, BlockSignal::consent), {}, 0, &there);
+        check(rig.st().stretches[ix(stretch)][0].consent_for(+1), "a consent may be given unasked");
+        const auto back = rig.command(signal(east, BlockSignal::withdraw), {}, 0, &there);
+        check(back.outcome == Outcome::done && block(rig) == LineBlock::neutral, "and taken back: " + rig.why(back));
+        (void)rig.command(signal(east, BlockSignal::consent), {}, 0, &there);
+        (void)rig.command(set());
+        for (int i = 0; i < 600 && block(rig) == LineBlock::consent; ++i) rig.run(1);
+        check(block(rig) == LineBlock::sent, "the exit signal is open");
+        const auto late = rig.command(signal(east, BlockSignal::withdraw), {}, 0, &there);
+        check(late.outcome == Outcome::refused && has(late, ReasonCode::waits_arrival), "the consent is not taken back from an open signal: " + rig.why(late));
+        check(rig.st().routes.size() == 1, "the departure stands");
+        if (!rig.st().routes.empty()) (void)rig.command(CancelRoute{rig.st().routes.front().id});
+        rig.run(4000);
+        check(rig.st().routes.empty() && block(rig) == LineBlock::sent, "the departure cancelled, the stretch stays closed");
+        const auto again = rig.command(set());
+        check(again.outcome == Outcome::refused && has(again, ReasonCode::waits_arrival), "the exit does not open again: " + rig.why(again));
+        const auto plain = rig.command(signal(east, BlockSignal::arrival), {}, 0, &there);
+        check(plain.outcome == Outcome::refused && has(plain, ReasonCode::no_train_arrived), "no plain arrival without a train: " + rig.why(plain));
+        const auto first = rig.command(signal(east, BlockSignal::artificial_arrival), {}, 0, &there);
+        check(first.outcome == Outcome::needs_confirmation, "the artificial arrival takes two steps: " + rig.why(first));
+        const auto done = rig.command(signal(east, BlockSignal::artificial_arrival), "поезд не ушёл", first.confirm_token, &there);
+        check(done.outcome == Outcome::done && block(rig) == LineBlock::neutral, "and frees the stretch: " + rig.why(done));
+        check(rig.st().responsible_count(east) == 1, "it is counted at the station");
+    }
+    {
+        // Nobody at either station, and trains both ways: the automation runs them one by one, no two on it.
+        sim::Scenario s;
+        s.dynamics = true;
+        s.controls.push_back({"Ясеневая", Control::nobody, 0});
+        s.trains.push_back({"2001", 1, +1, 0, "Ясеневая:IП", 300, 80, {}, false});
+        s.trains.push_back({"2002", 1, -1, 0, "Рябиновая:IП", 300, 80, {}, false});
+        s.trains.push_back({"2003", 1, +1, 0, "Ясеневая:3П", 300, 80, {}, false});
+        Rig rig(line, s, "Ясеневая");
+        std::set<std::string> seen;
+        std::size_t most = 0;
+        for (int i = 0; i < 60000 && seen.size() < 3; ++i) {
+            rig.run(1);
+            std::set<std::string> now;
+            for (const auto sec : in.at(stretch).tracks[0].sections)
+                if (const auto* t = rig.st().train_in(sec)) now.insert(t->number);
+            most = std::max(most, now.size());
+            seen.insert(now.begin(), now.end());
+        }
+        check(seen.size() == 3, "the automation runs all three by the consents, got " + std::to_string(seen.size()));
+        check(most == 1, "one train at a time between the stations, got " + std::to_string(most));
+    }
+    {
+        // The command's canonical form.
+        Rig rig(line, scenario(false), "Ясеневая");
+        Command c;
+        c.id = 7;
+        c.actor = rig.dsp;
+        c.body = signal(west, BlockSignal::artificial_arrival);
+        Command back;
+        check(command_from(command_value(c, in), in, back).empty() && std::holds_alternative<SendBlockSignal>(back.body) &&
+                  std::get<SendBlockSignal>(back.body).station == west && std::get<SendBlockSignal>(back.body).signal == BlockSignal::artificial_arrival,
+              "the block's command is written and read back");
+    }
 }
 
 // --- The canonical form
@@ -4023,7 +4182,7 @@ void test_three_yellows(const std::shared_ptr<const sim::Line>& plain) {
         check(rig.shown("Н") == Aspect::two_yellow, "onto a track the mark does not name: two yellows, a route signal at its end or not");
     }
     // The consoles by their level: before level 7 two yellows, every digest right.
-    check(state_level == 10 && for_level(6, Aspect::three_yellow) == Aspect::two_yellow && for_level(1, Aspect::three_yellow) == Aspect::two_yellow &&
+    check(state_level == 11 && for_level(6, Aspect::three_yellow) == Aspect::two_yellow && for_level(1, Aspect::three_yellow) == Aspect::two_yellow &&
               for_level(7, Aspect::three_yellow) == Aspect::three_yellow,
           "the three yellows are words of level 7");
     for (const int level : {1, 5, 6, console_level}) {
@@ -4724,6 +4883,7 @@ int main(int argc, char** argv) {
     test_wrong_track_reception(loaded.line);
     test_ask_back_for_a_train(loaded.line);
     test_single_track_turns(single_track_line());
+    test_semi_automatic(single_track_line(true), single_track_line());
     test_shunting_end(loaded.line);
     test_turned_back(loaded.line);
     test_room_behind(loaded.line);

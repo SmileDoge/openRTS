@@ -118,6 +118,13 @@ enum class ReasonCode : std::uint8_t {
     crossing_in_route,  // route %s is set over the level crossing
     crossing_train,     // a train is on the level crossing or runs to it
     crossing_automatic, // a stretch's level crossing: it closes and opens by itself
+    // Rules 27: the semi-automatic block (state.hpp, LineBlock).
+    no_consent,        // %s: no consent of station %s for a departure
+    waits_arrival,     // %s is closed until station %s gives the arrival
+    consent_stands,    // %s: the consent of station %s stands
+    no_train_arrived,  // %s: no train has gone by the departure: only the artificial arrival frees it
+    semi_automatic,    // %s has a semi-automatic block: its direction is not changed, the consent is asked
+    will_arrive,       // %s will be freed with no train arrived
 };
 
 struct Reason {

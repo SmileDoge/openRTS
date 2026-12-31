@@ -190,8 +190,12 @@ namespace openrts::signalling {
 // Rules 26 (2026-12-31): a depot's place after a hyphen is its station's park, and a station ends at its author's marker
 // of an access track; receptions over switches behind a signal that faces them, as the route's database has them. A
 // line with none, the made-up one among them, ends as before.
+// Rules 27 (2026-12-31): the semi-automatic block (state.hpp, LineBlock): a departure by the neighbour's consent, one
+// train between the stations, the stretch closed until its arrival is given; its distant signals burn both ways (rules 1
+// to 26: a stretch like one with an automatic block, its direction changed by a consent). A line with none, the made-up
+// one among them, ends as before.
 inline constexpr int format_version = 3;
-inline constexpr int rules_version = 26;
+inline constexpr int rules_version = 27;
 
 [[nodiscard]] core::json5::Value state_value(const State& state, const Infrastructure& infra);
 // Empty on success, else what is wrong.

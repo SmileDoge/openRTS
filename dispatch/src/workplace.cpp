@@ -2447,9 +2447,7 @@ struct Workplace::Impl {
                     session->ring_from(sg::StationId::none);
                     selector_open = true;
                 }
-                const auto& me = in.at(station);
-                for (const auto id : {me.left, me.right}) {
-                    if (id == sg::StretchId::none) continue;
+                for (const auto id : in.stretches_of(station)) {
                     const auto other = in.at(id).a == station ? in.at(id).b : in.at(id).a;
                     if (other == sg::StationId::none) continue;
                     ImGui::SameLine();

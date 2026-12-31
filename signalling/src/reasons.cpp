@@ -164,6 +164,12 @@ static std::string words(const Reason& r, const Infrastructure& in, const State*
     case ReasonCode::crossing_in_route: return trf("cancel route %s first: a train goes by it over level crossing %s", s.c_str(), b.c_str());
     case ReasonCode::crossing_train: return trf("a train is on level crossing %s or runs to it", s.c_str());
     case ReasonCode::crossing_automatic: return trf("level crossing %s is on a stretch: it closes and opens by itself", s.c_str());
+    case ReasonCode::no_consent: return trf("no consent of station %s (%s)", b.c_str(), s.c_str());
+    case ReasonCode::waits_arrival: return trf("the stretch is closed until station %s gives the arrival (%s)", b.c_str(), s.c_str());
+    case ReasonCode::consent_stands: return trf("the consent of station %s stands (%s)", b.c_str(), s.c_str());
+    case ReasonCode::no_train_arrived: return trf("no train has arrived: only the artificial arrival frees the stretch (%s)", s.c_str());
+    case ReasonCode::semi_automatic: return trf("the block is semi-automatic: ask the neighbouring station's consent (%s)", s.c_str());
+    case ReasonCode::will_arrive: return trf("the stretch will be freed with no train arrived; make sure that it is free (%s)", s.c_str());
     }
     return {};
 }

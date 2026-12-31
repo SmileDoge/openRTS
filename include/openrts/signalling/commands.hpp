@@ -136,10 +136,29 @@ struct CloseCrossing {
     bool closed = true;
 };
 
+// The signals of a semi-automatic block (StretchTrack::semi_automatic, LineBlock), from the desk of one of the two
+// stations. As the dispatchers among the testers have it (2026-11-22, 2026-12-11): the exit signal opens only by the
+// neighbour's consent, once; from then on the stretch is closed for both until the receiving station gives the arrival,
+// which it can once the train is off the stretch. An exit signal closed again with no train gone leaves it closed too:
+// the artificial arrival, a responsible command, frees it. Where nobody sits the server answers for the station.
+enum class BlockSignal : std::uint8_t {
+    ask,                // «Запрос согласия»: by the station that wants to send (a talk by the telephone, on the real ones)
+    consent,            // «Дача согласия»: by the station that will receive, asked or not
+    withdraw,           // «Отмена согласия»: its own consent back, or the asked one refused, or its own asking dropped
+    arrival,            // «Дача прибытия»: by the station that has received the train
+    artificial_arrival, // «Искусственное прибытие», responsible: the same with no train arrived
+};
+struct SendBlockSignal {
+    StretchId stretch = StretchId::none;
+    std::uint8_t track = 0;
+    StationId station = StationId::none; // whose desk it is given from: one of the stretch's two
+    BlockSignal signal = BlockSignal::ask;
+};
+
 // New kinds go to the end: a confirmation's hash holds a kind's place here.
 using CommandBody = std::variant<SetRoute, CancelRoute, ArtificialRelease, ThrowSwitch, Block, Invitation, ChangeDirection,
                                  GiveConsent, CloseTrack, SetAutoWorking, Handover, RequestControl, AcceptControl, Reopen,
-                                 ShuntBeyond, ConsentBeyond, CloseCrossing>;
+                                 ShuntBeyond, ConsentBeyond, CloseCrossing, SendBlockSignal>;
 
 struct Command {
     std::uint64_t id = 0;

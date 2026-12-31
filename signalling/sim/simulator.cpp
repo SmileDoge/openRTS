@@ -345,6 +345,13 @@ struct Simulator::Impl {
         bool refusal = false; // a refused consent, else a change asked
     };
     std::vector<HandCommand> hand_pending;
+    // A bot ДСП's artificial arrival checked once, its second step for the next tick: the stretch's track, the bot, the token.
+    struct BotArrival {
+        std::pair<std::uint16_t, std::uint8_t> key;
+        std::uint32_t user = 0;
+        std::uint64_t token = 0;
+    };
+    std::vector<BotArrival> bot_arrivals;
     // The trains waiting to depart onto a stretch's track by a route the automation sets, at the
     // stations it runs: by the track and the way (the stretch's track, its index, the direction),
     // the tick the first of them was seen waiting (rules 14).
@@ -1488,6 +1495,9 @@ struct Simulator::Impl {
             hand_pending.push_back({c.id, {static_cast<std::uint16_t>(d->stretch), d->track}, false});
         else if (const auto* g = std::get_if<GiveConsent>(&c.body); g && !g->on && fits(g->stretch, g->track))
             hand_pending.push_back({c.id, {static_cast<std::uint16_t>(g->stretch), g->track}, true});
+        // The same by a semi-automatic block: a consent asked or given, one refused or taken back.
+        else if (const auto* b = std::get_if<SendBlockSignal>(&c.body); b && fits(b->stretch, b->track) && b->signal <= BlockSignal::withdraw)
+            hand_pending.push_back({c.id, {static_cast<std::uint16_t>(b->stretch), b->track}, b->signal == BlockSignal::withdraw});
     }
     // The interlocking did them (a refused command changes nothing): the automation keeps off.
     void hand_done(const TickOutput& output, const Tick now) {
@@ -1502,6 +1512,34 @@ struct Simulator::Impl {
                 }
             }
         hand_pending.clear();
+        for (const auto& ask : bot_asks)
+            for (const auto& reply : output.replies)
+                if (reply.command == ask.token && reply.outcome == Outcome::needs_confirmation)
+                    bot_arrivals.push_back({ask.key, ask.user, reply.confirm_token});
+        bot_asks.clear();
+    }
+    std::vector<BotArrival> bot_asks; // this step's first steps of them: `token` is the command's number
+
+    // What a bot ДСП does by a semi-automatic block (StretchTrack::semi_automatic): it gives the consent it is asked for,
+    // the arrival of a train that is in, and the artificial one where the departure was cancelled with no train gone.
+    void bot_block(const StretchId id, const std::uint8_t k) {
+        const auto& st = world.state();
+        const auto& t = st.stretches[ix(id)][k];
+        const auto key = std::pair{static_cast<std::uint16_t>(id), k};
+        const int way = t.asked != 0 && !t.taken() ? t.asked : t.dir;
+        const auto receiver = way > 0 ? in.at(id).b : in.at(id).a;
+        const auto& s = st.stations[ix(receiver)];
+        if (s.control != Control::dsp || s.user < dsp_bot_user) return;
+        const Actor actor{s.user, 0, Role::dsp};
+        if (t.asked != 0 && !t.taken()) return bot(actor, SendBlockSignal{id, k, receiver, BlockSignal::consent});
+        if (t.block == LineBlock::arrived) return bot(actor, SendBlockSignal{id, k, receiver, BlockSignal::arrival});
+        if (t.block != LineBlock::sent) return;
+        for (const auto& inst : st.routes) {
+            const auto& r = in.at(inst.route);
+            if (inst.phase != Phase::waiting && r.cls == RouteClass::departure && r.stretch == id && r.stretch_track == k) return;
+        }
+        bot_asks.push_back({key, s.user, next_command});
+        bot(actor, SendBlockSignal{id, k, receiver, BlockSignal::artificial_arrival});
     }
 
     void bot(const Actor& actor, CommandBody body) {
@@ -1514,6 +1552,17 @@ struct Simulator::Impl {
 
     void bots(Tick now) {
         const auto& st = world.state();
+        for (const auto& a : std::exchange(bot_arrivals, {})) {
+            const auto id = static_cast<StretchId>(a.key.first);
+            const int dir = st.stretches[a.key.first][a.key.second].dir;
+            Command c;
+            c.id = next_command++;
+            c.actor = Actor{a.user, 0, Role::dsp};
+            c.body = SendBlockSignal{id, a.key.second, dir > 0 ? in.at(id).b : in.at(id).a, BlockSignal::artificial_arrival};
+            c.confirm = a.token;
+            c.reason = tr("the departure was cancelled");
+            world.submit(std::move(c));
+        }
         // «Выезд за входной»: the bot ДНЦ gives its consent, once for each request.
         for (const auto& inst : st.routes) {
             if (!inst.consent_wanted) continue;
@@ -1645,14 +1694,16 @@ struct Simulator::Impl {
                 if (r.start != sig || r.kind != RouteKind::train || r.cls != RouteClass::departure || r.stretch == StretchId::none) continue;
                 if (!shared(r.stretch, r.stretch_track)) continue;
                 const auto& t = st.stretches[ix(r.stretch)][r.stretch_track];
-                if (t.dir == r.end_dir()) {
+                const bool semi = in.at(r.stretch).tracks[r.stretch_track].semi_automatic;
+                if (semi ? t.consent_for(r.end_dir()) : t.dir == r.end_dir()) {
                     if (try_route(actor, r, false)) return;
                     continue;
                 }
                 const auto key = std::pair{static_cast<std::uint16_t>(r.stretch), r.stretch_track};
                 if (!may_ask(r.stretch, r.stretch_track, r.end_dir())) return;
                 ask_after[key] = now + ask_again;
-                bot(actor, ChangeDirection{r.stretch, r.stretch_track});
+                if (semi) bot(actor, SendBlockSignal{r.stretch, r.stretch_track, id, BlockSignal::ask});
+                else bot(actor, ChangeDirection{r.stretch, r.stretch_track});
                 return;
             }
         };
@@ -1730,7 +1781,7 @@ struct Simulator::Impl {
         // ways run on, by its direction).
         const auto sendable = [&](const Route& r) {
             return r.cls == RouteClass::departure && r.kind == RouteKind::train && r.stretch != StretchId::none &&
-                   (!r.wrong_track || (whole_line && shared(r.stretch, r.stretch_track)));
+                   (!r.wrong_track || (whole_line && shared(r.stretch, r.stretch_track)) || in.at(r.stretch).tracks[r.stretch_track].semi_automatic);
         };
         // The trains waiting to depart (rules 14): at an exit signal of a station the automation runs (in
         // a whole line at a route signal too: a big station's park), running its way, no route set from
@@ -1782,7 +1833,9 @@ struct Simulator::Impl {
         const auto may_ask = [&](const StretchId id, const std::uint8_t k, const int sends) {
             const auto key = std::pair{static_cast<std::uint16_t>(id), k};
             const auto& t = st.stretches[ix(id)][k];
-            if (t.dir == sends || t.asked != 0 || t.changing_until != 0) return false;
+            if (in.at(id).tracks[k].semi_automatic) {
+                if (t.taken() || t.asked != 0 || t.consent_for(sends)) return false;
+            } else if (t.dir == sends || t.asked != 0 || t.changing_until != 0) return false;
             if (ask_after.contains(key) || hand_holds.contains(key)) return false;
             if (!waits.contains({static_cast<std::uint16_t>(id), k, static_cast<std::int8_t>(sends)})) return false;
             if (!track_free(id, k)) return false;
@@ -1894,7 +1947,8 @@ struct Simulator::Impl {
                     for (const bool straight : {true, false}) {
                         for (const auto id : station.routes) {
                             const auto& r = in.at(id);
-                            if (done || r.start != sig || r.kind != RouteKind::train || r.wrong_track || r.diverging == straight) continue;
+                            const bool semi = r.cls == RouteClass::departure && r.stretch != StretchId::none && in.at(r.stretch).tracks[r.stretch_track].semi_automatic;
+                            if (done || r.start != sig || r.kind != RouteKind::train || (r.wrong_track && !semi) || r.diverging == straight) continue;
                             if (through && !straight) continue;
                             done = try_route(actor, r, through);
                         }
@@ -1905,17 +1959,18 @@ struct Simulator::Impl {
             // A track of its stretches that this station sends by and that runs the other way: asked back
             // for a train of its own that waits to depart onto it (rules 14; under rules 1 to 13 at once,
             // as soon as the track was free, a train or none).
-            for (const auto id : {station.left, station.right}) {
-                if (id == StretchId::none) continue;
+            for (const auto id : in.stretches_of(static_cast<StationId>(i))) {
                 const auto& stretch = in.at(id);
                 const std::int8_t sends = stretch.a == static_cast<StationId>(i) ? std::int8_t{+1} : std::int8_t{-1};
                 for (std::size_t k = 0; k < stretch.tracks.size(); ++k) {
                     const auto key = std::pair{static_cast<std::uint16_t>(id), static_cast<std::uint8_t>(k)};
                     // A whole line: a track both ways run on is asked from its exit signal (whole_station).
                     if (whole_line && shared(id, static_cast<std::uint8_t>(k))) continue;
-                    if (stretch.tracks[k].normal_dir != sends || !may_ask(id, static_cast<std::uint8_t>(k), sends)) continue;
+                    const bool semi = stretch.tracks[k].semi_automatic; // both ways, each train by a consent
+                    if ((!semi && stretch.tracks[k].normal_dir != sends) || !may_ask(id, static_cast<std::uint8_t>(k), sends)) continue;
                     ask_after[key] = now + ask_again;
-                    bot(actor, ChangeDirection{id, static_cast<std::uint8_t>(k)});
+                    if (semi) bot(actor, SendBlockSignal{id, static_cast<std::uint8_t>(k), static_cast<StationId>(i), BlockSignal::ask});
+                    else bot(actor, ChangeDirection{id, static_cast<std::uint8_t>(k)});
                 }
             }
         }
@@ -1923,6 +1978,10 @@ struct Simulator::Impl {
         for (std::size_t i = 0; i < in.stretches.size(); ++i)
             for (std::size_t k = 0; k < in.stretches[i].tracks.size(); ++k) {
                 const auto& t = st.stretches[i][k];
+                if (in.stretches[i].tracks[k].semi_automatic) {
+                    bot_block(static_cast<StretchId>(i), static_cast<std::uint8_t>(k));
+                    continue;
+                }
                 if (t.asked == 0 || t.changing_until != 0) continue;
                 const auto sender = t.dir > 0 ? in.stretches[i].a : in.stretches[i].b;
                 if (sender == StationId::none) continue;
@@ -2133,6 +2192,18 @@ struct Simulator::Impl {
             }
             canon::put(v, "hand_holds", std::move(holds));
         }
+        if (!bot_arrivals.empty()) {
+            Value list = canon::array();
+            for (const auto& a : bot_arrivals) {
+                Value one = canon::array();
+                one.items.push_back(canon::text(in.stretches[a.key.first].name));
+                one.items.push_back(canon::text(in.stretches[a.key.first].tracks[a.key.second].name));
+                one.items.push_back(canon::number(a.user));
+                one.items.push_back(canon::hex(a.token));
+                list.items.push_back(std::move(one));
+            }
+            canon::put(v, "bot_arrivals", std::move(list));
+        }
         if (!waits.empty()) {
             Value list = canon::array();
             for (const auto& [key, since] : waits) {
@@ -2297,6 +2368,16 @@ struct Simulator::Impl {
                 if (!one.is_array() || one.items.size() != 4) continue;
                 if (const auto key = track_key(one))
                     hand_holds[*key] = HandHold{static_cast<Tick>(canon::integer(&one.items[2])), canon::integer(&one.items[3]) != 0};
+            }
+        if (const Value* list = v.find("bot_arrivals"); list && list->is_array())
+            for (const auto& one : list->items) {
+                if (!one.is_array() || one.items.size() != 4) continue;
+                BotArrival a;
+                if (const auto key = track_key(one); key && canon::read_hex(&one.items[3], a.token)) {
+                    a.key = *key;
+                    a.user = static_cast<std::uint32_t>(canon::integer(&one.items[2]));
+                    bot_arrivals.push_back(a);
+                }
             }
         if (const Value* list = v.find("waits"); list && list->is_array())
             for (const auto& one : list->items) {

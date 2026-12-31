@@ -143,6 +143,9 @@ template <class T> bool contains(const std::vector<T>& list, const T& value) {
 World::Impl::Impl(std::shared_ptr<const Infrastructure> infrastructure, const Settings& s, std::uint64_t seed, std::shared_ptr<const AspectTable> table)
     : infra(std::move(infrastructure)), in(*infra), settings(s), aspects(table ? std::move(table) : AspectTable::built_in(), in), st(initial_state(in)), rng(seed) {
     st.epoch = random() | 1u;
+    for (std::size_t i = 0; i < in.stretches.size(); ++i)
+        for (std::size_t t = 0; t < in.stretches[i].tracks.size(); ++t)
+            if (in.stretches[i].tracks[t].semi_automatic) semi.emplace_back(static_cast<StretchId>(i), static_cast<std::uint8_t>(t));
 }
 
 std::uint64_t World::Impl::random() {
@@ -687,11 +690,15 @@ bool World::Impl::may_open(const RouteInstance& inst, Reason& why) const {
         }
     if (r.cls == RouteClass::departure && r.stretch != StretchId::none) {
         const auto& t = st.stretches[ix(r.stretch)][r.stretch_track];
-        if (t.changing_until != 0) {
+        if (semi_automatic(r.stretch, r.stretch_track)) {
+            if (const auto against = block_against(r, &inst)) {
+                why = *against;
+                return false;
+            }
+        } else if (t.changing_until != 0) {
             why = Reason{ReasonCode::stretch_changing, ref(r.stretch, r.stretch_track), {}, -1, true};
             return false;
-        }
-        if (t.dir != r.end_dir()) {
+        } else if (t.dir != r.end_dir()) {
             why = Reason{ReasonCode::stretch_direction, ref(r.stretch, r.stretch_track), {}, -1, true};
             return false;
         }
@@ -776,7 +783,7 @@ bool invitation_light(const Signal& signal) { return signal.lenses.empty() || si
 bool World::Impl::invitation_out(const Route& r) const {
     if (r.cls != RouteClass::departure || r.stretch == StretchId::none) return true;
     const auto& stretch = in.at(r.stretch);
-    if (stretch.tracks.size() < 2 || r.stretch_track >= stretch.tracks.size()) return false;
+    if (stretch.tracks.size() < 2 || r.stretch_track >= stretch.tracks.size() || semi_automatic(r.stretch, r.stretch_track)) return false;
     if (stretch.a == StationId::none || stretch.b == StationId::none) return true;
     for (const auto id : stretch.tracks[r.stretch_track].signals)
         if (in.at(id).kind == SignalKind::block && !in.at(id).through) return true;
@@ -833,6 +840,7 @@ void World::Impl::signals() {
                 inst.why = {};
                 touch(inst);
                 opened.push_back(inst.id);
+                block_sent(inst);
             }
         } else if (!can) {
             if (inst.signal_open) {
@@ -863,6 +871,10 @@ void World::Impl::signals() {
         const auto& r = in.at(inst->route);
         say(JournalKind::event, r.station,
             trf("Signal %s is open: %s", in.at(r.start).name.c_str(), aspect_words(st.signals[ix(r.start)].shown)));
+        if (r.cls == RouteClass::departure && semi_automatic(r.stretch, r.stretch_track))
+            say(JournalKind::event, StationId::none,
+                trf("The stretch is closed by the departure until station %s gives the arrival: %s", in.at(receives(r.stretch, r.end_dir())).name.c_str(),
+                    name_of(ref(r.stretch, r.stretch_track), in, &st).c_str()));
     }
 }
 
@@ -901,6 +913,7 @@ void World::tick(const Field& field, TickOutput& out) {
     ++m.st.tick;
     m.field(field);
     m.progress();
+    m.line_blocks();
     m.retry_waiting();
     const auto inbox = std::move(m.inbox);
     m.inbox.clear();

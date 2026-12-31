@@ -2,6 +2,8 @@
 // each frame, and the dispatcher's clicks made into commands.
 
 #include <openrts/dispatch/desk.hpp>
+
+#include "line_block.hpp"
 #include <openrts/dispatch/sounds.hpp>
 
 #include <openrts/signalling/reasons.hpp>
@@ -877,6 +879,12 @@ void Desk::click(const diagram::Pick& pick) {
         }
         const auto& t = st.stretches[ix(s.stretch)][s.stretch_track];
         const auto& stretch = in.at(s.stretch);
+        if (stretch.tracks[s.stretch_track].semi_automatic) {
+            // What the station has to answer first, else the neighbour's consent.
+            const auto view = line_block_view(t, stretch.a == station_ ? +1 : -1);
+            ready(sg::SendBlockSignal{s.stretch, s.stretch_track, station_, view.ours || view.receiving ? view.second.signal : view.first.signal});
+            return;
+        }
         const auto sender = t.dir > 0 ? stretch.a : stretch.b;
         if (t.asked != 0 && sender == station_) ready(sg::GiveConsent{s.stretch, s.stretch_track, true});
         else ready(sg::ChangeDirection{s.stretch, s.stretch_track});
@@ -1036,6 +1044,13 @@ void Desk::act(const std::string& action) {
             set_directive(Directive::direction);
             ready(sg::GiveConsent{static_cast<sg::StretchId>(s), static_cast<std::uint8_t>(t), on != 0});
         }
+    } else if (const auto k17 = after("desk.lineblock:")) {
+        if (const auto b = block_action(*k17); b && b->stretch < in.stretches.size() && b->track < in.stretches[b->stretch].tracks.size()) {
+            const sg::SendBlockSignal body{static_cast<sg::StretchId>(b->stretch), static_cast<std::uint8_t>(b->track), station_, b->signal};
+            if (b->signal == sg::BlockSignal::artificial_arrival) return send(body); // its own window asks for the reason
+            set_directive(Directive::direction);
+            ready(body);
+        }
     } else if (const auto k16 = after("desk.crossing:")) {
         std::size_t road = 0, on = 0;
         if (pair_of(*k16, road, on) && road < in.road_crossings.size()) {
@@ -1150,6 +1165,17 @@ std::vector<Desk::Act> Desk::acts(const diagram::Pick& pick) const {
             const auto& stretch = in.at(info.stretch);
             const auto sender = t.dir > 0 ? stretch.a : stretch.b;
             const std::string ids = std::to_string(ix(info.stretch)) + ":" + std::to_string(info.stretch_track);
+            if (stretch.tracks[info.stretch_track].semi_automatic) {
+                const auto view = line_block_view(t, stretch.a == station_ ? +1 : -1);
+                const auto item = [&](const LineBlockView::Button& b) {
+                    add(b.text, "desk.lineblock:" + ids + ":" + block_signal_word(b.signal), !b.can, b.can ? "" : view.word);
+                };
+                item(view.first);
+                item(view.second);
+                if (view.ours && !view.closed) add(tr("Refuse the consent"), "desk.lineblock:" + ids + ":withdraw");
+                if (view.artificial) add(tr("Artificial arrival (responsible)"), "desk.lineblock:" + ids + ":artificial_arrival", false, {}, true);
+                break;
+            }
             const bool asked_of_us = t.asked != 0 && t.changing_until == 0 && sender == station_;
             add(tr("Change the stretch's direction"), "desk.dir:" + ids, sender == station_ || t.asked != 0 || t.changing_until != 0,
                 sender == station_ ? tr("this station sends on it already") : t.asked != 0 ? tr("a change waits for consent") : "");
@@ -1248,7 +1274,10 @@ void Desk::build_state() {
         if (stub.farther) {
             const auto& stretch = in.at(stub.stretch);
             const auto& blocks = stretch.tracks[stub.track].sections;
-            live.stretch_controls[stub.name] = {dir, (track.dir > 0 ? stretch.a : stretch.b) != station_,
+            if (stretch.tracks[stub.track].semi_automatic) {
+                const auto view = line_block_view(track, stretch.a == station_ ? +1 : -1);
+                live.stretch_controls[stub.name] = {dir, view.receiving, view.closed, view.ours || view.waits, view.idle};
+            } else live.stretch_controls[stub.name] = {dir, (track.dir > 0 ? stretch.a : stretch.b) != station_,
                                                 std::any_of(blocks.begin(), blocks.end(), [&](const sg::SectionId s) { return st.sections[ix(s)].occupancy != sg::Occupancy::free; }),
                                                 track.changing_until != 0 || track.asked != 0};
         }
@@ -1606,15 +1635,25 @@ void Desk::build_hint() {
     }
     if (mine) {
         // A neighbour asks for a stretch's direction: this station sends there now, its consent is needed.
-        for (const auto id : {in.at(station_).left, in.at(station_).right}) {
-            if (id == sg::StretchId::none) continue;
+        for (const auto id : in.stretches_of(station_)) {
             const auto& stretch = in.at(id);
             for (std::size_t k = 0; k < stretch.tracks.size(); ++k) {
                 const auto& t = st.stretches[ix(id)][k];
-                if (t.asked == 0 || t.changing_until != 0) continue;
-                if ((t.dir > 0 ? stretch.a : stretch.b) != station_) continue;
                 const auto other = stretch.a == station_ ? stretch.b : stretch.a;
                 const std::string ids = std::to_string(ix(id)) + ":" + std::to_string(k);
+                if (stretch.tracks[k].semi_automatic) {
+                    const auto view = line_block_view(t, stretch.a == station_ ? +1 : -1);
+                    if (!view.ours || other == sg::StationId::none) continue;
+                    strip(view.closed ? tr("The train has arrived:") : tr("The consent is asked:"),
+                          view.closed ? trf("from %s by track %s; give the arrival when it is in as a whole", in.at(other).name.c_str(), stretch.tracks[k].name.c_str())
+                                      : trf("%s wants to send by track %s; your consent is needed", in.at(other).name.c_str(), stretch.tracks[k].name.c_str()),
+                          Tone::warn);
+                    console.hint_items.push_back(button(view.second.text, "desk.lineblock:" + ids + ":" + block_signal_word(view.second.signal)));
+                    if (!view.closed) console.hint_items.push_back(button(tr("Refuse the consent"), "desk.lineblock:" + ids + ":withdraw"));
+                    return;
+                }
+                if (t.asked == 0 || t.changing_until != 0) continue;
+                if ((t.dir > 0 ? stretch.a : stretch.b) != station_) continue;
                 strip(tr("A change of direction is asked:"),
                       other == sg::StationId::none ? trf("track %s of the stretch", stretch.tracks[k].name.c_str())
                                                    : trf("%s wants to send by track %s; your consent is needed", in.at(other).name.c_str(), stretch.tracks[k].name.c_str()),
@@ -1999,6 +2038,11 @@ void Desk::build_object() {
             const auto& t = st.stretches[ix(info.stretch)][info.stretch_track];
             prop(tr("Stretch"), trf("%s, track %s", stretch.name.c_str(), stretch.tracks[info.stretch_track].name.c_str()));
             const auto to = t.dir > 0 ? stretch.b : stretch.a;
+            if (stretch.tracks[info.stretch_track].semi_automatic) {
+                const auto view = line_block_view(t, stretch.a == station_ ? +1 : -1);
+                prop(tr("Semi-automatic block"), view.word, view.tone);
+                break;
+            }
             prop(tr("Direction"), to == sg::StationId::none ? std::string(tr("to the line's end")) : trf("towards %s", in.at(to).name.c_str()));
             if (t.changing_until != 0) prop(tr("Change"), tr("the direction is changing"), Tone::warn);
             else if (t.asked != 0) prop(tr("Change"), tr("a change waits for consent"), Tone::warn);
@@ -2142,7 +2186,10 @@ void Desk::build(const double time) {
         if (id == sg::StretchId::none) return;
         const auto& stretch = in.at(id);
         StretchCells c;
-        c.title = trf("Stretch %s (automatic block on each track)", stretch.name.c_str());
+        const bool semi = std::any_of(stretch.tracks.begin(), stretch.tracks.end(), [](const sg::StretchTrack& t) { return t.semi_automatic; });
+        const bool whole = std::all_of(stretch.tracks.begin(), stretch.tracks.end(), [](const sg::StretchTrack& t) { return t.semi_automatic; });
+        c.title = semi ? whole ? trf("Stretch %s (semi-automatic block)", stretch.name.c_str()) : trf("Stretch %s", stretch.name.c_str())
+                       : trf("Stretch %s (automatic block on each track)", stretch.name.c_str());
         c.right = right;
         // The way to a works or a depot (StationCut::access) has no direction to change and no consent to give, so no
         // row (found 2026-12-29: Немцово's «Перегон Немцово — конец линии» listed «п/п Мебельный комбинат» and
@@ -2180,6 +2227,33 @@ void Desk::build(const double time) {
                 row.confirm_consent = consent && consent->on && consent->stretch == id && consent->track == k;
                 if (row.confirm_change) row.change_action = "desk.confirm";
                 if (row.confirm_consent) row.consent_action = "desk.confirm";
+            }
+            if (stretch.tracks[k].semi_automatic) {
+                const auto view = line_block_view(t, stretch.a == station_ ? +1 : -1);
+                row.semi = true;
+                row.idle = view.idle;
+                row.receiving = view.receiving;
+                row.busy = row.busy || view.closed;
+                row.pending = view.ours ? "consent" : view.waits ? "wait" : "";
+                row.word = view.word;
+                row.word_tone = view.tone;
+                const auto* sent = pending_.command ? std::get_if<sg::SendBlockSignal>(&*pending_.command) : nullptr;
+                if (sent && (sent->stretch != id || sent->track != k)) sent = nullptr;
+                const auto lay = [&](const LineBlockView::Button& b, std::string& text, std::string& action, bool& can, bool& confirm) {
+                    text = b.text;
+                    can = b.can;
+                    confirm = sent && sent->signal == b.signal;
+                    action = confirm ? "desk.confirm" : "desk.lineblock:" + ids + ":" + block_signal_word(b.signal);
+                };
+                lay(view.first, row.first, row.change_action, row.can_change, row.confirm_change);
+                lay(view.second, row.second, row.consent_action, row.can_consent, row.confirm_consent);
+                if (view.artificial) {
+                    StretchKey none;
+                    none.text = trf("track %s: no train has arrived", stretch.tracks[k].name.c_str());
+                    none.button = tr("Artificial arrival…");
+                    none.action = "desk.lineblock:" + ids + ":artificial_arrival";
+                    c.keys.push_back(std::move(none));
+                }
             }
             c.tracks.push_back(std::move(row));
             // The track's key-staff, where a move out past this station's entry signal of the track needs one.
@@ -2234,6 +2308,9 @@ void Desk::build(const double time) {
     const bool turned = left >= 0 && right <= 0 && left != right;
     cells(turned ? station.right : station.left, false);
     cells(turned ? station.left : station.right, true);
+    // A junction station's others (Pavlovsk's Данилово: Новоданилово, Краснодарская and Павловск-III).
+    for (const auto id : in.stretches_of(station_))
+        if (id != station.left && id != station.right) cells(id, side_of(id) > 0);
 }
 
 // ------------------------------------------------------------ the windows
@@ -2275,6 +2352,9 @@ void Desk::confirm_window() {
                               [&](const sg::ThrowSwitch&) { reasons = {tr("a false occupancy of the switch section")}; },
                               [&](const sg::Invitation&) { reasons = {tr("the signal's fault"), tr("a false occupancy of a section"), tr("a switch's fault")}; },
                               [&](const sg::CloseTrack&) { reasons = {tr("the works are finished")}; },
+                              [&](const sg::SendBlockSignal&) {
+                                  reasons = {tr("the departure was cancelled"), tr("the train has come back to the station it left"), tr("a false occupancy")};
+                              },
                               [&](const sg::ShuntBeyond&) {
                                   reasons = {tr("the consist does not fit before the entry signal"), tr("a move to another yard over the stretch's track"),
                                              tr("a siding on the stretch")};

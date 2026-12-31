@@ -73,7 +73,9 @@ bool lets_past(const Infrastructure& in, const State& st, const SignalId id, con
     if (s.kind == SignalKind::block) {
         if (s.stretch == StretchId::none) return false;
         const auto& t = st.stretches[ix(s.stretch)][s.stretch_track];
-        return t.dir == s.dir && t.changing_until == 0 && block_past(st, s) == 0;
+        // The distant signals of a semi-automatic block burn whatever way the consent is given for.
+        const bool ours = in.at(s.stretch).tracks[s.stretch_track].semi_automatic || (t.dir == s.dir && t.changing_until == 0);
+        return ours && block_past(st, s) == 0;
     }
     return inst && inst->signal_open && in.at(inst->route).kind == RouteKind::train;
 }
@@ -115,6 +117,7 @@ struct SignalNow {
         case Fact::border: return s.stretch == StretchId::none ? 2 : yes(s.through);
         case Fact::direction: {
             if (s.stretch == StretchId::none) return 0;
+            if (in.at(s.stretch).tracks[s.stretch_track].semi_automatic) return 0;
             const auto& t = st.stretches[ix(s.stretch)][s.stretch_track];
             return t.changing_until != 0 ? 2 : yes(t.dir != s.dir);
         }

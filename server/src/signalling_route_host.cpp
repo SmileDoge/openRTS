@@ -823,7 +823,7 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
                 for (const auto& reason : preview.reasons) {
                     (reason.waits ? wait : stop).push_back(reason);
                     if (reason.code == sg::ReasonCode::section_occupied && a.block == 0) a.block = 2;
-                    if (reason.code == sg::ReasonCode::stretch_direction && r.stretch != sg::StretchId::none)
+                    if ((reason.code == sg::ReasonCode::stretch_direction || reason.code == sg::ReasonCode::no_consent) && r.stretch != sg::StretchId::none)
                         l.turns.push_back({r.stretch, r.stretch_track, static_cast<std::int8_t>(r.end_dir()), id, 0});
                 }
                 if (!stop.empty()) hard += (hard.empty() ? "" : "; ") + trf("route %s: %s", r.name.c_str(), sg::describe(stop, in, &st).c_str());
@@ -872,13 +872,19 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
         const auto& st = state();
         t.again = ticks + direction_again;
         const auto& track = st.stretches[ix(t.stretch)][t.track];
-        if (track.dir == t.dir || track.asked != 0 || track.changing_until != 0) return;
+        const bool semi = in.at(t.stretch).tracks[t.track].semi_automatic;
+        if (semi ? track.taken() || track.asked != 0 || track.consent_for(t.dir) : track.dir == t.dir || track.asked != 0 || track.changing_until != 0) return;
         if (in.at(t.stretch).tracks[t.track].one_way) return;
         for (const auto sec : in.at(t.stretch).tracks[t.track].sections)
             if (st.sections[ix(sec)].occupancy != sg::Occupancy::free) return;
         for (const auto& inst : st.routes) {
             const auto& r = in.at(inst.route);
             if (inst.phase != sg::Phase::waiting && r.cls == sg::RouteClass::departure && r.stretch == t.stretch && r.stretch_track == t.track) return;
+        }
+        if (semi) {
+            (void)submit(sg::SendBlockSignal{t.stretch, t.track, t.dir > 0 ? in.at(t.stretch).a : in.at(t.stretch).b, sg::BlockSignal::ask},
+                         trf("%s, the neighbour's consent for its route", way_label(t.way).c_str()));
+            return;
         }
         (void)submit(sg::ChangeDirection{t.stretch, t.track},
                      trf("%s, the direction of the stretch for its route", way_label(t.way).c_str()));
@@ -1028,7 +1034,10 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
     // The directions the ways' departures still wait for.
     void step_ways() {
         const auto& st = state();
-        std::erase_if(turns, [&](const Turn& t) { return !ways.contains(t.way) || st.stretches[ix(t.stretch)][t.track].dir == t.dir; });
+        std::erase_if(turns, [&](const Turn& t) {
+            const auto& track = st.stretches[ix(t.stretch)][t.track];
+            return !ways.contains(t.way) || (infra().at(t.stretch).tracks[t.track].semi_automatic ? track.consent_for(t.dir) : track.dir == t.dir);
+        });
         for (auto& t : turns)
             if (ticks >= t.again) ask_turn(t);
     }

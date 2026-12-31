@@ -58,7 +58,8 @@ bool let_track_go(const Route& r, const RouteInstance& inst) {
 bool responsible(const CommandBody& body) {
     return std::visit(overloaded{[](const ArtificialRelease&) { return true; }, [](const ThrowSwitch& c) { return c.auxiliary; },
                                  [](const Invitation& c) { return !c.held; }, [](const CloseTrack& c) { return !c.closed; },
-                                 [](const ShuntBeyond&) { return true; }, [](const auto&) { return false; }},
+                                 [](const ShuntBeyond&) { return true; }, [](const SendBlockSignal& c) { return c.signal == BlockSignal::artificial_arrival; },
+                                 [](const auto&) { return false; }},
                       body);
 }
 
@@ -109,6 +110,12 @@ std::uint64_t body_hash(const CommandBody& body, const Infrastructure&) {
                           [&](const ShuntBeyond& c) {
                               h.add(static_cast<std::uint64_t>(ix(c.start)));
                               h.add(static_cast<std::uint64_t>(ix(c.entry)));
+                          },
+                          [&](const SendBlockSignal& c) {
+                              h.add(static_cast<std::uint64_t>(ix(c.stretch)));
+                              h.add(static_cast<std::uint64_t>(c.track));
+                              h.add(static_cast<std::uint64_t>(ix(c.station)));
+                              h.add(static_cast<std::uint64_t>(c.signal));
                           },
                           [](const auto&) {}},
                body);
@@ -200,6 +207,16 @@ std::string describe(const CommandBody& body, const Infrastructure& in, const St
             [&](const CloseCrossing& c) {
                 const auto name = known(c.road, in.road_crossings) ? in.at(c.road).name : std::string("?");
                 return c.closed ? trf("Closing of level crossing %s (ЗП)", name.c_str()) : trf("Opening of level crossing %s (ОП)", name.c_str());
+            },
+            [&](const SendBlockSignal& c) {
+                const auto name = name_of(ref(c.stretch, c.track), in, &st);
+                switch (c.signal) {
+                case BlockSignal::ask: return trf("Asking for the consent: %s", name.c_str());
+                case BlockSignal::consent: return trf("Giving the consent: %s", name.c_str());
+                case BlockSignal::withdraw: return trf("Cancelling the consent: %s", name.c_str());
+                case BlockSignal::arrival: return trf("Giving the arrival: %s", name.c_str());
+                default: return trf("Artificial arrival: %s", name.c_str());
+                }
             },
         },
         body);
@@ -333,7 +350,11 @@ void World::Impl::check(const Route& r, bool invitation, RouteInstanceId self, s
         crossing_obstacles(r, static_cast<RouteId>(&r - in.routes.data()), invitation, self, reasons);
     if (r.cls == RouteClass::departure && r.stretch != StretchId::none) {
         const auto& t = st.stretches[ix(r.stretch)][r.stretch_track];
-        if (t.changing_until != 0) reasons.push_back(reason(ReasonCode::stretch_changing, ref(r.stretch, r.stretch_track), {}, true));
+        if (semi_automatic(r.stretch, r.stretch_track)) {
+            // A signal that has opened by its consent is opened once: `self` is looked at by may_open.
+            const auto* own = self == RouteInstanceId::none ? nullptr : st.instance(self);
+            if (const auto against = block_against(r, own)) reasons.push_back(*against);
+        } else if (t.changing_until != 0) reasons.push_back(reason(ReasonCode::stretch_changing, ref(r.stretch, r.stretch_track), {}, true));
         else if (t.dir != r.end_dir()) reasons.push_back(reason(ReasonCode::stretch_direction, ref(r.stretch, r.stretch_track), {}, true));
         // A shunting move is let out onto that track past an entry signal: no train goes there.
         if (const auto* out = beyond_over(r.stretch, r.stretch_track, self))
@@ -411,7 +432,10 @@ void World::Impl::beyond_obstacles(const Route& r, RouteInstanceId self, std::ve
     if (section.stretch == StretchId::none) return;
     const auto subject = ref(section.stretch, section.stretch_track);
     const auto& t = st.stretches[ix(section.stretch)][section.stretch_track];
-    if (t.changing_until != 0 || t.asked != 0) reasons.push_back(reason(ReasonCode::stretch_changing, subject));
+    if (semi_automatic(section.stretch, section.stretch_track)) {
+        if (t.taken()) reasons.push_back(reason(ReasonCode::waits_arrival, subject, ref(receives(section.stretch, t.dir))));
+        else if (t.block == LineBlock::consent) reasons.push_back(reason(ReasonCode::consent_stands, subject, ref(receives(section.stretch, t.dir))));
+    } else if (t.changing_until != 0 || t.asked != 0) reasons.push_back(reason(ReasonCode::stretch_changing, subject));
     // The key-staff is withdrawn while the whole track of the stretch is free.
     if (beyond_kind(in, st, r.end_signal) == BeyondKind::staff && !occupied(sec))
         for (const auto other : in.at(section.stretch).tracks[section.stretch_track].sections)
@@ -655,6 +679,7 @@ StationId World::Impl::station_of(const CommandBody& body) const {
             [&](const ShuntBeyond& c) { return known(c.start, in.signals) ? in.at(c.start).station : StationId::none; },
             [&](const ConsentBeyond& c) { return of_instance(c.instance); },
             [&](const CloseCrossing& c) { return known(c.road, in.road_crossings) ? in.at(c.road).station : StationId::none; },
+            [&](const SendBlockSignal& c) { return known(c.station, in.stations) ? c.station : StationId::none; },
         },
         body);
 }
@@ -664,6 +689,7 @@ std::uint32_t World::Impl::rev_of(const ObjectRef& object) const {
     case ObjectRef::section: return st.sections[object.id].rev;
     case ObjectRef::sw: return st.switches[object.id].rev;
     case ObjectRef::signal: return st.signals[object.id].rev;
+    case ObjectRef::stretch: return st.stretches[object.id][object.track].rev;
     default: return 0;
     }
 }
@@ -693,6 +719,7 @@ void World::Impl::touched(const CommandBody& body, std::vector<std::pair<ObjectR
                                   if (const auto sec = past(c.entry); sec != SectionId::none) objects.push_back(ref(sec));
                               }
                           },
+                          [&](const SendBlockSignal& c) { objects.push_back(ref(c.stretch, c.track)); },
                           [](const auto&) {}},
                body);
     for (const auto& o : objects) revs.emplace_back(o, rev_of(o));
@@ -856,6 +883,10 @@ void World::Impl::conditions(const Command& command, std::vector<Reason>& reason
                     reasons.push_back(reason(ReasonCode::stretch_one_way, subject));
                     return;
                 }
+                if (semi_automatic(c.stretch, c.track)) {
+                    reasons.push_back(reason(ReasonCode::semi_automatic, subject));
+                    return;
+                }
                 if (t.changing_until != 0) reasons.push_back(reason(ReasonCode::stretch_changing, subject));
                 else if (t.asked != 0) reasons.push_back(reason(ReasonCode::already_so));
                 direction_obstacles(c.stretch, c.track, reasons);
@@ -865,10 +896,15 @@ void World::Impl::conditions(const Command& command, std::vector<Reason>& reason
                     reasons.push_back(reason(ReasonCode::not_built));
                     return;
                 }
+                if (semi_automatic(c.stretch, c.track)) {
+                    reasons.push_back(reason(ReasonCode::semi_automatic, ref(c.stretch, c.track)));
+                    return;
+                }
                 const auto& t = st.stretches[ix(c.stretch)][c.track];
                 if (t.asked == 0 || t.changing_until != 0) reasons.push_back(reason(ReasonCode::already_so));
                 else if (c.on) direction_obstacles(c.stretch, c.track, reasons);
             },
+            [&](const SendBlockSignal& c) { block_conditions(c, reasons, effects); },
             [&](const CloseTrack& c) {
                 if (c.section == SectionId::none || ix(c.section) >= st.sections.size() || in.at(c.section).kind != SectionKind::track) {
                     reasons.push_back(reason(ReasonCode::not_built));
@@ -1127,6 +1163,7 @@ void World::Impl::execute(const Command& command, Reply& reply) {
                 }
                 touch(c.stretch, c.track);
             },
+            [&](const SendBlockSignal& c) { block_signal(c, command); },
             [&](const CloseTrack& c) {
                 st.sections[ix(c.section)].closed = c.closed;
                 touch(c.section);
@@ -1335,6 +1372,15 @@ void World::Impl::cancel(RouteInstance& inst, const Actor* by) {
         say(JournalKind::event, r.station, trf("The key-staff of %s is put back: the move did not go out", key.c_str()));
     bool approach = false;
     for (const auto sec : in.at(r.start).approach) approach = approach || occupied(sec);
+    // By a semi-automatic block a train let out by the neighbour is on its way to the entry signal wherever it is on the
+    // stretch (a dispatcher among the testers: 3 to 5 min with its departure received, else half a minute).
+    if (const auto behind = in.at(r.start).behind; in.at(r.start).kind == SignalKind::entry && behind != SectionId::none) {
+        const auto& s = in.at(behind);
+        if (semi_automatic(s.stretch, s.stretch_track)) {
+            const auto& t = st.stretches[ix(s.stretch)][s.stretch_track];
+            approach = approach || (t.dir == in.at(r.start).dir && (t.block == LineBlock::sent || t.block == LineBlock::running));
+        }
+    }
     const auto delay = !approach ? settings.cancel_free : r.kind == RouteKind::train ? settings.cancel_train : settings.cancel_shunting;
     inst.phase = Phase::cancelling;
     inst.signal_open = false;
@@ -1374,7 +1420,7 @@ void World::Impl::direction_obstacles(StretchId stretch, std::uint8_t track, std
     if (const auto* out = beyond_over(stretch, track)) reasons.push_back(reason(ReasonCode::beyond_permitted, ref(in.at(out->route).end_signal)));
 }
 
-void World::Impl::start_change(StretchId stretch, std::uint8_t track) {
+void World::Impl::cancel_yielding(StretchId stretch, std::uint8_t track) {
     // Collected first: a cancel may take an instance out of the list.
     std::vector<RouteInstanceId> giving_way;
     for (const auto& inst : st.routes) {
@@ -1384,6 +1430,10 @@ void World::Impl::start_change(StretchId stretch, std::uint8_t track) {
     }
     for (const auto id : giving_way)
         if (auto* inst = st.instance(id)) cancel(*inst, nullptr);
+}
+
+void World::Impl::start_change(StretchId stretch, std::uint8_t track) {
+    cancel_yielding(stretch, track);
     st.stretches[ix(stretch)][track].changing_until = st.tick + settings.direction_change;
     touch(stretch, track);
 }
@@ -1420,6 +1470,7 @@ Reply World::Impl::handle(const Command& command) {
     // The direction is asked by the station that is to send: the one that sends now is told whom to ask.
     if (const auto* d = std::get_if<ChangeDirection>(&command.body); !allowed && d && station != StationId::none) {
         const auto& stretch = in.at(d->stretch);
+        if (semi_automatic(d->stretch, d->track)) return refuse({reason(ReasonCode::semi_automatic, ref(d->stretch, d->track))});
         if (controls(command.actor, station == stretch.a ? stretch.b : stretch.a))
             return refuse({reason(ReasonCode::sends_already, ref(d->stretch, d->track), ref(station))});
     }
@@ -1482,6 +1533,7 @@ Reply World::Impl::handle(const Command& command) {
     else if (std::holds_alternative<Invitation>(command.body)) kind = ResponsibleKind::invitation;
     else if (std::holds_alternative<CloseTrack>(command.body)) kind = ResponsibleKind::open_track;
     else if (std::holds_alternative<ShuntBeyond>(command.body)) kind = ResponsibleKind::beyond_entry;
+    else if (std::holds_alternative<SendBlockSignal>(command.body)) kind = ResponsibleKind::artificial_arrival;
     ++st.responsible[{static_cast<std::uint16_t>(station), static_cast<std::uint8_t>(kind)}];
     log.counters = true;
     return reply;

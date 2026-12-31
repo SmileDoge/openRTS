@@ -1729,8 +1729,8 @@ int blocks_report(core::Vfs& vfs, const std::string& name, const bool list) {
                             row += std::string(g.through ? " ·" : g.als_only ? " ~" : " |") + (g.als_only ? "" : g.name) + types(id) + ">" + (g.ahead == sg::SectionId::none ? "-" : in.at(g.ahead).name);
                     }
                 }
-                std::printf("  %s %s %s%s: own %zu made %zu none %zu:%s\n", st.name.c_str(), t.name.c_str(), dir > 0 ? "odd" : "even", dir == t.normal_dir ? "" : " (wrong way)", own, made, through,
-                            row.c_str());
+                std::printf("  %s %s %s%s: own %zu made %zu none %zu%s:%s\n", st.name.c_str(), t.name.c_str(), dir > 0 ? "odd" : "even", dir == t.normal_dir ? "" : " (wrong way)", own, made, through,
+                            t.semi_automatic ? ", semi-automatic block" : "", row.c_str());
             }
     std::size_t longer = 0;
     for (const auto& r : in.routes)

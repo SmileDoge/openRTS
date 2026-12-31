@@ -527,6 +527,14 @@ made-up line has none, so the recordings end in their states of rules 24 and kee
 their files. The rules' own check is `test_trap_switches` in
 `tests/signalling_route_test.cpp`.
 
+### Rules 27 and these recordings
+
+Rules 27 add the semi-automatic block (`native-signalling-implementation.md`).
+The made-up line has none, so the recordings end in their states of rules 26 and
+keep their files. The rules' own checks are `test_semi_automatic` in
+`tests/signalling_test.cpp` and `test_semi_automatic_block` in
+`tests/signalling_route_test.cpp`.
+
 ## Pictures of a moment
 
 For the documents and for a bug report a still picture of a recording's

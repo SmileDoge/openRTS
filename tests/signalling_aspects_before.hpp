@@ -48,7 +48,8 @@ struct Signals {
         if (s.kind == SignalKind::block) {
             if (s.stretch == StretchId::none) return false;
             const auto& t = st.stretches[ix(s.stretch)][s.stretch_track];
-            if (t.dir != s.dir || t.changing_until != 0) return false;
+            // (Rules 27, after the table: a semi-automatic block's distant signals burn both ways.)
+            if (!in.at(s.stretch).tracks[s.stretch_track].semi_automatic && (t.dir != s.dir || t.changing_until != 0)) return false;
             return block_free(s);
         }
         const auto* inst = st.from_signal(in, id);
@@ -159,7 +160,7 @@ struct Signals {
             if (s.stretch == StretchId::none || s.through) return Aspect::off;
             const auto& t = st.stretches[ix(s.stretch)][s.stretch_track];
             // Against the stretch's direction its signals are dark.
-            if (t.dir != s.dir || t.changing_until != 0) return Aspect::off;
+            if (!in.at(s.stretch).tracks[s.stretch_track].semi_automatic && (t.dir != s.dir || t.changing_until != 0)) return Aspect::off;
             if (!block_free(s) || ss.fault == LampFault::permissive) {
                 a = Aspect::red;
             } else if (s.block_next != SignalId::none && !permits(s.block_next)) {

@@ -104,6 +104,7 @@ struct StretchControl {
     bool receiving = true;
     bool busy = false;
     bool changing = false;
+    bool idle = false; // a semi-automatic block with no consent either way: dark
 };
 
 // A variant button («В4», signalling/variants.hpp): a small white dot with its name beside the piece of

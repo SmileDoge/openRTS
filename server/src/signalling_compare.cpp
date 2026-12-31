@@ -621,7 +621,7 @@ struct SignallingCompare::Impl {
             if (s.stretch == sg::StretchId::none) return Cause::off_stretch;
             {
                 const auto& t = st.stretches[ix(s.stretch)][s.stretch_track];
-                if (t.changing_until != 0 || t.dir != s.dir) return Cause::direction;
+                if (!in().at(s.stretch).tracks[s.stretch_track].semi_automatic && (t.changing_until != 0 || t.dir != s.dir)) return Cause::direction;
             }
         } else {
             const bool automatic = any([&](const std::uint32_t u) { return signals.unit_mode(u) == simulation::UnitMode::automatic; });

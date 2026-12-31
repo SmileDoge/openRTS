@@ -1329,6 +1329,44 @@ void same_graph(const sg::Infrastructure& in, const sg::RouteSearch& search, con
 //   ─Н──[1]──М1──<s0>──М3──<s1>────[250 m]────<s2>──М2──[2]──Ч─
 //                  \          \──[the cars]──/
 //                   \──────300 m──────М5/М6──|
+// The semi-automatic block (rules 27): a track whose only masts between the stations have no red lens, distant signals,
+// has it; one with a red mast has the automatic one; the corrections have the last word.
+void test_semi_automatic_block() {
+    using End = sg::RouteTrack::Signal::BlockEnd;
+    auto l = double_track(false);
+    l.m.signal(l.p_out, 2300, -1, "ПЧД", sg::SignalFunction::block);
+    for (auto& s : l.m.t.signals) {
+        s.block_end = End::yes;
+        if (s.name == "3" || s.name == "ПЧД") s.lenses = "ЖЗ";
+    }
+    const auto semi = [&](const sg::RouteBuildOptions& options, std::vector<std::string>* unknown = nullptr) {
+        const auto built = sg::build_route(l.m.t, l.m.rs, {}, options);
+        check(built.ok(), "semi-automatic: the line builds: " + built.error);
+        std::string text;
+        if (!built.ok()) return text;
+        if (unknown) *unknown = built.report.unknown_stretches;
+        for (const auto& s : built.infra->stretches)
+            for (const auto& t : s.tracks)
+                if (t.semi_automatic) text += (text.empty() ? "" : ", ") + t.name;
+        same_graph(*built.infra, options.search, "semi-automatic: the text");
+        return text;
+    };
+    check(semi({}) == "I", "semi-automatic: track I by its distant signals, track II with its red masts not: " + semi({}));
+    sg::RouteBuildOptions options;
+    options.automatic = {"Б — А"};
+    check(semi(options).empty(), "semi-automatic: none where the file says the automatic one, its ends either way");
+    options = {};
+    options.semi_automatic = {"А — Б", "А — В"};
+    std::vector<std::string> unknown;
+    check(semi(options, &unknown) == "II, I" || semi(options) == "I, II", "semi-automatic: both tracks where the file says so: " + semi(options));
+    check(unknown.size() == 1 && unknown.front().find("А — В") != std::string::npos, "semi-automatic: a stretch the route has not is said");
+    std::string error;
+    const auto file = sg::parse_route_corrections("{ semi_automatic_block: [\"А — Б\"], automatic_block: [\"Б — В\"] }", &error);
+    check(file && file->semi_automatic_block == std::vector<std::string>{"А — Б"} && file->automatic_block == std::vector<std::string>{"Б — В"},
+          "semi-automatic: the corrections file reads: " + error);
+    check(!sg::parse_route_corrections("{ semi_automatic_block: \"А — Б\" }", &error) && !error.empty(), "semi-automatic: a list is wanted");
+}
+
 void test_plain_sections() {
     using F = sg::SignalFunction;
     Maker m;
@@ -4357,6 +4395,8 @@ void triangles_on_route(const std::filesystem::path& root) {
     check(loaded.line->report.slot_errors == 0, "Pavlovsk has no point with more than two ways one way");
     // Its trap switches: Немцово 3, Березовский 6 with 10, Данилово 3 into its track 20, and those the rule finds.
     check(loaded.line->report.traps == 15, "Pavlovsk's trap switches: 15, not " + std::to_string(loaded.line->report.traps));
+    // Боровицкая — Новоданилово — Данилово (the testers' «оборудован ПАБ»), Угольная — Карьер — Коромыслово.
+    check(loaded.line->report.semi_automatic == 4, "Pavlovsk's semi-automatic blocks: 4, not " + std::to_string(loaded.line->report.semi_automatic));
     for (const auto* key : {"Ильичёвск-I:1", "Ильичёвск-I:14", "Ильичёвск-I:36", "Игнатово:1"}) {
         const auto sw = in.sw(key);
         check(sw != sg::SwitchId::none && in.at(sw).trap, std::string(key) + " is a trap switch");
@@ -5191,6 +5231,7 @@ int main(int argc, char** argv) {
     test_way_inside_a_route();
     test_text();
     test_blocks();
+    test_semi_automatic_block();
     test_white_lenses();
     test_wire();
     test_shunting_on_automatic();

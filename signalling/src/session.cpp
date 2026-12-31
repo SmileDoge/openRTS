@@ -54,8 +54,17 @@ static void uncrossed(RouteInstance& r) {
     if (r.why.code == ReasonCode::crossing_closing) r.why = {};
 }
 
+// Why a route's signal waits for a semi-automatic block: a console below level 11 has no word for it.
+static void unblocked(RouteInstance& r) {
+    if (r.why.code >= ReasonCode::no_consent && r.why.code <= ReasonCode::will_arrive) r.why = {};
+}
+
 void for_level(const int level, State& state) {
     if (level >= state_level) return;
+    for (auto& stretch : state.stretches)
+        for (auto& s : stretch) s.block = LineBlock::neutral;
+    for (auto& r : state.routes) unblocked(r);
+    if (level >= 10) return;
     for (auto& s : state.switches) s.return_at = 0;
     if (level >= 9) return;
     state.road_crossings.clear();
@@ -70,6 +79,9 @@ void for_level(const int level, State& state) {
 
 void for_level(const int level, Changes& changes) {
     if (level >= state_level) return;
+    for (auto& [id, s] : changes.stretches) s.block = LineBlock::neutral;
+    for (auto& r : changes.routes) unblocked(r);
+    if (level >= 10) return;
     for (auto& [id, s] : changes.switches) s.return_at = 0;
     if (level >= 9) return;
     changes.road_crossings.clear();
@@ -83,6 +95,9 @@ void for_level(const int level, Changes& changes) {
 }
 
 void for_level(const int level, std::vector<Reason>& reasons) {
+    if (level < 11)
+        for (auto& r : reasons)
+            if (r.code >= ReasonCode::no_consent && r.code <= ReasonCode::will_arrive) r = Reason{ReasonCode::not_built, {}, {}, -1, false};
     if (level < 9)
         for (auto& r : reasons)
             if (r.code >= ReasonCode::crossing_closing && r.code <= ReasonCode::crossing_automatic) r = Reason{ReasonCode::not_built, {}, {}, -1, false};

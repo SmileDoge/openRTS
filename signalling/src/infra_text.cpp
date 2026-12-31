@@ -187,7 +187,9 @@ Value infrastructure_value(const Infrastructure& in, const RouteSearch& search) 
         for (const auto& t : s.tracks) {
             Value track = canon::array();
             track.items = {canon::text(t.name), canon::number(t.normal_dir), ids_value(t.sections), ids_value(t.signals)};
-            if (t.one_way) track.items.push_back(canon::number(1));
+            // One-way, then semi-automatic: each written only where it or what follows it is set.
+            if (t.one_way || t.semi_automatic) track.items.push_back(canon::number(t.one_way ? 1 : 0));
+            if (t.semi_automatic) track.items.push_back(canon::number(1));
             tracks.items.push_back(std::move(track));
         }
         Value r = canon::array();
@@ -427,7 +429,9 @@ std::string infrastructure_from(const Value& root, std::shared_ptr<Infrastructur
                     track.sections = tr_row.ids<SectionId>(n_sections);
                     track.signals = tr_row.ids<SignalId>(n_signals);
                     if (!tr_row.ok) r.ok = false;
-                    track.one_way = tr_row.ok && tr_row.at < t.items.size() && t.items[tr_row.at].is_number() && t.items[tr_row.at].number != 0;
+                    const auto said = [&](const std::size_t at) { return tr_row.ok && at < t.items.size() && t.items[at].is_number() && t.items[at].number != 0; };
+                    track.one_way = said(tr_row.at);
+                    track.semi_automatic = said(tr_row.at + 1);
                     s.tracks.push_back(std::move(track));
                 }
             } else {

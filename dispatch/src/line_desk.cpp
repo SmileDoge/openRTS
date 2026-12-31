@@ -2,6 +2,7 @@
 
 #include <openrts/dispatch/line_desk.hpp>
 
+#include "line_block.hpp"
 #include "sheet_table.hpp"
 
 #include <openrts/signalling/graph_marks.hpp>
@@ -67,6 +68,16 @@ Block row_block(std::vector<Item> items) {
     b.kind = "row";
     b.items = std::move(items);
     return b;
+}
+
+// A semi-automatic block's track in words for the whole line: whose consent stands, where its train goes; empty: free.
+std::string semi_words(const sg::Infrastructure& in, const sg::StretchTrackState& t, const sg::Stretch& stretch) {
+    const auto name = [&](const int dir) { return in.at(dir > 0 ? stretch.b : stretch.a).name; };
+    if (t.block == sg::LineBlock::arrived) return trf("the train has arrived at %s, its arrival is not given", name(t.dir).c_str());
+    if (t.taken()) return trf("closed by a departure towards %s", name(t.dir).c_str());
+    if (t.asked != 0) return trf("the consent of %s is asked", name(t.asked).c_str());
+    if (t.block == sg::LineBlock::consent) return trf("%s has given its consent", name(t.dir).c_str());
+    return {};
 }
 
 Block card(const Tone tone, std::string title, std::string text, std::vector<Item> buttons) {
@@ -323,7 +334,11 @@ void LineDesk::build() {
                 if (train) row.trains.push_back({static_cast<int>(b), {train->number, kind_of(train->kind), train->dir, ""}});
                 else if (st.sections[ix(section)].occupancy != sg::Occupancy::free) row.occupied.insert(static_cast<int>(b));
             }
-            if (t.changing_until != 0) row.change = tr("the direction is changing");
+            if (track.semi_automatic) {
+                const auto words = semi_words(in, t, stretch);
+                row.change = words.empty() ? words : trf("track %s: %s", track.name.c_str(), words.c_str());
+            }
+            else if (t.changing_until != 0) row.change = tr("the direction is changing");
             else if (t.asked != 0) row.change = trf("track %s: a change of direction is asked", track.name.c_str());
             v.tracks.push_back(std::move(row));
         }
@@ -363,6 +378,15 @@ void LineDesk::act(const std::string& action) {
     } else if (const auto ids = after("lined.dir:")) {
         std::size_t s = 0, t = 0;
         if (pair_of(*ids, s, t) && s < in.stretches.size()) send(sg::ChangeDirection{static_cast<sg::StretchId>(s), static_cast<std::uint8_t>(t)});
+    } else if (const auto ids3 = after("lined.lineblock:")) {
+        // "<stretch>:<track>:<a|b>:<signal>": as the ДСП of that end.
+        const auto cut = ids3->find(":a:") != std::string::npos ? ids3->find(":a:") : ids3->find(":b:");
+        if (cut == std::string::npos) return;
+        const bool a = (*ids3)[cut + 1] == 'a';
+        if (const auto b = block_action(ids3->substr(0, cut) + ids3->substr(cut + 2)); b && b->stretch < in.stretches.size()) {
+            const auto id = static_cast<sg::StretchId>(b->stretch);
+            send(sg::SendBlockSignal{id, static_cast<std::uint8_t>(b->track), a ? in.at(id).a : in.at(id).b, b->signal});
+        }
     } else if (const auto ids2 = after("lined.consent:")) {
         std::size_t s = 0, t = 0;
         int on = 1;
@@ -504,7 +528,20 @@ void LineDesk::draw(const Fonts& fonts, const double time, const bool bar) {
             const auto& state = st.stretches[ix(t->first)][t->second];
             const auto to = state.dir > 0 ? stretch.b : stretch.a;
             const std::string ids = std::to_string(ix(t->first)) + ":" + std::to_string(t->second);
-            cards.push_back(card(Tone::info, trf("Chosen: stretch %s, track %s", stretch.name.c_str(), stretch.tracks[t->second].name.c_str()),
+            if (stretch.tracks[t->second].semi_automatic) {
+                std::vector<Item> buttons;
+                for (const bool a : {true, false}) {
+                    const auto from = a ? stretch.a : stretch.b, other = a ? stretch.b : stretch.a;
+                    const auto view = line_block_view(state, a ? +1 : -1);
+                    if (view.first.can && view.first.signal == sg::BlockSignal::ask && client_.commands(from))
+                        buttons.push_back(button_item(trf("Consent from %s to %s", in.at(from).name.c_str(), in.at(other).name.c_str()), "lined.lineblock:" + ids + (a ? ":a:ask" : ":b:ask")));
+                    if (view.second.can && view.second.signal != sg::BlockSignal::consent && client_.commands(from))
+                        buttons.push_back(button_item(view.second.text, "lined.lineblock:" + ids + (a ? ":a:" : ":b:") + block_signal_word(view.second.signal)));
+                }
+                const auto words = semi_words(in, state, stretch);
+                cards.push_back(card(Tone::info, trf("Chosen: stretch %s, track %s", stretch.name.c_str(), stretch.tracks[t->second].name.c_str()),
+                                     std::string(tr("Semi-automatic block")) + ": " + (words.empty() ? std::string(tr("free")) : words), std::move(buttons)));
+            } else cards.push_back(card(Tone::info, trf("Chosen: stretch %s, track %s", stretch.name.c_str(), stretch.tracks[t->second].name.c_str()),
                                  to == sg::StationId::none ? std::string(tr("Direction: to the line's end")) : trf("Direction: towards %s", in.at(to).name.c_str()),
                                  {button_item(tr("Change its direction"), "lined.dir:" + ids)}));
         }
@@ -528,10 +565,31 @@ void LineDesk::draw(const Fonts& fonts, const double time, const bool bar) {
         for (std::size_t s = 0; s < in.stretches.size(); ++s)
             for (std::size_t k = 0; k < in.stretches[s].tracks.size(); ++k) {
                 const auto& t = st.stretches[s][k];
-                if (t.asked == 0 || t.changing_until != 0) continue;
-                const auto sender = t.dir > 0 ? in.stretches[s].a : in.stretches[s].b;
                 const std::string ids = std::to_string(s) + ":" + std::to_string(k);
                 std::vector<Item> buttons;
+                if (in.stretches[s].tracks[k].semi_automatic) {
+                    // Who has to answer: the receiving station.
+                    const bool a = t.taken() ? t.dir < 0 : t.asked < 0;
+                    const auto view = line_block_view(t, a ? +1 : -1);
+                    const auto receiver = a ? in.stretches[s].a : in.stretches[s].b;
+                    if (!view.ours || receiver == sg::StationId::none) continue;
+                    if (client_.commands(receiver)) {
+                        const std::string end = "lined.lineblock:" + ids + (a ? ":a:" : ":b:");
+                        buttons.push_back(button_item(view.second.text, end + block_signal_word(view.second.signal)));
+                        if (!view.closed) buttons.push_back(button_item(tr("Refuse the consent"), end + "withdraw"));
+                    }
+                    const auto& stretch_name = in.stretches[s].name;
+                    const auto& track_name = in.stretches[s].tracks[k].name;
+                    cards.push_back(card(Tone::warn,
+                                         view.closed ? trf("%s, track %s: the train has arrived", stretch_name.c_str(), track_name.c_str())
+                                                     : trf("%s, track %s: the consent is asked", stretch_name.c_str(), track_name.c_str()),
+                                         view.closed ? trf("It waits for the arrival from %s.", in.at(receiver).name.c_str()) : trf("It waits for the consent of %s.", in.at(receiver).name.c_str()),
+                                         std::move(buttons)));
+                    ++alarms_;
+                    continue;
+                }
+                if (t.asked == 0 || t.changing_until != 0) continue;
+                const auto sender = t.dir > 0 ? in.stretches[s].a : in.stretches[s].b;
                 if (sender != sg::StationId::none && client_.commands(sender)) {
                     buttons.push_back(button_item(tr("Give consent"), "lined.consent:" + ids + ":1"));
                     buttons.push_back(button_item(tr("Refuse the consent"), "lined.consent:" + ids + ":0"));
@@ -627,8 +685,13 @@ void LineDesk::draw(const Fonts& fonts, const double time, const bool bar) {
                         const auto to = t.dir > 0 ? stretch.b : stretch.a;
                         std::string text = to == sg::StationId::none ? std::string(tr("to the line's end")) : trf("towards %s", in.at(to).name.c_str());
                         text += busy > 0 ? trf("; occupied %d of %d", busy, static_cast<int>(stretch.tracks[k].sections.size())) : std::string("; ") + tr("free");
-                        const bool pending = t.asked != 0 || t.changing_until != 0;
-                        if (pending) text += std::string("; ") + (t.changing_until != 0 ? tr("the direction is changing") : tr("a change waits for consent"));
+                        const bool semi = stretch.tracks[k].semi_automatic;
+                        if (semi) {
+                            const auto words = semi_words(in, t, stretch);
+                            text = (words.empty() ? std::string(tr("free")) : words) + (busy > 0 ? trf("; occupied %d of %d", busy, static_cast<int>(stretch.tracks[k].sections.size())) : std::string());
+                        }
+                        const bool pending = t.asked != 0 || t.changing_until != 0 || t.block == sg::LineBlock::arrived;
+                        if (pending && !semi) text += std::string("; ") + (t.changing_until != 0 ? tr("the direction is changing") : tr("a change waits for consent"));
                         ImGui::PushStyleColor(ImGuiCol_Text, tone_colour(pending ? Tone::warn : Tone::normal));
                         ui::wrapped_text(text.c_str());
                         ImGui::PopStyleColor();

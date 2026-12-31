@@ -85,6 +85,9 @@ struct RouteBuildOptions {
     // The diamond crossings (RouteTrack::diamonds): over one only one route at a time (Infrastructure::
     // crossings). Off: none (only for comparing).
     bool diamonds = true;
+    // The stretches a route's corrections name (route_corrections.hpp, "Сосновка — Берёзово", either way round): with a
+    // semi-automatic block, or with an automatic one whatever their masts say.
+    std::vector<std::string> semi_automatic, automatic;
     // Every way with up to two crossovers more than the best one (dispatchers among the testers, 2026-12-27:
     // Ведмидивка's Н5 by 30-24-22-20, Краснодар-1's НМ5БП by 122-100, buttons with no way behind them); the
     // most between two ends of the installed routes is 36.
@@ -123,6 +126,8 @@ struct RouteReport {
     std::size_t signals_doubled = 0;   // left out: a second one the same way at one joint
     std::size_t signals_made = 0;      // made here: a block's border against the stretch's direction
     std::size_t signals_through = 0;   // on the stretches, made or the route's: the game has no block's end there
+    std::size_t semi_automatic = 0;    // the stretches' tracks with a semi-automatic block
+    std::vector<std::string> unknown_stretches; // the corrections' that the route has not
     std::size_t signals_off_station = 0; // an exit, route or shunting signal outside every station: it stands, no route starts at it
     std::size_t renamed_signals = 0;   // a second «М1» of a station: «М1(2)»
     std::size_t twists = 0;            // ways the direction turns on (a wye, a loop)

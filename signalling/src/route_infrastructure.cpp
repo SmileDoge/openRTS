@@ -2079,6 +2079,44 @@ struct Builder {
         report.signals_through = in.through.size();
     }
 
+    // ---------------------------------------------------------------- the semi-automatic block
+
+    // Between two stations with an automatic block stand block signals: masts with a red lens, or the borders trains
+    // pass by the cab signal alone. With a semi-automatic one there are none of either: all that stands there is the
+    // distant signals before the entry ones, a yellow and a green (Боровицкая — Новоданилово — Данилово on Pavlovsk;
+    // testers 2026-12-30). A stretch with no mast at all says nothing of its block and stays as it was.
+    void semi_automatic() {
+        const auto named = [&](const std::vector<std::string>& list, const Stretch& s) {
+            const auto name = [&](const StationId a, const StationId b) { return in.stations[ix(a)].name + " — " + in.stations[ix(b)].name; };
+            return std::find(list.begin(), list.end(), name(s.a, s.b)) != list.end() || std::find(list.begin(), list.end(), name(s.b, s.a)) != list.end();
+        };
+        std::set<std::string> found;
+        for (auto& st : in.stretches) {
+            if (st.a == StationId::none || st.b == StationId::none) continue;
+            const bool semi = named(opt.semi_automatic, st), automatic = named(opt.automatic, st);
+            for (auto& track : st.tracks) {
+                bool distant = false, stops = false;
+                for (const auto id : track.signals) {
+                    const auto& s = in.signals[ix(id)];
+                    const bool red = s.lenses.find("К") != std::string::npos;
+                    const bool lets = s.lenses.find("Ж") != std::string::npos || s.lenses.find("З") != std::string::npos;
+                    distant = distant || (!s.als_only && lets && !red);
+                    stops = stops || ((s.als_only || red || !lets) && !std::binary_search(in.through.begin(), in.through.end(), id));
+                }
+                track.semi_automatic = !automatic && (semi || (distant && !stops));
+                if (track.semi_automatic) ++report.semi_automatic;
+            }
+            for (const auto* list : {&opt.semi_automatic, &opt.automatic})
+                if (named(*list, st)) {
+                    found.insert(in.stations[ix(st.a)].name + " — " + in.stations[ix(st.b)].name);
+                    found.insert(in.stations[ix(st.b)].name + " — " + in.stations[ix(st.a)].name);
+                }
+        }
+        for (const auto* list : {&opt.semi_automatic, &opt.automatic})
+            for (const auto& name : *list)
+                if (!found.contains(name)) report.unknown_stretches.push_back("the block of stretch \"" + name + "\": the route has no such stretch");
+    }
+
     // ---------------------------------------------------------------- three yellows
 
     // The receptions with three yellows (Infrastructure::three_yellows), after the routes are found: the route's
@@ -2149,6 +2187,7 @@ RouteBuildResult build_route(const RouteTrack& track, const RouteStations& stati
     }
     b.three_yellows();
     b.through_signals();
+    b.semi_automatic();
     infra->finish();
     auto& r = result.report;
     r.nodes = infra->nodes.size();

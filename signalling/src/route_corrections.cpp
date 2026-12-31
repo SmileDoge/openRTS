@@ -86,7 +86,17 @@ std::optional<RouteCorrections> parse_route_corrections(const std::string_view t
     if (!root.is_object()) return fail("not an object");
     RouteCorrections out;
     for (const auto& [key, value] : root.members) {
-        if (key != "trap_switches" && key != "ordinary_switches") return fail("\"" + key + "\" (" + value.where() + ") is not known (trap_switches, ordinary_switches)");
+        if (key == "semi_automatic_block" || key == "automatic_block") {
+            if (!value.is_array() || value.items.empty()) return fail(key + " (" + value.where() + "): a list of \"<station> — <station>\"");
+            auto& list = key == "automatic_block" ? out.automatic_block : out.semi_automatic_block;
+            for (const auto& item : value.items) {
+                if (!item.is_string() || item.string.find(" — ") == std::string::npos) return fail(key + " (" + value.where() + "): a stretch's \"<station> — <station>\"");
+                if (std::find(list.begin(), list.end(), item.string) == list.end()) list.push_back(item.string);
+            }
+            continue;
+        }
+        if (key != "trap_switches" && key != "ordinary_switches")
+            return fail("\"" + key + "\" (" + value.where() + ") is not known (trap_switches, ordinary_switches, semi_automatic_block, automatic_block)");
         if (!value.is_object()) return fail(key + ": not an object (" + value.where() + ")");
         for (const auto& [station, places] : value.members) {
             const auto what = key + ": station \"" + station + "\" (" + places.where() + ")";

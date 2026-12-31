@@ -533,6 +533,14 @@ openrts_signalling_replay --generate      заново пишет собстве
 Проверка самих правил — `test_trap_switches` в
 `tests/signalling_route_test.cpp`.
 
+### Правила 27 и эти записи
+
+Правила 27 добавляют полуавтоматическую блокировку
+(`native-signalling-implementation.md`). На придуманном участке её нет,
+поэтому записи кончаются состояниями правил 26, и файлы остаются прежними.
+Проверки самих правил — `test_semi_automatic` в `tests/signalling_test.cpp` и
+`test_semi_automatic_block` в `tests/signalling_route_test.cpp`.
+
 ## Картинки момента
 
 Для документов и для сообщения об ошибке неподвижная картинка момента

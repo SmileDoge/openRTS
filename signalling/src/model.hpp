@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <utility>
@@ -131,6 +132,23 @@ struct World::Impl {
     // The consent is given: the departures that yield are cancelled, the lamps flash.
     void start_change(StretchId stretch, std::uint8_t track);
     void cancel(RouteInstance& instance, const Actor* by);
+    // ... those departures, cancelled.
+    void cancel_yielding(StretchId stretch, std::uint8_t track);
+
+    // line_block.cpp: the semi-automatic block.
+    std::vector<std::pair<StretchId, std::uint8_t>> semi; // the stretches' tracks with one
+    [[nodiscard]] bool semi_automatic(StretchId stretch, std::uint8_t track) const;
+    [[nodiscard]] bool unattended(StationId station) const; // nobody sits there: the server answers for it
+    [[nodiscard]] StationId receives(StretchId stretch, int dir) const; // the station trains running `dir` come to
+    [[nodiscard]] bool leaves_onto(const RouteInstance& instance, StretchId stretch, std::uint8_t track) const; // a departure set onto it
+    [[nodiscard]] std::optional<Reason> block_against(const Route& route, const RouteInstance* instance) const;
+    void block_conditions(const SendBlockSignal& c, std::vector<Reason>& reasons, std::vector<Reason>& effects) const;
+    void block_signal(const SendBlockSignal& c, const Command& command);
+    void give_consent(StretchId stretch, std::uint8_t track, int way);
+    void block_neutral(StretchId stretch, std::uint8_t track);
+    void block_sent(const RouteInstance& instance);
+    void line_blocks();
+
     // «Выезд за входной» (ShuntBeyond). The section past the entry signal; the permission that
     // stands over a stretch's track (null: none); what stands against a new one past `entry`.
     [[nodiscard]] SectionId past(SignalId entry) const;

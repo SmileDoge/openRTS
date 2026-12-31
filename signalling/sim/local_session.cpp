@@ -267,9 +267,9 @@ void LocalSession::refresh_voice() {
     if (hello_.you.role == Role::dnc) {
         for (std::size_t i = 0; i < in.stations.size(); ++i) ends.push_back(static_cast<StationId>(i));
     } else if (hello_.station != StationId::none) {
-        const auto& me = in.at(hello_.station);
-        if (me.left != StretchId::none && in.at(me.left).a != StationId::none) ends.push_back(in.at(me.left).a);
-        if (me.right != StretchId::none && in.at(me.right).b != StationId::none) ends.push_back(in.at(me.right).b);
+        for (const auto id : in.stretches_of(hello_.station))
+            if (const auto other = in.at(id).a == hello_.station ? in.at(id).b : in.at(id).a;
+                other != StationId::none && std::find(ends.begin(), ends.end(), other) == ends.end()) ends.push_back(other);
     }
     std::vector<VoiceNeighbour> lines;
     for (const auto station : ends) {

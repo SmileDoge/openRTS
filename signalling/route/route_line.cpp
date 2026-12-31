@@ -531,9 +531,13 @@ RouteLineResult build_route_line(const simulation::TrackNetwork& network, const 
     line->diagrams_ms = since(t0);
     t0 = std::chrono::steady_clock::now();
     line->names = route_names(line->stations, line->diagrams, edits);
-    auto built = build_route(line->track, line->stations, line->names, options);
+    auto ways = options;
+    ways.semi_automatic = corrections.semi_automatic_block;
+    ways.automatic = corrections.automatic_block;
+    auto built = build_route(line->track, line->stations, line->names, ways);
     line->build_ms = since(t0);
     line->report = std::move(built.report);
+    for (const auto& note : line->report.unknown_stretches) line->correction_notes.push_back(note);
     if (!built.ok()) {
         result.error = std::move(built.error);
         return result;

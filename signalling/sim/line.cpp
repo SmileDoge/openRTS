@@ -607,6 +607,7 @@ LineResult load_line(LineFiles given) {
             const Value* block = item.find("block_m");
             if (block && block->is_number()) sp.block_m = block->number;
             sp.one_way = canon::flag(item.find("one_way"));
+            sp.semi_automatic = canon::flag(item.find("semi_automatic"));
             plan.stretches.push_back(std::move(sp));
         }
     if (!line->infra) {

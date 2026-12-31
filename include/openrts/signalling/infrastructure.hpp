@@ -271,6 +271,11 @@ struct StretchTrack {
     // A one-way automatic block (односторонняя АБ): the track's direction is not changed. A line's file says
     // so of a stretch (`one_way: true`); in the hash only where set, so the lines written before keep theirs.
     bool one_way = false;
+    // A semi-automatic block (полуавтоматическая блокировка, ПАБ; the dispatchers among the testers, 2026-12-11): one
+    // train between the stations at a time, let out by the neighbour's consent and followed by his «Дача прибытия»
+    // (LineBlock, state.hpp). A real route's: found by its masts (route_infrastructure.cpp, semi_automatic); a line's
+    // file says so of a stretch (`semi_automatic: true`). In the hash only where set.
+    bool semi_automatic = false;
     std::vector<SectionId> sections; // a → b
     std::vector<SignalId> signals;   // all on it
 };
@@ -376,6 +381,8 @@ struct Infrastructure {
     [[nodiscard]] RouteId route(std::string_view key) const;
     [[nodiscard]] StationId station(std::string_view name) const;
     [[nodiscard]] StretchId stretch(std::string_view name) const;
+    // Every stretch with an end at the station: its left and right ones, then a junction station's others.
+    [[nodiscard]] std::vector<StretchId> stretches_of(StationId station) const;
 
     // The signal at a node for trains running `dir`; none when there is none.
     [[nodiscard]] SignalId signal_at(std::uint32_t node, int dir) const;

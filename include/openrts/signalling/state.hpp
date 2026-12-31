@@ -97,12 +97,28 @@ struct SignalState {
     friend bool operator==(const SignalState&, const SignalState&) = default;
 };
 
+// A semi-automatic block (StretchTrack::semi_automatic): one train between the stations. `dir`, the way the consent was
+// given for and the train goes; the lamps of the two desks go by it (sending: «Получение согласия», «Путевое
+// отправление»; receiving: «Дача согласия», «Путевое прибытие»).
+enum class LineBlock : std::uint8_t {
+    neutral, // nothing is given and nobody is on the way
+    consent, // the receiving station has given its consent: one departure
+    sent,    // the exit signal has opened by it: closed for everybody else until the arrival is given
+    running, // ... and the train is on the stretch
+    arrived, // the train has left it past the entry signal: the receiving station may give the arrival
+};
+
 // A stretch's track: the way it runs now, a change asked and running.
 struct StretchTrackState {
     std::uint32_t rev = 0;
     std::int8_t dir = +1;
     std::int8_t asked = 0;   // a change to this direction waits for the neighbour's consent
     Tick changing_until = 0; // the change runs (the lamps flash) until then
+    LineBlock block = LineBlock::neutral; // a semi-automatic block's
+    // May the station that sends `way` send a train by a semi-automatic block now.
+    [[nodiscard]] bool consent_for(const int way) const noexcept { return block == LineBlock::consent && dir == way; }
+    // Closed by a departure, until the arrival is given.
+    [[nodiscard]] bool taken() const noexcept { return block == LineBlock::sent || block == LineBlock::running || block == LineBlock::arrived; }
     friend bool operator==(const StretchTrackState&, const StretchTrackState&) = default;
 };
 
@@ -195,7 +211,7 @@ struct TrainMark {
 };
 
 // The responsible commands done, per station and kind.
-enum class ResponsibleKind : std::uint8_t { release, auxiliary_throw, invitation, open_track, beyond_entry, count };
+enum class ResponsibleKind : std::uint8_t { release, auxiliary_throw, invitation, open_track, beyond_entry, artificial_arrival, count };
 
 struct State {
     std::uint64_t epoch = 0;   // this world's build and start

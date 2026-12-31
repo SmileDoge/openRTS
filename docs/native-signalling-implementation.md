@@ -1062,7 +1062,9 @@ its report lines:
    groups station, track, park), `.rtsdb`, an alias table; «%…» (САУТ) and
    «о.п.» are not stations;
 5. stretches between stations' entry signals; block kind from the signals
-   (Y/G → AB-4, boards → ALSO, no block signals → PAB or none);
+   (masts with a red lens → an automatic block, boards → ALSO, only masts
+   with no red lens → semi-automatic, "The semi-automatic block" below; no
+   masts at all → as an automatic one of a single block);
 6. functions in order of trust: lens colours → `.rtsdb` `UnitFlags`
    **values** (1 entry, 4 automatic, 5 entry under auto working; the first
    plan read them as bits; 4 is only the mode a signal starts in: one with
@@ -6089,6 +6091,60 @@ and the login are what remains of this stage.
   `openrts-signalling` prints the corrections that found no place. Checks:
   `test_trap_switches` in `tests/signalling_route_test.cpp`, and Pavlovsk's
   own with the game's folder; a place found on none of the maps fails it.
+- **The semi-automatic block** (ПАБ, rules 27, 2026-12-31; three dispatchers
+  among the testers, Pavlovsk's Боровицкая — Новоданилово — Данилово). One
+  train between two stations, let out by the neighbour's consent.
+  *Which tracks have it*, on every map by one rule
+  (`StretchTrack::semi_automatic`, `Builder::semi_automatic`): a stretch's
+  track with a station at either end, at least one mast with a yellow or a
+  green lens and no red one (the entry signal's distant one, ПН, ПЧ), and no
+  red lens nor a cab signal's border where a block ends. The maps have 12:
+  Pavlovsk 4 (with Угольная — Карьер — Коромыслово), Novokuznetsk 3,
+  Chernyshevsk 2, Stepy Priazovya 2, Uspensk 1. A stretch with no mast at all
+  stays as it was. Where the rule is wrong, the file of the trap switches says:
+
+  ```json5
+  {
+    semi_automatic_block: ["Нара — Бекасово"], // every track of the stretch, the stations in either order
+    automatic_block: ["Коляды — Усть-Богородск"],
+  }
+  ```
+
+  *How it goes* (`signalling/src/line_block.cpp`, `LineBlock` in `state.hpp`,
+  the command `SendBlockSignal`):
+
+  | State | Lamp of the sending station | Lamp of the receiving one | Goes on by |
+  |---|---|---|---|
+  | `neutral` | свободно | свободно | «Дача согласия», asked («Запрос согласия») or not |
+  | `consent` | согласие получено | согласие дано | the exit signal's opening; «Отмена согласия» |
+  | `sent` | путевое отправление | путевое прибытие | the train on the stretch; no train: «Искусственное прибытие» |
+  | `running` | путевое отправление | путевое прибытие | the stretch free |
+  | `arrived` | путевое отправление | путевое прибытие, flashing | «Дача прибытия» |
+
+  With no consent an exit signal does not open (`no_consent`), nor before the
+  arrival of the train before (`waits_arrival`); by one consent it opens once.
+  An exit closed again with no train gone leaves the stretch closed, and only
+  the artificial arrival, a responsible command of the receiving station with
+  its reason, frees it. The direction is not changed by «Смена направления»
+  (`semi_automatic`). The distant signals burn both ways. A reception
+  cancelled with a train on its way to the station waits its three minutes
+  wherever on the stretch that train is.
+  The server gives the consent and the arrival for a station nobody holds, and
+  the trainer's bots do for theirs; a request of the automation waits for the
+  person who holds the neighbour.
+  *Made simpler than the real one:* the desk shows the stretch's sections
+  occupied (a real one has no track circuits between the stations); the
+  arrival is given with the stretch free at a station with hand-thrown
+  switches too, not only with the train whole on its track; a train that has
+  come back to the station it left lets the plain arrival be given; the ДНЦ
+  sends the signals of the stations he holds himself.
+  *On the console.* The stretch's row under the diagram: the lamp in words and
+  two buttons by the state; the artificial arrival in a row of its own. A
+  consent asked and a train that is in are said over the diagram, with their
+  buttons.
+  A console below level 11 sees the block as neutral and gets `not_built` for
+  its reasons. Checks: `test_semi_automatic` in `tests/signalling_test.cpp`,
+  `test_semi_automatic_block` in `tests/signalling_route_test.cpp`.
 - **Cars past the fouling point hold no switch** (2026-12-28; testers,
   Kievskij hod's Сухиничи-Главные: no shunting route over switches 56 and
   36, "occupied" by two cars that stand on neither). Between those two
@@ -6353,7 +6409,7 @@ and the login are what remains of this stage.
   automatic block on that track, with masts or by the cab signal alone
   (АЛСО): a block's border stands on it between the stations. Onto a
   single track, and onto a stretch with no block's border between the
-  stations (a semi-automatic block), the command is refused with its
+  stations, or with a semi-automatic block, the command is refused with its
   reason (`invitation_no_block`: «пригласительный на выходном … не
   подаётся: он бывает только на двухпутном перегоне с автоблокировкой
   (или АЛСО)…»). A stretch that leads out of the line (no station at

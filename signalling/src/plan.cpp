@@ -264,6 +264,7 @@ struct Builder {
                 StretchTrack tr;
                 tr.name = track_name;
                 tr.one_way = sp.one_way;
+                tr.semi_automatic = sp.semi_automatic;
                 std::vector<SectionId> a_side, b_side; // a → b
                 for (const auto& [n, sec] : stubs.a) a_side.push_back(sec);
                 for (auto it = stubs.b.rbegin(); it != stubs.b.rend(); ++it) b_side.push_back(it->second);
@@ -401,6 +402,19 @@ StationId Infrastructure::station(std::string_view name) const {
 }
 StretchId Infrastructure::stretch(std::string_view name) const {
     return find_in<StretchId>(stretch_keys_, name);
+}
+
+std::vector<StretchId> Infrastructure::stretches_of(const StationId station) const {
+    std::vector<StretchId> list;
+    if (station == StationId::none) return list;
+    const auto& s = at(station);
+    for (const auto id : {s.left, s.right})
+        if (id != StretchId::none) list.push_back(id);
+    for (std::size_t i = 0; i < stretches.size(); ++i) {
+        const auto id = static_cast<StretchId>(i);
+        if ((stretches[i].a == station || stretches[i].b == station) && id != s.left && id != s.right) list.push_back(id);
+    }
+    return list;
 }
 
 void Infrastructure::find_turns() {
@@ -652,6 +666,9 @@ void Infrastructure::finish() {
     for (std::size_t i = 0; i < stretches.size(); ++i)
         for (std::size_t t = 0; t < stretches[i].tracks.size(); ++t)
             if (stretches[i].tracks[t].one_way) h.add(static_cast<std::uint64_t>(0x6f6e655f77617900ull + i * 16 + t));
+    for (std::size_t i = 0; i < stretches.size(); ++i)
+        for (std::size_t t = 0; t < stretches[i].tracks.size(); ++t)
+            if (stretches[i].tracks[t].semi_automatic) h.add(static_cast<std::uint64_t>(0x73656d695f617500ull + i * 16 + t));
     // The routes by their start signal, in the table's order.
     routes_from_.assign(signals.size() + 1, 0);
     for (const auto& r : routes)

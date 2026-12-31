@@ -6,7 +6,9 @@
 // openRTS's own pack (packs/signalling), the route's pack or a mod:
 //
 //   { trap_switches: { "<station>": ["<tile x>,<tile z>,<uid>"] },
-//     ordinary_switches: { "<station>": ["<tile x>,<tile z>,<uid>"] } }
+//     ordinary_switches: { "<station>": ["<tile x>,<tile z>,<uid>"] },
+//     semi_automatic_block: ["<station> — <station>"],
+//     automatic_block: ["<station> — <station>"] }
 //
 // A trap switch («сбрасывающая стрелка», «улавливающий тупик»): its normal
 // position leads into a short dead end, away from the main tracks. The map has
@@ -15,6 +17,10 @@
 // rule does not see, and one that is no trap after all. Each is named by its
 // junction's object in the world, as the diagrams' layout files have it
 // (`place`): a switch's number is the diagram's own.
+//
+// A stretch's block, automatic or semi-automatic, is found by the masts between
+// the stations (route_infrastructure.cpp, semi_automatic); the file has the last
+// word on one the masts do not tell.
 
 #include <openrts/signalling/derive_stations.hpp>
 
@@ -39,7 +45,11 @@ struct RouteCorrections {
     // By station: the name is for the reader and the notes.
     std::map<std::string, std::vector<Place>> trap_switches;
     std::map<std::string, std::vector<Place>> ordinary_switches; // not trap ones, whatever the rule says
-    [[nodiscard]] bool empty() const noexcept { return trap_switches.empty() && ordinary_switches.empty(); }
+    std::vector<std::string> semi_automatic_block; // the stretches, "Сосновка — Берёзово"
+    std::vector<std::string> automatic_block;
+    [[nodiscard]] bool empty() const noexcept {
+        return trap_switches.empty() && ordinary_switches.empty() && semi_automatic_block.empty() && automatic_block.empty();
+    }
 };
 
 // A dead end longer than this, metres, is a track of its own, no trap's.

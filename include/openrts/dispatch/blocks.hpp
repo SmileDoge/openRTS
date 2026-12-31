@@ -91,6 +91,13 @@ struct StretchTrack {
     // that receives, a consent given only to a change that waits for it.
     bool can_change = true;
     bool can_consent = true;
+    // A semi-automatic block (`pending` flashes the arrow and unfolds the cells as above): the lamp in words and
+    // the two buttons' own texts, by its state.
+    bool semi = false;
+    bool idle = false; // no consent either way
+    std::string word;
+    Tone word_tone = Tone::normal;
+    std::string first, second;
 };
 
 // A track's key-staff (ключ-жезл) under the stretch's tracks: where it is, in words, and what its button does.
