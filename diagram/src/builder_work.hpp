@@ -242,6 +242,8 @@ struct Work {
     // label_items; build.cpp keeps it where the drawing has no more faults so): by the slice's
     // signal, drawn on the other side of its track.
     bool labels_off_platforms = false;
+    // Those sides given on finished columns, which were found without them (build.cpp's last pass): found so again.
+    bool sides_after = false;
     std::vector<char> signal_other_side;
     std::vector<std::string> label_edits_track;   // by slice track: its text, empty none
     std::vector<std::pair<std::string, std::string>> label_edits_exit; // beyond, text
@@ -316,6 +318,27 @@ struct Work {
         return e != none && edges[e].a != edges[e].b && nodes[other(edges[e], v)].kind == Node::Kind::end ? e : none;
     }
 };
+
+// A line that turns back amid a track (Node::Kind::turn), drawn round from the one of its rows to the other: a
+// dispatcher among the testers, 2026-12-31, on Ильичёвск-I's 2Б, drawn as a corner and nine columns of empty track:
+// «Петлю надо скруглить и покороче сделать». The node is at the arc's outermost point, halfway between the rows,
+// whichever of them Node::row names. A console's layout only: the overview (openrts-signalling's, shown nowhere else)
+// keeps the corner. crossings.cpp.
+inline constexpr double turn_radius = 2.0; // rows: a loop over more of them goes upright between its two bends
+struct TurnArc {
+    int below = 0, above = 0; // the rows it joins
+    double radius = 0.0;      // rows
+    double reach = 0.0;       // columns from its outermost point to where its lines go on level
+    double room = 0.0;        // the same in whole columns, with a little of the level line
+    int side = +1;            // the way its lines go from it: +1 right, -1 left
+    // Columns from its outermost point where it passes a height between its rows.
+    [[nodiscard]] double off(double y) const;
+};
+[[nodiscard]] std::optional<TurnArc> turn_arc(const Work& w, std::uint32_t node);
+// A line with such a turn at one of its ends: as long as what stands on it asks, not as it is on the ground.
+[[nodiscard]] inline bool loop(const Work& w, const Run& R) {
+    return w.options.spaced() && (w.nodes[R.first].kind == Node::Kind::turn || w.nodes[R.last].kind == Node::Kind::turn);
+}
 
 // slice.cpp
 void prepare(Work& w);
@@ -449,6 +472,21 @@ struct NearRuns {
 // its neighbours. nullopt: no line moves.
 [[nodiscard]] std::optional<Work> close_climbs(const Work& from, const std::vector<NearRuns>& near, NearGapMoves& moves, const HeldFaults& held,
                                                const std::vector<std::vector<std::uint32_t>>& mains);
+// A line that runs straight on over a switch on the ground and leaves its row for it on the drawing, a way beside it
+// going back at that switch (Report::back_switches; a dispatcher among the testers, 2026-12-31, on Ильичёвск-I's 39-29-21
+// to track 16: «если в мире она прямая, то лучше сделать прямой»).
+struct StraightWay {
+    std::uint32_t node = 0;          // the switch
+    std::vector<std::uint32_t> runs; // the line's with a row of their own, straight on from one to the next
+    std::size_t by = 0;              // of `runs`: the last before the switch, the first past it is the next one
+    std::vector<std::uint32_t> beside; // the short ways with a row that part from the line's ends there: slants, where in the way
+};
+// Of the switches `back` with a way going back; no main line's.
+[[nodiscard]] std::vector<StraightWay> straight_ways(const Work& w, const std::vector<std::uint32_t>& back);
+// The rows as close_climbs and the ladders of from.streets find them, all the runs of each of these on one row, or the
+// two at its switch (`whole`); the ways beside it slants with `slants`. nullopt: one has no room for it.
+[[nodiscard]] std::optional<Work> level_ways(const Work& from, const std::vector<NearRuns>& near, NearGapMoves& moves,
+                                             const std::vector<std::vector<std::uint32_t>>& mains, const std::vector<StraightWay>& ways, bool whole, bool slants);
 // The rows the ways climb on a drawing, the first of each not counted (Report::Climbs).
 [[nodiscard]] std::size_t climbs(const Work& w);
 // The rows a line goes up over what it leads to on both its sides, or down under it, and comes back by the

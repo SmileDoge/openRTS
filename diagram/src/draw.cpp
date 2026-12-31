@@ -713,14 +713,21 @@ Geometry draw(ImDrawList* list, const ImRect& rect, const Layout& layout, const 
     // цвета», «рядом, а не поверх»): thin blue strokes aslant beside the line, all on its lower side (the
     // tracks' numbers stand over them), clear of it, so that its own colour (occupied, a route) is read as
     // ever. The strokes keep their step from the stretch's own start, whatever pieces the routes cut it
-    // into, and leave a switch's gap open.
+    // into, and leave a switch's gap open. Round an arc (a loop's turn back, crossings.cpp) of short straight
+    // pieces the step runs on from one to the next.
     if (!layout.bare.empty()) {
         const ImU32 col = nodata_all ? mix(named("bare"), bg, 0.5f) : named("bare");
         const float step = std::max(5.5f, U * 0.3f), thick = std::max(1.4f, LW * 0.4f);
         const float near_edge = LW / 2 + std::max(1.5f, U * 0.06f) + thick / 2, far_edge = near_edge + std::max(3.5f, U * 0.2f);
+        const Point* last = nullptr; // the end of the stretch before
+        float before = 0.0f;         // the arc's length so far
         for (const auto& b : layout.bare) {
             const ImVec2 A = G(b.a), B = G(b.b);
             const float whole = length(B - A);
+            const bool joined = last && distance(*last, b.a) < 1e-6;
+            last = &b.b;
+            const float done = joined && whole < 3 * step ? before : 0.0f;
+            before = done + whole;
             if (whole <= 1.0f) continue;
             const ImVec2 u = (B - A) * (1.0f / whole);
             ImVec2 down{-u.y, u.x}; // off the line to its lower side; of an upright one to the right
@@ -735,7 +742,7 @@ Geometry draw(ImDrawList* list, const ImRect& rect, const Layout& layout, const 
                 if (from > to) std::swap(from, to);
                 from = std::max(from, 0.0f);
                 to = std::min(to, whole);
-                for (float t = step * (std::ceil(from / step - 0.5f) + 0.5f); t <= to; t += step) {
+                for (float t = step * (std::ceil((from + done) / step - 0.5f) + 0.5f) - done; t <= to; t += step) {
                     const ImVec2 c = A + u * t;
                     list->AddLine(c + down * near_edge + lean, c + down * far_edge - lean, col, thick);
                 }

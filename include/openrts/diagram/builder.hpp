@@ -416,6 +416,13 @@ struct Report {
         std::size_t found = 0, drawn = 0;
     };
     LowThroats low_throats;
+    // A console's: the switches with a way going back (back_switches) whose line runs straight on over them on the
+    // ground, those the line is level over now (near_rows.cpp, straight_ways).
+    struct StraightWays {
+        std::size_t found = 0, tries = 0, level = 0;
+        std::vector<std::string> switches; // of the ones found
+    };
+    StraightWays straight_ways;
 };
 
 // What each drawn thing stands for: the keys stage 1 joins its sections,

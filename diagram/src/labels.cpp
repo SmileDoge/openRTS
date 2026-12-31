@@ -387,8 +387,26 @@ void label_items(Work& w) {
                 put(E.bend, 0.0, rl, rh, E.bend_s);
                 continue;
             }
-            if (rl != E.home) put(L, 0.0, rl, E.home, w.nodes[L].s);
-            if (rh != E.home) put(H, -std::abs(rh - E.home), E.home, rh, w.nodes[H].s);
+            if (rl != E.home && !turn_arc(w, L)) put(L, 0.0, rl, E.home, w.nodes[L].s);
+            if (rh != E.home && !turn_arc(w, H)) put(H, -std::abs(rh - E.home), E.home, rh, w.nodes[H].s);
+        }
+        // A line's turn back: its arc, where it passes the labels' heights.
+        for (std::uint32_t v = 0; v < w.nodes.size(); ++v) {
+            const auto arc = turn_arc(w, v);
+            if (!arc) continue;
+            for (int band = arc->below; band < arc->above; ++band)
+                for (const int part : {-1, +1}) {
+                    const double one = arc->side * arc->off(band + (part < 0 ? 0.15 : 0.5)), other = arc->side * arc->off(band + (part < 0 ? 0.5 : 0.85));
+                    BandItem it;
+                    it.var = v;
+                    it.band = band;
+                    it.half = part;
+                    it.lo = std::min(one, other) - pad;
+                    it.hi = std::max(one, other) + pad;
+                    it.s = w.nodes[v].s;
+                    it.owner = -2;
+                    w.band_items.push_back(it);
+                }
         }
     }
     // The neighbours' names past the stubs' outer ends, one per neighbour

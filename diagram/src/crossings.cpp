@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <numbers>
 #include <set>
 #include <string>
 #include <tuple>
@@ -115,6 +116,30 @@ void contacts(const Work& w, const Lines& l, const double eps, std::set<std::pai
 
 } // namespace
 
+double TurnArc::off(const double y) const {
+    const double d = std::min(y - below, above - y); // from the nearer of its rows
+    if (d >= radius) return 0.0;
+    const double up = (radius - std::max(d, 0.0)) / radius;
+    return reach * (1.0 - std::sqrt(std::max(0.0, 1.0 - up * up)));
+}
+
+std::optional<TurnArc> turn_arc(const Work& w, const std::uint32_t node) {
+    const auto& n = w.nodes[node];
+    if (!w.options.spaced() || n.kind != Node::Kind::turn || n.ports[0] == none || n.ports[1] == none) return std::nullopt;
+    const auto &A = w.edges[n.ports[0]], &B = w.edges[n.ports[1]];
+    if (A.a == A.b || B.a == B.b || (w.low(A) == node) != (w.low(B) == node)) return std::nullopt;
+    const auto row = [&](const Edge& e) { return e.bend != none || e.pure ? n.row : e.home; };
+    TurnArc arc;
+    arc.below = std::min(row(A), row(B));
+    arc.above = std::max(row(A), row(B));
+    if (arc.below == arc.above) return std::nullopt;
+    arc.radius = std::min((arc.above - arc.below) / 2.0, turn_radius);
+    arc.reach = arc.radius * w.options.yscale / w.options.xscale;
+    arc.room = std::ceil(arc.reach + 0.2);
+    arc.side = w.low(A) == node ? +1 : -1;
+    return arc;
+}
+
 std::vector<Polyline> drawn_edges(const Work& w, const bool slip_steps) {
     std::vector<Polyline> out;
     out.reserve(w.edges.size());
@@ -130,7 +155,22 @@ std::vector<Polyline> drawn_edges(const Work& w, const bool slip_steps) {
         const auto push = [&](const Point p) {
             if (pl.points.empty() || std::abs(pl.points.back().x - p.x) > 1e-9 || std::abs(pl.points.back().y - p.y) > 1e-9) pl.points.push_back(p);
         };
-        push({xl, yl});
+        // A line's turn back: its half of the arc, from the arc's outermost point to the row the line goes on by.
+        const auto from_turn = [&](const TurnArc& arc, const double x, const double row) {
+            const double middle = (arc.below + arc.above) / 2.0, up = row > middle ? 1.0 : -1.0;
+            std::vector<Point> points{{x, middle}, {x, row - up * arc.radius}};
+            const int steps = arc.radius > 1.0 ? 14 : arc.radius > 0.5 ? 9 : 6;
+            for (int k = 1; k <= steps; ++k) {
+                const double a = std::numbers::pi / 2 * k / steps;
+                points.push_back({x + arc.side * arc.reach * (1.0 - std::cos(a)), row - up * arc.radius * (1.0 - std::sin(a))});
+            }
+            points.back() = {x + arc.side * arc.reach, row};
+            return points;
+        };
+        const auto arc_lo = turn_arc(w, L), arc_hi = turn_arc(w, H);
+        if (arc_lo)
+            for (const auto& p : from_turn(*arc_lo, xl, E.bend != none ? yl : h)) push(p);
+        else push({xl, yl});
         if (E.bend != none) {
             const double xb = w.x[E.bend];
             push({xb, yl});
@@ -142,10 +182,13 @@ std::vector<Polyline> drawn_edges(const Work& w, const bool slip_steps) {
         } else {
             // Its curves: from the level line at the step's ends.
             const double step = slip_steps && E.slip_curve && std::abs(xh - xl - 2.0) < 1e-6 && c1 <= 1.0 && c2 <= 1.0 ? slip_step / 2 : 0.0;
-            if (c1 > 0) push({xl + c1 - step, h});
-            if (c2 > 0) push({xh - c2 + step, h});
+            if (c1 > 0 && !arc_lo) push({xl + c1 - step, h});
+            if (c2 > 0 && !arc_hi) push({xh - c2 + step, h});
         }
-        push({xh, yh});
+        if (arc_hi) {
+            const auto points = from_turn(*arc_hi, xh, E.bend != none ? yh : h);
+            for (auto it = points.rbegin(); it != points.rend(); ++it) push(*it);
+        } else push({xh, yh});
         if (pl.points.size() == 1) pl.points.push_back(pl.points.front());
         out.push_back(std::move(pl));
     }
@@ -197,8 +240,11 @@ std::vector<DeadEndAcross> dead_ends_across(const Work& w) {
                 if (between(yl, yh)) slant(E.bend, std::abs(row - yl), E.bend_s);
                 continue;
             }
-            if (between(yl, E.home)) slant(L, std::abs(row - yl), w.nodes[L].s);
-            if (between(E.home, yh)) slant(H, -std::abs(yh - row), w.nodes[H].s);
+            const auto arc_lo = turn_arc(w, L), arc_hi = turn_arc(w, H);
+            if (arc_lo ? E.home == arc_lo->above && between(arc_lo->below, arc_lo->above) : between(yl, E.home))
+                slant(L, arc_lo ? arc_lo->off(row) : std::abs(row - yl), w.nodes[L].s);
+            if (arc_hi ? E.home == arc_hi->above && between(arc_hi->below, arc_hi->above) : between(E.home, yh))
+                slant(H, arc_hi ? -arc_hi->off(row) : -std::abs(yh - row), w.nodes[H].s);
         }
         if (d.slants.empty()) continue;
         std::sort(d.slants.begin(), d.slants.end(), [&](const auto& a, const auto& b) { return d.right ? a.x < b.x : a.x > b.x; });

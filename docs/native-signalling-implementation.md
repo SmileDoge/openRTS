@@ -5342,6 +5342,51 @@ numbers and the infrastructure hash stay as they were.
   where the drawing has no more faults, labels over one another or main lines'
   turns, and is no wider. On all consoles four such places, all drawn so:
   Ильичёвск-I one, Павловск-I two, База ПМС one.
+- *A line straight on over a switch stays on its row* (2026-12-31; the same
+  dispatcher, on Ильичёвск-I's 39 – 29 – 21 to track 16: «если в мире она
+  прямая, то лучше сделать прямой»). A lead or a dead end came to a switch
+  from the row over it and the way beside it went back there. Where a way
+  goes back at a switch (`Report::back_switches`) and the line, no main
+  line, runs straight on over that switch on the ground (each way's
+  direction 40 m from it, the straight way at least 0.02 radians nearer to
+  straight than the other), its runs up to the numbered track are drawn on
+  one row, or the two at the switch where all of them have no room, the
+  short ways beside it as slants (`near_rows.cpp`, `straight_ways`,
+  `level_ways`; `Report::straight_ways`). Kept only where fewer ways go back
+  and nothing else is worse: crossings, overlaps, bad switches, labels over
+  one another, main lines' turns, the rows' cost as a whole (`rows_cost`; a
+  climb more may be in it), empty rows, width and height.
+  Three stations of 256: Ильичёвск-I (21), Москва-Пасс-Киевская (127) and
+  Хутор-Михайловский. The five others with such a line keep their drawings,
+  worse in one of these otherwise; at the rest the line is not straight there
+  on the ground. The last part of Ильичёвск-I's lead, from 39 down to 29,
+  still changes its row: level all the way it opens 630 m of empty rows for
+  475.
+- *A loop round, and short* (2026-12-31; the same dispatcher, on
+  Ильичёвск-I's 2Б: «Петлю надо скруглить и покороче сделать»). A line's turn
+  back amid its track (`Node::Kind::turn`) is an arc from the one row to the
+  other, its two bends of two rows' radius at most and upright between them
+  (`crossings.cpp`, `turn_arc`, `drawn_edges`). The layout has it as short
+  straight pieces of the same track, so a set route, an occupied section, a
+  click and the hatching of a track without catenary follow it; the hatching
+  keeps its step from piece to piece (`draw.cpp`). An overview (the checking
+  tool's, without `--console`) keeps the corner. The pieces up to the first
+  switch, signal or joint on either side are as long as what stands on them
+  asks, whatever their metres: the length rules leave a loop out
+  (`columns.cpp`, `loop`), a track's number keeps its room, a level crossing's
+  road a column of its own beside it. The turn then goes on towards its lines
+  with all that is tight to it while the pieces get shorter so. Three stations
+  have such a turn, columns from it to the first joint, switch or signal on
+  either side, before and now: Ильичёвск-I 8.5 and 10 → 2.5 and 7,
+  Успенская-II 11 and 33 → 4 and 21, Бекасово-1 12 and 2 → 3 and 4 (its arc
+  goes over three rows). No drawing is wider or taller, no count of faults
+  larger. So a loop has fewer columns to its metres than the tracks beside it:
+  Ильичёвск-I's 2Б 0.7 per 100 m, 1.4 before.
+  Two faults found on the way: the last rules of a console's drawing solved
+  the columns again with other sides of the labels than the drawing had
+  (`Work::sides_after`), so none of theirs was ever kept at some stations; and
+  a turn within a switch's own section got a joint that is not there
+  (Бекасово-1).
 - *Labels over one another on a console, as a fault* (all routes'
   consoles against v0.77.0, `openrts-signalling --all --console`, the
   window's overlapping labels: 15 → 17; worse Краснодар-1 0 → 1,

@@ -502,10 +502,11 @@ Maker close_mains(const bool with_switches, const double east = 0.0) {
 // A main line I and a park of 10 and 11 beside it: the way from the park's east throat goes on east and comes
 // round to the main line's, so that the loop of the two cannot be drawn without its line going back somewhere.
 // `letter`: of the signal by the park's throat on it. With `straight_round` the main line's switch there goes on round
-// by the plus, and the main track is its branch.
-Maker round_station(const std::string& letter = "Ч", const bool straight_round = false) {
+// by the plus, and the main track is its branch. With `road` its line is track 1Б, a level crossing on it so many metres
+// from the main line's switch, and a signal 40 m from there, between the switch and the turn.
+Maker round_station(const std::string& letter = "Ч", const bool straight_round = false, const double road = 0.0) {
     Maker m;
-    const int tI = m.track("I", true), t10 = m.track("10"), t11 = m.track("11");
+    const int tI = m.track("I", true), t10 = m.track("10"), t11 = m.track("11"), t1b = road > 0.0 ? m.track("1Б") : -1;
     const auto w = m.cut(-1200, 0, "Западная"), e = m.cut(1200, 0, "Восточная");
     const auto a = m.sw(-600, 0), d = m.sw(600, 0), p = m.sw(400, 60), q = m.sw(-300, 60);
     const auto in = m.edge(w, 0, a, 0);
@@ -514,7 +515,11 @@ Maker round_station(const std::string& letter = "Ч", const bool straight_round 
     m.edge(a, 2, q, 0, -1, {{-500, 30}});
     const auto e10 = m.edge(q, 1, p, 1, t10);
     const auto e11 = m.edge(q, 2, p, 2, t11, {{-250, 65}, {350, 65}});
-    const auto round = m.edge(d, straight_round ? 1 : 2, p, 0, -1, {{900, 10}, {1000, 35}, {900, 60}});
+    const auto round = m.edge(d, straight_round ? 1 : 2, p, 0, t1b, {{900, 10}, {1000, 35}, {900, 60}});
+    if (road > 0.0) {
+        m.signal(round, 40, -1, "Н1Б", SignalKind::route);
+        m.s.roads.push_back({{{m.s.edges[round].tdb, road}}});
+    }
     m.signal(in, 10, +1, "Н", SignalKind::entry);
     m.signal(out, m.s.edges[out].length - 10, -1, "Ч", SignalKind::entry);
     m.s.nodes[w].signal = 0;
@@ -525,6 +530,88 @@ Maker round_station(const std::string& letter = "Ч", const bool straight_round 
     }
     m.signal(round, m.s.edges[round].length - 60, +1, letter + "1Б", SignalKind::exit);
     return m;
+}
+
+// Where a drawn line turns back amid a track: its outermost point, and from there each way the points of the line up to
+// where it is level again, then on to the next joint or switch.
+struct DrawnLoop {
+    diagram::Point at;
+    std::vector<std::vector<diagram::Point>> ways;
+};
+std::vector<DrawnLoop> drawn_loops(const diagram::Layout& layout) {
+    const auto same = [](const diagram::Point a, const diagram::Point b) { return std::abs(a.x - b.x) < 1e-6 && std::abs(a.y - b.y) < 1e-6; };
+    const auto stop = [&](const diagram::Point p) {
+        return layout.switch_at(p) != nullptr || std::any_of(layout.joints.begin(), layout.joints.end(), [&](const auto j) { return same(j, p); }) ||
+               std::any_of(layout.signals.begin(), layout.signals.end(), [&](const auto& s) { return same(s.at, p); });
+    };
+    std::vector<DrawnLoop> out;
+    for (const auto& t : layout.tracks)
+        for (const auto& [p, far] : {std::pair{t.a, t.b}, std::pair{t.b, t.a}}) {
+            if (stop(p)) continue;
+            std::vector<diagram::Point> on;
+            for (const auto& o : layout.tracks)
+                if (same(o.a, p) || same(o.b, p)) on.push_back(same(o.a, p) ? o.b : o.a);
+            if (on.size() != 2 || !same(on[0], far) || (on[0].x > p.x) != (on[1].x > p.x) || std::abs(on[0].x - p.x) < 1e-9) continue;
+            DrawnLoop loop;
+            loop.at = p;
+            for (const auto next : on) {
+                std::vector<diagram::Point> way{p, next};
+                while (!stop(way.back()) && way.size() < 100) {
+                    const auto before = way[way.size() - 2], here = way.back();
+                    for (const auto& o : layout.tracks)
+                        if ((same(o.a, here) && !same(o.b, before)) || (same(o.b, here) && !same(o.a, before))) {
+                            way.push_back(same(o.a, here) ? o.b : o.a);
+                            break;
+                        }
+                    if (same(way.back(), here)) break;
+                }
+                loop.ways.push_back(std::move(way));
+            }
+            out.push_back(std::move(loop));
+        }
+    return out;
+}
+
+// A lead that leaves the station's throat under the main line and runs straight on to a dead end, 16, over two switches,
+// 29 and 21, 16 beside the main line: 13 turns off back towards the station, 14 and 15 off to the far side.
+struct StraightLead {
+    Maker m;
+    std::uint32_t s29 = 0, s21 = 0;
+};
+StraightLead straight_lead() {
+    StraightLead st;
+    auto& m = st.m;
+    const int tI = m.track("I", true), t3 = m.track("3"), t5 = m.track("5"), t7 = m.track("7"), t13 = m.track("13"), t14 = m.track("14"), t15 = m.track("15"),
+              t16 = m.track("16");
+    const auto w = m.cut(-900, 0, "Западная"), e = m.cut(1500, 0, "Восточная");
+    const auto s27 = m.sw(0, 0), s33 = m.sw(50, 0), s39 = m.sw(75, -9), s45 = m.sw(120, -9.5), s50 = m.sw(1200, -10), s48 = m.sw(1250, 0), s44 = m.sw(1320, 0);
+    const auto s29 = st.s29 = m.sw(-5, -8), s21 = st.s21 = m.sw(-72, -7), s15 = m.sw(-155, -13);
+    const auto in = m.edge(w, 0, s27, 0);
+    m.edge(s27, 1, s33, 0);
+    m.edge(s33, 1, s48, 1, tI);
+    m.edge(s48, 0, s44, 1);
+    const auto out = m.edge(s44, 0, e, 0);
+    m.edge(s33, 2, s48, 2, t3, {{110, -5}, {1190, -5}});
+    m.edge(s27, 2, s39, 1);
+    m.edge(s39, 0, s45, 0);
+    m.edge(s45, 1, s50, 1, t5);
+    m.edge(s45, 2, s50, 2, t7, {{180, -15}, {1140, -15}});
+    m.edge(s50, 0, s44, 2);
+    m.edge(s39, 2, s29, 1);
+    const auto lead = m.edge(s29, 0, s21, 0);
+    m.edge(s29, 2, m.end(150, -20), 0, t13);
+    m.edge(s21, 1, m.end(-350, -6), 0, t16);
+    m.edge(s21, 2, s15, 0);
+    m.edge(s15, 1, m.end(-395, -14), 0, t14);
+    m.edge(s15, 2, m.end(-395, -20), 0, t15);
+    m.signal(in, 10, +1, "Н", SignalKind::entry);
+    m.signal(out, m.s.edges[out].length - 10, -1, "Ч", SignalKind::entry);
+    m.s.nodes[w].signal = 0;
+    m.s.nodes[e].signal = 1;
+    m.signal(lead, 5, -1, "М15", SignalKind::shunt, "СБ");
+    // The main line's own signals there: the lead is not what the drawing's width goes by.
+    for (const auto& [at, dir, name] : {std::tuple{250.0, +1, "М1"}, {400.0, -1, "М3"}, {550.0, +1, "М5"}, {700.0, -1, "М7"}}) m.signal(in, at, dir, name, SignalKind::shunt, "СБ");
+    return st;
 }
 
 // A line, 1Б, that leaves the main one at a switch, has a trap switch and its signal 149 and 163 m past it there, and
@@ -1095,6 +1182,62 @@ void synthetic() {
         expect_clean(built, name);
         const auto& lines = built.report.main_lines;
         check(!lines.tracks.empty() && lines.tracks.front() == std::vector<std::string>{"I"} && lines.steps_left == 0 && lines.turns == 0, name + ": I level through the station");
+    }
+    {
+        // The line that goes back does it by an arc, from the one row to the other, and its loop is as long as what
+        // stands on it asks, not as the ground has it (a dispatcher among the testers, 2026-12-31, Ильичёвск-I's 2Б:
+        // «Петлю надо скруглить и покороче сделать»; crossings.cpp, turn_arc).
+        for (const double road : {0.0, 60.0, 200.0}) {
+            const std::string name = std::string("a loop") + (road > 0.0 ? ", a road " + std::to_string(static_cast<int>(road)) + " m on it" : "") + ", a console's layout";
+            const auto built = diagram::build(round_station("Ч", false, road).s, {}, diagram::console_spacing);
+            expect_clean(built, name);
+            const auto loops = drawn_loops(built.layout);
+            check(loops.size() == 1, name + ": one line goes back (" + std::to_string(loops.size()) + ")");
+            if (loops.size() != 1) continue;
+            const auto& loop = loops.front();
+            const auto screen = [](const diagram::Point p) { return diagram::Point{p.x * diagram::console_spacing.xscale, p.y * diagram::console_spacing.yscale}; };
+            double sharpest = 0.0; // degrees
+            std::vector<double> rows, lengths;
+            for (const auto& way : loop.ways) {
+                diagram::Point u{0.0, way[1].y > way[0].y ? 1.0 : -1.0}; // it leaves its outermost point upright
+                double level = 1e9;
+                for (std::size_t i = 1; i < way.size() && level > 1e8; ++i) {
+                    const auto a = screen(way[i - 1]), b = screen(way[i]);
+                    const double l = std::hypot(b.x - a.x, b.y - a.y);
+                    const diagram::Point v{(b.x - a.x) / l, (b.y - a.y) / l};
+                    sharpest = std::max(sharpest, std::acos(std::clamp(u.x * v.x + u.y * v.y, -1.0, 1.0)) * 180.0 / 3.14159265358979);
+                    u = v;
+                    if (std::abs(way[i].y - way[i - 1].y) < 1e-6) level = way[i].y;
+                }
+                rows.push_back(level);
+                lengths.push_back(std::abs(way.back().x - way.front().x));
+            }
+            check(sharpest < 20.0, name + ": no corner on it (" + std::to_string(sharpest) + " degrees)");
+            check(rows[0] < 1e8 && rows[1] < 1e8 && std::abs(rows[0] - rows[1]) > 0.5 && std::abs((rows[0] + rows[1]) / 2 - loop.at.y) < 1e-6, name + ": from one row to the other");
+            check(std::max(lengths[0], lengths[1]) <= (road > 0.0 ? 4.0 : 3.0),
+                  name + ": short, " + std::to_string(lengths[0]) + " and " + std::to_string(lengths[1]) + " columns");
+        }
+    }
+    {
+        // A line that runs straight on over a switch on the ground does not climb to it and send a way back down beside
+        // itself (a dispatcher among the testers, 2026-12-31, on Ильичёвск-I's 29-21 to track 16: «если в мире она
+        // прямая, то лучше сделать прямой»; near_rows.cpp, straight_ways).
+        const std::string name = "a lead straight on over its switches, a console's layout";
+        const auto st = straight_lead();
+        const auto built = diagram::build(st.m.s, {}, diagram::console_spacing);
+        expect_clean(built, name);
+        const auto& r = built.report;
+        const auto at = [&](const std::uint32_t v) {
+            for (std::size_t i = 0; i < built.source.switches.size(); ++i)
+                if (built.source.switches[i].node == v) return built.layout.switches[i].at;
+            return diagram::Point{1e9, 1e9};
+        };
+        const auto row = track_row(built.layout, "16");
+        check(r.back_switches == 0, name + ": no way goes back (" + std::to_string(r.back_switches) + ")");
+        check(r.straight_ways.found == 1 && r.straight_ways.level == 1,
+              name + ": found and drawn level (" + std::to_string(r.straight_ways.found) + ", " + std::to_string(r.straight_ways.level) + ")");
+        check(row && std::abs(at(st.s21).y - at(st.s29).y) < 1e-6 && std::abs(*row - at(st.s21).y) < 1.0,
+              name + ": 29, 21 and 16 on one row (" + std::to_string(at(st.s29).y) + ", " + std::to_string(at(st.s21).y) + ")");
     }
     {
         // A line's own switch and signal, by the switch it comes from on the ground, stand by it on the drawing too: the

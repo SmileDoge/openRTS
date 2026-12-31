@@ -336,7 +336,7 @@ void assign_columns(Work& w, const std::vector<double>* order) {
         return R.track < 0 && by(R.first) != 0 && by(R.last) != 0 && (on(R.first, R.edges.front()) || on(R.last, R.edges.back()));
     };
     for (const auto& R : w.runs) {
-        if (R.unit < 0) continue;
+        if (R.unit < 0 || loop(w, R)) continue; // a loop is as short as what stands on it lets it be
         double acc = 0.0;
         for (std::size_t k = 0; k < R.edges.size(); ++k) {
             auto e = R.edges[k];
@@ -364,6 +364,25 @@ void assign_columns(Work& w, const std::vector<double>* order) {
         const auto r = w.edges[w.nodes[v].ports[static_cast<std::size_t>(w.street_side[v])]].run;
         if (r != none) by_slant[w.runs[r].first == v ? w.runs[r].last : w.runs[r].first] = 1;
     }
+    // A piece's place of its slice edge, 0 at its low end, 1 at its high one, where a level crossing's road is on it.
+    const auto road_on = [&](const std::uint32_t e, const Slice::Road::Place& place) -> std::optional<double> {
+        const auto& E = w.edges[e];
+        if (E.a == E.b || E.slice_edge >= w.slice->edges.size()) return std::nullopt;
+        const auto& se = w.slice->edges[E.slice_edge];
+        if (se.tdb != place.tdb || E.to - E.from < 1e-6) return std::nullopt;
+        const double at = (se.to >= se.from ? place.metres - se.from : se.from - place.metres);
+        if (at < E.from || at > E.to) return std::nullopt;
+        const double along = (at - E.from) / (E.to - E.from);
+        return w.low(E) == E.a ? along : 1.0 - along;
+    };
+    // A loop is drawn short, a road over it wants its columns beside the track's number (road_beside: before it, past it).
+    constexpr double road_room = 0.9;
+    std::vector<std::array<int, 2>> road_beside(w.edges.size(), {0, 0});
+    for (std::uint32_t e = 0; w.options.spaced() && w.slice && !w.slice->roads.empty() && e < w.edges.size(); ++e)
+        if (w.edges[e].run != none && loop(w, w.runs[w.edges[e].run]))
+            for (const auto& road : w.slice->roads)
+                for (const auto& place : road.places)
+                    if (const auto along = road_on(e, place)) ++road_beside[e][*along < 0.5 ? 0 : 1];
     std::vector<double> min_len(w.edges.size(), 0.0);
     for (std::uint32_t e = 0; e < w.edges.size(); ++e) {
         const auto& E = w.edges[e];
@@ -371,8 +390,9 @@ void assign_columns(Work& w, const std::vector<double>* order) {
         const auto L = w.low(E), H = w.high(E);
         if (E.bend != none) {
             const int d = std::abs(w.nodes[H].row - w.nodes[L].row);
-            const int lead_lo = std::max(E.lead_lo, branch_at(L, e) ? 1 : 0);
-            const int lead_hi = std::max(E.lead_hi, branch_at(H, e) ? 1 : 0);
+            const auto arc_lo = turn_arc(w, L), arc_hi = turn_arc(w, H);
+            const int lead_lo = std::max({E.lead_lo, branch_at(L, e) ? 1 : 0, arc_lo ? static_cast<int>(arc_lo->room) : 0});
+            const int lead_hi = std::max({E.lead_hi, branch_at(H, e) ? 1 : 0, arc_hi ? static_cast<int>(arc_hi->room) : 0});
             min_len[e] = d + lead_lo + lead_hi;
             add(L, E.bend, lead_lo, 0);
             add(E.bend, H, d + lead_hi, 0);
@@ -386,7 +406,9 @@ void assign_columns(Work& w, const std::vector<double>* order) {
             add(H, L, -d, 1);
             continue;
         }
-        const int c1 = std::abs(w.nodes[L].row - E.home), c2 = std::abs(w.nodes[H].row - E.home);
+        const auto arc_lo = turn_arc(w, L), arc_hi = turn_arc(w, H);
+        const int c1 = arc_lo ? static_cast<int>(arc_lo->room) : std::abs(w.nodes[L].row - E.home);
+        const int c2 = arc_hi ? static_cast<int>(arc_hi->room) : std::abs(w.nodes[H].row - E.home);
         const bool free_end = w.nodes[L].kind != Node::Kind::switch_ || w.nodes[H].kind != Node::Kind::switch_;
         double hmin = (c1 == 0 && c2 == 0) || free_end ? 1.0 : 0.0;
         if ((c1 == 0 && c2 > 0 && branch_at(L, e)) || (c2 == 0 && c1 > 0 && branch_at(H, e))) hmin = 1.0;
@@ -396,6 +418,12 @@ void assign_columns(Work& w, const std::vector<double>* order) {
         // A body's middle (between two signals, or all of it): long enough to read as a track.
         const bool body = E.run != none && w.runs[E.run].unit >= 0;
         if (body && w.nodes[L].kind != Node::Kind::switch_ && w.nodes[H].kind != Node::Kind::switch_) hmin = E.track >= 0 ? 3.0 : 2.0;
+        // Of a loop's pieces the labels on them say how long (label_items); by its turn the arc's room has a little of the level line.
+        if (E.run != none && loop(w, w.runs[E.run])) {
+            const auto far = arc_lo ? H : L;
+            hmin = (arc_lo || arc_hi) && (w.nodes[far].kind == Node::Kind::joint || (arc_lo ? c2 : c1) > 0) ? 0.0 : 1.0;
+            hmin += road_beside[e][0] + road_beside[e][1];
+        }
         hmin = std::max({hmin, dead_end[e], static_cast<double>(E.lead_lo + E.lead_hi)});
         min_len[e] = c1 + c2 + hmin;
         add(L, H, min_len[e], 0);
@@ -516,12 +544,13 @@ void assign_columns(Work& w, const std::vector<double>* order) {
         // line on that row (they meet it at the slip's centre): no order there.
         if (E.slip_cross || E.slip_curve) continue;
         const int c1 = std::abs(rl - E.home), c2 = std::abs(rh - E.home);
+        const auto arc_lo = turn_arc(w, L), arc_hi = turn_arc(w, H);
         Atom level;
         level.run = E.run;
         level.var_lo = L;
-        level.c_lo = c1;
+        level.c_lo = arc_lo ? arc_lo->reach : c1;
         level.var_hi = H;
-        level.c_hi = -c2;
+        level.c_hi = -(arc_hi ? arc_hi->reach : c2);
         level.s_lo = w.nodes[L].s;
         level.s_hi = w.nodes[H].s;
         level.mid = mid;
@@ -529,7 +558,20 @@ void assign_columns(Work& w, const std::vector<double>* order) {
         if (c2 == 0) level.touch[1] = H;
         rows[E.home].push_back(level);
         const int d1 = E.home > rl ? 1 : -1;
-        for (int j = 1; j < c1; ++j) {
+        // A line's turn back over the rows between its two: its arc there, with the piece on the upper one.
+        for (const auto& [arc, v] : {std::pair{arc_lo, L}, std::pair{arc_hi, H}}) {
+            if (!arc || E.home != arc->above) continue;
+            for (int r = arc->below + 1; r < arc->above; ++r) {
+                Atom a;
+                a.run = E.run;
+                a.var_lo = a.var_hi = v;
+                a.c_lo = a.c_hi = arc->side * arc->off(r);
+                a.s_lo = a.s_hi = w.nodes[v].s;
+                a.mid = mid;
+                rows[r].push_back(a);
+            }
+        }
+        for (int j = 1; j < c1 && !arc_lo; ++j) {
             Atom a;
             a.run = E.run;
             a.var_lo = a.var_hi = L;
@@ -539,7 +581,7 @@ void assign_columns(Work& w, const std::vector<double>* order) {
             rows[rl + d1 * j].push_back(a);
         }
         const int d2 = rh > E.home ? 1 : -1;
-        for (int j = 1; j < c2; ++j) {
+        for (int j = 1; j < c2 && !arc_hi; ++j) {
             Atom a;
             a.run = E.run;
             a.var_lo = a.var_hi = H;
@@ -758,11 +800,15 @@ void assign_columns(Work& w, const std::vector<double>* order) {
     for (const auto& tl : w.track_labels) {
         const auto& L = w.nodes[tl.left];
         const auto& H = w.nodes[tl.right];
-        const double c1 = std::abs(L.row - tl.row), c2 = std::abs(H.row - tl.row);
-        // A track's number inside its own level piece, at every zoom.
+        const auto arc_lo = turn_arc(w, tl.left), arc_hi = turn_arc(w, tl.right);
+        const double c1 = arc_lo ? arc_lo->reach / 2 : std::abs(L.row - tl.row), c2 = arc_hi ? arc_hi->reach / 2 : std::abs(H.row - tl.row);
+        // A track's number inside its own level piece, at every zoom (by a turn over the end of its arc too).
         const double half = tl.width / 2 + 0.4;
-        add(tl.left, tl.var, c1 + half, 2, 2.0);
-        add(tl.var, tl.right, c2 + half, 2, 2.0);
+        std::array<int, 2> beside{0, 0};
+        for (const auto e : w.adjacent[tl.left])
+            if (w.low(w.edges[e]) == tl.left && w.high(w.edges[e]) == tl.right) beside = road_beside[e];
+        add(tl.left, tl.var, c1 + half + beside[0] * road_room, 2, 2.0);
+        add(tl.var, tl.right, c2 + half + beside[1] * road_room, 2, 2.0);
     }
 
     // One constraint per pair and kind: the largest gap.
@@ -832,63 +878,108 @@ void assign_columns(Work& w, const std::vector<double>* order) {
         }
         std::vector<std::uint32_t> order(w.vars);
         for (std::uint32_t v = 0; v < w.vars; ++v) order[v] = v;
-        for (int sweep = 0; sweep < 60; ++sweep) {
-            std::stable_sort(order.begin(), order.end(), [&](const auto a, const auto b) { return w.x[a] < w.x[b]; });
-            if (sweep % 2) std::reverse(order.begin(), order.end());
-            bool changed = false;
-            for (const auto v : order) {
-                if (editing && v == anchor) continue;
-                double lo = -1e300, hi = 1e300;
-                for (const auto ci : in[v]) lo = std::max(lo, w.x[cs[ci].from] + cs[ci].gap);
-                for (const auto ci : out[v]) hi = std::min(hi, w.x[cs[ci].to] - cs[ci].gap);
-                double num = 0.0, den = 0.0;
-                if (v < N + B) {
-                    for (const auto& [e, wt] : pulls[v]) {
-                        const auto& E = w.edges[e];
-                        const auto L = w.low(E), H = w.high(E);
-                        double want;
-                        if (E.bend != none) {
-                            // Its level parts and the diagonal: as short as they may be.
-                            const double d = std::abs(w.nodes[H].row - w.nodes[L].row);
-                            if (v == E.bend) want = (w.x[L] + E.lead_lo + w.x[H] - d - E.lead_hi) / 2;
-                            else if (v == H) want = w.x[E.bend] + d + E.lead_hi;
-                            else want = w.x[E.bend] - E.lead_lo;
-                        } else
-                            want = v == H ? w.x[L] + min_len[e] : w.x[H] - min_len[e];
-                        num += wt * want;
-                        den += wt;
+        const auto sweeps = [&] {
+            for (int sweep = 0; sweep < 60; ++sweep) {
+                std::stable_sort(order.begin(), order.end(), [&](const auto a, const auto b) { return w.x[a] < w.x[b]; });
+                if (sweep % 2) std::reverse(order.begin(), order.end());
+                bool changed = false;
+                for (const auto v : order) {
+                    if (editing && v == anchor) continue;
+                    double lo = -1e300, hi = 1e300;
+                    for (const auto ci : in[v]) lo = std::max(lo, w.x[cs[ci].from] + cs[ci].gap);
+                    for (const auto ci : out[v]) hi = std::min(hi, w.x[cs[ci].to] - cs[ci].gap);
+                    double num = 0.0, den = 0.0;
+                    if (v < N + B) {
+                        for (const auto& [e, wt] : pulls[v]) {
+                            const auto& E = w.edges[e];
+                            const auto L = w.low(E), H = w.high(E);
+                            double want;
+                            if (E.bend != none) {
+                                // Its level parts and the diagonal: as short as they may be.
+                                const double d = std::abs(w.nodes[H].row - w.nodes[L].row);
+                                if (v == E.bend) want = (w.x[L] + E.lead_lo + w.x[H] - d - E.lead_hi) / 2;
+                                else if (v == H) want = w.x[E.bend] + d + E.lead_hi;
+                                else want = w.x[E.bend] - E.lead_lo;
+                            } else
+                                want = v == H ? w.x[L] + min_len[e] : w.x[H] - min_len[e];
+                            num += wt * want;
+                            den += wt;
+                        }
+                    } else if (v < N + B + T) {
+                        const auto& tl = w.track_labels[v - N - B];
+                        const auto arc_lo = turn_arc(w, tl.left), arc_hi = turn_arc(w, tl.right);
+                        const double c1 = arc_lo ? arc_lo->reach : std::abs(w.nodes[tl.left].row - tl.row);
+                        const double c2 = arc_hi ? arc_hi->reach : std::abs(w.nodes[tl.right].row - tl.row);
+                        num = (w.x[tl.left] + c1 + w.x[tl.right] - c2) / 2;
+                        den = 1.0;
+                    } else if (v < N + B + T + roads) {
+                        // A road: amid its places on the tracks as they are drawn.
+                        for (const auto& [e, along] : road_at[v - N - B - T]) {
+                            const auto& E = w.edges[e];
+                            num += w.x[w.low(E)] + along * (w.x[w.high(E)] - w.x[w.low(E)]);
+                            den += 1.0;
+                        }
                     }
-                } else if (v < N + B + T) {
-                    const auto& tl = w.track_labels[v - N - B];
-                    const double c1 = std::abs(w.nodes[tl.left].row - tl.row), c2 = std::abs(w.nodes[tl.right].row - tl.row);
-                    num = (w.x[tl.left] + c1 + w.x[tl.right] - c2) / 2;
-                    den = 1.0;
-                } else if (v < N + B + T + roads) {
-                    // A road: amid its places on the tracks as they are drawn.
-                    for (const auto& [e, along] : road_at[v - N - B - T]) {
-                        const auto& E = w.edges[e];
-                        num += w.x[w.low(E)] + along * (w.x[w.high(E)] - w.x[w.low(E)]);
-                        den += 1.0;
+                    if (den <= 0.0) continue;
+                    double target = num / den;
+                    if (lo <= hi) target = std::clamp(target, lo, hi);
+                    else continue;
+                    if (v < N + B) {
+                        double r = std::round(target);
+                        if (r < lo - 1e-6) r = std::ceil(lo - 1e-6);
+                        if (r > hi + 1e-6) r = std::floor(hi + 1e-6);
+                        if (r < lo - 1e-6 || r > hi + 1e-6) continue;
+                        target = r;
+                    }
+                    if (std::abs(target - w.x[v]) > 1e-6) {
+                        w.x[v] = target;
+                        changed = true;
                     }
                 }
-                if (den <= 0.0) continue;
-                double target = num / den;
-                if (lo <= hi) target = std::clamp(target, lo, hi);
-                else continue;
-                if (v < N + B) {
-                    double r = std::round(target);
-                    if (r < lo - 1e-6) r = std::ceil(lo - 1e-6);
-                    if (r > hi + 1e-6) r = std::floor(hi + 1e-6);
-                    if (r < lo - 1e-6 || r > hi + 1e-6) continue;
-                    target = r;
-                }
-                if (std::abs(target - w.x[v]) > 1e-6) {
-                    w.x[v] = target;
-                    changed = true;
-                }
+                if (!changed) break;
             }
-            if (!changed) break;
+        };
+        sweeps();
+        // A loop's turn is held by its shorter side: the switch there and all that is tight to it stay where each is
+        // best alone, and the other side keeps its slack. Together they go on, a column at a time, while the pieces
+        // get shorter so and the drawing no wider.
+        bool moved = false;
+        for (std::uint32_t v = 0; v < N; ++v) {
+            const auto arc = turn_arc(w, v);
+            if (!arc) continue;
+            const double step = arc->side;
+            for (int guard = 0; guard < 60; ++guard) {
+                std::vector<char> with(w.vars, 0);
+                std::vector<std::uint32_t> stack{v};
+                with[v] = 1;
+                while (!stack.empty()) {
+                    const auto u = stack.back();
+                    stack.pop_back();
+                    for (const auto ci : step > 0 ? out[u] : in[u]) {
+                        const auto& c = cs[ci];
+                        const auto o = step > 0 ? c.to : c.from;
+                        if (with[o] || w.x[c.to] - w.x[c.from] - c.gap >= 1.0 - 1e-6) continue;
+                        with[o] = 1;
+                        stack.push_back(o);
+                    }
+                }
+                double longer = 0.0;
+                for (std::uint32_t e = 0; e < w.edges.size(); ++e) {
+                    const auto& E = w.edges[e];
+                    if (E.a == E.b || with[E.a] == with[E.b]) continue;
+                    const double wt = E.run != none && w.runs[E.run].unit >= 0 && middle[e] ? 0.2 : 3.0;
+                    longer += (with[w.high(E)] ? step : -step) * wt;
+                }
+                const auto [lo, hi] = std::minmax_element(w.x.begin(), w.x.begin() + static_cast<std::ptrdiff_t>(N));
+                bool inside = !(editing && with[anchor]);
+                for (std::uint32_t u = 0; u < N && inside; ++u) inside = !with[u] || (w.x[u] + step >= *lo - 1e-6 && w.x[u] + step <= *hi + 1e-6);
+                if (!inside || longer > -1e-6) break;
+                for (std::uint32_t u = 0; u < w.vars; ++u)
+                    if (with[u]) w.x[u] += step;
+                moved = true;
+            }
         }
+        if (moved) sweeps();
     };
     compact();
     // The station's tracks as long as the tracks beside them, in the quick
@@ -1034,6 +1125,7 @@ void assign_columns(Work& w, const std::vector<double>* order) {
         std::vector<Level> levels;
         for (const auto& R : w.runs) {
             if (R.unit < 0 || R.track < 0 || R.first == R.last || R.edges.empty() || w.cut_short.contains(static_cast<std::uint32_t>(&R - w.runs.data()))) continue;
+            if (loop(w, R)) continue; // no shorter than what stands on it, no longer
             if (w.nodes[R.first].kind == Node::Kind::cut || w.nodes[R.last].kind == Node::Kind::cut) continue;
             const bool first_low = w.nodes[R.first].s <= w.nodes[R.last].s;
             const std::uint32_t lo = first_low ? R.first : R.last, hi = first_low ? R.last : R.first;
@@ -1154,23 +1246,20 @@ void assign_columns(Work& w, const std::vector<double>* order) {
             std::vector<Meet> meets;
             for (const auto& place : w.slice->roads[r].places)
                 for (std::uint32_t e = 0; e < w.edges.size(); ++e) {
+                    const auto along = road_on(e, place);
+                    if (!along) continue;
                     const auto& E = w.edges[e];
-                    if (E.a == E.b || E.slice_edge >= w.slice->edges.size()) continue;
-                    const auto& se = w.slice->edges[E.slice_edge];
-                    if (se.tdb != place.tdb || E.to - E.from < 1e-6) continue;
-                    const double at = (se.to >= se.from ? place.metres - se.from : se.from - place.metres);
-                    if (at < E.from || at > E.to) continue;
                     const auto L = w.low(E), H = w.high(E);
                     Meet m;
                     m.edge = e;
-                    m.along = (at - E.from) / (E.to - E.from);
-                    if (L != E.a) m.along = 1.0 - m.along;
+                    m.along = *along;
                     m.s = w.nodes[L].s + m.along * (w.nodes[H].s - w.nodes[L].s);
                     m.level = E.bend == none && !E.pure;
                     m.row = m.level ? E.home : w.nodes[m.along < 0.5 ? L : H].row;
                     if (m.level) {
-                        m.before = std::abs(w.nodes[L].row - E.home);
-                        m.after = std::abs(w.nodes[H].row - E.home);
+                        const auto arc_lo = turn_arc(w, L), arc_hi = turn_arc(w, H);
+                        m.before = arc_lo ? arc_lo->reach : std::abs(w.nodes[L].row - E.home);
+                        m.after = arc_hi ? arc_hi->reach : std::abs(w.nodes[H].row - E.home);
                     }
                     meets.push_back(m);
                     break;

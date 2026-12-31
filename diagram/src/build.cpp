@@ -663,6 +663,13 @@ void emit(Work& w, Layout& layout, LayoutSource& source) {
         if (E.track < 0 && !sl_sw && !sh_sw) {
             if (l_cut) middle = cut_section(w, L, tdb);
             else if (h_cut) middle = cut_section(w, H, tdb);
+            // Past a turn back (Node::Kind::turn) from a switch's own piece: its section still, there is no joint at the turn.
+            for (const auto v : {L, H}) {
+                const auto& n = w.nodes[v];
+                if (n.kind != Node::Kind::turn || l_cut || h_cut) continue;
+                const auto& on = w.edges[n.ports[0] == e ? n.ports[1] : n.ports[0]];
+                if (const auto far = w.other(on, v); on.track < 0 && is_switch(far)) middle = sw_section(far);
+            }
         }
         // The parts: [low end's, middle, high end's] by their lengths along the line.
         double cut_lo = 0.0, cut_hi = total;
@@ -919,7 +926,24 @@ struct Drawing {
     std::vector<std::pair<std::uint32_t, std::uint32_t>> joints; // where its main lines step (detail::main_steps)
     std::size_t slips = 0; // drawn as slips
     bool given_up = false; // left halfway, worse than the faults it had to keep to: nothing of it holds
+    std::shared_ptr<Drawing> level; // the same with the lines that run straight on level (detail::straight_ways), no worse
 };
+
+// Finished, this drawing instead of that one: nothing the reports count worse, no wider, no taller, fewer ways going back.
+bool straighter(const Drawing& a, const Drawing& b) {
+    const Report &r = a.result.report, &q = b.result.report;
+    return r.back_switches < q.back_switches && r.extra_crossings <= q.extra_crossings && r.bad_switches <= q.bad_switches && r.overlaps <= q.overlaps &&
+           r.main_lines.turns <= q.main_lines.turns && r.main_lines.steps_left <= q.main_lines.steps_left && r.columns <= q.columns && r.rows <= q.rows &&
+           r.whole.overlaps <= q.whole.overlaps && r.whole.over_lamps <= q.whole.over_lamps && r.whole.on_tracks <= q.whole.on_tracks &&
+           r.near_gaps.metres_left <= q.near_gaps.metres_left + 1.0 && r.roads.straight >= q.roads.straight && r.abreast.straight >= q.abreast.straight &&
+           r.streets.straight >= q.streets.straight && a.rows_cost <= b.rows_cost;
+}
+
+// A switch the drawing comes to by a slant, one of its ways going back beside it (Report::back_switches).
+bool goes_back(const SwitchGlyph& s) {
+    const double came = s.at.y - s.stem.y;
+    return !s.trap && std::min((s.plus.y - s.at.y) * came, (s.minus.y - s.at.y) * came) < -1e-6;
+}
 
 // With `most`: extra crossings, bad switches, overlaps. A drawing with more of any before its rows are
 // closed up is given up there: that no longer takes one away (259 stations, 2026-12-28).
@@ -1003,6 +1027,11 @@ Drawing draw(const Work& prepared, const Report& found, const std::vector<std::v
                 : !(sr.energy < sr.energy_whole - 1e-6)   ? SoftResult::not_closer
                                                           : SoftResult::not_tried;
     const bool try_soft = sr.result == SoftResult::not_tried;
+    // A drawing's columns, end to end.
+    const auto columns_of = [](const Work& x) {
+        const auto [lo, hi] = std::minmax_element(x.nodes.begin(), x.nodes.end(), [](const auto& a, const auto& b) { return a.col < b.col; });
+        return hi->col - lo->col;
+    };
     // A drawing's extra crossings, bad switches and overlaps.
     const auto faults = [](const Work& x) {
         Report c;
@@ -1111,6 +1140,7 @@ Drawing draw(const Work& prepared, const Report& found, const std::vector<std::v
         const std::size_t labels_before = label_pairs(x);
         const std::vector<double> order = x.column_order;
         r.last_pass = 0;
+        x.sides_after = false;
         r.labels_before_last = r.labels_last = labels_before;
         if (!x.platform_places.empty()) {
             Work y = x;
@@ -1147,6 +1177,7 @@ Drawing draw(const Work& prepared, const Report& found, const std::vector<std::v
                     detail::label_items(moved);
                     if (const std::size_t with_moved = label_pairs(moved); with_moved <= labels_before) {
                         z = std::move(moved);
+                        z.sides_after = true;
                         r.last_pass = 2;
                         r.labels_last = with_moved;
                     }
@@ -1397,6 +1428,14 @@ Drawing draw(const Work& prepared, const Report& found, const std::vector<std::v
         drawing.given_up = true;
         return drawing;
     }
+    // The drawing as it was before its lines that run straight on were drawn level (detail::straight_ways).
+    struct Plain {
+        Work w;
+        Report rep;
+        Report::NearGaps ng;
+        Plain(const Work& a, const Report& b, const Report::NearGaps& c) : w(a), rep(b), ng(c) {}
+    };
+    std::optional<Plain> plain;
     {
         using GapResult = Report::NearGaps::Result;
         Report::NearGaps ng;
@@ -1517,6 +1556,29 @@ Drawing draw(const Work& prepared, const Report& found, const std::vector<std::v
             }
             rep.climbs = cl;
         }
+        std::vector<detail::Street> ladders;
+        // A ladder's switches on one line, from one of its first on (straighten_streets). A way that is a slant itself
+        // on that drawing (Work::Slants::links) has no row there: the ladder is not drawn by it.
+        const auto on_line = [](const Work& x, const detail::Street& s) -> std::size_t {
+            const auto no_row = [&](const std::uint32_t run) { return x.runs[run].unit < 0; };
+            if (no_row(s.last)) return 0;
+            detail::Street part = s;
+            auto& at = part.switches;
+            const auto off = std::find_if(at.rbegin(), at.rend(), [&](const auto& y) { return no_row(y.run) || x.nodes[y.node].row != detail::street_row(x, y); });
+            at.erase(at.begin(), off.base());
+            return at.size() >= std::min(detail::least_ladder, s.switches.size()) && detail::street_in_order(x, part) ? at.size() : 0;
+        };
+        const auto on_lines = [&](const Work& x, Report::Streets& st) {
+            st.straight = 0;
+            st.ladders.clear();
+            for (const auto& s : ladders) {
+                auto& at = st.ladders.emplace_back();
+                for (const auto& k : s.switches) at.switches += (at.switches.empty() ? "" : "-") + x.nodes[k.node].number;
+                at.count = s.switches.size();
+                at.on_line = on_line(x, s);
+                if (at.on_line == at.count) ++st.straight;
+            }
+        };
         // Then the ladders of switches as slanting lines (streets.cpp; near_rows.cpp, straighten_streets), from
         // the rows drawn now: all of them, kept where that drawing is no worse by the same tests. Where it has
         // faults the drawing kept has not, the lines at those keep the rows between them, as above, three
@@ -1529,21 +1591,10 @@ Drawing draw(const Work& prepared, const Report& found, const std::vector<std::v
             Report::Streets st;
             const Work start = climbed ? *climbed : near_kept ? *near_kept : rows_kept;
             const Report& start_rep = near_kept ? near_kept_rep : rows_kept_rep;
-            // Its switches on one line, from one of its first on (straighten_streets). A way that is a slant itself
-            // on that drawing (Work::Slants::links) has no row there: the ladder is not drawn by it.
-            const auto on_line = [](const Work& x, const detail::Street& s) -> std::size_t {
-                const auto no_row = [&](const std::uint32_t run) { return x.runs[run].unit < 0; };
-                if (no_row(s.last)) return 0;
-                detail::Street part = s;
-                auto& at = part.switches;
-                const auto off = std::find_if(at.rbegin(), at.rend(), [&](const auto& y) { return no_row(y.run) || x.nodes[y.node].row != detail::street_row(x, y); });
-                at.erase(at.begin(), off.base());
-                return at.size() >= std::min(detail::least_ladder, s.switches.size()) && detail::street_in_order(x, part) ? at.size() : 0;
-            };
             const auto count = [&](const std::vector<detail::Street>& all) {
                 return static_cast<std::size_t>(std::count_if(all.begin(), all.end(), [&](const auto& s) { return on_line(w, s) == s.switches.size(); }));
             };
-            const auto ladders = detail::find_streets(start);
+            ladders = detail::find_streets(start);
             st.found = ladders.size();
             st.before = st.straight = count(ladders);
             const auto beside = st.before < st.found ? detail::near_runs(start) : std::vector<detail::NearRuns>{};
@@ -1652,13 +1703,7 @@ Drawing draw(const Work& prepared, const Report& found, const std::vector<std::v
             straighten(3, detail::none, 12);
             straighten(2, 2, st.tries + 8);
             straighten(1, 1, st.tries + 8);
-            st.straight = count(ladders);
-            for (const auto& s : ladders) {
-                auto& at = st.ladders.emplace_back();
-                for (const auto& x : s.switches) at.switches += (at.switches.empty() ? "" : "-") + w.nodes[x.node].number;
-                at.count = s.switches.size();
-                at.on_line = on_line(w, s);
-            }
+            on_lines(w, st);
             rep.streets = st;
             rep.climbs.rows_left = detail::climbs(w);
         }
@@ -1668,17 +1713,13 @@ Drawing draw(const Work& prepared, const Report& found, const std::vector<std::v
             rep.low_throats.found = throats.size();
             const Work start = climbed ? *climbed : near_kept ? *near_kept : rows_kept;
             const Report& start_rep = near_kept ? near_kept_rep : rows_kept_rep;
-            const auto width = [](const Work& x) {
-                const auto [lo, hi] = std::minmax_element(x.nodes.begin(), x.nodes.end(), [](const auto& a, const auto& b) { return a.col < b.col; });
-                return hi->col - lo->col;
-            };
             const auto low = [&](const std::set<std::uint32_t>& set) {
                 Work g = start;
                 Report g_rep = start_rep;
                 g.report = &g_rep;
                 g.low_throats = set;
                 const Faults most = faults(w);
-                if (!lay_out(g, g_rep, &most) || !no_worse(faults(g), most) || detail::main_turns(g) > detail::main_turns(w) || width(g) > width(w) + 1e-6) return false;
+                if (!lay_out(g, g_rep, &most) || !no_worse(faults(g), most) || detail::main_turns(g) > detail::main_turns(w) || columns_of(g) > columns_of(w) + 1e-6) return false;
                 std::size_t lamps = 0, lamps_now = 0;
                 (void)label_pairs(w, &lamps);
                 (void)label_pairs(g, &lamps_now);
@@ -1706,176 +1747,291 @@ Drawing draw(const Work& prepared, const Report& found, const std::vector<std::v
                     if (!low(kept)) kept.erase(v);
                 }
         }
-        rep.climbs.humps = detail::humps(w, 300.0);
-        rep.near_gaps = ng;
-        if (options.explain && before.first > 0) {
-            Work x = w;
+        // The lines that run straight on over a switch on the ground and leave their row for it here, a way beside them
+        // going back (near_rows.cpp, straight_ways): level over it, all of them, else each by itself, kept where that
+        // drawing is no worse by the same tests, no wider, no taller, and has fewer such switches.
+        if (options.spaced()) {
+            const auto back = [&](Work& x) {
+                Report* const keep = x.report;
+                x.report = nullptr;
+                Layout layout;
+                LayoutSource source;
+                emit(x, layout, source);
+                x.report = keep;
+                std::vector<std::uint32_t> out;
+                for (std::size_t i = 0; i < layout.switches.size(); ++i)
+                    if (goes_back(layout.switches[i]))
+                        for (std::uint32_t v = 0; v < x.nodes.size(); ++v)
+                            if (x.nodes[v].kind == detail::Node::Kind::switch_ && x.nodes[v].slice_node == source.switches[i].node) out.push_back(v);
+                return out;
+            };
+            auto backs = back(w);
+            const auto ways = backs.empty() ? std::vector<detail::StraightWay>{} : detail::straight_ways(w, backs);
+            rep.straight_ways.found = ways.size();
+            for (const auto& way : ways) rep.straight_ways.switches.push_back(w.nodes[way.node].number);
+            if (!ways.empty()) {
+                const Work start = climbed ? *climbed : near_kept ? *near_kept : rows_kept;
+                const Report start_rep = near_kept ? near_kept_rep : rows_kept_rep;
+                const auto beside = detail::near_runs(start);
+                const auto level = [&](const std::vector<detail::StraightWay>& set, const bool whole, const bool slants) {
+                    detail::NearGapMoves moves;
+                    auto moved = detail::level_ways(start, beside, moves, mains, set, whole, slants);
+                    if (!moved) return false;
+                    Work& g = *moved;
+                    Report g_rep = start_rep;
+                    g.report = &g_rep;
+                    g.low_throats = w.low_throats;
+                    const auto by_switch = [](const Work& x) { return std::count_if(x.nodes.begin(), x.nodes.end(), [](const auto& n) { return n.low; }); };
+                    // What the rows alone say, before the columns are found (most of a drawing's time).
+                    {
+                        Work rows = g;
+                        detail::place_free_nodes(rows);
+                        if (rows.max_row - rows.min_row > w.max_row - w.min_row || detail::rows_cost(rows, mains) > detail::rows_cost(w, mains) ||
+                            detail::main_steps(rows, mains) > detail::main_steps(w, mains) || by_switch(rows) < by_switch(w))
+                            return false;
+                    }
+                    ++rep.straight_ways.tries;
+                    const Faults most = faults(w);
+                    if (!lay_out(g, g_rep, &most) || !no_worse(faults(g), most) || detail::main_turns(g) > detail::main_turns(w) || columns_of(g) > columns_of(w) + 1e-6 ||
+                        g_rep.labels_last > rep.labels_last)
+                        return false;
+                    const auto after = empty_rows(g);
+                    const auto now = back(g);
+                    std::size_t lamps = 0, lamps_now = 0;
+                    (void)label_pairs(w, &lamps);
+                    (void)label_pairs(g, &lamps_now);
+                    if (lamps_now > lamps || after.second > ng.metres_left + 1.0 || now.size() >= backs.size()) return false;
+                    if (!plain) plain.emplace(w, rep, ng);
+                    std::tie(ng.left, ng.metres_left) = after;
+                    backs = now;
+                    const Report was = rep;
+                    w = std::move(g);
+                    rep = std::move(g_rep);
+                    w.report = &rep;
+                    rep.soft_rows = was.soft_rows;
+                    rep.platform_gaps = was.platform_gaps;
+                    rep.island_gaps = was.island_gaps;
+                    rep.main_lines = was.main_lines;
+                    rep.climbs = was.climbs;
+                    rep.climbs.rows_left = detail::climbs(w);
+                    rep.streets = was.streets;
+                    on_lines(w, rep.streets);
+                    rep.low_throats = was.low_throats;
+                    rep.straight_ways = was.straight_ways;
+                    rep.straight_ways.level = set.size();
+                    return true;
+                };
+                // The straighter first: the whole line on one row, then what lies at the switch only.
+                const auto any = [&](const std::vector<detail::StraightWay>& set) {
+                    for (const bool whole : {true, false})
+                        for (const bool slants : {false, true})
+                            if ((!slants || std::any_of(set.begin(), set.end(), [](const auto& s) { return !s.beside.empty(); })) && level(set, whole, slants)) return true;
+                    return false;
+                };
+                if (!any(ways) && ways.size() > 1) {
+                    std::vector<detail::StraightWay> kept;
+                    for (const auto& way : ways) {
+                        kept.push_back(way);
+                        if (!any(kept)) kept.pop_back();
+                    }
+                }
+            }
+        }
+        const auto explain = [&](const Work& on, Report& r, const Report::NearGaps& gaps) {
+            r.climbs.humps = detail::humps(on, 300.0);
+            r.near_gaps = gaps;
+            if (!options.explain || before.first == 0) return;
+            Work x = on;
             x.report = nullptr;
             Layout layout;
             LayoutSource source;
             emit(x, layout, source);
-            rep.near_gaps.gaps = spacing_gaps(slice, layout, source);
-            if (climbed) detail::near_gap_reasons(*climbed, near, {}, false, rep.near_gaps.gaps);
-            else detail::near_gap_reasons(rows_kept, near, held, ng.result == GapResult::kept, rep.near_gaps.gaps);
-        }
+            r.near_gaps.gaps = spacing_gaps(slice, layout, source);
+            if (climbed) detail::near_gap_reasons(*climbed, near, {}, false, r.near_gaps.gaps);
+            else detail::near_gap_reasons(rows_kept, near, held, ng.result == GapResult::kept, r.near_gaps.gaps);
+        };
+        explain(w, rep, ng);
+        if (plain) explain(plain->w, plain->rep, plain->ng);
     }
-    // The finished drawing's last solution again with the number over each of two tracks that have the same one
-    // (labels.cpp, Work::numbers), kept where it has no more faults and no more labels over one another, over
-    // lamps or over a line: chosen before, such a label more or less took another drawing's rows (Нижневолжск).
-    const auto again = [&](Work& y, Report& y_rep) {
-        y.report = &y_rep;
-        y.length_rule = true;
-        y.label_pairs = drawn_pairs;
-        const std::vector<double> order = y.column_order;
-        detail::assign_columns(y, &order);
-        y.length_rule = false;
-        y.label_pairs = nullptr;
-    };
-    const auto labels_of = [&](Work& x) {
-        std::size_t lamps = 0, lines = 0;
-        const std::size_t pairs = label_pairs(x, &lamps, &lines);
-        return std::array<std::size_t, 3>{pairs, lamps, lines};
-    };
-    const auto as_good = [&](Work& y, const Report& y_rep) {
-        if (!no_worse(faults(y), faults(w)) || y_rep.dropped_constraints > rep.dropped_constraints || detail::main_turns(y) > detail::main_turns(w)) return false;
-        const auto now = labels_of(y), was = labels_of(w);
-        return now[0] <= was[0] && now[1] <= was[1] && now[2] <= was[2];
-    };
-    // A dead end that runs on through lines it does not cross on the ground (a tester, 2026-12-31,
-    // Краснодарская's 27, which turns away from the station there: «что за несуществующее пересечение?») stops
-    // short of them, of the nearest to its switch that can be: along the station it then ends before that line,
-    // and its length is not asked for. The last solution once more so, kept where it has fewer extra crossings.
-    if (options.spaced() && std::get<0>(faults(w)) > 0) {
-        int tries = 0;
-        for (const auto& d : detail::dead_ends_across(w)) {
-            for (const auto& at : d.slants) {
-                const double s = at.s + (d.right ? -0.5 : 0.5);
-                if (d.right ? s <= w.nodes[d.before].s + 0.5 : s >= w.nodes[d.before].s - 0.5) continue; // its signal stands past the line
-                if (++tries > 8) break;
-                Work y = w;
-                Report y_rep = rep;
-                y.nodes[d.stop].s = s;
-                if (d.stop < y.column_order.size() && at.var < y.column_order.size())
-                    y.column_order[d.stop] = y.column_order[at.var] + at.off + (d.right ? -1.0 : 1.0);
-                y.cut_short.insert(d.run);
-                again(y, y_rep);
-                if (std::get<0>(faults(y)) >= std::get<0>(faults(w)) || !as_good(y, y_rep)) continue;
-                rep.dropped_constraints = y_rep.dropped_constraints;
-                w = std::move(y);
-                w.report = &rep;
-                break;
+    const auto finish = [&] {
+        // The finished drawing's last solution again with the number over each of two tracks that have the same one
+        // (labels.cpp, Work::numbers), kept where it has no more faults and no more labels over one another, over
+        // lamps or over a line: chosen before, such a label more or less took another drawing's rows (Нижневолжск).
+        const auto again = [&](Work& y, Report& y_rep) {
+            y.report = &y_rep;
+            y.length_rule = true;
+            y.label_pairs = drawn_pairs;
+            const std::vector<double> order = y.column_order;
+            if (y.sides_after) {
+                y.labels_off_platforms = false;
+                detail::label_items(y);
+            }
+            detail::assign_columns(y, &order);
+            if (y.sides_after) {
+                y.labels_off_platforms = true;
+                detail::label_items(y);
+            }
+            y.length_rule = false;
+            y.label_pairs = nullptr;
+        };
+        const auto labels_of = [&](Work& x) {
+            std::size_t lamps = 0, lines = 0;
+            const std::size_t pairs = label_pairs(x, &lamps, &lines);
+            return std::array<std::size_t, 3>{pairs, lamps, lines};
+        };
+        const auto as_good = [&](Work& y, const Report& y_rep) {
+            if (!no_worse(faults(y), faults(w)) || y_rep.dropped_constraints > rep.dropped_constraints || detail::main_turns(y) > detail::main_turns(w)) return false;
+            // Where the labels' sides came after the columns none of these was ever kept: one more label's room asked
+            // for in them read as a constraint dropped. Kept there now, but not for a wider station.
+            if (y.sides_after && columns_of(y) > columns_of(w) + 1e-6) return false;
+            const auto now = labels_of(y), was = labels_of(w);
+            return now[0] <= was[0] && now[1] <= was[1] && now[2] <= was[2];
+        };
+        // A dead end that runs on through lines it does not cross on the ground (a tester, 2026-12-31,
+        // Краснодарская's 27, which turns away from the station there: «что за несуществующее пересечение?») stops
+        // short of them, of the nearest to its switch that can be: along the station it then ends before that line,
+        // and its length is not asked for. The last solution once more so, kept where it has fewer extra crossings.
+        if (options.spaced() && std::get<0>(faults(w)) > 0) {
+            int tries = 0;
+            for (const auto& d : detail::dead_ends_across(w)) {
+                for (const auto& at : d.slants) {
+                    const double s = at.s + (d.right ? -0.5 : 0.5);
+                    if (d.right ? s <= w.nodes[d.before].s + 0.5 : s >= w.nodes[d.before].s - 0.5) continue; // its signal stands past the line
+                    if (++tries > 8) break;
+                    Work y = w;
+                    Report y_rep = rep;
+                    y.nodes[d.stop].s = s;
+                    if (d.stop < y.column_order.size() && at.var < y.column_order.size())
+                        y.column_order[d.stop] = y.column_order[at.var] + at.off + (d.right ? -1.0 : 1.0);
+                    y.cut_short.insert(d.run);
+                    again(y, y_rep);
+                    if (std::get<0>(faults(y)) >= std::get<0>(faults(w)) || !as_good(y, y_rep)) continue;
+                    rep.dropped_constraints = y_rep.dropped_constraints;
+                    w = std::move(y);
+                    w.report = &rep;
+                    break;
+                }
             }
         }
-    }
-    for (const auto numbers : {Work::Numbers::each, Work::Numbers::level}) {
-        if (!options.spaced()) break;
-        Work y = w;
-        Report y_rep = rep;
-        y.numbers = numbers;
-        detail::label_items(y);
-        if (y.track_labels.size() == w.track_labels.size()) break; // no such tracks
-        again(y, y_rep);
-        if (!as_good(y, y_rep)) continue;
-        rep.dropped_constraints = y_rep.dropped_constraints;
-        w = std::move(y);
-        w.report = &rep;
-        break;
-    }
-    // The level crossings' roads each in one column (columns.cpp, road_rule): the finished drawing's last
-    // solution once more with them, kept where it has no more faults, no more constraints dropped and no more
-    // labels over one another.
-    if (options.spaced() && !slice.roads.empty()) {
-        Work y = w;
-        Report y_rep = rep;
-        y.road_rule = true;
-        again(y, y_rep);
-        y.road_rule = false;
-        rep.roads = {};
-        std::size_t in_line = 0;
-        for (const auto& road : y.roads_drawn) {
-            if (road.tracks < 2) continue;
-            ++rep.roads.found;
-            if (road.in_line > 0) ++in_line;
-            if (road.in_line == road.tracks) ++rep.roads.straight;
-        }
-        if (in_line > 0 && as_good(y, y_rep)) {
-            rep.dropped_constraints = y_rep.dropped_constraints;
-            rep.roads.kept = true;
-            w = std::move(y);
-            w.report = &rep;
-        }
-        if (!rep.roads.kept) rep.roads.straight = 0;
-    }
-    // The signals abreast before a throat each group in one column (columns.cpp, abreast_rule), the same way: kept
-    // where more of the groups stand so, no road is bent for it and nothing else is worse.
-    if (options.spaced()) {
-        const auto groups = detail::abreast_signals(w);
-        rep.abreast = {};
-        rep.abreast.found = groups.size();
-        rep.abreast.before = rep.abreast.straight = detail::abreast_in_column(w, groups);
-        if (rep.abreast.before < groups.size()) {
+        for (const auto numbers : {Work::Numbers::each, Work::Numbers::level}) {
+            if (!options.spaced()) break;
             Work y = w;
             Report y_rep = rep;
-            y.road_rule = rep.roads.kept;
-            y.abreast_rule = true;
+            y.numbers = numbers;
+            detail::label_items(y);
+            if (y.track_labels.size() == w.track_labels.size()) break; // no such tracks
             again(y, y_rep);
-            y.road_rule = y.abreast_rule = false;
-            bool roads = true;
-            for (std::size_t r = 0; rep.roads.kept && r < w.roads_drawn.size(); ++r) roads = roads && r < y.roads_drawn.size() && y.roads_drawn[r].in_line >= w.roads_drawn[r].in_line;
-            const std::size_t straight = detail::abreast_in_column(y, groups);
-            if (roads && straight > rep.abreast.before && as_good(y, y_rep)) {
+            if (!as_good(y, y_rep)) continue;
+            rep.dropped_constraints = y_rep.dropped_constraints;
+            w = std::move(y);
+            w.report = &rep;
+            break;
+        }
+        // The level crossings' roads each in one column (columns.cpp, road_rule): the finished drawing's last
+        // solution once more with them, kept where it has no more faults, no more constraints dropped and no more
+        // labels over one another.
+        if (options.spaced() && !slice.roads.empty()) {
+            Work y = w;
+            Report y_rep = rep;
+            y.road_rule = true;
+            again(y, y_rep);
+            y.road_rule = false;
+            rep.roads = {};
+            std::size_t in_line = 0;
+            for (const auto& road : y.roads_drawn) {
+                if (road.tracks < 2) continue;
+                ++rep.roads.found;
+                if (road.in_line > 0) ++in_line;
+                if (road.in_line == road.tracks) ++rep.roads.straight;
+            }
+            if (in_line > 0 && as_good(y, y_rep)) {
                 rep.dropped_constraints = y_rep.dropped_constraints;
-                rep.abreast.straight = straight;
-                rep.abreast.kept = true;
+                rep.roads.kept = true;
                 w = std::move(y);
                 w.report = &rep;
             }
+            if (!rep.roads.kept) rep.roads.straight = 0;
         }
-    }
-    drawing.rows_cost = detail::rows_cost(w, mains);
-    rep.main_lines.steps_left = detail::main_steps(w, mains, &drawing.joints);
-    drawing.slips = w.slips.size();
-    rep.main_lines.turns = detail::main_turns(w, &rep.main_lines.turns_at);
-    detail::count_crossings(w, rep);
-    emit(w, out.layout, out.source);
-    clear_platforms(out.layout, whole_view(out.layout, options));
-    keep_label_sides(out, slice, options);
-    if (options.spaced()) ease_label_pairs(out.layout, whole_view(out.layout, options));
+        // The signals abreast before a throat each group in one column (columns.cpp, abreast_rule), the same way: kept
+        // where more of the groups stand so, no road is bent for it and nothing else is worse.
+        if (options.spaced()) {
+            const auto groups = detail::abreast_signals(w);
+            rep.abreast = {};
+            rep.abreast.found = groups.size();
+            rep.abreast.before = rep.abreast.straight = detail::abreast_in_column(w, groups);
+            if (rep.abreast.before < groups.size()) {
+                Work y = w;
+                Report y_rep = rep;
+                y.road_rule = rep.roads.kept;
+                y.abreast_rule = true;
+                again(y, y_rep);
+                y.road_rule = y.abreast_rule = false;
+                bool roads = true;
+                for (std::size_t r = 0; rep.roads.kept && r < w.roads_drawn.size(); ++r) roads = roads && r < y.roads_drawn.size() && y.roads_drawn[r].in_line >= w.roads_drawn[r].in_line;
+                const std::size_t straight = detail::abreast_in_column(y, groups);
+                if (roads && straight > rep.abreast.before && as_good(y, y_rep)) {
+                    rep.dropped_constraints = y_rep.dropped_constraints;
+                    rep.abreast.straight = straight;
+                    rep.abreast.kept = true;
+                    w = std::move(y);
+                    w.report = &rep;
+                }
+            }
+        }
+        drawing.rows_cost = detail::rows_cost(w, mains);
+        rep.main_lines.steps_left = detail::main_steps(w, mains, &drawing.joints);
+        drawing.slips = w.slips.size();
+        rep.main_lines.turns = detail::main_turns(w, &rep.main_lines.turns_at);
+        detail::count_crossings(w, rep);
+        emit(w, out.layout, out.source);
+        clear_platforms(out.layout, whole_view(out.layout, options));
+        keep_label_sides(out, slice, options);
+        if (options.spaced()) ease_label_pairs(out.layout, whole_view(out.layout, options));
 
-    for (const auto& n : slice.nodes)
-        if (n.kind == Slice::Node::Kind::switch_) ++rep.switches;
-    rep.switches_placed = out.layout.switches.size();
-    rep.back_switches = 0;
-    for (const auto& s : out.layout.switches) {
-        const double came = s.at.y - s.stem.y;
-        if (!s.trap && std::min((s.plus.y - s.at.y) * came, (s.minus.y - s.at.y) * came) < -1e-6) ++rep.back_switches;
-    }
-    rep.tracks = slice.tracks.size();
-    // A track is placed with a piece of its own, or by its parts: «5» drawn
-    // as «5А» and «5Б».
-    std::set<std::string> placed;
-    for (const auto& tl : w.track_labels) placed.insert(slice.tracks[static_cast<std::size_t>(tl.track)].number);
-    const auto by_parts = [&](const std::string& number) {
-        for (const char* letter : {"А", "Б", "В", "Г"})
-            if (placed.contains(number + letter)) return true;
-        return false;
+        for (const auto& n : slice.nodes)
+            if (n.kind == Slice::Node::Kind::switch_) ++rep.switches;
+        rep.switches_placed = out.layout.switches.size();
+        rep.back_switches = 0;
+        for (const auto& s : out.layout.switches)
+            if (goes_back(s)) ++rep.back_switches;
+        rep.tracks = slice.tracks.size();
+        // A track is placed with a piece of its own, or by its parts: «5» drawn
+        // as «5А» and «5Б».
+        std::set<std::string> placed;
+        for (const auto& tl : w.track_labels) placed.insert(slice.tracks[static_cast<std::size_t>(tl.track)].number);
+        const auto by_parts = [&](const std::string& number) {
+            for (const char* letter : {"А", "Б", "В", "Г"})
+                if (placed.contains(number + letter)) return true;
+            return false;
+        };
+        rep.tracks_placed = 0;
+        for (const auto& t : slice.tracks)
+            if (placed.contains(t.number) || by_parts(t.number)) ++rep.tracks_placed;
+        rep.signals = slice.signals.size();
+        rep.signals_placed = out.layout.signals.size();
+        double c0 = 1e300, c1 = -1e300;
+        for (const auto& t : out.layout.tracks) {
+            c0 = std::min({c0, t.a.x, t.b.x});
+            c1 = std::max({c1, t.a.x, t.b.x});
+        }
+        rep.columns = c0 <= c1 ? static_cast<int>(std::lround(c1 - c0)) : 0;
+        rep.rows = w.max_row - w.min_row + 1;
+        rep.whole = count_labels(out.layout, whole_view(out.layout, options));
+        for (const auto& t : slice.tracks)
+            if (!placed.contains(t.number) && !by_parts(t.number))
+                rep.lines.push_back(ui::trf("track %s has no piece of its own on the diagram", t.number.c_str()));
     };
-    rep.tracks_placed = 0;
-    for (const auto& t : slice.tracks)
-        if (placed.contains(t.number) || by_parts(t.number)) ++rep.tracks_placed;
-    rep.signals = slice.signals.size();
-    rep.signals_placed = out.layout.signals.size();
-    double c0 = 1e300, c1 = -1e300;
-    for (const auto& t : out.layout.tracks) {
-        c0 = std::min({c0, t.a.x, t.b.x});
-        c1 = std::max({c1, t.a.x, t.b.x});
+    finish();
+    // The drawing chosen among the ways to draw the station is the plain one; the straighter stands beside it.
+    if (plain) {
+        auto level = std::make_shared<Drawing>(std::move(drawing));
+        drawing = {};
+        rep = std::move(plain->rep);
+        w = std::move(plain->w);
+        w.report = &rep;
+        finish();
+        if (straighter(*level, drawing)) drawing.level = std::move(level);
     }
-    rep.columns = c0 <= c1 ? static_cast<int>(std::lround(c1 - c0)) : 0;
-    rep.rows = w.max_row - w.min_row + 1;
-    rep.whole = count_labels(out.layout, whole_view(out.layout, options));
-    for (const auto& t : slice.tracks)
-        if (!placed.contains(t.number) && !by_parts(t.number))
-            rep.lines.push_back(ui::trf("track %s has no piece of its own on the diagram", t.number.c_str()));
     return drawing;
 }
 
@@ -2021,6 +2177,7 @@ BuildResult build(const Slice& slice, const std::span<const Edit> edits, const B
             slips.turned = sets[k].size();
         }
     }
+    if (best.level) best = Drawing(*best.level);
     best.result.report.slips = slips;
     best.result.report.milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
     return std::move(best.result);

@@ -879,6 +879,133 @@ std::optional<Work> straighten_streets(const Work& from, const std::vector<NearR
     return std::nullopt;
 }
 
+std::vector<StraightWay> straight_ways(const Work& w, const std::vector<std::uint32_t>& back) {
+    constexpr double sample = 40.0;   // metres of each way from the switch: past the point's own curve
+    constexpr double apart = 0.02;    // the straight way turns so much less than the other, radians
+    constexpr double longest = 300.0; // of the short ways to the run with a row
+    // The way from v along e at its start.
+    const auto along = [&](const std::uint32_t v, std::uint32_t e) {
+        std::uint32_t at = v;
+        double left = sample;
+        for (std::size_t n = 0; n < 8 && left > w.edges[e].length && w.nodes[w.other(w.edges[e], at)].kind == Node::Kind::joint; ++n) {
+            left -= w.edges[e].length;
+            at = w.other(w.edges[e], at);
+            const auto& ports = w.nodes[at].ports;
+            const auto next = ports[0] == e ? ports[1] : ports[0];
+            if (next == none) break;
+            e = next;
+        }
+        const auto& E = w.edges[e];
+        const auto& line = E.line;
+        std::array<double, 2> to{w.nodes[v].x, w.nodes[v].z};
+        if (!line.empty()) {
+            double gone = 0.0;
+            const bool from_a = E.a == at;
+            const auto point = [&](const std::size_t k) { return from_a ? line[k] : line[line.size() - 1 - k]; };
+            to = point(0);
+            for (std::size_t k = 1; k < line.size() && gone < left; ++k) {
+                gone += std::hypot(point(k)[0] - point(k - 1)[0], point(k)[1] - point(k - 1)[1]);
+                to = point(k);
+            }
+        }
+        const double x = to[0] - w.nodes[v].x, z = to[1] - w.nodes[v].z, l = std::hypot(x, z);
+        return l > 1e-6 ? std::array<double, 2>{x / l, z / l} : std::array<double, 2>{0.0, 0.0};
+    };
+    // The way that goes straight on over a switch: plus or minus; 0: neither.
+    const auto straight = [&](const std::uint32_t v) {
+        const auto& n = w.nodes[v];
+        if (n.kind != Node::Kind::switch_ || n.ports[0] == none || n.ports[1] == none || n.ports[2] == none) return 0;
+        const auto stem = along(v, n.ports[0]);
+        double turn[3] = {};
+        for (const int k : {1, 2}) {
+            const auto to = along(v, n.ports[k]);
+            turn[k] = std::abs(std::atan2(stem[0] * to[1] - stem[1] * to[0], -stem[0] * to[0] - stem[1] * to[1]));
+        }
+        return std::abs(turn[1] - turn[2]) < apart ? 0 : turn[1] < turn[2] ? 1 : 2;
+    };
+    // The runs with a row of their own that way from v, straight on over the switches between, to a numbered track;
+    // `beside`: where the line ends at a switch it comes to by a branch, the short way that leaves it by the other.
+    const auto walk = [&](std::uint32_t v, std::uint32_t e, std::vector<std::uint32_t>& beside) {
+        std::vector<std::uint32_t> out;
+        double metres = 0.0; // of short ways with no number
+        for (std::size_t n = 0; n < w.runs.size(); ++n) {
+            const auto r = w.edges[e].run;
+            if (r == none || w.main_edges[e]) return out;
+            const auto& R = w.runs[r];
+            if (R.first == R.last || std::find(out.begin(), out.end(), r) != out.end()) return out;
+            if (R.track < 0 && (metres += R.length) > longest) return out;
+            if (R.unit >= 0) out.push_back(r);
+            if (R.track >= 0) return out;
+            const bool from_first = R.first == v;
+            v = from_first ? R.last : R.first;
+            const auto came = from_first ? R.edges.back() : R.edges.front();
+            const int on = straight(v);
+            if (on == 0) return out;
+            const auto& ports = w.nodes[v].ports;
+            if (came == ports[0]) e = ports[on];
+            else if (came == ports[on]) e = ports[0];
+            else {
+                const auto o = w.edges[ports[on]].run;
+                if (o != none && !w.main_edges[ports[on]] && w.runs[o].unit >= 0 && w.runs[o].track < 0 && w.runs[o].length <= longest / 2) beside.push_back(o);
+                return out;
+            }
+        }
+        return out;
+    };
+    std::vector<StraightWay> out;
+    for (const auto v : back) {
+        const int on = straight(v);
+        if (on == 0) continue;
+        StraightWay way;
+        way.node = v;
+        way.runs = walk(v, w.nodes[v].ports[0], way.beside);
+        const auto past = walk(v, w.nodes[v].ports[on], way.beside);
+        if (way.runs.empty() || past.empty() || way.runs.front() == past.front()) continue;
+        std::reverse(way.runs.begin(), way.runs.end());
+        way.by = way.runs.size() - 1;
+        way.runs.insert(way.runs.end(), past.begin(), past.end());
+        const auto row = [&](const std::uint32_t r) { return w.units[static_cast<std::size_t>(w.runs[r].unit)].row; };
+        if (row(way.runs[way.by]) != row(past.front())) out.push_back(std::move(way));
+    }
+    return out;
+}
+
+std::optional<Work> level_ways(const Work& from, const std::vector<NearRuns>& near, NearGapMoves& moves,
+                               const std::vector<std::vector<std::uint32_t>>& mains, const std::vector<StraightWay>& ways, const bool whole, const bool slants) {
+    moves = {};
+    Work base = from;
+    for (const auto& way : ways)
+        for (const auto r : way.beside) {
+            auto& R = base.runs[r];
+            if (!slants || R.unit < 0) continue;
+            std::erase(base.units[static_cast<std::size_t>(R.unit)].runs, r);
+            R.unit = -1;
+        }
+    Rows rows(base, near, {}, mains, false);
+    rows.add_climbs(base, mains);
+    if (!base.streets.empty()) rows.add_streets(base);
+    std::vector<std::pair<int, int>> level;
+    for (const auto& way : ways)
+        for (std::size_t k = whole ? 0 : way.by; k + 1 < way.runs.size() && (whole || k == way.by); ++k) {
+            const int a = rows.piece_of[way.runs[k]], b = rows.piece_of[way.runs[k + 1]];
+            if (a < 0 || b < 0) return std::nullopt;
+            if (a == b) continue;
+            level.emplace_back(a, b);
+            Rows::Pair p;
+            p.below = a;
+            p.above = b;
+            p.order = false;
+            p.step.emplace_back(0, street_cost / 2); // over all the metres, under a ladder's
+            rows.terms.push_back(std::move(p));
+        }
+    std::vector<int> row;
+    for (const auto& p : rows.pieces) row.push_back(p.row);
+    moves.moves = rows.solve(row);
+    for (const auto& [a, b] : level)
+        if (row[static_cast<std::size_t>(a)] != row[static_cast<std::size_t>(b)]) return std::nullopt;
+    return on_units(base, rows, row, moves);
+}
+
 long long rows_cost(const Work& w, const std::vector<std::vector<std::uint32_t>>& mains) {
     const auto row_of = [&](const std::uint32_t r) { return w.units[static_cast<std::size_t>(w.runs[r].unit)].row; };
     double empty = 0.0;
