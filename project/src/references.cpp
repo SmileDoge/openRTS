@@ -379,6 +379,7 @@ constexpr std::array naming_list{
     NamingField{"MstsSpeedPost", "digit_texture", LookIn::textures},
     NamingField{"TrackSpeedPost", "digit_texture", LookIn::textures},
     NamingField{"TrackCatenary", "mast", LookIn::shapes},
+    NamingField{"TrackCatenary", "supports[].mast", LookIn::shapes},
     NamingField{"TrackRoad", "material", LookIn::content},
     NamingField{"TrackPlatformBody", "material", LookIn::content},
     NamingField{"TrackFence", "material", LookIn::content},

@@ -40,6 +40,8 @@ struct ImportFrame {
     std::string assets_folder; // the one of Content/ open in "Assets"
     // A window (by its name) that takes files let go on it itself: true, taken.
     std::function<bool(std::string_view window, const std::vector<std::filesystem::path>& files)> take;
+    // The contact line's points of a model (its place in Content/) under its settings.
+    std::function<void(const std::string& source)> mast_points;
 };
 
 class AssetImport {

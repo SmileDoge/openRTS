@@ -427,6 +427,7 @@ constexpr TextPair texts[] = {
     {"rad", "рад"},
     {"km", "км"},
     {"m", "м"},
+    {"deg", "°"},
     {"s", "с"},
     {"kg", "кг"},
     // A car's data (simulation/src/car_data.cpp).

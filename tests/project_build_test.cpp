@@ -7,6 +7,7 @@
 // real shape built with its .sd and loaded back through the VFS.
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -15,6 +16,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -892,6 +894,15 @@ void atomic_checks(const fs::path& work) {
     check(project::write_file_atomically(file, "first"), "written");
     check(project::write_file_atomically(file, "second, longer"), "written over");
     check(read(file) == "second, longer", "the whole new text");
+    // Read by the game meanwhile: written when it is closed.
+    std::ifstream reading(file, std::ios::binary);
+    std::thread reader([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(80));
+        reading.close();
+    });
+    const bool written = project::write_file_atomically(file, "third");
+    reader.join();
+    check(written && read(file) == "third", "over a file read at that moment");
     // A write that cannot be finished (the target is a folder) leaves the
     // old one and no temporary file.
     fs::create_directories(work / "atomic" / "folder.orc");

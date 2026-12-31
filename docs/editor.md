@@ -615,7 +615,8 @@ length and cut step from the model's description.
 differ from the default.
 - Textures: colour or data, compression, mipmaps, largest size.
 - Models: scale, axes, tangents, LOD distances; an OBJ's or an FBX's
-  unit and which way is up (3.1).
+  unit and which way is up (3.1); a contact line's mast's points (`mast:
+  { messenger: [m, m], contact: [m, m] }`, part 9 of the track).
 - Sounds: loops, 3D.
 
 **Building:** Ctrl+B in the editor, `openrts-build <project>`, or
@@ -3808,6 +3809,36 @@ the ground):**
   where it was put when the others are placed again ("Back to its own
   place" lets it go). Each change is one step of the undo. With another
   tool on, it is shown whole along its wires, not in a box.
+- **Masts by hand** (built 2026-12-31): over the list of the lines stand
+  "A stretch", "A mast" and "Hang the wires".
+  - "A mast": a click beside the track places one there, on the cursor's
+    side, at the distance from the axis set in the window (farther off
+    behind a platform and clear of a track beside; red, with why, where
+    there is no room). It stands with its bracket and carries no wires.
+    Over a finished stretch it goes into it, the wires over it; with Ctrl
+    it stands apart.
+  - "Hang the wires": the masts clicked in turn, up to 100 m apart, along
+    the rails; each click after the first is a step of the undo. A mast
+    alone and a stretch's end take the wires; two stretches joined so are
+    one, with the longer one's settings and name. Esc ends it.
+  - They are one stretch then, as any other: `TrackCatenary` with one mast
+    is a mast alone. Masts by hand are not placed again by the settings,
+    and each moves alone, an end too (by up to 100 m from its neighbour).
+    At the end of such a stretch the wires end on the bracket; "The wires
+    end on its bracket" taken off brings them down to the mast, with its
+    stays, as at a laid stretch's end.
+  - A chosen mast of any stretch: "Take it out" (it stands alone, the
+    wires close up), "Delete the mast" (the Delete key too), and a model
+    of its own instead of the line's.
+- **The points of a mast's model** (built 2026-12-31): where the messenger
+  and the contact wire are fixed on it, metres from the mast's axis
+  towards the track and over the rail heads. Ticked in the window and in
+  the model's import card, they are four numbers, and two dots on the
+  chosen mast, dragged in the picture. They are kept beside the model
+  (`mast` in its `.import.json5`, 2.3) and go to every line with it; the
+  line keeps a copy for the build. Without them the wires are where
+  openRTS's bracket would have them, as before. openRTS's own mast shows
+  its two dots at once.
 - **The wires**: the contact wire runs straight between the masts, pulled
   0.3 m aside in turn on the straight, 0.4 m to the outside in a curve;
   the messenger over it hangs in a parabola, a dropper at most every
@@ -3830,11 +3861,15 @@ the ground):**
   database would leave the tracks without a stretch dead.
 - **The Problems list** (the kind "Contact lines"): a mast or a span
   without rails, a mast nearer than 3.1 m to a track, a span longer than
-  the curve lets it be.
+  the curve lets it be, a contact wire more than half a metre off the
+  track's middle by its model's points.
 - **MCP:** `contact_lines` (each with its settings, problems, masts),
   `contact_line_draw` (`start`, `end`, settings), `contact_line_edit`
   (settings, ends, `again`), `contact_line_mast` (`place`, `side`, `away`,
-  `free`); deleted as any object (`objects_edit`).
+  `free`, `model`, `mast_turn`, `brackets`, `on_bracket`, `take_out`,
+  `delete`), `contact_mast_place` (one mast, into the stretch over it or
+  `alone`), `contact_line_hang` (`masts` in turn), `contact_mast_points` (a
+  model's points); deleted as any object (`objects_edit`).
 - **Not done**: gantries and flexible cross-spans; overlaps between two
   stretches and neutral sections; points' crossing wires. Wires of a
   converted route are its models as before: nothing is drawn from
@@ -3843,8 +3878,9 @@ the ground):**
   over tiles' borders, what the renderer makes of them) and
   `editor_catenary` (a stretch past a platform, a turnout and a crossing;
   two and three tracks abreast; refusals; settings, a mast, an end,
-  undone and redone to the byte; the rails moved and taken away; MCP;
-  built: current under the wire, none past its end; the project's own
+  undone and redone to the byte; masts by hand placed, hung, joined, taken
+  out, put in, deleted, by the mouse too; a model's points; the rails
+  moved and taken away; MCP; built: current under the wire, none past its end; the project's own
   files left alone).
 
 **Built 2026-12-28, part 10 (a signal's RTS values):**
@@ -5529,7 +5565,8 @@ by stage 3 (when the tools edit):
   `train_path_reverse` (part 6); `play_control` with `path` and
   `from: "view"` (part 7); `terrain_to_track`, `track_draw` with
   `profile` and `max_grade` (part 8); `contact_lines`, `contact_line_draw`,
-  `contact_line_edit`, `contact_line_mast` (part 9).
+  `contact_line_edit`, `contact_line_mast`, `contact_mast_place`,
+  `contact_line_hang`, `contact_mast_points` (part 9).
 - stage 6: assets. Built (2026-12-25): `prefab`, `asset_used_by`,
   `asset_needs`, `asset_move`, `assets_moved_outside`, `assets_view`.
 - stage 8: a brush's stroke, a row of objects, the track's aids. Built
@@ -5680,7 +5717,8 @@ splines.
   brought to the track (part 8).
   `track/src/catenary.cpp`, `catenary_lay.cpp`, `way.cpp`,
   `renderer/src/catenary_shape.cpp`, `project/src/catenary_power.cpp` and
-  `editor/src/catenary_tools.cpp`: the contact line (part 9).
+  `editor/src/catenary_tools.cpp`, `catenary_masts.cpp`: the contact line
+  (part 9).
   `project/src/signal_units.cpp` and
   `editor/src/track_signal_values.cpp`: a signal's RTS values (part 10).
 - `signalling/route/author.cpp`, `signal_trial.cpp`,

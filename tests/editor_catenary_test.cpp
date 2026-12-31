@@ -459,6 +459,177 @@ int main(int argc, char** argv) {
         while (world.undo().size() > steps) world.undo().undo();
         check(!line_of(mcp_key), "all undone");
 
+        // Masts by hand: placed one by one, hung from mast to mast, taken
+        // out and put in, each a step undone to the byte.
+        {
+            const auto was = bytes();
+            steps = world.undo().size();
+            const auto undo_all = [&] {
+                while (world.undo().size() > steps) world.undo().undo();
+                check(bytes() == was, "all undone, to the byte");
+            };
+            std::vector<ObjectKey> ones;
+            for (const double z : {20.0, 70.0, 120.0, 170.0}) {
+                const auto one = lines.place_mast(spot(400.0, z), TrackSide::left, 3.4, {}, error);
+                check(one && line_of(*one)->supports.size() == 1 && line_of(*one)->supports[0].side == TrackSide::left && line_of(*one)->supports[0].away == 3.4
+                          && std::abs(line_of(*one)->supports[0].place.z - z) < 0.01,
+                      "a mast at " + text(z) + ": " + error);
+                if (one) ones.push_back(*one);
+            }
+            check(ones.size() == 4 && world.undo().size() == steps + 4 && world.find(ones[3])->name == "Mast 4" && world.active_choice() == ones[3], "four masts, a step each, named, the last chosen");
+            if (ones.size() != 4) return 1;
+            check(line_issues().empty(), "nothing wrong with masts alone: " + first_of(line_issues()));
+            // Behind a platform; to the track's other side.
+            const auto behind = lines.place_mast(spot(0.0, 130.0), TrackSide::left, 3.3, {}, error);
+            check(behind && line_of(*behind)->supports[0].away >= track::catenary_behind_platform - 1e-6, "by a platform: behind it, " + (behind ? text(line_of(*behind)->supports[0].away) + " at " + text(mast_x(line_of(*behind)->supports[0])) : error));
+            world.undo().undo();
+            // Dragged along the track: it alone, on the cursor's side.
+            check(lines.move_mast(ones[1], 0, {403.0, 100.0, 75.0}).empty() && std::abs(line_of(ones[1])->supports[0].place.z - 75.0) < 0.01, "a mast moved");
+            check(lines.move_mast(ones[1], 0, {398.0, 100.0, 70.0}).empty() && line_of(ones[1])->supports[0].side == TrackSide::left, "back, on the cursor's side");
+            // Hung: one stretch, its masts as they stand.
+            const auto four = world.undo().size();
+            check(!lines.hang(ones[0], 0, ones[0], 0, error) && !error.empty(), "not to itself: " + error);
+            check(!lines.hang(ones[0], 0, ones[3], 0, error) && error.find("150 m between them") == 0, "not over 150 m: " + error);
+            check(world.undo().size() == four, "nothing done");
+            auto line = lines.hang(ones[1], 0, ones[0], 0, error); // against the track's way
+            check(line && line_of(*line)->supports.size() == 2 && world.undo().size() == four + 1 && world.find(*line)->name.find("Contact line") == 0, "two masts hung: one step, " + error);
+            check(line && std::all_of(line_of(*line)->supports.begin(), line_of(*line)->supports.end(), [](const auto& m) { return m.held && m.on_bracket; }), "put by hand, the wires on their brackets");
+            // On from its other end: the wires run 170, 120, 70, 20 or back.
+            check(line && !lines.hang(*line, line_of(*line)->supports.front().place.z > 50.0 ? 1 : 0, ones[2], 0, error) && error.find("back along the line") != std::string::npos,
+                  "not back along itself: " + error);
+            const auto end_near = [&](const ObjectKey& k, const double z) {
+                const auto& m = line_of(k)->supports;
+                return std::abs(m.front().place.z - z) < 0.01 ? std::size_t{0} : m.size() - 1;
+            };
+            const auto two = lines.hang(ones[3], 0, ones[2], 0, error);
+            check(two.has_value(), "two more: " + error);
+            line = lines.hang(*line, end_near(*line, 70.0), *two, end_near(*two, 120.0), error);
+            check(line && line_of(*line)->supports.size() == 4 && world.undo().size() == four + 3, "the two stretches joined: " + error);
+            const auto on_left = [&](const ObjectKey& k) {
+                const auto posts = track::catenary_posts(*world.find(k), world.track_pieces()).posts;
+                bool out = !posts.empty();
+                for (const auto& p : posts) out = out && track::mast_place(p, track::catenary_form(*line_of(k))).x < 400.0 - 3.3 && !p.anchor;
+                return out;
+            };
+            check(on_left(*line), "each on its own side of the track still");
+            check(line_issues().empty(), "nothing wrong with it: " + first_of(line_issues()));
+            check(catenary_by_hand(*line_of(*line)), "all by hand");
+            // Its settings do not move them; its end moves alone.
+            const auto hung = line_of(*line)->supports;
+            settings = catenary_settings(*line_of(*line));
+            settings.height = 6.0;
+            settings.span = 30.0;
+            check(lines.set_settings(*line, settings).empty() && line_of(*line)->supports == hung && line_of(*line)->height == 6.0, "another height: the masts stay");
+            const auto far_end = end_near(*line, 170.0);
+            check(lines.move_mast(*line, far_end, {399.0, 100.0, 180.0}).empty() && std::abs(line_of(*line)->supports[far_end].place.z - 180.0) < 0.01, "its end moved alone");
+            check(!lines.move_mast(*line, far_end, {399.0, 100.0, 60.0}).empty(), "not past its neighbour");
+            check(line_of(*line)->supports.size() == 4 && on_left(*line), "the others where they were");
+            // Out of it and into it.
+            std::optional<ObjectKey> alone;
+            const auto step_out = world.undo().size();
+            const auto whole = bytes();
+            check(lines.take_mast(*line, 1, true, &alone).empty() && alone && line_of(*alone)->supports.size() == 1 && line_of(*line)->supports.size() == 3 && on_left(*alone) && on_left(*line)
+                      && world.undo().size() == step_out + 1,
+                  "a mast taken out: it stands alone, one step");
+            const auto gap = lines.stretch_over(spot(400.0, 95.0));
+            check(gap && gap->first == *line, "the stretch over it");
+            if (gap) check(lines.insert_mast(gap->first, gap->second, spot(400.0, 95.0), TrackSide::left, 3.3).empty() && line_of(*line)->supports.size() == 4 && on_left(*line), "a mast put in");
+            check(!lines.stretch_over(spot(400.0, 300.0)), "none past its end");
+            const auto put = gap ? gap->second + 1 : 1;
+            check(std::abs(line_of(*line)->supports[put].place.z - 95.0) < 0.01 && line_of(*line)->supports[put].held, "where it was asked for");
+            check(lines.take_mast(*line, put, false).empty() && line_of(*line)->supports.size() == 3, "and deleted");
+            while (world.undo().size() > step_out) world.undo().undo();
+            check(bytes() == whole, "undone: whole again");
+            undo_all();
+
+            // Into a stretch laid by itself; taken down to one mast, to none.
+            const auto place = main_masts[6].place.z + 20.0;
+            const auto over = lines.stretch_over(spot(0.0, place));
+            check(over && over->first == *key && over->second == 6, "the laid stretch over a place");
+            check(over && lines.insert_mast(*key, 6, spot(0.0, place), TrackSide::right, 3.3).empty() && line_of(*key)->supports.size() == main_masts.size() + 1, "a mast put into it");
+            check(track::catenary_posts(*world.find(*key), world.track_pieces()).posts.front().anchor, "its ends as they were");
+            check(lines.take_mast(*key, 0, false).empty() && track::catenary_posts(*world.find(*key), world.track_pieces()).posts.front().anchor, "its end deleted: the next one anchors the wires");
+            undo_all();
+            const auto a = lines.place_mast(spot(400.0, 20.0), TrackSide::right, 3.3, {}, error), b = lines.place_mast(spot(400.0, 60.0), TrackSide::left, 3.3, {}, error);
+            line = a && b ? lines.hang(*a, 0, *b, 0, error) : std::nullopt;
+            check(line && lines.take_mast(*line, 0, false).empty() && line_of(*line)->supports.size() == 1 && line_of(*line)->supports[0].on_bracket, "one of two deleted: the other stands alone");
+            check(line && lines.take_mast(*line, 0, false).empty() && !line_of(*line), "the last one deleted: nothing is left");
+            undo_all();
+        }
+
+        // A mast's own model and where its wires are fixed on it, kept
+        // beside the model.
+        {
+            const auto was = bytes();
+            steps = world.undo().size();
+            write(made->content() / "Poles" / "one.gltf", "{}");
+            const auto kept_in = made->content() / "Poles" / "one.gltf.import.json5";
+            settings = {};
+            settings.mast = "Poles/one.gltf";
+            const auto one = lines.place_mast(spot(400.0, 20.0), TrackSide::right, 3.3, settings, error);
+            check(one && line_of(*one)->contact_at.y == 0.0 && !lines.points_of("Poles/one.gltf"), "a mast of a model: its points not told yet");
+            if (!one) return 1;
+            const CatenaryTools::Points points{{3.6, 8.1}, {3.3, 6.35}};
+            check(lines.set_points("Poles/one.gltf", points).empty() && lines.points_of("Poles/one.gltf") == points && line_of(*one)->contact_at == points.contact
+                      && line_of(*one)->messenger_at == points.messenger && world.undo().size() == steps + 2,
+                  "told: kept beside the model, the mast's wires there, one step");
+            check(read(kept_in).find("mast: { messenger: [3.6, 8.1], contact: [3.3, 6.35] }") != std::string::npos, "the file: " + read(kept_in));
+            world.undo().undo();
+            check(!fs::exists(kept_in) && line_of(*one)->contact_at.y == 0.0 && !lines.points_of("Poles/one.gltf"), "undone, the file gone");
+            world.undo().redo();
+            check(fs::exists(kept_in) && line_of(*one)->contact_at == points.contact, "redone");
+            // The next one of it has them at once; a mast of a laid stretch gets the model alone.
+            const auto two = lines.place_mast(spot(400.0, 60.0), TrackSide::right, 3.3, settings, error);
+            check(two && line_of(*two)->contact_at == points.contact, "the next one of that model has them");
+            check(lines.set_mast_look(*key, 3, {.model = "Poles/one.gltf", .messenger_at = points.messenger, .contact_at = points.contact}).empty() && line_of(*key)->supports[3].own
+                      && line_of(*key)->supports[3].held,
+                  "one mast of a stretch of its own model");
+            check(lines.lay_again(*key).empty(), "placed again");
+            check(std::any_of(line_of(*key)->supports.begin(), line_of(*key)->supports.end(), [](const auto& m) { return m.own && m.mast.path == "Poles/one.gltf"; }), "its look stays with it");
+            check(lines.set_points("Poles/one.gltf", CatenaryTools::Points{{3.6, 8.1}, {3.2, 6.3}}).empty() && line_of(*two)->contact_at == glm::dvec2(3.2, 6.3)
+                      && std::any_of(line_of(*key)->supports.begin(), line_of(*key)->supports.end(), [](const auto& m) { return m.contact_at == glm::dvec2(3.2, 6.3); }),
+                  "moved on the model: moved in every line");
+            check(lines.set_points("Poles/none.gltf", points).find("not in the project") != std::string::npos, "a model that is not there: refused");
+            while (world.undo().size() > steps) world.undo().undo();
+            check(bytes() == was && !fs::exists(kept_in), "all undone, to the byte");
+            fs::remove_all(made->content() / "Poles");
+        }
+
+        // The MCP tools of the masts by hand.
+        {
+            const auto was = bytes();
+            steps = world.undo().size();
+            const auto place = [](const double x, const double z) { return R"({"tile_x":0,"tile_z":0,"x":)" + std::to_string(x) + R"(,"z":)" + std::to_string(z) + "}"; };
+            std::string masts;
+            for (const double z : {20.0, 60.0, 100.0}) {
+                answer = core::json5::parse(call_tool(endpoint, "contact_mast_place", R"({"place":)" + place(397.0, z) + R"(,"away":3.5,"current":"direct"})", &failed));
+                check(!failed && answer.ok() && number(&*answer.value, "masts") == 1.0 && answer.value->find("problems")->items.empty(), "contact_mast_place at " + text(z));
+                if (answer.ok()) masts += (masts.empty() ? "" : ",") + std::string(R"({"id":)") + std::to_string(static_cast<std::uint64_t>(number(&*answer.value, "id"))) + "}";
+            }
+            answer = core::json5::parse(call_tool(endpoint, "contact_line_hang", R"({"masts":[)" + masts + "]}", &failed));
+            const auto* hung_list = answer.ok() ? answer.value->find("masts_list") : nullptr;
+            check(!failed && hung_list && hung_list->items.size() == 3 && world.undo().size() == steps + 5, "contact_line_hang: three in one");
+            const auto hung_id = std::to_string(static_cast<std::uint64_t>(answer.ok() ? number(&*answer.value, "id") : 0.0));
+            answer = core::json5::parse(call_tool(endpoint, "contact_mast_place", R"({"place":)" + place(397.0, 80.0) + "}", &failed));
+            check(!failed && answer.ok() && number(&*answer.value, "masts") == 4.0, "into the stretch over it");
+            answer = core::json5::parse(call_tool(endpoint, "contact_line_mast", R"({"id":)" + hung_id + R"(,"mast":2,"take_out":true})", &failed));
+            check(!failed && answer.ok() && number(&*answer.value, "masts") == 3.0 && answer.value->find("alone") && number(answer.value->find("alone"), "masts") == 1.0, "taken out");
+            answer = core::json5::parse(call_tool(endpoint, "contact_line_mast", R"({"id":)" + hung_id + R"(,"mast":1,"on_bracket":false})", &failed));
+            check(!failed && answer.ok() && !answer.value->find("masts_list")->items[0].find("on_bracket")->boolean, "its end down to the mast");
+            (void)call_tool(endpoint, "contact_line_hang", R"({"masts":[{"id":)" + hung_id + R"(},{"id":1}]})", &failed);
+            check(failed, "no such mast: refused");
+            write(made->content() / "Poles" / "two.gltf", "{}");
+            answer = core::json5::parse(call_tool(endpoint, "contact_mast_points", R"({"model":"Poles/two.gltf","messenger":[3.5,8.2],"contact":[3.2,6.4]})", &failed));
+            check(!failed && answer.ok() && answer.value->find("contact") && answer.value->find("contact")->items[1].number == 6.4
+                      && lines.points_of("Poles/two.gltf") == CatenaryTools::Points{{3.5, 8.2}, {3.2, 6.4}},
+                  "contact_mast_points: set and answered");
+            (void)call_tool(endpoint, "contact_mast_points", R"({"model":"Poles/two.gltf","clear":true})", &failed);
+            check(!failed && !lines.points_of("Poles/two.gltf"), "cleared");
+            fs::remove_all(made->content() / "Poles");
+            while (world.undo().size() > steps) world.undo().undo();
+            check(bytes() == was, "all undone, to the byte");
+        }
+
         // With the mouse in the picture: a click, a click, an end and a mast
         // dragged, Esc.
         {
@@ -605,6 +776,62 @@ int main(int argc, char** argv) {
             }
             while (world.undo().size() > steps) world.undo().undo();
             check(bytes() == was, "all undone, to the byte");
+            // Masts by hand: two clicks, two masts; from one to the other, the
+            // wires; a point of a mast; Ctrl+Z on the way.
+            {
+                lines.mode = CatenaryMode::mast;
+                world.choose_none();
+                hand.step(40);
+                const auto beside = [&](const double z) { return hand.pixel({396.5, 100.0, z}); };
+                for (const double z : {30.0, 75.0, 120.0}) {
+                    hand.move(beside(z));
+                    if (z == 75.0) shot("7_new_mast.png");
+                    check(lines.status().find(ui::tr("Click: a mast here.")) != std::string::npos, "told what a click does: " + lines.status());
+                    hand.click(beside(z));
+                    hand.step(40);
+                }
+                check(world.undo().size() == steps + 3 && lines.chosen() && line_of(*lines.chosen())->supports.size() == 1 && line_of(*lines.chosen())->supports[0].side == TrackSide::left,
+                      "three clicks beside the track: three masts on that side");
+                hand.move({5.0f, 5.0f});
+                shot("8_masts.png");
+                const auto pole = [&](const double z) { return hand.pixel({396.5, 102.5, z}); };
+                lines.mode = CatenaryMode::hang;
+                hand.step(3);
+                hand.click(pole(30.0));
+                hand.step(40);
+                check(world.undo().size() == steps + 3, "the first mast: no step");
+                hand.move(pole(75.0));
+                shot("9_hang.png");
+                check(lines.status().find(ui::tr("Click: hang the wires.")) != std::string::npos, "the wires shown: " + lines.status());
+                hand.click(pole(75.0));
+                hand.step(40);
+                check(world.undo().size() == steps + 4 && lines.chosen() && line_of(*lines.chosen())->supports.size() == 2, "the second: hung");
+                hand.click(pole(120.0));
+                hand.step(40);
+                check(world.undo().size() == steps + 5 && line_of(*lines.chosen())->supports.size() == 3, "on to the third");
+                hand.move({5.0f, 5.0f});
+                shot("10_hung.png");
+                check(!lines.line_key(false), "Ctrl+Z is the project's: the last span");
+                world.undo().undo();
+                hand.step(3);
+                const auto* third = world.scene(SceneKey::track_scene())->ordered().back();
+                const auto posts = track::catenary_posts(*world.scene(SceneKey::track_scene()), third->get<track::TrackCatenary>()->supports, world.track_pieces(), third->get<track::TrackCatenary>()).posts;
+                check(posts.size() == 1, "the third alone again");
+                hand.click(hand.pixel(track::messenger_place(posts.front(), track::catenary_form(*third->get<track::TrackCatenary>()))));
+                hand.step(40);
+                check(world.undo().size() == steps + 5 && line_of(*lines.chosen())->supports.size() == 3, "hung again from the mast before, by the ring where the wires go");
+                check(objects.escape(), "Esc ends it");
+                // The Delete key: the mast chosen alone.
+                lines.mode = CatenaryMode::mast;
+                hand.step(40);
+                check(!lines.delete_mast(), "no mast chosen: the key is the project's");
+                hand.click(pole(75.0));
+                hand.step(40);
+                check(lines.delete_mast() && line_of(*lines.chosen())->supports.size() == 2, "the mast chosen deleted, the line stays");
+                while (world.undo().size() > steps) world.undo().undo();
+                check(bytes() == was, "all undone, to the byte");
+                lines.mode = CatenaryMode::stretch;
+            }
             // Between two tracks: told, nothing made.
             world.choose_none();
             hand.step(40);

@@ -281,6 +281,22 @@ json5::Value to_json5(const ValueType& type, const void* value) {
     return from_value(type, type.get(value));
 }
 
+namespace {
+
+// Meta::sparse: nothing said.
+bool says_nothing(const json5::Value& value) {
+    switch (value.kind) {
+    case json5::Kind::null: return true;
+    case json5::Kind::boolean: return !value.boolean;
+    case json5::Kind::number: return value.number == 0.0;
+    case json5::Kind::string: return value.string.empty();
+    case json5::Kind::array: return std::all_of(value.items.begin(), value.items.end(), says_nothing);
+    default: return false;
+    }
+}
+
+} // namespace
+
 json5::Value to_json5(const TypeInfo& type, const void* object) {
     json5::Value out;
     out.kind = json5::Kind::object;
@@ -294,6 +310,7 @@ json5::Value to_json5(const TypeInfo& type, const void* object) {
             const auto held = member.load(object);
             out.members.emplace_back(member.name, to_json5(member.type, held.get()));
         }
+        if (member.meta.sparse && says_nothing(out.members.back().second)) out.members.pop_back();
     }
     if (type.unknown)
         for (const auto& member : *type.unknown(object)) out.members.push_back(member);

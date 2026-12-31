@@ -27,6 +27,7 @@
 #include <openrts/scene/scene.hpp>
 #include <openrts/scene/scene_file.hpp>
 #include <openrts/track/catenary.hpp>
+#include <openrts/track/catenary_lay.hpp>
 #include <openrts/track/components.hpp>
 #include <openrts/track/placements.hpp>
 
@@ -531,6 +532,103 @@ void model() {
     check(contact > 100 && kept == contact, "the contact wire's points all on a thin wire: " + std::to_string(kept) + " of " + std::to_string(contact));
 }
 
+// Masts put by hand: one alone, its own model with the points its wires are
+// fixed at, wires that end on a bracket; what of it a file has.
+void by_hand() {
+    scene::Scene scene;
+    const auto& track = add_track(scene, {0.0, 0.0, 0.0}, {{{0.0, 0.0}}, {{0.0, 600.0}}});
+    const auto line = line_of(track);
+    const auto support = [&](const double s, const int side, const double away) {
+        auto made = track::catenary_support({.track = track.id(), .path = 0, .distance = s, .pose = line.pose(s)}, {side, away});
+        made.held = made.on_bracket = true;
+        return made;
+    };
+    auto& object = scene.create("one");
+    auto& c = object.add<track::TrackCatenary>();
+    c.supports = {support(100.0, -1, 4.0)};
+    (void)track::follow_catenary(object, {});
+    track::TrackPlacer placer;
+    const auto count = [&](const track::TrackPart::Kind kind) {
+        std::size_t out = 0;
+        for (const auto& [tile, placed] : placer.place(scene, {}).tiles)
+            for (const auto& p : placed) out += p.part.kind == kind && (kind == track::TrackPart::Kind::mast ? !p.placement.shape_file.empty() : p.placement.catenary != nullptr);
+        return out;
+    };
+    {
+        const auto posts = track::catenary_posts(object, {}).posts;
+        check(posts.size() == 1 && !posts[0].anchor && posts[0].side == -1 && near(posts[0].away, 4.0, 1e-9), "one mast alone, on its side");
+        const auto form = track::catenary_form(c);
+        const auto shape = track::catenary_shape(posts, 0, 5, form, posts[0].pose.position);
+        std::size_t wires = 0, poles = 0;
+        for (const auto& b : shape.bars) {
+            wires += b.stuff == Stuff::contact || b.stuff == Stuff::messenger || b.stuff == Stuff::dropper;
+            poles += b.stuff == Stuff::concrete;
+        }
+        check(wires == 0 && poles == 1 && shape.bars.size() > 5, "its pole and its bracket, no wires, no stays");
+        check(count(track::TrackPart::Kind::catenary) == 1 && count(track::TrackPart::Kind::mast) == 0, "one piece placed for it");
+        const auto way = track::TrackWays(track::index_track_paths(scene, {}));
+        check(track::catenary_faults(object, {}, way).empty(), "nothing wrong with it");
+    }
+    // Nothing of it in the file of a line without it.
+    const auto text = [&] { return scene::save_scene(scene); };
+    {
+        c.supports[0].on_bracket = false;
+        const auto plain = text();
+        for (const char* word : {"own:", "messenger_at", "contact_at", "on_bracket"}) check(plain.find(word) == std::string::npos, std::string("not in the file: ") + word);
+        c.supports[0].on_bracket = true;
+        check(text().find("on_bracket: true") != std::string::npos, "in the file when it is so");
+    }
+    // A model with its points: the wires there, the bracket the model's own.
+    c.mast.path = "poles/one.s";
+    c.contact_at = {4.1, 6.4};
+    c.messenger_at = {4.3, 8.3};
+    {
+        const auto posts = track::catenary_posts(object, {}).posts;
+        const auto form = track::catenary_form(c);
+        const auto wire = track::on_mast(posts[0], form, track::contact_place(posts[0], form)), rope = track::on_mast(posts[0], form, track::messenger_place(posts[0], form));
+        check(near(wire.x, 4.1, 1e-9) && near(wire.y, 6.4, 1e-9) && near(rope.x, 4.3, 1e-9) && near(rope.y, 8.3, 1e-9), "the wires at the model's points");
+        const double aside = glm::dot(track::contact_place(posts[0], form) - posts[0].pose.position, right(posts[0].pose.heading));
+        check(near(aside, posts[0].stagger, 1e-9), "the pull aside is the points'");
+        check(count(track::TrackPart::Kind::catenary) == 0 && count(track::TrackPart::Kind::mast) == 1, "the model alone placed");
+        const auto way = track::TrackWays(track::index_track_paths(scene, {}));
+        check(track::catenary_faults(object, {}, way).empty(), "the wire over the pantograph");
+        c.contact_at.x = 2.0;
+        const auto faults = track::catenary_faults(object, {}, way);
+        check(faults.size() == 1 && faults[0].kind == track::CatenaryFault::Kind::wire_off, "the wire off the pantograph: told");
+        c.contact_at.x = 4.1;
+    }
+    // Four of them hung: the ends' wires on their brackets; one as openRTS's own.
+    c.supports = {support(100.0, 1, 3.3), support(150.0, 1, 3.3), support(200.0, -1, 3.3), support(250.0, 1, 3.3)};
+    track::set_catenary_mast(c, c.supports[1], {});
+    check(c.supports[1].own && !c.supports[0].own && track::catenary_mast(c, c.supports[1]).model.empty(), "one mast not as the line's");
+    (void)track::follow_catenary(object, {});
+    {
+        const auto posts = track::catenary_posts(object, {}).posts;
+        const auto form = track::catenary_form(c);
+        check(posts.size() == 4 && !posts[0].anchor && !posts[3].anchor, "no anchor masts");
+        check(!track::draws_mast(posts[0], form) && track::draws_mast(posts[1], form) && track::draws_bracket(posts[1], form), "each drawn as it is");
+        const auto span = track::catenary_span(posts[0], posts[1], form);
+        check(glm::length(span.contact[0].front() - track::from_mast(posts[0], form, c.contact_at)) < 1e-9 && near(span.contact[0].back().y - posts[1].pose.position.y, track::catenary_rail_top + 6.25, 1e-9),
+              "the wire from the model's point to openRTS's bracket");
+        check(count(track::TrackPart::Kind::catenary) == 1 && count(track::TrackPart::Kind::mast) == 3, "three models and one piece with the wires");
+        c.supports[3].on_bracket = false;
+        check(track::catenary_posts(object, {}).posts[3].anchor, "down to the mast where it is asked for");
+    }
+    const auto saved = text();
+    const auto read = scene::load_scene(saved, registry());
+    const auto* other = read.ok() ? read.scene->find(object.id()) : nullptr;
+    check(other && other->get<track::TrackCatenary>() && other->get<track::TrackCatenary>()->supports == c.supports && other->get<track::TrackCatenary>()->contact_at == c.contact_at
+              && scene::save_scene(*read.scene) == saved,
+          "read again as it was saved");
+    // Another way along the line: each mast on its own side of the track still.
+    std::vector<glm::dvec3> sides;
+    for (const auto& post : track::catenary_posts(object, {}).posts) sides.push_back(right(post.pose.heading) * static_cast<double>(post.side));
+    auto turned = c.supports;
+    std::reverse(turned.begin(), turned.end());
+    std::reverse(sides.begin(), sides.end());
+    check(track::keep_sides(scene, turned, sides, {}) && turned[1].side == track::TrackSide::right && turned[0].side == track::TrackSide::left, "their sides kept, turned round");
+}
+
 } // namespace
 
 int main() {
@@ -539,6 +637,7 @@ int main() {
     placing();
     against();
     model();
+    by_hand();
     if (failures == 0) std::cout << "the contact line's checks passed\n";
     return failures == 0 ? 0 : 1;
 }

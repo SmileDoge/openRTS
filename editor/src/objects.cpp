@@ -1337,7 +1337,7 @@ bool ObjectsEditor::escape() {
     return true;
 }
 
-void ObjectsEditor::shortcuts(const bool picture) {
+void ObjectsEditor::shortcuts(const bool picture, const std::function<bool()>& deleted) {
     const auto& io = ImGui::GetIO();
     if (io.WantTextInput) return;
     const auto global = ImGuiInputFlags_RouteGlobal;
@@ -1359,7 +1359,7 @@ void ObjectsEditor::shortcuts(const bool picture) {
     if (!picture && !tree) return;
     std::vector<ObjectKey> choice(world_.choice().begin(), world_.choice().end());
     if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_D, global) && !choice.empty()) world_.duplicate(choice);
-    if (ImGui::Shortcut(ImGuiKey_Delete, global) && !choice.empty()) world_.destroy(choice);
+    if (ImGui::Shortcut(ImGuiKey_Delete, global) && !choice.empty() && !(picture && deleted && deleted())) world_.destroy(choice);
     if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_C, global) && !choice.empty()) copy_choice();
     if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_V, global)) paste(picture);
     if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_G, global) && !choice.empty()) world_.group(choice);

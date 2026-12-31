@@ -49,6 +49,11 @@ RTS route.
 - **Move and Rotate** take track too: a joint with a neighbour parts (an
   orange ring), and by another free end the magnet joins them again (a
   green one).
+- **Contact line:** "Track objects", "a contact line". "A stretch" lays it
+  whole from click to click, "A mast" puts one mast, "Hang the wires" runs
+  them from mast to mast as you click. A mast can be moved alone, taken out
+  of a finished stretch or put into it. On a mast model of your own, drag
+  the two dots to where its wires are fixed.
 - **Prefabs:** several objects made one (a platform with its lamps and
   benches), placed anywhere by dragging it from "Assets". Change it once,
   and every copy changes; one copy can have changes of its own.

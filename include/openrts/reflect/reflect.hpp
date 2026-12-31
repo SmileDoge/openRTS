@@ -105,6 +105,9 @@ struct Meta {
     std::string_view items;
     std::string_view names;
     std::string_view bits;
+    // Seldom given: left out of the files while it is false, 0, "", an empty
+    // list or none (a member added later, the files written before it alike).
+    bool sparse = false;
 };
 
 // Who may call a method or hear an event (docs/mods-api.md, the Side column).

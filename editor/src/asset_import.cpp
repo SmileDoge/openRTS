@@ -741,6 +741,7 @@ void AssetImport::draw_card(Card& card, const float width) {
         settings.two_sided = both;
         change(card, settings, {{"two_sided", both ? "true" : ""}});
     }
+    if (on_map && frame_.mast_points) frame_.mast_points(card.source);
     // What it lacks: the first few, the others asked for.
     const auto count = model.notes.size() + card.left.size();
     const auto shown = card.all_notes ? count : (std::min<std::size_t>)(count, 3);

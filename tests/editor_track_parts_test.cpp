@@ -5,6 +5,7 @@
 // part's length, radius and cant changed; track moved and turned by the
 // gizmo's work: the joints that part and are made, the magnet, what stands
 // on it; a line of tracks split with its signals. Each one step of the undo.
+// And the chosen track's outline: along its own ballast's edges.
 
 #include <algorithm>
 #include <cmath>
@@ -35,11 +36,13 @@
 #include <openrts/track/model.hpp>
 #include <openrts/track/network.hpp>
 #include <openrts/track/parts.hpp>
+#include <openrts/track/placements.hpp>
 #include <openrts/ui/text.hpp>
 
 #include "terrain_tools.hpp"
 #include "track_aids.hpp"
 #include "track_move.hpp"
+#include "track_outline.hpp"
 #include "track_parts.hpp"
 #include "track_tools.hpp"
 
@@ -441,6 +444,37 @@ void in_world() {
         }
         const auto written = world.scene(track_key)->ordered().size();
         check(written > 10, "the scene is whole");
+
+        // The outline of each: its edges 2.5 m from the axis, the chords on
+        // the curve, none inside the ballast of the line's other track.
+        std::size_t alone = 0, doubled = 0;
+        for (const auto* object : world.scene(track_key)->ordered()) {
+            if (!track::is_track_object(*object)) continue;
+            const auto edges = track_edges(*object, world.track_pieces());
+            const auto what = "the outline of " + std::to_string(object->id());
+            check(edges.paths.size() == track::track_path_count(*object, world.track_pieces()) && !edges.paths.empty(), what + ": a path each");
+            (edges.paths.size() == 1 ? alone : doubled) += 1;
+            for (std::size_t k = 0; k < edges.paths.size(); ++k) {
+                const auto& path = edges.paths[k];
+                const auto line = track::track_path(*object, static_cast<std::uint32_t>(k), world.track_pieces());
+                bool wide = path.axis.size() > 1 && path.left.size() == path.axis.size() && path.right.size() == path.axis.size();
+                double off = 0.0, s = 0.0; // a track alone: a line's distance is its axis's
+                for (std::size_t i = 0; wide && i < path.axis.size(); ++i) {
+                    wide = std::abs(plan_distance(path.left[i], path.axis[i]) - 2.5) < 1e-6 && std::abs(plan_distance(path.right[i], path.axis[i]) - 2.5) < 1e-6;
+                    if (i + 1 == path.axis.size() || edges.paths.size() > 1) continue;
+                    const double step = plan_distance(path.axis[i], path.axis[i + 1]);
+                    off = (std::max)(off, plan_distance(line->pose((std::min)(s + step * 0.5, line->length)).position, (path.axis[i] + path.axis[i + 1]) * 0.5));
+                    s += step;
+                }
+                check(wide, what + ": 2.5 m either side");
+                check(off < 0.2 && plan_distance(path.axis.back(), line->pose(line->length).position) < 1e-6,
+                      what + ": on the track to its end, off by " + std::to_string(off));
+                const auto shown = [](const std::vector<std::uint8_t>& of) { return std::count(of.begin(), of.end(), 1); };
+                if (edges.paths.size() == 1) check(shown(path.left_shown) + shown(path.right_shown) == 2 * static_cast<std::ptrdiff_t>(path.axis.size() - 1), what + ": both edges whole");
+                else check(shown(path.left_shown) + shown(path.right_shown) < 2 * static_cast<std::ptrdiff_t>(path.axis.size() - 1), what + ": no edge between the tracks");
+            }
+        }
+        check(alone > 0 && doubled > 0, "tracks alone and lines of two: " + std::to_string(alone) + ", " + std::to_string(doubled));
     }
     ImGui::DestroyContext();
     std::error_code ec;

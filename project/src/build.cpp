@@ -7,6 +7,7 @@
 #include <openrts/project/walk.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <fstream>
 #include <map>
@@ -525,6 +526,16 @@ std::optional<ImportSettings> parse_import_settings(const std::string_view text,
         } else if (key == "on_ground") {
             if (!value.is_boolean()) return bad(value, "on_ground: true or false expected");
             s.on_ground = value.boolean;
+        } else if (key == "mast") {
+            const auto point = [&](const char* name) -> std::optional<std::array<double, 2>> {
+                const auto* at = value.is_object() ? value.find(name) : nullptr;
+                if (!at || !at->is_array() || at->items.size() != 2 || !at->items[0].is_number() || !at->items[1].is_number() || !(at->items[1].number > 0.0)) return std::nullopt;
+                return std::array{at->items[0].number, at->items[1].number};
+            };
+            const auto messenger = point("messenger"), contact = point("contact");
+            if (!messenger || !contact) return bad(value, "mast: { messenger: [m, m], contact: [m, m] } expected, the heights over 0");
+            s.mast_messenger = *messenger;
+            s.mast_contact = *contact;
         } else if (key == "max_size") {
             if (!value.is_number() || value.number < 0) return bad(value, "max_size: a size in texels expected");
             s.max_size = static_cast<std::uint32_t>(value.number);
@@ -545,6 +556,12 @@ std::optional<ImportSettings> parse_import_settings(const std::string_view text,
     return s;
 }
 
+std::string import_mast_text(const std::array<double, 2>& messenger, const std::array<double, 2>& contact) {
+    std::ostringstream out;
+    out << "{ messenger: [" << messenger[0] << ", " << messenger[1] << "], contact: [" << contact[0] << ", " << contact[1] << "] }";
+    return out.str();
+}
+
 std::string import_settings_text(const ImportSettings& s) {
     std::ostringstream out;
     const auto say = [&](const char* key, const auto& value) { out << "  " << key << ": " << value << ",\n"; };
@@ -557,6 +574,7 @@ std::string import_settings_text(const ImportSettings& s) {
     if (s.scale != 1.0f) say("scale", s.scale);
     if (s.on_ground) say("on_ground", "true");
     if (s.two_sided) say("two_sided", "true");
+    if (s.mast_contact[1] > 0.0 && s.mast_messenger[1] > 0.0) say("mast", import_mast_text(s.mast_messenger, s.mast_contact));
     if (!s.mirror_z) say("mirror_z", "false");
     if (!s.lod_distances.empty()) {
         out << "  lod_distances: [";
@@ -605,6 +623,13 @@ bool write_file_atomically(const fs::path& file, const std::string_view bytes, c
         return false;
     }
     fs::rename(temporary, file, ec);
+    // The game reads the old one this moment (a tile streamed in while the
+    // route is built): Windows gives its place when it is closed.
+    std::error_code there;
+    for (int tries = 0; ec && tries < 10 && fs::is_regular_file(file, there); ++tries) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        fs::rename(temporary, file, ec);
+    }
     if (ec) {
         fs::remove(temporary, ec);
         return false;

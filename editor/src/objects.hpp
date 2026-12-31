@@ -64,7 +64,8 @@ public:
     // one that shows a car's instead (host.cpp) is left out.
     void draw_windows(bool tree = true, bool properties = true);
     // The keys (Ctrl+S, Ctrl+Z ...); `picture`: the Edit picture has the keys.
-    void shortcuts(bool picture);
+    // `deleted`: the Delete key over the picture is a tool's own (it did something).
+    void shortcuts(bool picture, const std::function<bool()>& deleted = {});
     // The Create menu's lines: a figure, an empty object, a light.
     void create_menu();
     // F: the Edit camera to the chosen objects (true: done).

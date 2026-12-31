@@ -3131,7 +3131,7 @@ struct Host::Impl {
         else if (escape && (terrain.escape() || track_aids.escape() || track.escape() || track_objects.escape() || fill.escape())) {
         } else if (escape && objects.active()) objects.escape();
         else if (escape && !frame.selection.empty()) commands.deselect = true;
-        objects.shortcuts(game_focused || game_hovered);
+        objects.shortcuts(game_focused || game_hovered, [this] { return track_objects.contact_lines().delete_mast(); });
         terrain.shortcuts(tab == Tab::edit && (game_focused || game_hovered));
         track.shortcuts(tab == Tab::edit && (game_focused || game_hovered));
         track_aids.shortcuts(tab == Tab::edit && (game_focused || game_hovered));
@@ -3435,7 +3435,8 @@ void Host::begin_frame(const FrameState& state) {
                            .work = &impl.project,
                            .world = &impl.objects.world(),
                            .assets_folder = impl.assets.source_folder,
-                           .take = [&impl](const std::string_view window, const std::vector<std::filesystem::path>& files) { return impl.terrain.take_files(window, files); }});
+                           .take = [&impl](const std::string_view window, const std::vector<std::filesystem::path>& files) { return impl.terrain.take_files(window, files); },
+                           .mast_points = [&impl](const std::string& source) { (void)impl.track_objects.contact_lines().points_ui(source); }});
     // What came in, where "Assets" shows it.
     if (const auto imported = impl.from_disk.take_imported(); !imported.empty()) {
         impl.assets.source_folder = imported.substr(0, (std::min)(imported.rfind('/'), imported.size()));

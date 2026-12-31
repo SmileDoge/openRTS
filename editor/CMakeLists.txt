@@ -58,6 +58,7 @@ add_library(openrts_editor STATIC
     src/track_ground_tools.cpp
     src/track_object_tools.cpp
     src/train_path_tools.cpp
+    src/catenary_masts.cpp
     src/catenary_tools.cpp
     src/track_signal_values.cpp
     src/track_speed_posts.cpp
