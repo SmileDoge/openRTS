@@ -434,6 +434,61 @@ Maker two_parks() {
     return m;
 }
 
+// A big yard: parks one after the other along the main track, each of `tracks` tracks between a ladder of
+// switches at either end, with a signal at both ends of every track and a platform along every other one, as
+// long as the track: the signals' names go over to their lines' other side for it.
+Maker big_yard(const int parks, const int tracks) {
+    Maker m;
+    const int main = m.track("I", true);
+    auto before = m.cut(-900, 0, "Западная");
+    int number = 3;
+    for (int k = 0; k < parks; ++k) {
+        const double west = 2600.0 * k, east = west + 2200.0;
+        const auto a = m.sw(west, 0), b = m.sw(east, 0);
+        m.edge(before, k == 0 ? 0 : 1, a, 0);
+        m.edge(a, 1, b, 0, main);
+        before = b;
+        std::uint32_t from = a, to = b;
+        for (int i = 0; i < tracks; ++i) {
+            const double z = -5.0 * (i + 1);
+            const int t = m.track(std::to_string(number++), false, "Парк " + std::to_string(k + 1));
+            const bool last = i + 1 == tracks;
+            const auto l = last ? from : m.sw(west + 60 + 45.0 * i, z), r = last ? to : m.sw(east - 60 - 45.0 * i, z);
+            if (!last) {
+                m.edge(from, i == 0 ? 2 : 1, l, 0);
+                m.edge(to, i == 0 ? 2 : 1, r, 0);
+            }
+            const auto e = last ? m.edge(l, 1, r, 1, t, {{west + 60 + 45.0 * i, z}, {east - 60 - 45.0 * i, z}}) : m.edge(l, 2, r, 2, t);
+            if (i % 2 != 0) m.s.platforms.push_back({"Платформа " + std::to_string(number), t, {{m.s.edges[e].tdb, 10.0, m.s.edges[e].length - 10.0}}});
+            const auto name = m.s.tracks[static_cast<std::size_t>(t)].number;
+            m.signal(e, m.s.edges[e].length - 60, +1, "Н" + name, SignalKind::exit);
+            m.signal(e, 60, -1, "Ч" + name, SignalKind::exit);
+            from = l;
+            to = r;
+        }
+    }
+    m.edge(before, 1, m.cut(2600.0 * parks + 500.0, 0, "Восточная"), 0);
+    return m;
+}
+
+// What a drawing took (Report::Effort) within what it takes now and half as much again. By the counts, not the
+// clock: a busy PC tells nothing by that, and a big station drew ten times longer for three days before anybody
+// saw it (2026-12-31: every label of every park's window measured anew for each side of each label). Another try
+// of a drawing is worth its time or not: a bound raised for it is a decision, not a repair.
+void within_effort(const std::string& name, const diagram::Report& r, const diagram::Report::Effort& now) {
+    const auto& e = r.effort;
+    std::printf("%s: took %zu drawings, %zu layouts, %zu solutions, %zu constraints looked at, %zu labels measured\n", name.c_str(), e.drawings, e.layouts, e.solutions,
+                e.constraints, e.labels);
+    const auto within = [&](const char* what, const std::size_t is, const std::size_t was) {
+        check(is > 0 && is <= was + was / 2, name + ": " + what + " " + std::to_string(is) + ", within half as many again as " + std::to_string(was));
+    };
+    within("drawings", e.drawings, now.drawings);
+    within("layouts", e.layouts, now.layouts);
+    within("solutions of the columns", e.solutions, now.solutions);
+    within("constraints looked at", e.constraints, now.constraints);
+    within("labels measured", e.labels, now.labels);
+}
+
 // A double slip (английская стрелка) between three lines, as a route's author
 // lays one: four switches about 21 m apart, the two through pieces crossing
 // at its centre at 1/9, the two slip curves beside them. Its level line (z 0)
@@ -750,6 +805,17 @@ Maker dead_end_turning_away() {
 }
 
 void synthetic() {
+    {
+        const auto m = big_yard(4, 8);
+        const auto built = diagram::build(m.s, {}, diagram::console_spacing);
+        check(built.report.switches_placed == built.report.switches && built.report.switches == 64, "big yard: every switch placed");
+        within_effort("big yard", built.report, {3, 53, 753, 9182254, 58142});
+        const auto again = diagram::build(m.s, {}, diagram::console_spacing);
+        const auto &a = built.report.effort, &b = again.report.effort;
+        check(std::tie(a.drawings, a.layouts, a.solutions, a.constraints, a.labels) == std::tie(b.drawings, b.layouts, b.solutions, b.constraints, b.labels),
+              "big yard: drawn again, the same work");
+        check(diagram::write_layout(built.layout, &built.source) == diagram::write_layout(again.layout, &again.source), "big yard: drawn again, the same drawing");
+    }
     {
         // Two tracks side by side on the ground with an empty row between them (testers 2026-12-25,
         // Краснодар-1's throat, 2 and 1: «зачем увеличил междупутье?»): the counter first, on a
@@ -1444,6 +1510,7 @@ void uspensk_consoles(const signalling::RouteTrack& track, const signalling::Rou
     // ними»). The two tracks straight through it, the crossovers across, each switch's plus and minus its own; past 186
     // the line goes off to track 27's row.
     if (const auto u = console("Успенская")) {
+        within_effort("Успенская", u->report, {7, 123, 2547, 393377944, 3117948});
         const auto& l = u->layout;
         const auto *s186 = l.find_switch("186"), *s188 = l.find_switch("188"), *s190 = l.find_switch("190"), *s192 = l.find_switch("192");
         check(s186 && s188 && s190 && s192, "Успенская: switches 186, 188, 190, 192");

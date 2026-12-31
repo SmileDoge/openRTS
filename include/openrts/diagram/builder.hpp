@@ -430,6 +430,13 @@ struct Report {
         std::vector<std::string> switches; // of the ones found
     };
     StraightWays straight_ways;
+    // What the drawing took, all the ones tried for it together (build.cpp): the same on any PC, busy or not, so
+    // that a test sees it grow. The drawings side by side (the slips' and the slants' ways), the tries of rows laid
+    // out for them, the solutions of the columns, the constraints looked at for those, the labels measured.
+    struct Effort {
+        std::size_t drawings = 0, layouts = 0, solutions = 0, constraints = 0, labels = 0;
+    };
+    Effort effort;
 };
 
 // What each drawn thing stands for: the keys stage 1 joins its sections,

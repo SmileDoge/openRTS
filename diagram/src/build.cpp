@@ -386,8 +386,8 @@ LabelView whole_view(const Layout& layout, const BuildOptions& options) {
 // (labels.cpp), stands on a backing (draw.cpp).
 void clear_platforms(Layout& layout, const LabelView& view) {
     if (layout.platforms.empty()) return;
-    const auto count = count_labels(layout, view);
-    const double unit = count.unit > 0.0 ? count.unit : 30.0; // px per column
+    const double per_column = detail::LabelBoard(layout, view).unit();
+    const double unit = per_column > 0.0 ? per_column : 30.0; // px per column
     const double gap = 3.0 / unit, shortest = 12.0 / unit;
     struct Piece {
         double x0, x1;
@@ -435,13 +435,289 @@ void clear_platforms(Layout& layout, const LabelView& view) {
     layout.platforms = std::move(out);
 }
 
+// A layout's pieces by their ends (to a thousandth of a column), the same for all its parks' views.
+struct PieceEnds {
+    using Key = std::pair<long long, long long>;
+    std::vector<Key> keys;                            // of the ends, each once, in order
+    std::vector<std::array<std::uint32_t, 2>> of;     // by piece: its two
+    std::vector<std::uint32_t> first, pieces;         // by end: pieces[first[e]] .. pieces[first[e + 1]], in their order
+    static Key key(const Point p) { return {std::llround(p.x * 1000), std::llround(p.y * 1000)}; }
+
+    explicit PieceEnds(const Layout& L) {
+        keys.reserve(L.tracks.size() * 2);
+        for (const auto& t : L.tracks) {
+            keys.push_back(key(t.a));
+            keys.push_back(key(t.b));
+        }
+        const auto all = keys;
+        std::sort(keys.begin(), keys.end());
+        keys.erase(std::unique(keys.begin(), keys.end()), keys.end());
+        first.assign(keys.size() + 1, 0);
+        for (std::size_t i = 0; i < L.tracks.size(); ++i) {
+            of.push_back({find(all[2 * i]), find(all[2 * i + 1])});
+            for (const auto e : of.back()) ++first[e + 1];
+        }
+        for (std::size_t e = 0; e < keys.size(); ++e) first[e + 1] += first[e];
+        pieces.resize(first.back());
+        auto at = first;
+        for (std::size_t i = 0; i < of.size(); ++i)
+            for (const auto e : of[i]) pieces[at[e]++] = static_cast<std::uint32_t>(i);
+    }
+    [[nodiscard]] std::uint32_t find(const Key& k) const { // none: no piece ends there
+        const auto it = std::lower_bound(keys.begin(), keys.end(), k);
+        return it != keys.end() && *it == k ? static_cast<std::uint32_t>(it - keys.begin()) : none;
+    }
+};
+
+// A park's part of its station's layout (park_view): its pieces and the throats' next to them, the stubs out of it.
+struct ParkPart {
+    std::vector<char> state; // by piece: 1 in, 2 a stub
+    std::vector<char> ends;  // by PieceEnds: of a piece that is in
+    std::vector<std::pair<std::size_t, Point>> stubs; // a piece, the point it leaves from
+    double px0 = 1e300, px1 = -1e300;
+    bool empty = true;
+
+    ParkPart(const BuildResult& built, const Slice& slice, const std::string_view park, const PieceEnds& at) {
+        const Layout& L = built.layout;
+        const auto& src = built.source.pieces;
+        const auto in_park = [&](const int track) { return track >= 0 && slice.tracks[static_cast<std::size_t>(track)].park == park; };
+        state.assign(L.tracks.size(), 0);
+        ends.assign(at.keys.size(), 0);
+        std::vector<std::size_t> queue;
+        for (std::size_t i = 0; i < L.tracks.size(); ++i)
+            if (i < src.size() && in_park(src[i].track)) {
+                state[i] = 1;
+                queue.push_back(i);
+                px0 = std::min({px0, L.tracks[i].a.x, L.tracks[i].b.x});
+                px1 = std::max({px1, L.tracks[i].a.x, L.tracks[i].b.x});
+            }
+        if (queue.empty()) return;
+        empty = false;
+        // Through the throats (pieces of no track) as far as 12 columns past the park's tracks.
+        for (std::size_t qi = 0; qi < queue.size(); ++qi) {
+            const auto i = queue[qi];
+            for (const auto end : {0u, 1u}) {
+                const Point p = end == 0 ? L.tracks[i].a : L.tracks[i].b;
+                for (std::uint32_t k = at.first[at.of[i][end]]; k < at.first[at.of[i][end] + 1]; ++k) {
+                    const std::size_t j = at.pieces[k];
+                    if (state[j] != 0) continue;
+                    const int track = j < src.size() ? src[j].track : -1;
+                    const auto& t = L.tracks[j];
+                    const bool near_park = std::max(t.a.x, t.b.x) >= px0 - 12 && std::min(t.a.x, t.b.x) <= px1 + 12;
+                    if ((track < 0 || in_park(track)) && near_park && t.stretch_dir == 0) {
+                        state[j] = 1;
+                        queue.push_back(j);
+                    } else {
+                        state[j] = 2;
+                        stubs.emplace_back(j, p);
+                    }
+                }
+            }
+        }
+        for (const auto i : queue)
+            for (const auto e : at.of[i]) ends[e] = 1;
+    }
+
+    [[nodiscard]] static Layout blank(const Layout& L) {
+        Layout out;
+        out.station = L.station;
+        out.xscale = L.xscale;
+        out.yscale = L.yscale;
+        out.unit = L.unit;
+        return out;
+    }
+    [[nodiscard]] bool at_an_end(const PieceEnds& at, const Point p) const {
+        const auto e = at.find(PieceEnds::key(p));
+        return e != none && ends[e] != 0;
+    }
+    // A track's number over a piece kept whole (a stub shows where it goes instead).
+    [[nodiscard]] bool over_its_piece(const Layout& L, const Label& l) const {
+        for (std::size_t i = 0; i < L.tracks.size(); ++i) {
+            const auto& t = L.tracks[i];
+            if (state[i] == 1 && std::abs(t.a.y - t.b.y) < 1e-6 && std::abs(t.a.y - l.at.y) < 1.0 && std::min(t.a.x, t.b.x) <= l.at.x + 1e-6 &&
+                std::max(t.a.x, t.b.x) >= l.at.x - 1e-6 && t.section == l.section)
+                return true;
+        }
+        return false;
+    }
+    // The view, but for what Layout::finish finds: no label needs that.
+    [[nodiscard]] Layout view(const BuildResult& built, const Slice& slice, const PieceEnds& at) const;
+};
+
+Layout ParkPart::view(const BuildResult& built, const Slice& slice, const PieceEnds& at) const {
+    const Layout& L = built.layout;
+    const auto& src = built.source.pieces;
+    Layout out = blank(L);
+    auto taken = state;
+    for (std::size_t i = 0; i < L.tracks.size(); ++i)
+        if (state[i] == 1) out.tracks.push_back(L.tracks[i]);
+    std::map<std::string, std::vector<std::pair<Point, int>>> neighbours; // each stub toward it
+    // A stub: 1.5 columns of the way out, along as many pieces as that takes.
+    for (const auto& [j0, p0] : stubs) {
+        double remaining = 1.5;
+        std::size_t j = j0;
+        Point p = p0, end = p0;
+        int track = -1;
+        int stretch = L.tracks[j0].stretch_dir;
+        for (int guard = 0; guard < 64; ++guard) {
+            const auto& t = L.tracks[j];
+            if (track < 0 && j < src.size()) track = src[j].track;
+            const bool from_a = std::abs(t.a.x - p.x) < 1e-9 && std::abs(t.a.y - p.y) < 1e-9;
+            const Point other = from_a ? t.b : t.a;
+            const double len = std::hypot(other.x - p.x, other.y - p.y);
+            const double f = len > remaining ? remaining / len : 1.0;
+            end = {p.x + (other.x - p.x) * f, p.y + (other.y - p.y) * f};
+            out.tracks.push_back({t.section, p.x <= end.x ? p : end, p.x <= end.x ? end : p, t.stretch_dir});
+            taken[j] = 2;
+            remaining -= len * f;
+            if (remaining <= 1e-6) break;
+            // On through a plain joint only.
+            std::size_t next = L.tracks.size();
+            int ways = 0;
+            const auto e = at.of[j][from_a ? 1 : 0];
+            for (std::uint32_t k = at.first[e]; k < at.first[e + 1]; ++k)
+                if (at.pieces[k] != j) {
+                    ++ways;
+                    next = at.pieces[k];
+                }
+            if (ways != 1 || taken[next] != 0) break;
+            j = next;
+            p = other;
+        }
+        std::string name;
+        if (stretch == 0 && track >= 0) {
+            const auto& tr = slice.tracks[static_cast<std::size_t>(track)];
+            name = tr.park.empty() ? ui::trf("track %s", tr.number.c_str()) : tr.park;
+        }
+        if (!name.empty()) neighbours[name].push_back({end, end.x < p0.x ? -1 : +1});
+    }
+    for (const auto& s : L.switches)
+        if (at_an_end(at, s.at)) out.switches.push_back(s);
+    for (const auto& s : L.signals)
+        if (at_an_end(at, s.at)) out.signals.push_back(s);
+    for (const auto& l : L.track_labels)
+        if (over_its_piece(L, l)) out.track_labels.push_back(l);
+    for (const auto& b : L.buffers)
+        if (at_an_end(at, b)) out.buffers.push_back(b);
+    for (const auto& e : L.stretch_ends) {
+        const double x = e.right ? e.at.x - 1 : e.at.x + 1;
+        if (x >= px0 - 12 && x <= px1 + 12) out.stretch_ends.push_back(e);
+    }
+    double x0 = 1e300, x1 = -1e300, y0 = 1e300, y1 = -1e300;
+    for (const auto& t : out.tracks)
+        for (const Point p : {t.a, t.b}) {
+            x0 = std::min(x0, p.x);
+            x1 = std::max(x1, p.x);
+            y0 = std::min(y0, p.y);
+            y1 = std::max(y1, p.y);
+        }
+    out.view[0] = x0 - 2.5;
+    out.view[1] = y0 - 1.2;
+    out.view[2] = x1 + 2.5;
+    out.view[3] = y1 + 1.4;
+    // The neighbours' names: each over the first of its stubs where it
+    // overlaps no other label; none where it would everywhere (the stub
+    // itself shows the way). A track's own number in the view names it already.
+    std::set<std::string> numbers;
+    for (const auto& l : out.track_labels) numbers.insert(l.text);
+    for (auto& [name, places] : neighbours) {
+        bool shown_number = false;
+        for (const auto& n : numbers)
+            if (name == ui::trf("track %s", n.c_str())) shown_number = true;
+        if (shown_number) continue;
+        std::stable_sort(places.begin(), places.end(), [](const auto& a, const auto& b) { return a.first.y > b.first.y; });
+        // Past the stub's end (the view widened for it) or back over it; first
+        // where it clashes with no text and crosses no track, else with no text.
+        std::optional<StretchEnd> found;
+        {
+            detail::LabelBoard board(out, LabelView{});
+            (void)board.count(false);
+            for (const bool strict : {true, false})
+                for (const auto& [end, side] : places)
+                    for (const bool outward : {true, false}) {
+                        if (found) break;
+                        StretchEnd se;
+                        se.name = side < 0 ? "← " + name : name + " →";
+                        se.at = {end.x, end.y + 0.05};
+                        se.right = outward ? side < 0 : side > 0;
+                        if (board.room_for(se, strict)) found = std::move(se);
+                    }
+        }
+        if (!found) continue;
+        out.stretch_ends.push_back(std::move(*found));
+        // Room for a name past the view's edge (the unit shrinks with it: twice).
+        for (int pass = 0; pass < 2; ++pass) {
+            const double U = detail::LabelBoard(out, LabelView{}).unit();
+            const double size = std::clamp(U * 0.75, 15.0, 21.0); // draw.cpp's stretch names, em px
+            for (const auto& e : out.stretch_ends) {
+                const double width = detail::text_width_em(e.name, true) * size / U + 0.4;
+                if (e.right) out.view[0] = std::min(out.view[0], e.at.x - width);
+                else out.view[2] = std::max(out.view[2], e.at.x + width);
+            }
+        }
+    }
+    // A track's number in a clash: along its level piece to where it clashes least, nearest its place.
+    detail::LabelBoard board(out, LabelView{});
+    auto count = board.count(false);
+    auto texts = board.pair_texts();
+    for (std::size_t i = 0; i < out.track_labels.size() && count.overlaps > 0; ++i) {
+        auto& l = out.track_labels[i];
+        const bool in_clash = std::any_of(texts.begin(), texts.end(), [&](const std::string& p) {
+            return p.starts_with(l.text + " / ") || p.ends_with(" / " + l.text);
+        });
+        if (!in_clash) continue;
+        double lo = 0.0, hi = -1.0;
+        for (const auto& t : out.tracks)
+            if (std::abs(t.a.y - l.at.y) < 1e-6 && std::abs(t.b.y - l.at.y) < 1e-6 && std::min(t.a.x, t.b.x) <= l.at.x + 1e-6 &&
+                std::max(t.a.x, t.b.x) >= l.at.x - 1e-6) {
+                lo = std::min(t.a.x, t.b.x);
+                hi = std::max(t.a.x, t.b.x);
+            }
+        if (hi < lo) continue;
+        const double start = l.at.x;
+        std::vector<double> columns;
+        for (double d = 0.5; d <= hi - lo; d += 0.5)
+            for (const double sign : {-1.0, 1.0})
+                if (const double x = start + sign * d; !(x < lo + 0.8 || x > hi - 0.8)) columns.push_back(x);
+        const auto overlaps = board.overlaps_along(i, columns);
+        const auto least = std::min_element(overlaps.begin(), overlaps.end());
+        if (least == overlaps.end() || *least >= count.overlaps) continue;
+        l.at.x = columns[static_cast<std::size_t>(least - overlaps.begin())];
+        count = board.count(false);
+        texts = board.pair_texts();
+    }
+    // A signal's name in a clash still: on the other side of its line (its
+    // head with it, as draw.cpp draws other_side) where the view has fewer
+    // pairs over one another so and no more texts over lamps. The rows lie
+    // closer between neighbours now (build: the second way of the rows), and
+    // a throat's labels that the station's columns give no room (columns.cpp:
+    // a park's tracks and the throats next to them only) may meet in a park's
+    // view (the builder's test 2026-12-24: М56 over М74 in Краснодар-1's Парк
+    // прибытия, one over a line's row, one under the next).
+    for (auto& s : out.signals) {
+        if (count.overlaps == 0) break;
+        if (s.kind == SignalKind::block) continue;
+        const bool in_clash = std::any_of(texts.begin(), texts.end(), [&](const std::string& p) {
+            return p.starts_with(s.name + " / ") || p.ends_with(" / " + s.name);
+        });
+        if (!in_clash) continue;
+        s.other_side = !s.other_side;
+        if (const auto now = board.count(false); now.overlaps < count.overlaps && now.over_lamps <= count.over_lamps) {
+            count = now;
+            texts = board.pair_texts();
+        } else s.other_side = !s.other_side;
+    }
+    return out;
+}
+
 // The labels moved off the platforms' bars (labels.cpp, label_items) put no
 // more pairs of labels over one another in any view of the station (the
 // whole station, each of its parks) than the same drawing with every label
 // on its own side (dispatchers 2026-12-24). In a view with more, a moved
 // label in a pair that drawing has not goes back over its bar (on its
 // backing, draw.cpp), one label of each such pair; again until no view has
-// more. The columns stay: only where the labels are drawn changes.
+// more. The columns stay: only where the labels are drawn changes. A park's
+// view with none of the moved labels in it is the same either way.
 void keep_label_sides(BuildResult& out, const Slice& slice, const BuildOptions& options) {
     Layout& L = out.layout;
     // The moved labels by their names (labels.cpp): a signal's index, a track number's past the signals'.
@@ -461,29 +737,42 @@ void keep_label_sides(BuildResult& out, const Slice& slice, const BuildOptions& 
     if (L.xscale > 0.0) park.xscale = L.xscale;
     if (L.yscale > 0.0) park.yscale = L.yscale;
     using Pairs = std::multiset<std::pair<std::string, std::string>>;
-    const auto views = [&] {
-        std::vector<Pairs> all;
-        const auto add = [&](const Layout& layout, const LabelView& view) {
-            Pairs p;
-            for (const auto& [a, b] : detail::overlapping_labels(layout, view)) p.insert(a < b ? std::make_pair(a, b) : std::make_pair(b, a));
-            all.push_back(std::move(p));
-        };
-        add(L, whole_view(L, options));
-        for (const auto& name : slice.parks) add(park_view(out, slice, name), park);
-        return all;
+    const auto pairs_of = [](const Layout& layout, const LabelView& view) {
+        Pairs p;
+        for (const auto& [a, b] : detail::overlapping_labels(layout, view)) p.insert(a < b ? std::make_pair(a, b) : std::make_pair(b, a));
+        return p;
     };
+    struct View {
+        std::optional<ParkPart> part;    // a park's; none: the whole station's
+        std::vector<std::size_t> moved;  // the moved labels in it (`moved`)
+        Pairs own, now;
+    };
+    std::vector<View> views(1);
+    const PieceEnds ends(L);
+    for (const auto& name : slice.parks) {
+        ParkPart part(out, slice, name, ends);
+        if (part.empty) continue;
+        View v;
+        for (const auto& [id, labels] : moved)
+            for (const auto k : labels)
+                if (k < L.signals.size() ? part.at_an_end(ends, L.signals[k].at) : part.over_its_piece(L, L.track_labels[k - L.signals.size()])) v.moved.push_back(k);
+        if (v.moved.empty()) continue;
+        v.part.emplace(std::move(part));
+        views.push_back(std::move(v));
+    }
+    const auto pairs_in = [&](const View& v) { return v.part ? pairs_of(v.part->view(out, slice, ends), park) : pairs_of(L, whole_view(L, options)); };
     for (const auto& [id, labels] : moved) put(labels, false);
-    const auto own = views();
+    for (auto& v : views) v.own = pairs_in(v);
     for (const auto& [id, labels] : moved) put(labels, true);
+    for (auto& v : views) v.now = pairs_in(v);
     for (;;) {
-        const auto now = views();
         bool more = false;
         std::set<std::string> back;
-        for (std::size_t v = 0; v < now.size() && v < own.size(); ++v) {
-            if (now[v].size() <= own[v].size()) continue;
+        for (const auto& v : views) {
+            if (v.now.size() <= v.own.size()) continue;
             more = true;
-            for (const auto& p : now[v]) {
-                if (own[v].contains(p) || back.contains(p.first) || back.contains(p.second)) continue;
+            for (const auto& p : v.now) {
+                if (v.own.contains(p) || back.contains(p.first) || back.contains(p.second)) continue;
                 if (moved.contains(p.first)) back.insert(p.first);
                 else if (moved.contains(p.second)) back.insert(p.second);
             }
@@ -494,10 +783,15 @@ void keep_label_sides(BuildResult& out, const Slice& slice, const BuildOptions& 
             for (const auto& [id, labels] : moved) put(labels, false);
             break;
         }
+        std::set<std::size_t> changed;
         for (const auto& id : back) {
-            put(moved.at(id), false);
+            const auto& labels = moved.at(id);
+            put(labels, false);
+            changed.insert(labels.begin(), labels.end());
             moved.erase(id);
         }
+        for (auto& v : views)
+            if (!v.part || std::any_of(v.moved.begin(), v.moved.end(), [&](const std::size_t k) { return changed.contains(k); })) v.now = pairs_in(v);
     }
 }
 
@@ -515,22 +809,23 @@ void keep_label_sides(BuildResult& out, const Slice& slice, const BuildOptions& 
 // console's finished layout, and its labels' counts (label_pairs, the length
 // rule's) count after it.
 void ease_label_pairs(Layout& L, const LabelView& view) {
-    auto count = count_labels(L, view);
+    detail::LabelBoard board(L, view);
+    auto count = board.count();
     if (count.overlaps == 0 && count.over_lamps == 0) return;
     std::map<std::string, std::size_t> switch_of, signal_of;
     for (std::size_t i = 0; i < L.switches.size(); ++i) switch_of.emplace(detail::switch_label_id(L.switches[i]), i);
     for (std::size_t i = 0; i < L.signals.size(); ++i) signal_of.emplace(detail::signal_label_id(L.signals[i]), i);
     const auto flip = [&](bool& other_side) {
         other_side = !other_side;
-        auto now = count_labels(L, view);
+        const auto now = board.count();
         if (now.overlaps < count.overlaps && now.over_lamps <= count.over_lamps && now.on_tracks <= count.on_tracks) {
-            count = std::move(now);
+            count = now;
             return true;
         }
         other_side = !other_side;
         return false;
     };
-    for (const auto& [a, b] : detail::overlapping_labels(L, view)) {
+    for (const auto& [a, b] : board.pairs()) {
         if (count.overlaps == 0) break;
         bool eased = false;
         for (const std::string* id : {&a, &b})
@@ -541,15 +836,16 @@ void ease_label_pairs(Layout& L, const LabelView& view) {
     if (count.over_lamps == 0) return;
     const auto off_lamps = [&](bool& other_side) {
         other_side = !other_side;
-        auto now = count_labels(L, view);
+        const auto now = board.count();
         if (now.over_lamps < count.over_lamps && now.overlaps <= count.overlaps && now.on_tracks <= count.on_tracks) {
-            count = std::move(now);
+            count = now;
             return true;
         }
         other_side = !other_side;
         return false;
     };
-    for (const auto& id : detail::labels_over_lamps(L, view)) {
+    (void)board.count(false);
+    for (const auto& id : board.over_lamps()) {
         const auto it = switch_of.find(id);
         if (it == switch_of.end() || off_lamps(L.switches[it->second].other_side)) continue;
         const auto at = L.switches[it->second].at;
@@ -563,15 +859,16 @@ void ease_label_pairs(Layout& L, const LabelView& view) {
 // window has no more pairs, texts over lamps or over a line, and the number stands by its own branch («номера стрелок у черты должен быть», a dispatcher among the
 // testers). On the finished layout only: which drawing is kept does not hang on it.
 void numbers_by_strokes(Layout& L, const LabelView& view) {
-    std::optional<LabelCount> count;
-    const auto now = [&]() -> const LabelCount& {
-        if (!count) count = count_labels(L, view);
+    detail::LabelBoard board(L, view);
+    std::optional<detail::LabelBoard::Count> count;
+    const auto now = [&]() -> const detail::LabelBoard::Count& {
+        if (!count) count = board.count();
         return *count;
     };
     const auto no_more = [&](const std::size_t pairs) {
-        auto after = count_labels(L, view);
+        const auto after = board.count();
         if (after.overlaps > pairs || after.over_lamps > now().over_lamps || after.on_tracks > now().on_tracks || after.past_branch > 0) return false;
-        count = std::move(after);
+        count = after;
         return true;
     };
     for (auto& s : L.switches) {
@@ -618,7 +915,9 @@ std::optional<std::pair<double, double>> crossing_of(const std::vector<Point>& a
     return std::nullopt;
 }
 
-void emit(Work& w, Layout& layout, LayoutSource& source) {
+// The layout with what each of its things stands for. Not for a console yet but to be counted by (its texts, its rows):
+// without what Layout::finish finds, `finished` has that too.
+void emit(Work& w, Layout& layout, LayoutSource& source, const bool finished = false) {
     const Slice& sl = *w.slice;
     layout = Layout{};
     source = LayoutSource{};
@@ -951,7 +1250,7 @@ void emit(Work& w, Layout& layout, LayoutSource& source) {
         layout.yscale = w.options.yscale;
         layout.unit = w.options.unit;
     }
-    layout.finish();
+    if (finished) layout.finish();
 }
 
 // A station's drawing, its slips' lines given (build() below: `prepared`, and what its report has so far),
@@ -963,6 +1262,7 @@ struct Drawing {
     std::size_t slips = 0; // drawn as slips
     bool given_up = false; // left halfway, worse than the faults it had to keep to: nothing of it holds
     std::shared_ptr<Drawing> level; // the same with the lines that run straight on level (detail::straight_ways), no worse
+    Report::Effort effort; // it took
 };
 
 // Finished, this drawing instead of that one: nothing the reports count worse, no wider, no taller, fewer ways going back.
@@ -1069,11 +1369,7 @@ Drawing draw(const Work& prepared, const Report& found, const std::vector<std::v
         return hi->col - lo->col;
     };
     // A drawing's extra crossings, bad switches and overlaps.
-    const auto faults = [](const Work& x) {
-        Report c;
-        detail::count_crossings(x, c);
-        return std::make_tuple(c.extra_crossings, c.bad_switches, c.overlaps);
-    };
+    const auto faults = [](const Work& x) { return detail::count_faults(x); };
     const auto no_worse = [](const auto& a, const auto& b) {
         return std::get<0>(a) <= std::get<0>(b) && std::get<1>(a) <= std::get<1>(b) && std::get<2>(a) <= std::get<2>(b);
     };
@@ -1113,6 +1409,7 @@ Drawing draw(const Work& prepared, const Report& found, const std::vector<std::v
     // there anyway.
     using Faults = std::tuple<std::size_t, std::size_t, std::size_t>;
     const auto lay_out = [&](Work& x, Report& r, const Faults* most = nullptr, const bool check = false) {
+        ++detail::effort().layouts;
         number_switches(x);
         detail::read_edits(x, edits, r);
         detail::apply_row_edits(x);
@@ -1127,31 +1424,35 @@ Drawing draw(const Work& prepared, const Report& found, const std::vector<std::v
             x.band_items.clear();
             x.track_labels.clear();
             detail::assign_columns(x);
-            Report trial;
-            detail::count_crossings(x, trial);
-            return trial.extra_crossings * 4 + trial.bad_switches * 3 + trial.overlaps + detail::main_turns(x);
+            const auto [extra, bad, overlaps] = detail::count_faults(x);
+            return extra * 4 + bad * 3 + overlaps + detail::main_turns(x);
         };
         const std::size_t plain = score(false, false);
         const std::size_t levelled = score(true, false);
         const bool level_branches = levelled <= plain;
-        // The drawing with the labels' room, the order the quick try found kept.
-        const auto finish = [&](const bool keep_blocks) {
-            score(level_branches, keep_blocks);
+        // The drawing with the labels' room, the order the quick try found kept (the last one made, where it is that one).
+        // none: with each block kept whole nothing differs.
+        const auto finish = [&](const bool keep_blocks) -> std::optional<std::size_t> {
+            if (keep_blocks) {
+                x.if_blocks_move = true;
+                score(level_branches, true);
+                x.if_blocks_move = false;
+                if (!x.blocks_moved) return std::nullopt;
+            } else if (!level_branches) score(false, false);
             x.column_order.assign(x.x.begin(), x.x.begin() + static_cast<std::ptrdiff_t>(x.nodes.size() + x.bend_count));
             detail::label_items(x);
             detail::assign_columns(x, &x.column_order);
-            Report fr;
-            detail::count_crossings(x, fr);
-            return fr.extra_crossings * 4 + fr.bad_switches * 3 + fr.overlaps + detail::main_turns(x);
+            const auto [extra, bad, overlaps] = detail::count_faults(x);
+            return extra * 4 + bad * 3 + overlaps + detail::main_turns(x);
         };
         // Then the rows' order with each node's block kept whole: kept where the
         // finished drawing is better so (the quick try alone missed it: testers
         // 2026-12-22, Краснодар-2's tracks 18 and 24 crossing with the labels'
         // room only).
-        if (const std::size_t as_is = finish(false); as_is > 0) {
+        if (const std::size_t as_is = *finish(false); as_is > 0) {
             Work kept = x;
             const std::size_t dropped = r.dropped_constraints;
-            if (finish(true) >= as_is) {
+            if (finish(true).value_or(as_is) >= as_is) {
                 x = std::move(kept);
                 r.dropped_constraints = dropped;
             }
@@ -2082,7 +2383,7 @@ Drawing draw(const Work& prepared, const Report& found, const std::vector<std::v
         drawing.slips = w.slips.size();
         rep.main_lines.turns = detail::main_turns(w, &rep.main_lines.turns_at);
         detail::count_crossings(w, rep);
-        emit(w, out.layout, out.source);
+        emit(w, out.layout, out.source, true);
         clear_platforms(out.layout, whole_view(out.layout, options));
         keep_label_sides(out, slice, options);
         if (options.spaced()) {
@@ -2135,6 +2436,15 @@ Drawing draw(const Work& prepared, const Report& found, const std::vector<std::v
         if (straighter(*level, drawing)) drawing.level = std::move(level);
     }
     return drawing;
+}
+
+// The same, with what it took.
+Drawing draw_counted(const Work& prepared, const Report& found, const std::vector<std::vector<std::uint32_t>>& mains, const std::span<const Edit> edits,
+                     const std::tuple<std::size_t, std::size_t, std::size_t>* const most_faults = nullptr) {
+    detail::effort() = {.drawings = 1};
+    Drawing d = draw(prepared, found, mains, edits, most_faults);
+    d.effort = detail::effort();
+    return d;
 }
 
 // These of the station's double slips with their other line level.
@@ -2191,7 +2501,9 @@ BuildResult build(const Slice& slice, const std::span<const Edit> edits, const B
     // The plan's crossings, the same for every drawing tried below (crossings.cpp): worked out once.
     w.real_edge_pairs = std::make_shared<std::set<std::pair<std::uint32_t, std::uint32_t>>>(detail::real_crossing_edges(w));
     detail::find_runs(w);
+    w.real_runs = std::make_shared<const std::vector<std::pair<std::uint32_t, std::uint32_t>>>(detail::real_crossing_runs(w, *w.real_edge_pairs));
     detail::find_slips(w);
+    w.near_on_ground = std::make_shared<const std::vector<detail::NearRuns>>(detail::near_on_ground(w));
     const auto mains = detail::main_lines(w);
     w.main_edges.assign(w.edges.size(), 0);
     for (std::size_t e = 0; e < w.edges.size(); ++e)
@@ -2209,7 +2521,15 @@ BuildResult build(const Slice& slice, const std::span<const Edit> edits, const B
     // or labels over one another than the first has, the one that costs the least, by its rows and those faults.
     Report::Slips slips;
     slips.found = w.slips.size();
-    auto sets = slips_to_turn(w, mains, slips.better);
+    Report::Effort effort;
+    const auto took = [&](const Drawing& d) {
+        effort.drawings += d.effort.drawings;
+        effort.layouts += d.effort.layouts;
+        effort.solutions += d.effort.solutions;
+        effort.constraints += d.effort.constraints;
+        effort.labels += d.effort.labels;
+    };
+    std::vector<std::vector<std::size_t>> sets;
     // Three of them to begin with, side by side: the switches as their tracks lie, those at a slant's end on the
     // nearer way's row, and the short ways between them slants as well (Work::slants). The first, unless another
     // has fewer faults, a switch with a way going back beside the slant one of them, and costs less by its rows and
@@ -2227,17 +2547,24 @@ BuildResult build(const Slice& slice, const std::span<const Edit> edits, const B
         const auto drawn = [&w, &found, &mains, edits](const Slants slants) {
             Work t = w;
             t.slants = slants;
-            return draw(t, found, mains, edits);
+            return draw_counted(t, found, mains, edits);
         };
+        // And beside them the slips to turn: from what is found so far, as they are.
+        auto to_turn = std::async(std::launch::async, [&w, &mains, &slips] { return slips_to_turn(w, mains, slips.better); });
         std::vector<std::pair<Slants, std::future<Drawing>>> other;
         for (const auto s : {Slants::switches, Slants::links})
             if (options.spaced()) other.emplace_back(s, std::async(std::launch::async, drawn, s));
         best = drawn(Slants::none);
-        for (auto& [slants, drawing] : other)
-            if (Drawing d = drawing.get(); d.result.report.main_lines.turns <= best.result.report.main_lines.turns && faults(d) < faults(best) && d.rows_cost + faults(d) < best.rows_cost + faults(best)) {
+        took(best);
+        sets = to_turn.get();
+        for (auto& [slants, drawing] : other) {
+            Drawing d = drawing.get();
+            took(d);
+            if (d.result.report.main_lines.turns <= best.result.report.main_lines.turns && faults(d) < faults(best) && d.rows_cost + faults(d) < best.rows_cost + faults(best)) {
                 best = std::move(d);
                 w.slants = slants;
             }
+        }
     }
     bool pair = false; // two slips whose ways cross (slip_ways_cross)
     for (std::size_t i = 0; i < w.slips.size(); ++i)
@@ -2256,7 +2583,7 @@ BuildResult build(const Slice& slice, const std::span<const Edit> edits, const B
             t.main_joints = joints;
             t.free_crossings = true;
             t.join_slips = true;
-            return draw(t, found, mains, edits, &most_faults);
+            return draw_counted(t, found, mains, edits, &most_faults);
         }));
     }
     {
@@ -2268,6 +2595,7 @@ BuildResult build(const Slice& slice, const std::span<const Edit> edits, const B
         long long least = cost(best);
         for (std::size_t k = 0; k < others.size(); ++k) {
             Drawing other = others[k].get();
+            took(other);
             if (other.given_up) continue;
             const Report& r = other.result.report;
             if (r.extra_crossings > as_is.extra_crossings || r.bad_switches + r.overlaps > bad_or_over ||
@@ -2281,234 +2609,16 @@ BuildResult build(const Slice& slice, const std::span<const Edit> edits, const B
     }
     if (best.level) best = Drawing(*best.level);
     best.result.report.slips = slips;
+    best.result.report.effort = effort;
     best.result.report.milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
     return std::move(best.result);
 }
 
 Layout park_view(const BuildResult& built, const Slice& slice, const std::string_view park) {
-    const Layout& L = built.layout;
-    const auto& src = built.source.pieces;
-    Layout out;
-    out.station = L.station;
-    out.xscale = L.xscale;
-    out.yscale = L.yscale;
-    out.unit = L.unit;
-    const auto in_park = [&](const int track) { return track >= 0 && slice.tracks[static_cast<std::size_t>(track)].park == park; };
-    const auto key = [](const Point p) { return std::pair{std::llround(p.x * 1000), std::llround(p.y * 1000)}; };
-    std::map<std::pair<long long, long long>, std::vector<std::size_t>> at;
-    for (std::size_t i = 0; i < L.tracks.size(); ++i) {
-        at[key(L.tracks[i].a)].push_back(i);
-        at[key(L.tracks[i].b)].push_back(i);
-    }
-    std::vector<int> state(L.tracks.size(), 0); // 1 in, 2 a stub
-    double px0 = 1e300, px1 = -1e300;
-    std::vector<std::size_t> queue;
-    for (std::size_t i = 0; i < L.tracks.size(); ++i)
-        if (i < src.size() && in_park(src[i].track)) {
-            state[i] = 1;
-            queue.push_back(i);
-            px0 = std::min({px0, L.tracks[i].a.x, L.tracks[i].b.x});
-            px1 = std::max({px1, L.tracks[i].a.x, L.tracks[i].b.x});
-        }
-    if (queue.empty()) return out;
-    // Through the throats (pieces of no track) as far as 12 columns past the park's tracks.
-    std::vector<std::pair<std::size_t, Point>> stubs; // piece, the point it leaves from
-    for (std::size_t qi = 0; qi < queue.size(); ++qi) {
-        const auto i = queue[qi];
-        for (const Point p : {L.tracks[i].a, L.tracks[i].b}) {
-            for (const auto j : at[key(p)]) {
-                if (state[j] != 0) continue;
-                const int track = j < src.size() ? src[j].track : -1;
-                const auto& t = L.tracks[j];
-                const bool near_park = std::max(t.a.x, t.b.x) >= px0 - 12 && std::min(t.a.x, t.b.x) <= px1 + 12;
-                if ((track < 0 || in_park(track)) && near_park && t.stretch_dir == 0) {
-                    state[j] = 1;
-                    queue.push_back(j);
-                } else {
-                    state[j] = 2;
-                    stubs.emplace_back(j, p);
-                }
-            }
-        }
-    }
-    std::set<std::pair<long long, long long>> points;
-    for (std::size_t i = 0; i < L.tracks.size(); ++i)
-        if (state[i] == 1) {
-            out.tracks.push_back(L.tracks[i]);
-            points.insert(key(L.tracks[i].a));
-            points.insert(key(L.tracks[i].b));
-        }
-    std::map<std::string, std::vector<std::pair<Point, int>>> neighbours; // each stub toward it
-    // A stub: 1.5 columns of the way out, along as many pieces as that takes.
-    for (const auto& [j0, p0] : stubs) {
-        double remaining = 1.5;
-        std::size_t j = j0;
-        Point p = p0, end = p0;
-        int track = -1;
-        int stretch = L.tracks[j0].stretch_dir;
-        for (int guard = 0; guard < 64; ++guard) {
-            const auto& t = L.tracks[j];
-            if (track < 0 && j < src.size()) track = src[j].track;
-            const Point other = std::abs(t.a.x - p.x) < 1e-9 && std::abs(t.a.y - p.y) < 1e-9 ? t.b : t.a;
-            const double len = std::hypot(other.x - p.x, other.y - p.y);
-            const double f = len > remaining ? remaining / len : 1.0;
-            end = {p.x + (other.x - p.x) * f, p.y + (other.y - p.y) * f};
-            out.tracks.push_back({t.section, p.x <= end.x ? p : end, p.x <= end.x ? end : p, t.stretch_dir});
-            state[j] = 2;
-            remaining -= len * f;
-            if (remaining <= 1e-6) break;
-            // On through a plain joint only.
-            std::size_t next = L.tracks.size();
-            int ways = 0;
-            for (const auto k : at[key(other)])
-                if (k != j) {
-                    ++ways;
-                    next = k;
-                }
-            if (ways != 1 || state[next] != 0) break;
-            j = next;
-            p = other;
-        }
-        std::string name;
-        if (stretch == 0 && track >= 0) {
-            const auto& tr = slice.tracks[static_cast<std::size_t>(track)];
-            name = tr.park.empty() ? ui::trf("track %s", tr.number.c_str()) : tr.park;
-        }
-        if (!name.empty()) neighbours[name].push_back({end, end.x < p0.x ? -1 : +1});
-    }
-    for (const auto& s : L.switches)
-        if (points.contains(key(s.at))) out.switches.push_back(s);
-    for (const auto& s : L.signals)
-        if (points.contains(key(s.at))) out.signals.push_back(s);
-    // Track numbers over the pieces kept whole (a stub shows where it goes instead).
-    for (const auto& l : L.track_labels)
-        for (std::size_t i = 0; i < L.tracks.size(); ++i) {
-            const auto& t = L.tracks[i];
-            if (state[i] == 1 && t.section == l.section && std::abs(t.a.y - t.b.y) < 1e-6 && std::abs(t.a.y - l.at.y) < 1.0 &&
-                std::min(t.a.x, t.b.x) <= l.at.x + 1e-6 && std::max(t.a.x, t.b.x) >= l.at.x - 1e-6) {
-                out.track_labels.push_back(l);
-                break;
-            }
-        }
-    for (const auto& b : L.buffers)
-        if (points.contains(key(b))) out.buffers.push_back(b);
-    for (const auto& e : L.stretch_ends) {
-        const double x = e.right ? e.at.x - 1 : e.at.x + 1;
-        if (x >= px0 - 12 && x <= px1 + 12) out.stretch_ends.push_back(e);
-    }
-    double x0 = 1e300, x1 = -1e300, y0 = 1e300, y1 = -1e300;
-    for (const auto& t : out.tracks)
-        for (const Point p : {t.a, t.b}) {
-            x0 = std::min(x0, p.x);
-            x1 = std::max(x1, p.x);
-            y0 = std::min(y0, p.y);
-            y1 = std::max(y1, p.y);
-        }
-    out.view[0] = x0 - 2.5;
-    out.view[1] = y0 - 1.2;
-    out.view[2] = x1 + 2.5;
-    out.view[3] = y1 + 1.4;
-    out.finish();
-    // The neighbours' names: each over the first of its stubs where it
-    // overlaps no other label; none where it would everywhere (the stub
-    // itself shows the way). A track's own number in the view names it already.
-    std::set<std::string> numbers;
-    for (const auto& l : out.track_labels) numbers.insert(l.text);
-    for (auto& [name, places] : neighbours) {
-        bool shown_number = false;
-        for (const auto& n : numbers)
-            if (name == ui::trf("track %s", n.c_str())) shown_number = true;
-        if (shown_number) continue;
-        std::stable_sort(places.begin(), places.end(), [](const auto& a, const auto& b) { return a.first.y > b.first.y; });
-        // Past the stub's end (the view widened for it) or back over it; first
-        // where it clashes with no text and crosses no track, else with no text.
-        const auto before = count_labels(out, LabelView{});
-        bool done = false;
-        for (const bool strict : {true, false}) {
-            for (const auto& [end, side] : places) {
-                if (done) break;
-                for (const bool outward : {true, false}) {
-                    StretchEnd se;
-                    se.name = side < 0 ? "← " + name : name + " →";
-                    se.at = {end.x, end.y + 0.05};
-                    se.right = outward ? side < 0 : side > 0;
-                    out.stretch_ends.push_back(se);
-                    const auto now = count_labels(out, LabelView{});
-                    if (now.overlaps <= before.overlaps && (!strict || now.over_tracks <= before.over_tracks)) {
-                        done = true;
-                        break;
-                    }
-                    out.stretch_ends.pop_back();
-                }
-            }
-            if (done) break;
-        }
-        if (done) {
-            // Room for a name past the view's edge (the unit shrinks with it: twice).
-            for (int pass = 0; pass < 2; ++pass) {
-                const double U = count_labels(out, LabelView{}).unit;
-                const double size = std::clamp(U * 0.75, 15.0, 21.0); // draw.cpp's stretch names, em px
-                for (const auto& e : out.stretch_ends) {
-                    const double width = detail::text_width_em(e.name, true) * size / U + 0.4;
-                    if (e.right) out.view[0] = std::min(out.view[0], e.at.x - width);
-                    else out.view[2] = std::max(out.view[2], e.at.x + width);
-                }
-            }
-        }
-    }
-    // A track's number in a clash: along its level piece to where it clashes least, nearest its place.
-    for (auto& l : out.track_labels) {
-        const auto count = count_labels(out, LabelView{});
-        if (count.overlaps == 0) break;
-        const bool in_clash = std::any_of(count.pairs.begin(), count.pairs.end(), [&](const std::string& p) {
-            return p.starts_with(l.text + " / ") || p.ends_with(" / " + l.text);
-        });
-        if (!in_clash) continue;
-        double lo = 0.0, hi = -1.0;
-        for (const auto& t : out.tracks)
-            if (std::abs(t.a.y - l.at.y) < 1e-6 && std::abs(t.b.y - l.at.y) < 1e-6 && std::min(t.a.x, t.b.x) <= l.at.x + 1e-6 &&
-                std::max(t.a.x, t.b.x) >= l.at.x - 1e-6) {
-                lo = std::min(t.a.x, t.b.x);
-                hi = std::max(t.a.x, t.b.x);
-            }
-        if (hi < lo) continue;
-        const double start = l.at.x;
-        double best_x = start;
-        std::size_t best = count.overlaps;
-        for (double d = 0.5; d <= hi - lo; d += 0.5)
-            for (const double sign : {-1.0, 1.0}) {
-                const double x = start + sign * d;
-                if (x < lo + 0.8 || x > hi - 0.8) continue;
-                l.at.x = x;
-                const auto now = count_labels(out, LabelView{}).overlaps;
-                if (now < best) {
-                    best = now;
-                    best_x = x;
-                }
-            }
-        l.at.x = best_x;
-    }
-    // A signal's name in a clash still: on the other side of its line (its
-    // head with it, as draw.cpp draws other_side) where the view has fewer
-    // pairs over one another so and no more texts over lamps. The rows lie
-    // closer between neighbours now (build: the second way of the rows), and
-    // a throat's labels that the station's columns give no room (columns.cpp:
-    // a park's tracks and the throats next to them only) may meet in a park's
-    // view (the builder's test 2026-12-24: М56 over М74 in Краснодар-1's Парк
-    // прибытия, one over a line's row, one under the next).
-    auto clashes = count_labels(out, LabelView{});
-    for (auto& s : out.signals) {
-        if (clashes.overlaps == 0) break;
-        if (s.kind == SignalKind::block) continue;
-        const bool in_clash = std::any_of(clashes.pairs.begin(), clashes.pairs.end(), [&](const std::string& p) {
-            return p.starts_with(s.name + " / ") || p.ends_with(" / " + s.name);
-        });
-        if (!in_clash) continue;
-        s.other_side = !s.other_side;
-        auto now = count_labels(out, LabelView{});
-        if (now.overlaps < clashes.overlaps && now.over_lamps <= clashes.over_lamps) clashes = std::move(now);
-        else s.other_side = !s.other_side;
-    }
+    const PieceEnds ends(built.layout);
+    const ParkPart part(built, slice, park, ends);
+    if (part.empty) return part.blank(built.layout);
+    Layout out = part.view(built, slice, ends);
     out.finish();
     return out;
 }

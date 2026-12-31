@@ -6,6 +6,7 @@
 
 #include <openrts/diagram/builder.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <functional>
@@ -15,6 +16,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -166,6 +168,16 @@ struct Street {
     std::uint32_t last = 0xFFFFFFFFu; // the run the last switch's other way leads to
 };
 
+// What this thread's drawing has taken so far (build.cpp starts it anew for each one).
+[[nodiscard]] Report::Effort& effort();
+
+// Two runs that stand side by side on the ground, 2.5-8 m apart: the lower one there first.
+struct NearRuns {
+    std::uint32_t below = 0, above = 0;
+    double s_lo = 0.0, s_hi = 0.0;
+    double metres = 0.0;
+};
+
 struct Work {
     const Slice* slice = nullptr;
     BuildOptions options;
@@ -204,6 +216,8 @@ struct Work {
     std::vector<std::pair<int, int>> row_edits;    // unit, amount
     std::vector<std::pair<std::uint32_t, int>> column_edits; // node, amount
     bool keep_blocks = false; // a node's block on its row kept whole (columns.cpp)
+    bool blocks_moved = false; // so kept, something had to go out of one: else the columns are those found without it
+    bool if_blocks_move = false; // no columns wanted where nothing had to (build.cpp)
     // Where the main lines may step a row (main_steps' joints), in the drawings held against one that is
     // there already (build.cpp); anywhere at a switch without.
     std::optional<std::set<std::pair<std::uint32_t, std::uint32_t>>> main_joints;
@@ -299,6 +313,9 @@ struct Work {
     // build.cpp works them out once and every count_crossings of the station's drawings reads
     // them (null: count_crossings works them out itself).
     std::shared_ptr<const std::set<std::pair<std::uint32_t, std::uint32_t>>> real_edge_pairs;
+    std::shared_ptr<const std::vector<std::pair<std::uint32_t, std::uint32_t>>> real_runs; // of them, by runs (real_crossing_runs)
+    // And the runs side by side on the ground (near_rows.cpp, near_on_ground), for every near_runs of theirs.
+    std::shared_ptr<const std::vector<NearRuns>> near_on_ground;
     std::vector<std::vector<std::uint32_t>> adjacent; // node -> edges
     // The ladders drawn as slanting lines (find_streets; build.cpp), and by node the port of the way that
     // leaves its switch level there, 0 none (place_free_nodes).
@@ -479,13 +496,9 @@ struct HeldFaults {
     std::map<std::pair<std::uint32_t, std::uint32_t>, int> lines;
     std::map<std::uint32_t, int> switches;
 };
-// Two runs that stand side by side on the ground, 2.5-8 m apart: the lower one there first.
-struct NearRuns {
-    std::uint32_t below = 0, above = 0;
-    double s_lo = 0.0, s_hi = 0.0;
-    double metres = 0.0;
-};
 [[nodiscard]] std::vector<NearRuns> near_runs(const Work& w);
+// The same by the ground alone, whatever units the runs are of or none (Work::near_on_ground).
+[[nodiscard]] std::vector<NearRuns> near_on_ground(const Work& w);
 // The ways between the lines no higher than they must be (a dispatcher among the testers, 2026-12-27, on
 // Околицы's 67-73: «зачем такое корыто»): the rows as close_near_gaps finds them, and each row over one that
 // a way climbs between the lines at its ends costs too. A line held up, or down, by nothing comes to
@@ -572,7 +585,10 @@ struct Polyline {
 // The pairs of edges (the lower first) whose lines cross on site: the plan's lines, the same for
 // every drawing of the station (Work::real_edge_pairs).
 [[nodiscard]] std::set<std::pair<std::uint32_t, std::uint32_t>> real_crossing_edges(const Work& w);
+[[nodiscard]] std::vector<std::pair<std::uint32_t, std::uint32_t>> real_crossing_runs(const Work& w, const std::set<std::pair<std::uint32_t, std::uint32_t>>& edges); // their runs
 void count_crossings(const Work& w, Report& report, DrawnFaults* faults = nullptr);
+// The extra crossings, the bad switches and the overlaps it counts, no more: every solution of the columns is asked for them.
+[[nodiscard]] std::tuple<std::size_t, std::size_t, std::size_t> count_faults(const Work& w);
 // The dead ends drawn on through slants of lines they do not cross on site: each with those slants, the
 // nearest to its switch first.
 struct DeadEndAcross {
@@ -608,6 +624,96 @@ void label_items(Work& w);
 [[nodiscard]] std::vector<std::pair<std::string, std::string>> overlapping_labels(const Layout& layout, const LabelView& view);
 // The labels over a signal's lamps in a view (count_labels' over_lamps), by the same names.
 [[nodiscard]] std::vector<std::string> labels_over_lamps(const Layout& layout, const LabelView& view);
+struct LabelBox {
+    double x0, y0, x1, y1;
+    [[nodiscard]] bool overlaps(const LabelBox& o, const double tol = 0.5) const {
+        return std::min(x1, o.x1) - std::max(x0, o.x0) > tol && std::min(y1, o.y1) - std::max(y0, o.y0) > tol;
+    }
+};
+// A layout's labels in a view, counted as count_labels counts them and again as one after another is tried elsewhere:
+// what no such try changes (the texts' widths, the switches' ways, the tracks' lines by their height) is found once.
+// The counts of a station's labels took most of its drawings' time (2026-12-31, Успенская: 180 000 of them). The layout
+// stays where it is, its lines, its window and the number of its things as they were.
+class LabelBoard {
+public:
+    LabelBoard(const Layout& layout, const LabelView& view);
+    struct Count {
+        std::size_t overlaps = 0, over_lamps = 0, on_tracks = 0, over_tracks = 0, past_branch = 0; // LabelCount's
+    };
+    // The labels as they stand on the layout now; without `tracks` those over a track's line are not counted.
+    [[nodiscard]] Count count(bool tracks = true);
+    // LabelCount whole, its boxes and its first pairs too.
+    [[nodiscard]] LabelCount whole();
+    // Of the labels last counted: the pairs over one another and those over lamps, by their names (overlapping_labels);
+    // the first pairs' texts as LabelCount::pairs has them.
+    [[nodiscard]] std::vector<std::pair<std::string, std::string>> pairs() const;
+    [[nodiscard]] std::vector<std::string> over_lamps() const;
+    [[nodiscard]] std::vector<std::string> pair_texts() const;
+    // Another neighbour's name there: over none of the labels last counted, with `tracks` over no track's line either.
+    [[nodiscard]] bool room_for(const StretchEnd& end, bool tracks);
+    // The pairs in all, the labels last counted as they are but this one of the tracks' numbers at each of these columns.
+    [[nodiscard]] std::vector<std::size_t> overlaps_along(std::size_t track_label, const std::vector<double>& columns) const;
+    // px per column (LabelCount::unit).
+    [[nodiscard]] double unit() const { return ux_; }
+
+private:
+    using Box = LabelBox;
+    struct Size {
+        double em = 0.0;
+        bool descends = false;
+    };
+    struct Text {
+        Box box;
+        std::uint8_t kind; // Kind
+        std::uint32_t index;
+    };
+    struct SwitchPlace {
+        std::array<double, 2> at{}, minus{};
+        double lp = 0.0, ux = 0.0, uy = 0.0, nx = 0.0, ny = 0.0;
+        double wpx = 0.0, reach = 0.0;
+        Size size;
+    };
+    struct Line {
+        std::array<double, 2> p, q;
+    };
+    // Boxes or lines by the rows they stand on, for what may touch one.
+    struct Shelves {
+        double low = 0.0, height = 1.0;
+        std::size_t rows = 1;
+        [[nodiscard]] std::size_t row(double y) const;
+    };
+    enum Kind : std::uint8_t { switch_number, signal_name, track_number, section_name, end_name };
+
+    [[nodiscard]] std::array<double, 2> grid(const Point p) const { return {ox_ + p.x * ux_, oy_ - p.y * uy_}; }
+    [[nodiscard]] bool inside(const Box& b) const;
+    [[nodiscard]] bool over_a_line(const Box& core);
+    [[nodiscard]] Box track_box(const Label& l, const Size& size, double x) const;
+    [[nodiscard]] Box end_box(const StretchEnd& e, const Size& size) const;
+    void read(bool switches, bool tracks);
+    void find_pairs();
+    [[nodiscard]] std::string text_of(const Text& t) const;
+    [[nodiscard]] std::string name_of(const Text& t) const;
+
+    const Layout* layout_;
+    LabelView view_;
+    double u_ = 0.0, ux_ = 0.0, uy_ = 0.0, ox_ = 0.0, oy_ = 0.0, lw_ = 0.0;
+    double f_track_ = 0.0, f_small_ = 0.0, f_sig_ = 0.0, f_sw_ = 0.0, f_sec_ = 0.0, f_st_ = 0.0;
+    std::vector<SwitchPlace> switches_;
+    std::vector<Size> signals_, track_labels_, section_labels_, stretch_ends_;
+    std::vector<std::size_t> lenses_;
+    // The lines, by shelf one after another: lines_[first_line_[r]] .. lines_[first_line_[r + 1]].
+    bool lines_ready_ = false;
+    Shelves line_shelves_;
+    std::vector<std::uint32_t> first_line_;
+    std::vector<Line> lines_;
+    std::vector<std::vector<Box>> placed_; // the switches' numbers slid so far, by shelf
+    std::vector<Text> texts_;
+    std::vector<Box> lamps_, masts_;
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> pairs_; // of texts_, in their order
+    std::vector<std::uint32_t> on_lamps_;
+    std::vector<std::uint32_t> by_height_;
+    Count count_;
+};
 
 // edits.cpp
 void read_edits(Work& w, std::span<const Edit> edits, Report& report);
