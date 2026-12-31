@@ -517,10 +517,12 @@ void car_destinations() {
           "car_destinations: there and back");
     const CarDestinations one{.cars = {{.car = static_cast<CarId>(7001), .action = 2, .place = 14}}};
     check(encode(one).size() <= 10, "car_destinations: a car changed in " + std::to_string(encode(one).size()) + " bytes");
+    const auto gone = decode_car_destinations(encode(CarDestinations{.cars = {{.car = static_cast<CarId>(7001), .action = 3, .place = 14}}}));
+    check(gone && gone->cars.size() == 1 && gone->cars[0].action == 3 && gone->cars[0].place == 14, "car_destinations: off the map");
     // A work of a later openRTS, a field of one.
     Writer car;
     car.uint(1, 7005);
-    car.uint(2, 3);
+    car.uint(2, 4);
     car.uint(9, 77);
     Writer later;
     later.message(3, car);

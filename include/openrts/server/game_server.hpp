@@ -27,6 +27,7 @@
 #include <openrts/server/server_route.hpp>
 #include <openrts/server/transport.hpp>
 #include <openrts/simulation/car_registry.hpp>
+#include <openrts/simulation/traffic.hpp>
 
 namespace openrts::formats {
 struct WagonDefinition;
@@ -668,6 +669,20 @@ public:
     // session; without them, or on a route with none, no car goes anywhere.
     void set_industries(std::shared_ptr<const industry::RouteIndustries> route);
     [[nodiscard]] bool has_industries() const noexcept;
+    // Whether the cars have anywhere to go: industries or ways off the map.
+    [[nodiscard]] bool has_destinations() const noexcept;
+    // The ways off the map (exit_points.hpp): the destinations they are, and
+    // the places on the track where a TRAFFIC train the server drives runs
+    // on past the end. On a route without industries too.
+    void set_exits(const std::vector<industry::Exit>& exits, std::vector<simulation::TrafficExit> ways,
+                   const std::optional<std::pair<std::string, std::string>>& renamed = {});
+    // The TRAFFIC trains it drives that have come to one of those `ways`,
+    // going out: the train and the way's index.
+    [[nodiscard]] std::vector<std::pair<std::uint32_t, std::size_t>> trains_at_exits() const;
+    // «Случайные назначения»: a car just worked goes to any place that can
+    // work it, or off the map; off: the nearest.
+    void set_random_destinations(bool on);
+    [[nodiscard]] bool random_destinations() const noexcept;
     [[nodiscard]] std::vector<CarsGoing> cars_going(std::uint32_t train, std::optional<std::uint32_t> car = {}) const;
     // The places for car `car` of the train (its index), or for any of its cars.
     [[nodiscard]] std::vector<PlaceForCars> places_for_cars(std::uint32_t train, std::optional<std::uint32_t> car = {}) const;

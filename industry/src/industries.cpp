@@ -593,9 +593,28 @@ std::uint32_t Industries::taken_elsewhere(const std::size_t industry, const form
 }
 
 std::optional<std::size_t> Industries::find(const std::string_view key) const {
-    const auto at = std::lower_bound(industries_.begin(), industries_.end(), key, [](const Industry& i, const std::string_view k) { return i.key < k; });
-    if (at == industries_.end() || at->key != key) return std::nullopt;
+    const auto exits = industries_.end() - static_cast<std::ptrdiff_t>(exits_);
+    auto at = std::lower_bound(industries_.begin(), exits, key, [](const Industry& i, const std::string_view k) { return i.key < k; });
+    if (at == exits || at->key != key) at = std::find_if(exits, industries_.end(), [&](const Industry& i) { return i.key == key; });
+    if (at == industries_.end()) return std::nullopt;
     return static_cast<std::size_t>(at - industries_.begin());
+}
+
+void Industries::set_exits(const simulation::TrackNetwork& network, const std::vector<Exit>& exits) {
+    industries_.resize(industries_.size() - exits_);
+    from_joint_.resize(industries_.size());
+    exits_ = exits.size();
+    if (edges_.empty() && !exits.empty()) build_joints(network);
+    for (const auto& e : exits) {
+        Industry it;
+        it.key = e.key;
+        it.name = e.name;
+        it.sure = true;
+        it.exit = true;
+        it.spots = e.spots;
+        from_joint_.push_back(distances(it.spots));
+        industries_.push_back(std::move(it));
+    }
 }
 
 void Industries::build_joints(const simulation::TrackNetwork& network) {
@@ -664,8 +683,10 @@ std::optional<double> Industries::distance(const std::size_t industry, const Tra
 }
 
 std::optional<Fit> Industries::suits(const std::size_t industry, const CarSpec& car, const Action action) const {
-    if (industry >= industries_.size() || car.loading == 0) return std::nullopt;
+    if (industry >= industries_.size()) return std::nullopt;
     const auto& it = industries_[industry];
+    if (it.exit || action == Action::leave) return it.exit && action == Action::leave ? std::optional(Fit::sure) : std::nullopt;
+    if (car.loading == 0) return std::nullopt;
     const auto known = it.sure ? Fit::sure : Fit::unsure;
     if (action == Action::load && it.at_works) {
         if (car.loading & it.at_works->products.loads) return known;

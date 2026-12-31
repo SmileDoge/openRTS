@@ -528,7 +528,7 @@ struct WorkPlace {
 
 struct CarDestination {
     CarId car{};
-    std::uint8_t action{}; // 0 nowhere, 1 to be loaded, 2 to be unloaded
+    std::uint8_t action{}; // 0 nowhere, 1 to be loaded, 2 to be unloaded, 3 off the map
     bool by_hand = false;  // with 0: left out by the host or a dispatcher
     std::uint32_t place{}; // 0 none
 };

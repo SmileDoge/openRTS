@@ -27,6 +27,7 @@ namespace openrts::server {
 class SignallingHost;
 class SignallingRouteHost;
 class SpawnPoints;
+class ExitPoints;
 
 struct SessionSettings {
     std::filesystem::path root;  // the RTS installation
@@ -172,6 +173,8 @@ public:
     [[nodiscard]] SignallingRouteHost* signalling_route() noexcept { return signalling_route_.get(); }
     // The points where freight trains appear (spawn_points.hpp).
     [[nodiscard]] SpawnPoints& spawn_points() noexcept { return *spawn_points_; }
+    // The points where they leave the map (exit_points.hpp).
+    [[nodiscard]] ExitPoints& exit_points() noexcept { return *exit_points_; }
     // The tapes the drivers handed in.
     [[nodiscard]] TapeDesk& tapes() noexcept { return *tapes_; }
 
@@ -190,6 +193,7 @@ private:
     std::shared_ptr<SignallingRouteHost> signalling_route_;
     // After game_ and route_: its trains' making reads them.
     std::unique_ptr<SpawnPoints> spawn_points_;
+    std::unique_ptr<ExitPoints> exit_points_;
     // After game_: it answers its players.
     std::unique_ptr<TapeDesk> tapes_;
     double autosaved_at_ = 0.0; // `now` of the last autosave

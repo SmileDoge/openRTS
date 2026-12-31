@@ -423,6 +423,10 @@ and stopped from its menu ("Traffic").
 | `spawn <point> keep <trains>`, `every <s>` | so many of its trains on the track (1 to 20); how often it looks (10 s and more) |
 | `spawn <point> consists <text>\|any`, `place <number>\|any` | the cars only from consists with the text in their name or folder; the cars only for one place of the route (its number in `destination`) |
 | `spawn <point> name <text>`, `move <node> <offset> <forward\|back>` | its name; the point elsewhere |
+| `despawn` | the points where TRAFFIC trains leave the map ("Points where trains leave"): the trains and cars gone by each, the cars sent there |
+| `despawn add <node> <offset> [forward\|back] [name]` | a point put; with no way given its way out is towards the nearer end of the track |
+| `despawn <exit> on\|off\|turn\|remove`, `name <text>`, `move <node> <offset> [forward\|back]` | trains leave there or not; its way out turned; the point removed, named, put elsewhere |
+| `destination random [on\|off]` | a car just loaded or unloaded goes to any place that suits it or off the map, or (off) to the nearest place |
 | `spawn limit <trains>` | the most trains of all the points together (10; 1 to 100) |
 | `helper <nick> <train\|off>` | the player is the helper (помощник машиниста) on the train's cab, or no more (openRTS players: "Helpers" below) |
 | `derail on\|off` | cars of the trains the server runs come off the rails (on by default) or never (`--no-derail`), from their next step; a car off the rails stays off |
@@ -1538,6 +1542,44 @@ nothing appears: there are none until he puts one.
   one of their own (`cargo.md`, "The loaded file's own cargo", 2026-12-27):
   such a consist goes to be unloaded, one of empty cars to be loaded.
 
+## Points where trains leave (2026-12-31)
+
+At an exit a train that goes off the map is taken off the track: the other
+end of the points where trains appear. There are none until the host puts
+one or the route's author marks one.
+
+- **An exit:** a place of the track and the way out along it, a name, on or
+  off. Put on the window's map ("Точка выхода поездов") or by `despawn
+  add`; its way out is towards the nearer end of the track, "Развернуть"
+  turns it. Those of one name (both tracks of a double line) are one
+  destination of the cars.
+- **By the route's author:** a siding label «%E Новороссийск» (the letter
+  Latin or Cyrillic) is an exit of that name at the label's end nearer the
+  track's end. The host can switch it off or turn it, not rename or remove
+  it: a label changed on the map changes the exit.
+- **Who leaves** (`GameServer::trains_at_exits`): a TRAFFIC train the
+  server drives, on its way out, when its leading end comes to the exit;
+  the whole train goes at once. A player's train, a standing one and one
+  that comes in over the exit are never taken. A freight train with a
+  destination there leaves so: a TRAFFIC driver is put on it and told to
+  go. Put the exit a train's length past the last switch or platform where
+  the train should not vanish in sight.
+- **The driving:** with an exit on its way a TRAFFIC train does not brake
+  for the end of the track, nor for the signals, the route's end and the
+  trains past the exit. It keeps to the signals before it.
+- **The journal** says which train left, where, how many cars; the tab and
+  `despawn` count the trains and cars gone since the server started and
+  the cars sent there.
+- **The cars' destinations:** `cargo.md`, "Off the map". «Случайные
+  назначения вагонов» (the tab, `destination random on|off`) can be
+  switched at any time and acts from the next car worked.
+- **Kept** in `<data>/server/<route>/exits.json5`, as the points where
+  trains appear; a file that does not read is put aside as `.broken`.
+- **Whose:** the server's host's. A dispatcher's console may list the exits
+  (`despawn`), not change them; a car's destination there it may order, as
+  any other.
+- **Not in single player.**
+
 ## Industry statistics (2026-12-09)
 
 For an event that works the industry, the server counts what each player
@@ -1984,6 +2026,7 @@ Code: `server/src/signalling_compare.cpp`.
 | `server/src/console.cpp` | the commands |
 | `server/src/industry_stats.cpp` | the industry's statistics: loading, unloading, the loaded cars' runs; JSON and CSV |
 | `server/src/freight_maker.cpp` | a freight train made of what is installed for a place of the route: the cars by its industries, the engine by the line and the load |
+| `server/src/exit_points.cpp` | the points where trains leave: their file, the route's own labels, the trains taken off, the `despawn` command |
 | `server/src/spawn_points.cpp` | the points where trains appear: their file, their trains counted, the trains put, the `spawn` command |
 | `server/src/session.cpp` | a running server: the route loaded, the port open, the game, console lines; the program and the window run one |
 | `server/src/server_window.cpp` | the window: the start form and the console on the map (built when ImGui, GLFW and WebGPU are; `wgpu_native.dll` is loaded only when the window opens) |

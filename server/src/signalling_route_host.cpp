@@ -1147,7 +1147,7 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
     // consoles' list: a moment behind the server's own.
     void look_at_works() {
         works.clear();
-        if (!game.has_industries()) return;
+        if (!game.has_destinations()) return;
         for (const auto& t : game.trains()) {
             std::vector<sim::TrainWork> rows;
             for (const auto& g : game.cars_going(t.id))
@@ -1229,12 +1229,13 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
                     const bool unnamed = load.cargo == IndustryStats::unnamed_cargo;
                     car.loads.push_back({.cargo = load.cargo, .name = unnamed ? std::string() : game.cargo_name(load.cargo), .mass_kg = load.mass_kg, .own = load.own});
                 }
-            if (game.has_industries())
+            if (game.has_destinations())
                 for (const auto& going : game.cars_going(train, static_cast<std::uint32_t>(i))) {
                     if (going.action == industry::Action::none) continue;
                     car.destination = going.name;
                     car.tracks = going.tracks;
-                    car.action = static_cast<std::uint8_t>(going.action);
+                    // Off the map: a destination like a station, no work there to note.
+                    car.action = going.action == industry::Action::leave ? std::uint8_t{0} : static_cast<std::uint8_t>(going.action);
                 }
             cars.push_back(std::move(car));
         }

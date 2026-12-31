@@ -1202,7 +1202,7 @@ namespace {
     if (words.size() == 2 && core::fold_case(words[1]) == "places") {
         std::string text;
         for (const auto& place : server.work_places())
-            text += "  \"" + place.key + "\": " + ui::work_place_text(place.name, place.tracks) + (place.purpose.empty() ? "" : " (" + place.purpose + ")") + '\n';
+            if (!place.exit) text += "  \"" + place.key + "\": " + ui::work_place_text(place.name, place.tracks) + (place.purpose.empty() ? "" : " (" + place.purpose + ")") + '\n';
         return text.empty() ? std::string(tr("the route has no places where cars are loaded or unloaded")) : text;
     }
     const auto& stocks = server.works();
@@ -1280,7 +1280,7 @@ static std::string destination_command(GameServer& server, const std::vector<std
     if (words.size() < 2) {
         for (const auto& p : places) {
             out << "  " << p.number << ' ' << with_purpose(ui::work_place_text(p.name, p.tracks), p.purpose) << ": "
-                << (p.loads && p.unloads ? tr("loads and unloads") : p.loads ? tr("loads") : tr("unloads"));
+                << (p.exit ? tr("a way off the map") : p.loads && p.unloads ? tr("loads and unloads") : p.loads ? tr("loads") : tr("unloads"));
             if (p.going != 0) out << "; " << trf("cars going: %u", static_cast<unsigned>(p.going));
             out << '\n';
         }
@@ -1329,7 +1329,7 @@ static std::string destination_command(GameServer& server, const std::vector<std
         // What the cars need there; one that does neither: told so by the order.
         const auto it = std::find_if(suiting.begin(), suiting.end(), [&](const PlaceForCars& p) { return p.number == *number; });
         order.place = named->key;
-        order.action = it != suiting.end() ? it->action : named->loads ? Action::load : Action::unload;
+        order.action = it != suiting.end() ? it->action : named->exit ? Action::leave : named->loads ? Action::load : Action::unload;
     }
     std::string error;
     const auto done_to = server.order_destination(*train, order, tr("the server's console"), error);

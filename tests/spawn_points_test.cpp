@@ -3,7 +3,8 @@
 // route's industries, its engine by the line and the load), the track it is
 // put on, how many are kept, the points' file. On a made-up station with a
 // made-up stock; with the content, real routes and consists
-// (openrts_spawn_points_test <installation>).
+// (openrts_spawn_points_test <installation>). And the points where trains
+// leave the map ("Points where trains leave").
 
 #include <algorithm>
 #include <chrono>
@@ -22,6 +23,7 @@
 #include <openrts/core/core.hpp>
 #include <openrts/net/placement.hpp>
 #include <openrts/server/console.hpp>
+#include <openrts/server/exit_points.hpp>
 #include <openrts/server/freight_maker.hpp>
 #include <openrts/server/game_server.hpp>
 #include <openrts/server/server_route.hpp>
@@ -680,6 +682,212 @@ void direction() {
     check(parity(4, 900.0, false) == -1 && parity(4, 300.0, false) == -1 && parity(4, 300.0, true) == 1, "the block's 7 and Н2: odd");
 }
 
+// ---- the points where they leave ------------------------------------------------------------
+
+void labels() {
+    const auto name = [](const char* label) { return server::exit_marker(label).value_or("no exit"); };
+    check(name("%E Новороссийск") == "Новороссийск" && name("  %Е: Порт п.5 ") == "Порт п.5" && name("%е") == "" && name("%e-на Краснодар") == "на Краснодар",
+          "the route's author's labels");
+    for (const char* other : {"%EXIT", "%P граница", "%1", "%", "", "Экипировка", "E Новороссийск"}) check(!server::exit_marker(other), std::string("not one: ") + other);
+
+    // On a track of 1000 m between two ends, a siding label 700 to 760 m along.
+    std::string items = "TrItemTable ( 4\n";
+    const auto siding = [&](const int id, const double z, const int linked, const std::string& text) {
+        items += "SidingItem ( TrItemId ( " + std::to_string(id) + " ) TrItemSData ( " + std::to_string(z) + " 00000002 ) TrItemRData ( 0 0 " + std::to_string(z) +
+                 " 0 0 ) SidingName ( \"" + text + "\" ) SidingTrItemData ( ffff0000 " + std::to_string(linked) + " ) )\n";
+    };
+    siding(0, 700.0, 1, "%E Восток");
+    siding(1, 760.0, 0, "%E Восток");
+    siding(2, 100.0, 3, "Станция п.1");
+    siding(3, 200.0, 2, "Станция п.1");
+    auto node = vector_node(1, 10, 0, 0, pin(2, 1) + pin(3, 1));
+    const std::string refs = "TrItemRefs ( 4 TrItemRef ( 0 ) TrItemRef ( 1 ) TrItemRef ( 2 ) TrItemRef ( 3 ) ) ";
+    node.insert(node.find(") TrPins"), refs);
+    auto db = formats::parse_track_database("SIMISA@@@@@@@@@@JINX0T0t______\nTrackDB ( Serial ( 1 ) TrackNodes ( 3\n" + node + end_node(2, pin(1, 1)) + end_node(3, pin(1, 0)) + ")\n" + items + ") )\n");
+    auto sections = formats::parse_track_sections(sections_text);
+    check(db.ok() && sections.ok(), "the track with labels: " + db.error);
+    const simulation::TrackNetwork network(std::move(db), std::move(sections));
+    const auto marks = server::ExitPoints::Route::marks_of(network);
+    check(marks.size() == 1 && marks[0].name == "Восток" && marks[0].label == "%E Восток" && marks[0].node == 1 && std::abs(marks[0].offset - 760.0) < 1.0 && marks[0].forward,
+          "one exit, at the label's end by the track's end: " + std::to_string(marks.size()) + (marks.empty() ? "" : ", " + std::to_string(marks[0].offset)));
+}
+
+struct Exits {
+    Game g;
+    std::unique_ptr<server::ExitPoints> exits;
+    std::string told, error;
+    std::vector<server::ExitPoints::Mark> marks;
+    fs::path file;
+
+    explicit Exits(fs::path kept = {}, std::vector<server::ExitPoints::Mark> of_the_route = {}) : marks(std::move(of_the_route)), file(std::move(kept)) { start(); }
+    void start() {
+        exits = std::make_unique<server::ExitPoints>(g.game, server::ExitPoints::Route{.network = g.network.get(), .marks = marks, .file = file});
+        told = exits->load();
+    }
+    void pass(const double seconds) {
+        for (const double until = g.now + seconds; g.now < until;) {
+            g.step();
+            exits->step();
+        }
+    }
+    std::uint32_t train(const std::uint32_t node, const double offset, const bool forward, const std::uint32_t number, const std::string& con = "diesel.con") {
+        auto made = server::made_train(g.stock.made(g.stock.files.at(con).entries, 0.0f, number), number);
+        made.node = node;
+        made.offset = offset;
+        made.forward = forward;
+        const auto id = g.game.add_train(std::move(made), error);
+        check(id.has_value(), "a train put: " + error);
+        return id.value_or(0);
+    }
+    void go(const std::uint32_t id) { check(g.game.set_kind(id, 2, error) && g.game.traffic_go(id, true, error), "TRAFFIC, going: " + error); }
+    [[nodiscard]] bool there(const std::uint32_t id) const {
+        const auto all = g.game.trains();
+        return std::any_of(all.begin(), all.end(), [&](const server::TrainSummary& t) { return t.id == id; });
+    }
+    [[nodiscard]] double front(const std::uint32_t id) const {
+        for (const auto& t : g.game.train_places())
+            if (t.id == id)
+                for (const auto& s : t.spans) return s.forward ? s.high : s.low;
+        return -1.0;
+    }
+    server::ExitPoints::Row row(const std::uint32_t id) const {
+        for (auto& r : exits->rows())
+            if (r.point.id == id) return r;
+        return {};
+    }
+};
+
+void leaving() {
+    Exits e;
+    check(e.told.empty() && e.exits->rows().empty() && server::way_out(*e.g.network, 4, 700.0) == true && server::way_out(*e.g.network, 1, 200.0) == false, "none; the way to the nearer end");
+    // Without an exit a TRAFFIC train stands short of the track's end.
+    const auto first = e.train(4, 700.0, true, 2101);
+    e.go(first);
+    e.pass(120.0);
+    check(e.there(first) && e.front(first) < 995.0 && e.front(first) > 950.0, "no exit: it stands short of the end: " + std::to_string(e.front(first)));
+    const auto id = e.exits->add({.name = "Восток", .node = 4, .offset = 1000.0, .forward = true}, e.error);
+    check(id.has_value(), "an exit at the very end: " + e.error);
+    e.pass(60.0);
+    check(!e.there(first) && e.row(*id).trains == 1 && e.row(*id).cars == 2, "with one it goes on and off the map");
+    check(e.g.logged("has left the map: Восток, cars: 2") == 1, "the journal has it");
+
+    // Not one that stands on it, nor one that goes the other way over it, nor a train nobody drives.
+    auto point = e.row(*id).point;
+    point.offset = 700.0;
+    check(e.exits->change(point, e.error), "the exit moved");
+    const auto standing = e.train(4, 720.0, true, 2102);
+    e.pass(5.0);
+    check(e.there(standing), "a standing train over it stays");
+    check(e.g.game.remove_train(standing, e.error), "taken off");
+    const auto inwards = e.train(4, 800.0, false, 2103);
+    e.go(inwards);
+    e.pass(40.0);
+    check(e.there(inwards), "one coming in over it stays");
+    check(e.g.game.remove_train(inwards, e.error), "taken off");
+    const auto past = e.train(4, 650.0, true, 2104, "Груз/Полувагоны/gondolas.con");
+    e.go(past);
+    e.pass(3.0);
+    check(e.there(past), "not before it has come there");
+    e.pass(60.0);
+    check(!e.there(past) && e.row(*id).trains == 2 && e.row(*id).cars == 12, "one with cars, its front at the exit");
+    // A train standing past it is no obstacle.
+    const auto beyond = e.train(4, 990.0, true, 2106), leaves = e.train(4, 600.0, true, 2107);
+    e.go(leaves);
+    e.pass(60.0);
+    check(e.there(beyond) && !e.there(leaves), "past a train that stands beyond the exit");
+    check(e.g.game.remove_train(beyond, e.error), "taken off");
+    // Switched off.
+    point.on = false;
+    check(e.exits->change(point, e.error), "switched off");
+    const auto last = e.train(4, 650.0, true, 2105);
+    e.go(last);
+    e.pass(120.0);
+    check(e.there(last) && e.front(last) > 950.0 && e.front(last) < 995.0, "switched off: it stands short of the track's end");
+}
+
+void sent_away() {
+    Exits e;
+    const auto covered = e.train(1, 700.0, true, 2201, "Груз/Крытые/covered.con"), gondolas = e.train(4, 700.0, true, 2202, "Груз/Полувагоны/gondolas.con");
+    e.pass(3.0);
+    check(e.g.game.cars_going(covered).empty() && !e.g.game.cars_going(gondolas).empty(), "without exits covered cars go nowhere");
+    const auto west = e.exits->add({.name = "Запад", .node = 1, .offset = 5.0, .forward = false}, e.error), east = e.exits->add({.node = 4, .offset = 990.0}, e.error);
+    e.pass(3.0);
+    auto going = e.g.game.cars_going(covered);
+    check(going.size() == 1 && going[0].action == industry::Action::leave && going[0].name == "Запад" && going[0].cars == 8, "with them the nearest one's");
+    check(west && east && e.row(*west).going == 8 && e.row(*east).title == "Exit 2" && e.row(*east).going == 0, "counted at the exit");
+    going = e.g.game.cars_going(gondolas);
+    check(going.size() == 1 && going[0].action == industry::Action::load, "gondolas to a quarry as before");
+    const auto places = e.g.game.places_for_cars(gondolas);
+    const auto off = std::find_if(places.begin(), places.end(), [](const server::PlaceForCars& p) { return p.action == industry::Action::leave && p.name == "Exit 2"; });
+    check(off != places.end(), "the exits are in the list of places");
+    if (off == places.end()) return;
+    check(e.g.game.order_destination(gondolas, {.what = server::GameServer::DestinationOrder::What::place, .place = off->key, .action = off->action}, "host", e.error) == 10, "sent there by hand: " + e.error);
+    check(e.row(*east).going == 10, "and counted");
+    auto named = e.row(*east).point;
+    named.name = "Восток";
+    check(e.exits->change(named, e.error), "named");
+    e.pass(3.0);
+    going = e.g.game.cars_going(gondolas);
+    check(going.size() == 1 && going[0].name == "Восток" && going[0].by_hand && going[0].cars == 10, "its cars go there yet");
+    // Two tracks of one name: one destination.
+    const auto second = e.exits->add({.name = "восток", .node = 5, .offset = 400.0}, e.error);
+    const auto all = e.g.game.work_places();
+    check(second && std::count_if(all.begin(), all.end(), [](const server::RoutePlace& p) { return p.exit; }) == 2 && e.row(*second).going == 10, "two tracks of one name are one destination");
+    check(e.exits->remove(*east, e.error) && e.exits->remove(*second, e.error), "removed");
+    e.pass(3.0);
+    going = e.g.game.cars_going(gondolas);
+    check(going.size() == 1 && going[0].action == industry::Action::load && !going[0].by_hand, "the cars go to be loaded again");
+    e.exits->set_random(true);
+    check(e.g.game.random_destinations(), "at random");
+}
+
+void exits_kept() {
+    const auto folder = tests::test_temp_folder("openrts-exits");
+    fs::remove_all(folder);
+    const auto file = folder / "server" / "route" / "exits.json5";
+    const std::vector<server::ExitPoints::Mark> marks{{.label = "%E Юг", .name = "Юг", .node = 5, .offset = 480.0, .forward = true}};
+    {
+        Exits e(file, marks);
+        check(e.told == "points where trains leave: 1" && !fs::exists(file) && e.row(1).title == "Юг", "the route's own, no file for it: " + e.told);
+        auto own = e.row(1).point;
+        check(!e.exits->remove(1, e.error) && !e.error.empty(), "it is not removed: " + e.error);
+        own.name = "Север";
+        check(!e.exits->change(own, e.error), "nor renamed");
+        own.name = "Юг";
+        own.on = false;
+        check(e.exits->change(own, e.error) && fs::exists(file), "but switched off");
+        check(e.exits->add({.name = "Порт \"5\"", .node = 4, .offset = 990.5, .forward = false}, e.error) == 2u, "one of the host's");
+        e.exits->set_random(true);
+        e.start();
+        const auto kept = e.row(2).point;
+        check(e.exits->rows().size() == 2 && !e.row(1).point.on && kept.name == "Порт \"5\"" && kept.node == 4 && kept.offset == 990.5 && !kept.forward && kept.on && e.exits->random(), "as they were: " + e.told);
+        // The label moved on the map: another exit, on.
+        e.marks[0].offset = 300.0;
+        e.start();
+        check(e.exits->rows().size() == 2 && e.row(3).point.on && e.row(3).point.offset == 300.0 && e.row(1).title.empty(), "the label moved: a new one");
+    }
+    {
+        std::ofstream(file, std::ios::binary | std::ios::trunc) << "{ format: \"openrts-exits\", points: [ {";
+        Exits e(file, marks);
+        const auto aside = fs::path(file) += ".broken";
+        check(e.told.find("were not read") != std::string::npos && fs::exists(aside) && e.exits->rows().size() == 1, "a broken file is kept aside, the route's own are there: " + e.told);
+    }
+    fs::remove_all(folder);
+}
+
+void exits_console() {
+    Exits e;
+    const auto say = [&](const std::string& line) { return e.exits->command(server::command_words(line)); };
+    check(say("despawn").find("no points") != std::string::npos, "none");
+    check(say("despawn add 4 900 Порт Новороссийск") == "exit 1 is put" && e.row(1).point.name == "Порт Новороссийск" && e.row(1).point.forward, "put, the way out found");
+    check(say("despawn add 1 900 back") == "exit 2 is put" && !e.row(2).point.forward, "put, the way given");
+    check(say("despawn").find("2 Exit 2: node 1 at 900 m, the way out back; gone: trains 0") != std::string::npos, "the list: " + say("despawn"));
+    check(say("despawn 1 turn").find("the way out back") != std::string::npos && say("despawn 1 off").find("off (an exit)") != std::string::npos && say("despawn 1 on").find("off (an exit)") == std::string::npos, "turned, off, on");
+    check(say("despawn 1 name Запад").find("1 Запад:") != std::string::npos && say("despawn 1 move 1 100").find("node 1 at 100 m, the way out back") != std::string::npos, "named, moved");
+    check(say("despawn 1 move 7 1").starts_with("error") && say("despawn 9 on").starts_with("error") && say("despawn 1 fly").starts_with("usage") && say("despawn add 1").starts_with("usage"), "mistakes");
+    check(say("despawn 1 remove") == "exit 1 is removed" && e.exits->rows().size() == 1, "removed");
+}
+
 // ---- with the content ------------------------------------------------------------------------
 
 void content(const std::string& root, const std::string& folder, const bool electric) {
@@ -800,6 +1008,11 @@ int main(int argc, char* argv[]) {
         kept();
         console();
         direction();
+        labels();
+        leaving();
+        sent_away();
+        exits_kept();
+        exits_console();
     }
     if (failures != 0) {
         std::cerr << failures << " failure(s)\n";

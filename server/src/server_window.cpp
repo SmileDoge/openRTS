@@ -49,6 +49,7 @@
 #include <openrts/renderer/webgpu_context.hpp>
 #include <openrts/renderer/renderer_capabilities.hpp>
 #include <openrts/server/console.hpp>
+#include <openrts/server/exit_points.hpp>
 #include <openrts/server/packet_dump.hpp>
 #include <openrts/server/server_log.hpp>
 #include <openrts/server/signalling_route_host.hpp>
@@ -607,6 +608,7 @@ public:
         }();
         if (frames_ == 0 && first_tab == "power") show_power_ = true;
         if (frames_ == 0 && first_tab == "mods") mods_panel_.open_all_settings = true;
+        if (frames_ == 1 && first_tab == "exits") show_tab("spawn");
         panel(tr("Power supply"), "power", [&] { power_tab(); });
         if (s_.route().network().retarders()) panel(tr("Track retarders"), "retarders", [&] { retarders_tab(); });
         panel(tr("Mods"), "mods", [&] { mods_tab(); });
@@ -981,6 +983,7 @@ private:
         map_.overlay = [this](ImDrawList* draw) {
             draw_route_marks(draw);
             draw_spawn_points(draw);
+            draw_exits(draw);
             if (placing_.active) draw_placement(draw);
             if (routing_.active) draw_routing(draw);
         };
@@ -1025,12 +1028,16 @@ private:
         } else if (const auto point = frame.left_click ? spawn_point_at(frame.mouse) : 0u; point != 0) {
             selected_point_ = point;
             show_tab("spawn");
+        } else if (const auto exit = frame.left_click ? exit_at(frame.mouse) : 0u; exit != 0) {
+            selected_exit_ = exit;
+            show_tab("spawn");
         } else if (frame.left_click && frame.left_click->kind == trackmap::PickKind::train) {
             selected_train_ = static_cast<std::uint32_t>(frame.left_click->train);
         }
         if (frame.right_click) {
             menu_ = *frame.right_click;
             menu_point_ = routing_.active || placing_.active ? 0u : spawn_point_at(frame.mouse);
+            menu_exit_ = routing_.active || placing_.active || menu_point_ != 0 ? 0u : exit_at(frame.mouse);
             std::memset(menu_filter_, 0, sizeof menu_filter_);
             ImGui::OpenPopup("map_menu");
         }
@@ -1772,7 +1779,7 @@ private:
     // Where the train's cars go to be loaded and unloaded, another place for
     // them by hand (the console's "destination"; docs/cargo.md).
     void destination_controls(GameServer& game, const std::uint32_t id) {
-        if (!game.has_industries()) return;
+        if (!game.has_destinations()) return;
         ImGui::TextUnformatted(tr("Where its cars go"));
         const auto going = game.cars_going(id);
         for (const auto& g : going)
@@ -1811,6 +1818,11 @@ private:
         }
         if (menu_point_ != 0) {
             spawn_point_menu();
+            ImGui::EndPopup();
+            return;
+        }
+        if (menu_exit_ != 0) {
+            exit_menu();
             ImGui::EndPopup();
             return;
         }
@@ -2090,6 +2102,14 @@ private:
                 moved.node = location.node;
                 moved.offset = location.offset;
                 change_spawn_point(moved);
+            }
+            if (ImGui::MenuItem(tr("Point where trains leave"))) add_exit(location);
+            if (const auto chosen = exit_row(selected_exit_); chosen && chosen->point.label.empty() && ImGui::MenuItem(trf("Move \"%s\" here", chosen->title.c_str()).c_str())) {
+                auto moved = chosen->point;
+                moved.node = location.node;
+                moved.offset = location.offset;
+                moved.forward = way_out(s_.route().network(), moved.node, moved.offset).value_or(moved.forward);
+                change_exit(moved);
             }
             // A route without a train over this track: who took it, cancel.
             for (const auto& f : game.free_routes()) {
@@ -3573,7 +3593,159 @@ private:
         }
         if (ImGui::MenuItem(tr("Remove the point"))) remove_spawn_point(point.id);
     }
+    // ---- the points where they leave the map (exit_points.hpp) ----
+    [[nodiscard]] std::optional<ExitPoints::Row> exit_row(const std::uint32_t id) const {
+        for (auto& row : s_.exit_points().rows())
+            if (row.point.id == id) return std::move(row);
+        return std::nullopt;
+    }
+    void change_exit(const ExitPoint& point) {
+        std::string error;
+        if (!s_.exit_points().change(point, error)) report(false, {}, error);
+    }
+    void add_exit(const simulation::TrackLocation& at) {
+        std::string error;
+        const bool forward = way_out(s_.route().network(), at.node, at.offset).value_or(at.forward);
+        const auto id = s_.exit_points().add({.node = at.node, .offset = at.offset, .forward = forward}, error);
+        report(id.has_value(), id ? trf("exit %u is put", static_cast<unsigned>(*id)) : std::string(), error);
+        if (!id) return;
+        selected_exit_ = *id;
+        show_tab("spawn");
+    }
+    void remove_exit(const std::uint32_t id) {
+        std::string error;
+        const bool done = s_.exit_points().remove(id, error);
+        report(done, trf("exit %u is removed", static_cast<unsigned>(id)), error);
+        if (done && selected_exit_ == id) selected_exit_ = 0;
+    }
+    [[nodiscard]] std::uint32_t exit_at(const ImVec2 mouse) const {
+        std::uint32_t found = 0;
+        float nearest = 14.0f;
+        for (const auto& row : s_.exit_points().rows()) {
+            const auto at = s_.route().network().point(row.point.node, row.point.offset);
+            if (!at) continue;
+            const auto p = map_.screen(*at);
+            const float d = std::hypot(p.x - mouse.x, p.y - mouse.y);
+            if (d > nearest) continue;
+            nearest = d;
+            found = row.point.id;
+        }
+        return found;
+    }
+    // Each: a square with an arrow the way out, its name.
+    void draw_exits(ImDrawList* draw) const {
+        for (const auto& row : s_.exit_points().rows()) {
+            const auto pose = s_.route().network().point(row.point.node, row.point.offset);
+            if (!pose) continue;
+            const auto p = map_.screen(*pose);
+            const float heading = pose->heading + (row.point.forward ? 0.0f : 3.14159265f);
+            const ImVec2 along(std::sin(heading), -std::cos(heading));
+            const ImU32 colour = row.point.on ? IM_COL32(150, 60, 170, 255) : IM_COL32(120, 120, 120, 255);
+            const ImU32 rim = row.point.id == selected_exit_ ? IM_COL32(255, 200, 0, 255) : IM_COL32(255, 255, 255, 255);
+            draw->AddRectFilled(ImVec2(p.x - 7.0f, p.y - 7.0f), ImVec2(p.x + 7.0f, p.y + 7.0f), colour, 2.0f);
+            draw->AddRect(ImVec2(p.x - 7.0f, p.y - 7.0f), ImVec2(p.x + 7.0f, p.y + 7.0f), rim, 2.0f, 0, 2.5f);
+            trackmap::draw_direction_arrow(draw, ImVec2(p.x + along.x * 9.0f, p.y + along.y * 9.0f), p, colour, rim, 18.0f);
+            const auto size = ImGui::CalcTextSize(row.title.c_str());
+            const ImVec2 at(p.x - 18.0f - size.x, p.y - size.y * 0.5f);
+            draw->AddRectFilled(ImVec2(at.x - 4.0f, at.y - 2.0f), ImVec2(at.x + size.x + 4.0f, at.y + size.y + 2.0f), IM_COL32(255, 255, 255, 215), 3.0f);
+            draw->AddText(at, colour, row.title.c_str());
+        }
+    }
+    [[nodiscard]] static std::string exit_state(const ExitPoints::Row& row) {
+        return trf("gone: trains %u, cars %u; cars going: %u", static_cast<unsigned>(row.trains), static_cast<unsigned>(row.cars), static_cast<unsigned>(row.going));
+    }
+    void exit_menu() {
+        const auto row = exit_row(menu_exit_);
+        if (!row) {
+            ImGui::TextDisabled("%s", tr("nothing here"));
+            return;
+        }
+        ImGui::TextDisabled("%s", row->title.c_str());
+        ImGui::TextDisabled("%s", exit_state(*row).c_str());
+        auto point = row->point;
+        if (ImGui::MenuItem(tr("Trains leave here"), nullptr, point.on)) {
+            point.on = !point.on;
+            change_exit(point);
+        }
+        if (ImGui::MenuItem(tr("Turn round"))) {
+            point.forward = !point.forward;
+            change_exit(point);
+        }
+        if (ImGui::MenuItem(tr("Settings"))) {
+            selected_exit_ = point.id;
+            show_tab("spawn");
+        }
+        if (point.label.empty() && ImGui::MenuItem(tr("Remove the point"))) remove_exit(point.id);
+    }
+    void exits_part() {
+        auto& exits = s_.exit_points();
+        ImGui::SeparatorText(tr("Where trains leave the map"));
+        // OPENRTS_SERVER_TAB=exits (automated captures): scrolled to, the first one picked and shown on the map.
+        static bool first = [] {
+            const char* tab = std::getenv("OPENRTS_SERVER_TAB");
+            return tab && std::string(tab) == "exits";
+        }();
+        if (first) {
+            ImGui::SetScrollHereY(0.0f);
+            if (const auto all = exits.rows(); frames_ > 3 && !all.empty()) {
+                first = false;
+                selected_exit_ = all.front().point.id;
+                if (const auto at = s_.route().network().point(all.front().point.node, all.front().point.offset)) map_.centre_on(*at, 1.0);
+                seen_train_ = true;
+            }
+        }
+        bool random = exits.random();
+        if (ImGui::Checkbox(tr("Cars' destinations at random"), &random)) exits.set_random(random);
+        const auto rows = exits.rows();
+        if (rows.empty()) ImGui::TextWrapped("%s", tr("No points. Right-click a track on the map: \"Point where trains leave\"."));
+        for (const auto& row : rows) {
+            ImGui::PushID(static_cast<int>(row.point.id));
+            if (ImGui::Selectable(row.title.c_str(), row.point.id == selected_exit_)) selected_exit_ = row.point.id;
+            ImGui::TextWrapped("%s", (row.point.on ? exit_state(row) : std::string(tr("off (an exit)")) + "; " + exit_state(row)).c_str());
+            if (row.point.id == selected_exit_) {
+                ImGui::Indent();
+                exit_settings(row);
+                ImGui::Unindent();
+            }
+            ImGui::PopID();
+        }
+    }
+    void exit_settings(const ExitPoints::Row& row) {
+        auto point = row.point;
+        if (ImGui::Checkbox(tr("Trains leave here"), &point.on)) change_exit(point);
+        if (point.label.empty()) {
+            if (exit_named_ != point.id || !exit_typing_) {
+                exit_named_ = point.id;
+                std::snprintf(exit_name_, sizeof exit_name_, "%s", point.name.c_str());
+            }
+            ImGui::SetNextItemWidth((std::min)(260.0f, ImGui::GetContentRegionAvail().x * 0.5f));
+            ImGui::InputTextWithHint(tr("name"), row.title.c_str(), exit_name_, sizeof exit_name_);
+            exit_typing_ = ImGui::IsItemActive();
+            if (ImGui::IsItemDeactivatedAfterEdit()) {
+                point.name = exit_name_;
+                change_exit(point);
+            }
+        } else {
+            ImGui::TextWrapped("%s", trf("the route's own: %s", point.label.c_str()).c_str());
+        }
+        if (ImGui::Button(tr("Show on the map"))) {
+            if (const auto at = s_.route().network().point(point.node, point.offset)) map_.centre_on(*at, 1.0);
+            seen_train_ = true; // the map stays there
+        }
+        ui::same_line_for(tr("Turn round"));
+        if (ImGui::Button(tr("Turn round"))) {
+            point.forward = !point.forward;
+            change_exit(point);
+        }
+        if (!point.label.empty()) return;
+        ui::same_line_for(tr("Remove the point"));
+        if (ImGui::Button(tr("Remove the point"))) remove_exit(point.id);
+    }
     void spawn_tab() {
+        spawn_part();
+        exits_part();
+    }
+    void spawn_part() {
         auto& points = s_.spawn_points();
         const auto rows = points.rows();
         if (rows.empty()) {
@@ -4051,6 +4223,9 @@ private:
     // The points where trains appear: the one chosen, the map menu's, the
     // settings as they are typed.
     std::uint32_t selected_point_ = 0, menu_point_ = 0;
+    std::uint32_t selected_exit_ = 0, menu_exit_ = 0, exit_named_ = 0;
+    bool exit_typing_ = false;
+    char exit_name_[128]{};
     SpawnPoint spawn_form_;
     // A works being made or changed (works_form).
     struct WorksForm {

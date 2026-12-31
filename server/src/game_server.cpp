@@ -729,6 +729,20 @@ struct GameServer::Impl {
     // second and after an order.
     std::unique_ptr<CarDestinations> destinations;
     double destinations_at = -1.0;
+    std::shared_ptr<const industry::RouteIndustries> industries; // the route's, with no exits
+    std::vector<simulation::TrafficExit> exits;                  // the places of set_exits
+    bool random_destinations = false;
+    std::mt19937 chance{std::random_device{}()};
+    void make_destinations() {
+        destinations = std::make_unique<CarDestinations>(industries ? industries : std::make_shared<const industry::RouteIndustries>());
+        if (!works.empty()) destinations->set_works(works.works());
+        choose_at_random();
+    }
+    void choose_at_random() {
+        if (!destinations) return;
+        destinations->set_random(random_destinations ? industry::Random([this](const std::size_t n) { return std::uniform_int_distribution<std::size_t>(0, n - 1)(chance); })
+                                                     : industry::Random());
+    }
     // The open stores' stocks (set_stores), and each as last told to the
     // players, in thousandths.
     industry::StoreStocks stores;
@@ -3140,7 +3154,7 @@ void GameServer::send_world(User& user_ref) {
     const auto size = body.size();
     if (user->connection) transport_.send_message(user->connection, static_cast<std::uint32_t>(net::v2::MessageType::world), std::move(body));
     // Where the cars go, after the world they are in.
-    if (user->connection && has_industries() && user->revision >= net::v2::car_destinations_revision)
+    if (user->connection && has_destinations() && user->revision >= net::v2::car_destinations_revision)
         transport_.send_message(user->connection, static_cast<std::uint32_t>(net::v2::MessageType::car_destinations),
                                 net::v2::encode(impl.destinations->whole()));
     if (user->connection && !impl.level_crossings.empty() && user->revision >= net::v2::level_crossings_revision)
@@ -7226,6 +7240,7 @@ void GameServer::drive_traffic() {
         line.go = t.traffic_going();
         line.rear_first = t.next_rear_first();
         line.end = impl.route_end_ahead(id, t, line.rear_first);
+        line.exits = impl.exits;
         t.run.tuning.couple = t.traffic_couples();
     }
 }
@@ -7687,11 +7702,69 @@ std::vector<std::vector<IndustryStats::Load>> GameServer::car_loads(const std::u
 }
 
 void GameServer::set_industries(std::shared_ptr<const industry::RouteIndustries> route) {
-    impl_->destinations = route && !route->industries.empty() ? std::make_unique<CarDestinations>(std::move(route)) : nullptr;
-    if (impl_->destinations && !impl_->works.empty()) impl_->destinations->set_works(impl_->works.works());
+    impl_->industries = std::move(route);
+    impl_->destinations.reset();
+    if (impl_->industries && !impl_->industries->industries.empty()) impl_->make_destinations();
 }
 
-bool GameServer::has_industries() const noexcept { return impl_->destinations != nullptr; }
+bool GameServer::has_industries() const noexcept { return impl_->destinations && !impl_->destinations->cars().industries().empty(); }
+
+bool GameServer::has_destinations() const noexcept { return impl_->destinations && !impl_->destinations->cars().industries().all().empty(); }
+
+void GameServer::set_exits(const std::vector<industry::Exit>& exits, std::vector<simulation::TrafficExit> ways,
+                           const std::optional<std::pair<std::string, std::string>>& renamed) {
+    auto& impl = *impl_;
+    impl.exits = std::move(ways);
+    if (!impl.destinations && exits.empty()) return;
+    if (!impl.destinations) impl.make_destinations();
+    impl.destinations->set_exits(impl.network, exits, renamed);
+}
+
+std::vector<std::pair<std::uint32_t, std::size_t>> GameServer::trains_at_exits() const {
+    std::vector<std::pair<std::uint32_t, std::size_t>> out;
+    const auto& impl = *impl_;
+    if (impl.exits.empty()) return out;
+    constexpr double at_the_end = 1.5; // m short of it: the track may end there
+    for (const auto& [id, t] : impl.trains) {
+        if (!t.traffic_driven() || !t.traffic_going() || !t.run.train || !t.run.train->placed()) continue;
+        const bool rear_first = t.next_rear_first();
+        const auto lead = rear_first ? t.run.train->rear_end() : t.run.train->front_end();
+        if (!lead) continue;
+        // From just ahead of its leading end back along the train.
+        auto node = lead->node();
+        bool out_forward = rear_first ? !lead->forward() : lead->forward(); // the way it goes along the node
+        double from = lead->offset() + (out_forward ? at_the_end : -at_the_end);
+        double left = at_the_end + t.run.train->length();
+        std::optional<std::size_t> found;
+        for (int nodes = 0; left > 0.0 && nodes < 64 && !found; ++nodes) {
+            const auto* info = impl.network.node(node);
+            if (!info) break;
+            for (std::size_t i = 0; i < impl.exits.size() && !found; ++i) {
+                const auto& exit = impl.exits[i];
+                if (exit.node != node || exit.forward != out_forward) continue;
+                const double behind = out_forward ? from - exit.offset : exit.offset - from;
+                if (behind >= 0.0 && behind <= left) found = i;
+            }
+            left -= (std::max)(0.0, out_forward ? from : info->length - from);
+            simulation::MoveStop stop = simulation::MoveStop::completed;
+            const auto next = simulation::next_vector_node(impl.network, node, !out_forward, stop);
+            if (!next) break;
+            node = next->node;
+            out_forward = !next->forward;
+            const auto* arrived = impl.network.node(node);
+            from = out_forward && arrived ? arrived->length : 0.0;
+        }
+        if (found) out.emplace_back(id, *found);
+    }
+    return out;
+}
+
+void GameServer::set_random_destinations(const bool on) {
+    impl_->random_destinations = on;
+    impl_->choose_at_random();
+}
+
+bool GameServer::random_destinations() const noexcept { return impl_->random_destinations; }
 
 void GameServer::tend_destinations() {
     auto& impl = *impl_;
@@ -7700,7 +7773,8 @@ void GameServer::tend_destinations() {
     trains.reserve(impl.trains.size());
     for (const auto& [tid, t] : impl.trains) trains.push_back(Impl::destination_train(tid, t));
     impl.destinations->look(trains);
-    const auto changes = impl.destinations->changes();
+    auto changes = impl.destinations->changes();
+    if (impl.destinations->take_places_changed()) changes = impl.destinations->whole();
     if (!changes) return;
     const auto body = net::v2::encode(*changes);
     for (const auto& [_, user] : impl.users) {

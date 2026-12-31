@@ -7,6 +7,7 @@
 #include <iostream>
 #include <iterator>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -497,6 +498,108 @@ void test_kuban(const char* root_path) {
     check(next && next->industry == all.all()[*coal].key, "coal loaded at Албаши goes there");
 }
 
+
+// The ways off the map: for what nothing more can be done with, by hand, at random.
+void test_exits() {
+    const auto net = station();
+    const formats::CargoKinds kinds;
+    auto all = quarry_yard().build(*net);
+    const std::string quarry = "Карьер п.3 (погр. щебня)", trestle = "Станция п.2 (выгр. щебня)";
+    const auto before = all.all().size();
+    all.set_exits(*net, {{.key = "exit:west", .name = "Запад", .spots = {{1, 0.0}}}, {.key = "exit:east", .name = "Восток", .spots = {{4, 1000.0}, {4, 990.0}}}});
+    check(all.all().size() == before + 2 && all.find("exit:west") == before && all.find("exit:east") == before + 1 && all.find(quarry) && !all.find("exit:north"),
+          "two exits after the industries");
+    const auto off = all.suitable({}, Action::leave, industry::TrackPlace{4, 100.0});
+    check(off.size() == 2 && off[0].industry == before + 1 && std::abs(off[0].distance - 890.0) < 1.0, "the nearer of the nearest one's places first");
+    check(!all.suits(before, industry::CarSpec{.loading = formats::cargo_pile}, Action::load) && !all.suits(*all.find(quarry), {}, Action::leave), "nothing is loaded at an exit, nor left by a quarry");
+
+    const auto type = gondola_type();
+    const auto& gravel = *kinds.find("gravel");
+    simulation::CarCargo cargo(&type, {3.0f, 3.0f, 14.0f}), covered(nullptr, {3.0f, 3.0f, 14.0f});
+    industry::CarState car{.cargo = &cargo, .place = industry::TrackPlace{1, 600}, .freight = true};
+    const auto step = [&](const industry::Random& random = {}) { return industry::next_destination(all, kinds, {}, car, {}, random); };
+    auto next = step();
+    check(next && next->action == Action::load && next->industry == quarry, "an empty gondola: to the quarry, as without exits");
+    // Nothing unloads what it carries: the nearest exit.
+    Yard bare;
+    bare.track(quarry, 1, 100, 300);
+    bare.pickup(3, {1}, 200);
+    all = bare.build(*net);
+    cargo.restore({{.cargo = gravel.code, .area = 1, .volume = 1000.0f, .mass = 1500000.0f}});
+    check(!industry::next_destination(all, kinds, {}, car, {}), "without exits a loaded car that nobody unloads goes nowhere");
+    all.set_exits(*net, {{.key = "exit:west", .name = "Запад", .spots = {{1, 0.0}}}, {.key = "exit:east", .name = "Восток", .spots = {{4, 1000.0}}}});
+    next = step();
+    check(next && next->action == Action::leave && next->industry == "exit:west" && next->loaded && !next->by_hand, "with them: off the map by the nearest");
+    if (!next) return;
+    car.now = *next;
+    check(!step(), "it stays so");
+    cargo.unload_all();
+    next = step();
+    check(next && next->action == Action::load && next->industry == quarry, "unloaded on the way: to be loaded");
+    car.now = {.action = Action::leave, .industry = "exit:east", .by_hand = true};
+    check(!step(), "by hand: to its exit, whatever it carries");
+    car.now = {.action = Action::leave, .industry = "exit:north", .by_hand = true};
+    next = step();
+    check(next && next->industry == quarry, "the exit is gone: another destination");
+    // A car the game has no cargo for; a locomotive.
+    car.now = {};
+    car.cargo = &covered;
+    next = step();
+    check(next && next->action == Action::leave && next->industry == "exit:west", "a covered car: off the map");
+    car.freight = false;
+    check(!step(), "a locomotive goes nowhere");
+
+    // At random: only a car just worked, to all that suits it and every exit.
+    car = {.cargo = &cargo, .place = industry::TrackPlace{1, 200}, .now = {.action = Action::load, .industry = quarry}, .freight = true};
+    std::set<std::string> gone;
+    Yard more = bare;
+    more.track(trestle, 3, 0, 400);
+    more.pickup(13, {3}, 200);
+    more.track("Порт п.1 (выгр. щебня)", 4, 100, 300);
+    more.pickup(13, {4}, 200);
+    more.track("Завод п.1 (выгр. угля)", 4, 500, 600);
+    more.pickup(13, {4}, 550);
+    all = more.build(*net);
+    all.set_exits(*net, {{.key = "exit:west", .name = "Запад", .spots = {{1, 0.0}}}, {.key = "exit:east", .name = "Восток", .spots = {{4, 1000.0}}}});
+    cargo.restore({{.cargo = gravel.code, .area = 1, .volume = 1000.0f, .mass = 1500000.0f}});
+    for (std::size_t k = 0; k < 4; ++k) {
+        std::size_t of = 0;
+        next = step([&](const std::size_t n) { return of = n, k; });
+        check(of == 4 && next, "four to choose from: " + std::to_string(of));
+        if (next) gone.insert(next->industry);
+    }
+    check(gone == std::set<std::string>{trestle, "Порт п.1 (выгр. щебня)", "exit:west", "exit:east"}, "both that take gravel, not the coal's, and both exits");
+    check(step() && step()->industry == trestle, "not at random: the nearest");
+    car.now = {.action = Action::unload, .industry = trestle};
+    check(!step([](std::size_t) { return std::size_t{3}; }), "one on its way is left alone");
+
+    // Kept by the world's keeper: the lines, a new name, an exit gone.
+    auto route = std::make_shared<industry::RouteIndustries>();
+    route->industries = bare.build(*net);
+    industry::Destinations keeper(route);
+    keeper.set_exits(*net, {{.key = "exit:west", .name = "Запад", .spots = {{1, 0.0}}}, {.key = "exit:east", .name = "Восток", .spots = {{4, 1000.0}}}});
+    simulation::CarCargo empty(&type, {3.0f, 3.0f, 14.0f});
+    const std::vector<industry::Destinations::Car> cars{{.id = 1, .cargo = &covered, .place = industry::TrackPlace{1, 600}, .freight = true},
+                                                        {.id = 2, .cargo = &empty, .place = industry::TrackPlace{1, 620}, .freight = true}};
+    keeper.look(cars);
+    check(keeper.find(1) && industry::destination_line(*keeper.find(1)) == "leave auto exit:west", "the covered car's line");
+    const auto choices = keeper.choices(cars[1]);
+    check(choices.size() == 3 && choices[0].action == Action::load && choices[1].action == Action::leave && keeper.choices(cars[0]).size() == 2, "the list: what works it, then the exits");
+    check(keeper.send(cars[1], *keeper.industries().find("exit:east"), Action::leave) && !keeper.send(cars[1], *keeper.industries().find(quarry), Action::leave)
+              && !keeper.send(cars[0], *keeper.industries().find(quarry), Action::load),
+          "sent off by hand; not by a quarry; the covered car is not to be loaded");
+    for (const auto& [id, to] : keeper.all()) {
+        const auto read = industry::destination_from(industry::destination_line(to));
+        check(read && *read == to, "read as written: " + industry::destination_line(to));
+    }
+    check(industry::destination_from("leave-loaded hand exit:a b")->loaded, "loaded as it was sent");
+    keeper.set_exits(*net, {{.key = "exit:west", .name = "Запад", .spots = {{1, 0.0}}}, {.key = "exit:far", .name = "Даль", .spots = {{4, 1000.0}}}}, std::pair<std::string, std::string>("exit:east", "exit:far"));
+    keeper.look(cars);
+    check(keeper.find(2)->industry == "exit:far" && keeper.find(2)->by_hand && keeper.assigned()[*keeper.industries().find("exit:far")] == 1, "the exit renamed: its cars stay its");
+    keeper.set_exits(*net, {});
+    keeper.look(cars);
+    check((!keeper.find(1) || keeper.find(1)->action == Action::none) && keeper.find(2)->industry == quarry && !keeper.find(2)->by_hand, "no exits any more: as before them");
+}
 } // namespace
 
 int main(int argc, char* argv[]) {
@@ -511,6 +614,7 @@ int main(int argc, char* argv[]) {
         test_destinations();
         test_terminal();
         test_keeper();
+        test_exits();
     }
     if (failures == 0) std::cout << "industry: ok\n";
     return failures == 0 ? 0 : 1;

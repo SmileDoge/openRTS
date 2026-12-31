@@ -373,7 +373,21 @@ other, the one fewer cars go to. To be loaded, first of the places whose
 cargo another place of the route unloads: Kuban loads sand at three and
 unloads it at none. A train's cars alike go to one place. A
 place named for another cargo is never chosen, only given in the list
-("named for another cargo"). A car nothing suits has no destination.
+("named for another cargo"). A car nothing suits has no destination,
+unless the map has a way off it.
+
+**Off the map** (2026-12-31; a network game). Where the server has points
+where trains leave (`server.md`), each of their names is a destination
+too, "Off the map: Новороссийск", last in the list. A freight car nothing
+more can be done with goes to the nearest by itself: one no place loads
+or unloads, one whose cargo nobody takes, a covered car the game has no
+cargo for. Loaded or unloaded on the way after all, it is given the next
+place as any other. Set by hand, it goes there whatever is done with it.
+**At random** (`destination random on`, off by default): a car just
+loaded or unloaded goes to any place that can work it (not one named for
+another cargo) or to any exit, all alike likely, instead of the nearest;
+cars already on their way keep theirs. An older openRTS shows a car sent
+off the map as having no destination.
 
 **Kept** with the car: through couplings and cuts, in a saved game
 (`destination=` lines), in a placement (`placements.md`), on the server

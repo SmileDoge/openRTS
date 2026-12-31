@@ -11,7 +11,9 @@
 #include <optional>
 #include <set>
 #include <span>
+#include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <openrts/industry/destination.hpp>
@@ -26,6 +28,7 @@ public:
         std::uint64_t id{}; // 0: not one of the world's, left out
         const simulation::CarCargo* cargo = nullptr;
         std::optional<TrackPlace> place;
+        bool freight = false; // CarState::freight
     };
 
     explicit Destinations(std::shared_ptr<const RouteIndustries> route) : route_(std::move(route)), going_(route_->industries.all().size(), 0u) {}
@@ -34,6 +37,11 @@ public:
     // The same places, other works at them (with_works): the next look()
     // sends the cars no longer worked where they go elsewhere.
     void set_works(const std::vector<Works>& works) { route_ = with_works(route_, works); }
+    // The ways off the map; the cars going to one that is gone go elsewhere by
+    // the next look(). `renamed`: an exit's key before and now, its cars stay its.
+    void set_exits(const simulation::TrackNetwork& network, const std::vector<Exit>& exits, const std::optional<std::pair<std::string, std::string>>& renamed = {});
+    // A car just worked goes anywhere it can be worked or off the map.
+    void set_random(Random random) { random_ = std::move(random); }
     [[nodiscard]] const Industries& industries() const noexcept { return route_->industries; }
     // The car's; nullptr: it goes nowhere.
     [[nodiscard]] const Destination* find(std::uint64_t car) const;
@@ -73,11 +81,13 @@ private:
     std::map<std::uint64_t, Destination> cars_; // none by openRTS's choice: not kept
     std::vector<std::uint32_t> going_;          // the cars going to each industry
     std::set<std::uint64_t> changed_;
+    Random random_;
 };
 
 // A destination as the saves and placements write it: "load auto <key>",
 // "unload hand <key>", "none hand", "unload nowhere" (no place but the one
-// that has just loaded it); nullopt: not one.
+// that has just loaded it), "leave auto <key>", "leave-loaded hand <key>" (off
+// the map); nullopt: not one.
 [[nodiscard]] std::string destination_line(const Destination& destination);
 [[nodiscard]] std::optional<Destination> destination_from(std::string_view line);
 

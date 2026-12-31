@@ -24,6 +24,7 @@
 #include <openrts/net/packages.hpp>
 #include <openrts/net/v2/messages.hpp>
 #include <openrts/server/console.hpp>
+#include <openrts/server/exit_points.hpp>
 #include <openrts/server/server_log.hpp>
 #include <openrts/server/spawn_points.hpp>
 #include <openrts/simulation/car_data.hpp>
@@ -226,6 +227,10 @@ std::unique_ptr<ServerSession> ServerSession::start(SessionSettings settings, st
         // The points where trains appear are the host's; what they do anyone sees.
         if (words.size() > 1 && core::fold_case(words[0]) == "spawn") return std::string(tr("the points where trains appear are the server's host's: not from a dispatcher's console"));
         if (!words.empty() && core::fold_case(words[0]) == "spawn") return s.spawn_points_->command(words);
+        if (words.size() > 1 && core::fold_case(words[0]) == "despawn") return std::string(tr("the points where trains leave are the server's host's: not from a dispatcher's console"));
+        if (!words.empty() && core::fold_case(words[0]) == "despawn") return s.exit_points_->command(words);
+        if (words.size() > 1 && core::fold_case(words[0]) == "destination" && core::fold_case(words[1]) == "random")
+            return std::string(tr("whether destinations are chosen at random is the server's host's: not from a dispatcher's console"));
         bool ignored = false;
         return run_command(game, route, line, ignored);
     });
@@ -241,6 +246,8 @@ std::unique_ptr<ServerSession> ServerSession::start(SessionSettings settings, st
     s.works_saved_ = game.works().text();
     s.spawn_points_ = std::make_unique<SpawnPoints>(game, SpawnPoints::Route::of(route));
     if (const auto line = s.spawn_points_->load(); !line.empty()) lines.push_back(line);
+    s.exit_points_ = std::make_unique<ExitPoints>(game, ExitPoints::Route::of(route));
+    if (const auto line = s.exit_points_->load(); !line.empty()) lines.push_back(line);
     if (!settings.mods.empty()) s.start_mods(lines);
     // The dispatchers' consoles' line (signalling_host.hpp).
     if (!settings.signalling_line.empty()) {
@@ -754,6 +761,7 @@ std::string ServerSession::mods_command(const std::vector<std::string>& words) {
 ServerSession::~ServerSession() {
     // The mods first: MOD.Unloading while the game is there.
     mods_.reset();
+    exit_points_.reset();
     spawn_points_.reset();
     // Those whose tapes came are told before the goodbye.
     tapes_.reset();
@@ -842,6 +850,7 @@ void ServerSession::step(const double now) {
     // Trains lifted off the track once their player's openRTS sent their
     // state (lift_train; told in the journal and to the consoles).
     (void)finish_lifts(*game_, *route_);
+    exit_points_->step();
     spawn_points_->step(now);
     // The packet dump stopped by itself (its size limit, a write error).
     if (const auto stopped = dump_->take_stopped(); !stopped.empty()) game_->log_line(stopped);
@@ -916,6 +925,16 @@ std::string ServerSession::command(const std::string_view line, bool& quit) {
     const auto first = words.empty() ? std::string{} : core::fold_case(words[0]);
     if (first == "mods" || first == "mod") return mods_command(words);
     if (first == "spawn") return spawn_points_->command(words);
+    if (first == "despawn") return exit_points_->command(words);
+    if (first == "destination" && words.size() > 1 && core::fold_case(words[1]) == "random") {
+        if (words.size() > 3) return "usage: destination random [on|off]";
+        if (words.size() == 3) {
+            const auto what = core::fold_case(words[2]);
+            if (what != "on" && what != "off") return "usage: destination random [on|off]";
+            exit_points_->set_random(what == "on");
+        }
+        return std::string(exit_points_->random() ? tr("the cars' destinations are chosen at random") : tr("the cars' destinations: the nearest place that suits"));
+    }
     if (first == "tapes") {
         if (words.size() > 2) return "usage: tapes [<number> | on | off]";
         if (words.size() == 2) {
@@ -972,6 +991,12 @@ std::string ServerSession::command(const std::string_view line, bool& quit) {
                      "  spawn <point> place <industry>|any  cars only for one place (its number: destination)\n"
                      "  spawn <point> name <text> | move <node> <offset> <forward|back>\n"
                      "  spawn limit <trains>           the most trains of all the points together");
+        answer += '\n';
+        answer += tr("  despawn                        the points where TRAFFIC trains leave the map: which trains have gone, how many cars are sent there\n"
+                     "  despawn add <node> <offset> [forward|back] [name]  a point put; no way given: to the nearer end of the track\n"
+                     "  despawn <exit> on|off|turn|remove  trains leave there or not; its way out turned; the point removed\n"
+                     "  despawn <exit> name <text> | move <node> <offset> [forward|back]\n"
+                     "  destination random [on|off]    a car just loaded or unloaded goes to any place that suits it or off the map, or to the nearest");
         answer += '\n';
         answer += tr("  packets counts [reset]         what went out and came in by kind of package: how many, bytes, a second, its share\n"
                      "                                 (reset: counted anew from now)");

@@ -123,15 +123,26 @@ void platform_stop_orders(const Train& train, const Dispatcher& dispatcher, floa
                                            const SpeedLimits& limits, TrainCategory category, const TrafficSettings& settings,
                                            float& wait_left, std::span<Train* const> trains = {});
 
+// A way off the map (docs/server.md, "Points where trains leave"): a place
+// on a vector node and the way out along it.
+struct TrafficExit {
+    std::uint32_t node{};
+    double offset{};
+    bool forward = true;
+};
+
 // A traffic train with no path: the network game's TRAFFIC train the server
 // drives (docs/server.md, "Traffic"; RTS's ДСП: "Начать движение",
 // "Изменить направление"). It goes while `go`, its front leading or its rear
 // (`rear_first`), the way the junctions lie; `end`: where it must stand
 // besides, m ahead of its leading end (the end of the route laid for it).
+// `exits`: with one on its way the end of the track and the signals past it
+// do not hold it, it runs off the map there.
 struct TrafficLine {
     bool go = false;
     bool rear_first = false;
     std::optional<double> end;
+    std::span<const TrafficExit> exits;
 };
 // What such a train keeps to this step: it stands while not going, or held
 // by chocks or a handbrake (RTS's server braked a train with them at its

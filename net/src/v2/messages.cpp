@@ -1072,7 +1072,7 @@ std::optional<CarDestinations> decode_car_destinations(const ByteView body) {
                 switch (c.field()) {
                 case 1: car.car = static_cast<CarId>(c.uint()); break;
                 // Work this openRTS does not know: as none.
-                case 2: car.action = [&] { const auto a = c.uint(); return static_cast<std::uint8_t>(a <= 2 ? a : 0); }(); break;
+                case 2: car.action = [&] { const auto a = c.uint(); return static_cast<std::uint8_t>(a <= 3 ? a : 0); }(); break;
                 case 3: car.by_hand = c.boolean(); break;
                 case 4: car.place = static_cast<std::uint32_t>(c.uint()); break;
                 default: break;

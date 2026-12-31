@@ -14,6 +14,7 @@ add_library(openrts_server STATIC
     src/session.cpp
     src/session_mods.cpp
     src/spawn_points.cpp
+    src/exit_points.cpp
     src/server_log.cpp
     src/server_route.cpp
     src/tape_desk.cpp
