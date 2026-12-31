@@ -100,6 +100,15 @@ players' trains do not run on it yet. A dispatcher who joined such a
 server from the game opens the same workstation with the "АРМ ДСП / ДНЦ:
 открыть окно" button in the "Централизация (АРМ ДСП / ДНЦ)" window.
 
+**Why is it red?** Choose the signal: its card has "Почему так?" with the
+answer in a phrase ("Закрыт: секция 9СП занята (поезд 2001)"). Click the
+phrase and all the conditions unfold: the route, the switches, the sections,
+the stretch, the level crossings, the next signal and the rule the lights were
+chosen by. Green ones are met, red ones are what it is closed by. Click a
+condition and its section, switch or route is marked on the diagram. The ДНЦ
+chooses a stretch's track: its block signals are listed in the card, each with
+its answer.
+
 **A signal shows a wrong light.** Choose it and press "Сообщить об ошибке
 СЦБ…". The server keeps a case: that signal and the last five minutes of the
 line. "Файл" → "Ошибки СЦБ: случаи…" lists them and opens one: every event,

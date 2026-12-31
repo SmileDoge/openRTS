@@ -138,6 +138,8 @@ struct WorldCopy;
 [[nodiscard]] core::json5::Value world_value(const WorldCopy& copy, const Infrastructure& infra);
 [[nodiscard]] std::shared_ptr<const WorldCopy> world_from(const core::json5::Value& value, const Infrastructure& infra, std::string& error);
 
+struct Explanation;
+
 class World {
 public:
     // `aspects`: what the signals show by (aspect_table.hpp); none: the table built in. It is not in the state, a
@@ -154,6 +156,9 @@ public:
     // What the signal shows by the state now, with the rule that says so: its aspect is the state's (Signal::shown)
     // once the tick is over. Worked out when it is asked; the state and what is sent have the aspect alone.
     [[nodiscard]] Indication indication(SignalId signal) const;
+    // Why it shows that (explain.hpp): every condition by the state and the field of the last tick. `words`: with the
+    // interface's lines; else the conditions alone.
+    [[nodiscard]] Explanation explain(SignalId signal, bool words = true) const;
     [[nodiscard]] const Settings& settings() const;
 
     // Queued; applied in the next tick, in the order submitted.

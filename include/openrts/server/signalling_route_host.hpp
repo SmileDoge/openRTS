@@ -59,6 +59,8 @@ struct RouteDatabase;
 struct WorldObjectPlacement;
 }
 namespace openrts::signalling {
+struct Explanation;
+struct GameExplanation;
 class History;
 struct RouteCorrections;
 class World;
@@ -72,6 +74,10 @@ namespace openrts::server {
 
 class GameServer;
 class SignallingCompare;
+
+// Why a signal lit by the route's own script shows that (signalling/explain.hpp), with the interlocking or without it:
+// what is known of it, by its item of the track database. Nothing: no signal of it runs here.
+[[nodiscard]] std::optional<signalling::GameExplanation> script_why(const simulation::SignalSystem& signals, std::uint32_t item);
 
 class SignallingRouteHost {
 public:
@@ -130,6 +136,8 @@ public:
         std::vector<MapRoute> routes;
     };
     [[nodiscard]] std::optional<MapSignal> map_signal(std::uint32_t item) const;
+    // Why the interlocking has the signal so, the automatic block's too.
+    [[nodiscard]] std::optional<signalling::Explanation> map_why(std::uint32_t item) const;
     [[nodiscard]] std::string map_route(std::uint32_t route);
     [[nodiscard]] std::string map_cancel(std::uint32_t item);
     struct MapSwitch {

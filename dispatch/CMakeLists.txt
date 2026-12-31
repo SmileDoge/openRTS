@@ -31,6 +31,7 @@ add_library(openrts_dispatch STATIC
     src/station_window.cpp
     src/timetable_desk.cpp
     src/train_papers.cpp
+    src/why_block.cpp
     src/workplace.cpp)
 openrts_configure_target(openrts_dispatch)
 # The consoles in work (client.hpp, desk.hpp) talk to the interlocking through

@@ -4,6 +4,7 @@
 
 #include <openrts/dispatch/blocks.hpp>
 #include <openrts/dispatch/console.hpp>
+#include <openrts/dispatch/why_block.hpp>
 #include <openrts/signalling/canonical.hpp>
 #include <openrts/ui/layout.hpp>
 #include <openrts/ui/text.hpp>
@@ -70,20 +71,6 @@ void on_lenses(const sg::MastLights& lights, std::string& lenses, std::set<int>&
             else --lens.steady;
             lit.insert(place);
         }
-}
-
-[[nodiscard]] const char* game_aspect_text(const std::uint8_t aspect) {
-    switch (aspect) { // formats::Aspect's order: MSTS's words of a signal's state
-    case 0: return "STOP";
-    case 1: return "STOP_AND_PROCEED";
-    case 2: return "RESTRICTING";
-    case 3: return "APPROACH_1";
-    case 4: return "APPROACH_2";
-    case 5: return "APPROACH_3";
-    case 6: return "CLEAR_1";
-    case 7: return "CLEAR_2";
-    default: return "-";
-    }
 }
 
 bool choice(const char* label, const bool chosen) {
@@ -264,6 +251,7 @@ void CaseReview::perform(const std::string& action) {
     else if (what == "speed") speed_ = std::clamp(n, 1, 20);
     else if (what == "play") playing_ = n != 0;
     else if (what == "go_on") go_on();
+    else if (what == "why") why_open_ = (n & 1) != 0, why_game_open_ = (n & 2) != 0;
     else if (what == "test") {
         const auto end = rest.find(':');
         test_signal_ = signal_;
@@ -434,13 +422,31 @@ void CaseReview::signal_part(const Fonts& fonts, const double time, const bool s
             ui::wrapped_text(far == sg::Difference::none ? tr("the same") : trf("they differ: %s", sg::words_of(far)).c_str());
             ImGui::PopStyleColor();
         }
-        if (game) {
-            // What the route's script went by then.
-            std::string by = trf("the route's script: %s", game_aspect_text(game->aspect));
-            if (game->next != sg::GameSignal::no_next) by += trf(", the next one %s", game_aspect_text(game->next));
-            if (game->route_set == 0) by += std::string(", ") + tr("the switches lead nowhere");
-            if (game->block_state > 0) by += std::string(", ") + (game->block_state == 1 ? tr("its block is taken") : tr("a joint is taken"));
-            ui::wrapped_hint(by.c_str());
+        const auto why = player_->world().explain(signal_);
+        for (const auto& l : why.lines)
+            if (l.part == sg::WhyPart::rule) ui::wrapped_text((std::string(sg::part_text(l.part)) + ": " + l.text).c_str());
+        // Why each shows that at this moment: the world played again has the field of its tick, so everything is seen;
+        // of the route's script, what it went by then.
+        {
+            Context context;
+            context.fonts = &fonts;
+            context.time = time;
+            context.still = still;
+            WhyShown shown{why_open_, {}, {}};
+            if (desk_) {
+                shown.object = desk_->object_shown();
+                shown.can_show = [&](const sg::ObjectRef& object) { return desk_->selected() && desk_->can_show(object); }; // (a block signal is not on it)
+            }
+            auto conditions = why;
+            std::erase_if(conditions.lines, [](const sg::WhyLine& l) { return l.part == sg::WhyPart::rule; }); // said above
+            auto blocks = why_blocks(conditions, shown);
+            if (game) blocks.push_back(why_block(sg::explain(*game), why_game_open_));
+            draw_blocks(blocks, context);
+            for (const auto& action : context.actions) {
+                if (action == why_toggle) why_open_ = !why_open_;
+                else if (action == why_game_toggle) why_game_open_ = !why_game_open_;
+                else if (const auto object = why_object(action); object && desk_) desk_->show_object(*object);
+            }
         }
         if (s.key == case_.head.signal) {
             if (!case_.head.words.empty()) ui::wrapped_text(trf("Reported: «%s»", case_.head.words.c_str()).c_str());

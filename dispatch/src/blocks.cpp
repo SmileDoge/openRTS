@@ -922,6 +922,8 @@ void table_block(Block& b, Context& context) {
     ImGui::EndTable();
 }
 
+void tree_nodes(std::vector<Node>& nodes, Context& context, int depth);
+
 void tree_node(Node& n, Context& context, const int depth) {
     auto* list = ImGui::GetWindowDrawList();
     const ImVec2 p = ImGui::GetCursorScreenPos();
@@ -935,19 +937,24 @@ void tree_node(Node& n, Context& context, const int depth) {
     if (n.selected)
         list->AddRectFilled(p, {p.x + avail, p.y + row}, diagram::mix(ImGui::GetColorU32(ImGuiCol_ButtonActive), ImGui::GetColorU32(ImGuiCol_WindowBg), 0.62f));
     const float cy = p.y + ImGui::GetTextLineHeight() / 2 + 3.0f;
-    ImGui::PushID(&n);
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {0.0f, 0.0f});
     if (!n.children.empty()) {
-        if (ImGui::InvisibleButton("##node", {avail, row})) n.open = !n.open;
+        if (ImGui::InvisibleButton("##node", {avail, row})) {
+            if (n.action.empty()) n.open = !n.open;
+            else context.actions.push_back(n.action);
+        }
         const ImU32 col = ImGui::GetColorU32(ImGuiCol_Text);
         if (n.open) list->AddTriangleFilled({x + 2, cy - 3}, {x + 12, cy - 3}, {x + 7, cy + 4}, col);
         else list->AddTriangleFilled({x + 4, cy - 5}, {x + 11, cy}, {x + 4, cy + 5}, col);
     } else {
-        ImGui::Dummy({avail, row});
+        if (n.action.empty()) ImGui::Dummy({avail, row});
+        else {
+            if (ImGui::InvisibleButton("##node", {avail, row})) context.actions.push_back(n.action);
+            if (ImGui::IsItemHovered()) list->AddRectFilled(p, {p.x + avail, p.y + row}, ImGui::GetColorU32(ImGuiCol_HeaderHovered, 0.35f));
+        }
         list->AddCircleFilled({x + 7, cy}, 2.2f, ImGui::GetColorU32(ImGuiCol_TextDisabled), 8);
     }
     ImGui::PopStyleVar();
-    ImGui::PopID();
     float tx = x + 18.0f;
     if (!n.icon.empty()) {
         const Tone tone = n.icon == "ok" ? Tone::ok : n.icon == "fail" ? Tone::error : n.icon == "warn" ? Tone::warn : Tone::info;
@@ -955,8 +962,16 @@ void tree_node(Node& n, Context& context, const int depth) {
         tx += 20.0f;
     }
     text_at(list, f, {tx, p.y + 3.0f}, tone_colour(n.tone), n.text, wrap);
-    if (n.open)
-        for (auto& child : n.children) tree_node(child, context, depth + 1);
+    if (n.open) tree_nodes(n.children, context, depth + 1);
+}
+
+// By its place: a live window makes its nodes anew each frame, the one pressed is the one let go.
+void tree_nodes(std::vector<Node>& nodes, Context& context, const int depth) {
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+        ImGui::PushID(static_cast<int>(i));
+        tree_node(nodes[i], context, depth);
+        ImGui::PopID();
+    }
 }
 
 void card_block(Block& b, Context& context) {
@@ -1255,7 +1270,7 @@ void draw_blocks(std::vector<Block>& blocks, Context& context) {
             }
             draw_train_schedule(rows);
         } else if (k == "tree") {
-            for (auto& n : b.nodes) tree_node(n, context, 0);
+            tree_nodes(b.nodes, context, 0);
         } else if (k == "card") {
             card_block(b, context);
         } else if (k == "child") {

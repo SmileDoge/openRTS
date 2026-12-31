@@ -2,6 +2,7 @@
 // line, by the infrastructure and the state alone. A fact is worked out when the table asks for it.
 
 #include "aspect_round.hpp"
+#include "block_signal.hpp"
 
 #include <algorithm>
 #include <string_view>
@@ -56,27 +57,10 @@ std::uint8_t train_route_fact(const Infrastructure& in, const Route& r, const Fa
     }
 }
 
-// The block past a block signal, up to the next one a block ends at: 0 free, 1 occupied, 2 not known.
-std::uint8_t block_past(const State& st, const Signal& s) {
-    bool all = !s.block.empty();
-    for (const auto sec : s.block) {
-        const auto o = st.sections[ix(sec)].occupancy;
-        if (o == Occupancy::occupied) return 1;
-        all = all && o == Occupancy::free;
-    }
-    return all ? 0 : 2;
-}
-
 bool lets_past(const Infrastructure& in, const State& st, const SignalId id, const RouteInstance* const inst) {
     const auto& s = in.at(id);
+    if (s.kind == SignalKind::block) return past_block_signal(in, st, id, [](const bool met, ReasonCode, const ObjectRef&, const ObjectRef&, bool) { return met; });
     if (st.signals[ix(id)].fault == LampFault::permissive && !s.als_only) return false;
-    if (s.kind == SignalKind::block) {
-        if (s.stretch == StretchId::none) return false;
-        const auto& t = st.stretches[ix(s.stretch)][s.stretch_track];
-        // The distant signals of a semi-automatic block burn whatever way the consent is given for.
-        const bool ours = in.at(s.stretch).tracks[s.stretch_track].semi_automatic || (t.dir == s.dir && t.changing_until == 0);
-        return ours && block_past(st, s) == 0;
-    }
     return inst && inst->signal_open && in.at(inst->route).kind == RouteKind::train;
 }
 
@@ -115,25 +99,15 @@ struct SignalNow {
         switch (f) {
         case Fact::signal: return static_cast<std::uint8_t>(part_of(s));
         case Fact::border: return s.stretch == StretchId::none ? 2 : yes(s.through);
-        case Fact::direction: {
-            if (s.stretch == StretchId::none) return 0;
-            if (in.at(s.stretch).tracks[s.stretch_track].semi_automatic) return 0;
-            const auto& t = st.stretches[ix(s.stretch)][s.stretch_track];
-            return t.changing_until != 0 ? 2 : yes(t.dir != s.dir);
-        }
+        case Fact::direction: return direction_at(in, st, s);
         case Fact::block: return block_past(st, s);
         case Fact::invitation: return yes(inst && inst->lit);
         case Fact::route: {
             const auto* r = route();
             return !r ? 0 : r->kind == RouteKind::shunting ? 1 : 2;
         }
-        // Till the move is on the track (rules 21).
         case Fact::move:
-            return yes((inst && inst->signal_open) || std::any_of(st.routes.begin(), st.routes.end(), [&](const RouteInstance& i) {
-                           const auto& r = in.at(i.route);
-                           return r.kind == RouteKind::shunting && !r.beyond_entry && r.next_signal == id && i.opened && !i.invitation &&
-                                  (i.phase == Phase::open ? i.signal_open : i.phase == Phase::closed_by_train);
-                       }));
+            return yes((inst && inst->signal_open) || std::any_of(st.routes.begin(), st.routes.end(), [&](const RouteInstance& i) { return leads_onto(in, i, id); }));
         case Fact::way:
         case Fact::part:
         case Fact::cab:

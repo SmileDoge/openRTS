@@ -2,7 +2,7 @@
 // stations, let out by the neighbour's consent and followed by his «Дача прибытия» (rules 27, from the
 // dispatchers among the testers: 2026-11-22, 2026-12-10, 2026-12-11, 2026-12-18).
 
-#include "model.hpp"
+#include "conditions.hpp"
 
 #include <openrts/ui/text.hpp>
 
@@ -19,38 +19,18 @@ Reason reason(ReasonCode code, ObjectRef subject = {}, ObjectRef by = {}, bool w
 
 } // namespace
 
-bool World::Impl::semi_automatic(const StretchId stretch, const std::uint8_t track) const {
-    return stretch != StretchId::none && ix(stretch) < in.stretches.size() && track < in.at(stretch).tracks.size() &&
-           in.at(stretch).tracks[track].semi_automatic;
-}
+bool World::Impl::semi_automatic(const StretchId stretch, const std::uint8_t track) const { return scene().semi_automatic(stretch, track); }
 
 bool World::Impl::unattended(const StationId station) const {
     const auto& s = st.stations[ix(station)];
     return s.control == Control::nobody || (s.control == Control::dc && !s.dnc);
 }
 
-StationId World::Impl::receives(const StretchId stretch, const int dir) const { return dir > 0 ? in.at(stretch).b : in.at(stretch).a; }
+StationId World::Impl::receives(const StretchId stretch, const int dir) const { return scene().receives(stretch, dir); }
 
 bool World::Impl::leaves_onto(const RouteInstance& inst, const StretchId stretch, const std::uint8_t track) const {
     const auto& r = in.at(inst.route);
     return inst.phase != Phase::waiting && r.cls == RouteClass::departure && r.stretch == stretch && r.stretch_track == track;
-}
-
-// What stands against the departure of route `r` by its stretch's block; `inst`: its instance, none before it is set.
-std::optional<Reason> World::Impl::block_against(const Route& r, const RouteInstance* const inst) const {
-    const auto& t = st.stretches[ix(r.stretch)][r.stretch_track];
-    const auto subject = ref(r.stretch, r.stretch_track);
-    const int way = r.end_dir();
-    // Its signal has opened by the consent and burns: the block is this departure's own.
-    const bool own = inst && inst->signal_open && t.dir == way && (t.block == LineBlock::sent || t.block == LineBlock::running);
-    if (!own) {
-        if (t.taken()) return reason(ReasonCode::waits_arrival, subject, ref(receives(r.stretch, t.dir)), true);
-        if (!t.consent_for(way)) return reason(ReasonCode::no_consent, subject, ref(receives(r.stretch, way)), true);
-        // A train that stands there without the block (put on the track, or lost on it).
-        for (const auto sec : in.at(r.stretch).tracks[r.stretch_track].sections)
-            if (occupied(sec)) return reason(ReasonCode::stretch_occupied, subject, ref(sec), true);
-    }
-    return std::nullopt;
 }
 
 void World::Impl::block_conditions(const SendBlockSignal& c, std::vector<Reason>& reasons, std::vector<Reason>& effects) const {

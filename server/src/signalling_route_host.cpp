@@ -18,7 +18,9 @@
 #include <openrts/signalling/canonical.hpp>
 #include <openrts/signalling/chain.hpp>
 #include <openrts/signalling/crossing_watch.hpp>
+#include <openrts/signalling/explain.hpp>
 #include <openrts/signalling/occupancy.hpp>
+#include <openrts/signalling/review.hpp>
 #include <openrts/signalling/route_line.hpp>
 #include <openrts/signalling/sim/room.hpp>
 #include <openrts/signalling/variants.hpp>
@@ -1633,13 +1635,21 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
                    comparison->totals().signals, core::path_text(comparison->journal()).c_str());
     }
 
+    // Why the interlocking has it so and, where the map's own script lights it, what that one goes by.
+    [[nodiscard]] std::string why_text(const sg::SignalId id) const {
+        std::string text = sg::signal_full_name(infra(), id) + "\n" + sg::explain_text(world().explain(id));
+        const auto& items = line->binding.signal_items;
+        if (signals && ix(id) < items.size() && !items[ix(id)].empty())
+            if (const auto script = script_why(*signals, items[ix(id)].front())) text += "\n" + sg::explain_text(*script);
+        return text;
+    }
     [[nodiscard]] std::string command(const std::vector<std::string>& words) {
         const auto& in = infra();
         const auto& st = state();
         const auto word = words.size() > 1 ? core::fold_case(words[1]) : std::string();
         const auto help = [] {
             return std::string(tr("signalling [stations | trains | routes <station> [<signal>] | route <station> <signal> <end> [shunt] [В1 …] | cancel <station> "
-                                  "<signal> | switch <station> <number> plus|minus | seats | free <name> | auto <station>|all on|off | far <station>|all on|off | snapshot | history [check] | case <station> <signal> [words] | cases | compare [on|off|report]]: "
+                                  "<signal> | switch <station> <number> plus|minus | seats | free <name> | auto <station>|all on|off | far <station>|all on|off | snapshot | history [check] | why <station> <signal> | case <station> <signal> [words] | cases | compare [on|off|report]]: "
                                   "the interlocking on the route; a station by its name, its beginning or its number in `signalling stations`"));
         };
         if (word.empty()) return status();
@@ -1813,6 +1823,21 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
             if (preview.reasons.empty()) return trf("%s, route %s: asked, nothing stands against it", name.c_str(), route.c_str());
             return trf("%s, route %s: asked; now against it: %s", name.c_str(), route.c_str(), sg::describe(preview.reasons, in, &st).c_str());
         }
+        if (word == "why" && words.size() >= 4) {
+            // The station's own, or the block signals of that name on the stretches at it.
+            std::vector<sg::SignalId> found;
+            if (const auto own = signal_of(words[3]); own != sg::SignalId::none) found.push_back(own);
+            else
+                for (std::size_t i = 0; i < in.signals.size(); ++i) {
+                    const auto& s = in.signals[i];
+                    if (s.stretch == sg::StretchId::none || s.name != words[3]) continue;
+                    if (const auto& stretch = in.at(s.stretch); stretch.a == station || stretch.b == station) found.push_back(static_cast<sg::SignalId>(i));
+                }
+            if (found.empty()) return trf("station %s has no signal «%s»", name.c_str(), words[3].c_str());
+            std::string answer;
+            for (const auto id : found) answer += (answer.empty() ? "" : "\n") + why_text(id);
+            return answer;
+        }
         if (word == "case" && words.size() >= 4) {
             const auto signal = signal_of(words[3]);
             if (signal == sg::SignalId::none) return trf("station %s has no signal «%s»", name.c_str(), words[3].c_str());
@@ -1878,6 +1903,13 @@ std::optional<SignallingRouteHost::MapSignal> SignallingRouteHost::map_signal(co
         menu.routes.push_back(MapRoute{r.name, static_cast<std::uint32_t>(ix(preview.route)), r.kind == sg::RouteKind::shunting});
     }
     return menu;
+}
+
+std::optional<sg::Explanation> SignallingRouteHost::map_why(const std::uint32_t item) const {
+    const auto& items = impl_->line->binding.signal_items;
+    for (std::size_t i = 0; i < items.size() && i < impl_->infra().signals.size(); ++i)
+        if (std::find(items[i].begin(), items[i].end(), item) != items[i].end()) return impl_->world().explain(static_cast<sg::SignalId>(i));
+    return std::nullopt;
 }
 
 std::string SignallingRouteHost::map_route(const std::uint32_t route) {

@@ -171,6 +171,7 @@ struct Node {
     bool selected = false;
     bool bold = false;
     std::vector<Node> children;
+    std::string action; // clicked: asked of the host; a node with children then opens by it, not by itself
 };
 
 // A legend's row: a symbol (line, dots, dash, dashed, thin, thick, gap,

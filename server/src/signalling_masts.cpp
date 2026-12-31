@@ -3,7 +3,9 @@
 #include "signalling_masts.hpp"
 
 #include <openrts/core/json5.hpp>
+#include <openrts/server/signalling_route_host.hpp>
 #include <openrts/signalling/canonical.hpp>
+#include <openrts/signalling/explain.hpp>
 #include <openrts/signalling/review.hpp>
 #include <openrts/signalling/reasons.hpp>
 #include <openrts/signalling/route_infrastructure.hpp>
@@ -229,10 +231,15 @@ void RouteMasts::follow(Mast& mast) const {
 }
 
 sg::GameSignal RouteMasts::game(const Mast& w, const MastLights& picture, const bool inputs) const {
-    sg::GameSignal g;
+    auto g = game_signal(signals, w.units, inputs);
     g.lights = picture;
-    if (w.units.empty()) return g;
-    const auto unit = w.units.front();
+    return g;
+}
+
+sg::GameSignal game_signal(const simulation::SignalSystem& signals, const std::span<const std::uint32_t> units, const bool inputs) {
+    sg::GameSignal g;
+    if (units.empty()) return g;
+    const auto unit = units.front();
     g.aspect = static_cast<std::uint8_t>(signals.unit_aspect(unit));
     const auto next = signals.unit_next(unit);
     g.next = next ? static_cast<std::uint8_t>(signals.unit_aspect(*next)) : sg::GameSignal::no_next;
@@ -240,7 +247,7 @@ sg::GameSignal RouteMasts::game(const Mast& w, const MastLights& picture, const 
     g.mode = static_cast<std::uint8_t>((mode == simulation::UnitMode::manual ? 0 : mode == simulation::UnitMode::open ? 1 : 2) + (signals.unit_held(unit) ? 4 : 0) +
                                        (signals.unit_pinned(unit) ? 8 : 0));
     if (!inputs) return g;
-    const auto head = leading_head(w);
+    const auto head = leading_head(signals, units);
     g.route_set = head ? 1 : 0;
     if (head) g.block_state = static_cast<std::int8_t>(std::clamp(signals.block_state(*head), 0, 2));
     return g;
@@ -284,9 +291,9 @@ std::vector<sg::SectionId> RouteMasts::native_ahead(const sg::SignalId id) const
     return s.ahead != sg::SectionId::none ? std::vector<sg::SectionId>{s.ahead} : std::vector<sg::SectionId>{};
 }
 
-std::optional<std::uint32_t> RouteMasts::leading_head(const Mast& w) const {
+std::optional<std::uint32_t> leading_head(const simulation::SignalSystem& signals, const std::span<const std::uint32_t> units) {
     std::optional<std::uint32_t> found;
-    for (const auto unit : w.units)
+    for (const auto unit : units)
         for (const auto h : signals.unit_heads(unit)) {
             const auto& head = signals.heads()[h];
             if (!head.placed || !head.type || signals.route_set(h) == 0) continue;
@@ -294,6 +301,12 @@ std::optional<std::uint32_t> RouteMasts::leading_head(const Mast& w) const {
             if (!found) found = h;
         }
     return found;
+}
+
+std::optional<sg::GameExplanation> script_why(const simulation::SignalSystem& signals, const std::uint32_t item) {
+    const auto unit = signals.dispatched() ? signals.unit_of_item(item) : std::nullopt;
+    if (!unit) return std::nullopt;
+    return sg::explain(game_signal(signals, std::span(&*unit, 1), true));
 }
 
 // --- The card

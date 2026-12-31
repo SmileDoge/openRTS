@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -26,6 +27,12 @@ namespace openrts::server {
 // lamp of its colour, from the scripts' aspect and from the interlocking's.
 [[nodiscard]] MastLights code_of(formats::SignalAspect aspect);
 [[nodiscard]] MastLights code_of(signalling::CabCode code);
+
+// The head of these units the switches lead a way for: the train signal's one first.
+[[nodiscard]] std::optional<std::uint32_t> leading_head(const simulation::SignalSystem& signals, std::span<const std::uint32_t> units);
+// What a signal of these units is and what its script goes by, its lights left out; `inputs`: with the way and the
+// block (its script looks along the track for them).
+[[nodiscard]] signalling::GameSignal game_signal(const simulation::SignalSystem& signals, std::span<const std::uint32_t> units, bool inputs);
 
 class RouteMasts {
 public:
@@ -70,8 +77,6 @@ public:
     [[nodiscard]] signalling::SignalId signal_of(std::uint32_t unit) const; // none: the line has none for it
     [[nodiscard]] signalling::SignalId native_next(signalling::SignalId id) const;
     [[nodiscard]] std::vector<signalling::SectionId> native_ahead(signalling::SignalId id) const;
-    // The mast's head the switches lead a way for: the train signal's one first.
-    [[nodiscard]] std::optional<std::uint32_t> leading_head(const Mast& mast) const;
     [[nodiscard]] std::string station_of(const signalling::Signal& signal) const;
     [[nodiscard]] std::string full_name(signalling::SignalId id) const;
 

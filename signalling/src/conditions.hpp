@@ -1,0 +1,329 @@
+#pragma once
+
+// The conditions a route is locked by and its signal opens, and stays open, by. One walk of them decides and
+// explains (docs/native-signalling-implementation.md, "Why a signal shows what it shows"): a walk gives its sink
+// every condition as it comes to it, with its reason's code, what it is about and what stands in its way, and stops
+// when the sink answers so. The World's tick takes the first one not met (FirstUnmet), a command every one not met
+// (EveryUnmet), an explanation all of them (explain.cpp). So a condition is written once; there is no second text of
+// what the interlocking looks at that could say another thing.
+
+#include "model.hpp"
+
+#include <openrts/signalling/chain.hpp>
+
+#include <span>
+#include <vector>
+
+namespace openrts::signalling {
+
+// What the walks look at: the line, its state and, in the World itself, the field of the tick. A console has no
+// field: where a condition asks it, the walk tells the sink that it is not seen from here (Sink::unseen).
+struct Scene {
+    const Infrastructure& in;
+    const State& st;
+    const World::Impl* field = nullptr;
+
+    [[nodiscard]] bool occupied(const SectionId id) const { return st.sections[ix(id)].occupancy != Occupancy::free; }
+    [[nodiscard]] ObjectRef route_of(const RouteInstanceId id) const {
+        const auto* inst = st.instance(id);
+        return inst ? ref(inst->route) : ObjectRef{};
+    }
+    [[nodiscard]] bool semi_automatic(const StretchId stretch, const std::uint8_t track) const {
+        return stretch != StretchId::none && ix(stretch) < in.stretches.size() && track < in.at(stretch).tracks.size() &&
+               in.at(stretch).tracks[track].semi_automatic;
+    }
+    // The station trains running `dir` come to.
+    [[nodiscard]] StationId receives(const StretchId stretch, const int dir) const { return dir > 0 ? in.at(stretch).b : in.at(stretch).a; }
+    [[nodiscard]] SectionId past(const SignalId entry) const { return entry == SignalId::none ? SectionId::none : in.at(entry).behind; }
+    // The permission «Выезд за входной» that stands over a stretch's track; null: none.
+    [[nodiscard]] const RouteInstance* beyond_over(const StretchId stretch, const std::uint8_t track, const RouteInstanceId but) const {
+        if (stretch == StretchId::none) return nullptr;
+        for (const auto& inst : st.routes) {
+            if (inst.id == but || inst.phase == Phase::waiting) continue;
+            const auto& r = in.at(inst.route);
+            if (!r.beyond_entry) continue;
+            const auto sec = past(r.end_signal);
+            if (sec != SectionId::none && in.at(sec).stretch == stretch && in.at(sec).stretch_track == track) return &inst;
+        }
+        return nullptr;
+    }
+    // How many of a shunting route's sections are to be free for it, from its signal: the first one, and where
+    // that is a throat's part with no switch (Section::plain) the switch's section it was cut off.
+    [[nodiscard]] std::size_t first_sections(const Route& r) const {
+        return r.sections.size() > 1 && in.at(r.sections.front()).plain() ? 2 : std::min<std::size_t>(r.sections.size(), 1);
+    }
+};
+
+inline Scene World::Impl::scene() const { return {in, st, this}; }
+
+struct FirstUnmet {
+    static constexpr bool collects = false;
+    Reason& why;
+    bool operator()(const bool met, const ReasonCode code, const ObjectRef& subject, const ObjectRef& by = {}, const bool waits = false) {
+        if (!met) why = Reason{code, subject, by, -1, waits};
+        return met;
+    }
+    static bool unseen(ReasonCode, const ObjectRef&) { return true; }
+};
+struct EveryUnmet {
+    static constexpr bool collects = false;
+    std::vector<Reason>& reasons;
+    bool operator()(const bool met, const ReasonCode code, const ObjectRef& subject, const ObjectRef& by = {}, const bool waits = false) {
+        if (!met) reasons.push_back(Reason{code, subject, by, -1, waits});
+        return true;
+    }
+    static bool unseen(ReasonCode, const ObjectRef&) { return true; }
+};
+
+// A move that has gone by its route: does it still keep others off the track it leads onto (commands.cpp).
+[[nodiscard]] bool let_track_go(const Route& r, const RouteInstance& inst);
+
+// What a semi-automatic block has against the departure of route `r`; `inst`: its instance, null before it is set.
+template <class Sink> bool by_line_block(const Scene& c, const Route& r, const RouteInstance* const inst, Sink& sink) {
+    const auto& t = c.st.stretches[ix(r.stretch)][r.stretch_track];
+    const auto subject = ref(r.stretch, r.stretch_track);
+    const int way = r.end_dir();
+    // Its signal has opened by the consent and burns: the block is this departure's own.
+    const bool own = inst && inst->signal_open && t.dir == way && (t.block == LineBlock::sent || t.block == LineBlock::running);
+    if (!own) {
+        if (t.taken()) return sink(false, ReasonCode::waits_arrival, subject, ref(c.receives(r.stretch, t.dir)), true);
+        if (!t.consent_for(way)) return sink(false, ReasonCode::no_consent, subject, ref(c.receives(r.stretch, way)), true);
+        // A train that stands there without the block (put on the track, or lost on it).
+        for (const auto sec : c.in.at(r.stretch).tracks[r.stretch_track].sections)
+            if (c.occupied(sec)) return sink(false, ReasonCode::stretch_occupied, subject, ref(sec), true);
+    }
+    return sink(true, ReasonCode::no_consent, subject, ref(c.receives(r.stretch, way)));
+}
+
+// The other side of a diamond crossing (Infrastructure::crossings) on the route's way, with a train on it.
+template <class Sink> bool by_crossing_train(const Scene& c, const RouteId id, Sink& sink) {
+    const auto passes = c.in.crossings_of(id);
+    if (passes.empty()) return true;
+    if (!c.field) {
+        // The state has whole sections: one that is free has no train on its part of the crossing either.
+        for (const auto& p : passes)
+            for (const auto e : c.in.crossings[p.crossing].sides[p.side == 0 ? 1 : 0])
+                if (c.occupied(c.in.edges[e].section)) return sink.unseen(ReasonCode::section_occupied, ref(c.in.edges[e].section));
+        return sink(true, ReasonCode::section_occupied, ObjectRef{});
+    }
+    const auto sec = c.field->crossing_train(id);
+    return sink(sec == SectionId::none, ReasonCode::section_occupied, sec == SectionId::none ? ObjectRef{} : ref(sec), ObjectRef{}, true);
+}
+
+// The level crossings the signal of a set route waits for: with a train before it, those of the station that are not
+// closed yet, on the route and between the train and the signal. An open signal waits for none.
+template <class Sink> bool by_roads(const Scene& c, const RouteInstance& inst, Sink& sink) {
+    if (c.in.road_crossings.empty()) return true;
+    const auto& start = c.in.at(c.in.at(inst.route).start);
+    const bool asks = !inst.signal_open && start.behind != SectionId::none && c.occupied(start.behind);
+    if (!asks && !Sink::collects) return true;
+    const bool known = c.st.road_crossings.size() == c.in.road_crossings.size(); // an older console's state has none
+    const auto closed = [&](const RoadId id) { return c.st.road_crossings[ix(id)].state == RoadState::closed; };
+    for (const auto& pass : c.in.roads_of(inst.route)) {
+        if (c.in.at(pass.road).station == StationId::none) continue;
+        if (!(known ? sink(!asks || closed(pass.road), ReasonCode::crossing_closing, ref(pass.road), ObjectRef{}, true)
+                    : sink.unseen(ReasonCode::crossing_closing, ref(pass.road)))) return false;
+    }
+    if (!asks) return true;
+    // Between the train and the signal.
+    for (std::size_t i = 0; i < c.in.road_crossings.size(); ++i) {
+        const auto id = static_cast<RoadId>(i);
+        for (const auto& p : c.in.road_crossings[i].places) {
+            if (c.in.edges[p.edge].section != start.behind || c.in.at(id).station == StationId::none || (known && closed(id))) continue;
+            if (!known || !c.field) {
+                if (!sink.unseen(ReasonCode::crossing_closing, ref(id))) return false;
+            } else if (!sink(!c.field->road_approached(c.in.road_crossings[i], p, start.dir), ReasonCode::crossing_closing, ref(id), ObjectRef{}, true)) return false;
+        }
+    }
+    return true;
+}
+
+// What a route is locked by: `self`, its own instance when it waits already; an invitation's (`invitation`) looks at
+// neither the occupancy nor the first block section.
+template <class Sink> bool to_lock(const Scene& c, const Route& r, const bool invitation, const RouteInstanceId self, Sink& sink) {
+    const auto& in = c.in;
+    const auto& st = c.st;
+    if (!sink(!st.signals[ix(r.start)].blocked, ReasonCode::signal_blocked, ref(r.start))) return false;
+    // A route its train has used, or one being cancelled, does not hold the signal, only the sections and
+    // switches it still has: those are looked at below, one by one (rules 17).
+    if (const auto* other = st.from_signal(in, r.start);
+        other && other->id != self && other->phase != Phase::closed_by_train && other->phase != Phase::cancelling) {
+        // Nothing else matters: its sections are that route's own.
+        return sink(false, ReasonCode::route_already_set, ref(other->route), ref(r.start));
+    }
+    for (std::size_t i = 0; i < r.sections.size(); ++i) {
+        const auto sec = r.sections[i];
+        const auto& s = st.sections[ix(sec)];
+        const bool free = s.locked_by == RouteInstanceId::none || s.locked_by == self;
+        if (!sink(free, ReasonCode::section_locked, ref(sec), free ? ObjectRef{} : c.route_of(s.locked_by), !free)) return false;
+        if (!sink(!s.blocked, ReasonCode::section_blocked, ref(sec))) return false;
+        if (r.kind == RouteKind::train && !sink(!s.closed, ReasonCode::track_closed, ref(sec))) return false;
+        // A train route: free to its end; a shunting one: its first section; an invitation: as it is.
+        if (!invitation && (r.kind == RouteKind::train || i < c.first_sections(r)) &&
+            !sink(s.occupancy == Occupancy::free, ReasonCode::section_occupied, ref(sec), ObjectRef{}, true)) return false;
+    }
+    // A route onto the same track from the other end, a reception onto the track a shunting move leads to.
+    bool against = false;
+    if (r.destination != SectionId::none) {
+        if (!r.track_end) {
+            const auto& d = st.sections[ix(r.destination)];
+            if (d.locked_by != RouteInstanceId::none && d.locked_by != self) {
+                against = true;
+                if (!sink(false, ReasonCode::conflicting_route, c.route_of(d.locked_by), ObjectRef{}, true)) return false;
+            }
+        }
+        for (const auto& other : st.routes) {
+            if (other.id == self || other.phase == Phase::waiting) continue;
+            const auto& o = in.at(other.route);
+            if (o.destination != r.destination || o.end_dir() == r.end_dir() || st.sections[ix(r.destination)].locked_by == other.id || let_track_go(o, other)) continue;
+            against = true;
+            if (!sink(false, ReasonCode::conflicting_route, ref(other.route), ObjectRef{}, true)) return false;
+        }
+    }
+    for (const auto& w : r.switches) {
+        const auto& s = st.switches[ix(w.sw)];
+        const auto& def = in.at(w.sw);
+        if (s.locked_by != RouteInstanceId::none && s.locked_by != self && s.minus != w.minus) {
+            if (!sink(false, ReasonCode::switch_locked, ref(w.sw), c.route_of(s.locked_by), true)) return false;
+            continue;
+        }
+        if (s.position == Position::lost) {
+            if (!sink(false, ReasonCode::switch_no_control, ref(w.sw))) return false;
+            continue;
+        }
+        if (s.minus != w.minus) { // else it is there, or going there
+            // The crossover's other switch locked the other way holds this one too.
+            if (def.pair != SwitchId::none) {
+                const auto& p = st.switches[ix(def.pair)];
+                if (p.locked_by != RouteInstanceId::none && p.locked_by != self && p.minus != w.minus) {
+                    if (!sink(false, ReasonCode::switch_locked, ref(def.pair), c.route_of(p.locked_by), true)) return false;
+                    continue;
+                }
+            }
+            if (s.blocked || s.local) {
+                if (!sink(false, s.blocked ? ReasonCode::switch_blocked : ReasonCode::switch_local, ref(w.sw))) return false;
+                continue;
+            }
+            if (c.occupied(def.section)) {
+                if (!sink(false, ReasonCode::switch_occupied, ref(w.sw), ref(def.section), !invitation)) return false;
+                continue;
+            }
+        }
+        if (!sink(true, ReasonCode::switch_locked, ref(w.sw))) return false;
+    }
+    // A diamond crossing is one route's at a time: a route over its other side that still locks its section there is
+    // a conflicting one, as one onto the same track from the other end is; a train on the other side holds it as a
+    // train on a section of the route would.
+    if (&r >= in.routes.data() && &r < in.routes.data() + in.routes.size()) {
+        const auto id = static_cast<RouteId>(&r - in.routes.data());
+        const auto mine = in.crossings_of(id);
+        if (!mine.empty())
+            for (const auto& other : st.routes) {
+                if (other.id == self || other.phase == Phase::waiting) continue;
+                bool holds = false;
+                for (const auto& p : mine)
+                    for (const auto& q : in.crossings_of(other.route))
+                        if (q.crossing == p.crossing && q.side != p.side)
+                            for (const auto sec : q.sections) holds = holds || st.sections[ix(sec)].locked_by == other.id;
+                if (!holds) continue;
+                against = true;
+                if (!sink(false, ReasonCode::conflicting_route, ref(other.route), ObjectRef{}, true)) return false;
+            }
+        if (!invitation && !by_crossing_train(c, id, sink)) return false;
+    }
+    if (!against && !sink(true, ReasonCode::conflicting_route, ObjectRef{})) return false;
+    if (r.cls != RouteClass::departure || r.stretch == StretchId::none) return true;
+    const auto& t = st.stretches[ix(r.stretch)][r.stretch_track];
+    if (c.semi_automatic(r.stretch, r.stretch_track)) {
+        // A signal that has opened by its consent is opened once: `self` is looked at by to_open.
+        if (!by_line_block(c, r, self == RouteInstanceId::none ? nullptr : st.instance(self), sink)) return false;
+    } else if (t.changing_until != 0) {
+        if (!sink(false, ReasonCode::stretch_changing, ref(r.stretch, r.stretch_track), ObjectRef{}, true)) return false;
+    } else if (!sink(t.dir == r.end_dir(), ReasonCode::stretch_direction, ref(r.stretch, r.stretch_track), ObjectRef{}, true)) return false;
+    // A shunting move is let out onto that track past an entry signal: no train goes there.
+    if (const auto* out = c.beyond_over(r.stretch, r.stretch_track, self))
+        if (!sink(false, ReasonCode::beyond_permitted, ref(in.at(out->route).end_signal), ObjectRef{}, true)) return false;
+    // The first block section past the exit signal is the departure's own condition (rules 10; the
+    // dispatchers among the testers: with it occupied the route «не должен замыкаться»): before, the
+    // route was locked and its signal waited closed. An invitation is given as it is. The first one occupied says it.
+    if (!invitation && r.kind == RouteKind::train)
+        for (const auto sec : r.block) {
+            const bool free = !c.occupied(sec);
+            if (!sink(free, ReasonCode::block_occupied, ref(sec), ObjectRef{}, true)) return false;
+            if (!free) break;
+        }
+    return true;
+}
+
+// What the signal of a locked route opens by, and is kept open by.
+template <class Sink> bool to_open(const Scene& c, const RouteInstance& inst, Sink& sink) {
+    const auto& in = c.in;
+    const auto& st = c.st;
+    const auto& r = in.at(inst.route);
+    const auto& start = st.signals[ix(r.start)];
+    if (!sink(!start.blocked, ReasonCode::signal_blocked, ref(r.start))) return false;
+    if (!sink(start.fault != LampFault::permissive, ReasonCode::signal_fault, ref(r.start))) return false;
+    for (const auto& w : r.switches)
+        if (!sink(st.switches[ix(w.sw)].position == (w.minus ? Position::minus : Position::plus), ReasonCode::switch_no_control, ref(w.sw))) return false;
+    // The whole way before the train is locked by this route: a section the artificial release has taken out
+    // of it, or is taking out, closes the signal (rules 15). Behind a shunting move the sections go by themselves.
+    bool passed = r.kind == RouteKind::shunting;
+    for (std::size_t k = 0; k < r.sections.size() && k < inst.progress.size(); ++k) {
+        const auto sec = r.sections[k];
+        if (inst.progress[k] >= 2) {
+            if (passed && inst.progress[k] == 2) continue;
+            passed = false;
+            if (!sink(false, ReasonCode::not_locked, ref(sec))) return false;
+            continue;
+        }
+        passed = false;
+        if (!sink(st.sections[ix(sec)].release_at == 0, ReasonCode::release_running, ref(sec))) return false;
+    }
+    if (r.locks_destination())
+        if (const auto& track = st.sections[ix(r.destination)]; track.locked_by == inst.id)
+            if (!sink(track.release_at == 0, ReasonCode::release_running, ref(r.destination))) return false;
+    const bool in_use = !inst.progress.empty() && inst.progress[0] != 0;
+    if (r.kind == RouteKind::train) {
+        for (const auto sec : r.sections)
+            if (!sink(!c.occupied(sec), ReasonCode::section_occupied, ref(sec), ObjectRef{}, true)) return false;
+    } else if (!in_use) {
+        for (std::size_t k = 0; k < c.first_sections(r); ++k)
+            if (!sink(!c.occupied(r.sections[k]), ReasonCode::section_occupied, ref(r.sections[k]), ObjectRef{}, true)) return false;
+    }
+    // A train come onto the other track of a diamond crossing on the way.
+    if ((r.kind == RouteKind::train || !in_use) && !by_crossing_train(c, inst.route, sink)) return false;
+    if (r.cls == RouteClass::departure && r.stretch != StretchId::none) {
+        const auto& t = st.stretches[ix(r.stretch)][r.stretch_track];
+        if (c.semi_automatic(r.stretch, r.stretch_track)) {
+            if (!by_line_block(c, r, &inst, sink)) return false;
+        } else if (t.changing_until != 0) {
+            if (!sink(false, ReasonCode::stretch_changing, ref(r.stretch, r.stretch_track), ObjectRef{}, true)) return false;
+        } else if (!sink(t.dir == r.end_dir(), ReasonCode::stretch_direction, ref(r.stretch, r.stretch_track), ObjectRef{}, true)) return false;
+        for (const auto sec : r.block)
+            if (!sink(!c.occupied(sec), ReasonCode::block_occupied, ref(sec), ObjectRef{}, true)) return false;
+    }
+    return by_roads(c, inst, sink);
+}
+
+// Its switches lie and it is locked: its signal may be open.
+[[nodiscard]] inline bool standing(const RouteInstance& inst) noexcept { return inst.phase == Phase::locked_full || inst.phase == Phase::open; }
+// Closed by a condition that was lost: with all of them met again it opens by «Повторное открытие» alone.
+[[nodiscard]] inline bool waits_for_reopening(const RouteInstance& inst) noexcept { return inst.needs_reopen && !inst.auto_working; }
+// The signals of a compound route open from the far one to the near one: the route after this one whose switches still go; null: none.
+[[nodiscard]] inline const RouteInstance* goes_before(const Scene& c, const RouteInstance& inst) {
+    if (inst.next == RouteInstanceId::none) return nullptr;
+    for (const auto id : c.st.chain(inst.next)) {
+        const auto& next = *c.st.instance(id);
+        if (next.phase != Phase::throwing) continue;
+        // Points that have lost their control are not waited for: the signal opens as the next one closed lets it.
+        for (const auto& w : c.in.at(next.route).switches)
+            if (c.st.switches[ix(w.sw)].position == Position::moving) return &next;
+    }
+    return nullptr;
+}
+// The invitation's lamp burns while the console repeats its command.
+[[nodiscard]] inline bool invitation_held(const RouteInstance& inst, const Tick now, const Settings& settings) noexcept {
+    return standing(inst) && inst.beat_at != 0 && now - inst.beat_at <= settings.invitation_beat;
+}
+
+} // namespace openrts::signalling

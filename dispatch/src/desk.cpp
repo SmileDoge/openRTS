@@ -5,6 +5,7 @@
 
 #include "line_block.hpp"
 #include <openrts/dispatch/sounds.hpp>
+#include <openrts/dispatch/why_block.hpp>
 
 #include <openrts/signalling/reasons.hpp>
 #include <openrts/signalling/variants.hpp>
@@ -405,6 +406,23 @@ std::optional<diagram::Pick> Desk::pick_of(const sg::ObjectRef& object) const {
     default: break;
     }
     return std::nullopt;
+}
+
+bool Desk::can_show(const sg::ObjectRef& object) const {
+    const auto& in = client_.infra();
+    if (object.kind == sg::ObjectRef::route) return object.id < in.routes.size() && in.routes[object.id].station == station_;
+    return pick_of(object).has_value();
+}
+
+void Desk::show_object(const sg::ObjectRef& object) {
+    if (!selected_ || !can_show(object)) return;
+    if (why_shown_ && why_shown_->first == *selected_ && why_shown_->second == object) why_shown_.reset();
+    else why_shown_ = std::pair{*selected_, object};
+}
+
+std::optional<sg::ObjectRef> Desk::object_shown() const {
+    if (!why_shown_ || !selected_ || !(why_shown_->first == *selected_)) return std::nullopt;
+    return why_shown_->second;
 }
 
 // ------------------------------------------------------------ the answers
@@ -930,6 +948,11 @@ void Desk::act(const std::string& action) {
         report_asked = *key_of_signal;
         return;
     }
+    if (action == why_toggle) {
+        why_open_ = !why_open_;
+        return;
+    }
+    if (const auto object = why_object(action)) return show_object(*object);
     if (action == "desk.accept:1") return send(sg::AcceptControl{station_, true});
     if (action == "desk.accept:0") return send(sg::AcceptControl{station_, false});
     if (action == "desk.request:1") return send(sg::RequestControl{station_, true});
@@ -1395,6 +1418,11 @@ void Desk::build_state() {
                               [](const auto&) {}},
                    *pending_.command);
     if (hold_) mark(sg::ref(hold_->signal));
+    if (const auto object = object_shown()) {
+        if (object->kind == sg::ObjectRef::route)
+            for (const auto sec : in.at(static_cast<sg::RouteId>(object->id)).sections) mark(sg::ref(sec));
+        else mark(*object);
+    }
 
     // A route being picked: its possible ends, the path it would take.
     const bool picking = pending_.start != sg::SignalId::none && !pending_.command;
@@ -1947,13 +1975,6 @@ void Desk::build_object() {
             prop(tr("Route"), std::move(text));
             if (inst->phase == sg::Phase::cancelling)
                 prop(tr("Cancel"), trf("time delay, %s left", countdown(inst->timer_until, client_.clock.tick).c_str()), Tone::release);
-            if (inst->phase == sg::Phase::waiting || inst->phase == sg::Phase::locked_full)
-                if (auto why = sg::describe(inst->why, in, &st); !why.empty()) {
-                    // How long the crossing it waits for is closing yet.
-                    if (inst->why.code == sg::ReasonCode::crossing_closing && inst->why.subject.kind == sg::ObjectRef::road && inst->why.subject.id < st.road_crossings.size())
-                        why += " · " + countdown(st.road_crossings[inst->why.subject.id].closed_at, client_.clock.tick);
-                    prop(tr("Why closed"), std::move(why), Tone::warn);
-                }
         } else {
             prop(tr("Route"), tr("none is set"));
         }
@@ -1964,6 +1985,9 @@ void Desk::build_object() {
         if (s.blocked) prop(tr("Blocking"), tr("blocked: no route from it"), Tone::blocked);
         if (s.fault != sg::LampFault::none)
             prop(tr("Fault"), s.fault == sg::LampFault::red ? tr("the red lamp has burnt out") : tr("a permissive lamp has burnt out"), Tone::error);
+        // By the state the console has: a server of any age is asked for nothing. The review says it itself.
+        if (!view_only)
+            for (auto& block : why_blocks(sg::explain(in, st, id), {why_open_, object_shown(), [&](const sg::ObjectRef& object) { return can_show(object); }})) more.push_back(std::move(block));
         if (!g.lenses.empty() && !view_only) { // (the review draws both signallings' lights itself)
             Block heading;
             heading.kind = "heading";

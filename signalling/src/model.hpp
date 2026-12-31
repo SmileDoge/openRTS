@@ -38,6 +38,8 @@ struct WorldCopy {
     std::vector<Confirmation> confirmations;
 };
 
+struct Scene; // conditions.hpp: the walks of what a route is locked by, what its signal opens by
+
 struct World::Impl {
     std::shared_ptr<const Infrastructure> infra;
     const Infrastructure& in;
@@ -68,9 +70,8 @@ struct World::Impl {
     // By diamond crossing and side (Infrastructure::crossings, crossing * 2 + side): the section of an
     // edge of it a train is on this tick; none: no train on that side. From the field, not the state.
     std::vector<SectionId> crossing_busy;
-    // A diamond crossing on the route's way whose other side is another route's or has a train on it.
-    void crossing_obstacles(const Route& route, RouteId id, bool invitation, RouteInstanceId self, std::vector<Reason>& reasons) const;
-    [[nodiscard]] SectionId crossing_train(const Route& route, RouteId id) const; // the other side's section a train is on, or none
+    // Of a diamond crossing on the route's way: the other side's section a train is on, or none.
+    [[nodiscard]] SectionId crossing_train(RouteId id) const;
 
     // road_crossings.cpp: the level crossings. Where the trains lie this tick, from the field, not the state;
     // which edges have one.
@@ -90,8 +91,6 @@ struct World::Impl {
     [[nodiscard]] RouteInstanceId road_route(RoadId road) const;
     [[nodiscard]] bool before_signal(SignalId signal) const; // the section before it is occupied
     [[nodiscard]] bool road_wanted(RoadId road) const;       // something but the directive keeps it closed
-    // The level crossing on the route that is not closed yet with a train before its signal; none: nothing to wait for.
-    [[nodiscard]] RoadId road_waits(const RouteInstance& instance) const;
 
     // world.cpp
     void field(const Field& field);
@@ -101,23 +100,17 @@ struct World::Impl {
     bool step_instance(RouteInstance& instance); // true: it has ended
     void release(RouteInstance& instance, std::size_t index);
     void unlock_all(RouteInstance& instance);
-    // How many of a shunting route's sections are to be free for it, from its signal: the first one, and where
-    // that is a throat's part with no switch (Section::plain) the switch's section it was cut off.
-    [[nodiscard]] std::size_t first_sections(const Route& r) const {
-        return r.sections.size() > 1 && in.at(r.sections.front()).plain() ? 2 : std::min<std::size_t>(r.sections.size(), 1);
-    }
     // The signal by which the move of a shunting route has turned back and left it, wholly past that
     // signal (rules 16); none: it has not.
     [[nodiscard]] SignalId turned_back_by(const RouteInstance& instance) const;
     void start_throw(SwitchId id, bool minus);
     [[nodiscard]] bool invitation_out(const Route& r) const; // an exit signal's invitation is given onto its stretch
-    [[nodiscard]] bool may_open(const RouteInstance& instance, Reason& why) const;
-    // The signals of a compound route open from the far one to the near one: the switches of a route after this one still go.
-    [[nodiscard]] bool waits_for_next(const RouteInstance& instance) const;
+    [[nodiscard]] Scene scene() const; // what the walks of the conditions look at: all of it
     // An instance leaves the list: of a compound route, the one before it is linked to the one after it.
     void unlink(RouteInstanceId id, RouteInstanceId next);
 
     // commands.cpp
+    // Every condition the route is not locked by now (conditions.hpp, to_lock).
     void check(const Route& route, bool invitation, RouteInstanceId self, std::vector<Reason>& reasons) const;
     [[nodiscard]] const Route* find_route(SignalId start, const RouteEnd& end, RouteKind kind) const;
     [[nodiscard]] const Route* find_route(const SetRoute& request) const; // by its way's own number when it names one
@@ -150,7 +143,6 @@ struct World::Impl {
     [[nodiscard]] bool unattended(StationId station) const; // nobody sits there: the server answers for it
     [[nodiscard]] StationId receives(StretchId stretch, int dir) const; // the station trains running `dir` come to
     [[nodiscard]] bool leaves_onto(const RouteInstance& instance, StretchId stretch, std::uint8_t track) const; // a departure set onto it
-    [[nodiscard]] std::optional<Reason> block_against(const Route& route, const RouteInstance* instance) const;
     void block_conditions(const SendBlockSignal& c, std::vector<Reason>& reasons, std::vector<Reason>& effects) const;
     void block_signal(const SendBlockSignal& c, const Command& command);
     void give_consent(StretchId stretch, std::uint8_t track, int way);

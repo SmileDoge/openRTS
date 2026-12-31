@@ -72,6 +72,11 @@ public:
     [[nodiscard]] std::string key_of(const diagram::Pick& pick) const { return key(pick.key); }
     // Chooses an object as a click with no directive would (a host's start-up option).
     void select(const diagram::Pick& pick) { selected_ = pick; }
+    // "Why so?" of a signal (why_block.hpp): may the diagram show this object, and marks it there (again: no more)
+    // while the signal chosen now is.
+    [[nodiscard]] bool can_show(const signalling::ObjectRef& object) const;
+    void show_object(const signalling::ObjectRef& object);
+    [[nodiscard]] std::optional<signalling::ObjectRef> object_shown() const;
     // A card that is no object of the diagram (a mark of the graph) in the «Объект» panel: its title
     // and its words in full, until an object is chosen.
     void show_note(std::string title, std::string text) {
@@ -237,6 +242,8 @@ private:
     std::optional<Notice> notice_;
     bool show_blockers_ = false;
     std::optional<diagram::Pick> selected_;
+    bool why_open_ = false; // "Why so?": the conditions are unfolded
+    std::optional<std::pair<diagram::Pick, signalling::ObjectRef>> why_shown_; // of which signal's card, what
     std::optional<std::pair<std::string, std::string>> note_; // show_note: a title and words
     std::optional<diagram::Pick> menu_for_;
     bool menu_open_ = false;

@@ -2,7 +2,7 @@
 // who may, what stands against each, the two steps of a responsible one, and
 // what each does.
 
-#include "model.hpp"
+#include "conditions.hpp"
 
 #include <openrts/core/hash.hpp>
 #include <openrts/ui/text.hpp>
@@ -41,6 +41,8 @@ std::string names(const std::vector<SectionId>& sections, const Infrastructure& 
     return text;
 }
 
+} // namespace
+
 // Asked of a route that does not hold the lock of the track it leads onto: has it let that track go for
 // good? It locked the track when it was set, and a train has used it since, so its signal is closed and is
 // not opened again (Reopen): the track was taken out of it by the artificial release. What is left of such
@@ -52,8 +54,6 @@ bool let_track_go(const Route& r, const RouteInstance& inst) {
     if (inst.phase != Phase::closed_by_train || r.beyond_entry || !(r.track_end || r.locks_destination())) return false;
     return inst.beyond_entered || std::any_of(inst.progress.begin(), inst.progress.end(), [](std::uint8_t p) { return p >= 2; });
 }
-
-} // namespace
 
 bool responsible(const CommandBody& body) {
     return std::visit(overloaded{[](const ArtificialRelease&) { return true; }, [](const ThrowSwitch& c) { return c.auxiliary; },
@@ -283,115 +283,11 @@ RouteChain World::Impl::find_chain(const SetRoute& c, std::vector<Reason>& reaso
 }
 
 void World::Impl::check(const Route& r, bool invitation, RouteInstanceId self, std::vector<Reason>& reasons) const {
-    const auto route_of = [&](RouteInstanceId id) {
-        const auto* inst = st.instance(id);
-        return inst ? ref(inst->route) : ObjectRef{};
-    };
-    if (st.signals[ix(r.start)].blocked) reasons.push_back(reason(ReasonCode::signal_blocked, ref(r.start)));
-    // A route its train has used, or one being cancelled, does not hold the signal, only the sections and
-    // switches it still has: those are looked at below, one by one (rules 17).
-    if (const auto* other = st.from_signal(in, r.start);
-        other && other->id != self && other->phase != Phase::closed_by_train && other->phase != Phase::cancelling) {
-        // Nothing else matters: its sections are that route's own.
-        reasons.push_back(reason(ReasonCode::route_already_set, ref(other->route), ref(r.start)));
-        return;
-    }
-    for (std::size_t i = 0; i < r.sections.size(); ++i) {
-        const auto sec = r.sections[i];
-        const auto& s = st.sections[ix(sec)];
-        if (s.locked_by != RouteInstanceId::none && s.locked_by != self)
-            reasons.push_back(reason(ReasonCode::section_locked, ref(sec), route_of(s.locked_by), true));
-        if (s.blocked) reasons.push_back(reason(ReasonCode::section_blocked, ref(sec)));
-        if (s.closed && r.kind == RouteKind::train) reasons.push_back(reason(ReasonCode::track_closed, ref(sec)));
-        // A train route: free to its end; a shunting one: its first section; an invitation: as it is.
-        if (!invitation && (r.kind == RouteKind::train || i < first_sections(r)) && s.occupancy != Occupancy::free)
-            reasons.push_back(reason(ReasonCode::section_occupied, ref(sec), {}, true));
-    }
-    // A route onto the same track from the other end, a reception onto the track a shunting move leads to.
-    if (r.destination != SectionId::none) {
-        if (!r.track_end) {
-            const auto& d = st.sections[ix(r.destination)];
-            if (d.locked_by != RouteInstanceId::none && d.locked_by != self)
-                reasons.push_back(reason(ReasonCode::conflicting_route, route_of(d.locked_by), {}, true));
-        }
-        for (const auto& other : st.routes) {
-            if (other.id == self || other.phase == Phase::waiting) continue;
-            const auto& o = in.at(other.route);
-            if (o.destination == r.destination && o.end_dir() != r.end_dir() && st.sections[ix(r.destination)].locked_by != other.id &&
-                !let_track_go(o, other))
-                reasons.push_back(reason(ReasonCode::conflicting_route, ref(other.route), {}, true));
-        }
-    }
-    for (const auto& w : r.switches) {
-        const auto& s = st.switches[ix(w.sw)];
-        const auto& def = in.at(w.sw);
-        if (s.locked_by != RouteInstanceId::none && s.locked_by != self && s.minus != w.minus) {
-            reasons.push_back(reason(ReasonCode::switch_locked, ref(w.sw), route_of(s.locked_by), true));
-            continue;
-        }
-        if (s.position == Position::lost) {
-            reasons.push_back(reason(ReasonCode::switch_no_control, ref(w.sw)));
-            continue;
-        }
-        if (s.minus == w.minus) continue; // there, or going there
-        // The crossover's other switch locked the other way holds this one too.
-        if (def.pair != SwitchId::none) {
-            const auto& p = st.switches[ix(def.pair)];
-            if (p.locked_by != RouteInstanceId::none && p.locked_by != self && p.minus != w.minus) {
-                reasons.push_back(reason(ReasonCode::switch_locked, ref(def.pair), route_of(p.locked_by), true));
-                continue;
-            }
-        }
-        if (s.blocked) reasons.push_back(reason(ReasonCode::switch_blocked, ref(w.sw)));
-        else if (s.local) reasons.push_back(reason(ReasonCode::switch_local, ref(w.sw)));
-        else if (occupied(def.section)) reasons.push_back(reason(ReasonCode::switch_occupied, ref(w.sw), ref(def.section), !invitation));
-    }
-    if (&r >= in.routes.data() && &r < in.routes.data() + in.routes.size())
-        crossing_obstacles(r, static_cast<RouteId>(&r - in.routes.data()), invitation, self, reasons);
-    if (r.cls == RouteClass::departure && r.stretch != StretchId::none) {
-        const auto& t = st.stretches[ix(r.stretch)][r.stretch_track];
-        if (semi_automatic(r.stretch, r.stretch_track)) {
-            // A signal that has opened by its consent is opened once: `self` is looked at by may_open.
-            const auto* own = self == RouteInstanceId::none ? nullptr : st.instance(self);
-            if (const auto against = block_against(r, own)) reasons.push_back(*against);
-        } else if (t.changing_until != 0) reasons.push_back(reason(ReasonCode::stretch_changing, ref(r.stretch, r.stretch_track), {}, true));
-        else if (t.dir != r.end_dir()) reasons.push_back(reason(ReasonCode::stretch_direction, ref(r.stretch, r.stretch_track), {}, true));
-        // A shunting move is let out onto that track past an entry signal: no train goes there.
-        if (const auto* out = beyond_over(r.stretch, r.stretch_track, self))
-            reasons.push_back(reason(ReasonCode::beyond_permitted, ref(in.at(out->route).end_signal), {}, true));
-        // The first block section past the exit signal is the departure's own condition (rules 10; the
-        // dispatchers among the testers: with it occupied the route «не должен замыкаться»): before, the
-        // route was locked and its signal waited closed. An invitation is given as it is.
-        if (!invitation && r.kind == RouteKind::train)
-            for (const auto sec : r.block)
-                if (occupied(sec)) {
-                    reasons.push_back(reason(ReasonCode::block_occupied, ref(sec), {}, true));
-                    break;
-                }
-    }
+    EveryUnmet every{reasons};
+    to_lock(scene(), r, invitation, self, every);
 }
 
-// A diamond crossing (Infrastructure::crossings) is one route's at a time: a route over its other
-// side that still locks its section there is a conflicting one, as one onto the same track from the
-// other end is; a train on the other side holds it as a train on a section of the route would.
-void World::Impl::crossing_obstacles(const Route& r, const RouteId id, const bool invitation, const RouteInstanceId self,
-                                     std::vector<Reason>& reasons) const {
-    const auto mine = in.crossings_of(id);
-    if (mine.empty()) return;
-    for (const auto& other : st.routes) {
-        if (other.id == self || other.phase == Phase::waiting) continue;
-        bool against = false;
-        for (const auto& p : mine)
-            for (const auto& q : in.crossings_of(other.route))
-                if (q.crossing == p.crossing && q.side != p.side)
-                    for (const auto sec : q.sections) against = against || st.sections[ix(sec)].locked_by == other.id;
-        if (against) reasons.push_back(reason(ReasonCode::conflicting_route, ref(other.route), {}, true));
-    }
-    if (invitation) return;
-    if (const auto sec = crossing_train(r, id); sec != SectionId::none) reasons.push_back(reason(ReasonCode::section_occupied, ref(sec), {}, true));
-}
-
-SectionId World::Impl::crossing_train(const Route&, const RouteId id) const {
+SectionId World::Impl::crossing_train(const RouteId id) const {
     for (const auto& p : in.crossings_of(id)) {
         const auto at = static_cast<std::size_t>(p.crossing) * 2 + (p.side == 0 ? 1 : 0);
         if (at < crossing_busy.size() && crossing_busy[at] != SectionId::none) return crossing_busy[at];
@@ -399,20 +295,10 @@ SectionId World::Impl::crossing_train(const Route&, const RouteId id) const {
     return SectionId::none;
 }
 
-SectionId World::Impl::past(SignalId entry) const {
-    return entry == SignalId::none ? SectionId::none : in.at(entry).behind;
-}
+SectionId World::Impl::past(SignalId entry) const { return scene().past(entry); }
 
 const RouteInstance* World::Impl::beyond_over(StretchId stretch, std::uint8_t track, RouteInstanceId but) const {
-    if (stretch == StretchId::none) return nullptr;
-    for (const auto& inst : st.routes) {
-        if (inst.id == but || inst.phase == Phase::waiting) continue;
-        const auto& r = in.at(inst.route);
-        if (!r.beyond_entry) continue;
-        const auto sec = past(r.end_signal);
-        if (sec != SectionId::none && in.at(sec).stretch == stretch && in.at(sec).stretch_track == track) return &inst;
-    }
-    return nullptr;
+    return scene().beyond_over(stretch, track, but);
 }
 
 void World::Impl::beyond_obstacles(const Route& r, RouteInstanceId self, std::vector<Reason>& reasons) const {

@@ -116,8 +116,6 @@ constexpr TextPair texts[] = {
     {"nothing is written of it", "о нём ничего не записано"},
     {"openRTS, worked out anew", "openRTS, посчитано заново"},
     {"they differ: %s", "расходятся: %s"},
-    {"the route's script: %s", "скрипт карты: %s"},
-    {", the next one %s", ", следующий %s"},
     {"the switches lead nowhere", "стрелки никуда не ведут"},
     {"its block is taken", "блок-участок занят"},
     {"a joint is taken", "занят стык"},

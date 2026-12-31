@@ -54,6 +54,7 @@
 #include <openrts/server/server_log.hpp>
 #include <openrts/server/signalling_route_host.hpp>
 #include <openrts/server/spawn_points.hpp>
+#include <openrts/signalling/explain.hpp>
 #include <openrts/simulation/electrification.hpp>
 #include <openrts/simulation/track_traveller.hpp>
 #include <openrts/tape/files.hpp>
@@ -1041,7 +1042,27 @@ private:
             std::memset(menu_filter_, 0, sizeof menu_filter_);
             ImGui::OpenPopup("map_menu");
         }
+        shown_signal();
         map_menu();
+    }
+
+    // OPENRTS_SERVER_SIGNAL=<item of the track database> (automated captures): that signal's menu open on the map,
+    // its "Why so?" unfolded.
+    void shown_signal() {
+        static const char* const given = std::getenv("OPENRTS_SERVER_SIGNAL");
+        const auto* signals = given ? s_.route().signals() : nullptr;
+        if (!signals || frames_ < 3) return;
+        const auto item = static_cast<std::uint32_t>(std::strtoul(given, nullptr, 10));
+        const auto head = std::find_if(signals->heads().begin(), signals->heads().end(), [&](const auto& h) { return h.track_item == item && h.placed; });
+        if (head == signals->heads().end()) return;
+        if (!ImGui::IsPopupOpen("map_menu")) {
+            if (const auto at = s_.route().network().point(head->node, head->offset)) map_.centre_on(*at, 1.0);
+            menu_ = {.kind = trackmap::PickKind::signal, .signal = head->object};
+            menu_point_ = menu_exit_ = 0;
+            ImGui::OpenPopup("map_menu");
+        }
+        why_shown_ = true;
+        ImGui::SetNextWindowPos({ImGui::GetIO().DisplaySize.x * 0.3f, ImGui::GetIO().DisplaySize.y * 0.25f});
     }
 
     // ---- placing a consist: seen on the map first, put when confirmed ----
@@ -1330,6 +1351,39 @@ private:
         if (std::hypot(front.x - rear.x, front.y - rear.y) < 3.0f) rear = map_.screen(placing_.cars.back().second);
         trackmap::draw_direction_arrow(draw, front, rear, IM_COL32(255, 120, 0, 255), outline, std::clamp(width * 2.2f, 18.0f, 30.0f));
         draw->AddText(ImVec2(front.x + 10.0f, front.y + 8.0f), trouble ? IM_COL32(200, 0, 0, 255) : IM_COL32(0, 0, 0, 255), placing_.consist.c_str());
+    }
+
+    // Why a signal shows that, in its menu (signalling/explain.hpp): the interlocking's conditions where one runs on
+    // the route, and what is known of what the route's own script went by.
+    void why_menu(const std::uint32_t item) {
+        auto* signals = s_.route().signals();
+        const auto script = signals ? server::script_why(*signals, item) : std::nullopt;
+        auto* host = s_.signalling_route();
+        const auto native = host ? host->map_why(item) : std::nullopt;
+        if (why_shown_) ImGui::OpenPopup(tr("Why so?"));
+        if (!ImGui::BeginMenu(tr("Why so?"), script || native)) return;
+        const auto show = [](const std::string& summary, const std::vector<signalling::WhyLine>& lines) {
+            using signalling::Verdict;
+            const float width = 34.0f * ImGui::GetFontSize();
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
+            ImGui::TextUnformatted(summary.c_str());
+            for (const auto& l : lines) {
+                const float from = ImGui::GetCursorPosX();
+                const auto colour = l.verdict == Verdict::met ? ImVec4(0.32f, 0.79f, 0.46f, 1.0f) : l.verdict == Verdict::unmet ? ImVec4(0.94f, 0.36f, 0.32f, 1.0f) : ImVec4(0.92f, 0.73f, 0.30f, 1.0f);
+                if (l.verdict != Verdict::note) ImGui::TextColored(colour, "%s", l.verdict == Verdict::met ? "+" : l.verdict == Verdict::unmet ? "−" : "?");
+                else ImGui::TextUnformatted(" ");
+                ImGui::SameLine(from + 1.2f * ImGui::GetFontSize());
+                ImGui::TextUnformatted((std::string(signalling::part_text(l.part)) + ": " + l.text).c_str());
+            }
+            ImGui::PopTextWrapPos();
+        };
+        if (native) {
+            ImGui::TextDisabled("%s", tr("Interlocking"));
+            show(native->summary, native->lines);
+        }
+        if (native && script) ImGui::Separator();
+        if (script) show(script->summary, script->lines);
+        ImGui::EndMenu();
     }
 
     // The consists to put at a place, in the map's menu: the one picked in
@@ -2033,7 +2087,9 @@ private:
             if (!item) break;
             const auto name = map_.signal_name(menu_.signal);
             const auto heading = (name.empty() ? std::string() : name + ": ") + game.signal_report(*item);
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 34.0f * ImGui::GetFontSize());
             ImGui::TextDisabled("%s", heading.c_str());
+            ImGui::PopTextWrapPos();
             // The interlocking on the route (--signalling-route): its routes from this signal, the commands
             // the dispatchers' consoles give.
             if (auto* host = s_.signalling_route())
@@ -2050,6 +2106,7 @@ private:
                     if (ImGui::MenuItem(tr("Interlocking: cancel the route"), nullptr, false, !sig->set.empty())) report(true, host->map_cancel(*item), {});
                     ImGui::Separator();
                 }
+            why_menu(*item);
             if (ImGui::BeginMenu(tr("Set the aspect"))) {
                 for (int a = 0; a <= 7; ++a) {
                     const auto aspect = static_cast<formats::SignalAspect>(a);
@@ -4242,6 +4299,7 @@ private:
     char spawn_name_[96]{};
     char spawn_consists_[128]{};
     trackmap::Pick menu_;
+    bool why_shown_ = false; // shown_signal
     // The map's "Задать маршрут" mode: the train, what is asked so far, the
     // way it would take (renewed when asked or every second).
     struct RouteEdit {

@@ -31,7 +31,9 @@
 #include <openrts/server/transport.hpp>
 #include <openrts/signalling/case_file.hpp>
 #include <openrts/signalling/chain.hpp>
+#include <openrts/signalling/explain.hpp>
 #include <openrts/signalling/history.hpp>
+#include <openrts/signalling/review.hpp>
 #include <openrts/signalling/route_line.hpp>
 #include <openrts/signalling/sim/remote.hpp>
 #include <openrts/signalling/sim/room.hpp>
@@ -868,16 +870,43 @@ void run(const std::filesystem::path& root) {
                 const auto& mr = in.routes[m.route];
                 if (mr.start == pick.signal && mr.destination == r.destination && mr.kind == r.kind) same = m.route;
             }
+            // Why it shows that: the interlocking's conditions and what its own script went by, in the menu and at the server's console.
+            const auto closed = host->map_why(item);
+            check(closed && !closed->open && !closed->all_met() && !closed->summary.empty(), "with no route the menu says why " + sig.name + " is closed: " + (closed ? closed->summary : std::string()));
+            const auto by_hand = server::script_why(signals, item);
+            check(by_hand && !by_hand->summary.empty() && by_hand->lines.size() >= 3, "and what the route's script of it went by");
+            check(!host->map_why(0xfffffff0u) && !server::script_why(signals, 0xfffffff0u), "nothing at what is no signal");
             check(menu.set.empty() && same.has_value(), "its menu lists the routes from " + sig.name + " (" + std::to_string(menu.routes.size()) + "), none set");
             if (same) {
                 const auto& mr = in.routes[*same];
                 const auto said = host->map_route(*same);
                 rig.run(8.0);
-                std::cout << "signalling server: the map console: " << said << '\n';
+                std::cout << "signalling server: the map console, item " << item << ": " << said << '\n';
                 check(permissive_now(host->world().state(), pick.signal) && signals.unit_mode(pick.unit) == simulation::UnitMode::open,
                       "a route from the map console's menu opens the signal in the interlocking and in the game");
                 const auto now = host->map_signal(item);
                 check(now && now->set == mr.name, "the menu names the route that is set");
+                const auto open = host->map_why(item);
+                check(open && open->open && open->all_met(), "and why it is open: " + (open ? open->summary : std::string()));
+                const auto why = host->command({"signalling", "why", name, sig.name});
+                const auto script = server::script_why(signals, item);
+                std::cout << "signalling server: " << why << '\n';
+                check(open && why.find(open->summary) != std::string::npos && script && why.find(script->summary) != std::string::npos, "the console says the same of both");
+                check(host->command({"signalling", "why", name, "нет такого"}).find("нет такого") != std::string::npos, "no such signal: said");
+                bool quit = false;
+                check(server::run_command(game, *route, "signal " + std::to_string(item) + " why", quit).find(script ? script->summary : std::string("?")) != std::string::npos,
+                      "and of the route's script without the interlocking");
+                // A block signal of a stretch at the station, by its name.
+                const auto block = std::find_if(in.signals.begin(), in.signals.end(), [&](const sg::Signal& s) {
+                    return s.kind == sg::SignalKind::block && s.stretch != sg::StretchId::none && (in.at(s.stretch).a == pick.station || in.at(s.stretch).b == pick.station) &&
+                           in.signal(name + ":" + s.name) == sg::SignalId::none;
+                });
+                check(block != in.signals.end(), "the station has a stretch with block signals");
+                if (block != in.signals.end()) {
+                    const auto said_of = host->command({"signalling", "why", name, block->name});
+                    std::cout << "signalling server: " << said_of << '\n';
+                    check(said_of.find(sg::signal_full_name(in, static_cast<sg::SignalId>(block - in.signals.begin()))) != std::string::npos, "a stretch's block signal is found by its name");
+                }
                 // Cancelled from any map by its number, and set again.
                 std::string cancel_said;
                 for (const auto& f : game.free_routes())

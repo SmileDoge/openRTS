@@ -640,8 +640,20 @@ struct AspectTableReader {
         if (rows.size() >= 0x7FFFu || masts.size() >= 0x7FFFu) fail(tr("the aspect table has too many rules"));
         // The rules are gone through only when each of them is understood: what is missing would be told as a gap.
         if (!errors.empty()) return;
-        for (const auto& r : rows) table->rules_.push_back(r.name);
-        for (const auto& m : masts) table->masts_.push_back(m.name);
+        const auto asked = [](const Allow& allow) {
+            std::uint32_t mask = 0;
+            for (std::size_t f = 0; f < fact_count; ++f)
+                if (allow[f] != all_words(static_cast<Fact>(f))) mask |= 1u << f;
+            return mask;
+        };
+        for (const auto& r : rows) {
+            table->rules_.push_back(r.name);
+            table->rule_facts_.push_back(asked(r.allow));
+        }
+        for (const auto& m : masts) {
+            table->masts_.push_back(m.name);
+            table->mast_facts_.push_back(asked(m.allow));
+        }
         build();
         complete();
     }

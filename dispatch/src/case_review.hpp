@@ -88,6 +88,8 @@ private:
     std::unique_ptr<Desk> desk_;
     signalling::StationId station_ = signalling::StationId::none;
     signalling::SignalId signal_ = signalling::SignalId::none;
+    bool why_open_ = true; // "Why so?": its conditions are unfolded
+    bool why_game_open_ = false; // ... and what the route's script went by
     std::set<signalling::SectionId> sections_; // the signal's
     enum class Show : std::uint8_t { all, differences, commands, signals, trains };
     Show show_ = Show::all;

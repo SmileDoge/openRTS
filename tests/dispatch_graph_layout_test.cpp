@@ -29,6 +29,7 @@
 #include <openrts/dispatch/desk.hpp>
 #include <openrts/dispatch/graph.hpp>
 #include <openrts/dispatch/line_desk.hpp>
+#include <openrts/dispatch/why_block.hpp>
 #include <openrts/etsng/etsng.hpp>
 #include <openrts/signalling/graph_marks.hpp>
 #include <openrts/signalling/sim/local_session.hpp>
@@ -938,6 +939,105 @@ void test_ground_click() {
     draw();
 }
 
+// "Why so?" in a signal's card (dispatch/why_block.hpp): the conclusion with the conditions under it, unfolded by a
+// click, and a condition clicked is marked on the diagram; by the console's state alone.
+void test_why_card() {
+    auto loaded = sim::load_line(std::filesystem::path(OPENRTS_SOURCE_DIR) / "arm" / "demo" / "sim-line.json5");
+    if (!loaded.ok()) return;
+    auto scenario = loaded.line->scenario;
+    scenario.trains.clear();
+    sim::Simulator simulator(loaded.line, scenario);
+    const auto& in = simulator.infra();
+    const auto station = in.station("Берёзово");
+    sim::LocalSession session(simulator, sg::Role::dsp, station);
+    Client client(session);
+    Desk desk(client, station, loaded.line->stations[static_cast<std::size_t>(station)].layout);
+    Fonts fonts;
+    fonts.ui = ImGui::GetIO().Fonts->Fonts[0];
+    auto& io = ImGui::GetIO();
+    double time = 0.0;
+    const auto draw = [&](const int frames = 1) {
+        for (int i = 0; i < frames; ++i) {
+            client.pump();
+            desk.update();
+            ImGui::NewFrame();
+            desk.draw(fonts, time += 0.05);
+            ImGui::Render();
+        }
+    };
+    const auto run = [&](const int ticks) {
+        for (int i = 0; i < ticks; ++i) session.on_step(simulator.step());
+        draw(2);
+    };
+    draw();
+    ImGuiWindow* card = nullptr;
+    for (auto* window : ImGui::GetCurrentContext()->Windows)
+        if (std::string_view(window->Name) == object_window_name()) card = window;
+    check(card != nullptr, "the object's window is there");
+    if (!card) return;
+    ImGui::SetWindowPos(card, {0.0f, 0.0f});
+    ImGui::SetWindowSize(card, {420.0f, 900.0f});
+    ImGui::FocusWindow(card);
+    draw(3);
+    const auto root = [&]() -> const Node* {
+        for (const auto& block : desk.console.object.blocks)
+            if (block.kind == "tree" && !block.nodes.empty()) return &block.nodes.front();
+        return nullptr;
+    };
+    const auto says = [&](const std::string& icon, const std::string& words) {
+        const auto* r = root();
+        return r && std::any_of(r->children.begin(), r->children.end(), [&](const Node& n) { return n.icon == icon && n.text.find(words) != std::string::npos; });
+    };
+    // Clicked down the card, line by line, until `done`.
+    const auto press_until = [&](const auto& done) {
+        for (float y = 60.0f; y < 560.0f && !done(); y += 9.0f) {
+            io.AddMousePosEvent(200.0f, y);
+            draw(2);
+            io.AddMouseButtonEvent(0, true);
+            draw(2);
+            io.AddMouseButtonEvent(0, false);
+            draw(2);
+        }
+        return done();
+    };
+    desk.select({diagram::PickKind::signal, "Н"});
+    draw(2);
+    check(root() && root()->text == "Закрыт: маршрут не задан" && !root()->open, std::string("a signal with no route: ") + (root() ? root()->text : "no «Почему так?»"));
+    check(press_until([&] { return root() && root()->open; }), "a click on the conclusion unfolds the conditions");
+    check(says("fail", "Маршрут: от светофора не задан") && says("ok", "Лампы: исправны") && says("", "Правило: нет открытого маршрута"), "its conditions, marked");
+    desk.perform("desk.click:signal:Н");
+    desk.perform("desk.click:section:3П");
+    desk.perform("desk.confirm");
+    run(40);
+    desk.select({diagram::PickKind::signal, "Н"});
+    draw(2);
+    check(root() && root()->text.starts_with("Открыт по маршруту Н → 3П") && root()->open, std::string("open by its route: ") + (root() ? root()->text : ""));
+    check(says("ok", "Стрелки: лежат по маршруту") && says("ok", "Секции: путь приёма 3П свободен"), "with its points and sections");
+    // A section of the route occupied: the signal closes, the first line says by what.
+    sim::SimAction fault;
+    fault.object = "Берёзово:9СП";
+    simulator.act(fault);
+    run(5);
+    check(root() && root()->text.starts_with("Закрыт: секция 9СП") && says("fail", "секция 9СП"), std::string("closed by the section: ") + (root() ? root()->text : ""));
+    check(!desk.object_shown(), "nothing is marked yet");
+    check(press_until([&] { return desk.object_shown().has_value(); }), "a condition is clicked");
+    const auto shown = desk.object_shown().value_or(sg::ObjectRef{});
+    check(root() && std::any_of(root()->children.begin(), root()->children.end(), [](const Node& n) { return n.selected; }), "its line is marked");
+    check(desk.selected() == diagram::Pick{diagram::PickKind::signal, "Н"}, "the card stays the signal's");
+    desk.show_object(shown); // again: no more
+    check(!desk.object_shown(), "clicked again: not marked");
+    desk.show_object(sg::ref(in.section("Берёзово:9СП")));
+    draw(2);
+    const auto& marked = desk.console.state.selected;
+    check(std::find(marked.begin(), marked.end(), diagram::Pick{diagram::PickKind::section, "9СП"}) != marked.end(), "the section is marked on the diagram");
+    desk.select({diagram::PickKind::signal, "Ч"});
+    draw(2);
+    check(!desk.object_shown() && root() && root()->open, "another signal's card: nothing marked, unfolded still");
+    check(!why_object("desk.show:99:1:0") && !why_object("desk.show:x") && !why_object("desk.why"), "no object of an action that names none");
+    io.AddMousePosEvent(-1.0f, -1.0f);
+    draw();
+}
+
 // A level crossing on a console: its road off the tracks is the crossing under the mouse, on a track the track is; its
 // card and its menu have the directives ЗП and ОП, and the diagram shows how it is.
 void test_crossing() {
@@ -1695,6 +1795,7 @@ int main(int argc, char** argv) {
     test_cells();
     test_station_zoom();
     test_ground_click();
+    test_why_card();
     test_crossing();
     test_variant_buttons();
     test_direction(false);

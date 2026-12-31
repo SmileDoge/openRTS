@@ -930,7 +930,7 @@ the same line as the lamps.
 | the next signal | `next`: none, closed, open; `next_reduced` (its lights ask for a reduced speed); `next_red_out` |
 | the mast (`masts` alone) | `yellow`: none, one, more; `green`, `blue`, `white` |
 
-Whether a signal may open (`may_open`) is the interlocking's, and comes to the
+Whether a signal may open (`to_open`) is the interlocking's, and comes to the
 table as the fact `route`. A table cannot open what the interlocking keeps
 closed: such a rule is an error.
 
@@ -975,6 +975,62 @@ burnt-out lamps and turned stretches given by a seed. With the game's folder
 (`openrts.content.signalling_aspects`) on every installed route: every route
 set and open, with every state of the next signal, whole and burnt-out lamps
 and 72 kinds of mast, 46.9 million pictures, none different.
+
+### Why a signal shows what it shows (built 2026-12-31)
+
+`World::explain(signal)` and `explain(infrastructure, state, signal)`
+(`openrts/signalling/explain.hpp`) say why a signal shows what it shows: the
+conditions it opens by, each met or not, with its object and the train or the
+route on it, the rule of the aspect table that chose the lights, what the next
+signal shows and a conclusion in one phrase. They are for people: the
+interlocking does not ask them anything.
+
+**One code decides and explains.** The conditions are written once, as walks
+(`signalling/src/conditions.hpp`; a block signal's in
+`signalling/rules/block_signal.hpp`): `to_lock` (may the route be locked),
+`to_open` (may its signal open, and stay open), `past_block_signal`,
+`by_line_block`, `by_roads`, `by_crossing_train`, `goes_before`,
+`waits_for_reopening`, `invitation_held`. A walk tells each condition to whoever
+asked, and goes on or stops at his word:
+- the tick (`FirstUnmet`) stops at the first one not met and writes no list and
+  no text;
+- a command's reply and a waiting route (`EveryUnmet`) take those not met, in
+  the same order as ever;
+- the explanation (`EveryOne`) takes them all.
+
+So an explanation cannot say one thing while the signal does another, and a new
+condition is explained from the day it is written.
+
+**What a console does not have is said so.** A console works the explanation out
+from the state it has: nothing is asked of the server, and a server of any age
+will do. The state has whole sections and no trains' places, so of two things it
+may not know enough: a train on the very crossing of two tracks (its section is
+occupied, perhaps not there) and a road crossing a train is already on. Such a
+condition is neither met nor unmet but `unseen`, in words. In the server and in
+a case played again nothing is unseen.
+
+**The route's own signals** (`explain(GameSignal)`): their lights are chosen by
+the route's script, and why is not known. What it went by is told: its mode, does
+the way past it lead on, is its block free, what the next signal shows.
+
+**Where it is seen.** «Почему так?» in a signal's card at the ДСП's and ДНЦ's
+consoles; the block signals of the stretch's track the ДНЦ chose; the review of
+a case («Правило» and the conditions at the moment shown, and what the script
+went by); the signal's menu on the server's map; `signalling why <station>
+<signal>` and `signal <item|name> why` at the server's console. In the first
+three a condition clicked marks its object on the station's diagram.
+
+**The checks.** `openrts.signalling_why`: for each reason a route is refused,
+waits or keeps its signal closed by, and for each a block signal is closed by,
+that the right one is named with the right object, in the World and on a console,
+and that a waiting route's list is the reply the same command would get. On
+every tick, for every signal: all the conditions are met if and only if the
+signal is open. So it is on the eight recordings (13 million questions) and, by
+hand, under ten minutes of trains on Kuban, Novokuznetsk, Pavlovsk (with
+semi-automatic blocks) and Kievskij hod (45 million); a short run on Kuban is in
+`openrts.content.signalling_why`. An explanation takes 0.3 µs
+without its words and 3 µs with them. A tick of Kievskij hod, before and after:
+28 µs with no trains and 73 µs with 66 trains and 92 routes set, the same.
 
 ### The world and its phase
 
@@ -2911,7 +2967,8 @@ above, every name has its range and the section's title none, as 1.7.4's.
     automatically, hide.
 
 ![35](images/signalling/35-diag-why-closed.png)
-35. **Why a signal is closed** (35): the conditions' tree.
+35. **Why a signal is closed** (35): the conditions' tree. Built 2026-12-31
+    ("Why a signal shows what it shows").
 
 ![36](images/signalling/36-diag-inspector.png)
 36. **The interlocking inspector** (36): resources, routes, the last
@@ -6199,7 +6256,7 @@ and the login are what remains of this stage.
   switch with no control refuses the route under either rules
   (`switch_no_control`, never queued). A locked route's signal opens
   only when every switch of it, the flank ones too, stands in its
-  position with control and every section is free (`may_open`), and
+  position with control and every section is free (`to_open`), and
   closes when one of them is lost under the open signal. Such a
   route asked from a console is refused under both sets of rules and
   nothing is left of it; the server's own waits in the queue with
@@ -6748,6 +6805,7 @@ change the automation's next actions as previewed.
 | `signal_engine_test` | 3 | dirty = full; threads agree |
 | `signalling_net_test` | 4, 6 | bots on consoles; replication equals the server |
 | `server_test` (АРМ login, track lines) | 4a | a console without the route; the lines equal the server's network |
+| `signalling_why_test` | 3 | each reason named with its object; all conditions met = the signal open, at every tick |
 | `openrts-signalling` | 1a–5 | `--derive --report`, `--layout --png`, `--run <script>` |
 | render checks | 2, 5 | RTS signals unchanged; native lenses drawn |
 

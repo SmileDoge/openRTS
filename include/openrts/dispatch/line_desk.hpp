@@ -68,9 +68,14 @@ private:
     [[nodiscard]] std::optional<signalling::StationId> chosen_station() const;
     [[nodiscard]] std::optional<std::pair<signalling::StretchId, std::uint8_t>> chosen_track() const;
 
+    // The chosen track's block signals: why each shows what it shows (why_block.hpp).
+    [[nodiscard]] std::optional<Block> block_signals(signalling::StretchId stretch, std::uint8_t track) const;
+
     Client& client_;
     LineView view_;
     Console bar_;
+    bool signals_open_ = false; // that list is unfolded, and one of it
+    signalling::SignalId why_of_ = signalling::SignalId::none;
     std::vector<std::uint64_t> sent_;
     std::string notice_;
     Tone notice_tone_ = Tone::info;

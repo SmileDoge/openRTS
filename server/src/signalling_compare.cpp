@@ -189,7 +189,7 @@ struct SignallingCompare::Impl {
             const bool open = automatic || any([&](const std::uint32_t u) { return signals.unit_mode(u) == simulation::UnitMode::open || signals.unit_held(u); });
             if (open != (permit_of(native) != MastPermit::closed)) return Cause::unit;
         }
-        const auto head = masts.leading_head(w);
+        const auto head = leading_head(signals, w.units);
         if (!head) {
             if (permit_of(native) != MastPermit::closed || w.game.dark()) return Cause::way;
         } else if (s.kind == sg::SignalKind::block || permit_of(native) == MastPermit::train) {

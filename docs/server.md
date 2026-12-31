@@ -404,6 +404,7 @@ and stopped from its menu ("Traffic").
 | `junction <node> [branch] [lock\|unlock]` | thrown (refused while occupied or held by a route) or locked against players |
 | `signal <item\|name>` | the signal's unit: its mode, aspect, whether the dispatcher picked it, its defaults, its heads' types; by name when only one signal has it |
 | `signal <item\|name> <aspect>` | held at that aspect (manual, the dispatcher's: a route leaves it so), as the console's "set aspect" |
+| `signal <item\|name> why` | the same and what is known of why it shows that: its mode, does the way past it lead on, is its block free, what the next signal shows ("Why a signal shows that") |
 | `signal <item\|name> open\|auto\|close\|default` | open (its script runs until a train passes it), automatic block, closed (manual at STOP_AND_PROCEED, as unticking the console's "Открыт" / "Автоблокировка"), back to its defaults |
 | `signal type <type> <manual\|open\|auto>` | every signal with a head of that sigcfg type, as the console's switch by type |
 | `signal defaults` | every signal back to its defaults from the route database |
@@ -1993,6 +1994,27 @@ right by itself.
   state are the same all the way.
 
 Code: `server/src/signalling_compare.cpp`.
+
+### Why a signal shows that
+
+- **On the server's map**: a right click on a signal → «Почему так?». With the
+  interlocking on the route: its conditions one by one, `+` met, `−` not met, `?`
+  what is not known, the rule its lights were chosen by, and the conclusion
+  first. With it and without it: what the route's own script went by, as far as
+  it is known (which lights a script chooses, and why, is its own).
+- **At the console**: `signalling why <station> <signal>` (a block signal of a
+  stretch by the station at its end: all of that name there); without the
+  interlocking `signal <item|name> why`.
+- **In the АРМ** it is in the signal's card, for the ДНЦ in the card of a
+  stretch's track, and in the review of a case. The console works it out itself:
+  nothing new is sent, a server or a console of v0.81.0 works as it did.
+
+The checks and how it is made: native-signalling-implementation.md, "Why a
+signal shows what it shows".
+
+Code: `signalling/src/explain.cpp`, `signalling/src/conditions.hpp`,
+`dispatch/src/why_block.cpp`, `server/src/signalling_masts.cpp`
+(`script_why`).
 
 ### A wrong signal reported
 

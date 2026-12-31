@@ -4,6 +4,7 @@
 
 #include "line_block.hpp"
 #include "sheet_table.hpp"
+#include <openrts/dispatch/why_block.hpp>
 
 #include <openrts/signalling/graph_marks.hpp>
 #include <openrts/signalling/reasons.hpp>
@@ -387,11 +388,48 @@ void LineDesk::act(const std::string& action) {
             const auto id = static_cast<sg::StretchId>(b->stretch);
             send(sg::SendBlockSignal{id, static_cast<std::uint8_t>(b->track), a ? in.at(id).a : in.at(id).b, b->signal});
         }
+    } else if (action == "lined.why") {
+        signals_open_ = !signals_open_;
+    } else if (const auto of = after("lined.why:")) {
+        const auto id = in.signal(*of);
+        why_of_ = why_of_ == id ? sg::SignalId::none : id;
     } else if (const auto ids2 = after("lined.consent:")) {
         std::size_t s = 0, t = 0;
         int on = 1;
         if (pair_of(*ids2, s, t, &on) && s < in.stretches.size()) send(sg::GiveConsent{static_cast<sg::StretchId>(s), static_cast<std::uint8_t>(t), on != 0});
     }
+}
+
+std::optional<Block> LineDesk::block_signals(const sg::StretchId stretch, const std::uint8_t track) const {
+    const auto& in = client_.infra();
+    const auto& st = client_.state();
+    std::vector<sg::SignalId> list;
+    std::size_t open = 0;
+    for (const auto id : in.at(stretch).tracks[track].signals) {
+        const auto& s = in.at(id);
+        const auto shown = st.signals[ix(id)].shown;
+        // Those of the other way stand dark: the direction above says it.
+        if (s.kind != sg::SignalKind::block || s.als_only || s.through || (shown == sg::Aspect::off && st.signals[ix(id)].fault == sg::LampFault::none)) continue;
+        list.push_back(id);
+        if (sg::train_aspect(shown)) ++open;
+    }
+    if (list.empty()) return std::nullopt;
+    Node root;
+    root.text = trf("Block signals: %zu, open %zu", list.size(), open);
+    root.open = signals_open_;
+    root.action = "lined.why";
+    // As the trains meet them.
+    const auto& sections = in.at(stretch).tracks[track].sections;
+    const auto place = [&](const sg::SignalId id) { return (std::find(sections.begin(), sections.end(), in.at(id).ahead) - sections.begin()) * in.at(id).dir; };
+    std::stable_sort(list.begin(), list.end(), [&](const auto a, const auto b) { return place(a) < place(b); });
+    for (const auto id : list) {
+        const auto& s = in.at(id);
+        root.children.push_back(why_node(sg::explain(in, st, id), {why_of_ == id, {}, {}}, (s.name.empty() ? std::string(tr("no name")) : s.name) + " · ", "lined.why:" + s.key));
+    }
+    Block tree;
+    tree.kind = "tree";
+    tree.nodes.push_back(std::move(root));
+    return tree;
 }
 
 void LineDesk::perform(const std::string& action) {
@@ -544,6 +582,7 @@ void LineDesk::draw(const Fonts& fonts, const double time, const bool bar) {
             } else cards.push_back(card(Tone::info, trf("Chosen: stretch %s, track %s", stretch.name.c_str(), stretch.tracks[t->second].name.c_str()),
                                  to == sg::StationId::none ? std::string(tr("Direction: to the line's end")) : trf("Direction: towards %s", in.at(to).name.c_str()),
                                  {button_item(tr("Change its direction"), "lined.dir:" + ids)}));
+            if (auto signals = block_signals(t->first, t->second)) cards.back().children.push_back(std::move(*signals));
         }
         for (std::size_t i = 0; i < in.stations.size(); ++i) {
             const auto& s = st.stations[i];

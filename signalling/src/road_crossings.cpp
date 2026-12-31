@@ -167,21 +167,6 @@ bool World::Impl::road_wanted(const RoadId id) const {
                        [&](const RoadCrossing::Place& p) { return road_approached(road, p, +1) || road_approached(road, p, -1); });
 }
 
-RoadId World::Impl::road_waits(const RouteInstance& inst) const {
-    if (inst.signal_open || in.road_crossings.empty()) return RoadId::none;
-    const auto& start = in.at(in.at(inst.route).start);
-    if (start.behind == SectionId::none || !occupied(start.behind)) return RoadId::none;
-    const auto holds = [&](const RoadId id) { return in.at(id).station != StationId::none && st.road_crossings[ix(id)].state != RoadState::closed; };
-    for (const auto& pass : in.roads_of(inst.route))
-        if (holds(pass.road)) return pass.road;
-    // Between the train and the signal.
-    for (std::size_t i = 0; i < in.road_crossings.size(); ++i)
-        for (const auto& p : in.road_crossings[i].places)
-            if (in.edges[p.edge].section == start.behind && holds(static_cast<RoadId>(i)) && road_approached(in.road_crossings[i], p, start.dir))
-                return static_cast<RoadId>(i);
-    return RoadId::none;
-}
-
 void World::Impl::roads() {
     for (std::size_t i = 0; i < in.road_crossings.size(); ++i) {
         const auto id = static_cast<RoadId>(i);

@@ -23,6 +23,10 @@
 #include <openrts/net/placement.hpp>
 #include <openrts/net/wire.hpp>
 #include <openrts/server/packet_dump.hpp>
+#ifdef OPENRTS_SERVER_SIGNALLING
+#include <openrts/server/signalling_route_host.hpp>
+#include <openrts/signalling/explain.hpp>
+#endif
 #include <openrts/simulation/electrification.hpp>
 #include <openrts/simulation/electronic_map.hpp>
 
@@ -149,7 +153,8 @@ constexpr const char* help_text =
     "  junction <node> [branch] [lock|unlock]  throw or lock a junction (TDB node)\n"
     "  signal <item|name> [what]      a signal (TDB item, or its name if only one has it): its mode and aspect,\n"
     "                                 or: <aspect> hold it there (manual, a route leaves it so), open (until a\n"
-    "                                 train passes it), auto (automatic block), close (manual), default\n"
+    "                                 train passes it), auto (automatic block), close (manual), default,\n"
+    "                                 why: what is known of what its script goes by\n"
     "                                 aspects: stop, stop_and_proceed, restricting, approach_1..3, clear_1, clear_2\n"
     "  signal type <type> <manual|open|auto>  every signal with a head of that sigcfg type\n"
     "  signal type <type> normal on|off  the type shown as normal (its heads count for their signal's aspect)\n"
@@ -282,7 +287,8 @@ constexpr const char* help_text_ru =
     "  junction <node> [branch] [lock|unlock]  перевести или запереть стрелку (узел TDB)\n"
     "  signal <item|name> [what]      светофор (объект TDB или его имя, если оно только у одного): его режим и показание,\n"
     "                                 или: <aspect> — держать это показание (ручной режим, маршрут его так и оставляет),\n"
-    "                                 open (до прохода поезда), auto (автоблокировка), close (ручной), default (умолчания)\n"
+    "                                 open (до прохода поезда), auto (автоблокировка), close (ручной), default (умолчания),\n"
+    "                                 why — почему он такой: что известно о том, по чему решает скрипт карты\n"
     "                                 показания: stop, stop_and_proceed, restricting, approach_1..3, clear_1, clear_2\n"
     "  signal type <type> <manual|open|auto>  все светофоры, у которых есть голова этого типа sigcfg\n"
     "  signal type <type> normal on|off  тип показывается как нормальный (его головы влияют на показание светофора)\n"
@@ -2509,6 +2515,12 @@ static std::string run_command_unchecked(GameServer& server, ServerRoute& route,
         // Done first, then told (two arguments of one call have no order: the answer was the state before it).
         const auto report = [&](const bool ok) { return done(ok, server.signal_report(item)); };
         const auto action = [&](const GameServer::SignalAction a) { return report(server.control_signal(item, a, error)); };
+#ifdef OPENRTS_SERVER_SIGNALLING
+        if (what == "why") {
+            const auto why = route.signals() ? script_why(*route.signals(), item) : std::nullopt;
+            return server.signal_report(item) + (why ? '\n' + signalling::explain_text(*why) : std::string());
+        }
+#endif
         if (what == "open") return action(GameServer::SignalAction::open);
         if (what == "auto" || what == "automatic") return action(GameServer::SignalAction::automatic);
         if (what == "close") return action(GameServer::SignalAction::close);

@@ -879,6 +879,21 @@ if(TARGET openrts_signalling_sim)
             add_test(NAME openrts.content.signalling_history COMMAND openrts_signalling_history_test "${OPENRTS_TEST_ROOT}")
         endif()
     endif()
+    # Why a signal shows what it shows (signalling/explain.hpp): every reason named with its object, and at every
+    # tick of these worlds and of the recordings its conditions met if and only if the signal is open; with a game
+    # folder, on Kuban with trains.
+    add_executable(openrts_signalling_why_test signalling_why_test.cpp)
+    openrts_configure_target(openrts_signalling_why_test)
+    target_link_libraries(openrts_signalling_why_test PRIVATE openrts_signalling_sim openrts_text)
+    target_compile_definitions(openrts_signalling_why_test PRIVATE OPENRTS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+    add_test(NAME openrts.signalling_why COMMAND openrts_signalling_why_test)
+    if(TARGET openrts_signalling_route AND TARGET openrts_server)
+        target_link_libraries(openrts_signalling_why_test PRIVATE openrts_server openrts_signalling_route openrts_simulation openrts_formats openrts_core)
+        target_compile_definitions(openrts_signalling_why_test PRIVATE OPENRTS_WITH_ROUTES=1)
+        if(OPENRTS_TEST_ROOT)
+            add_test(NAME openrts.content.signalling_why COMMAND openrts_signalling_why_test "${OPENRTS_TEST_ROOT}")
+        endif()
+    endif()
     # The tests made of cases (signalling/signal_test.hpp): one signal at one moment, on grounds. The repository's
     # are of the learning station; those made of the installed routes' cases are other people's maps and lie in a
     # developer's own folder: here, or in the environment's OPENRTS_SIGNAL_CASES. None: that one is skipped.

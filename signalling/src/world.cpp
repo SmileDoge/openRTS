@@ -1,7 +1,7 @@
 // The World's tick (include/openrts/signalling/world.hpp): the field,
 // progress, the signals. The commands are in commands.cpp.
 
-#include "model.hpp"
+#include "conditions.hpp"
 
 #include <openrts/signalling/case_file.hpp>
 
@@ -633,102 +633,6 @@ void World::Impl::progress() {
     }
 }
 
-bool World::Impl::may_open(const RouteInstance& inst, Reason& why) const {
-    const auto& r = in.at(inst.route);
-    const auto& start = st.signals[ix(r.start)];
-    if (start.blocked) {
-        why = Reason{ReasonCode::signal_blocked, ref(r.start), {}, -1, false};
-        return false;
-    }
-    if (start.fault == LampFault::permissive) {
-        why = Reason{ReasonCode::signal_fault, ref(r.start), {}, -1, false};
-        return false;
-    }
-    for (const auto& w : r.switches) {
-        const auto& s = st.switches[ix(w.sw)];
-        if (s.position == (w.minus ? Position::minus : Position::plus)) continue;
-        why = Reason{ReasonCode::switch_no_control, ref(w.sw), {}, -1, false};
-        return false;
-    }
-    // The whole way before the train is locked by this route: a section the artificial release has taken out
-    // of it, or is taking out, closes the signal (rules 15). Behind a shunting move the sections go by themselves.
-    bool passed = r.kind == RouteKind::shunting;
-    for (std::size_t k = 0; k < r.sections.size() && k < inst.progress.size(); ++k) {
-        const auto sec = r.sections[k];
-        if (inst.progress[k] >= 2) {
-            if (passed && inst.progress[k] == 2) continue;
-            why = Reason{ReasonCode::not_locked, ref(sec), {}, -1, false};
-            return false;
-        }
-        passed = false;
-        if (st.sections[ix(sec)].release_at == 0) continue;
-        why = Reason{ReasonCode::release_running, ref(sec), {}, -1, false};
-        return false;
-    }
-    if (r.locks_destination())
-        if (const auto& track = st.sections[ix(r.destination)]; track.locked_by == inst.id && track.release_at != 0) {
-            why = Reason{ReasonCode::release_running, ref(r.destination), {}, -1, false};
-            return false;
-        }
-    const bool in_use = !inst.progress.empty() && inst.progress[0] != 0;
-    if (r.kind == RouteKind::train) {
-        for (const auto sec : r.sections)
-            if (occupied(sec)) {
-                why = Reason{ReasonCode::section_occupied, ref(sec), {}, -1, true};
-                return false;
-            }
-    } else if (!in_use) {
-        for (std::size_t k = 0; k < first_sections(r); ++k)
-            if (occupied(r.sections[k])) {
-                why = Reason{ReasonCode::section_occupied, ref(r.sections[k]), {}, -1, true};
-                return false;
-            }
-    }
-    // A train come onto the other track of a diamond crossing on the way.
-    if (r.kind == RouteKind::train || !in_use)
-        if (const auto sec = crossing_train(r, inst.route); sec != SectionId::none) {
-            why = Reason{ReasonCode::section_occupied, ref(sec), {}, -1, true};
-            return false;
-        }
-    if (r.cls == RouteClass::departure && r.stretch != StretchId::none) {
-        const auto& t = st.stretches[ix(r.stretch)][r.stretch_track];
-        if (semi_automatic(r.stretch, r.stretch_track)) {
-            if (const auto against = block_against(r, &inst)) {
-                why = *against;
-                return false;
-            }
-        } else if (t.changing_until != 0) {
-            why = Reason{ReasonCode::stretch_changing, ref(r.stretch, r.stretch_track), {}, -1, true};
-            return false;
-        } else if (t.dir != r.end_dir()) {
-            why = Reason{ReasonCode::stretch_direction, ref(r.stretch, r.stretch_track), {}, -1, true};
-            return false;
-        }
-        for (const auto sec : r.block)
-            if (occupied(sec)) {
-                why = Reason{ReasonCode::block_occupied, ref(sec), {}, -1, true};
-                return false;
-            }
-    }
-    if (const auto road = road_waits(inst); road != RoadId::none) {
-        why = Reason{ReasonCode::crossing_closing, ref(road), {}, -1, true};
-        return false;
-    }
-    return true;
-}
-
-bool World::Impl::waits_for_next(const RouteInstance& inst) const {
-    if (inst.next == RouteInstanceId::none) return false;
-    for (const auto id : st.chain(inst.next)) {
-        const auto& next = *st.instance(id);
-        if (next.phase != Phase::throwing) continue;
-        // Points that have lost their control are not waited for: the signal opens as the next one closed lets it.
-        for (const auto& w : in.at(next.route).switches)
-            if (st.switches[ix(w.sw)].position == Position::moving) return true;
-    }
-    return false;
-}
-
 void World::Impl::unlink(const RouteInstanceId id, const RouteInstanceId next) {
     for (auto& inst : st.routes)
         if (inst.next == id) {
@@ -821,11 +725,11 @@ std::string aspect_text(const Aspect a) {
 
 void World::Impl::signals() {
     std::vector<RouteInstanceId> opened;
+    const auto now = scene();
     for (auto& inst : st.routes) {
         const auto& r = in.at(inst.route);
-        const bool standing = inst.phase == Phase::locked_full || inst.phase == Phase::open;
         if (inst.invitation) {
-            const bool lit = standing && inst.beat_at != 0 && st.tick - inst.beat_at <= settings.invitation_beat;
+            const bool lit = invitation_held(inst, st.tick, settings);
             if (lit != inst.lit) {
                 inst.lit = lit;
                 touch(inst);
@@ -834,7 +738,7 @@ void World::Impl::signals() {
             }
             continue;
         }
-        if (!standing) {
+        if (!standing(inst)) {
             if (inst.signal_open && inst.phase != Phase::closed_by_train) {
                 inst.signal_open = false;
                 touch(inst);
@@ -842,9 +746,10 @@ void World::Impl::signals() {
             continue;
         }
         Reason why;
-        const bool can = may_open(inst, why);
-        if (can && (!inst.needs_reopen || inst.auto_working)) {
-            if (!inst.signal_open && !waits_for_next(inst)) {
+        FirstUnmet first{why};
+        const bool can = to_open(now, inst, first);
+        if (can && !waits_for_reopening(inst)) {
+            if (!inst.signal_open && !goes_before(now, inst)) {
                 inst.signal_open = true;
                 inst.opened = true;
                 inst.needs_reopen = false;

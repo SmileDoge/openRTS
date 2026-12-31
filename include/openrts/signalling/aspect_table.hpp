@@ -12,7 +12,7 @@
 // place. It is read strictly: a word it does not know, a rule nothing comes to, a situation without a rule, a rule
 // that would open a signal the interlocking has not opened — each is an error, and the table is not taken.
 //
-// The rules decide the lights alone. Whether a signal may open is the interlocking's (World::Impl::may_open), and
+// The rules decide the lights alone. Whether a signal may open is the interlocking's (conditions.hpp, to_open), and
 // it comes here as a fact.
 
 #include <openrts/signalling/infrastructure.hpp>
@@ -129,6 +129,10 @@ public:
     [[nodiscard]] const std::vector<std::string>& masts() const noexcept { return masts_; }
     [[nodiscard]] std::string_view rule(const Indication& i) const { return name_in(rules_, i.rule); }
     [[nodiscard]] std::string_view mast(const Indication& i) const { return name_in(masts_, i.mast); }
+    // The facts the rule itself names in its conditions, a bit each (1 << Fact): with a situation they say in words
+    // when the rule is used (situation_text here, the interface's words in explain.hpp).
+    [[nodiscard]] std::uint32_t rule_facts(const Indication& i) const { return facts_in(rule_facts_, i.rule); }
+    [[nodiscard]] std::uint32_t mast_facts(const Indication& i) const { return facts_in(mast_facts_, i.mast); }
     // What a cab reads before a signal with these lights.
     [[nodiscard]] CabCode code(const Aspect aspect) const { return codes_[static_cast<std::size_t>(aspect)]; }
 
@@ -174,9 +178,13 @@ private:
     static std::string_view name_in(const std::vector<std::string>& names, const RuleId id) {
         return static_cast<std::size_t>(id) < names.size() ? std::string_view(names[static_cast<std::size_t>(id)]) : std::string_view();
     }
+    static std::uint32_t facts_in(const std::vector<std::uint32_t>& facts, const RuleId id) {
+        return static_cast<std::size_t>(id) < facts.size() ? facts[static_cast<std::size_t>(id)] : 0;
+    }
     std::string profile_;
     std::vector<Meaning> meanings_;
     std::vector<std::string> rules_, masts_;
+    std::vector<std::uint32_t> rule_facts_, mast_facts_; // by rule, by mast
     std::array<CabCode, aspect_count> codes_{};
     std::vector<Indication> answers_; // the first: closed, for what cannot be
     Tree tree_, reducing_;            // the second's answers: 1 no, 2 yes
