@@ -102,6 +102,9 @@ struct SignalState {
     Aspect shown = Aspect::red;
     bool blocked = false;
     LampFault fault = LampFault::none;
+    // A hump signal lit by the ДСПГ (LightHump): what it is to show; `shown` has it once its switches lie. Red: it is
+    // not, the signal is as any other.
+    Aspect hump = Aspect::red;
     friend bool operator==(const SignalState&, const SignalState&) = default;
 };
 
@@ -159,6 +162,15 @@ struct StationState {
     bool dnc = true;                  // a ДНЦ answers for the station (else the server gives the directives itself)
     bool compound = false;            // the station's setting: a route may be set to a far signal at once (SetRoute::compound)
     friend bool operator==(const StationState&, const StationState&) = default;
+};
+
+// A hump yard (Infrastructure::humps): who sits at its console, the buttons of its approach tracks.
+struct HumpState {
+    std::uint32_t rev = 0;
+    std::uint32_t user = 0;    // the ДСПГ; 0: nobody, the hump is then the station's as it was before there was a console
+    std::uint32_t consent = 0; // by approach track, a bit each: a train may be pushed onto it
+    std::uint32_t held = 0;    // ... «Подтягивание» released: none is let up to the signal before the hump
+    friend bool operator==(const HumpState&, const HumpState&) = default;
 };
 
 enum class Phase : std::uint8_t {
@@ -234,6 +246,7 @@ struct State {
     std::vector<TrainMark> trains;     // by train id
     std::map<std::pair<std::uint16_t, std::uint8_t>, std::uint32_t> responsible;
     std::vector<RoadCrossingState> road_crossings; // empty: the line has none, or whose state it is has no words for them
+    std::vector<HumpState> humps;                  // as Infrastructure::humps
     // The field's at every tick (Field::seen), by signal: not written, not in the hash and not sent; what comes of it,
     // the lights of the signals before those, is.
     std::vector<std::pair<SignalId, Seen>> seen;
@@ -264,6 +277,7 @@ struct ChangeLog {
     std::vector<StationId> stations;
     std::vector<RouteInstanceId> routes; // changed, new or ended
     std::vector<RoadId> road_crossings;
+    std::vector<std::uint16_t> humps; // by their place in Infrastructure::humps
     bool trains = false;
     bool counters = false;
     bool flags = false; // the rules

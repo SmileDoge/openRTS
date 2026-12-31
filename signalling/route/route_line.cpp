@@ -708,6 +708,23 @@ RouteLineResult build_route_line(const simulation::TrackNetwork& network, const 
         line->author.problems = std::move(own.problems);
         if (!own.rules.empty()) built.infra->set_author(std::move(own.rules));
     }
+    if (!corrections.humps.empty()) {
+        std::vector<RetarderPlace> places;
+        if (const auto* retarders = network.retarders())
+            for (const auto& p : retarders->points()) {
+                if (!p.placed || p.index != 0) continue;
+                const auto spans = built.binding.pieces.find(p.node);
+                if (spans == built.binding.pieces.end()) continue;
+                for (const auto& s : spans->second) {
+                    if (p.offset < s.from || p.offset > s.to) continue;
+                    const double share = s.to > s.from ? (p.offset - s.from) / (s.to - s.from) : 0.0;
+                    const auto length = static_cast<double>(built.infra->edges[s.edge].length_mm);
+                    places.push_back({p.retarder, s.edge, static_cast<std::int32_t>(std::lround((s.forward ? share : 1.0 - share) * length))});
+                    break;
+                }
+            }
+        built.infra->set_humps(derive_humps(corrections.humps, *built.infra, places, &line->correction_notes));
+    }
     line->infra = std::move(built.infra);
     line->binding = std::move(built.binding);
     result.line = std::move(line);

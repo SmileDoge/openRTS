@@ -1351,6 +1351,107 @@ no window is here (`signalling/author.hpp`, `signal_trial.hpp`,
     walks two worlds, with the bans and without, 4000 random steps: no signal
     is open in the first that is closed in the second.
 
+### The hump (built 2026-12-31)
+
+A hump yard's own console and the humping of cars on the server. Only a
+station that openRTS's file of the map names has one (`humps`, below); any
+other station, map, console and server is as it was.
+
+**What a hump is** (`signalling/hump_data.hpp`, `Infrastructure::humps`) is
+found on the graph by one rule:
+- the *hump signals*: the station's shunting signals named «Г» with a number
+  whose mast has a yellow and a green lens. The track before each is an
+  *approach track* (путь надвига);
+- the *head switch*: the first one all of them lead to that the most tracks
+  lie behind. Those are the yard's tracks, the switches down to them the
+  hump's;
+- the *gate*: the section before the head switch. A cut on it has gone;
+- the *retarders' positions*: the map's retarders (`track.md`) on these ways,
+  on a track in its first half. Those one after another with no switch
+  between are one position. The ones at a track's far end are left out.
+
+`packs/signalling/<RouteID>.json5` names the station; what the rule does not
+find, it says:
+
+```json5
+humps: {
+  "Успенская": {},             // all by the rule
+  "Другая": {
+    signals: ["Г1", "Г2"], head: "3", gate: "1СП", tracks: ["1", "2"],
+    pull_up: { "10": "НМПГ1" },      // the signal before the hump, by the approach track
+    force: 80,                       // % of the retarders' own; or { "1": 80, "2": 100 } by position
+    held: true,                      // raised while the button is held; false: by a press
+    air: { starts: 6.5, full: 7.5, closes: 5.0, lift: 0.06, refill: 0.02 }, // kg/cm²
+  },
+}
+```
+
+**The hump signal** (`LightHump`, `SignalState::hump`): slow, normal, fast,
+back and stop, those its mast has. Not a route's signal: the ДСПГ lights it.
+One approach track is lit at a time. In the game its head shows the same
+lights, whichever of its type's pictures its own script would choose. «Назад»
+lights the white one, on the track's other signals too.
+
+**The hump's switches** are thrown in 0.6 s and are not locked in a route.
+One with no control of its position a second after the throw goes back by
+itself, and is tried once more for the same cut. Every other switch is as it
+was. An occupied one is never thrown.
+
+**The program** (`HumpControl`, `signalling/hump.hpp`; one for each hump,
+stepped after the `World`): a queue of up to 24 tracks. A cut whose first car
+comes onto the gate takes the first; «00» is shown for half a second and the
+next moves up. Its switches are thrown as soon as the cuts before are past
+them. A cut that catches up with the one ahead (нагон) follows it, and that is
+told; so is one that has stopped on the switches or gone with no track.
+- **«М» and «П»**: one cut or the program. **«Замена»**: a track typed while it
+  is held takes the place of the first one's (in its row of the sorting list
+  too); with nothing typed the first is taken out; pressed while «00» is
+  shown, the track goes in before the first.
+- **The sorting list**: the cuts with their tracks and cars. Its rows go into
+  the program from any one on.
+- **Uncoupling**: by the shunter in the game, or by the server when a cut's
+  last car is over the crest, by the list.
+- The rest of the train is a cut too while it has cars; a locomotive alone is
+  none.
+
+**The retarders**: raised or let go, nothing between, each position by its own
+button. A raised one brakes with the position's `force`. A held button is
+repeated every 0.3 s and lets go a second after the last (a lost connection
+lets the cars go); one can be left raised.
+
+**The air**: one main, 6.5 to 7.5 kg/cm² by the compressor. Each retarder
+raised takes its share, all of them at once about 1 kg/cm². Under 6.5 they
+brake less in proportion. Under 5.0 the hump signal closes by itself.
+
+**Pulling up** (подтягивание) while another track is humped: only where the
+approach track has a signal before the hump. With the button up the ДСП's
+route to that signal is not set.
+
+**The ДСПГ's seat** (`Role::hump`) is beside the ДСП's, not in place of it.
+His are the hump signals, the hump's switches and the shunting routes between
+the approach tracks and the first signals past the yard; while he sits, the
+ДСП cannot throw those switches, and the ДСП's route onto an approach track
+needs his consent («Согласие надвига»). With nobody at the hump the ДСП has the
+switches and the routes, as before, and the hump signal stays closed: when the
+ДСПГ leaves, it closes.
+
+**His console** (`dispatch/hump_desk.hpp`; `--seat hump:<station>`, or the
+seat's list): the hump's diagram worked out from the graph
+(`dispatch/hump_layout.hpp`), the approach tracks in the middle, the bunches
+over and under them, the cuts and the retarders on it; the window «Роспуск»;
+the tab «Сортировочный лист». The list is made from the train's cars by a
+button: a cut for each run of cars to one place. A car whose tare the server
+does not know has no weight, and its cut «—».
+
+**The wire**: the lights and the consents are the interlocking's commands. The
+program, the retarders and the list go inside the message 79 (`HumpAsk`,
+`HumpView`), to the hump's console only. Level 14.
+
+Checks: `openrts.signalling_hump` (a made-up yard), `openrts.dispatch_hump`
+(its diagram, the list), and with a game folder
+`openrts.content.signalling_hump`: a train of 31 cars rolled over a real hump,
+every cut on its own track.
+
 ### The diagram
 
 `include/openrts/diagram/layout.hpp`:
@@ -1780,11 +1881,14 @@ message 79 by a `what` that begins with `case_`; nothing in the state has
 changed. Level 12 (rules 28): the reasons `flank_…` and `tight_occupied` and
 the aspect `yellow_green`. Level 13 (the rules stay 28): the reasons of the
 map's author, `route_off` and `banned` (an older console has the first as
-«здесь это невозможно», the second as a signal blocked). The
+«здесь это невозможно», the second as a signal blocked). Level 14 (the
+rules stay 28): the hump yards ("The hump"): the ДСПГ's seat, a hump signal's
+lights, the consents and the reasons `hump_…` (an older console has the hump
+signal closed and the ДСПГ's routes as the ДСП's). The
 server says its own level in `sig_seated` (`level`; a
 server that does not say it is of level 4), and a console offers its
 dispatcher nothing an older server has no words for.
-The state's words are of level 13 at most (`state_level`), so a console
+The state's words are of level 14 at most (`state_level`), so a console
 of an older level gets the state as it is but for the words above its
 level: the routes without their source (2, 3), the stations and routes
 without the compound routes' words (2 to 5), two yellows for three (2 to

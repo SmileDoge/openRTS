@@ -195,6 +195,11 @@ static std::string words(const Reason& r, const Infrastructure& in, const State*
     case ReasonCode::tight_occupied: return trf("section %s is occupied: it does not clear the way at switch %s", s.c_str(), b.c_str());
     case ReasonCode::route_off: return trf("route %s is switched off by the map's author", s.c_str());
     case ReasonCode::banned: return trf("a ban of the map's author: %s", b.c_str());
+    case ReasonCode::hump_lit: return trf("hump signal %s is lit: cars are humped", s.c_str());
+    case ReasonCode::hump_area: return trf("it is on the console of the hump of station %s", s.c_str());
+    case ReasonCode::hump_consent: return trf("the hump has not given its consent to pushing onto %s", s.c_str());
+    case ReasonCode::hump_pull_up: return trf("pulling up to signal %s is not allowed by the hump", s.c_str());
+    case ReasonCode::hump_light: return trf("signal %s has no such light", s.c_str());
     case ReasonCode::will_arrive: return trf("the stretch will be freed with no train arrived; make sure that it is free (%s)", s.c_str());
     }
     return {};

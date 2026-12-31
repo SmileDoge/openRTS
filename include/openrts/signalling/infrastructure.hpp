@@ -152,6 +152,7 @@ struct SwitchSetting {
     SwitchId sw = SwitchId::none;
     bool minus = false;
     bool flank = false; // not on the path: the crossover's other switch, kept away
+    friend bool operator==(const SwitchSetting&, const SwitchSetting&) = default;
 };
 
 struct Route {
@@ -415,6 +416,69 @@ struct AuthorRules {
     [[nodiscard]] bool empty() const noexcept { return routes.empty() && tracks.empty() && bans.empty(); }
 };
 
+// A hump yard (сортировочная горка; docs/native-signalling-implementation.md, "The hump"): the tracks trains are
+// pushed up by, each to its hump signal, the switches from there to the yard's tracks, and the retarders on the slope.
+// No route is locked past a hump signal: the switches are thrown for each cut as it rolls (hump.hpp). A real route's:
+// from the map by one rule, only where openRTS's file of the route names the station (hump_data.hpp).
+struct Hump {
+    // What the mast can show, by its lenses.
+    enum Light : std::uint8_t { slow = 1, normal = 2, fast = 4, back = 8 };
+    struct Approach { // a track trains are pushed up by («путь надвига»)
+        std::string track;                   // its number
+        SectionId section = SectionId::none; // before the hump signal
+        SignalId signal = SignalId::none;    // the hump signal at its end
+        // The signal before the hump a train may come up to while another is humped by the other track
+        // («подтягивание»); none: the track has none.
+        SignalId pull_up = SignalId::none;
+        std::uint8_t lights = 0;          // of Light
+        std::vector<SignalId> along;      // the other signals on the track, whichever way: white with «Назад»
+        std::vector<SwitchSetting> way;   // from the hump signal to the head switch, that one left out
+        std::vector<SectionId> sections;  // ... what it runs over, the head switch's own left out
+        friend bool operator==(const Approach&, const Approach&) = default;
+    };
+    struct Track { // of the yard («сортировочный путь»)
+        std::string number;
+        SectionId section = SectionId::none;
+        std::vector<SwitchSetting> way; // from the head switch on, it the first
+        friend bool operator==(const Track&, const Track&) = default;
+    };
+    struct Brake { // the retarders thrown together: one place on one track («тормозная позиция»)
+        std::uint8_t position = 1;           // counted down the slope
+        std::vector<std::uint32_t> retarders; // the game's (simulation/retarders.hpp)
+        SectionId section = SectionId::none; // where they stand
+        std::vector<std::uint16_t> tracks;   // of `tracks`: the ones a cut goes over it to
+        std::int32_t force = 100;            // of the retarders' own greatest, %
+        bool held = true;                    // raised while its button is held; false: by a press, till the next one
+        friend bool operator==(const Brake&, const Brake&) = default;
+    };
+    // The air of the retarders, one main for the hump (a hump's dispatcher, 2026-12-31): in thousandths of kg/cm².
+    struct Air {
+        std::int32_t starts = 6500; // the compressor starts under it ...
+        std::int32_t full = 7500;   // ... and stops at it
+        std::int32_t closes = 5000; // under it the hump signal closes by itself
+        std::int32_t lift = 0;      // a retarder raised takes so much; 0: all of them at once take 1 kg/cm²
+        std::int32_t refill = 20;   // a second, by the compressor
+        friend bool operator==(const Air&, const Air&) = default;
+    };
+    StationId station = StationId::none;
+    std::int8_t dir = +1; // the way the cuts roll
+    SwitchId head = SwitchId::none;      // the first switch past the slope: which bunch
+    SectionId gate = SectionId::none;    // a cut on it has gone: the programme moves on
+    std::vector<Approach> approaches;
+    std::vector<Track> tracks;
+    std::vector<Brake> brakes; // by position, then by track
+    // The switches past the hump signals down to the tracks: thrown fast, and back by themselves where they do not
+    // get there (Settings::hump_throw, hump_return).
+    std::vector<SwitchId> tree;
+    // Whose console they are on: the switches, the signals and the sections from the approach tracks to the signals
+    // past the yard's tracks.
+    std::vector<SwitchId> switches;
+    std::vector<SignalId> signals;
+    std::vector<SectionId> sections;
+    Air air;
+    friend bool operator==(const Hump&, const Hump&) = default;
+};
+
 struct Infrastructure {
     std::vector<Node> nodes;
     std::vector<Edge> edges;
@@ -448,6 +512,8 @@ struct Infrastructure {
     // Its author's own: not in the hash either, a program before level 13 (session.hpp) does not read it and is told of
     // the refusals in older words.
     AuthorRules author;
+    // The hump yards. Not in the hash: a console before level 14 does not read them and has the station as it was.
+    std::vector<Hump> humps;
     std::vector<VariantPoint> variants; // by station, each station's from В1; from the routes, not in the hash
 
     [[nodiscard]] const Section& at(SectionId id) const { return sections[ix(id)]; }
@@ -457,6 +523,13 @@ struct Infrastructure {
     [[nodiscard]] const Station& at(StationId id) const { return stations[ix(id)]; }
     [[nodiscard]] const Stretch& at(StretchId id) const { return stretches[ix(id)]; }
     [[nodiscard]] const RoadCrossing& at(RoadId id) const { return road_crossings[ix(id)]; }
+
+    // The station's hump yard; null: it has none.
+    [[nodiscard]] const Hump* hump_of(StationId station) const;
+    // Sets them on an infrastructure finished already: they change neither its routes nor its hash.
+    void set_humps(std::vector<Hump> given);
+    // Is a switch one of a hump's (Hump::tree).
+    [[nodiscard]] bool hump_switch(const SwitchId id) const { return ix(id) < hump_switch_.size() && hump_switch_[ix(id)]; }
 
     // By key ("Берёзово:Н"); none when there is none.
     [[nodiscard]] SectionId section(std::string_view key) const;
@@ -554,6 +627,7 @@ private:
     std::vector<std::vector<RoadPass>> roads_of_;         // by route; empty: the line has no level crossings
     std::vector<std::vector<RouteGuard>> guards_of_;      // by route; empty: the line has no trap switches
     std::vector<bool> guard_;                             // by switch
+    std::vector<bool> hump_switch_;                       // by switch; empty: the line has no hump
     std::vector<std::vector<RouteBeside>> beside_of_;     // by route; empty: every joint clears
     std::map<RouteId, std::vector<RouteGuard>> guards_found_; // of the routes whose author has a word on them
     std::vector<std::vector<BanId>> bans_of_;             // by route; empty: there are none

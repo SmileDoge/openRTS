@@ -92,6 +92,12 @@ public:
     // Esc has something to drop: a pick begun, a responsible command's window, an invitation held, a notice.
     [[nodiscard]] bool escapable() const { return !pending_.empty() || confirm_.open || hold_.has_value() || notice_.has_value(); }
 
+    // The desk of the hump yard's duty officer (hump_desk.hpp): the hump's part of the station, its commands alone. A
+    // click on a switch of the hump throws it at once. Once, before the first frame.
+    void for_hump(const signalling::Hump& hump);
+    // A command of a window beside this desk's own: the strip over the diagram has its answer. `quiet`: only a refusal.
+    void give(signalling::CommandBody body, bool quiet = false) { send(std::move(body), {}, 0, quiet); }
+
     Console console;
     bool hint_ends = true; // «Подсказывать концы маршрута» (the view's setting)
     // «Выезд за входной»: this instance waits for a consent this seat gives.
@@ -176,6 +182,8 @@ private:
     [[nodiscard]] std::string routes_over(signalling::RoadId road) const;
 
     void set_directive(Directive directive);
+    // The directive the bar goes back to: a train route, on the hump a shunting one.
+    [[nodiscard]] Directive usual() const { return hump_ ? Directive::shunting_route : Directive::train_route; }
     // The permission to shunt beyond this entry signal that stands (or is being set); null: none.
     [[nodiscard]] const signalling::RouteInstance* beyond_past(signalling::SignalId entry) const;
     // The strip's words for a signal with no lunar-white lens: no invitation is asked there (rules 16).
@@ -215,6 +223,7 @@ private:
 
     Client& client_;
     signalling::StationId station_;
+    const signalling::Hump* hump_ = nullptr; // for_hump
     diagram::Layout layout_; // its own copy: the stretches' arrows follow their direction
     // The arrows past the station's borders: the block each is drawn for, by its name on this diagram.
     // On a short stretch the farther one is the neighbour's block and has another name there; a stretch
@@ -233,6 +242,7 @@ private:
     // The way the interlocking's odd direction runs over the section on this diagram: +1 to the right, -1 to the left.
     [[nodiscard]] int odd_on_diagram(signalling::SectionId section) const;
     Directive directive_ = Directive::train_route;
+    std::vector<Directive> bar_; // the bar's buttons in their order
     Pending pending_;
     std::vector<Sent> sent_;
     Confirm confirm_;

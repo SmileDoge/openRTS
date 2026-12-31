@@ -8315,6 +8315,11 @@ std::optional<std::uint32_t> GameServer::cut_train(const std::uint32_t train, co
         } else {
             part.run.train = std::move(t->run.train);
             t->run.train = std::move(rear);
+            // The rest of a TRAFFIC train is driven on as one body.
+            if (t->run.train && t->traffic_driven()) {
+                t->run.train->set_asleep(false);
+                t->run.train->set_kinematic(true);
+            }
         }
         if (t->run.train) {
             if (const auto pos = net::position_of(*t->run.train)) t->record.pos = *pos;
@@ -8653,7 +8658,7 @@ bool GameServer::couple(const std::uint32_t a_id, const std::uint32_t b_id, std:
     return couple_trains(a_id, b_id, best->second.first, best->second.second, 0);
 }
 
-bool GameServer::cut(const std::uint32_t train, const std::uint32_t car, std::string& error) {
+bool GameServer::cut(const std::uint32_t train, const std::uint32_t car, std::string& error, const bool front) {
     const auto* t = impl_->train(train);
     if (!t) {
         error = trf("no train %u", static_cast<unsigned>(train));
@@ -8664,7 +8669,24 @@ bool GameServer::cut(const std::uint32_t train, const std::uint32_t car, std::st
                     t->record.cars.size() - 1);
         return false;
     }
-    return cut_train(train, car, 0, 0, 0).has_value();
+    return cut_train(train, car, front ? 1 : 0, 0, 0).has_value();
+}
+
+void GameServer::let_roll(const std::uint32_t train) {
+    auto* t = impl_->train(train);
+    if (!t || t->by_server || t->owner != 0 || !t->run.train || !t->run.train->placed()) return;
+    if (t->record.kind == kind_traffic) {
+        const auto& cars = t->run.train->cars();
+        std::string error;
+        if (std::any_of(cars.begin(), cars.end(), [](const auto& car) { return car.definition && car.definition->engine; }) || !set_kind(train, kind_loose, error)) return;
+        t->run.line.reset();
+    }
+    t->loose_here = true;
+    t->run.remote = false;
+    t->run.role = simulation::TrainRole::standing;
+    t->run.still = 0.0f;
+    t->run.train->set_kinematic(false);
+    t->run.train->set_asleep(false);
 }
 
 bool GameServer::message(const std::string_view nick, const std::u16string_view text, std::string& error) {

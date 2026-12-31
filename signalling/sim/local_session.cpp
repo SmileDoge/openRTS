@@ -27,7 +27,7 @@ LocalSession::LocalSession(Simulator& sim, Role role, StationId station, SeatOf 
     hello_.line = sim.line().name;
     hello_.you = Actor{seat.user, seat.session, role, std::move(seat.districts)};
     hello_.your_name = seat.name.empty() ? std::string(tr("you")) : std::move(seat.name);
-    hello_.station = role == Role::dsp ? station : StationId::none;
+    hello_.station = role != Role::dnc ? station : StationId::none;
     hello_.settings = sim.world().settings();
     hello_.start_s = sim.start_s();
     hello_.simulator = true;
@@ -37,6 +37,11 @@ LocalSession::LocalSession(Simulator& sim, Role role, StationId station, SeatOf 
     if (up_) snapshot();
     else queue_.push_back(Link{false});
     refresh_voice();
+}
+
+JournalEntry LocalSession::for_console(JournalEntry entry) const {
+    entry.role = for_level(level_, entry.role);
+    return entry;
 }
 
 bool LocalSession::connected() const {
@@ -86,7 +91,7 @@ void LocalSession::on_step(const StepOutput& out) {
         up_ = true;
         queue_.push_back(Link{true});
         snapshot();
-        for (auto& e : missed_) queue_.push_back(std::move(e));
+        for (auto& e : missed_) queue_.push_back(for_console(std::move(e)));
         missed_.clear();
     } else if (!out.world.changes.empty()) {
         auto changes = make_changes(state, out.world.changes, last_seq_);
@@ -100,7 +105,7 @@ void LocalSession::on_step(const StepOutput& out) {
             for_level(level_, reply.reasons);
             queue_.push_back(std::move(reply));
         }
-    for (const auto& e : out.world.journal) queue_.push_back(e);
+    for (const auto& e : out.world.journal) queue_.push_back(for_console(e));
     if (state.tick % digest_period == 0) {
         if (level_ >= state_level) {
             queue_.push_back(Digest{state.tick, state_hash(state, sim_.infra())});
@@ -220,6 +225,7 @@ VoiceParty LocalSession::holder(StationId station) const {
 }
 
 void LocalSession::refresh_voice() {
+    if (hello_.you.role == Role::hump) return; // the selector is the station's ДСП's
     const auto& in = sim_.infra();
     VoiceState v = voice_;
     v.available = true;

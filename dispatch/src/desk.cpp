@@ -319,6 +319,12 @@ Desk::Desk(Client& client, const sg::StationId station, const diagram::Layout& l
     console.station_tabs = {{trf("Station %s", client.infra().at(station).name.c_str()), "station"}};
 }
 
+void Desk::for_hump(const sg::Hump& hump) {
+    hump_ = &hump;
+    directive_ = usual();
+    console.station_tabs = {{trf("Hump yard of %s", client_.infra().at(station_).name.c_str()), "station"}};
+}
+
 const std::string* Desk::drawn_as(const sg::SectionId section) const {
     const auto& info = client_.infra().at(section);
     if (info.station == station_) return layout_.section_middle(info.name) ? &info.name : nullptr;
@@ -549,7 +555,7 @@ void Desk::update() {
         }
         if (client_.mirror.valid && (!inst || !inst->invitation)) {
             hold_.reset(); // the train has passed, or the route is cancelled
-            if (directive_ == Directive::invitation) directive_ = Directive::train_route;
+            if (directive_ == Directive::invitation) directive_ = usual();
         } else if (hold_->pressed && client_.link && client_.clock.tick >= hold_->beat + hold_beat) {
             hold_->beat = client_.clock.tick;
             send(sg::Invitation{hold_->signal, hold_->end, true}, {}, 0, true);
@@ -579,9 +585,9 @@ void Desk::drop() {
     show_blockers_ = false;
     if (hold_) {
         hold_.reset();
-        directive_ = Directive::train_route;
+        directive_ = usual();
     }
-    if (directive_ == Directive::other) directive_ = Directive::train_route;
+    if (directive_ == Directive::other) directive_ = usual();
 }
 
 void Desk::ready(sg::CommandBody body, const sg::RouteId route) {
@@ -750,6 +756,11 @@ void Desk::click(const diagram::Pick& pick) {
     const auto section = pick.kind == diagram::PickKind::section ? in.section(key(pick.key)) : sg::SectionId::none;
     const auto signal = pick.kind == diagram::PickKind::signal ? in.signal(key(pick.key)) : sg::SignalId::none;
     const auto sw = pick.kind == diagram::PickKind::switch_ ? in.sw(key(pick.key)) : sg::SwitchId::none;
+    // The hump's own switch is thrown as by its handle, unless a route's end is being picked.
+    if (hump_ && sw != sg::SwitchId::none && in.hump_switch(sw) && pending_.empty() && directive_ != Directive::cancel) {
+        send(sg::ThrowSwitch{sw, !st.switches[ix(sw)].minus, false});
+        return;
+    }
     const auto no_route_from = [&](const sg::SignalId s) {
         notice_ = Notice{tr("Nothing to do:"), trf("no route is set from signal %s", in.at(s).name.c_str()), Tone::warn, {}, time_ + 5.0};
     };
@@ -931,7 +942,7 @@ void Desk::confirm() {
     show_blockers_ = false;
     send(std::move(body));
     // The bar goes back to its default, a train route (an invitation waits for its window and the hold).
-    if (!invitation) directive_ = Directive::train_route;
+    if (!invitation) directive_ = usual();
 }
 
 void Desk::act(const std::string& action) {
@@ -1018,7 +1029,7 @@ void Desk::act(const std::string& action) {
             hold_ = Hold{signal, end, 0, false};
         } else if (signal != sg::SignalId::none && !sg::invitation_light(in.at(signal))) {
             // The menu's line is greyed there; a script's way here ends the same.
-            set_directive(Directive::train_route);
+            set_directive(usual());
             no_invitation_light(signal);
         } else {
             pending_.start = signal;
@@ -1405,6 +1416,8 @@ void Desk::build_state() {
     std::vector<diagram::TrainTag> turned;
     for (const auto* mark : client_.left_to_right()) {
         const auto& t = *mark;
+        // On the hump cars with no locomotive are the cuts it shows itself (hump_desk.hpp).
+        if (hump_ && std::any_of(client_.facts.begin(), client_.facts.end(), [&](const TrainFacts& f) { return f.id == static_cast<std::uint64_t>(ix(t.id)) && f.id != 0 && f.engines == 0; })) continue;
         for (const auto id : t.sections) {
             const auto* drawn = drawn_as(id);
             if (!drawn) continue;
@@ -1490,6 +1503,7 @@ void Desk::build_state() {
         }
         const bool pressed = std::find(pending_.through.begin(), pending_.through.end(), id) != pending_.through.end();
         dot.open = pressed || std::find(open.begin(), open.end(), id) != open.end();
+        if (hump_ && !dot.open) continue; // the hump's diagram is kept free of what cannot be pressed
         dot.lit = dot.open && !pressed && hint_ends;
         if (pressed) live.selected.push_back({diagram::PickKind::variant, v.name});
         live.variants.push_back(std::move(dot));
@@ -1538,25 +1552,31 @@ void Desk::build_bar() {
         c.responsible = responsible;
         c.disabled = dead;
         console.commands.push_back(std::move(c));
+        bar_.push_back(d);
     };
     console.commands.clear();
-    add(Directive::train_route, "F1");
+    bar_.clear();
+    if (!hump_) add(Directive::train_route, "F1");
     add(Directive::shunting_route, "F2");
     add(Directive::cancel, "F3");
-    add(Directive::invitation, tr("ПС · responsible"), true);
-    add(Directive::beyond_entry, tr("beyond the station's border"));
+    if (!hump_) {
+        add(Directive::invitation, tr("ПС · responsible"), true);
+        add(Directive::beyond_entry, tr("beyond the station's border"));
+    }
     add(Directive::switches, "F5");
     add(Directive::release, tr("responsible (a command)"), true);
     add(Directive::close_track, "F7");
-    add(Directive::direction, "F8");
-    add(Directive::auto_working, "F9");
+    if (!hump_) {
+        add(Directive::direction, "F8");
+        add(Directive::auto_working, "F9");
+    }
     console.mode_tone = Tone::normal;
     if (!client_.link) {
         console.mode = tr("No link to the server");
         console.mode_hint = tr("the last known state is shown; commands are not sent");
         console.mode_tone = Tone::error;
     } else if (!mine) {
-        console.mode = tr("The station is not under your control");
+        console.mode = hump_ ? tr("The hump is not under your control") : tr("The station is not under your control");
         console.mode_hint = tr("you see it, the commands are its controller's");
         console.mode_tone = Tone::warn;
     } else {
@@ -1689,6 +1709,7 @@ void Desk::build_hint() {
         }
         return;
     }
+    if (hump_) return;
     if (mine) {
         // A neighbour asks for a stretch's direction: this station sends there now, its consent is needed.
         for (const auto id : in.stretches_of(station_)) {
@@ -1759,6 +1780,10 @@ void Desk::build_queue() {
     };
     for (const auto& first : st.routes) {
         if (in.at(first.route).station != station_) continue;
+        // The hump's console: the routes that touch what it has.
+        if (hump_ && std::none_of(in.at(first.route).sections.begin(), in.at(first.route).sections.end(),
+                                  [&](const sg::SectionId s) { return std::find(hump_->sections.begin(), hump_->sections.end(), s) != hump_->sections.end(); }))
+            continue;
         if (const auto* before = st.before(first.id); before && alike(*before) == alike(first)) continue;
         std::vector<const sg::RouteInstance*> pieces;
         for (const auto id : st.chain(first.id)) {
@@ -1862,6 +1887,7 @@ void Desk::build_queue() {
             switch (inst.by.role) {
             case sg::Role::dsp: row.by = client_.mine(inst.by) ? tr("DSP") : tr("another DSP"); break;
             case sg::Role::dnc: row.by = tr("DNC"); break;
+            case sg::Role::hump: row.by = tr("DSPG"); break;
             case sg::Role::automation:
                 row.by = trf("automation of station %s", in.at(r.station).name.c_str());
                 row.automatic = true;
@@ -1891,6 +1917,7 @@ void Desk::build_journal() {
         switch (e.role) {
         case sg::Role::dsp: row.who = e.user == me.user && me.role == sg::Role::dsp ? tr("DSP") : tr("another DSP"); break;
         case sg::Role::dnc: row.who = tr("DNC"); break;
+        case sg::Role::hump: row.who = tr("DSPG"); break;
         case sg::Role::automation: row.who = tr("Automation"); break;
         case sg::Role::admin: row.who = tr("Administrator"); break;
         case sg::Role::server: row.who = tr("Server"); break;
@@ -1917,8 +1944,16 @@ void Desk::build_status() {
     console.status.clear();
     if (hello.simulator && !hello.people) console.status.push_back({client_.link ? tr("Simulator: the link is up") : tr("Simulator: the link to the server is lost"), client_.link ? Tone::ok : Tone::error, false});
     else console.status.push_back({client_.link ? tr("Server: the link is up") : tr("Server: no link"), client_.link ? Tone::ok : Tone::error, false});
-    console.status.push_back({hello.you.role == sg::Role::dnc ? std::string(tr("Role: DNC")) : trf("Role: DSP · %s", station.name.c_str()), Tone::normal, false});
+    console.status.push_back({hello.you.role == sg::Role::dnc ? std::string(tr("Role: DNC"))
+                              : hello.you.role == sg::Role::hump ? trf("Role: DSPG · %s", station.name.c_str()) : trf("Role: DSP · %s", station.name.c_str()), Tone::normal, false});
     if (!client_.mirror.valid) return;
+    std::string clock = trf("Game time %s", client_.time_text(client_.clock.tick).c_str());
+    if (hello.simulator) clock += client_.clock.paused ? std::string(" · ") + tr("pause") : " · ×" + std::to_string(client_.clock.speed);
+    if (hump_) {
+        console.control = commands() ? Chip{tr("The hump: you"), Tone::info, ""} : Chip{tr("The hump: another DSPG"), Tone::neutral, ""};
+        console.status.push_back({std::move(clock), Tone::normal, true});
+        return;
+    }
     const auto& s = st.stations[ix(station_)];
     Chip control;
     switch (s.control) {
@@ -1937,8 +1972,21 @@ void Desk::build_status() {
         console.bell = Chip{trf("Bell: to %s, train %s", g.name.c_str(), bell->train->number.c_str()), Tone::warn, "bell"};
         console.status.push_back({trf("Approach bell: to %s, train %s", g.name.c_str(), bell->train->number.c_str()), Tone::warn, true});
     }
-    std::string clock = trf("Game time %s", client_.time_text(client_.clock.tick).c_str());
-    if (hello.simulator) clock += client_.clock.paused ? std::string(" · ") + tr("pause") : " · ×" + std::to_string(client_.clock.speed);
+    // The hump's repeaters while its duty officer is at the console: each hump signal as it stands, and whether trains
+    // may be pushed onto its track.
+    if (const auto* hump = in.hump_of(station_)) {
+        const auto h = static_cast<std::size_t>(hump - in.humps.data());
+        if (h < st.humps.size() && st.humps[h].user != 0)
+            for (std::size_t i = 0; i < hump->approaches.size(); ++i) {
+                const auto& a = hump->approaches[i];
+                const auto shown = st.signals[ix(a.signal)].shown;
+                const auto light = sg::hump_light(shown);
+                const bool consent = (st.humps[h].consent >> i & 1u) != 0;
+                std::string words = in.at(a.signal).name + ": " + sg::hump_aspect_text(light != 0 ? shown : sg::Aspect::red) + " · ";
+                words += consent ? trf("track %s: pushing consented", a.track.c_str()) : trf("track %s: no consent to push", a.track.c_str());
+                console.chips.push_back({std::move(words), light == 0 ? Tone::error : light == sg::Hump::fast ? Tone::ok : light == sg::Hump::back ? Tone::neutral : Tone::warn, ""});
+            }
+    }
     console.status.push_back({std::move(clock), Tone::normal, true});
 }
 
@@ -2246,7 +2294,7 @@ void Desk::build(const double time) {
     build_object();
     // The stretches' cells under the diagram.
     console.cells.clear();
-    if (!client_.mirror.valid) return;
+    if (!client_.mirror.valid || hump_) return; // the hump's console has no stretches
     const auto& in = client_.infra();
     const auto& st = client_.state();
     const auto& station = in.at(station_);
@@ -2486,7 +2534,7 @@ void Desk::confirm_window() {
     ImGui::End();
     if (!open) {
         confirm_.open = false;
-        if (directive_ == Directive::invitation && !hold_) directive_ = Directive::train_route;
+        if (directive_ == Directive::invitation && !hold_) directive_ = usual();
     }
 }
 
@@ -2597,10 +2645,8 @@ void Desk::draw(const Fonts& fonts, const double time, const bool bar) {
     if (bar) {
         command_bar(console, fonts);
         // A command of the bar clicked: the directive (the bar marks it chosen).
-        const Directive order[] = {Directive::train_route, Directive::shunting_route, Directive::cancel,    Directive::invitation,   Directive::beyond_entry,
-                                   Directive::switches,    Directive::release,        Directive::close_track, Directive::direction, Directive::auto_working};
-        for (std::size_t i = 0; i < console.commands.size() && i < std::size(order); ++i)
-            if (console.commands[i].chosen && order[i] != before && commands() && client_.link) set_directive(order[i]);
+        for (std::size_t i = 0; i < console.commands.size() && i < bar_.size(); ++i)
+            if (console.commands[i].chosen && bar_[i] != before && commands() && client_.link) set_directive(bar_[i]);
     }
     console.right_confirms = pending_.command || hold_;
     station_window(console, fonts, time, false);
@@ -2649,7 +2695,7 @@ void Desk::draw(const Fonts& fonts, const double time, const bool bar) {
                                                            {ImGuiKey_F7, Directive::close_track}, {ImGuiKey_F8, Directive::direction},
                                                            {ImGuiKey_F9, Directive::auto_working}};
             for (const auto& [k, d] : keys)
-                if (key_pressed(k)) set_directive(d);
+                if (key_pressed(k) && std::find(bar_.begin(), bar_.end(), d) != bar_.end()) set_directive(d);
         }
     }
     menu_popup(fonts);

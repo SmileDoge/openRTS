@@ -222,7 +222,7 @@ std::span<const TextPair> dispatch_texts() {
     static const std::vector<TextPair> all = [] {
         std::vector<TextPair> joined(std::begin(own), std::end(own));
         for (const auto part : {dispatch_dsp_texts(), dispatch_queue_texts(), dispatch_auto_texts(), dispatch_author_texts(), dispatch_line_texts(), dispatch_graph_texts(),
-                                signalling_texts(), diagram_texts(), timetables_texts()})
+                                signalling_texts(), diagram_texts(), timetables_texts(), hump_texts()})
             joined.insert(joined.end(), part.begin(), part.end());
         return joined;
     }();

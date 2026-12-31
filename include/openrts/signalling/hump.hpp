@@ -1,0 +1,198 @@
+#pragma once
+
+// The work of a hump yard beside the interlocking (docs/native-signalling-implementation.md, "The hump"): the program
+// of the cuts, the switches before each, the retarders and their air. The server has one for each hump of its line
+// (sim/room.hpp) and steps it after the World; what it wants of the interlocking it asks by commands, as anybody. It
+// is told where the cars are, never moves one.
+//
+// The program («ГАЦ») is a queue of tracks. The cut whose first car comes onto the gate section takes the track that
+// stands first («Очередной»); the display shows «00» for half a second and the next one moves up. The head switch is
+// set to the next cut's bunch as soon as the one before is past it, each switch after it when the cut has passed the
+// one before. An occupied switch is never thrown: a cut that catches up with the one ahead follows it.
+
+#include <openrts/signalling/commands.hpp>
+#include <openrts/signalling/infrastructure.hpp>
+#include <openrts/signalling/state.hpp>
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace openrts::signalling {
+
+inline constexpr std::size_t hump_program_most = 24; // cuts in the program
+inline constexpr std::size_t hump_list_most = 120;   // cuts of a sorting list
+
+// The cars on a hump and its tracks at a tick.
+struct HumpCars {
+    struct Body { // cars coupled together
+        std::uint64_t lead = 0;          // the car farthest down the hump, by a number that stays its own
+        std::vector<SectionId> sections; // where it lies, the farthest down first
+        bool standing = false;
+        bool engine = false; // with a locomotive
+        std::int32_t cars = 0; // without the locomotives
+        std::int32_t speed_kmh = 0;
+    };
+    std::vector<Body> bodies;
+    std::vector<std::int32_t> on_track; // the cars on each of Hump::tracks
+};
+
+// A cut of the sorting list.
+struct HumpCut {
+    std::string track;
+    std::int32_t cars = 0;
+    std::int32_t weight_t = 0;
+    std::int32_t length = 0; // in conditional cars, tenths
+    std::string note;        // what is carried, where to, a special mark
+    std::string last;        // the number of its last car
+    friend bool operator==(const HumpCut&, const HumpCut&) = default;
+};
+
+// What the ДСПГ's console asks.
+struct HumpAsk {
+    enum class What : std::uint8_t {
+        watch,        // send the view: the console has just sat down
+        mode,         // on: «П», the program; off: «М», one cut
+        add,          // `track` joins the queue
+        clear,        // the queue is emptied
+        replace_down, // «Замена» is pressed ...
+        replace_up,   // ... and let go, `track` typed meanwhile, empty: nothing was
+        brake,        // retarder `brake` is held raised: repeated while it is; `on` false: let go
+        latch,        // ... left raised, or not
+        list,         // the sorting list is `cuts` now
+        program,      // the list goes into the program from its row `row` on
+        uncouple,     // on: the server uncouples the cuts by the list, else the shunter does
+    } what = What::watch;
+    std::string track;
+    std::int32_t brake = -1;
+    std::int32_t row = 0;
+    bool on = false;
+    std::vector<HumpCut> cuts;
+};
+
+// What it shows.
+struct HumpView {
+    struct Cut { // on the hump's switches
+        std::uint32_t number = 0; // of this turn, from 1
+        std::string track;        // where it goes; empty: it has no task
+        std::string meant;        // ... and was to go, where that is another track
+        std::int32_t row = -1;    // of the sorting list
+        SectionId at = SectionId::none; // its first car
+        std::int32_t cars = 0;
+        std::int32_t speed_kmh = 0;
+        bool standing = false; // it has stopped there
+        friend bool operator==(const Cut&, const Cut&) = default;
+    };
+    struct Task {
+        std::string track;
+        std::int32_t row = -1;
+        friend bool operator==(const Task&, const Task&) = default;
+    };
+    StationId station = StationId::none;
+    bool program = true;     // «П»
+    std::vector<Task> queue; // the first is «Очередной»
+    bool zero = false;       // «00» is lit
+    bool replacing = false;
+    bool uncouple = false;
+    std::uint32_t gone = 0; // cuts gone this turn
+    std::vector<Cut> cuts;
+    std::vector<std::uint8_t> brakes; // of Hump::brakes: 1 raised, 2 left raised
+    std::vector<std::int32_t> on_track;
+    std::int32_t air = 0; // hundredths of kg/cm²
+    bool compressor = false;
+    std::vector<HumpCut> list;
+    std::string note;        // the last thing said to this console
+    std::uint32_t notes = 0; // ... and how many there were
+    friend bool operator==(const HumpView&, const HumpView&) = default;
+};
+
+[[nodiscard]] bool is_hump_message(std::string_view text) noexcept;
+[[nodiscard]] std::string hump_ask_text(const HumpAsk& ask);
+[[nodiscard]] std::string hump_ask_from(std::string_view text, HumpAsk& out); // the error, empty: none
+// The sorting list goes only when it is another (`list`); without it `out` keeps the one it has.
+[[nodiscard]] std::string hump_view_text(const HumpView& view, const Infrastructure& in, bool list = true);
+[[nodiscard]] std::string hump_view_from(std::string_view text, const Infrastructure& in, HumpView& out);
+
+class HumpControl {
+public:
+    HumpControl(const Infrastructure& in, std::size_t hump);
+
+    struct Note {
+        bool alarm = false;
+        std::string text;
+    };
+    struct Step {
+        std::vector<CommandBody> commands; // to the interlocking, as the server's
+        std::vector<Note> notes;           // for the journal
+        // «Расцепка: сервер»: the coupling after the first `cars` cars of the body that `lead` leads is to be opened,
+        // once it is over the crest (whoever knows the ground says when).
+        struct Uncouple {
+            std::uint64_t lead = 0;
+            std::int32_t cars = 0;
+        };
+        std::optional<Uncouple> uncouple;
+    };
+
+    void ask(const HumpAsk& ask, Tick now);
+    void vacate(); // nobody sits there any more: the retarders are let go
+    // After the World's tick, with where the cars were in it.
+    [[nodiscard]] Step step(const State& state, const HumpCars& cars);
+
+    [[nodiscard]] const HumpView& view() const noexcept { return view_; }
+    // The force of Hump::brakes[i], % of its retarders' greatest: with the air there is.
+    [[nodiscard]] std::int32_t force(std::size_t brake) const;
+    [[nodiscard]] const Hump& hump() const { return in_.humps[index_]; }
+
+private:
+    using Tries = std::vector<std::pair<SwitchId, std::uint8_t>>; // the throws asked for one cut, by switch
+    struct Cut {
+        std::uint64_t lead = 0;
+        std::uint32_t number = 0;
+        std::string track, meant;
+        std::int32_t row = -1;
+        std::size_t passed = 0; // switches of its way behind its first car
+        Tries tries; // of those before it
+        bool stray = false;
+        bool arrived = false;
+        std::uint32_t stands = 0; // ticks
+        bool alarmed = false;
+    };
+    struct Brake {
+        bool latched = false;
+        bool held = false;
+        Tick beat = 0;
+        bool raised = false;
+    };
+
+    [[nodiscard]] const Hump::Track* track(std::string_view number) const;
+    [[nodiscard]] bool on_tree(SectionId section) const;
+    void say(bool alarm, std::string text);
+    void tell(std::string text); // to the console alone
+    void feed();
+    void follow(const State& state, const HumpCars& cars);
+    void switches(const State& state, bool lit, Step& out);
+    void brakes(const State& state, Step& out);
+
+    const Infrastructure& in_;
+    std::size_t index_;
+    std::vector<SectionId> tree_; // the sections of its switches
+    HumpView view_;
+    std::vector<Cut> cuts_; // the oldest first
+    // The cars let go that have not come to the first switch yet, by their first car: the program's next tasks are
+    // theirs, though the signal be closed behind them.
+    std::vector<std::uint64_t> coming_;
+    std::vector<Brake> brakes_;
+    std::vector<Note> notes_;
+    std::size_t fed_ = 0; // the rows of the list given to the program
+    bool feeding_ = false;
+    std::uint32_t shifts_ = 0;
+    std::uint32_t replace_at_ = 0; // `shifts_` when «Замена» was pressed
+    bool insert_ = false;
+    Tick zero_until_ = 0;
+    Tries front_tries_;
+    double air_ = 0.0;            // thousandths of kg/cm²
+};
+
+} // namespace openrts::signalling

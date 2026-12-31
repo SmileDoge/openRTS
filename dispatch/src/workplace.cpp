@@ -7,6 +7,7 @@
 
 #include <openrts/core/json5.hpp>
 #include <openrts/dispatch/desk.hpp>
+#include <openrts/dispatch/hump_desk.hpp>
 #include <openrts/dispatch/line_desk.hpp>
 #include <openrts/dispatch/timetable_desk.hpp>
 #include <openrts/dispatch/sounds.hpp>
@@ -180,6 +181,7 @@ struct Workplace::Impl {
         std::vector<std::string> sections;
     };
     std::optional<Wanted> wanted; // the seat asked for: asked again after a reconnection
+    std::string wanted_note; // why it could not be: said in the seats' window
     bool net_menu = true; // «Подключиться к серверу…» is in the menu (not in a build of the simulator alone)
     bool embedded = false;   // one window of the game: no simulator, the server's line from the start
     bool keyboard = false;   // embedded: one of these windows had the focus a frame ago
@@ -205,13 +207,14 @@ struct Workplace::Impl {
     std::unique_ptr<dispatch::Client> client;
     std::unique_ptr<dispatch::Desk> desk; // the ДСП's station, or the one the ДНЦ has opened
     std::unique_ptr<dispatch::LineDesk> line_desk;
+    std::unique_ptr<dispatch::HumpDesk> hump; // the ДСПГ's, on a server's line; it has its own diagram's desk
     std::unique_ptr<dispatch::GraphDesk> graph;
     std::string graph_train; // the train last chosen on the graph
     std::uint64_t graph_note = 0; // ... and the mark last clicked there (GraphDesk::note_serial)
     std::unique_ptr<dispatch::SelectorDesk> selector;
     dispatch::CaseDesk cases; // the cases of wrong signals: reported, fetched, looked at
     sg::Role role = sg::Role::dsp;
-    sg::StationId station = sg::StationId::none; // the ДСП's seat, or the station the ДНЦ has opened
+    sg::StationId station = sg::StationId::none; // the ДСП's or the ДСПГ's seat, or the station the ДНЦ has opened
 
     // The simulator's time.
     int speed = 1;
@@ -281,6 +284,8 @@ struct Workplace::Impl {
     int order_n = 5;      // so many cars' lengths the chosen train is told to run
     int stop = 0;
 
+    // The desk of the diagram shown: a station's, or the hump's.
+    [[nodiscard]] dispatch::Desk* diagram_desk() const { return desk ? desk.get() : hump ? &hump->desk : nullptr; }
     [[nodiscard]] const sg::Infrastructure& infra() const { return *line->infra; }
     [[nodiscard]] const sg::State& state() const { return simulator ? simulator->world().state() : client->state(); }
     [[nodiscard]] sg::Tick tick() const { return simulator ? simulator->tick() : client ? client->clock.tick : 0; }
@@ -378,6 +383,7 @@ struct Workplace::Impl {
         ++windows_serial;
         desk.reset();
         line_desk.reset();
+        hump.reset();
         graph.reset();
         selector.reset();
         client.reset();
@@ -386,14 +392,20 @@ struct Workplace::Impl {
     // The consoles' windows on a session: the simulator's, or a seat's on a server's line.
     void make_windows(sg::Session& on, const sg::Role r) {
         client = std::make_unique<dispatch::Client>(on);
-        if (r == sg::Role::dsp) desk = make_desk(station);
+        const auto* yard = r == sg::Role::hump ? infra().hump_of(station) : nullptr;
+        if (yard) {
+            hump = std::make_unique<dispatch::HumpDesk>(*client, *yard, line->stations[ix(station)].layout);
+            hump->desk.real_line = real_line();
+            hump->desk.hint_ends = hint_ends;
+            hump->ask = [this](const sg::HumpAsk& ask) { if (remote) remote->ask_hump(ask); };
+        } else if (r == sg::Role::dsp) desk = make_desk(station);
         else line_desk = std::make_unique<dispatch::LineDesk>(*client);
         graph = std::make_unique<dispatch::GraphDesk>(*client);
         selector = std::make_unique<dispatch::SelectorDesk>(*client);
         relayout = true;
         use_saved = true;
         // The last one gets the focus.
-        front = {"###object", "###sim", "###queue", "###journal", r == sg::Role::dsp ? "###station" : "###line"};
+        front = {"###object", "###sim", "###queue", "###journal", r == sg::Role::dnc ? "###line" : "###station"};
     }
 
     void seat(const sg::Role r, const sg::StationId s) {
@@ -786,11 +798,12 @@ struct Workplace::Impl {
         if (!on_line || !remote) return;
         sg::wire::SeatAsk ask;
         ask.role = r;
-        ask.station = r == sg::Role::dsp ? s : sg::StationId::none;
+        ask.station = r != sg::Role::dnc ? s : sg::StationId::none;
+        wanted_note.clear();
         if (r == sg::Role::dnc && sections.empty())
             for (const auto& section : line->sections) sections.push_back(section.name);
         ask.sections = sections;
-        wanted = Wanted{r, r == sg::Role::dsp && s != sg::StationId::none ? infra().at(s).name : std::string(), std::move(sections)};
+        wanted = Wanted{r, r != sg::Role::dnc && s != sg::StationId::none ? infra().at(s).name : std::string(), std::move(sections)};
         remote->ask_seat(ask);
     }
 
@@ -809,7 +822,7 @@ struct Workplace::Impl {
         auto* on = remote->session();
         if (!on) return;
         role = on->hello().you.role;
-        station = role == sg::Role::dsp ? on->hello().station : sg::StationId::none;
+        station = role != sg::Role::dnc ? on->hello().station : sg::StationId::none;
         make_windows(*on, role);
         picker_open = false;
     }
@@ -858,8 +871,12 @@ struct Workplace::Impl {
             pick_sections.assign(line->sections.size(), 0);
             if (wanted) {
                 // The seat of before the connection broke, or the one asked on the command line.
-                const auto id = wanted->role == sg::Role::dsp ? infra().station(wanted->station) : sg::StationId::none;
-                if (wanted->role == sg::Role::dnc || id != sg::StationId::none) ask_seat(wanted->role, id, wanted->sections);
+                const auto id = wanted->role != sg::Role::dnc ? infra().station(wanted->station) : sg::StationId::none;
+                if (wanted->role == sg::Role::hump && !(id != sg::StationId::none && infra().hump_of(id))) {
+                    // An older server's line, or a map with no hump there.
+                    wanted_note = trf("this server has no hump's console at «%s»", wanted->station.c_str());
+                    wanted.reset();
+                } else if (wanted->role == sg::Role::dnc || id != sg::StationId::none) ask_seat(wanted->role, id, wanted->sections);
                 else wanted.reset();
             }
         }
@@ -955,6 +972,11 @@ struct Workplace::Impl {
                 if (p.seated && p.role == sg::Role::dsp && p.station == id) return &p;
             return nullptr;
         };
+        const auto hump_at = [&](const sg::StationId id) -> const sg::wire::Person* {
+            for (const auto& p : people)
+                if (p.seated && p.role == sg::Role::hump && p.station == id) return &p;
+            return nullptr;
+        };
         const auto dnc_of = [&](const std::string& section) -> const sg::wire::Person* {
             for (const auto& p : people)
                 if (p.seated && p.role == sg::Role::dnc && std::find(p.sections.begin(), p.sections.end(), section) != p.sections.end()) return &p;
@@ -965,8 +987,38 @@ struct Workplace::Impl {
         bool open = true;
         if (begin_floating((std::string(tr("A seat on the line")) + "###seat_picker").c_str(), must ? nullptr : &open, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse)) {
             ui::wrapped_text(trf("Server %s · the line «%s» · you are %s", server->address().c_str(), line->name.c_str(), remote->my_name().c_str()).c_str());
-            if (!remote->seat_refusal().empty()) banner(Tone::error, tr("The seat is not given:"), remote->seat_refusal());
+            if (const auto why = !remote->seat_refusal().empty() ? remote->seat_refusal() : wanted_note; !why.empty()) banner(Tone::error, tr("The seat is not given:"), why);
             if (remote->seat_pending()) ImGui::TextDisabled("%s", tr("the server is asked for the seat..."));
+            // The hump yards of the line; a line without them (an older server's too) has none of this.
+            if (!in.humps.empty()) {
+                ImGui::SeparatorText(tr("A hump yard's DSPG: one person a hump"));
+                if (ImGui::BeginTable("##hump_seats", 3, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg)) {
+                    ImGui::TableSetupColumn(tr("Station"), ImGuiTableColumnFlags_WidthFixed, 130.0f);
+                    ImGui::TableSetupColumn(tr("Who sits there"), ImGuiTableColumnFlags_WidthStretch);
+                    ImGui::TableSetupColumn("##sit", ImGuiTableColumnFlags_WidthFixed, 170.0f);
+                    for (std::size_t i = 0; i < in.humps.size(); ++i) {
+                        const auto id = in.humps[i].station;
+                        const auto* who = hump_at(id);
+                        const bool mine = who && who->user == remote->me();
+                        ImGui::TableNextRow();
+                        ImGui::TableNextColumn();
+                        ImGui::AlignTextToFramePadding();
+                        ImGui::TextUnformatted(in.at(id).name.c_str());
+                        ImGui::TableNextColumn();
+                        ImGui::AlignTextToFramePadding();
+                        if (mine) ImGui::TextUnformatted(tr("you (this seat)"));
+                        else if (who) ImGui::TextUnformatted(who->name.c_str());
+                        else ImGui::TextDisabled("%s", tr("free: the station's DSP has the hump"));
+                        ImGui::TableNextColumn();
+                        ImGui::PushID(static_cast<int>(i));
+                        ImGui::BeginDisabled((who != nullptr && !mine) || remote->seat_pending());
+                        if (ImGui::Button(tr("Sit as its DSPG"), {-FLT_MIN, 0.0f})) ask_seat(sg::Role::hump, id, {});
+                        ImGui::EndDisabled();
+                        ImGui::PopID();
+                    }
+                    ImGui::EndTable();
+                }
+            }
             ImGui::SeparatorText(tr("A station's DSP: one person a station"));
             if (ImGui::BeginTable("##dsp_seats", 3, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg)) {
                 ImGui::TableSetupColumn(tr("Station"), ImGuiTableColumnFlags_WidthFixed, 130.0f);
@@ -1037,6 +1089,7 @@ struct Workplace::Impl {
             for (const auto& p : people) {
                 std::string seat_text = tr("no seat yet");
                 if (p.seated && p.role == sg::Role::dsp && p.station != sg::StationId::none) seat_text = trf("DSP of %s", in.at(p.station).name.c_str());
+                else if (p.seated && p.role == sg::Role::hump && p.station != sg::StationId::none) seat_text = trf("DSPG of %s", in.at(p.station).name.c_str());
                 else if (p.seated) {
                     std::string sections;
                     for (const auto& section : p.sections) sections += (sections.empty() ? "" : ", ") + section;
@@ -1338,7 +1391,7 @@ struct Workplace::Impl {
     // --- The windows
 
     // The ДСП's windows and the ДНЦ's differ: each seat's layout is its own file.
-    [[nodiscard]] const char* role_key() const { return role == sg::Role::dnc ? "dnc" : "dsp"; }
+    [[nodiscard]] const char* role_key() const { return role == sg::Role::dnc ? "dnc" : role == sg::Role::hump ? "hump" : "dsp"; }
     [[nodiscard]] fs::path layout_file(const std::string& key) const { return options.layouts / ("layout-1-" + key + ".ini"); }
 
     void write_layout() {
@@ -1407,7 +1460,10 @@ struct Workplace::Impl {
         ImGuiID bar = 0, rest = 0, right = 0, middle = 0, right_top = 0, right_bottom = 0, bottom = 0, centre = 0, queue = 0, journal = 0;
         ImGui::DockBuilderSplitNode(dockspace, ImGuiDir_Up, std::clamp(strip_height / std::max(1.0f, size.y), 0.03f, 0.5f), &bar, &rest);
         ImGui::DockBuilderSplitNode(rest, ImGuiDir_Right, std::clamp(430.0f / std::max(1.0f, size.x), 0.1f, 0.6f), &right, &middle);
-        ImGui::DockBuilderSplitNode(right, ImGuiDir_Up, 0.5f, &right_top, &right_bottom);
+        // The hump's windows need the height: what is about an object and the server lies under the diagram there.
+        const bool at_hump = role == sg::Role::hump;
+        if (at_hump) right_top = right_bottom = right;
+        else ImGui::DockBuilderSplitNode(right, ImGuiDir_Up, 0.5f, &right_top, &right_bottom);
         const float rest_h = std::max(1.0f, size.y - strip_height);
         ImGui::DockBuilderSplitNode(middle, ImGuiDir_Down, std::clamp(270.0f / rest_h, 0.1f, 0.6f), &bottom, &centre);
         ImGui::DockBuilderSplitNode(bottom, ImGuiDir_Left, 0.55f, &queue, &journal);
@@ -1420,7 +1476,12 @@ struct Workplace::Impl {
         dock("###commands", bar);
         if (role == sg::Role::dnc) dock("###line", centre);
         dock("###station", centre);
+        if (at_hump) dock("###sorting", centre);
         dock("###graph", centre);
+        if (at_hump) {
+            dock("###hump", right);
+            right_top = right_bottom = journal;
+        }
         if (role == sg::Role::dnc) dock("###line_alerts", right_top);
         dock("###object", right_top);
         dock("###sim", right_bottom);
@@ -1503,13 +1564,13 @@ struct Workplace::Impl {
                 panel(tr("Trains on the line (a panel)"), shown.line_trains);
                 panel(tr("The line's journal"), shown.line_journal);
             }
-            if (desk) panel(tr("The station's protocol (a panel)"), shown.journal);
+            if (diagram_desk()) panel(tr("The station's protocol (a panel)"), shown.journal);
             panel(tr("The line's mini-diagram (a window)"), shown.mini);
             panel(tr("The legend under a diagram"), shown.legend);
             ImGui::Separator();
             if (ImGui::MenuItem(tr("Hint a route's possible ends"), nullptr, hint_ends)) {
                 hint_ends = !hint_ends;
-                if (desk) desk->hint_ends = hint_ends;
+                if (auto* d = diagram_desk()) d->hint_ends = hint_ends;
             }
             if (options.sound) {
                 // The bells: the approach bell of one's own station, a neighbour's and the ДНЦ's calls.
@@ -1716,8 +1777,9 @@ struct Workplace::Impl {
         // Whose seat this is.
         const bool own = simulator != nullptr; // the simulator of this program: the person takes any seat by hand
         const bool open_menu = trainer_open();
-        const sg::StationId own_station = client && client->hello().you.role == sg::Role::dsp ? client->hello().station : station;
-        std::string mine = role == sg::Role::dnc ? std::string(tr("DNC of the section")) : trf("DSP of %s", in.at(own_station).name.c_str());
+        const sg::StationId own_station = client && client->hello().you.role != sg::Role::dnc ? client->hello().station : station;
+        std::string mine = role == sg::Role::dnc ? std::string(tr("DNC of the section"))
+                           : role == sg::Role::hump ? trf("DSPG of %s", in.at(own_station).name.c_str()) : trf("DSP of %s", in.at(own_station).name.c_str());
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted(tr("My seat:"));
         ImGui::SameLine();
@@ -2378,7 +2440,7 @@ struct Workplace::Impl {
             ImGui::TextDisabled("%s", tr("waiting for the server's state..."));
             return;
         }
-        const sg::StationId mine = role == sg::Role::dsp ? station : sg::StationId::none;
+        const sg::StationId mine = role != sg::Role::dnc ? station : sg::StationId::none;
         int shown = 0;
         const auto row = [&](const sg::StationId where, const std::string& text) {
             if (mine != sg::StationId::none && where != mine) return;
@@ -2559,7 +2621,8 @@ struct Workplace::Impl {
     // The game's window the workplace stands in.
     [[nodiscard]] std::string host_name() const {
         std::string label = tr("Console (АРМ) of the DSP and the DNC");
-        if (client && line) label = role == sg::Role::dnc ? trf("АРМ ДНЦ · %s", line->name.c_str()) : trf("АРМ ДСП · %s", infra().at(client->hello().station).name.c_str());
+        if (client && line) label = role == sg::Role::dnc ? trf("АРМ ДНЦ · %s", line->name.c_str())
+                                    : role == sg::Role::hump ? trf("АРМ ДСПГ · %s", infra().at(client->hello().station).name.c_str()) : trf("АРМ ДСП · %s", infra().at(client->hello().station).name.c_str());
         return label + "###arm_host";
     }
 
@@ -2666,6 +2729,8 @@ struct Workplace::Impl {
                     if (std::string_view(token).substr(6).starts_with(name)) *on = !token.ends_with(":0");
             } else if (token.starts_with("menu:")) {
                 script_menu = token.substr(5);
+            } else if (hump) {
+                hump->perform(token);
             } else if (token == "station.back") {
                 if (desk) desk->console.back_asked = true; // the toolbar's «← Участок»
             } else if (token.starts_with("line")) {
@@ -2695,6 +2760,10 @@ struct Workplace::Impl {
             look_at_coding();
             if (desk) desk->update();
             if (line_desk) line_desk->update();
+            if (hump) {
+                hump->view = remote ? remote->hump() : std::nullopt;
+                hump->update();
+            }
         }
         ring(time);
         carry_voice(time);
@@ -2808,7 +2877,7 @@ struct Workplace::Impl {
             open = menu_bar();
             time_strip();
         }
-        std::vector<dispatch::StatusItem> status = desk ? desk->console.status : line_desk ? line_desk->status : std::vector<dispatch::StatusItem>{};
+        std::vector<dispatch::StatusItem> status = diagram_desk() ? diagram_desk()->console.status : line_desk ? line_desk->status : std::vector<dispatch::StatusItem>{};
         if (selector)
             if (const auto ringing = selector->ringing(); !ringing.empty()) status.push_back({ringing, Tone::warn, false});
         if (!playing.empty()) status.push_back({tr("A recording is being played"), Tone::info, false});
@@ -2909,16 +2978,17 @@ struct Workplace::Impl {
                 laid_out_at = frames;
             }
         }
+        if (hump) hump->draw(fonts, time);
         graph->draw(fonts, time);
         // A train chosen on the graph is the console's chosen object: its card in the «Объект» panel.
         if (graph->selected_train != graph_train) {
             graph_train = graph->selected_train;
-            if (desk && !graph_train.empty()) desk->select({diagram::PickKind::train, graph_train});
+            if (auto* d = diagram_desk(); d && !graph_train.empty()) d->select({diagram::PickKind::train, graph_train});
         }
         // ... and a mark clicked there: its words in full, who wrote them and when (a station's plate: its name in full).
         if (graph->note_serial != graph_note) {
             graph_note = graph->note_serial;
-            if (desk) desk->show_note(graph->note_title.empty() ? tr("A mark on the graph") : graph->note_title, graph->note);
+            if (auto* d = diagram_desk()) d->show_note(graph->note_title.empty() ? tr("A mark on the graph") : graph->note_title, graph->note);
         }
         sim_window(time);
         if (!embedded) timetable.draw(&timetable_open, &route_data_open);
@@ -2930,9 +3000,9 @@ struct Workplace::Impl {
         if (windows_serial == before && !embedded) route_window();
         if (windows_serial == before) seat_picker();
         if (windows_serial == before) {
-            if (desk) {
-                desk->can_report = takes_cases();
-                if (!desk->report_asked.empty()) cases.report(std::exchange(desk->report_asked, {}));
+            if (auto* d = diagram_desk()) {
+                d->can_report = takes_cases();
+                if (!d->report_asked.empty()) cases.report(std::exchange(d->report_asked, {}));
             }
             case_windows(time, still);
         }
@@ -2942,7 +3012,7 @@ struct Workplace::Impl {
         }
         if (legend_open) {
             ImGui::SetNextWindowSize({1400.0f, 900.0f}, ImGuiCond_FirstUseEver);
-            dispatch::switch_legend_window(line->stations[role == sg::Role::dsp ? ix(station) : 0].layout, fonts, time, still);
+            dispatch::switch_legend_window(line->stations[role != sg::Role::dnc ? ix(station) : 0].layout, fonts, time, still);
             if (key_pressed(ImGuiKey_Escape)) legend_open = false;
         }
         // The tabs in front, once the windows have been docked (the frame after they first appear).
@@ -2999,6 +3069,8 @@ std::unique_ptr<Workplace> Workplace::open(const WorkplaceOptions& options, cons
                 at = end + 1;
             }
             impl->wanted = Impl::Wanted{sg::Role::dnc, {}, std::move(sections)};
+        } else if (options.seat.starts_with("hump:")) {
+            impl->wanted = Impl::Wanted{sg::Role::hump, options.seat.substr(5), {}};
         } else if (!options.seat.empty()) {
             impl->wanted = Impl::Wanted{sg::Role::dsp, options.seat, {}};
         }
@@ -3097,6 +3169,11 @@ std::unique_ptr<Workplace> Workplace::open(const WorkplaceOptions& options, cons
             }
     if (seat_dnc) {
         impl->role = sg::Role::dnc;
+    } else if (options.seat.starts_with("hump:")) {
+        if (options.connect.empty()) {
+            error = tr("a hump yard's seat is only on a server's line");
+            return nullptr;
+        }
     } else if (!options.seat.empty()) {
         const auto id = in.station(options.seat);
         // A seat on a server's line is a station of that line: the simulator's own may have none of the name.
@@ -3173,7 +3250,7 @@ bool Workplace::frame(const double time, const double dt, const bool still, cons
 
 bool Workplace::has_keyboard() const { return impl_->embedded && impl_->keyboard; }
 
-bool Workplace::takes_escape() const { return has_keyboard() && (impl_->legend_open || (impl_->desk && impl_->desk->escapable())); }
+bool Workplace::takes_escape() const { return has_keyboard() && (impl_->legend_open || (impl_->diagram_desk() && impl_->diagram_desk()->escapable())); }
 
 bool Workplace::script_done() const { return impl_->script_at >= impl_->script.size() && impl_->script_wait == 0; }
 
@@ -3184,6 +3261,7 @@ std::string Workplace::title() const {
     const auto& in = impl_->infra();
     if (impl_->on_line) {
         if (!impl_->client) return trf("openRTS · АРМ, server: %s", impl_->line->name.c_str());
+        if (impl_->role == sg::Role::hump) return trf("openRTS · АРМ ДСПГ, server: %s", in.at(impl_->client->hello().station).name.c_str());
         return impl_->role == sg::Role::dnc ? trf("openRTS · АРМ ДНЦ, server: %s", impl_->line->name.c_str())
                                             : trf("openRTS · АРМ ДСП, server: %s", in.at(impl_->client->hello().station).name.c_str());
     }

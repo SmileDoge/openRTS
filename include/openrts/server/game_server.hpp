@@ -477,8 +477,13 @@ public:
     bool couple(std::uint32_t a, std::uint32_t b, std::string& error);
     // The server cuts a train before car `car` (from 0): the part with the
     // cars from it on is a train of its own, kind and owner as the train's;
-    // `0x460E` to everyone, its owner too.
-    bool cut(std::uint32_t train, std::uint32_t car, std::string& error);
+    // `0x460E` to everyone, its owner too. `front`: the part is the cars
+    // before it.
+    bool cut(std::uint32_t train, std::uint32_t car, std::string& error, bool front = false);
+    // Cars cut off on the move that nobody runs go on as they roll (a hump's cut, signalling/hump.hpp), a TRAFFIC
+    // train's as LOOSE ones; without it they stand where they were cut. A player's go on by themselves: that game
+    // runs them until they stand.
+    void let_roll(std::uint32_t train);
     // The trains the server runs itself (docs/car-architecture.md step 5
     // part 6): the content they load their DLLs from (the route's VFS and
     // folder; set by the session).

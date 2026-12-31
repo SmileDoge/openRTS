@@ -102,8 +102,13 @@ std::optional<RouteCorrections> parse_route_corrections(const std::string_view t
             }
             continue;
         }
+        if (key == "humps") {
+            std::string wrong;
+            if (!parse_humps(value, out.humps, wrong)) return fail(std::move(wrong));
+            continue;
+        }
         if (key != "trap_switches" && key != "ordinary_switches")
-            return fail("\"" + key + "\" (" + value.where() + ") is not known (trap_switches, ordinary_switches, semi_automatic_block, automatic_block, four_aspect_block, three_aspect_block)");
+            return fail("\"" + key + "\" (" + value.where() + ") is not known (trap_switches, ordinary_switches, semi_automatic_block, automatic_block, four_aspect_block, three_aspect_block, humps)");
         if (!value.is_object()) return fail(key + ": not an object (" + value.where() + ")");
         for (const auto& [station, places] : value.members) {
             const auto what = key + ": station \"" + station + "\" (" + places.where() + ")";

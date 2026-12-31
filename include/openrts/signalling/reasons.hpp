@@ -14,7 +14,9 @@
 
 namespace openrts::signalling {
 
-enum class Role : std::uint8_t { dsp, dnc, admin, automation, server };
+// New ones go to the end. `hump`: the ДСПГ, who sits at a hump yard's console (Hump) and holds its signals, switches
+// and retarders there; the station is the ДСП's all the same.
+enum class Role : std::uint8_t { dsp, dnc, admin, automation, server, hump };
 
 // Who gives a command: the server fills it from the login.
 struct Actor {
@@ -136,6 +138,12 @@ enum class ReasonCode : std::uint8_t {
     // Level 13: what the map's author has said (Infrastructure::author).
     route_off, // route %s is switched off by the map's author
     banned,    // signal %s is kept closed by his ban %s: in his words
+    // Level 14: a hump yard (Infrastructure::humps).
+    hump_lit,     // hump signal %s is lit: cars roll over the hump's switches
+    hump_area,    // it is on the console of the hump of station %s
+    hump_consent, // the hump has given no consent to pushing onto track %s
+    hump_pull_up, // the hump lets no train up to signal %s
+    hump_light,   // hump signal %s has no such light
 };
 
 struct Reason {

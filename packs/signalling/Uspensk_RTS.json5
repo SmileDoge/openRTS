@@ -9,4 +9,9 @@
     // Track 11, «предохр. тупик».
     "Успенская-II": ["-4678,15581,10252"],
   },
+  // The hump yard of Успенская ("The hump" there): its signals (Г1, Г2), its switches, its tracks and its retarders
+  // are found by the rule, nothing of it has to be said.
+  humps: {
+    "Успенская": {},
+  },
 }

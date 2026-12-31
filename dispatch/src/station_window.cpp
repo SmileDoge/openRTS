@@ -111,18 +111,23 @@ void station_diagram(Console& console, const Fonts& fonts, const double time, co
     // The toolbar: what the diagram shows, its scale; the station's control and the approach bell.
     {
         const char* scales[] = {tr("fit the window"), "100 %", "150 %"};
-        std::vector<Item> bar(3);
+        std::vector<Item> bar(2);
         bar[0].kind = "toggle";
         bar[0].text = tr("Train numbers");
         bar[0].on = console.train_numbers;
-        bar[1].kind = "toggle";
-        bar[1].text = tr("Section names");
-        bar[1].on = console.section_names;
-        bar[2].kind = "combo";
-        bar[2].text = trf("Scale: %s", scales[std::clamp(console.scale, 0, 2)]);
-        bar[2].options = {scales[0], scales[1], scales[2]};
-        bar[2].width = 176.0f;
-        bar[2].action = "scale";
+        const std::size_t names_at = console.over && console.layout->section_labels.empty() ? 0 : 1; // the hump's diagram has none
+        if (names_at != 0) {
+            bar[1].kind = "toggle";
+            bar[1].text = tr("Section names");
+            bar[1].on = console.section_names;
+            bar.emplace_back();
+        }
+        auto& scale = bar.back();
+        scale.kind = "combo";
+        scale.text = trf("Scale: %s", scales[std::clamp(console.scale, 0, 2)]);
+        scale.options = {scales[0], scales[1], scales[2]};
+        scale.width = 176.0f;
+        scale.action = "scale";
         const std::size_t codes_at = bar.size();
         if (console.codes_known) {
             Item codes;
@@ -163,7 +168,7 @@ void station_diagram(Console& console, const Fonts& fonts, const double time, co
         }
         draw_items(bar, context);
         console.train_numbers = bar[0].on;
-        console.section_names = bar[1].on;
+        if (names_at != 0) console.section_names = bar[names_at].on;
         if (console.codes_known) console.codes_shown = bar[codes_at].on;
         for (const auto& action : context.actions) {
             if (action == "station.back") console.back_asked = true;
@@ -299,10 +304,12 @@ void station_diagram(Console& console, const Fonts& fonts, const double time, co
         console.diagram_rect = rect;
         if (console.codes_known && console.codes_shown) draw_codes(console.codes, *console.layout, console.state, console.geometry, rect);
         draw_overlays(console.overlays, *console.layout, console.geometry, rect, context);
+        const bool taken = console.over && console.over(console.geometry, rect, console.diagram_hovered);
+        if (taken) console.interaction = {};
         // The view dragged: the right button held (when it confirms nothing),
         // or the left one pressed on the ground, not on a signal or a switch.
         const auto& io = ImGui::GetIO();
-        if (hovered_here && console.panning < 0) {
+        if (hovered_here && !taken && console.panning < 0) {
             if (ImGui::IsMouseClicked(ImGuiMouseButton_Right) && !console.right_confirms) console.panning = ImGuiMouseButton_Right;
             else if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !console.interaction.hovered) console.panning = ImGuiMouseButton_Left;
         }

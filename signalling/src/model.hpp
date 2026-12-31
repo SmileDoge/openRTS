@@ -64,6 +64,7 @@ struct World::Impl {
     void touch(StationId id);
     void touch(RouteInstance& instance);
     void touch(RoadId id);
+    void touch_hump(std::size_t hump);
     void say(JournalKind kind, StationId station, std::string text, const Actor* by = nullptr);
     [[nodiscard]] std::uint64_t random();
     [[nodiscard]] bool occupied(SectionId id) const { return st.sections[ix(id)].occupancy != Occupancy::free; }
@@ -97,6 +98,12 @@ struct World::Impl {
     void progress();
     void signals();
     void return_traps(); // the trap switches nothing holds go back to their normal position
+    void return_hump_switches(); // ... a hump's, those that have not got there
+    void hump_signals();
+    void put_out(const Hump::Approach& approach);         // its hump signal's lights
+    [[nodiscard]] bool hump_ready(SignalId signal) const; // the switches of its way lie as they are to
+    // The hump on whose console the command's object is; null: on none.
+    [[nodiscard]] const Hump* hump_area(const CommandBody& body) const;
     bool step_instance(RouteInstance& instance); // true: it has ended
     void release(RouteInstance& instance, std::size_t index);
     void unlock_all(RouteInstance& instance);

@@ -20,6 +20,7 @@ Changes make_changes(const State& state, const ChangeLog& log, Tick prev) {
     for (const auto& id : log.stretches) c.stretches.emplace_back(id, state.stretches[ix(id.first)][id.second]);
     for (const auto id : log.stations) c.stations.emplace_back(id, state.stations[ix(id)]);
     for (const auto id : log.road_crossings) c.road_crossings.emplace_back(id, state.road_crossings[ix(id)]);
+    for (const auto place : log.humps) c.humps.emplace_back(place, state.humps[place]);
     for (const auto id : log.routes) {
         if (const auto* inst = state.instance(id)) c.routes.push_back(*inst);
         else c.ended.push_back(id);
@@ -84,8 +85,40 @@ static void unbanned(Reason& r) {
     } else if (r.code == ReasonCode::route_off) r = Reason{ReasonCode::not_built, {}, {}, -1, false, r.route};
 }
 
+// The hump yards (level 14): the hump signal is closed, a route the ДСПГ has set is the ДСП's.
+static void unhumped(SignalState& s) {
+    if (s.hump == Aspect::red) return;
+    s.hump = Aspect::red;
+    s.shown = Aspect::blue; // as any shunting signal's
+}
+static void unhumped(Reason& r) {
+    switch (r.code) {
+    case ReasonCode::hump_area:
+        r.code = ReasonCode::not_your_station;
+        r.by = r.subject;
+        break;
+    case ReasonCode::hump_consent: r.code = ReasonCode::section_blocked; break;
+    case ReasonCode::hump_pull_up:
+    case ReasonCode::hump_lit: r.code = ReasonCode::signal_blocked; break;
+    case ReasonCode::hump_light: r.code = ReasonCode::not_built; break;
+    default: break;
+    }
+}
+static void unhumped(RouteInstance& r) {
+    unhumped(r.why);
+    r.by.role = for_level(13, r.by.role);
+}
+
+Role for_level(const int level, const Role role) noexcept {
+    return role == Role::hump && level < 14 ? Role::dsp : role;
+}
+
 void for_level(const int level, State& state) {
     if (level >= state_level) return;
+    state.humps.clear();
+    for (auto& s : state.signals) unhumped(s);
+    for (auto& r : state.routes) unhumped(r);
+    if (level >= 13) return;
     for (auto& r : state.routes) unbanned(r.why);
     if (level >= 12) return;
     for (auto& r : state.routes) unflanked(r.why);
@@ -108,6 +141,10 @@ void for_level(const int level, State& state) {
 
 void for_level(const int level, Changes& changes) {
     if (level >= state_level) return;
+    changes.humps.clear();
+    for (auto& [id, s] : changes.signals) unhumped(s);
+    for (auto& r : changes.routes) unhumped(r);
+    if (level >= 13) return;
     for (auto& r : changes.routes) unbanned(r.why);
     if (level >= 12) return;
     for (auto& r : changes.routes) unflanked(r.why);
@@ -128,6 +165,8 @@ void for_level(const int level, Changes& changes) {
 }
 
 void for_level(const int level, std::vector<Reason>& reasons) {
+    if (level < 14)
+        for (auto& r : reasons) unhumped(r);
     if (level < 13)
         for (auto& r : reasons) unbanned(r);
     if (level < 12)
@@ -177,6 +216,8 @@ bool Mirror::apply(const Changes& c) {
         if (ix(id) < state.stations.size()) state.stations[ix(id)] = s;
     for (const auto& [id, s] : c.road_crossings)
         if (ix(id) < state.road_crossings.size()) state.road_crossings[ix(id)] = s;
+    for (const auto& [place, s] : c.humps)
+        if (place < state.humps.size()) state.humps[place] = s;
     for (const auto id : c.ended) std::erase_if(state.routes, [&](const RouteInstance& r) { return r.id == id; });
     for (const auto& inst : c.routes) {
         const auto at = std::lower_bound(state.routes.begin(), state.routes.end(), inst.id,

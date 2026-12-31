@@ -1404,12 +1404,12 @@ void test_old_console(const std::shared_ptr<const sim::Line>& line) {
         for_level(5, sends);
         check(sends[0].code == ReasonCode::not_your_station && sends[0].subject == ref(StationId{2}), "and «not your station» for a direction asked by the station that sends");
         for_level(console_level, today);
-        check(today[0].code == ReasonCode::invitation_no_light && console_level == 13, "this program's console gets it as it is");
+        check(today[0].code == ReasonCode::invitation_no_light && console_level == 14, "this program's console gets it as it is");
         // Level 12 has no word for what the map's author says (level 13).
         std::vector<Reason> own{Reason{ReasonCode::banned, {}, {}, 0, false}, Reason{ReasonCode::route_off, {}, {}, -1, false}, Reason{ReasonCode::sends_already, {}, {}, -1, false}};
         for_level(12, own);
         check(own[0].code == ReasonCode::signal_blocked && own[1].code == ReasonCode::not_built && own[2].code == ReasonCode::sends_already, "a console of level 12 gets the author's reasons as one it knows");
-        check(wire::join_level(wire::join_text(2)) == 2 && wire::join_level(wire::join_text()) == console_level && state_level == 13,
+        check(wire::join_level(wire::join_text(2)) == 2 && wire::join_level(wire::join_text()) == console_level && state_level == 14,
               "a console says its level; the state's words are whole from level 7");
         // Level 5 has no compound routes: neither the reason nor the route a reason is about.
         std::vector<Reason> compound{Reason{ReasonCode::compound_off, ref(StationId{0}), {}, -1, false}, Reason{ReasonCode::section_occupied, ref(SectionId{1}), {}, -1, true, RouteId{3}}};

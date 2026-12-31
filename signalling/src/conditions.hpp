@@ -202,6 +202,29 @@ template <class Sink> bool by_bans(const Scene& c, const RouteInstance& inst, Si
     return true;
 }
 
+// What a hump yard has against a route of its station: cars rolling over its switches; with a ДСПГ at its console, a
+// train pushed onto an approach track without his consent, or up to the signal before the hump («Подтягивание»).
+template <class Sink> bool by_hump(const Scene& c, const Route& r, Sink& sink) {
+    for (std::size_t h = 0; h < c.in.humps.size() && h < c.st.humps.size(); ++h) {
+        const auto& hump = c.in.humps[h];
+        if (hump.station != r.station) continue;
+        const auto& now = c.st.humps[h];
+        for (std::size_t i = 0; i < hump.approaches.size(); ++i) {
+            const auto& a = hump.approaches[i];
+            if (c.st.signals[ix(a.signal)].hump != Aspect::red &&
+                std::any_of(hump.tree.begin(), hump.tree.end(), [&](const SwitchId sw) { return std::find(r.sections.begin(), r.sections.end(), c.in.at(sw).section) != r.sections.end(); }))
+                if (!sink(false, ReasonCode::hump_lit, ref(a.signal))) return false;
+            if (now.user == 0 || r.end_dir() != hump.dir) continue;
+            if (a.pull_up != SignalId::none && (r.end_signal == a.pull_up || (r.destination != SectionId::none && r.destination == c.in.at(a.pull_up).behind))) {
+                if (!sink((now.held & (1u << i)) == 0, ReasonCode::hump_pull_up, ref(a.pull_up))) return false;
+            } else if (r.end_signal == a.signal || (a.section != SectionId::none && r.destination == a.section)) {
+                if (!sink((now.consent & (1u << i)) != 0, ReasonCode::hump_consent, ref(a.section))) return false;
+            }
+        }
+    }
+    return true;
+}
+
 // What a route is locked by: `self`, its own instance when it waits already; an invitation's (`invitation`) looks at
 // neither the occupancy nor the first block section.
 template <class Sink> bool to_lock(const Scene& c, const Route& r, const bool invitation, const RouteInstanceId self, Sink& sink) {
@@ -307,6 +330,7 @@ template <class Sink> bool to_lock(const Scene& c, const Route& r, const bool in
         if (!invitation && !by_crossing_train(c, id, sink)) return false;
     }
     if (!against && !sink(true, ReasonCode::conflicting_route, ObjectRef{})) return false;
+    if (!by_hump(c, r, sink)) return false;
     if (r.cls != RouteClass::departure || r.stretch == StretchId::none) return true;
     const auto& t = st.stretches[ix(r.stretch)][r.stretch_track];
     if (c.semi_automatic(r.stretch, r.stretch_track)) {

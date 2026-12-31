@@ -113,6 +113,10 @@
 //   openrts-signalling --root <game> --route "*" --clearance [--list]
 //       the joints with a signal nearer to a switch than its two ways are clear of one another
 //       (Infrastructure::tight); --list: each
+//   openrts-signalling --root <game> --route "*" --humps [--list]
+//       the hump yards openRTS's files of the routes name (signalling/hump_data.hpp), as they are found: the approach
+//       tracks, the head switch, the gate, the tracks with their switches, the retarders' positions; --list: where
+//       the route's retarders lie
 //   openrts-signalling --root <game> --route "*" --four-aspects [--list]
 //       the stretches whose passing signals light a yellow and a green together: a four-aspect block
 //       (RouteBuildOptions::four_aspects turns it on); --list: each stretch's track with its masts
@@ -146,6 +150,7 @@
 #include <openrts/signalling/world.hpp>
 #include <openrts/simulation/diamonds.hpp>
 #include <openrts/simulation/electrification.hpp>
+#include <openrts/simulation/retarders.hpp>
 #include <openrts/simulation/signals.hpp>
 #include <openrts/simulation/track_network.hpp>
 #include <openrts/simulation/track_traveller.hpp>
@@ -205,6 +210,7 @@ struct Options {
     bool flanks = false;     // the flank switches of the routes
     bool clearance = false;  // the joints that do not clear
     bool four_aspects = false; // the stretches with a four-aspect block
+    bool humps = false;        // the hump yards
     std::string together_out, together_against;
     std::optional<std::uint32_t> max_variants, slack; // with --variants: the search's limits, to compare
     std::string from, to;      // with --variants: the ways between two ends
@@ -529,6 +535,47 @@ signalling::RouteLineResult line_of(const core::Vfs& vfs, const core::VirtualPat
         for (const auto& note : signalling::author_notes(*built.line)) wrong.push_back(note);
     for (const auto& note : wrong) std::printf("  signalling.json5: %s\n", note.c_str());
     return built;
+}
+
+void humps_report(const signalling::Infrastructure& in, const std::string& route) {
+    namespace sg = signalling;
+    if (in.humps.empty()) return;
+    const auto way = [&](const std::vector<sg::SwitchSetting>& list) {
+        std::string text;
+        for (const auto& s : list) text += (text.empty() ? "" : " ") + in.at(s.sw).number + (s.minus ? "-" : "+");
+        return text;
+    };
+    const auto names = [&](const auto& ids, const auto& name) {
+        std::string text;
+        for (const auto id : ids) text += (text.empty() ? "" : " ") + name(id);
+        return text;
+    };
+    const auto section = [&](const sg::SectionId id) { return id == sg::SectionId::none ? std::string("-") : in.at(id).name; };
+    const auto signal = [&](const sg::SignalId id) { return id == sg::SignalId::none ? std::string("-") : in.at(id).name; };
+    for (const auto& h : in.humps) {
+        std::printf("%s: the hump of %s, dir %d: head switch %s (section %s), gate %s\n", route.c_str(), in.at(h.station).name.c_str(), h.dir, in.at(h.head).number.c_str(),
+                    section(in.at(h.head).section).c_str(), section(h.gate).c_str());
+        for (const auto& a : h.approaches)
+            std::printf("  approach %s (%s): signal %s, lights%s%s%s%s, pull-up %s, along [%s], way %s, over %s\n", a.track.c_str(), section(a.section).c_str(), signal(a.signal).c_str(),
+                        (a.lights & sg::Hump::slow) ? " slow" : "", (a.lights & sg::Hump::normal) ? " normal" : "", (a.lights & sg::Hump::fast) ? " fast" : "",
+                        (a.lights & sg::Hump::back) ? " back" : "", signal(a.pull_up).c_str(), names(a.along, signal).c_str(), way(a.way).c_str(), names(a.sections, section).c_str());
+        for (const auto& t : h.tracks) std::printf("  track %s (%s): %s\n", t.number.c_str(), section(t.section).c_str(), way(t.way).c_str());
+        for (const auto& b : h.brakes) {
+            std::string over, ids;
+            for (const auto t : b.tracks) over += (over.empty() ? "" : " ") + h.tracks[t].number;
+            for (const auto id : b.retarders) ids += (ids.empty() ? "" : " ") + std::to_string(id);
+            std::printf("  position %d on %s: retarders %s; to tracks %s; force %d %%, %s\n", b.position, section(b.section).c_str(), ids.c_str(), over.c_str(), b.force, b.held ? "held" : "by a press");
+        }
+        std::printf("  tree: %s\n  switches: %s\n  signals: %s\n  sections: %s\n", names(h.tree, [&](const auto id) { return in.at(id).number; }).c_str(),
+                    names(h.switches, [&](const auto id) { return in.at(id).number; }).c_str(), names(h.signals, signal).c_str(), names(h.sections, section).c_str());
+        std::printf("  air: starts %d, full %d, closes %d, lift %d, refill %d (thousandths of kg/cm2)\n", h.air.starts, h.air.full, h.air.closes, h.air.lift, h.air.refill);
+        for (const auto& a : h.approaches)
+            for (std::size_t r = 0; r < in.table_routes(); ++r) {
+                const auto& route_of = in.routes[r];
+                if (route_of.destination == a.section || route_of.end_signal == a.signal || route_of.next_signal == a.signal || (!route_of.sections.empty() && route_of.sections.back() == a.section))
+                    std::printf("  onto %s: %s%s\n", a.track.c_str(), route_of.name.c_str(), route_of.kind == sg::RouteKind::shunting ? " (shunting)" : "");
+            }
+    }
 }
 
 int diamonds_report(const core::Vfs& vfs, const core::VirtualPath& route, const simulation::TrackNetwork& network, const formats::RouteDatabase& database, const std::size_t flyovers,
@@ -1985,6 +2032,7 @@ int main(int argc, char** argv) {
         else if (a == "--flanks") o.flanks = true;
         else if (a == "--clearance") o.clearance = true;
         else if (a == "--four-aspects") o.four_aspects = true;
+        else if (a == "--humps") o.humps = true;
         else if (a == "--missed") o.missed = true;
         else if (a == "--max-variants" && more) o.max_variants = static_cast<std::uint32_t>(std::atoi(argv[++i]));
         else if (a == "--slack" && more) o.slack = static_cast<std::uint32_t>(std::atoi(argv[++i]));
@@ -2027,7 +2075,7 @@ int main(int argc, char** argv) {
             return 0;
         }
     }
-    if (o.route.empty() || (!o.aspects && o.journal.empty() && !o.stations && !o.all && !o.diamonds && !o.stretches && !o.platforms && !o.spacing && !o.invitation && !o.variants && !o.lamps && !o.split && !o.idle && !o.blocks && !o.signals && !o.by_hand && !o.together && !o.flanks && !o.clearance && !o.four_aspects && !o.wire && !o.inserts && !o.crossings && o.near.empty() && o.station.empty())) {
+    if (o.route.empty() || (!o.aspects && o.journal.empty() && !o.stations && !o.all && !o.diamonds && !o.stretches && !o.platforms && !o.spacing && !o.invitation && !o.variants && !o.lamps && !o.split && !o.idle && !o.blocks && !o.signals && !o.by_hand && !o.together && !o.flanks && !o.clearance && !o.four_aspects && !o.humps && !o.wire && !o.inserts && !o.crossings && o.near.empty() && o.station.empty())) {
         usage();
         return 2;
     }
@@ -2035,7 +2083,7 @@ int main(int argc, char** argv) {
     core::Vfs vfs;
     core::mount_installation(vfs, o.root, core::load_installation_config(o.root));
     vfs.build_index();
-    if (o.together || o.flanks || o.clearance || o.four_aspects) {
+    if (o.together || o.flanks || o.clearance || o.four_aspects || o.humps) {
         std::set<std::string> routes;
         std::error_code ec;
         if (o.route != "*") routes.insert(o.route);
@@ -2048,6 +2096,7 @@ int main(int argc, char** argv) {
             const auto route = core::VirtualPath::parse("ROUTES/" + name);
             std::string error;
             const auto network = route ? simulation::TrackNetwork::load(vfs, *route, &error) : nullptr;
+            if (network) (void)simulation::load_retarders(vfs, *route, *network);
             const auto lamps = route ? formats::load_signal_config(vfs, *route) : formats::SignalConfig{};
             const signalling::RouteBuildOptions build{.four_aspects = o.four_aspects}; // turned on to be looked at
             const auto built = network ? line_of(vfs, *route, *network, formats::load_route_database(vfs, *route), {}, build, lamps.ok() ? &lamps : nullptr) : signalling::RouteLineResult{.line = {}, .error = error};
@@ -2059,6 +2108,10 @@ int main(int argc, char** argv) {
             const auto& in = *built.line->infra;
             if (o.flanks) tools::flanks_report(in, name, o.list);
             if (o.clearance) tools::clearance_report(in, built.line->report, name, o.list);
+            if (o.humps) humps_report(in, name);
+            if (o.humps && o.list && network->retarders())
+                for (const auto& p : network->retarders()->points())
+                    std::printf("  retarder %u point %u: node %u at %.1f m%s\n", static_cast<unsigned>(p.retarder), static_cast<unsigned>(p.index), p.node, p.offset, p.placed ? "" : " (not on the track)");
             if (o.four_aspects) tools::four_aspects_report(built.line->infra, built.line->report, name, o.list);
             if (!o.together) continue;
             const auto one = tools::together_report(in, name, o.together_out, o.together_against, o.list);

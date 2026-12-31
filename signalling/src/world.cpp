@@ -85,7 +85,7 @@ std::uint32_t State::responsible_count(StationId station) const {
 
 bool ChangeLog::empty() const {
     return sections.empty() && switches.empty() && signals.empty() && stretches.empty() && stations.empty() && routes.empty() && !trains &&
-           !counters && !flags && road_crossings.empty();
+           !counters && !flags && road_crossings.empty() && humps.empty();
 }
 
 void ChangeLog::clear() {
@@ -104,6 +104,7 @@ void ChangeLog::sort() {
     once(stations);
     once(routes);
     once(road_crossings);
+    once(humps);
 }
 
 State initial_state(const Infrastructure& infra) {
@@ -114,6 +115,7 @@ State initial_state(const Infrastructure& infra) {
     st.stations.resize(infra.stations.size());
     st.stretches.resize(infra.stretches.size());
     st.road_crossings.resize(infra.road_crossings.size());
+    st.humps.resize(infra.humps.size());
     for (std::size_t i = 0; i < infra.stretches.size(); ++i) {
         st.stretches[i].resize(infra.stretches[i].tracks.size());
         for (std::size_t t = 0; t < infra.stretches[i].tracks.size(); ++t) st.stretches[i][t].dir = infra.stretches[i].tracks[t].normal_dir;
@@ -181,6 +183,11 @@ void World::Impl::touch(RouteInstance& instance) {
 void World::Impl::touch(RoadId id) {
     ++st.road_crossings[ix(id)].rev;
     log.road_crossings.push_back(id);
+}
+
+void World::Impl::touch_hump(const std::size_t hump) {
+    ++st.humps[hump].rev;
+    log.humps.push_back(static_cast<std::uint16_t>(hump));
 }
 
 void World::Impl::say(JournalKind kind, StationId station, std::string text, const Actor* by) {
@@ -305,7 +312,8 @@ void World::Impl::start_throw(SwitchId id, bool minus) {
     auto& s = st.switches[ix(id)];
     if (s.position == Position::lost) return;
     if (s.minus == minus) return; // there, or going there
-    Tick until = st.tick + settings.switch_throw;
+    const bool hump = in.hump_switch(id);
+    Tick until = st.tick + (hump ? settings.hump_throw : settings.switch_throw);
     // A crossover's two go in turn.
     if (const auto pair = in.at(id).pair; pair != SwitchId::none) {
         const auto& p = st.switches[ix(pair)];
@@ -314,7 +322,67 @@ void World::Impl::start_throw(SwitchId id, bool minus) {
     s.minus = minus;
     s.position = Position::moving;
     s.moving_until = until;
+    if (hump && !in.at(id).trap) s.return_at = st.tick + settings.hump_return;
     touch(id);
+}
+
+// A hump's switch that has no control of its position a second after it was thrown (a car in it, a stone) goes back by
+// itself to where it lay, so that it does not stand half way under the next cut.
+void World::Impl::return_hump_switches() {
+    for (const auto& hump : in.humps)
+        for (const auto id : hump.tree) {
+            auto& s = st.switches[ix(id)];
+            if (in.at(id).trap || s.return_at == 0 || st.tick < s.return_at) continue;
+            s.return_at = 0;
+            if (s.position == Position::lost && !s.run_through) {
+                s.minus = !s.minus;
+                say(JournalKind::alarm, hump.station,
+                    trf("Switch %s has not got to its position in a second: it goes back to %s", in.at(id).number.c_str(), s.minus ? tr("minus") : tr("plus")));
+            }
+            touch(id);
+        }
+}
+
+// The lights of the hump signals: lit once the switches of the way to the head lie; what is lost under a lit one closes
+// it until it is lit again.
+void World::Impl::hump_signals() {
+    for (std::size_t h = 0; h < in.humps.size(); ++h)
+        for (const auto& a : in.humps[h].approaches) {
+            auto& s = st.signals[ix(a.signal)];
+            if (s.hump == Aspect::red) continue;
+            Reason why;
+            if (s.blocked) why = Reason{ReasonCode::signal_blocked, ref(a.signal)};
+            else if (s.fault == LampFault::permissive) why = Reason{ReasonCode::signal_fault, ref(a.signal)};
+            for (const auto& w : a.way) {
+                const auto& sw = st.switches[ix(w.sw)];
+                if (why.code != ReasonCode::none || (sw.position == Position::moving && s.shown != s.hump)) break;
+                if (sw.minus != w.minus || (sw.position != Position::plus && sw.position != Position::minus)) why = Reason{ReasonCode::switch_no_control, ref(w.sw)};
+            }
+            if (why.code == ReasonCode::none) continue;
+            put_out(a);
+            say(JournalKind::alarm, in.humps[h].station, trf("Hump signal %s has closed: %s", in.at(a.signal).name.c_str(), describe(why, in, &st).c_str()));
+        }
+}
+
+void World::Impl::put_out(const Hump::Approach& a) {
+    const auto out_of = [&](const SignalId id) {
+        auto& s = st.signals[ix(id)];
+        if (s.hump == Aspect::red) return;
+        s.hump = Aspect::red;
+        touch(id);
+    };
+    out_of(a.signal);
+    for (const auto id : a.along) out_of(id);
+}
+
+bool World::Impl::hump_ready(const SignalId id) const {
+    for (const auto& hump : in.humps)
+        for (const auto& a : hump.approaches)
+            if (a.signal == id || contains(a.along, id))
+                return std::all_of(a.way.begin(), a.way.end(), [&](const SwitchSetting& w) {
+                    return st.switches[ix(w.sw)].position == (w.minus ? Position::minus : Position::plus);
+                });
+    return false;
 }
 
 // A trap switch stands into its dead end but for a move over it: thrown by a directive or by a route, it goes back
@@ -779,10 +847,12 @@ void World::Impl::signals() {
             }
         }
     }
+    if (!in.humps.empty()) hump_signals();
     aspects.begin(st);
     for (std::size_t i = 0; i < in.signals.size(); ++i) {
         const auto id = static_cast<SignalId>(i);
-        const auto a = aspects.aspect(id);
+        auto a = aspects.aspect(id);
+        if (st.signals[i].hump != Aspect::red && hump_ready(id)) a = st.signals[i].hump;
         if (st.signals[i].shown == a) continue;
         st.signals[i].shown = a;
         touch(id);
@@ -842,6 +912,7 @@ void World::tick(const Field& field, TickOutput& out) {
     m.inbox.clear();
     for (const auto& command : inbox) out.replies.push_back(m.handle(command));
     m.return_traps();
+    if (!m.in.humps.empty()) m.return_hump_switches();
     m.roads();
     m.signals();
     m.log.sort();
@@ -886,6 +957,7 @@ void World::set(const WorldSetting& s) {
     case K::control: return set_control(s.station, s.control, s.user);
     case K::compound: return set_compound(s.station, s.on);
     case K::points: return set_switch(s.sw, s.on);
+    case K::hump: return set_hump(s.station, s.user);
     }
 }
 
@@ -912,7 +984,7 @@ const State& state_of(const WorldCopy& copy) noexcept {
 std::size_t memory_of(const WorldCopy& c) {
     const auto of = [](const auto& list) { return list.capacity() * sizeof(list[0]); };
     std::size_t bytes = sizeof(WorldCopy) + of(c.st.sections) + of(c.st.switches) + of(c.st.signals) + of(c.st.stretches) + of(c.st.stations) +
-                        of(c.st.routes) + of(c.st.trains) + of(c.st.road_crossings) + of(c.confirmations) + c.st.responsible.size() * 48;
+                        of(c.st.routes) + of(c.st.trains) + of(c.st.road_crossings) + of(c.st.humps) + of(c.confirmations) + c.st.responsible.size() * 48;
     for (const auto& s : c.st.stretches) bytes += of(s);
     for (const auto& r : c.st.routes) bytes += of(r.progress) + r.source.capacity();
     for (const auto& t : c.st.trains) bytes += of(t.sections) + t.number.capacity();
@@ -962,6 +1034,20 @@ void World::set_control(StationId station, Control control, std::uint32_t user) 
     s.control = control;
     s.user = user;
     impl_->touch(station);
+}
+
+void World::set_hump(const StationId station, const std::uint32_t user) {
+    auto& m = *impl_;
+    for (std::size_t h = 0; h < m.in.humps.size(); ++h) {
+        auto& s = m.st.humps[h];
+        if (m.in.humps[h].station != station || s.user == user) continue;
+        if (m.watcher) m.watcher->on_setting({.kind = WorldSetting::Kind::hump, .station = station, .user = user});
+        // Left: the hump signals go out, the buttons lie as they do at the start of a turn.
+        if (user == 0)
+            for (const auto& a : m.in.humps[h].approaches) m.put_out(a);
+        s = {.rev = s.rev, .user = user};
+        m.touch_hump(h);
+    }
 }
 
 void World::set_compound(const StationId station, const bool on) {

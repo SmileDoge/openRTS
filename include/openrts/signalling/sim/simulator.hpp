@@ -56,6 +56,7 @@ struct SimAction {
         order_train,     // number; cars: it runs so many cars' lengths on its way and stands held (0: the order
                          // is called off)
         compound,        // object: a station; on: its routes may be set to a far signal at once (StationState::compound)
+        hump,            // object: a station; user: who sits at the console of its hump, 0 nobody
     };
     Kind kind = Kind::false_occupancy;
     std::string object;
@@ -197,6 +198,8 @@ public:
     // recording. submit gives the command's number (its Reply carries it).
     std::uint64_t submit(const Actor& actor, CommandBody body, std::string reason = {}, std::uint64_t confirm = 0);
     void act(SimAction action);
+    // A line for the journal, by the server: with the next step's.
+    void say(JournalKind kind, StationId station, std::string text);
     // A recording's input, as it was.
     void replay(const Input& input);
     // Commands and actions given since the last step (they act in the next one).

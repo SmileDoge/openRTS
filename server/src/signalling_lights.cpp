@@ -122,6 +122,8 @@ MastShow MastChoice::show(const RouteMasts::Mast& mast, const sg::Aspect aspect)
     };
     const auto asked = mast.code ? code_of(masts_.code(aspect)) : lights_of(aspect);
     const bool closed = sg::permit_of(asked) == sg::MastPermit::closed && !asked.dark();
+    const auto& humps = masts_.of_world().infrastructure().humps;
+    const bool hump = !mast.code && std::any_of(humps.begin(), humps.end(), [&](const sg::Hump& x) { return sg::approach_of(x, mast.id) != nullptr; });
     std::vector<One> list;
     bool any_way = false;
     for (const auto h : heads(mast)) {
@@ -153,6 +155,15 @@ MastShow MastChoice::show(const RouteMasts::Mast& mast, const sg::Aspect aspect)
                 by_table[n] = o.by_table;
             }
         }
+        // A hump signal: its head's script goes by one of the lights («жёлтый», «жёлтый + зелёный», «зелёный») as the
+        // mast's parts say, once for all. Its type has the pictures of the others, and the duty officer gives any.
+        if (hump && !one.options.empty())
+            for (std::size_t d = 0; d < own.pictures->size(); ++d) {
+                const auto& lights = (*own.pictures)[d];
+                if (std::any_of(one.options.begin(), one.options.end(), [&](const Option& x) { return x.lights == lights; })) continue;
+                const auto a = sg::permit_of(lights) == sg::MastPermit::closed ? A::stop_and_proceed : A::restricting;
+                one.options.push_back({lights, static_cast<int>(a), static_cast<int>(d), table_speed(*signals_.heads()[h].type, a), false});
+            }
         // Any head can be dark (as SignalSystem::hold_aspect darkens a unit's others), though its script never has it so:
         // a block signal against its track's direction.
         if (!mast.code && !one.options.empty() && std::none_of(one.options.begin(), one.options.end(), [](const Option& x) { return x.lights.dark(); }))

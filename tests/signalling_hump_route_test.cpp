@@ -1,0 +1,271 @@
+// Cars rolled over a real route's hump by the server (server/src/signalling_route_host.cpp, signalling/hump.hpp): a
+// train pushed to the hump by an engine the server runs, a ДСПГ's console with a sorting list, the cuts uncoupled past
+// the crest, each to its own track; one changed by «Замена», one that catches up, «Стоп». Needs a game folder with a
+// route that has a hump (Uspensk_RTS); without one the test passes.
+
+#include <openrts/core/core.hpp>
+#include <openrts/server/console.hpp>
+#include <openrts/signalling/hump.hpp>
+#include <openrts/signalling/wire.hpp>
+
+#include "signalling_ground.hpp"
+#include "test_temp.hpp"
+
+#include <algorithm>
+#include <cstdio>
+#include <functional>
+#include <iterator>
+#include <map>
+
+namespace {
+
+using namespace openrts;
+namespace sg = openrts::signalling;
+using openrts::tests::Recorder;
+using sg::ix;
+using W = sg::HumpAsk::What;
+
+int failures = 0;
+
+void check(const bool ok, const std::string& what) {
+    if (!ok) {
+        std::fprintf(stderr, "FAIL: %s\n", what.c_str());
+        ++failures;
+    }
+}
+
+constexpr std::uint32_t console = 900;
+
+struct Yard {
+    std::unique_ptr<server::ServerRoute> route;
+    Recorder rec;
+    std::unique_ptr<server::GameServer> game;
+    std::unique_ptr<server::SignallingRouteHost> host;
+    std::vector<std::string> lines;
+    std::string error;
+    double now = 0.0;
+    sg::HumpView view;
+    std::uint64_t asks = 1;
+    bool tell = false;
+    std::vector<std::string> journal;
+
+    Yard(const std::filesystem::path& root, const std::string& id, const std::filesystem::path& data) {
+        route = server::ServerRoute::load(root, id, error, data);
+        if (!route || !route->signals()) return;
+        server::ServerOptions options;
+        options.route_id = id;
+        options.counts = route->counts();
+        options.consoles = true;
+        options.release_delay = false;
+        game = std::make_unique<server::GameServer>(rec, options, route->network(), route->signals());
+        game->set_content(&route->vfs(), route->route_path(), &route->route_database());
+        game->set_station_routes(&route->station_routes());
+        auto corrections = sg::load_route_corrections(route->vfs(), id, &lines);
+        // The pack of corrections may not lie beside the test: every station is asked for a hump then.
+        if (corrections.humps.empty())
+            for (const auto& name : {"Успенская"}) corrections.humps[name] = {};
+        host = server::SignallingRouteHost::start(*game, route->network(), route->signals(), route->route_database(), id, data, error, lines, &route->line(),
+                                                  &route->level_crossings(), route->speed_limit(), &corrections);
+        if (!host || in().humps.empty()) return;
+        host->attach_console(console, "ДСПГ", [this](const std::uint32_t type, const std::string& text) {
+            if (type == static_cast<std::uint32_t>(sg::wire::Type::papers) && sg::is_hump_message(text)) (void)sg::hump_view_from(text, in(), view);
+            if (type == static_cast<std::uint32_t>(sg::wire::Type::seated)) {
+                sg::wire::Seated s;
+                (void)sg::wire::seated_from(text, in(), s);
+                check(s.ok, "the console sits down: " + s.why);
+            }
+        });
+        say(sg::wire::Type::join, sg::wire::join_text());
+        say(sg::wire::Type::seat, sg::wire::seat_text({.leave = false, .role = sg::Role::hump, .station = hump().station, .sections = {}}, in()));
+        step(1.0);
+    }
+    [[nodiscard]] const sg::Infrastructure& in() const { return *host->line().infra; }
+    [[nodiscard]] const sg::Hump& hump() const { return in().humps.front(); }
+    [[nodiscard]] const sg::State& st() const { return host->world().state(); }
+    void say(const sg::wire::Type type, const std::string& text) { host->console_says(console, static_cast<std::uint32_t>(type), text); }
+    void ask(const sg::HumpAsk& a) { say(sg::wire::Type::papers, sg::hump_ask_text(a)); }
+    void command(sg::CommandBody body) {
+        std::string text;
+        sg::wire::Type type{};
+        sg::wire::encode(sg::wire::CommandAsk{.id = asks++, .body = std::move(body), .reason = {}, .confirm = 0}, in(), type, text);
+        say(type, text);
+    }
+    void step(const double seconds, const std::function<void()>& each = {}) {
+        for (int i = static_cast<int>(seconds / 0.05 + 0.5); i-- > 0;) {
+            now += 0.05;
+            game->tick(now);
+            host->step(0.05);
+            for (auto& l : game->take_log()) {
+                if (tell) std::printf("%7.1f  %s\n", now, l.c_str());
+                journal.push_back(std::move(l));
+            }
+            if (each) each();
+        }
+    }
+};
+
+// The train on the approach: the cars of a consist and an engine behind them.
+std::optional<std::uint32_t> train(Yard& y, const sg::Hump::Approach& a, const double before, const std::size_t cars) {
+    const auto& items = y.host->line().binding.signal_items[ix(a.signal)];
+    std::string rake, engine;
+    for (const auto& name : y.route->consist_names()) {
+        if (rake.empty() && name.find("poluvag") != std::string::npos) rake = name;
+        if (name.find("uz_poluvag13_31vag") != std::string::npos) rake = name;
+    }
+    for (const auto& h : y.route->signals()->heads()) {
+        if (!h.placed || items.empty() || h.track_item != items.front()) continue;
+        simulation::TrackTraveller at(y.route->network(), h.node, h.offset, h.forward);
+        // Along the way the trains it stops run.
+        if (!at.move(-before).ok()) return std::nullopt;
+        auto made = y.route->consist(rake, 2501);
+        if (!made.ok()) {
+            std::fprintf(stderr, "no cars: %s\n", made.error.c_str());
+            return std::nullopt;
+        }
+        if (made.cars.size() > cars) {
+            made.cars.resize(cars);
+            made.records.resize(cars);
+            if (made.cargo.size() > cars) made.cargo.resize(cars);
+        }
+        const auto loco = y.route->cars({formats::ConsistEntry{.engine = true, .name = "RRT_TD_CHME3-4423", .folder = "RRT_TD_CHME3-4423"}}, 0.0f, 2501);
+        std::printf("engine: %s\n", loco.ok() ? "there" : loco.error.c_str());
+        if (loco.ok())
+            for (std::size_t i = 0; i < loco.cars.size(); ++i) {
+                made.cars.push_back(loco.cars[i]);
+                made.records.push_back(loco.records[i]);
+                made.records.back().uid = 2501u << 18 | static_cast<std::uint32_t>(made.records.size() - 1);
+            }
+        auto put = server::made_train(std::move(made), 2501);
+        put.node = at.node();
+        put.offset = at.offset();
+        put.forward = at.forward();
+        std::string error;
+        const auto id = y.game->add_train(std::move(put), error);
+        if (!id) std::fprintf(stderr, "no train: %s\n", error.c_str());
+        return id;
+    }
+    return std::nullopt;
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    core::Utf8CommandLine command_line(argc, argv);
+    core::utf8_console();
+    ui::set_ui_language(ui::UiLanguage::russian);
+    if (argc < 2) return 0;
+    const std::string id = argc > 2 ? argv[2] : "Uspensk_RTS";
+    const auto data = openrts::tests::test_temp_folder("openrts_signalling_hump_route_test");
+    Yard y(argv[1], id, data);
+    if (!y.host) {
+        std::printf("the hump on a route: %s is not installed (%s), skipped\n", id.c_str(), y.error.c_str());
+        return 0;
+    }
+    y.tell = argc > 3;
+    if (y.in().humps.empty()) {
+        std::printf("the hump on a route: no hump\n");
+        return 1;
+    }
+    const auto& hump = y.hump();
+    // "tell" prints the humping, a number after it begins from that approach track.
+    const std::size_t from = argc > 4 ? std::min<std::size_t>(std::strtoul(argv[4], nullptr, 10), hump.approaches.size() - 1) : 0;
+    const auto& a = hump.approaches[from];
+    const auto id_of = train(y, a, 80.0, 31);
+    check(id_of.has_value(), "a train on the approach");
+    if (!id_of) return 1;
+    std::string error;
+    check(y.game->set_kind(*id_of, 2, error), "the server's own train: " + error);
+    check(y.game->traffic_speed(*id_of, 5.0f / 3.6f, 0.2f, 0.3f, error), "slowly: " + error);
+    std::vector<sg::HumpCut> cuts;
+    const char* const tracks[] = {"28", "34", "33", "39", "30", "36", "31", "37"};
+    const int sizes[] = {4, 3, 5, 3, 4, 3, 5, 4};
+    for (int i = 0; i < 8; ++i) cuts.push_back({.track = tracks[i], .cars = sizes[i], .weight_t = sizes[i] * 24, .length = sizes[i] * 10, .note = {}, .last = {}});
+    y.ask({.what = W::list, .track = {}, .cuts = cuts});
+    y.ask({.what = W::program, .track = {}, .cuts = {}});
+    y.ask({.what = W::uncouple, .track = {}, .on = true, .cuts = {}});
+    y.step(0.5);
+    check(y.view.queue.size() == 8, "the program is there");
+    y.command(sg::LightHump{a.signal, sg::Aspect::yellow_green});
+    y.step(3.0);
+    std::printf("hump signal: %d\n", static_cast<int>(y.st().signals[ix(a.signal)].shown));
+    check(y.game->traffic_go(*id_of, true, error), "it goes: " + error);
+    double told = 0.0;
+    // The hand on the retarders: a position is held while the cut on its way before it runs faster than it should.
+    std::map<std::size_t, bool> held;
+    const int most[] = {0, 24, 14, 8};
+    int beat = 0;
+    const auto hand = [&] {
+        if (++beat % 4 == 0)
+            for (std::size_t b = 0; b < hump.brakes.size(); ++b) {
+                const auto& brake = hump.brakes[b];
+                const bool want = std::any_of(y.view.cuts.begin(), y.view.cuts.end(), [&](const sg::HumpView::Cut& c) {
+                    return c.at == brake.section && c.speed_kmh > most[std::min<std::size_t>(brake.position, 3)] &&
+                           std::any_of(brake.tracks.begin(), brake.tracks.end(), [&](const std::uint16_t t) { return hump.tracks[t].number == c.track; });
+                });
+                if (want || held[b]) y.ask({.what = W::brake, .track = {}, .brake = static_cast<int>(b), .on = want, .cuts = {}});
+                held[b] = want;
+            }
+        if (y.now < told) return;
+        told = y.now + 5.0;
+        if (!y.tell) return;
+        std::string line;
+        for (const auto& c : y.view.cuts) line += " [" + std::to_string(c.number) + "->" + c.track + " " + (c.at == sg::SectionId::none ? "?" : y.in().at(c.at).name) + " " + std::to_string(c.speed_kmh) + "]";
+        for (const auto& p : y.game->train_places()) line += " {" + std::to_string(p.id) + " " + std::to_string(p.cars) + "c " + std::to_string(static_cast<int>(p.speed * 3.6)) + "}";
+        std::printf("%7.1f  queue %zu%s\n", y.now, y.view.queue.size(), line.c_str());
+    };
+    const auto on = [&](const std::string_view number) {
+        for (std::size_t t = 0; t < hump.tracks.size() && t < y.view.on_track.size(); ++t)
+            if (hump.tracks[t].number == number) return static_cast<int>(y.view.on_track[t]);
+        return -1;
+    };
+    for (int i = 0; i < 2500 && y.view.gone < 8; ++i) y.step(0.2, hand);
+    // The last cut goes over the crest alone: the locomotive stops before the signal closed behind it.
+    y.step(12.0, hand);
+    y.command(sg::LightHump{a.signal, sg::Aspect::red});
+    check(y.game->traffic_go(*id_of, false, error), "the locomotive stops: " + error);
+    y.step(60.0, hand);
+    for (int i = 0; i < 8; ++i) check(on(tracks[i]) == sizes[i], std::string("the cars of track ") + tracks[i] + ": " + std::to_string(on(tracks[i])) + " of " + std::to_string(sizes[i]));
+    check(y.view.gone == 8, "eight cuts have gone: " + std::to_string(y.view.gone));
+
+    // The other approach track: «Замена» of the first cut's track, a cut too soon after another, «Стоп».
+    if (hump.approaches.size() > 1) {
+        const auto& other = hump.approaches[from == 0 ? 1 : 0];
+        const auto second = train(y, other, 80.0, 10);
+        check(second.has_value(), "a train on the other approach track");
+        if (!second) return 1;
+        check(y.game->set_kind(*second, 2, error) && y.game->traffic_speed(*second, 5.0f / 3.6f, 0.2f, 0.3f, error), "slowly: " + error);
+        cuts.clear();
+        for (const auto& [track, cars] : {std::pair{"29", 4}, std::pair{"35", 1}, std::pair{"32", 1}, std::pair{"29", 4}})
+            cuts.push_back({.track = track, .cars = cars, .weight_t = cars * 24, .length = cars * 10, .note = {}, .last = {}});
+        y.ask({.what = W::list, .track = {}, .cuts = cuts});
+        y.ask({.what = W::program, .track = {}, .cuts = {}});
+        y.step(1.0);
+        y.ask({.what = W::replace_down, .track = {}, .cuts = {}});
+        y.step(0.5);
+        check(y.view.replacing, "«Замена» is held");
+        y.ask({.what = W::replace_up, .track = "38", .cuts = {}});
+        y.step(0.5);
+        check(!y.view.queue.empty() && y.view.queue.front().track == "38", "the first cut goes to 38 now");
+        y.command(sg::LightHump{other.signal, sg::Aspect::yellow});
+        y.step(2.0);
+        check(y.game->traffic_go(*second, true, error), "it goes: " + error);
+        const auto gone = y.view.gone;
+        for (int i = 0; i < 1500 && y.view.gone < gone + 3; ++i) y.step(0.2, hand);
+        check(y.view.gone == gone + 3, "three cuts have gone: " + std::to_string(y.view.gone - gone));
+        y.command(sg::LightHump{other.signal, sg::Aspect::red});
+        y.step(60.0, hand);
+        check(on("38") == 4, "«Замена»: four cars on 38 and not on 29: " + std::to_string(on("38")));
+        const bool told_so = std::any_of(y.journal.begin(), y.journal.end(), [](const std::string& l) { return l.find("Нагон") != std::string::npos; });
+        check(on("35") + on("32") == 2, "the two single cars are on their tracks or one behind the other: " + std::to_string(on("35")) + ", " + std::to_string(on("32")));
+        check((on("32") == 0) == told_so, "a cut that has caught up with the one before it is told of");
+        const auto places = y.game->train_places();
+        const auto pushing = std::find_if(places.begin(), places.end(), [&](const auto& p) { return p.id == *second; });
+        check(pushing != places.end() && pushing->speed < 0.1f, "«Стоп»: the train stands");
+        check(pushing != places.end() && pushing->cars == 5, "«Стоп»: the last cut has not gone: " + std::to_string(pushing != places.end() ? pushing->cars : 0));
+    }
+    std::string line;
+    for (std::size_t t = 0; t < hump.tracks.size(); ++t) line += " " + hump.tracks[t].number + ":" + std::to_string(t < y.view.on_track.size() ? y.view.on_track[t] : -1);
+    std::printf("cars on the tracks:%s\n", line.c_str());
+    if (failures == 0) std::printf("the hump on a route: every check has passed\n");
+    return failures == 0 ? 0 : 1;
+}

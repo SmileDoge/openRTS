@@ -74,6 +74,10 @@ public:
     // (signalling/train_papers.hpp); the server's answers since the last call.
     void ask_papers(const PapersAsk& ask);
     [[nodiscard]] std::vector<TrainPapers> take_papers();
+    // The ДСПГ's seat: what is asked of the hump's program and its retarders, and what it shows (signalling/hump.hpp; a
+    // server of level 14).
+    void ask_hump(const HumpAsk& ask);
+    [[nodiscard]] const std::optional<HumpView>& hump() const;
     // A wrong signal reported, the cases kept, one of them, the line's last minutes (signalling/case_file.hpp;
     // a server of level 11); its answers since the last call.
     void ask_case(const CaseAsk& ask);

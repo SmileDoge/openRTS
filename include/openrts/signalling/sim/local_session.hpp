@@ -103,6 +103,7 @@ public:
 
 private:
     void snapshot();
+    [[nodiscard]] JournalEntry for_console(JournalEntry entry) const; // in the words of its level
     void note(std::string who, std::string text, Tick lasted = 0);
     void end_channel_talk();
     void refresh_voice();

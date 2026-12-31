@@ -1416,6 +1416,24 @@ on a client: its trains feel them, the dispatchers set them.
   console at once (`0x464B`) and into the snapshot of those who join later
   (after the trains, as `rts_server.exe`). The log has a line for each
   point once its drag settles.
+- **At a hump with a duty officer's console** (2026-12-31;
+  `native-signalling-implementation.md`, "The hump"): the ДСПГ raises them by
+  position and lets them go; the server sets them through the same settings,
+  so every game sees them. A raised one brakes less when the hump's air is
+  low. What the dispatchers set by hand stays until that position is next
+  raised or let go.
+
+## A hump yard (2026-12-31)
+
+With the native signalling (`--signalling-route`) a server humps cars at a
+station with a hump: `openrts-arm --connect host:port --seat hump:<station>`
+is the hump duty officer's seat (ДСПГ), beside the station's ДСП. He is given
+the train on an approach track, makes the sorting list, opens the hump signal,
+and the train's driver (a player, or the server with a TRAFFIC train that
+goes by the hump signal) pushes. The cuts are uncoupled by the shunter in the
+game or by the server, and roll by themselves: the server runs them with the
+same model as every car, and the retarders brake them. Which stations have a
+hump and how it works: `native-signalling-implementation.md`, "The hump".
 
 ## Traffic (2026-12-09)
 

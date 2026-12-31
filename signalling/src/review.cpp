@@ -61,12 +61,14 @@ void subject(const CommandBody& body, const Infrastructure& in, const State& sta
     else if (const auto* own = std::get_if<SetAutoWorking>(&body)) instance(own->instance);
     else if (const auto* again = std::get_if<Reopen>(&body)) signal(again->signal);
     else if (const auto* out = std::get_if<ShuntBeyond>(&body)) signal(out->start);
+    else if (const auto* lit = std::get_if<LightHump>(&body)) signal(lit->signal);
 }
 
 [[nodiscard]] const char* who(const Role role) {
     switch (role) {
     case Role::dnc: return tr("DNC");
     case Role::dsp: return tr("DSP");
+    case Role::hump: return tr("the hump's DSP");
     default: return tr("the server");
     }
 }
@@ -81,6 +83,7 @@ void subject(const CommandBody& body, const Infrastructure& in, const State& sta
                : s.control == Control::dsp ? trf("%s: a DSP holds it", station.c_str())
                                            : trf("%s: nobody holds it", station.c_str());
     case WorldSetting::Kind::compound: return s.on ? trf("%s: routes to a far signal: on", station.c_str()) : trf("%s: routes to a far signal: off", station.c_str());
+    case WorldSetting::Kind::hump: return s.user != 0 ? trf("%s: the hump's DSP sits down", station.c_str()) : trf("%s: nobody at the hump", station.c_str());
     case WorldSetting::Kind::points:
         return s.sw == SwitchId::none ? std::string() : trf("switch %s lies in the field in %s", in.at(s.sw).number.c_str(), s.on ? tr("minus") : tr("plus"));
     }

@@ -62,6 +62,7 @@ struct Changes {
     std::vector<std::pair<std::pair<StretchId, std::uint8_t>, StretchTrackState>> stretches;
     std::vector<std::pair<StationId, StationState>> stations;
     std::vector<std::pair<RoadId, RoadCrossingState>> road_crossings;
+    std::vector<std::pair<std::uint16_t, HumpState>> humps; // by their place in Infrastructure::humps
     std::vector<RouteInstance> routes;  // new and changed
     std::vector<RouteInstanceId> ended; // gone
     std::optional<std::vector<TrainMark>> trains;
@@ -335,7 +336,10 @@ public:
 //      clear. An older console has the same said of a switch or a section;
 //   13 what the map's author has said (Infrastructure::author, in the line's own
 //      file): the reasons of a route he has switched off and of his bans. An older
-//      console offers such a route and is refused; a banned signal is blocked there.
+//      console offers such a route and is refused; a banned signal is blocked there;
+//   14 the hump yards: the ДСПГ's seat (Role::hump), a hump signal's lights (SignalState::hump), the hump's state
+//      and its reasons; what a hump does beside the interlocking (hump.hpp), sent to its own console. An older
+//      console has the hump signal closed and the ДСПГ's routes as the ДСП's.
 // To a console of an older level the server writes the nearest of what that
 // console knows, in the state, in its changes and in the hash it checks its
 // copy against: such a console works as it did, without the new words. (A
@@ -343,17 +347,18 @@ public:
 // again without end.) A new word of the wire raises the level. A server says
 // its own in its answer to a seat (Hello::level): of an older one a console
 // asks nothing it has no words for.
-inline constexpr int console_level = 13;
+inline constexpr int console_level = 14;
 // The level the state's words are all known from (the aspects of levels 2 and
 // 7, a route's source of level 4, the compound routes of level 6, the level
 // crossings of level 9, the trap switches' time of level 10, the semi-automatic
-// block of level 11, a waiting route's reason of levels 12 and 13): a console of it or above gets the state, its changes and
-// its hash as they are.
-inline constexpr int state_level = 13;
+// block of level 11, a waiting route's reason of levels 12 and 13, the humps of level 14): a console of it or above gets
+// the state, its changes and its hash as they are.
+inline constexpr int state_level = 14;
 [[nodiscard]] Aspect for_level(int level, Aspect aspect) noexcept;
 void for_level(int level, State& state);
 void for_level(int level, Changes& changes);
 void for_level(int level, std::vector<Reason>& reasons);
+[[nodiscard]] Role for_level(int level, Role role) noexcept;
 // Has a console of that level the words for this mark?
 [[nodiscard]] bool for_level(int level, const GraphMark& mark) noexcept;
 

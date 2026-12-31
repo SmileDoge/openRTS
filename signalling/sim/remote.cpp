@@ -35,6 +35,7 @@ struct RemoteLink::Impl {
     std::optional<DestinationOffer> destinations;
     std::vector<TrainPapers> papers; // not yet taken
     std::vector<CaseAnswer> case_answers;
+    std::optional<HumpView> hump; // the seat's, a ДСПГ's
     bool seat_pending = false;
     std::string seat_refusal;
     wire::Seated seat;
@@ -207,6 +208,13 @@ void RemoteLink::pump() {
                 else ++m.counts.broken;
                 break;
             }
+            if (is_hump_message(text)) {
+                // The sorting list is left out while it is the one this console has.
+                auto view = m.hump.value_or(HumpView{});
+                if (hump_view_from(text, in, view).empty()) m.hump = std::move(view);
+                else ++m.counts.broken;
+                break;
+            }
             TrainPapers papers;
             if (papers_from(text, papers).empty()) m.papers.push_back(std::move(papers));
             else ++m.counts.broken;
@@ -225,6 +233,7 @@ void RemoteLink::pump() {
                 break;
             }
             m.seat_pending = false;
+            if (seated.ok || seated.why.empty()) m.hump.reset();
             if (seated.ok) {
                 m.seat_refusal.clear();
                 m.seat = seated;
@@ -319,6 +328,14 @@ void RemoteLink::ask_papers(const PapersAsk& ask) {
 
 std::vector<TrainPapers> RemoteLink::take_papers() {
     return std::exchange(impl_->papers, {});
+}
+
+void RemoteLink::ask_hump(const HumpAsk& ask) {
+    impl_->send(wire::Type::papers, hump_ask_text(ask));
+}
+
+const std::optional<HumpView>& RemoteLink::hump() const {
+    return impl_->hump;
 }
 
 void RemoteLink::ask_case(const CaseAsk& ask) {

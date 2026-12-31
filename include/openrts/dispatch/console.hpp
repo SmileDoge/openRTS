@@ -123,6 +123,9 @@ struct Console {
     Tone hint_tone = Tone::info;
     std::vector<Item> hint_items;
     std::vector<Overlay> overlays; // drawn over the diagram
+    // ... and what a console of its own has there (hump_desk.hpp), in the diagram's window: `hovered`, the mouse is on
+    // it. True: the mouse is over something of that, not over the diagram's objects.
+    std::function<bool(const diagram::Geometry& geometry, const ImRect& rect, bool hovered)> over;
     std::vector<StretchCells> cells;
     std::vector<LegendItem> legend; // the line under the diagram; empty: the usual one
     // What the dispatcher did on the diagram this frame, and where it drew its objects.

@@ -110,7 +110,7 @@ constexpr Names<3> seen_names{"closed", "reduced", "open"};
 constexpr Names<3> control_names{"nobody", "dc", "dsp"};
 constexpr Names<12> phase_names{"requested", "waiting", "locked_preliminary", "locked_full", "throwing", "open",
                                 "closed_by_train", "releasing", "cancelling", "ended", "refused", "beyond"};
-constexpr Names<5> role_names{"dsp", "dnc", "admin", "automation", "server"};
+constexpr Names<6> role_names{"dsp", "dnc", "admin", "automation", "server", "hump"};
 
 constexpr Names<3> road_names{"open", "closing", "closed"};
 constexpr Names<5> line_block_names{"neutral", "consent", "sent", "running", "arrived"};
@@ -126,7 +126,7 @@ constexpr const Names<3>& names_of(LampFault) { return lamp_names; }
 constexpr const Names<3>& names_of(Seen) { return seen_names; }
 constexpr const Names<3>& names_of(Control) { return control_names; }
 constexpr const Names<12>& names_of(Phase) { return phase_names; }
-constexpr const Names<5>& names_of(Role) { return role_names; }
+constexpr const Names<6>& names_of(Role) { return role_names; }
 // The session's own words (wire.hpp).
 constexpr Names<5> outcome_names{"done", "queued", "waiting", "refused", "needs_confirmation"};
 constexpr Names<6> journal_names{"event", "command", "refusal", "alarm", "responsible", "bell"};
@@ -331,6 +331,10 @@ void dec(Ctx&, const Value& v, TrainId& out) {
 void dec(Ctx&, const Value& v, ReasonCode& out) {
     out = static_cast<ReasonCode>(v.is_number() ? whole<std::underlying_type_t<ReasonCode>>(v.number) : 0);
 }
+// A hump's place in Infrastructure::humps, by its number written; past them: there is none.
+std::size_t hump_place(const std::string& key, const Infrastructure& in) {
+    return key.size() == 1 && key[0] >= '0' && key[0] <= '9' ? static_cast<std::size_t>(key[0] - '0') : in.humps.size();
+}
 RoadId road_of(const std::string& key, const Infrastructure& in) {
     const bool number = !key.empty() && key.size() < 9 && std::all_of(key.begin(), key.end(), [](const char ch) { return ch >= '0' && ch <= '9'; });
     const auto n = number ? std::strtoul(key.c_str(), nullptr, 10) : in.road_crossings.size();
@@ -444,6 +448,13 @@ template <class Ar> void fields(Ar& ar, SignalState& s) {
     ar("shown", s.shown);
     ar("blocked", s.blocked);
     ar("fault", s.fault);
+    ar("hump", s.hump);
+}
+template <class Ar> void fields(Ar& ar, HumpState& s) {
+    ar("rev", s.rev);
+    ar("user", s.user);
+    ar("consent", s.consent);
+    ar("held", s.held);
 }
 template <class Ar> void fields(Ar& ar, StretchTrackState& s) {
     ar("rev", s.rev);
@@ -519,6 +530,8 @@ template <class Ar> void fields(Ar& ar, Settings& s) {
     ar("crossing_notice", s.crossing_notice, d.crossing_notice);
     ar("crossing_release", s.crossing_release, d.crossing_release);
     ar("trap_return", s.trap_return, d.trap_return);
+    ar("hump_throw", s.hump_throw, d.hump_throw);
+    ar("hump_return", s.hump_return, d.hump_return);
 }
 
 template <class T> Value enc(Ctx& c, const std::vector<T>& list) {
@@ -630,6 +643,7 @@ Value state_value(const State& state, const Infrastructure& in) {
         put_changed(c, v, "stations", state.stations, [&](std::size_t i) -> const std::string& { return in.stations[i].name; });
     }
     put_changed(c, v, "road_crossings", state.road_crossings, [](std::size_t i) { return std::to_string(i); });
+    put_changed(c, v, "humps", state.humps, [](std::size_t i) { return std::to_string(i); });
     if (!state.routes.empty()) canon::put(v, "routes", enc(c, state.routes));
     if (!state.trains.empty()) canon::put(v, "trains", enc(c, state.trains));
     if (!state.responsible.empty()) {
@@ -657,6 +671,7 @@ std::string state_from(const Value& v, const Infrastructure& in, State& state) {
     st.stretches.resize(in.stretches.size());
     for (std::size_t i = 0; i < in.stretches.size(); ++i) st.stretches[i].resize(in.stretches[i].tracks.size());
     st.road_crossings.resize(in.road_crossings.size());
+    st.humps.resize(in.humps.size());
     if (!canon::read_hex(v.find("epoch"), st.epoch)) return trf("the state has no epoch (%s)", v.where().c_str());
     st.tick = static_cast<Tick>(canon::integer(v.find("tick")));
     st.professional = canon::flag(v.find("professional"));
@@ -665,6 +680,7 @@ std::string state_from(const Value& v, const Infrastructure& in, State& state) {
     read_changed(c, v, "signals", st.signals, [&](const std::string& k) { return ix(in.signal(k)); });
     read_changed(c, v, "stations", st.stations, [&](const std::string& k) { return ix(in.station(k)); });
     read_changed(c, v, "road_crossings", st.road_crossings, [&](const std::string& k) { return ix(road_of(k, in)); });
+    read_changed(c, v, "humps", st.humps, [&](const std::string& k) { return hump_place(k, in); });
     if (!canon::flag(v.find("dnc_present"), true))
         for (auto& s : st.stations) s.dnc = false;
     if (const Value* m = v.find("stretches"); m && m->is_object())
@@ -853,6 +869,17 @@ Value command_value(const Command& command, const Infrastructure& in) {
             canon::put(v, "instance", enc(c, b.instance));
             canon::put(v, "on", canon::boolean(b.on));
         }
+        void operator()(const LightHump& b) const {
+            canon::put(v, "cmd", canon::text("hump_light"));
+            canon::put(v, "signal", enc(c, b.signal));
+            canon::put(v, "aspect", enc(c, b.aspect));
+        }
+        void operator()(const HumpButton& b) const {
+            canon::put(v, "cmd", canon::text("hump_button"));
+            canon::put(v, "signal", enc(c, b.signal));
+            if (b.pull_up) canon::put(v, "pull_up", canon::boolean(true));
+            canon::put(v, "on", canon::boolean(b.on));
+        }
         void operator()(const CloseCrossing& b) const {
             canon::put(v, "cmd", canon::text("crossing"));
             canon::put(v, "road", enc(c, b.road));
@@ -981,6 +1008,17 @@ std::string command_from(const Value& v, const Infrastructure& in, Command& comm
     } else if (cmd == "consent_beyond") {
         ConsentBeyond b;
         get("instance", b.instance);
+        b.on = canon::flag(v.find("on"), true);
+        command.body = b;
+    } else if (cmd == "hump_light") {
+        LightHump b;
+        get("signal", b.signal);
+        get("aspect", b.aspect);
+        command.body = b;
+    } else if (cmd == "hump_button") {
+        HumpButton b;
+        get("signal", b.signal);
+        b.pull_up = canon::flag(v.find("pull_up"));
         b.on = canon::flag(v.find("on"), true);
         command.body = b;
     } else if (cmd == "crossing") {
@@ -1237,7 +1275,7 @@ HistoryFaults faults_from(Ctx& c, const Value& v) {
     return f;
 }
 
-constexpr Names<5> setting_names{"rules", "dnc", "control", "compound", "points"};
+constexpr Names<6> setting_names{"rules", "dnc", "control", "compound", "points", "hump"};
 
 void put_setting(Ctx& c, Value& v, const WorldSetting& s) {
     using K = WorldSetting::Kind;
@@ -1246,6 +1284,8 @@ void put_setting(Ctx& c, Value& v, const WorldSetting& s) {
     if (s.kind == K::points) canon::put(v, "switch", enc(c, s.sw));
     if (s.kind == K::control) {
         canon::put(v, "control", enc(c, s.control));
+        canon::put(v, "user", canon::number(s.user));
+    } else if (s.kind == K::hump) {
         canon::put(v, "user", canon::number(s.user));
     } else {
         canon::put(v, "on", canon::boolean(s.on));
@@ -1263,7 +1303,7 @@ WorldSetting setting_from(Ctx& c, const Value& v) {
     s.user = static_cast<std::uint32_t>(canon::integer(v.find("user")));
     s.on = canon::flag(v.find("on"));
     using K = WorldSetting::Kind;
-    if ((s.kind == K::dnc || s.kind == K::control || s.kind == K::compound) && s.station == StationId::none)
+    if ((s.kind == K::dnc || s.kind == K::control || s.kind == K::compound || s.kind == K::hump) && s.station == StationId::none)
         c.fail(trf("a setting names no station (%s)", v.where().c_str()));
     return s;
 }
@@ -1643,6 +1683,11 @@ Value changes_value(Ctx& c, const Changes& ch) {
     put_pairs(c, v, "signals", ch.signals, [&](SignalId id) -> const std::string& { return in.at(id).key; });
     put_pairs(c, v, "stations", ch.stations, [&](StationId id) -> const std::string& { return in.at(id).name; });
     put_pairs(c, v, "road_crossings", ch.road_crossings, [](RoadId id) { return std::to_string(ix(id)); });
+    if (!ch.humps.empty()) {
+        Value m = canon::object();
+        for (const auto& [place, state] : ch.humps) canon::put(m, std::to_string(place), enc(c, state));
+        canon::put(v, "humps", std::move(m));
+    }
     if (!ch.stretches.empty()) {
         Value m = canon::object();
         for (const auto& [id, state] : ch.stretches) canon::put(m, stretch_key(in, id.first, id.second), enc(c, state));
@@ -1676,6 +1721,17 @@ void changes_from(Ctx& c, const Value& v, Changes& ch) {
     read_pairs(c, v, "signals", ch.signals, [&](const std::string& k) { return in.signal(k); });
     read_pairs(c, v, "stations", ch.stations, [&](const std::string& k) { return in.station(k); });
     read_pairs(c, v, "road_crossings", ch.road_crossings, [&](const std::string& k) { return road_of(k, in); });
+    if (const Value* m = v.find("humps"); m && m->is_object())
+        for (const auto& [key, value] : m->members) {
+            const auto place = hump_place(key, in);
+            if (place >= in.humps.size()) {
+                c.fail(trf("«%s» is not on this line (%s)", key.c_str(), value.where().c_str()));
+                continue;
+            }
+            HumpState state{};
+            dec(c, value, state);
+            ch.humps.emplace_back(static_cast<std::uint16_t>(place), state);
+        }
     if (const Value* m = v.find("stretches"); m && m->is_object())
         for (const auto& [key, value] : m->members) {
             StretchId id = StretchId::none;

@@ -81,6 +81,7 @@ constexpr ActionName action_names[] = {
     {SimAction::Kind::rules, "rules"},                     {SimAction::Kind::uncouple_train, "uncouple"},
     {SimAction::Kind::couple_train, "couple"},             {SimAction::Kind::order_train, "order"},
     {SimAction::Kind::compound, "compound"},
+    {SimAction::Kind::hump, "hump"},
 };
 
 const char* lamp_name(LampFault f) {
@@ -150,6 +151,10 @@ Value action_value(const SimAction& a) {
     case K::compound:
         canon::put(v, "station", canon::text(a.object));
         canon::put(v, "on", canon::boolean(a.on));
+        break;
+    case K::hump:
+        canon::put(v, "station", canon::text(a.object));
+        canon::put(v, "user", canon::number(a.user));
         break;
     }
     return v;
@@ -236,6 +241,10 @@ std::string action_from(const Value& v, SimAction& a) {
         a.object = canon::string(v.find("station"));
         a.on = canon::flag(v.find("on"), true);
         break;
+    case K::hump:
+        a.object = canon::string(v.find("station"));
+        a.user = static_cast<std::uint32_t>(canon::integer(v.find("user")));
+        break;
     }
     return {};
 }
@@ -298,6 +307,7 @@ std::string describe(const SimAction& a) {
                           : trf("train %s: the order is called off", a.number.c_str());
     case K::compound:
         return a.on ? trf("station %s: routes to a far signal are on", name.c_str()) : trf("station %s: routes to a far signal are off", name.c_str());
+    case K::hump: return a.user != 0 ? trf("station %s: the hump's DSP sits down at the console", name.c_str()) : trf("station %s: nobody is at the hump's console now", name.c_str());
     }
     return {};
 }
@@ -383,7 +393,7 @@ struct Simulator::Impl {
     std::uint64_t marks_dropped = 0;
     std::vector<GraphMark> marks;
     std::uint64_t next_mark = 1;
-    std::vector<JournalEntry> mark_notes; // the journal's lines about the marks, for the next step
+    std::vector<JournalEntry> mark_notes; // the journal's lines about the marks, and those told by say(), for the next step
 
     // The receiving tracks, by the way their trains run (bit 0: dir +1, bit 1: dir -1): where a
     // train route of reception ends, a track with a train signal at its far end. A timetable's
@@ -1475,6 +1485,13 @@ struct Simulator::Impl {
             if (id == StationId::none) return missing();
             station = id;
             world.set_compound(id, a.on);
+            break;
+        }
+        case K::hump: {
+            const auto id = in.station(a.object);
+            if (id == StationId::none || !in.hump_of(id)) return missing();
+            station = id;
+            world.set_hump(id, a.user);
             break;
         }
         }
@@ -2658,6 +2675,13 @@ std::uint64_t Simulator::submit(const Actor& actor, CommandBody body, std::strin
 
 void Simulator::act(SimAction action) {
     impl_->queue.push_back({std::nullopt, std::move(action)});
+}
+
+void Simulator::say(const JournalKind kind, const StationId station, std::string text) {
+    impl_->note(kind, station, std::move(text));
+    // Told between the steps: with those of the next one.
+    impl_->mark_notes.push_back(std::move(impl_->notes.back()));
+    impl_->notes.pop_back();
 }
 
 void Simulator::replay(const Input& input) {

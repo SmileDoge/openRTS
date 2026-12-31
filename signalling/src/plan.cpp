@@ -586,6 +586,20 @@ void Infrastructure::set_road_crossings(std::vector<RoadCrossing> crossings_give
     find_roads();
 }
 
+void Infrastructure::set_humps(std::vector<Hump> given) {
+    humps = std::move(given);
+    hump_switch_.clear();
+    if (!humps.empty()) hump_switch_.assign(switches.size(), false);
+    for (const auto& hump : humps)
+        for (const auto sw : hump.tree)
+            if (ix(sw) < hump_switch_.size()) hump_switch_[ix(sw)] = true;
+}
+
+const Hump* Infrastructure::hump_of(const StationId station) const {
+    const auto it = std::find_if(humps.begin(), humps.end(), [&](const Hump& h) { return h.station == station; });
+    return it != humps.end() ? &*it : nullptr;
+}
+
 void Infrastructure::set_author(AuthorRules rules) {
     author = std::move(rules);
     std::sort(author.routes.begin(), author.routes.end(), [](const auto& a, const auto& b) { return a.route < b.route; });

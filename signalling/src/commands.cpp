@@ -55,6 +55,31 @@ bool let_track_go(const Route& r, const RouteInstance& inst) {
     return inst.beyond_entered || std::any_of(inst.progress.begin(), inst.progress.end(), [](std::uint8_t p) { return p >= 2; });
 }
 
+std::uint8_t hump_light(const Aspect aspect) noexcept {
+    switch (aspect) {
+    case Aspect::yellow: return Hump::slow;
+    case Aspect::yellow_green: return Hump::normal;
+    case Aspect::green: return Hump::fast;
+    case Aspect::white: return Hump::back;
+    default: return 0;
+    }
+}
+
+const char* hump_aspect_text(const Aspect aspect) {
+    switch (hump_light(aspect)) {
+    case Hump::slow: return tr("slow (the hump signal)");
+    case Hump::normal: return tr("normal (the hump signal)");
+    case Hump::fast: return tr("fast (the hump signal)");
+    case Hump::back: return tr("back (the hump signal)");
+    default: return tr("stop (the hump signal)");
+    }
+}
+
+const Hump::Approach* approach_of(const Hump& hump, const SignalId signal) noexcept {
+    const auto it = std::find_if(hump.approaches.begin(), hump.approaches.end(), [&](const Hump::Approach& a) { return a.signal == signal; });
+    return it != hump.approaches.end() ? &*it : nullptr;
+}
+
 bool responsible(const CommandBody& body) {
     return std::visit(overloaded{[](const ArtificialRelease&) { return true; }, [](const ThrowSwitch& c) { return c.auxiliary; },
                                  [](const Invitation& c) { return !c.held; }, [](const CloseTrack& c) { return !c.closed; },
@@ -116,6 +141,14 @@ std::uint64_t body_hash(const CommandBody& body, const Infrastructure&) {
                               h.add(static_cast<std::uint64_t>(c.track));
                               h.add(static_cast<std::uint64_t>(ix(c.station)));
                               h.add(static_cast<std::uint64_t>(c.signal));
+                          },
+                          [&](const LightHump& c) {
+                              h.add(static_cast<std::uint64_t>(ix(c.signal)));
+                              h.add(static_cast<std::uint64_t>(c.aspect));
+                          },
+                          [&](const HumpButton& c) {
+                              h.add(static_cast<std::uint64_t>(ix(c.signal)));
+                              h.add(static_cast<std::uint64_t>((c.pull_up ? 2 : 0) + (c.on ? 1 : 0)));
                           },
                           [](const auto&) {}},
                body);
@@ -217,6 +250,16 @@ std::string describe(const CommandBody& body, const Infrastructure& in, const St
                 case BlockSignal::arrival: return trf("Giving the arrival: %s", name.c_str());
                 default: return trf("Artificial arrival: %s", name.c_str());
                 }
+            },
+            [&](const LightHump& c) {
+                return trf("Hump signal %s: %s", known(c.signal, in.signals) ? in.at(c.signal).name.c_str() : "?", hump_aspect_text(c.aspect));
+            },
+            [&](const HumpButton& c) {
+                std::string name = "?";
+                for (const auto& h : in.humps)
+                    if (const auto* a = approach_of(h, c.signal)) name = a->track;
+                if (c.pull_up) return c.on ? trf("Pulling up on %s: allowed", name.c_str()) : trf("Pulling up on %s: not allowed", name.c_str());
+                return c.on ? trf("Consent to pushing onto %s", name.c_str()) : trf("The consent to pushing onto %s is withdrawn", name.c_str());
             },
         },
         body);
@@ -519,7 +562,7 @@ void World::Impl::retry_chain(const RouteInstanceId first) {
 
 // A command from a console: a ДСП's, a ДНЦ's.
 bool World::Impl::by_hand(const Actor& actor) {
-    return actor.role == Role::dsp || actor.role == Role::dnc;
+    return actor.role == Role::dsp || actor.role == Role::dnc || actor.role == Role::hump;
 }
 
 bool World::Impl::controls(const Actor& actor, StationId station) const {
@@ -581,6 +624,8 @@ StationId World::Impl::station_of(const CommandBody& body) const {
             [&](const ConsentBeyond& c) { return of_instance(c.instance); },
             [&](const CloseCrossing& c) { return known(c.road, in.road_crossings) ? in.at(c.road).station : StationId::none; },
             [&](const SendBlockSignal& c) { return known(c.station, in.stations) ? c.station : StationId::none; },
+            [&](const LightHump& c) { return known(c.signal, in.signals) ? in.at(c.signal).station : StationId::none; },
+            [&](const HumpButton& c) { return known(c.signal, in.signals) ? in.at(c.signal).station : StationId::none; },
         },
         body);
 }
@@ -621,12 +666,21 @@ void World::Impl::touched(const CommandBody& body, std::vector<std::pair<ObjectR
                               }
                           },
                           [&](const SendBlockSignal& c) { objects.push_back(ref(c.stretch, c.track)); },
+                          [&](const LightHump& c) { objects.push_back(ref(c.signal)); },
                           [](const auto&) {}},
                body);
     for (const auto& o : objects) revs.emplace_back(o, rev_of(o));
 }
 
 void World::Impl::conditions(const Command& command, std::vector<Reason>& reasons, std::vector<Reason>& effects) const {
+    // The lit hump signal whose way to the head switch lies over this switch.
+    const auto lit_over = [&](const SwitchId id) {
+        for (const auto& hump : in.humps)
+            for (const auto& a : hump.approaches)
+                if (st.signals[ix(a.signal)].hump != Aspect::red && std::any_of(a.way.begin(), a.way.end(), [&](const SwitchSetting& w) { return w.sw == id; }))
+                    return a.signal;
+        return SignalId::none;
+    };
     const auto valid = [&](StationId id) { return id != StationId::none && ix(id) < in.stations.size(); };
     std::visit(
         overloaded{
@@ -701,7 +755,8 @@ void World::Impl::conditions(const Command& command, std::vector<Reason>& reason
                 const auto one = [&](SwitchId id) {
                     const auto& s = st.switches[ix(id)];
                     const auto& def = in.at(id);
-                    if (s.locked_by != RouteInstanceId::none) {
+                    if (const auto lit = lit_over(id); lit != SignalId::none) reasons.push_back(reason(ReasonCode::hump_lit, ref(lit)));
+                    else if (s.locked_by != RouteInstanceId::none) {
                         const auto* inst = st.instance(s.locked_by);
                         reasons.push_back(reason(ReasonCode::switch_locked, ref(id), inst ? ref(inst->route) : ObjectRef{}));
                     } else if (const auto* other = flank_holder(in, st, id)) reasons.push_back(reason(ReasonCode::flank_of, ref(id), ref(other->route)));
@@ -902,6 +957,54 @@ void World::Impl::conditions(const Command& command, std::vector<Reason>& reason
                 else if (const auto* inst = st.instance(road_route(c.road))) reasons.push_back(reason(ReasonCode::crossing_in_route, ref(inst->route), ref(c.road)));
                 else if (road_wanted(c.road)) reasons.push_back(reason(ReasonCode::crossing_train, ref(c.road)));
             },
+            [&](const LightHump& c) {
+                const auto* hump = hump_area(command.body);
+                const auto* a = hump ? approach_of(*hump, c.signal) : nullptr;
+                if (!a) {
+                    reasons.push_back(reason(ReasonCode::not_built));
+                    return;
+                }
+                const auto& s = st.signals[ix(c.signal)];
+                if (c.aspect == Aspect::red) return; // «Стоп» is taken always, pressed twice too
+                if ((a->lights & hump_light(c.aspect)) == 0) reasons.push_back(reason(ReasonCode::hump_light, ref(c.signal)));
+                if (s.blocked) reasons.push_back(reason(ReasonCode::signal_blocked, ref(c.signal)));
+                if (s.fault == LampFault::permissive) reasons.push_back(reason(ReasonCode::signal_fault, ref(c.signal)));
+                if (const auto* inst = st.from_signal(in, c.signal); inst && inst->phase != Phase::closed_by_train)
+                    reasons.push_back(reason(ReasonCode::route_already_set, ref(inst->route), ref(c.signal)));
+                // One track is humped at a time.
+                for (const auto& other : hump->approaches)
+                    if (&other != a && st.signals[ix(other.signal)].hump != Aspect::red) reasons.push_back(reason(ReasonCode::hump_lit, ref(other.signal)));
+                // Nothing else is set over the hump's switches.
+                std::vector<SectionId> looked;
+                for (const auto sw : hump->tree) {
+                    const auto sec = in.at(sw).section;
+                    if (std::find(looked.begin(), looked.end(), sec) != looked.end()) continue;
+                    looked.push_back(sec);
+                    if (const auto by = st.sections[ix(sec)].locked_by; by != RouteInstanceId::none) {
+                        const auto* inst = st.instance(by);
+                        reasons.push_back(reason(ReasonCode::section_locked, ref(sec), inst ? ref(inst->route) : ObjectRef{}));
+                    }
+                }
+                for (const auto& w : a->way) {
+                    const auto& sw = st.switches[ix(w.sw)];
+                    if (sw.position == Position::lost) reasons.push_back(reason(ReasonCode::switch_no_control, ref(w.sw)));
+                    else if (sw.minus == w.minus) continue;
+                    else if (sw.blocked) reasons.push_back(reason(ReasonCode::switch_blocked, ref(w.sw)));
+                    else if (sw.local) reasons.push_back(reason(ReasonCode::switch_local, ref(w.sw)));
+                    else if (occupied(in.at(w.sw).section)) reasons.push_back(reason(ReasonCode::switch_occupied, ref(w.sw), ref(in.at(w.sw).section)));
+                }
+            },
+            [&](const HumpButton& c) {
+                const auto* hump = hump_area(command.body);
+                const auto* a = hump ? approach_of(*hump, c.signal) : nullptr;
+                if (!a || (c.pull_up && a->pull_up == SignalId::none)) {
+                    reasons.push_back(reason(ReasonCode::not_built));
+                    return;
+                }
+                const auto& s = st.humps[static_cast<std::size_t>(hump - in.humps.data())];
+                const auto bit = 1u << (a - hump->approaches.data());
+                if ((c.pull_up ? (s.held & bit) == 0 : (s.consent & bit) != 0) == c.on) reasons.push_back(reason(ReasonCode::already_so));
+            },
         },
         command.body);
 }
@@ -988,6 +1091,7 @@ void World::Impl::execute(const Command& command, Reply& reply) {
                     say(JournalKind::responsible, def.station,
                         trf("Auxiliary throw of switch %s to %s. Reason: %s", numbers.c_str(), c.minus ? tr("minus") : tr("plus"), command.reason.c_str()),
                         by);
+                else if (command.actor.role == Role::server && in.hump_switch(c.sw)) return; // the hump's own (hump.hpp): its cuts are told of, not each throw
                 else say(JournalKind::command, def.station, trf("Switch %s is thrown to %s", numbers.c_str(), c.minus ? tr("minus") : tr("plus")), by);
             },
             [&](const Block& c) {
@@ -1231,8 +1335,65 @@ void World::Impl::execute(const Command& command, Reply& reply) {
                 }
                 touch(c.road);
             },
+            [&](const LightHump& c) {
+                const auto& hump = *hump_area(command.body);
+                const auto& a = *approach_of(hump, c.signal);
+                if (c.aspect == Aspect::red && st.signals[ix(c.signal)].hump == Aspect::red) return;
+                put_out(a);
+                if (c.aspect != Aspect::red) {
+                    const auto light = [&](const SignalId id) {
+                        st.signals[ix(id)].hump = c.aspect;
+                        touch(id);
+                    };
+                    light(c.signal);
+                    if (c.aspect == Aspect::white)
+                        for (const auto id : a.along)
+                            if (in.at(id).dir != hump.dir) light(id);
+                    for (const auto& w : a.way) start_throw(w.sw, w.minus);
+                }
+                say(JournalKind::command, hump.station, trf("Hump signal %s: %s", in.at(c.signal).name.c_str(), hump_aspect_text(c.aspect)), by);
+            },
+            [&](const HumpButton& c) {
+                const auto& hump = *hump_area(command.body);
+                const auto h = static_cast<std::size_t>(&hump - in.humps.data());
+                auto& s = st.humps[h];
+                const auto bit = 1u << (approach_of(hump, c.signal) - hump.approaches.data());
+                if (c.pull_up) s.held = c.on ? s.held & ~bit : s.held | bit;
+                else s.consent = c.on ? s.consent | bit : s.consent & ~bit;
+                touch_hump(h);
+                say(JournalKind::command, hump.station, describe(command.body, in, st), by);
+            },
         },
         command.body);
+}
+
+const Hump* World::Impl::hump_area(const CommandBody& body) const {
+    if (in.humps.empty()) return nullptr;
+    const auto has = [](const auto& list, const auto id) { return std::find(list.begin(), list.end(), id) != list.end(); };
+    const auto of_signal = [&](const Hump& h, const SignalId id) { return has(h.signals, id); };
+    const auto of_instance = [&](const Hump& h, const RouteInstanceId id) {
+        const auto* inst = st.instance(id);
+        return inst && of_signal(h, in.at(inst->route).start);
+    };
+    for (const auto& h : in.humps) {
+        const bool mine = std::visit(overloaded{[&](const SetRoute& c) { return of_signal(h, c.start); }, [&](const CancelRoute& c) { return of_instance(h, c.instance); },
+                                                [&](const ArtificialRelease& c) { return std::any_of(c.sections.begin(), c.sections.end(), [&](const SectionId id) { return has(h.sections, id); }); },
+                                                [&](const ThrowSwitch& c) { return has(h.switches, c.sw); },
+                                                [&](const Block& c) {
+                                                    switch (c.object.kind) {
+                                                    case ObjectRef::section: return has(h.sections, static_cast<SectionId>(c.object.id));
+                                                    case ObjectRef::sw: return has(h.switches, static_cast<SwitchId>(c.object.id));
+                                                    case ObjectRef::signal: return of_signal(h, static_cast<SignalId>(c.object.id));
+                                                    default: return false;
+                                                    }
+                                                },
+                                                [&](const CloseTrack& c) { return has(h.sections, c.section); }, [&](const Reopen& c) { return of_signal(h, c.signal); },
+                                                [&](const LightHump& c) { return approach_of(h, c.signal) != nullptr; },
+                                                [&](const HumpButton& c) { return approach_of(h, c.signal) != nullptr; }, [](const auto&) { return false; }},
+                                     body);
+        if (mine) return &h;
+    }
+    return nullptr;
 }
 
 void World::Impl::cancel(RouteInstance& inst, const Actor* by) {
@@ -1351,10 +1512,13 @@ Reply World::Impl::handle(const Command& command) {
     // Who may.
     // A seat answers for its stations only: a ДСП for his own, a ДНЦ for those of his dispatch sections.
     const bool above = command.actor.role == Role::admin || command.actor.role == Role::server;
+    const auto* hump = hump_area(command.body);
+    const auto hump_user = hump ? st.humps[static_cast<std::size_t>(hump - in.humps.data())].user : 0u;
+    const bool at_hump = hump && command.actor.role == Role::hump && hump_user == command.actor.user && hump_user != 0;
     const bool own = above || station == StationId::none || command.actor.answers_for(station);
     const bool allowed = std::visit(overloaded{[&](const Handover&) { return above || (command.actor.role == Role::dnc && own); },
                                                [&](const RequestControl& c) {
-                                                   return c.on ? command.actor.role == Role::dsp && own : command.actor.role != Role::automation && own;
+                                                   return c.on ? command.actor.role == Role::dsp && own : command.actor.role != Role::automation && command.actor.role != Role::hump && own;
                                                },
                                                [&](const AcceptControl&) { return command.actor.role == Role::dsp && own; },
                                                [&](const ConsentBeyond& c) {
@@ -1362,8 +1526,12 @@ Reply World::Impl::handle(const Command& command) {
                                                    const auto* inst = st.instance(c.instance);
                                                    return above || !inst || (command.actor.role == Role::dnc && own) || consent_of(*inst, command.actor) != 0;
                                                },
-                                               [&](const auto&) { return controls(command.actor, station); }},
+                                               [&](const LightHump&) { return above || at_hump; }, [&](const HumpButton&) { return above || at_hump; },
+                                               [&](const auto&) { return at_hump || controls(command.actor, station); }},
                                     command.body);
+    // What is on a hump's console its ДСПГ holds, while somebody sits there; the signal's lights nobody else gives.
+    if (!above && hump && !at_hump && (hump_user != 0 || std::holds_alternative<LightHump>(command.body) || std::holds_alternative<HumpButton>(command.body)))
+        return refuse({reason(ReasonCode::hump_area, ref(hump->station))});
     if (!allowed && !own && command.actor.role == Role::dnc) return refuse({reason(ReasonCode::not_your_section, ref(station))});
     // The direction is asked by the station that is to send: the one that sends now is told whom to ask.
     if (const auto* d = std::get_if<ChangeDirection>(&command.body); !allowed && d && station != StationId::none) {

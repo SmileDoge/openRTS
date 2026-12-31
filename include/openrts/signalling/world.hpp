@@ -53,6 +53,10 @@ struct Settings {
     // A trap switch (Switch::trap) goes back into its dead end by itself so long after it was thrown or the route
     // over it was released, 1 min (a dispatcher among the testers, 2026-12-29).
     std::uint32_t trap_return = 600;
+    // A hump's switches (Hump::tree), a hump's dispatcher among the testers, 2026-12-31: thrown in 0.6 s at most; one
+    // with no control of its position 1 s after the throw goes back by itself to where it lay.
+    std::uint32_t hump_throw = 6;
+    std::uint32_t hump_return = 10;
     friend bool operator==(const Settings&, const Settings&) = default;
 };
 [[nodiscard]] Settings game_settings();         // «Игровые»
@@ -110,12 +114,12 @@ struct TickOutput {
 
 // What is set in the world by its owner's own hand, outside the commands (World::set_*).
 struct WorldSetting {
-    enum class Kind : std::uint8_t { rules, dnc, control, compound, points };
+    enum class Kind : std::uint8_t { rules, dnc, control, compound, points, hump };
     Kind kind = Kind::rules;
     bool on = false;                     // rules, dnc, compound; points: they lie in minus
-    StationId station = StationId::none; // dnc, control, compound
+    StationId station = StationId::none; // dnc, control, compound, hump
     Control control = Control::nobody;
-    std::uint32_t user = 0;
+    std::uint32_t user = 0; // control; hump: who sits at its console, 0 nobody
     SwitchId sw = SwitchId::none;
     friend bool operator==(const WorldSetting&, const WorldSetting&) = default;
 };
@@ -188,6 +192,8 @@ public:
     void set_dnc(StationId station, bool present);
     void set_control(StationId station, Control control, std::uint32_t user);
     // The station's setting: may a route be set to a far signal at once (SetRoute::compound)?
+    // Who sits at the console of the station's hump, 0: nobody; whoever leaves it leaves its signals closed.
+    void set_hump(StationId station, std::uint32_t user);
     void set_compound(StationId station, bool on);
     // Where a switch's points lie when the world starts on a track that has
     // them already (the game's): no throw, no journal.

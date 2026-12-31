@@ -18,6 +18,7 @@
 #include <openrts/diagram/layout.hpp>
 #include <openrts/signalling/case_file.hpp>
 #include <openrts/signalling/coding.hpp>
+#include <openrts/signalling/hump.hpp>
 #include <openrts/signalling/train_papers.hpp>
 #include <openrts/signalling/sim/local_session.hpp>
 #include <openrts/signalling/sim/simulator.hpp>
@@ -283,6 +284,22 @@ public:
     };
     [[nodiscard]] std::vector<CaseAsked> take_case_asks();
     void tell(std::uint32_t user, const CaseAnswer& answer);
+    // The humps of the line (signalling/hump.hpp), by their place in Infrastructure::humps: their ДСПГ sits at a
+    // console of the room, the host tells where the cars are before each step ...
+    void set_hump_cars(std::size_t hump, HumpCars cars);
+    // ... and does what comes of it: the retarders whose force is another since the last call, by their number and
+    // the per cent of their greatest; the couplings to be opened.
+    struct Braked {
+        std::uint32_t retarder = 0;
+        std::int32_t percent = 0;
+    };
+    [[nodiscard]] std::vector<Braked> take_braked();
+    struct Uncouple {
+        std::size_t hump = 0;
+        HumpControl::Step::Uncouple what;
+    };
+    [[nodiscard]] std::vector<Uncouple> take_uncouples();
+    [[nodiscard]] const HumpControl* hump(std::size_t index) const; // null: there is none
     // The host frees a person's seat (the server's console): his console stays on the line.
     bool free_seat(std::uint32_t user);
     // What to send, in order; taken by the call.

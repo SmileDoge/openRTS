@@ -155,10 +155,25 @@ struct SendBlockSignal {
     BlockSignal signal = BlockSignal::ask;
 };
 
+// A hump signal's lights, by the ДСПГ (Hump::Approach): its aspect while it is lit, nothing locked past it. Lit, it
+// throws the switches of its way to the head switch and shows its light once they lie; red closes it at once. White is
+// «Назад»: the signals along the approach track facing away from the hump show it too.
+struct LightHump {
+    SignalId signal = SignalId::none;
+    Aspect aspect = Aspect::red;
+};
+// The ДСПГ's buttons at an approach track: «Согласие надвига», without which no route is set onto it; «Подтягивание»,
+// without which none is set to the signal before the hump (Hump::Approach::pull_up).
+struct HumpButton {
+    SignalId signal = SignalId::none; // the approach track's hump signal
+    bool pull_up = false;             // «Подтягивание», else the consent
+    bool on = true;
+};
+
 // New kinds go to the end: a confirmation's hash holds a kind's place here.
 using CommandBody = std::variant<SetRoute, CancelRoute, ArtificialRelease, ThrowSwitch, Block, Invitation, ChangeDirection,
                                  GiveConsent, CloseTrack, SetAutoWorking, Handover, RequestControl, AcceptControl, Reopen,
-                                 ShuntBeyond, ConsentBeyond, CloseCrossing, SendBlockSignal>;
+                                 ShuntBeyond, ConsentBeyond, CloseCrossing, SendBlockSignal, LightHump, HumpButton>;
 
 struct Command {
     std::uint64_t id = 0;
@@ -180,6 +195,11 @@ struct Reply {
     RouteInstanceId instance = RouteInstanceId::none;
 };
 
+// A hump signal's aspects: yellow (slow), yellow and green (normal), green (fast), white (back); Hump::Light, 0: it is none.
+[[nodiscard]] std::uint8_t hump_light(Aspect aspect) noexcept;
+[[nodiscard]] const char* hump_aspect_text(Aspect aspect); // "medium speed": as the ДСПГ's button is called
+// The approach track of a hump by its signal, null: it is none of its.
+[[nodiscard]] const Hump::Approach* approach_of(const Hump& hump, SignalId signal) noexcept;
 // Is it a responsible command (two steps, a reason, the counter)?
 [[nodiscard]] bool responsible(const CommandBody& body);
 // How a move is let out past entry signal `entry`, by the stretch's track behind it.

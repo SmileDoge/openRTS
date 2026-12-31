@@ -143,6 +143,11 @@ bool Client::commands(const sg::StationId station) const {
     // A seat answers for its own stations: a ДНЦ for those of his dispatch sections.
     if (!you.answers_for(station)) return false;
     if (you.role == sg::Role::dnc) return s.control == sg::Control::dc;
+    if (you.role == sg::Role::hump) {
+        const auto* hump = infra().hump_of(station);
+        const auto h = hump ? static_cast<std::size_t>(hump - infra().humps.data()) : 0;
+        return hump && h < mirror.state.humps.size() && mirror.state.humps[h].user == you.user;
+    }
     if (you.role == sg::Role::dsp) return s.control == sg::Control::dsp && s.user == you.user;
     return you.role == sg::Role::admin;
 }

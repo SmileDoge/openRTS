@@ -514,6 +514,7 @@ private:
                                   need(to.signals, c.start);
                                   need(to.signals, c.entry);
                               },
+                              [&](LightHump& c) { need(to.signals, c.signal); }, [&](HumpButton& c) { need(to.signals, c.signal); },
                               [&](ConsentBeyond& c) { need_instance(c.instance); }, [&](CloseCrossing& c) { need(to.roads, c.road); },
                               [&](SendBlockSignal& c) {
                                   need(to.stretches, c.stretch);

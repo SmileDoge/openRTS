@@ -69,6 +69,7 @@ struct Work {
     void queue_lines();
     void line_block_lines();
     void ban_lines();
+    void hump_lines();
     void lamp_line();
     void next_line();
     void rule_line();
@@ -299,6 +300,9 @@ void Work::condition_lines(const std::vector<Condition>& list, const RouteInstan
     const auto part_of = [&](const Condition& c) {
         switch (c.reason.code) {
         case ReasonCode::signal_blocked:
+        case ReasonCode::hump_lit:
+        case ReasonCode::hump_consent:
+        case ReasonCode::hump_pull_up:
         case ReasonCode::section_blocked:
         case ReasonCode::banned:
         case ReasonCode::track_closed: return WhyPart::bans;
@@ -463,6 +467,23 @@ void Work::ban_lines() {
     }
 }
 
+// The hump yard's: what its signal is lit with; with no route yet, what keeps the routes to its approach tracks from
+// being set.
+void Work::hump_lines() {
+    const auto lit = st.signals[ix(id)].hump;
+    if (lit != Aspect::red) line(Verdict::note, WhyPart::route, trf("lit from the hump's console: %s", hump_aspect_text(lit)));
+    if (inst || led || s.kind == SignalKind::block) return;
+    std::vector<Reason> told;
+    for (const auto way : in.routes_from(id)) {
+        std::vector<Reason> found;
+        EveryUnmet every{found};
+        (void)by_hump(scene, in.at(way), every);
+        for (const auto& r : found)
+            if (std::find(told.begin(), told.end(), r) == told.end()) told.push_back(r);
+    }
+    for (const auto& r : told) line(Verdict::note, WhyPart::bans, describe(r, in, &st), r.subject);
+}
+
 void Work::lamp_line() {
     if (s.als_only) return line(Verdict::note, WhyPart::lamps, tr("it has no mast: the block's border for the cab signal"));
     const auto fault = st.signals[ix(id)].fault;
@@ -608,6 +629,7 @@ void Work::words() {
     queue_lines();
     line_block_lines();
     ban_lines();
+    if (!in.humps.empty()) hump_lines();
     for (const auto& c : out.conditions)
         if (c.matter == Matter::depot) {
             if (c.verdict == Verdict::unmet && !inst) out.lines.clear(), line(Verdict::unmet, WhyPart::route, said(c));

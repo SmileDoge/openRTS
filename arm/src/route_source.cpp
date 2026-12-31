@@ -14,6 +14,7 @@
 #include <openrts/signalling/sim/simulator.hpp>
 #include <openrts/signalling/sim/timetable_line.hpp>
 #include <openrts/simulation/electrification.hpp>
+#include <openrts/simulation/retarders.hpp>
 #include <openrts/simulation/track_network.hpp>
 #include <openrts/timetables/rts_import.hpp>
 #include <openrts/ui/text.hpp>
@@ -65,6 +66,7 @@ sim::LineResult open_route(const fs::path& root, const std::string& route, std::
         out.error = trf("route «%s»: its track does not load: %s", route.c_str(), error.c_str());
         return out;
     }
+    (void)simulation::load_retarders(vfs, *path, *network); // a hump yard's (signalling/hump_data.hpp)
     const auto database = formats::load_route_database(vfs, *path);
     // The route's sigcfg for the masts' white lenses, as the server's line has them.
     const auto lamps = formats::load_signal_config(vfs, *path);

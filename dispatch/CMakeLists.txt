@@ -12,10 +12,13 @@ add_library(openrts_dispatch STATIC
     src/client.cpp
     src/desk.cpp
     src/frame.cpp
+    src/hump_desk.cpp
+    src/hump_layout.cpp
     src/legend_window.cpp
     src/line_block.cpp
     src/line_desk.cpp
     src/graph_forms.cpp
+    src/sorting_list.cpp
     src/sounds.cpp
     src/train_card.cpp
     src/object_window.cpp

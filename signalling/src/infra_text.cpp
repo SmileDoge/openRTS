@@ -110,6 +110,53 @@ struct Row {
     }
 };
 
+[[nodiscard]] Value settings_row(const std::vector<SwitchSetting>& way) { // two cells a switch
+    Value v = canon::array();
+    for (const auto& w : way) {
+        v.items.push_back(id_value(w.sw));
+        v.items.push_back(canon::number(w.minus ? 1 : 0));
+    }
+    return v;
+}
+[[nodiscard]] Value hump_value(const Hump& h) {
+    Value v = canon::object();
+    Value whole = canon::array();
+    whole.items = {id_value(h.station), canon::number(h.dir), id_value(h.head), id_value(h.gate)};
+    canon::put(v, "hump", std::move(whole));
+    Value approaches = canon::array();
+    for (const auto& a : h.approaches) {
+        Value r = canon::array();
+        r.items = {canon::text(a.track), id_value(a.section), id_value(a.signal), id_value(a.pull_up), canon::number(a.lights), ids_value(a.along), settings_row(a.way), ids_value(a.sections)};
+        approaches.items.push_back(std::move(r));
+    }
+    canon::put(v, "approaches", std::move(approaches));
+    Value tracks = canon::array();
+    for (const auto& t : h.tracks) {
+        Value r = canon::array();
+        r.items = {canon::text(t.number), id_value(t.section), settings_row(t.way)};
+        tracks.items.push_back(std::move(r));
+    }
+    canon::put(v, "tracks", std::move(tracks));
+    Value brakes = canon::array();
+    for (const auto& b : h.brakes) {
+        Value ids = canon::array(), over = canon::array();
+        for (const auto id : b.retarders) ids.items.push_back(canon::number(id));
+        for (const auto t : b.tracks) over.items.push_back(canon::number(t));
+        Value r = canon::array();
+        r.items = {canon::number(b.position), std::move(ids), id_value(b.section), std::move(over), canon::number(b.force), canon::number(b.held ? 1 : 0)};
+        brakes.items.push_back(std::move(r));
+    }
+    canon::put(v, "brakes", std::move(brakes));
+    canon::put(v, "tree", ids_value(h.tree));
+    canon::put(v, "switches", ids_value(h.switches));
+    canon::put(v, "signals", ids_value(h.signals));
+    canon::put(v, "sections", ids_value(h.sections));
+    Value air = canon::array();
+    air.items = {canon::number(h.air.starts), canon::number(h.air.full), canon::number(h.air.closes), canon::number(h.air.lift), canon::number(h.air.refill)};
+    canon::put(v, "air", std::move(air));
+    return v;
+}
+
 [[nodiscard]] std::size_t count_of(const Value& root, const char* key) {
     const auto* v = root.find(key);
     return v && v->is_array() ? v->items.size() : 0;
@@ -341,6 +388,12 @@ Value infrastructure_value(const Infrastructure& in, const RouteSearch& search) 
             canon::put(author, "bans", std::move(list));
         }
         canon::put(root, "author", std::move(author));
+    }
+    // The hump yards (Hump). A program before level 14 passes the word over.
+    if (!in.humps.empty()) {
+        Value list = canon::array();
+        for (const auto& h : in.humps) list.items.push_back(hump_value(h));
+        canon::put(root, "humps", std::move(list));
     }
     return root;
 }
@@ -636,6 +689,113 @@ namespace {
     return {};
 }
 
+// The hump yards.
+[[nodiscard]] std::string read_humps(const Value& root, Infrastructure& in) {
+    const auto* list = root.find("humps");
+    if (!list || !list->is_array()) return {};
+    std::vector<Hump> humps;
+    const auto way = [&](Row& r) {
+        std::vector<SwitchSetting> out;
+        const auto* cells = r.next();
+        if (!cells || !cells->is_array() || cells->items.size() % 2 != 0) {
+            r.ok = false;
+            return out;
+        }
+        Row w(*cells);
+        while (w.ok && w.at < cells->items.size()) {
+            SwitchSetting set;
+            set.sw = w.id<SwitchId>(in.switches.size());
+            set.minus = w.whole() != 0;
+            if (set.sw == SwitchId::none) w.ok = false;
+            out.push_back(set);
+        }
+        r.ok = r.ok && w.ok;
+        return out;
+    };
+    std::size_t i = 0;
+    for (const auto& item : list->items) {
+        Hump h;
+        bool ok = item.is_object();
+        const auto rows = [&](const char* key, const auto& read) {
+            const auto* rows_of = ok ? item.find(key) : nullptr;
+            if (!rows_of || !rows_of->is_array()) {
+                ok = false;
+                return;
+            }
+            for (const auto& row : rows_of->items) {
+                Row r(row);
+                read(r);
+                ok = ok && r.ok;
+            }
+        };
+        const auto cells = [&](const char* key) -> const Value& {
+            static const Value none = canon::array();
+            const auto* v = item.is_object() ? item.find(key) : nullptr;
+            return v ? *v : none;
+        };
+        {
+            Row r(cells("hump"));
+            h.station = r.id<StationId>(in.stations.size());
+            h.dir = r.whole() < 0 ? std::int8_t{-1} : std::int8_t{+1};
+            h.head = r.id<SwitchId>(in.switches.size());
+            h.gate = r.id<SectionId>(in.sections.size());
+            ok = ok && r.ok && h.station != StationId::none && h.head != SwitchId::none && h.gate != SectionId::none;
+        }
+        rows("approaches", [&](Row& r) {
+            Hump::Approach a;
+            a.track = r.text();
+            a.section = r.id<SectionId>(in.sections.size());
+            a.signal = r.id<SignalId>(in.signals.size());
+            a.pull_up = r.id<SignalId>(in.signals.size());
+            a.lights = static_cast<std::uint8_t>(r.whole());
+            a.along = r.ids<SignalId>(in.signals.size());
+            a.way = way(r);
+            a.sections = r.ids<SectionId>(in.sections.size());
+            if (a.signal == SignalId::none) r.ok = false;
+            h.approaches.push_back(std::move(a));
+        });
+        rows("tracks", [&](Row& r) {
+            Hump::Track t;
+            t.number = r.text();
+            t.section = r.id<SectionId>(in.sections.size());
+            t.way = way(r);
+            if (t.section == SectionId::none) r.ok = false;
+            h.tracks.push_back(std::move(t));
+        });
+        rows("brakes", [&](Row& r) {
+            Hump::Brake b;
+            b.position = static_cast<std::uint8_t>(r.whole());
+            b.retarders = r.ids<std::uint32_t>(0xFFFFFFFFu);
+            b.section = r.id<SectionId>(in.sections.size());
+            b.tracks = r.ids<std::uint16_t>(h.tracks.size());
+            b.force = static_cast<std::int32_t>(r.whole());
+            b.held = r.whole() != 0;
+            h.brakes.push_back(std::move(b));
+        });
+        const auto ids = [&](const char* key, auto& out, const std::size_t limit) {
+            Value row = canon::array();
+            row.items = {cells(key)};
+            Row r(row);
+            out = r.ids<typename std::decay_t<decltype(out)>::value_type>(limit);
+            ok = ok && r.ok;
+        };
+        ids("tree", h.tree, in.switches.size());
+        ids("switches", h.switches, in.switches.size());
+        ids("signals", h.signals, in.signals.size());
+        ids("sections", h.sections, in.sections.size());
+        {
+            Row r(cells("air"));
+            for (auto* n : {&h.air.starts, &h.air.full, &h.air.closes, &h.air.lift, &h.air.refill}) *n = static_cast<std::int32_t>(r.whole());
+            ok = ok && r.ok;
+        }
+        if (!ok || h.approaches.empty() || h.tracks.empty()) return bad("hump", i);
+        humps.push_back(std::move(h));
+        ++i;
+    }
+    in.set_humps(std::move(humps));
+    return {};
+}
+
 // The author's rules, once the routes are there.
 [[nodiscard]] std::string read_author(const Value& root, Infrastructure& in) {
     const auto* author = root.find("author");
@@ -735,6 +895,7 @@ std::string infrastructure_from(const Value& root, std::shared_ptr<Infrastructur
     if (auto error = find_routes(*infra, search); !error.empty()) return error;
     infra->finish();
     if (auto error = read_author(root, *infra); !error.empty()) return error;
+    if (auto error = read_humps(root, *infra); !error.empty()) return error;
     out = std::move(infra);
     return {};
 }
@@ -842,6 +1003,7 @@ std::string infrastructure_whole_from(const Value& root, std::shared_ptr<Infrast
     }
     in.finish();
     if (auto error = read_author(root, in); !error.empty()) return error;
+    if (auto error = read_humps(root, in); !error.empty()) return error;
     out = std::move(infra);
     return {};
 }
