@@ -3,15 +3,7 @@
 // the pass before (effects/wet_mask.wgsl), a value a pixel; here the surface
 // takes them by what it is, the same rule for the models and the ground
 // (after Lagarde, "Water drop 3b: Physically based wet surfaces", 2013). After
-// common/effects_main.
-
-// How wet a pixel's place is: x wet (0..1); y how smooth the water on it
-// stands (0 in the pores alone .. 1 a puddle, five bits) and how much of a bed
-// of stones it lies on (0..1, three bits); zw a puddle's ripples' tilt (x and z).
-fn wet_place(frag: vec4<f32>) -> vec4<f32> {
-    let w = textureLoad(wet_places, min(vec2<i32>(frag.xy), vec2<i32>(textureDimensions(wet_places)) - vec2<i32>(1)), 0);
-    return vec4<f32>(w.xy, w.zw * 0.8 - vec2<f32>(0.4));
-}
+// common/effects_main and common/wet_place.
 
 // How porous: the rougher the more; a metal not at all.
 fn wet_porous(material: vec4<f32>) -> f32 { return clamp((material.x - 0.4) * 2.0, 0.0, 1.0) * (1.0 - material.y); }

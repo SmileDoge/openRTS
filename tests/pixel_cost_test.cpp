@@ -415,8 +415,8 @@ int main() try {
     // The module as create_shader_module puts it together (model_renderer.cpp)
     // on a video card without ray queries.
     const std::set<std::string> pieces{"common/light_shapes", "model/interface",         "common/fog_ring", "common/effects_struct",
-                                       "common/mist",         "common/effects_main", "common/wet",       "common/ray_shadow_off",
-                                       "common/pbr",          "model/experimental"};
+                                       "common/mist",         "common/effects_main", "common/wet_place", "common/wet",
+                                       "common/ray_shadow_off", "common/pbr",        "model/experimental"};
     Words module;
     std::set<std::string> elsewhere; // the functions of the other pieces
     for (const auto& piece : pieces) {

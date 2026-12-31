@@ -373,9 +373,16 @@ std::optional<ExtraLightCone> extra_light_cone(const ModelExtraLight& light) {
 }
 
 
+// The effects' bindings in use. Those from 14 on are the experimental path's
+// alone; without it (OpenGL: experimental_path_possible) they are left out:
+// wgpu's OpenGL has 16 places for all the textures of a pipeline, and an own
+// terrain tile's took 17 of them with these (2026-12-31). The shaders read
+// none of them there: ray_shadow_code, wet_code.
+static std::uint32_t effects_bindings() { return experimental_path_possible() ? 18 : 14; }
+
 WGPUBindGroupLayout create_scene_effects_layout(const WGPUDevice device) {
     std::array<WGPUBindGroupLayoutEntry, 18> entries{};
-    const std::uint32_t entry_count = 18;
+    const std::uint32_t entry_count = effects_bindings();
     // How wet each pixel's place is (effects/wet_mask; wet_places.hpp).
     entries[17].binding = 17;
     entries[17].visibility = WGPUShaderStage_Fragment;
@@ -1424,7 +1431,7 @@ struct SceneEffects::Impl {
 #endif
         {
             std::array<WGPUBindGroupEntry, 18> entries{};
-            const std::uint32_t entry_count = 18;
+            const std::uint32_t entry_count = effects_bindings();
             entries[17] = {.binding = 17, .textureView = wet_on && wet->image() ? wet->image() : wet_stand_in.view};
             entries[16] = {.binding = 16, .textureView = untraced.view};
             entries[14] = {.binding = 14, .textureView = ray_mask.view ? ray_mask.view : ray_stand_in.view};

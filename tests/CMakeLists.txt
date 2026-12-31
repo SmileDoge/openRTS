@@ -1671,6 +1671,14 @@ target_compile_definitions(openrts_bones_gpu_test PRIVATE OPENRTS_SOURCE_DIR="${
 foreach(api vulkan dx12 opengl)
     add_test(NAME openrts.bones_gpu.${api} COMMAND openrts_bones_gpu_test ${api})
 endforeach()
+# The terrain's pipelines, once a graphics API (skipped where there is none).
+add_executable(openrts_terrain_gpu_test terrain_gpu_test.cpp)
+openrts_configure_target(openrts_terrain_gpu_test)
+openrts_copy_wgpu_runtime(openrts_terrain_gpu_test)
+target_link_libraries(openrts_terrain_gpu_test PRIVATE openrts_renderer)
+foreach(api vulkan dx12 opengl)
+    add_test(NAME openrts.terrain_gpu.${api} COMMAND openrts_terrain_gpu_test ${api})
+endforeach()
 # The rays' tables filled by the loading threads while they are first read from: nothing lost.
 add_executable(openrts_ray_tables_test ray_tables_test.cpp)
 openrts_configure_target(openrts_ray_tables_test)

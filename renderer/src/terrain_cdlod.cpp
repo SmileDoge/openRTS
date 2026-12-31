@@ -1007,7 +1007,7 @@ CdlodTerrain::CdlodTerrain(const WGPUDevice device, const WGPUTextureFormat targ
     impl.ensure_nodes(1);
 
     // The colour pass: terrain/terrain's functions, the heights in group 3.
-    const auto colour_code = std::string(shader_code("common/light_shapes")) + shader_code("common/effects_struct") + shader_code("common/mist") + shader_code("common/effects_main") + shader_code("common/wet")
+    const auto colour_code = std::string(shader_code("common/light_shapes")) + shader_code("common/effects_struct") + shader_code("common/mist") + shader_code("common/effects_main") + wet_code()
         + ray_shadow_code() + shader_code("common/fog_ring") + shader_code("common/pbr") + shader_code("terrain/terrain")
         + with_group(shader_code("terrain/cdlod_heights"), "3") + shader_code("terrain/cdlod");
     if (const auto module = make_module(device, colour_code, "terrain own")) {

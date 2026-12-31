@@ -481,7 +481,7 @@ void fill_fog_ring(Uniform& uniform, const FogRing& ring, const glm::vec3& eye) 
 [[nodiscard]] WGPUShaderModule create_shader_module(const WGPUDevice device, const char* body, const bool effects = false,
                                                   const bool tangents = false) {
     auto code = std::string(detail::shader_code("common/light_shapes")) + detail::shader_code("model/interface") + detail::shader_code("common/fog_ring");
-    if (effects) code += std::string(detail::shader_code("common/effects_struct")) + detail::shader_code("common/mist") + detail::shader_code("common/effects_main") + detail::shader_code("common/wet") + detail::ray_shadow_code() + detail::shader_code("common/pbr");
+    if (effects) code += std::string(detail::shader_code("common/effects_struct")) + detail::shader_code("common/mist") + detail::shader_code("common/effects_main") + detail::wet_code() + detail::ray_shadow_code() + detail::shader_code("common/pbr");
     code += body;
     // A model with a normal map (PBR stage 4): its tangents as a second
     // vertex buffer, in the world with the bitangent's sign (a mirroring
