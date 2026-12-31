@@ -271,6 +271,11 @@ public:
     [[nodiscard]] bool takes_tapes() const noexcept;
     bool send_tape_part(const net::v2::TapePart& part);
     [[nodiscard]] std::vector<net::v2::TapeAnswer> take_tape_answers() { return std::exchange(tape_answers_, {}); }
+    // A signal that shows a wrong light (signal_report.hpp): this server keeps such reports
+    // (it says so as we join), one of ours, its answers.
+    [[nodiscard]] bool takes_signal_reports() const noexcept;
+    bool send_signal_report(const net::v2::SignalReport& report);
+    [[nodiscard]] std::vector<net::v2::SignalAnswer> take_signal_answers() { return std::exchange(signal_answers_, {}); }
     bool send_mods_message(std::uint32_t type, const net::Bytes& body);
     // The interlocking's messages of a dispatcher's console (protocol v2,
     // types 48 to 79, net/v2/signalling.hpp; the АРМ's window, arm_console.cpp):
@@ -658,6 +663,8 @@ private:
     std::vector<std::pair<double, net::v2::RadioCall>> radio_calls_; // as they came (now()), with the call
     std::vector<std::pair<std::uint32_t, net::Bytes>> mods_in_; // take_mods_messages
     std::vector<net::v2::TapeAnswer> tape_answers_;
+    std::vector<net::v2::SignalAnswer> signal_answers_;
+    bool signal_reports_ = false; // the server's word: it takes them
     std::size_t mods_in_bytes_ = 0;
     bool mods_in_full_told_ = false;
     std::vector<std::pair<std::uint32_t, std::string>> signalling_in_; // take_signalling

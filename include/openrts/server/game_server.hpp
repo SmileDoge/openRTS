@@ -1046,6 +1046,10 @@ public:
     // console); those that come from such consoles handed to `handler`.
     bool send_signalling_message(std::uint32_t user, std::uint32_t type, const net::Bytes& body);
     void set_signalling_handler(std::function<void(std::uint32_t user, std::uint32_t type, net::ByteView body)> handler);
+    // The players' reports of wrong signals (net/v2/messages.hpp, SignalReport): with a handler, each player who
+    // joins is told that they are taken; its answer goes to the one who asked. Set before the first player is in.
+    void set_signal_reports(std::function<void(std::uint32_t user, const net::v2::SignalReport& report)> handler);
+    bool answer_signal_report(std::uint32_t user, const net::v2::SignalAnswer& answer);
     // The selector's voice (net::VoiceFrame::selector, a console's talk with
     // the other dispatchers, not on the radio): `hears` names the users who
     // hear a console's microphone now, by the selector's model (the consoles'
@@ -1356,6 +1360,7 @@ private:
     std::function<std::string(std::string_view)> console_commands_;
     std::function<void(std::uint32_t, std::uint32_t, net::ByteView)> mods_handler_;
     std::function<void(std::uint32_t, std::uint32_t, net::ByteView)> signalling_handler_;
+    std::function<void(std::uint32_t, const net::v2::SignalReport&)> signal_reports_;
     std::function<std::vector<std::uint32_t>(std::uint32_t)> selector_hears_;
     std::string command_by_;
     PacketDump* packet_dump_ = nullptr;

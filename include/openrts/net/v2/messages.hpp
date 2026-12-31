@@ -60,7 +60,9 @@ namespace openrts::net::v2 {
 // decoding (TapePart, TapeAnswer; docs/tape.md): an older server is sent
 // none. And how full the route's open stores are (Stores; docs/cargo.md): an
 // older client shows none of them. And what the route's works have in stock
-// (Works): an older client loads there without end, as anywhere.
+// (Works): an older client loads there without end, as anywhere. And a wrong
+// signal said by a player (SignalReport, SignalAnswer): sent only to a server
+// that has said it takes them.
 inline constexpr std::uint32_t revision = 8;
 inline constexpr std::uint32_t oldest_revision = 1;
 // The revision from which the server alone couples and cuts trains.
@@ -92,6 +94,8 @@ inline constexpr std::uint32_t tapes_revision = 8;
 inline constexpr std::uint32_t stores_revision = 8;
 // The revision from which the works and their stocks are told (Works).
 inline constexpr std::uint32_t works_revision = 8;
+// The revision from which a player reports a wrong signal (SignalReport).
+inline constexpr std::uint32_t signal_reports_revision = 8;
 
 enum class MessageType : std::uint32_t {
     hello = 1,   // client -> server, first
@@ -146,6 +150,9 @@ enum class MessageType : std::uint32_t {
     stores = 44,            // server -> client
     // Revision 8: the works of the route and what each has in stock.
     works = 45,             // server -> client
+    // Revision 8: a signal that shows a wrong light, said by a player.
+    signal_report = 46,     // client -> server
+    signal_answer = 47,     // server -> client: such reports are taken here; one was written down, or not
 };
 
 [[nodiscard]] std::string_view message_name(std::uint32_t type) noexcept;
@@ -606,6 +613,25 @@ struct TapeAnswer {
     std::string text;
 };
 
+// A signal that shows a wrong light (docs/server.md, "A wrong signal
+// reported"): where the player saw it, by its item of the track database, his
+// words, and what he expected there (an aspect's key of the interlocking's,
+// signalling/case_file.hpp; empty: not said).
+struct SignalReport {
+    std::uint32_t item{};
+    std::string words;
+    std::string expected;
+};
+struct SignalAnswer {
+    enum class State : std::uint8_t {
+        open = 0,    // such reports are taken on this server: said as the player joins
+        taken = 1,   // written down; `text`: which signal
+        refused = 2, // `text`: why not
+    };
+    State state = State::open;
+    std::string text;
+};
+
 // The switches as the server has them, several in one (revision 5): what
 // it tells again round and round (40 every 0.25 s, so a client that missed
 // one or moved one itself has it back within seconds), until then a
@@ -666,6 +692,8 @@ struct PlayerAt {
 [[nodiscard]] Bytes encode(const CarDestinations& m);
 [[nodiscard]] Bytes encode(const LevelCrossings& m);
 [[nodiscard]] Bytes encode(const Stores& m);
+[[nodiscard]] Bytes encode(const SignalReport& m);
+[[nodiscard]] Bytes encode(const SignalAnswer& m);
 [[nodiscard]] Bytes encode(const Works& m);
 [[nodiscard]] Bytes encode(const TapePart& m);
 [[nodiscard]] Bytes encode(const TapeAnswer& m);
@@ -704,6 +732,8 @@ struct PlayerAt {
 [[nodiscard]] std::optional<CarDestinations> decode_car_destinations(ByteView body);
 [[nodiscard]] std::optional<LevelCrossings> decode_level_crossings(ByteView body);
 [[nodiscard]] std::optional<Stores> decode_stores(ByteView body);
+[[nodiscard]] std::optional<SignalReport> decode_signal_report(ByteView body);
+[[nodiscard]] std::optional<SignalAnswer> decode_signal_answer(ByteView body);
 [[nodiscard]] std::optional<Works> decode_works(ByteView body);
 // None for a piece longer than tape_part_most, or past its total.
 [[nodiscard]] std::optional<TapePart> decode_tape_part(ByteView body);

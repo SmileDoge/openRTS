@@ -30,6 +30,14 @@ struct Confirmation {
     friend bool operator==(const Confirmation&, const Confirmation&) = default;
 };
 
+struct WorldCopy {
+    Settings settings;
+    State st;
+    std::uint64_t rng = 0;
+    std::uint64_t next_instance = 1;
+    std::vector<Confirmation> confirmations;
+};
+
 struct World::Impl {
     std::shared_ptr<const Infrastructure> infra;
     const Infrastructure& in;
@@ -42,6 +50,7 @@ struct World::Impl {
     std::vector<Command> inbox;
     ChangeLog log;
     TickOutput* out = nullptr;
+    WorldWatcher* watcher = nullptr;
 
     Impl(std::shared_ptr<const Infrastructure> infrastructure, const Settings& s, std::uint64_t seed, std::shared_ptr<const AspectTable> table);
 

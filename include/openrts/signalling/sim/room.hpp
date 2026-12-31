@@ -16,6 +16,7 @@
 // automation and his sections' stations too.
 
 #include <openrts/diagram/layout.hpp>
+#include <openrts/signalling/case_file.hpp>
 #include <openrts/signalling/train_papers.hpp>
 #include <openrts/signalling/sim/local_session.hpp>
 #include <openrts/signalling/sim/simulator.hpp>
@@ -269,6 +270,15 @@ public:
     };
     [[nodiscard]] std::vector<PapersAsked> take_papers_asks();
     void tell(std::uint32_t user, const TrainPapers& papers);
+    // What the consoles asked of the cases (signalling/case_file.hpp): a wrong signal reported, the cases
+    // kept, one of them, the line's last minutes. Taken by the call, answered by tell().
+    struct CaseAsked {
+        std::uint32_t user = 0;
+        std::string name;
+        CaseAsk ask;
+    };
+    [[nodiscard]] std::vector<CaseAsked> take_case_asks();
+    void tell(std::uint32_t user, const CaseAnswer& answer);
     // The host frees a person's seat (the server's console): his console stays on the line.
     bool free_seat(std::uint32_t user);
     // What to send, in order; taken by the call.

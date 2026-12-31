@@ -5,6 +5,7 @@
 // search's limits sent along, and the hash says whether both ends found the same.
 
 #include <openrts/signalling/canonical.hpp>
+#include <openrts/signalling/variants.hpp>
 
 #include <openrts/ui/text.hpp>
 
@@ -278,16 +279,19 @@ Value infrastructure_value(const Infrastructure& in, const RouteSearch& search) 
     return root;
 }
 
-std::string infrastructure_from(const Value& root, std::shared_ptr<Infrastructure>& out) {
+namespace {
+
+[[nodiscard]] std::string bad(const char* what, const std::size_t row) {
+    return trf("the line's infrastructure: %s %zu does not read", what, row);
+}
+
+// All but the routes and the links found with them.
+[[nodiscard]] std::string read_track(const Value& root, Infrastructure& in, RouteSearch& search) {
     if (!root.is_object()) return tr("the line's infrastructure is not an object");
-    const auto bad = [](const char* what, const std::size_t row) { return trf("the line's infrastructure: %s %zu does not read", what, row); };
     const std::size_t n_nodes = count_of(root, "nodes"), n_edges = count_of(root, "edges"), n_sections = count_of(root, "sections"),
                       n_switches = count_of(root, "switches"), n_signals = count_of(root, "signals"), n_stations = count_of(root, "stations"),
                       n_stretches = count_of(root, "stretches");
     if (n_nodes == 0 || n_edges == 0 || n_stations == 0) return tr("the line's infrastructure has no track");
-    auto infra = std::make_shared<Infrastructure>();
-    auto& in = *infra;
-    RouteSearch search;
     if (const auto* v = root.find("search")) {
         Row r(*v);
         search.max_edges = static_cast<std::uint32_t>(r.whole());
@@ -530,7 +534,125 @@ std::string infrastructure_from(const Value& root, std::shared_ptr<Infrastructur
             in.road_crossings.push_back(std::move(c));
             ++i;
         }
-    if (auto error = find_routes(in, search); !error.empty()) return error;
+    return {};
+}
+
+// A route's yes and no, one number in its row.
+enum RouteBits : std::uint32_t { track_end = 1, diverging = 2, wrong_track = 4, dead_end = 8, behind_signal = 16, beyond_entry = 32 };
+
+} // namespace
+
+std::string infrastructure_from(const Value& root, std::shared_ptr<Infrastructure>& out) {
+    auto infra = std::make_shared<Infrastructure>();
+    RouteSearch search;
+    if (auto error = read_track(root, *infra, search); !error.empty()) return error;
+    if (auto error = find_routes(*infra, search); !error.empty()) return error;
+    infra->finish();
+    out = std::move(infra);
+    return {};
+}
+
+Value infrastructure_whole_value(const Infrastructure& in) {
+    auto root = infrastructure_value(in, {});
+    std::erase_if(root.members, [](const auto& member) { return member.first == "search"; });
+    // By signal: the sections past it, before it, of its approach; the next signal; is it one onto a depot's tracks.
+    Value links = canon::array();
+    for (const auto& s : in.signals) {
+        Value r = canon::array();
+        r.items = {id_value(s.ahead), id_value(s.behind), ids_value(s.approach), id_value(s.next), canon::number(s.inward ? 1 : 0)};
+        links.items.push_back(std::move(r));
+    }
+    canon::put(root, "links", std::move(links));
+    Value pairs = canon::array(); // by switch: the other one of its crossover
+    for (const auto& w : in.switches) pairs.items.push_back(id_value(w.pair));
+    canon::put(root, "pairs", std::move(pairs));
+    Value routes = canon::array();
+    for (const auto& route : in.routes) {
+        Value switches = canon::array(); // three numbers a switch
+        for (const auto& w : route.switches)
+            for (const double n : {static_cast<double>(ix(w.sw)), w.minus ? 1.0 : 0.0, w.flank ? 1.0 : 0.0}) switches.items.push_back(canon::number(n));
+        Value path = canon::array();
+        for (const auto e : route.path) path.items.push_back(edge_value(e));
+        const std::uint32_t bits = (route.track_end ? track_end : 0u) | (route.diverging ? diverging : 0u) | (route.wrong_track ? wrong_track : 0u) |
+                                   (route.dead_end ? dead_end : 0u) | (route.behind_signal ? behind_signal : 0u) | (route.beyond_entry ? beyond_entry : 0u);
+        Value r = canon::array();
+        r.items = {canon::text(route.key), canon::text(found_name(in, route)), canon::number(static_cast<double>(route.kind)), canon::number(static_cast<double>(route.cls)),
+                   id_value(route.station), id_value(route.start), id_value(route.end_signal), id_value(route.next_signal), ids_value(route.sections),
+                   std::move(switches), std::move(path), id_value(route.destination), id_value(route.beyond), id_value(route.stretch),
+                   canon::number(route.stretch_track), canon::number(route.dir), canon::number(bits)};
+        routes.items.push_back(std::move(r));
+    }
+    canon::put(root, "routes", std::move(routes));
+    return root;
+}
+
+std::string infrastructure_whole_from(const Value& root, std::shared_ptr<Infrastructure>& out) {
+    auto infra = std::make_shared<Infrastructure>();
+    auto& in = *infra;
+    RouteSearch search;
+    if (auto error = read_track(root, in, search); !error.empty()) return error;
+    const auto* links = root.find("links");
+    const auto* pairs = root.find("pairs");
+    const auto* routes = root.find("routes");
+    if (count_of(root, "links") != in.signals.size() || count_of(root, "pairs") != in.switches.size() || !routes || !routes->is_array())
+        return tr("the line's infrastructure has not its routes");
+    for (std::size_t i = 0; i < in.signals.size(); ++i) {
+        Row r(links->items[i]);
+        auto& s = in.signals[i];
+        s.ahead = r.id<SectionId>(in.sections.size());
+        s.behind = r.id<SectionId>(in.sections.size());
+        s.approach = r.ids<SectionId>(in.sections.size());
+        s.next = r.id<SignalId>(in.signals.size());
+        s.inward = r.whole() != 0;
+        if (!r.ok) return bad("signal's links", i);
+    }
+    Row pair(*pairs);
+    for (std::size_t i = 0; i < in.switches.size(); ++i) in.switches[i].pair = pair.id<SwitchId>(in.switches.size());
+    if (!pair.ok) return bad("crossover", 0);
+    for (std::size_t i = 0; i < routes->items.size(); ++i) {
+        Row r(routes->items[i]);
+        Route route;
+        route.key = r.text();
+        route.name = r.text();
+        const auto kind = r.whole(), cls = r.whole();
+        route.station = r.id<StationId>(in.stations.size());
+        route.start = r.id<SignalId>(in.signals.size());
+        route.end_signal = r.id<SignalId>(in.signals.size());
+        route.next_signal = r.id<SignalId>(in.signals.size());
+        route.sections = r.ids<SectionId>(in.sections.size());
+        if (const auto* list = r.next(); list && list->is_array() && list->items.size() % 3 == 0) {
+            Row w(*list);
+            while (w.ok && w.at < list->items.size()) {
+                SwitchSetting set;
+                set.sw = w.id<SwitchId>(in.switches.size());
+                set.minus = w.whole() != 0;
+                set.flank = w.whole() != 0;
+                if (set.sw == SwitchId::none) w.ok = false;
+                route.switches.push_back(set);
+            }
+            r.ok = r.ok && w.ok;
+        } else {
+            r.ok = false;
+        }
+        route.path = r.ids<std::uint32_t>(in.edges.size());
+        route.destination = r.id<SectionId>(in.sections.size());
+        route.beyond = r.id<SectionId>(in.sections.size());
+        route.stretch = r.id<StretchId>(in.stretches.size());
+        route.stretch_track = static_cast<std::uint8_t>(r.whole());
+        route.dir = r.whole() < 0 ? std::int8_t{-1} : std::int8_t{+1};
+        const auto bits = static_cast<std::uint32_t>(r.whole());
+        route.track_end = (bits & track_end) != 0;
+        route.diverging = (bits & diverging) != 0;
+        route.wrong_track = (bits & wrong_track) != 0;
+        route.dead_end = (bits & dead_end) != 0;
+        route.behind_signal = (bits & behind_signal) != 0;
+        route.beyond_entry = (bits & beyond_entry) != 0;
+        if (!r.ok || kind < 0 || kind > 1 || cls < 0 || cls > 2 || route.start == SignalId::none || route.station == StationId::none) return bad("route", i);
+        route.kind = static_cast<RouteKind>(kind);
+        route.cls = static_cast<RouteClass>(cls);
+        if (!route.beyond_entry) in.stations[ix(route.station)].routes.push_back(static_cast<RouteId>(i));
+        in.routes.push_back(std::move(route));
+    }
     in.finish();
     out = std::move(infra);
     return {};

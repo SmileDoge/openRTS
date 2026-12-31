@@ -2,6 +2,9 @@
 
 #include <openrts/server/signalling_route_host.hpp>
 
+#include "signalling_cases.hpp"
+#include "signalling_history.hpp"
+
 #include <openrts/server/signalling_compare.hpp>
 #include <openrts/core/core.hpp>
 #include <openrts/core/json5.hpp>
@@ -11,6 +14,7 @@
 #include <openrts/net/v2/signalling.hpp>
 #include <openrts/server/game_server.hpp>
 #include <openrts/server/train_sheets.hpp>
+#include <openrts/signalling/case_file.hpp>
 #include <openrts/signalling/canonical.hpp>
 #include <openrts/signalling/chain.hpp>
 #include <openrts/signalling/crossing_watch.hpp>
@@ -77,6 +81,20 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
     // keeps the World, its field given here), the seats, each console's session.
     std::shared_ptr<const sim::Line> console_line;
     std::unique_ptr<sim::Room> room;
+    // The last minutes of the line; the World tells it of all that comes to it.
+    std::unique_ptr<SignallingHistory> history;
+    bool history_on = true;
+    // The cases people report, and what else is made of the history beside the step: who waits for each.
+    std::unique_ptr<SignallingCases> cases;
+    struct CaseWaits {
+        enum class Who : std::uint8_t { server, console, player };
+        Who who = Who::server;
+        std::uint32_t user = 0;
+        std::string what; // the signal, for the journal and a player's answer
+    };
+    std::map<std::uint64_t, CaseWaits> case_waits;
+    std::uint64_t case_ticket = 0;
+    std::string corrections_hash; // of the route's file of corrections
     // The route's signals beside the interlocking's; null: not compared. After the room: it looks at its World.
     std::unique_ptr<SignallingCompare> comparison;
     std::unique_ptr<sg::OccupancyBuilder> occupancy;
@@ -598,6 +616,17 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
         return origin.empty() ? trf("server: %s", what.c_str()) : origin + " (" + what + ")";
     }
 
+    // The same words of a player without his name (game_server.cpp gives them: «игрок … с карты»): for a case.
+    [[nodiscard]] static std::string nameless(const std::string& source) {
+        const auto shape = trf("player %s from the map", "\x01");
+        const auto at = shape.find('\x01');
+        if (at == std::string::npos || source.compare(0, at, shape, 0, at) != 0) return source;
+        const auto after = shape.substr(at + 1);
+        const auto rest = after.empty() ? std::string::npos : source.rfind(after); // the last: a name may have the words too
+        const auto before = shape.substr(0, at > 0 && shape[at - 1] == ' ' ? at - 1 : at);
+        return rest == std::string::npos || rest < at ? before : before + source.substr(rest);
+    }
+
     // Locked and not given up: a train on one runs it to its end.
     [[nodiscard]] static bool stands(const sg::RouteInstance& inst) {
         return inst.phase == sg::Phase::locked_preliminary || inst.phase == sg::Phase::locked_full || inst.phase == sg::Phase::throwing ||
@@ -1054,6 +1083,7 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
         constexpr auto day = static_cast<std::int64_t>(day_s);
         start_s = ((start_s + std::llround(off)) % day + day) % day;
         room->simulator().set_start_s(start_s);
+        if (history) history->kept().clock(start_s);
     }
 
     // After read_field: the level crossings off the graph by the trains' places, `seconds` of game time after
@@ -1110,6 +1140,7 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
             tell_crossings();
             step_ways();
             write_game();
+            if (history && history_on) history->look();
             if (comparison) comparison->look(start_s);
         } else if (room->step_wanted()) {
             // A seat taken or left while the game stands takes its tick.
@@ -1124,6 +1155,7 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
             room->advance(0.0);
         }
         consoles(real_seconds);
+        answer_cases();
         ++steps;
         const double ms = ms_since(began);
         step_ms_sum += ms;
@@ -1352,6 +1384,7 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
         }
         for (const auto& asked : room->take_destination_asks()) destinations(asked);
         for (const auto& asked : room->take_papers_asks()) papers(asked);
+        for (const auto& asked : room->take_case_asks()) case_asked(asked);
         for (auto& o : room->take()) {
             ++sent;
             sent_bytes += o.text.size();
@@ -1443,10 +1476,143 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
         std::filesystem::create_directories(folder, ec);
         const auto file = folder / name;
         std::ofstream f(file, std::ios::binary);
-        const auto text = snapshot_text(world(), start_s);
+        const auto text = sg::world_snapshot(world(), start_s);
         f.write(text.data(), static_cast<std::streamsize>(text.size()));
         if (!f) return trf("the interlocking's snapshot is not written: %s", core::path_text(file).c_str());
         return trf("the interlocking's snapshot: %s (%.1f kB)", core::path_text(file).c_str(), static_cast<double>(text.size()) / 1000.0);
+    }
+
+    // --- The cases of wrong signals (docs/server.md, "A wrong signal reported")
+
+    // The line's last minutes with what stands at `signal` now (none: the history alone).
+    [[nodiscard]] sg::SignalCase make_case(const sg::SignalId signal, const char* from, const sg::CaseAsk& ask) const {
+        const auto& in = infra();
+        sg::SignalCase one;
+        auto& h = one.head;
+        const std::time_t at = std::time(nullptr);
+        std::tm local{};
+#ifdef _WIN32
+        localtime_s(&local, &at);
+#else
+        localtime_r(&at, &local);
+#endif
+        char made[32];
+        std::strftime(made, sizeof made, "%Y-%m-%d %H:%M:%S", &local);
+        h.made = made;
+        h.tick = state().tick;
+        h.time = sg::clock_text(h.tick, start_s);
+        h.route = route;
+        h.infra = in.hash;
+        h.roads = sg::roads_hash(in);
+        h.corrections = corrections_hash;
+        h.program = "openRTS " + core::version_text();
+        h.rules = sg::rules_version;
+        h.from = from;
+        h.words = ask.words;
+        h.expected = ask.expected;
+        if (signal != sg::SignalId::none) {
+            const auto& s = in.at(signal);
+            const auto native = state().signals[ix(signal)].shown;
+            h.signal = s.key;
+            h.name = s.name;
+            h.station = s.station != sg::StationId::none ? in.at(s.station).name : s.stretch != sg::StretchId::none ? in.at(s.stretch).name : std::string();
+            h.native = std::string(sg::aspect_key(native));
+            if (const auto* masts = history->masts()) {
+                RouteMasts::Mast bare{.id = signal}; // of a signal the map has no mast for
+                const auto* mast = history->mast(signal);
+                const auto picture = mast ? masts->picture(*mast) : sg::MastLights{};
+                if (mast) h.game = sg::lights_key(picture);
+                one.card = sg::canon::object();
+                masts->put_place(one.card, mast ? *mast : bare);
+                masts->put_sides(one.card, mast ? *mast : bare, picture, native);
+            }
+        }
+        one.history = history->kept().record();
+        sg::change_sources(one.history, nameless);
+        return one;
+    }
+
+    // Written down beside the step; the answer is why it is not even begun. `person`: whose limit it counts to, a
+    // name that goes nowhere; the server's own console has none.
+    [[nodiscard]] std::string report_case(const CaseWaits& waits, const char* from, const sg::CaseAsk& ask, const std::string& person = {}) {
+        const auto signal = ask.signal.empty() ? sg::SignalId::none : infra().signal(ask.signal);
+        if (!ask.signal.empty() && signal == sg::SignalId::none) return trf("«%s» is not on this line", ask.signal.c_str());
+        if (!person.empty())
+            if (auto why = cases->may_report(person, clock); !why.empty()) return why;
+        auto one = make_case(signal, from, ask);
+        auto kept = waits;
+        kept.what = one.head.station.empty() ? one.head.name : one.head.station + ", " + one.head.name;
+        case_waits.emplace(++case_ticket, std::move(kept));
+        cases->report(case_ticket, std::move(one));
+        return {};
+    }
+
+    void case_asked(const sim::Room::CaseAsked& asked) {
+        using What = sg::CaseAsk::What;
+        CaseWaits waits{.who = CaseWaits::Who::console, .user = asked.user};
+        std::string why;
+        if (asked.ask.what == What::report) {
+            why = report_case(waits, "console", asked.ask, "console " + asked.name);
+        } else if (asked.ask.what == What::list) {
+            case_waits.emplace(++case_ticket, waits);
+            cases->list(case_ticket);
+        } else if (why = cases->may_look("console " + asked.name, clock); why.empty()) {
+            case_waits.emplace(++case_ticket, waits);
+            if (asked.ask.what == What::open) cases->open(case_ticket, asked.ask.file);
+            else cases->history(case_ticket, make_case(sg::SignalId::none, "console", {}));
+        }
+        if (!why.empty()) room->tell(asked.user, sg::CaseAnswer{.what = asked.ask.what, .error = why, .file = asked.ask.file});
+    }
+
+    // A player's: his signal by its item of the track database. One the interlocking does not know is written too.
+    void player_report(const std::uint32_t user, const net::v2::SignalReport& report) {
+        std::string name;
+        for (const auto& u : game.users())
+            if (u.id == user) name = u.nick;
+        auto id = sg::SignalId::none;
+        if (const auto it = by_item.find(report.item); it != by_item.end()) id = it->second;
+        const auto unit = signals ? signals->unit_of_item(report.item) : std::nullopt;
+        if (id == sg::SignalId::none && unit && history->masts()) id = history->masts()->signal_of(*unit);
+        sg::CaseAsk ask{.words = sg::case_words(report.words), .expected = sg::aspect_from(report.expected) ? report.expected : std::string()};
+        if (id != sg::SignalId::none) ask.signal = infra().at(id).key;
+        else ask.words = sg::case_words(trf("(a signal openRTS does not know, item %u of the map) ", static_cast<unsigned>(report.item)) + ask.words);
+        const auto why = report_case({.who = CaseWaits::Who::player, .user = user}, "player", ask, "player " + name);
+        if (!why.empty()) (void)game.answer_signal_report(user, {.state = net::v2::SignalAnswer::State::refused, .text = why});
+    }
+
+    // What the cases' thread has done meanwhile.
+    void answer_cases() {
+        for (auto& done : cases->take()) {
+            const auto it = case_waits.find(done.ticket);
+            if (it == case_waits.end()) continue;
+            const auto waits = std::move(it->second);
+            case_waits.erase(it);
+            auto& a = done.answer;
+            using What = sg::CaseAsk::What;
+            if (a.what == What::report) {
+                if (a.error.empty())
+                    game.log_line(trf("signalling: a wrong signal is reported: %s; %s (%.1f MB in %.0f ms)", waits.what.empty() ? tr("the line's history") : waits.what.c_str(),
+                                      a.file.c_str(), static_cast<double>(done.bytes) / 1048576.0, done.ms));
+                else
+                    game.log_line(trf("signalling: a wrong signal is reported (%s) and not written: %s", waits.what.c_str(), a.error.c_str()));
+            }
+            if (waits.who == CaseWaits::Who::console) {
+                room->tell(waits.user, a);
+            } else if (waits.who == CaseWaits::Who::player) {
+                using State = net::v2::SignalAnswer::State;
+                (void)game.answer_signal_report(waits.user, {.state = a.error.empty() ? State::taken : State::refused, .text = a.error.empty() ? waits.what : a.error});
+            } else if (a.what == What::list) {
+                game.log_line(trf("the cases of wrong signals: %zu", a.cases.size()));
+                for (std::size_t i = 0; i < a.cases.size() && i < 30; ++i) {
+                    const auto& h = a.cases[i];
+                    const auto native = sg::aspect_from(h.native);
+                    game.log_line(trf("  %s: %s, %s, %s; the route %s, openRTS %s; «%s»", h.file.c_str(), h.time.c_str(), h.station.c_str(), h.name.c_str(),
+                                      h.game.empty() ? "-" : sg::lights_text(sg::lights_from(h.game)).c_str(), native ? sg::aspect_text(*native).c_str() : "-", h.words.c_str()));
+                }
+            } else if (a.what == What::history && !a.text.empty()) {
+                game.log_line(a.text);
+            }
+        }
     }
 
     // The route's own signals beside the interlocking's (signalling_compare.hpp).
@@ -1462,6 +1628,7 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
         if (!signals || !signals->dispatched())
             return tr("the interlocking on the route: the route's signals are not the server's to run, the game's signals stay as they are");
         comparison = std::make_unique<SignallingCompare>(world(), line->binding, *signals, data / "signalling", route, SignallingCompare::Options{});
+        if (history) comparison->listen([this](const sg::HistoryCase& one) { history->kept().seen(one); });
         return trf("the route's signals and the interlocking's are compared: %zu signals; the journal of the differences: %s",
                    comparison->totals().signals, core::path_text(comparison->journal()).c_str());
     }
@@ -1472,7 +1639,7 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
         const auto word = words.size() > 1 ? core::fold_case(words[1]) : std::string();
         const auto help = [] {
             return std::string(tr("signalling [stations | trains | routes <station> [<signal>] | route <station> <signal> <end> [shunt] [В1 …] | cancel <station> "
-                                  "<signal> | switch <station> <number> plus|minus | seats | free <name> | auto <station>|all on|off | far <station>|all on|off | snapshot | compare [on|off|report]]: "
+                                  "<signal> | switch <station> <number> plus|minus | seats | free <name> | auto <station>|all on|off | far <station>|all on|off | snapshot | history [check] | case <station> <signal> [words] | cases | compare [on|off|report]]: "
                                   "the interlocking on the route; a station by its name, its beginning or its number in `signalling stations`"));
         };
         if (word.empty()) return status();
@@ -1483,6 +1650,20 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
             if (what == "report") return comparison ? comparison->report() : std::string(tr("the two signallings are not compared"));
             if (!what.empty()) return help();
             return comparison ? comparison->status() : std::string(tr("the two signallings are not compared"));
+        }
+        if (word == "history") {
+            if (!history) return tr("the line's history is not kept");
+            const auto what = words.size() > 2 ? core::fold_case(words[2]) : std::string();
+            if (what.empty()) return history->status();
+            if (what != "check") return help();
+            case_waits.emplace(++case_ticket, CaseWaits{});
+            cases->run(case_ticket, [record = history->kept().record()] { return repeat_text(record); });
+            return tr("the line's history is played again beside the server; the answer comes in the journal");
+        }
+        if (word == "cases") {
+            case_waits.emplace(++case_ticket, CaseWaits{});
+            cases->list(case_ticket);
+            return trf("the cases of wrong signals: %s; the list comes in the journal", core::path_text(cases->folder()).c_str());
         }
         if (word == "seats") return seats();
         if (word == "free" && words.size() >= 3) {
@@ -1631,6 +1812,14 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
             (void)submit(ask, trf("%s, route %s", name.c_str(), route.c_str()));
             if (preview.reasons.empty()) return trf("%s, route %s: asked, nothing stands against it", name.c_str(), route.c_str());
             return trf("%s, route %s: asked; now against it: %s", name.c_str(), route.c_str(), sg::describe(preview.reasons, in, &st).c_str());
+        }
+        if (word == "case" && words.size() >= 4) {
+            const auto signal = signal_of(words[3]);
+            if (signal == sg::SignalId::none) return trf("station %s has no signal «%s»", name.c_str(), words[3].c_str());
+            std::string said;
+            for (std::size_t w = 4; w < words.size(); ++w) said += (w == 4 ? "" : " ") + words[w];
+            if (auto why = report_case({}, "server", {.signal = in.at(signal).key, .words = said}); !why.empty()) return why;
+            return trf("%s, signal %s: the case is being written, the answer comes in the journal", name.c_str(), words[3].c_str());
         }
         if (word == "cancel" && words.size() >= 4) {
             const auto start = signal_of(words[3]);
@@ -1849,6 +2038,13 @@ std::unique_ptr<SignallingRouteHost> SignallingRouteHost::start(GameServer& game
     }
     impl.start_s = console_line->scenario.start_s;
     impl.bind();
+    impl.history = std::make_unique<SignallingHistory>(impl.world(), impl.line->binding, signals && signals->dispatched() ? signals : nullptr, impl.start_s);
+    impl.room->simulator().set_watcher(&impl.history->kept());
+    impl.corrections_hash = corrections ? corrections->hash : std::string();
+    impl.cases = std::make_unique<SignallingCases>(data / "signalling" / "cases", SignallingCases::Options{});
+    game.set_signal_reports([self = host->impl_.get(), alive = impl.alive](const std::uint32_t user, const net::v2::SignalReport& report) {
+        if (*alive) self->player_report(user, report);
+    });
     game.set_route_system(host->impl_.get());
     game.set_signalling_handler([self = host->impl_.get(), alive = impl.alive](const std::uint32_t user, const std::uint32_t type, const net::ByteView body) {
         if (*alive) self->message(user, type, body);
@@ -1926,6 +2122,15 @@ std::string SignallingRouteHost::compare(const bool on) {
 
 const SignallingCompare* SignallingRouteHost::comparison() const noexcept {
     return impl_->comparison.get();
+}
+
+const signalling::History& SignallingRouteHost::history() const noexcept {
+    return impl_->history->kept();
+}
+
+void SignallingRouteHost::keep_history(const bool on) {
+    impl_->history_on = on;
+    impl_->room->simulator().set_watcher(on ? &impl_->history->kept() : nullptr);
 }
 
 std::pair<double, double> SignallingRouteHost::step_ms() const noexcept {

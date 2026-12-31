@@ -45,6 +45,8 @@ std::string_view message_name(const std::uint32_t type) noexcept {
     case MessageType::level_crossings: return "level_crossings";
     case MessageType::stores: return "stores";
     case MessageType::works: return "works";
+    case MessageType::signal_report: return "signal_report";
+    case MessageType::signal_answer: return "signal_answer";
     case MessageType::tape_part: return "tape_part";
     case MessageType::tape_answer: return "tape_answer";
     }
@@ -1127,6 +1129,55 @@ std::optional<LevelCrossings> decode_level_crossings(const ByteView body) {
             m.crossings.push_back(std::move(crossing));
             break;
         }
+        default: break;
+        }
+    }
+    return done(r, std::move(m));
+}
+
+// SignalReport: 1 item, 2 words, 3 expected.
+Bytes encode(const SignalReport& m) {
+    Writer w;
+    w.uint(1, m.item);
+    w.text_if(2, m.words);
+    w.text_if(3, m.expected);
+    return w.take();
+}
+
+std::optional<SignalReport> decode_signal_report(const ByteView body) {
+    SignalReport m;
+    Reader r(body);
+    while (r.next()) {
+        switch (r.field()) {
+        case 1: m.item = static_cast<std::uint32_t>(r.uint()); break;
+        case 2: m.words = r.text(); break;
+        case 3: m.expected = r.text(); break;
+        default: break;
+        }
+    }
+    return done(r, std::move(m));
+}
+
+// SignalAnswer: 1 state, 2 text.
+Bytes encode(const SignalAnswer& m) {
+    Writer w;
+    w.uint(1, static_cast<std::uint64_t>(m.state));
+    w.text_if(2, m.text);
+    return w.take();
+}
+
+std::optional<SignalAnswer> decode_signal_answer(const ByteView body) {
+    SignalAnswer m;
+    Reader r(body);
+    while (r.next()) {
+        switch (r.field()) {
+        case 1: {
+            const auto state = r.uint();
+            if (state > static_cast<std::uint64_t>(SignalAnswer::State::refused)) return std::nullopt;
+            m.state = static_cast<SignalAnswer::State>(state);
+            break;
+        }
+        case 2: m.text = r.text(); break;
         default: break;
         }
     }

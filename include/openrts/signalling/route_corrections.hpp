@@ -47,6 +47,7 @@ struct RouteCorrections {
     std::map<std::string, std::vector<Place>> ordinary_switches; // not trap ones, whatever the rule says
     std::vector<std::string> semi_automatic_block; // the stretches, "Сосновка — Берёзово"
     std::vector<std::string> automatic_block;
+    std::string hash; // of the file's text; empty: no file
     [[nodiscard]] bool empty() const noexcept {
         return trap_switches.empty() && ordinary_switches.empty() && semi_automatic_block.empty() && automatic_block.empty();
     }

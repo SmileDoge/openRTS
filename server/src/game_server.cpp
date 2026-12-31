@@ -2817,6 +2817,11 @@ void GameServer::received_message(const ConnectionId connection, const std::uint
         if (type >= static_cast<std::uint32_t>(MessageType::mod_event) && type <= static_cast<std::uint32_t>(MessageType::form_closed) &&
             user->revision >= net::v2::mods_revision && mods_handler_)
             mods_handler_(user->id, type, body);
+        // A wrong signal a player has seen: the interlocking's host writes it down.
+        if (type == static_cast<std::uint32_t>(MessageType::signal_report) && user->revision >= net::v2::signal_reports_revision && user->playing && signal_reports_) {
+            if (const auto report = net::v2::decode_signal_report(body)) signal_reports_(user->id, *report);
+            return;
+        }
         // A tape handed in: the session's too (tape_desk.hpp).
         if (type == static_cast<std::uint32_t>(MessageType::tape_part) && user->revision >= net::v2::tapes_revision && user->playing && mods_handler_)
             mods_handler_(user->id, type, body);
@@ -3168,6 +3173,8 @@ void GameServer::send_world(User& user_ref) {
     if (user->connection && !impl.works.empty() && user->revision >= net::v2::works_revision)
         transport_.send_message(user->connection, static_cast<std::uint32_t>(net::v2::MessageType::works),
                                 net::v2::encode(net::v2::Works{.whole = impl.works.whole()}));
+    if (user->connection && signal_reports_ && user->revision >= net::v2::signal_reports_revision)
+        transport_.send_message(user->connection, static_cast<std::uint32_t>(net::v2::MessageType::signal_answer), net::v2::encode(net::v2::SignalAnswer{}));
     impl.note(trf("user %s got the world as one message: %zu trains, %zu packages, %zu looks, %zu KB", utf8(user->nick).c_str(), s.trains.size(),
                   world.packages.size(), world.looks.size(), (size + 1023) / 1024));
 }
@@ -11731,6 +11738,17 @@ bool GameServer::send_signalling_message(const std::uint32_t user, const std::ui
 
 void GameServer::set_signalling_handler(std::function<void(std::uint32_t, std::uint32_t, net::ByteView)> handler) {
     signalling_handler_ = std::move(handler);
+}
+
+void GameServer::set_signal_reports(std::function<void(std::uint32_t, const net::v2::SignalReport&)> handler) {
+    signal_reports_ = std::move(handler);
+}
+
+bool GameServer::answer_signal_report(const std::uint32_t user, const net::v2::SignalAnswer& answer) {
+    const auto it = impl_->users.find(user);
+    if (it == impl_->users.end() || !it->second.connection || !it->second.v2 || it->second.revision < net::v2::signal_reports_revision) return false;
+    transport_.send_message(it->second.connection, static_cast<std::uint32_t>(net::v2::MessageType::signal_answer), net::v2::encode(answer));
+    return true;
 }
 
 void GameServer::set_selector_hears(std::function<std::vector<std::uint32_t>(std::uint32_t)> hears) {

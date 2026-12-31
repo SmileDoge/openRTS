@@ -90,10 +90,15 @@ void station_window(Console& console, const Fonts& fonts, const double time, con
     console.ground_clicked = false;
     if (console.station_tabs.empty() || !console.layout) return;
     const ImGuiWindowFlags flags = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
-    if (!ImGui::Begin(station_tab_name(console.station_tabs.front()).c_str(), nullptr, flags)) {
-        ImGui::End();
-        return;
-    }
+    if (ImGui::Begin(station_tab_name(console.station_tabs.front()).c_str(), nullptr, flags)) station_diagram(console, fonts, time, still);
+    ImGui::End();
+}
+
+void station_diagram(Console& console, const Fonts& fonts, const double time, const bool still) {
+    console.interaction = {};
+    console.diagram_hovered = false;
+    console.ground_clicked = false;
+    if (!console.layout) return;
     Context context;
     context.fonts = &fonts;
     context.time = time;
@@ -319,7 +324,6 @@ void station_window(Console& console, const Fonts& fonts, const double time, con
     }
     if (panels().legend) closable_legend(legend_height(legend, legend_width(ImGui::GetContentRegionAvail().x)), [&] { draw_legend(legend, 0, context); });
     console.actions.insert(console.actions.end(), context.actions.begin(), context.actions.end());
-    ImGui::End();
 }
 
 } // namespace openrts::dispatch

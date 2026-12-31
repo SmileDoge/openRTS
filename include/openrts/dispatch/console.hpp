@@ -196,6 +196,8 @@ float status_bar(const std::vector<StatusItem>& items);
 void status_row(const std::vector<StatusItem>& items);
 void command_bar(Console& console, const Fonts& fonts);
 void station_window(Console& console, const Fonts& fonts, double time, bool still);
+// The same in the current window: its toolbar, the diagram, what is under it.
+void station_diagram(Console& console, const Fonts& fonts, double time, bool still);
 // What a dispatcher may close (the tabs' crosses, the legend's) and have again from «Вид» (the
 // dispatcher among the testers 2026-12-25).
 struct Panels {
@@ -250,6 +252,8 @@ void panel_window(const std::string& name, std::vector<Block>& blocks, Context& 
 // A view not drawn in ImGui yet: says on which picture of the plan it is.
 void later_window(const std::string& name, const char* picture);
 void object_window(Console& console, const Fonts& fonts, double time = 0.0, bool still = false);
+// The same in the current window.
+void object_panel(Console& console, const Fonts& fonts, double time = 0.0, bool still = false);
 void queue_window(Console& console);
 void journal_window(Console& console);
 // Справка › Условные обозначения: a switch's states, each on the same piece

@@ -26,6 +26,7 @@
 #include <limits>
 #include <map>
 #include <set>
+#include <tuple>
 
 namespace openrts::signalling::sim {
 
@@ -2514,6 +2515,71 @@ std::unique_ptr<Simulator> Simulator::restore(std::shared_ptr<const Line> line, 
     return std::unique_ptr<Simulator>(new Simulator(std::move(impl)));
 }
 
+std::unique_ptr<Simulator> Simulator::go_on(std::shared_ptr<const Line> line, const HistoryPlayer& at) {
+    auto impl = std::make_unique<Impl>(std::move(line), at.world().settings(), 0);
+    const auto& in = impl->in;
+    impl->world.assign(*at.world().copy());
+    impl->start_s = at.start_s();
+    const auto& field = at.field();
+    std::set<TrainId> ids;
+    for (const auto& one : field.trains) {
+        const auto& e = one.extent;
+        if (e.edges.empty()) continue;
+        if (e.train == TrainId::none || !ids.insert(e.train).second) {
+            for (const auto edge : e.edges) impl->false_occ.insert(in.edges[edge].section);
+            continue;
+        }
+        Train t;
+        t.id = e.train;
+        t.number = e.number.empty() ? "id " + std::to_string(static_cast<std::uint64_t>(e.train)) : e.number;
+        t.kind = e.kind;
+        t.edges = e.edges;
+        // The way it runs over its first edge: off the node it shares with the second one.
+        t.dir = e.dir != 0 ? e.dir : std::int8_t{1};
+        if (e.edges.size() > 1) {
+            const auto& next = in.edges[e.edges[1]];
+            for (const std::int8_t dir : {std::int8_t{1}, std::int8_t{-1}})
+                if (const auto from = in.far_node(e.edges[0], -dir); from == next.a || from == next.b) {
+                    t.dir = dir;
+                    break;
+                }
+        }
+        // So much of an edge as the history says; of the whole of it, all but a bit before its end.
+        constexpr std::int32_t bit = 1000;
+        const auto covered = [&](const std::size_t i) -> std::array<std::int32_t, 2> { // along the way it runs
+            const auto length = in.edges[e.edges[i]].length_mm;
+            auto [low, high] = i < e.covers.size() ? e.covers[i] : std::array<std::int32_t, 2>{0, length};
+            low = std::clamp(low, 0, length);
+            high = std::clamp(high, low, length);
+            if (impl->way_on(t, i) < 0) std::tie(low, high) = std::pair{length - high, length - low};
+            if (i == 0 && high == length) high = std::max(low + (length - low) / 2, length - bit);
+            if (i + 1 == e.edges.size() && low == 0 && i != 0) low = std::max(high / 2, high - bit);
+            return {low, high};
+        };
+        t.head_mm = std::max(1, covered(0)[1]);
+        std::int64_t length = 0;
+        for (std::size_t i = 0; i < e.edges.size(); ++i) {
+            const auto [low, high] = covered(i);
+            length += i + 1 == e.edges.size() ? high - low : i == 0 ? t.head_mm : in.edges[e.edges[i]].length_mm;
+        }
+        t.length_mm = static_cast<std::int32_t>(std::clamp<std::int64_t>(length, 1, 3'000'000));
+        t.vmax_mm_s = mm_s(t.kind == 0 ? 100 : t.kind == 3 ? 40 : 80);
+        t.held = e.standing;
+        t.shunting = t.kind == 3;
+        t.stood = e.standing;
+        impl->next_train = std::max(impl->next_train, static_cast<std::uint64_t>(t.id) + 1);
+        impl->trains.push_back(std::move(t));
+    }
+    std::sort(impl->trains.begin(), impl->trains.end(), [](const Train& a, const Train& b) { return a.id < b.id; });
+    impl->lost.insert(field.faults.no_control.begin(), field.faults.no_control.end());
+    impl->trailed.insert(field.faults.run_through.begin(), field.faults.run_through.end());
+    impl->lamps.insert(field.faults.lamps.begin(), field.faults.lamps.end());
+    impl->start = canon::object();
+    std::unique_ptr<Simulator> sim(new Simulator(std::move(impl)));
+    canon::put(sim->impl_->start, "snapshot", sim->snapshot());
+    return sim;
+}
+
 const Line& Simulator::line() const {
     return *impl_->line;
 }
@@ -2612,6 +2678,10 @@ std::uint64_t Simulator::marks_dropped() const { return impl_->marks_dropped; }
 const std::vector<GraphMark>& Simulator::marks() const { return impl_->marks; }
 std::string Simulator::mark(const GraphMark& mark, const Actor& from, const std::string& author, const StationId seat) {
     return impl_->mark(mark, from, author, seat);
+}
+
+void Simulator::set_watcher(WorldWatcher* const watcher) {
+    impl_->world.set_watcher(watcher);
 }
 
 void Simulator::set_outside() {

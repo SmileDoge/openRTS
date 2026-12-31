@@ -17,6 +17,11 @@ add_library(openrts_signalling STATIC
     src/chain.cpp
     src/reasons.cpp
     src/canonical.cpp
+    src/lights.cpp
+    src/history.cpp
+    src/review.cpp
+    src/case_file.cpp
+    src/signal_test.cpp
     src/infra_text.cpp
     src/session.cpp
     src/train_papers.cpp

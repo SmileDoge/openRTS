@@ -3,6 +3,8 @@
 
 #include "model.hpp"
 
+#include <openrts/signalling/case_file.hpp>
+
 #include <openrts/ui/text.hpp>
 
 #include <algorithm>
@@ -807,6 +809,16 @@ static const char* aspect_words(Aspect a) {
     }
 }
 
+std::string aspect_text(const Aspect a) {
+    switch (a) {
+    case Aspect::red: return tr("closed, red");
+    case Aspect::blue: return tr("closed, blue");
+    case Aspect::off: return tr("no lights");
+    case Aspect::invitation: return tr("the invitation signal");
+    default: return aspect_words(a);
+    }
+}
+
 void World::Impl::signals() {
     std::vector<RouteInstanceId> opened;
     for (auto& inst : st.routes) {
@@ -908,6 +920,7 @@ void World::submit(Command command) {
 
 void World::tick(const Field& field, TickOutput& out) {
     auto& m = *impl_;
+    if (m.watcher) m.watcher->on_tick(field, m.inbox);
     out = {};
     m.out = &out;
     ++m.st.tick;
@@ -956,9 +969,55 @@ std::vector<RouteId> World::routes_from(SignalId start, RouteKind kind) const {
     return found;
 }
 
+void World::set_watcher(WorldWatcher* const watcher) {
+    impl_->watcher = watcher;
+}
+
+void World::set(const WorldSetting& s) {
+    using K = WorldSetting::Kind;
+    switch (s.kind) {
+    case K::rules: return set_rules(s.on);
+    case K::dnc: return set_dnc(s.station, s.on);
+    case K::control: return set_control(s.station, s.control, s.user);
+    case K::compound: return set_compound(s.station, s.on);
+    case K::points: return set_switch(s.sw, s.on);
+    }
+}
+
+std::shared_ptr<const WorldCopy> World::copy() const {
+    const auto& m = *impl_;
+    return std::make_shared<WorldCopy>(WorldCopy{m.settings, m.st, m.rng, m.next_instance, m.confirmations});
+}
+
+void World::assign(const WorldCopy& c) {
+    auto& m = *impl_;
+    m.settings = c.settings;
+    m.st = c.st;
+    m.rng = c.rng;
+    m.next_instance = c.next_instance;
+    m.confirmations = c.confirmations;
+    m.inbox.clear();
+    m.log.clear();
+}
+
+const State& state_of(const WorldCopy& copy) noexcept {
+    return copy.st;
+}
+
+std::size_t memory_of(const WorldCopy& c) {
+    const auto of = [](const auto& list) { return list.capacity() * sizeof(list[0]); };
+    std::size_t bytes = sizeof(WorldCopy) + of(c.st.sections) + of(c.st.switches) + of(c.st.signals) + of(c.st.stretches) + of(c.st.stations) +
+                        of(c.st.routes) + of(c.st.trains) + of(c.st.road_crossings) + of(c.confirmations) + c.st.responsible.size() * 48;
+    for (const auto& s : c.st.stretches) bytes += of(s);
+    for (const auto& r : c.st.routes) bytes += of(r.progress) + r.source.capacity();
+    for (const auto& t : c.st.trains) bytes += of(t.sections) + t.number.capacity();
+    return bytes;
+}
+
 void World::set_rules(bool professional) {
     auto& m = *impl_;
     if (m.st.professional == professional) return;
+    if (m.watcher) m.watcher->on_setting({.kind = WorldSetting::Kind::rules, .on = professional});
     m.st.professional = professional;
     const auto throw_time = professional ? professional_settings().switch_throw : game_settings().switch_throw;
     m.settings.switch_throw = throw_time;
@@ -974,6 +1033,7 @@ void World::set_dnc_present(bool present) {
 void World::set_dnc(StationId station, bool present) {
     auto& s = impl_->st.stations[ix(station)];
     if (s.dnc == present) return;
+    if (impl_->watcher) impl_->watcher->on_setting({.kind = WorldSetting::Kind::dnc, .on = present, .station = station});
     s.dnc = present;
     impl_->log.stations.push_back(station);
 }
@@ -982,6 +1042,7 @@ void World::set_switch(const SwitchId sw, const bool minus) {
     if (ix(sw) >= impl_->st.switches.size()) return;
     auto& s = impl_->st.switches[ix(sw)];
     if (s.minus == minus && s.position != Position::moving) return;
+    if (impl_->watcher) impl_->watcher->on_setting({.kind = WorldSetting::Kind::points, .on = minus, .sw = sw});
     s.minus = minus;
     s.moving_until = 0;
     if (s.position != Position::lost) s.position = minus ? Position::minus : Position::plus;
@@ -991,6 +1052,8 @@ void World::set_switch(const SwitchId sw, const bool minus) {
 void World::set_control(StationId station, Control control, std::uint32_t user) {
     auto& s = impl_->st.stations[ix(station)];
     if (s.control == control && s.user == user) return;
+    if (impl_->watcher)
+        impl_->watcher->on_setting({.kind = WorldSetting::Kind::control, .station = station, .control = control, .user = user});
     s.control = control;
     s.user = user;
     impl_->touch(station);
@@ -999,6 +1062,7 @@ void World::set_control(StationId station, Control control, std::uint32_t user) 
 void World::set_compound(const StationId station, const bool on) {
     auto& s = impl_->st.stations[ix(station)];
     if (s.compound == on) return;
+    if (impl_->watcher) impl_->watcher->on_setting({.kind = WorldSetting::Kind::compound, .on = on, .station = station});
     s.compound = on;
     impl_->touch(station);
 }

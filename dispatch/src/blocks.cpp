@@ -1596,22 +1596,24 @@ CellColumns cell_columns(const StretchCells& cells, ImFont* bold) {
         c.word_w = std::max(c.word_w, ImGui::CalcTextSize(w).x);
     c.word_w += 12.0f;
     const float confirm_w = ImGui::CalcTextSize(tr("Confirm")).x;
-    c.b1 = c.b2 = confirm_w;
-    const auto widest = [](float& w, const std::initializer_list<const char*> texts) {
-        for (const char* t : texts) w = std::max(w, ImGui::CalcTextSize(t).x);
-    };
-    // The widest of what a track's lamp and buttons may read, so that they do not move as it changes.
-    if (std::any_of(cells.tracks.begin(), cells.tracks.end(), [](const StretchTrack& t) { return t.semi; })) {
-        c.word_w -= 12.0f;
-        widest(c.word_w, {tr("on the way here"), tr("on the way from here"), tr("consent given"), tr("consent received"), tr("consent is asked")});
-        c.word_w += 12.0f;
-        widest(c.b1, {tr("Ask for the consent"), tr("Ask no more")});
-        widest(c.b2, {tr("Take the consent back"), tr("Give the arrival")});
+    if (cells.buttons) {
+        c.b1 = c.b2 = confirm_w;
+        const auto widest = [](float& w, const std::initializer_list<const char*> texts) {
+            for (const char* t : texts) w = std::max(w, ImGui::CalcTextSize(t).x);
+        };
+        // The widest of what a track's lamp and buttons may read, so that they do not move as it changes.
+        if (std::any_of(cells.tracks.begin(), cells.tracks.end(), [](const StretchTrack& t) { return t.semi; })) {
+            c.word_w -= 12.0f;
+            widest(c.word_w, {tr("on the way here"), tr("on the way from here"), tr("consent given"), tr("consent received"), tr("consent is asked")});
+            c.word_w += 12.0f;
+            widest(c.b1, {tr("Ask for the consent"), tr("Ask no more")});
+            widest(c.b2, {tr("Take the consent back"), tr("Give the arrival")});
+        }
+        if (std::any_of(cells.tracks.begin(), cells.tracks.end(), [](const StretchTrack& t) { return !t.semi; })) widest(c.b1, {tr("Change the stretch's direction")});
+        widest(c.b2, {tr("Give consent")});
+        c.b1 += 2 * style.FramePadding.x;
+        c.b2 += 2 * style.FramePadding.x;
     }
-    if (std::any_of(cells.tracks.begin(), cells.tracks.end(), [](const StretchTrack& t) { return !t.semi; })) widest(c.b1, {tr("Change the stretch's direction")});
-    widest(c.b2, {tr("Give consent")});
-    c.b1 += 2 * style.FramePadding.x;
-    c.b2 += 2 * style.FramePadding.x;
     c.width = std::max(c.label_w + control_w + c.word_w + c.b1 + 6 + c.b2, ImGui::CalcTextSize(cells.title.c_str()).x);
     for (const auto& k : cells.keys) {
         const float bw = k.button.empty() ? 0.0f : ImGui::CalcTextSize(k.button.c_str()).x + 2 * style.FramePadding.x + 8.0f;
@@ -1685,6 +1687,10 @@ void stretch_cells(StretchCells& cells, const float x, const float y, const bool
         else if (wait) word = tr("waits for consent");
         if (t.semi) word = t.word.c_str();
         list->AddText({wx, cy - th / 2}, t.semi ? tone_colour(t.word_tone) : wait ? diagram::colour("lamp_yellow") : ImGui::GetColorU32(ImGuiCol_Text), word);
+        if (!cells.buttons) {
+            yy += rh;
+            continue;
+        }
         const float bx = wx + word_w;
         ImGui::PushID(place++);
         ImGui::SetCursorScreenPos({bx, cy - ImGui::GetFrameHeight() / 2});

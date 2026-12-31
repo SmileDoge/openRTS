@@ -8851,6 +8851,8 @@ void TrainView::draw_hud() {
                 else std::snprintf(line, sizeof line, tr("ТЦ %.1f  ТМ %.2f  ЗР %.2f"), cylinder, c.pipe, c.auxiliary);
                 ImGui::TextUnformatted(line);
             }
+            // A network game whose server keeps such reports.
+            if (signal_report_ && ImGui::SmallButton(tr("Wrong signal…"))) signal_report_();
         }
         end_panel(drive_card_place_);
     }

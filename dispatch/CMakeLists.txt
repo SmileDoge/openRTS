@@ -7,6 +7,8 @@ add_library(openrts_dispatch STATIC
     src/blocks.cpp
     src/blocks_diagram.cpp
     src/blocks_json.cpp
+    src/case_desk.cpp
+    src/case_review.cpp
     src/client.cpp
     src/desk.cpp
     src/frame.cpp

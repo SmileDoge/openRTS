@@ -67,6 +67,9 @@ public:
     // and a signal's aspect go to it as requests (NetSession) instead of
     // acting here. `set_signal` empty: no signal control (a player).
     struct NetworkActions {
+        // A signal that shows a wrong light, reported to the server (signal_report.hpp); whether it takes such reports.
+        std::function<void(std::uint32_t object)> report_signal;
+        std::function<bool()> takes_signal_reports;
         std::function<void(std::uint32_t node, std::uint32_t branch)> throw_junction;
         std::function<void(std::uint32_t item, std::optional<formats::SignalAspect> aspect)> set_signal;
         // The console: a consist placed on the map goes to the server (it

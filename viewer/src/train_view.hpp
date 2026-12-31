@@ -1350,6 +1350,8 @@ public:
     void toggle_drive_card();
     // The names of signal objects (the route database's), for the F4 panel.
     void set_signal_names(std::function<std::string(std::uint32_t object)> names) { signal_names_ = std::move(names); }
+    // A signal that shows a wrong light, reported from the F4 card; empty: no server takes such reports.
+    void set_signal_report(std::function<void()> report) { signal_report_ = std::move(report); }
     // Called with every train before they step (after this frame's put
     // down ones are on the track): the signals take the new ones in, so a
     // train's first step has its signal ahead (SignalView::take_new_trains).
@@ -1809,6 +1811,7 @@ private:
     float hud_top_ = 0.0f; // px the panels keep below (the profile strip's)
     void draw_profile_strip(const Unit& unit);
     std::function<std::string(std::uint32_t)> signal_names_;
+    std::function<void()> signal_report_; // the F4 card's button; empty: none
     std::function<void(std::span<const simulation::Train* const>)> signal_intake_;
     bool service_marks_ = false;       // F6 shows the "%n ..." marks too (remembered as f6_service_marks)
     bool service_marks_loaded_ = false;

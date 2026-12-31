@@ -300,7 +300,7 @@ add_library(openrts_text STATIC ui/src/text.cpp ui/src/text_editor.cpp ui/src/te
     ui/src/text_dispatch.cpp ui/src/text_dispatch_dsp.cpp ui/src/text_dispatch_queue.cpp ui/src/text_dispatch_auto.cpp
     ui/src/text_dispatch_author.cpp ui/src/text_dispatch_line.cpp ui/src/text_dispatch_graph.cpp ui/src/text_benchmark.cpp
     ui/src/text_menu.cpp ui/src/text_mods.cpp ui/src/text_signalling.cpp ui/src/text_diagram.cpp ui/src/text_tape.cpp ui/src/text_desk.cpp ui/src/text_timetables.cpp
-    ui/src/text_sky.cpp ui/src/text_look.cpp ui/src/text_import.cpp ui/src/text_cargo.cpp ui/src/text_spawn.cpp ui/src/cargo_text.cpp ui/src/text_train_paths.cpp ui/src/text_catenary.cpp ui/src/text_roads.cpp ui/src/text_platforms.cpp ui/src/text_fences.cpp ui/src/text_signal_values.cpp)
+    ui/src/text_sky.cpp ui/src/text_look.cpp ui/src/text_import.cpp ui/src/text_cargo.cpp ui/src/text_spawn.cpp ui/src/cargo_text.cpp ui/src/text_train_paths.cpp ui/src/text_catenary.cpp ui/src/text_roads.cpp ui/src/text_platforms.cpp ui/src/text_fences.cpp ui/src/text_signal_values.cpp ui/src/text_signal_cases.cpp)
 openrts_configure_target(openrts_text)
 target_link_libraries(openrts_text PUBLIC openrts_core)
 add_subdirectory(script)
@@ -459,6 +459,9 @@ if(OPENRTS_BUILD_VIEWER)
         # server/src/signalling_route_host.cpp).
         target_sources(openrts_server PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/server/src/signalling_route_host.cpp"
                                               "${CMAKE_CURRENT_SOURCE_DIR}/server/src/signalling_compare.cpp"
+                                              "${CMAKE_CURRENT_SOURCE_DIR}/server/src/signalling_masts.cpp"
+                                              "${CMAKE_CURRENT_SOURCE_DIR}/server/src/signalling_history.cpp"
+                                              "${CMAKE_CURRENT_SOURCE_DIR}/server/src/signalling_cases.cpp"
                                               "${CMAKE_CURRENT_SOURCE_DIR}/server/src/train_sheets.cpp")
         target_link_libraries(openrts_server PRIVATE openrts_signalling_route openrts_etsng)
         target_compile_definitions(openrts_server PRIVATE OPENRTS_SERVER_SIGNALLING=1)

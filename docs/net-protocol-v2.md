@@ -363,6 +363,15 @@ user's PC).
    then the numbers and states of those that changed, 6 bytes each. Told only
    by a server with the interlocking on and only to a peer of revision 7: an
    older one closes the crossings by its own rule, as before.
+
+   **Revision 8** also has a wrong signal reported (2026-12-31;
+   `server.md`, "A wrong signal reported"). The server says that it takes
+   such reports as a player joins (`signal_answer`, 47, state `open`); a
+   player sends the signal's item of the track database, his words and the
+   aspect he expected (`signal_report`, 46) and hears whether it is written
+   down (47: `taken` with the signal's name, `refused` with why). Told only
+   by a server with the interlocking on its route and only to a peer of
+   revision 8.
 3. All motion on the server: the driver's client sends its hands, moves
    them at once and draws its own train smoothly from the server's state;
    couplings, contacts, nobody's cars and handovers on the server (6–8). It

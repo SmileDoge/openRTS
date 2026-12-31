@@ -1783,6 +1783,9 @@ void TrackControl::draw_menu(TrainView& trains, simulation::SignalSystem* signal
         selected_signal_ = menu_.signal;
         ImGui::TextDisabled(tr("Signal object %u"), menu_.signal);
         if (ImGui::MenuItem(tr("Signal info"))) signal_window_ = menu_.signal;
+        if (network_actions_.report_signal && network_actions_.takes_signal_reports && network_actions_.takes_signal_reports()
+            && ImGui::MenuItem(tr("Report a wrong signal…")))
+            network_actions_.report_signal(menu_.signal);
         if (read_only_) break;
         if (signals && ImGui::MenuItem(tr("Run all heads every step"), nullptr, false)) signals->set_full_evaluation(true);
         // A network game: the server's signals. The dispatcher's console

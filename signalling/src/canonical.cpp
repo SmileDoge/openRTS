@@ -2,6 +2,8 @@
 // and the commands as JSON5 values and back, the text and its hash.
 
 #include <openrts/signalling/canonical.hpp>
+#include <openrts/signalling/case_file.hpp>
+#include <openrts/signalling/history.hpp>
 #include <openrts/signalling/wire.hpp>
 
 #include "model.hpp"
@@ -15,6 +17,8 @@
 #include <limits>
 #include <cstdio>
 #include <cstdlib>
+#include <map>
+#include <sstream>
 #include <type_traits>
 
 namespace openrts::signalling {
@@ -687,6 +691,39 @@ std::string state_hash(const State& state, const Infrastructure& infra) {
     return hash_text(canonical_text(state_value(state, infra)));
 }
 
+std::vector<std::string> text_difference(const std::string& before, const std::string& after, std::size_t limit) {
+    const auto lines = [](const std::string& text) {
+        std::vector<std::string> out;
+        std::istringstream in(text);
+        for (std::string line; std::getline(in, line);) {
+            const auto first = line.find_first_not_of(' ');
+            if (first != std::string::npos) out.push_back(line.substr(first));
+        }
+        return out;
+    };
+    const auto a = lines(before), b = lines(after);
+    std::map<std::string, int> count;
+    for (const auto& line : a) ++count[line];
+    for (const auto& line : b) --count[line];
+    std::vector<std::string> out;
+    for (const auto& line : a)
+        if (count[line] > 0) {
+            --count[line];
+            out.push_back("- " + line);
+        }
+    for (const auto& line : b)
+        if (count[line] < 0) {
+            ++count[line];
+            out.push_back("+ " + line);
+        }
+    if (out.size() > limit) {
+        const auto more = out.size() - limit;
+        out.resize(limit);
+        out.push_back(trf("… and %d more lines", static_cast<int>(more)));
+    }
+    return out;
+}
+
 Value settings_value(const Settings& settings) {
     static const Infrastructure none;
     Ctx c{none, {}};
@@ -952,14 +989,16 @@ std::string command_from(const Value& v, const Infrastructure& in, Command& comm
 
 // --- The world as a whole
 
-Value World::save() const {
-    const auto& m = *impl_;
-    Ctx c{m.in, {}};
+namespace {
+
+// Of a WorldCopy and of a world's own inside alike.
+template <class Whole> Value whole_value(const Whole& m, const Infrastructure& in) {
+    Ctx c{in, {}};
     Value v = canon::object();
     canon::put(v, "settings", settings_value(m.settings));
     canon::put(v, "rng", canon::hex(m.rng));
     canon::put(v, "next_instance", canon::number(static_cast<double>(m.next_instance)));
-    canon::put(v, "state", state_value(m.st, m.in));
+    canon::put(v, "state", state_value(m.st, in));
     if (!m.confirmations.empty()) {
         // By token: the order they were asked in is not the state's.
         auto sorted = m.confirmations;
@@ -986,9 +1025,8 @@ Value World::save() const {
     return v;
 }
 
-std::string World::load(const Value& v) {
-    auto& m = *impl_;
-    Ctx c{m.in, {}};
+std::string whole_from(const Value& v, const Infrastructure& in, WorldCopy& m) {
+    Ctx c{in, {}};
     if (!v.is_object()) return trf("the world is not an object (%s)", v.where().c_str());
     Settings settings;
     if (const Value* s = v.find("settings")) {
@@ -999,7 +1037,7 @@ std::string World::load(const Value& v) {
     const Value* sv = v.find("state");
     if (!sv) return trf("the world has no state (%s)", v.where().c_str());
     State st;
-    if (auto error = state_from(*sv, m.in, st); !error.empty()) return error;
+    if (auto error = state_from(*sv, in, st); !error.empty()) return error;
     std::vector<Confirmation> confirmations;
     if (const Value* list = v.find("confirmations"); list && list->is_array())
         for (const auto& o : list->items) {
@@ -1025,8 +1063,414 @@ std::string World::load(const Value& v) {
     m.next_instance = static_cast<std::uint64_t>(canon::integer(v.find("next_instance"), 1));
     m.st = std::move(st);
     m.confirmations = std::move(confirmations);
-    m.inbox.clear();
-    m.log.clear();
+    return {};
+}
+
+} // namespace
+
+Value World::save() const {
+    return whole_value(*impl_, impl_->in);
+}
+
+std::string World::load(const Value& v) {
+    WorldCopy whole;
+    if (auto error = whole_from(v, impl_->in, whole); !error.empty()) return error;
+    assign(whole);
+    return {};
+}
+
+Value world_value(const WorldCopy& copy, const Infrastructure& infra) {
+    return whole_value(copy, infra);
+}
+
+std::shared_ptr<const WorldCopy> world_from(const Value& value, const Infrastructure& infra, std::string& error) {
+    auto whole = std::make_shared<WorldCopy>();
+    error = whole_from(value, infra, *whole);
+    return error.empty() ? whole : nullptr;
+}
+
+std::optional<Aspect> aspect_from(const std::string_view key) {
+    const auto it = std::find(aspect_names.begin(), aspect_names.end(), key);
+    if (it == aspect_names.end()) return std::nullopt;
+    return static_cast<Aspect>(it - aspect_names.begin());
+}
+
+// --- A history (include/openrts/signalling/history.hpp)
+
+namespace {
+
+template <class Ar> void fields(Ar& ar, GameSignal& g) {
+    ar("aspect", g.aspect);
+    ar("next", g.next, GameSignal::no_next);
+    ar("mode", g.mode);
+    ar("route_set", g.route_set, std::int8_t{-1});
+    ar("block_state", g.block_state, std::int8_t{-1});
+}
+
+// What a train is, as a line of its own says it: only what is not as it was.
+struct HistoryWho {
+    std::string number;
+    std::uint8_t kind = 0;
+    std::int8_t dir = 0;
+    bool standing = false;
+    bool certain = true;
+};
+using HistoryPeople = std::map<std::pair<std::uint64_t, std::uint16_t>, HistoryWho>;
+
+Value numbers_value(const std::vector<std::uint32_t>& list) {
+    Value v = canon::array();
+    for (const auto n : list) v.items.push_back(canon::number(n));
+    return v;
+}
+std::vector<std::uint32_t> numbers_from(const Value* v) {
+    std::vector<std::uint32_t> list;
+    if (v && v->is_array())
+        for (const auto& item : v->items) list.push_back(item.is_number() ? whole<std::uint32_t>(item.number) : 0u);
+    return list;
+}
+Value covers_value(const std::vector<HistoryTrain::Cover>& covers) {
+    Value v = canon::array();
+    for (const auto& c : covers)
+        for (const double n : {static_cast<double>(c.at), static_cast<double>(c.low_mm), static_cast<double>(c.high_mm)}) v.items.push_back(canon::number(n));
+    return v;
+}
+std::vector<HistoryTrain::Cover> covers_from(const Value* v) {
+    std::vector<HistoryTrain::Cover> covers;
+    if (!v || !v->is_array()) return covers;
+    const auto at = [&](const std::size_t i) { return v->items[i].is_number() ? v->items[i].number : 0.0; };
+    for (std::size_t i = 0; i + 2 < v->items.size(); i += 3)
+        covers.push_back({whole<std::uint16_t>(at(i)), whole<std::int32_t>(at(i + 1)), whole<std::int32_t>(at(i + 2))});
+    return covers;
+}
+
+Value train_value(const HistoryTrain& t, HistoryPeople& people) {
+    Value v = canon::object();
+    canon::put(v, "train", canon::number(static_cast<double>(t.train)));
+    if (t.part != 0) canon::put(v, "part", canon::number(t.part));
+    const std::pair key{static_cast<std::uint64_t>(t.train), t.part};
+    if (t.gone) {
+        canon::put(v, "gone", canon::boolean(true));
+        people.erase(key);
+        return v;
+    }
+    auto& was = people[key];
+    if (t.cut_head != 0) canon::put(v, "cut_head", canon::number(t.cut_head));
+    if (!t.head.empty()) canon::put(v, "head", numbers_value(t.head));
+    if (t.cut_tail != 0) canon::put(v, "cut_tail", canon::number(t.cut_tail));
+    if (!t.tail.empty()) canon::put(v, "tail", numbers_value(t.tail));
+    if (!t.covers.empty()) canon::put(v, "covers", covers_value(t.covers));
+    if (t.number != was.number) canon::put(v, "number", canon::text(t.number));
+    if (t.kind != was.kind) canon::put(v, "kind", canon::number(t.kind));
+    if (t.dir != was.dir) canon::put(v, "dir", canon::number(t.dir));
+    if (t.standing != was.standing) canon::put(v, "standing", canon::boolean(t.standing));
+    if (t.certain != was.certain) canon::put(v, "certain", canon::boolean(t.certain));
+    was = {t.number, t.kind, t.dir, t.standing, t.certain};
+    return v;
+}
+HistoryTrain train_from(const Value& v, HistoryPeople& people) {
+    HistoryTrain t;
+    t.train = static_cast<TrainId>(canon::integer(v.find("train")));
+    t.part = static_cast<std::uint16_t>(canon::integer(v.find("part")));
+    const std::pair key{static_cast<std::uint64_t>(t.train), t.part};
+    if (canon::flag(v.find("gone"))) {
+        t.gone = true;
+        people.erase(key);
+        return t;
+    }
+    auto& was = people[key];
+    t.cut_head = static_cast<std::uint16_t>(canon::integer(v.find("cut_head")));
+    t.head = numbers_from(v.find("head"));
+    t.cut_tail = static_cast<std::uint16_t>(canon::integer(v.find("cut_tail")));
+    t.tail = numbers_from(v.find("tail"));
+    t.covers = covers_from(v.find("covers"));
+    t.number = canon::string(v.find("number"), was.number);
+    t.kind = static_cast<std::uint8_t>(canon::integer(v.find("kind"), was.kind));
+    t.dir = static_cast<std::int8_t>(canon::integer(v.find("dir"), was.dir));
+    t.standing = canon::flag(v.find("standing"), was.standing);
+    t.certain = canon::flag(v.find("certain"), was.certain);
+    was = {t.number, t.kind, t.dir, t.standing, t.certain};
+    return t;
+}
+
+void put_faults(Ctx& c, Value& v, const HistoryFaults& f) {
+    if (!f.no_control.empty()) canon::put(v, "no_control", enc(c, f.no_control));
+    if (!f.run_through.empty()) canon::put(v, "run_through", enc(c, f.run_through));
+    if (f.lamps.empty()) return;
+    Value lamps = canon::object();
+    for (const auto& [signal, fault] : f.lamps) canon::put(lamps, c.in.at(signal).key, enc(c, fault));
+    canon::put(v, "lamps", std::move(lamps));
+}
+HistoryFaults faults_from(Ctx& c, const Value& v) {
+    HistoryFaults f;
+    if (const Value* m = v.find("no_control")) dec(c, *m, f.no_control);
+    if (const Value* m = v.find("run_through")) dec(c, *m, f.run_through);
+    if (const Value* m = v.find("lamps"); m && m->is_object())
+        for (const auto& [key, fault] : m->members) {
+            const auto signal = c.in.signal(key);
+            if (signal == SignalId::none) {
+                c.fail(trf("«%s» is not on this line (%s)", key.c_str(), fault.where().c_str()));
+                continue;
+            }
+            dec(c, fault, f.lamps.emplace_back(signal, LampFault::none).second);
+        }
+    return f;
+}
+
+constexpr Names<5> setting_names{"rules", "dnc", "control", "compound", "points"};
+
+void put_setting(Ctx& c, Value& v, const WorldSetting& s) {
+    using K = WorldSetting::Kind;
+    canon::put(v, "set", canon::text(std::string(setting_names[static_cast<std::size_t>(s.kind)])));
+    if (s.station != StationId::none) canon::put(v, "station", enc(c, s.station));
+    if (s.kind == K::points) canon::put(v, "switch", enc(c, s.sw));
+    if (s.kind == K::control) {
+        canon::put(v, "control", enc(c, s.control));
+        canon::put(v, "user", canon::number(s.user));
+    } else {
+        canon::put(v, "on", canon::boolean(s.on));
+    }
+}
+WorldSetting setting_from(Ctx& c, const Value& v) {
+    WorldSetting s;
+    const auto name = canon::string(v.find("set"));
+    const auto it = std::find(setting_names.begin(), setting_names.end(), name);
+    if (it == setting_names.end()) c.fail(trf("an unknown word «%s» (%s)", name.c_str(), v.where().c_str()));
+    else s.kind = static_cast<WorldSetting::Kind>(it - setting_names.begin());
+    if (const Value* m = v.find("station")) dec(c, *m, s.station);
+    if (const Value* m = v.find("switch")) dec(c, *m, s.sw);
+    if (const Value* m = v.find("control")) dec(c, *m, s.control);
+    s.user = static_cast<std::uint32_t>(canon::integer(v.find("user")));
+    s.on = canon::flag(v.find("on"));
+    using K = WorldSetting::Kind;
+    if ((s.kind == K::dnc || s.kind == K::control || s.kind == K::compound) && s.station == StationId::none)
+        c.fail(trf("a setting names no station (%s)", v.where().c_str()));
+    return s;
+}
+
+void put_lights(Ctx& c, Value& v, const HistoryLights& l) {
+    canon::put(v, "signal", enc(c, l.signal));
+    canon::put(v, "lights", canon::text(lights_key(l.game.lights)));
+    Out o{c};
+    fields(o, const_cast<GameSignal&>(l.game));
+    for (auto& member : o.v.members) v.members.push_back(std::move(member));
+}
+HistoryLights lights_from_value(Ctx& c, const Value& v) {
+    HistoryLights l;
+    if (const Value* m = v.find("signal")) dec(c, *m, l.signal);
+    In in{c, v};
+    fields(in, l.game);
+    l.game.lights = lights_from(canon::string(v.find("lights")));
+    return l;
+}
+void put_case(Ctx& c, Value& v, const HistoryCase& one) {
+    canon::put(v, one.over ? "case_end" : "case", canon::number(one.number));
+    canon::put(v, "signal", enc(c, one.signal));
+    if (one.over) return;
+    canon::put(v, "difference", canon::text(key_of(one.difference)));
+    canon::put(v, "cause", canon::text(one.cause));
+    canon::put(v, "game", canon::text(lights_key(one.game)));
+    canon::put(v, "native", enc(c, one.native));
+    if (one.by_code) canon::put(v, "by_code", canon::boolean(true));
+}
+HistoryCase case_from(Ctx& c, const Value& v) {
+    HistoryCase one;
+    one.over = v.find("case_end") != nullptr;
+    one.number = static_cast<std::uint32_t>(canon::integer(v.find(one.over ? "case_end" : "case")));
+    if (const Value* m = v.find("signal")) dec(c, *m, one.signal);
+    if (one.over) return one;
+    one.difference = difference_from(canon::string(v.find("difference")));
+    one.cause = canon::string(v.find("cause"));
+    one.game = lights_from(canon::string(v.find("game")));
+    if (const Value* m = v.find("native")) dec(c, *m, one.native);
+    one.by_code = canon::flag(v.find("by_code"));
+    return one;
+}
+
+} // namespace
+
+Value history_value(const HistoryRecord& r) {
+    const auto& in = *r.infra;
+    Ctx c{in, {}};
+    Value v = canon::object();
+    canon::put(v, "rules", canon::number(r.rules));
+    canon::put(v, "infra", canon::text(in.hash));
+    if (r.cut_short) canon::put(v, "cut_short", canon::boolean(true));
+    HistoryPeople people;
+    Value base = canon::object();
+    canon::put(base, "tick", canon::number(static_cast<double>(r.base.tick())));
+    canon::put(base, "start_s", canon::number(static_cast<double>(r.base.start_s)));
+    canon::put(base, "world", world_value(*r.base.world, in));
+    Value trains = canon::array();
+    for (const auto& t : r.base.field.trains) {
+        // A train that comes, all of it.
+        HistoryTrain whole_one{.train = t.extent.train, .part = t.part, .head = t.extent.edges, .number = t.extent.number, .kind = t.extent.kind,
+                               .dir = t.extent.dir, .standing = t.extent.standing, .certain = t.extent.certain};
+        for (std::size_t i = 0; i < t.extent.covers.size(); ++i) {
+            const auto& cover = t.extent.covers[i];
+            if (cover[0] == 0 && t.extent.edges[i] < in.edges.size() && cover[1] == in.edges[t.extent.edges[i]].length_mm) continue;
+            whole_one.covers.push_back({static_cast<std::uint16_t>(i), cover[0], cover[1]});
+        }
+        trains.items.push_back(train_value(whole_one, people));
+    }
+    canon::put(base, "trains", std::move(trains));
+    Value faults = canon::object();
+    put_faults(c, faults, r.base.field.faults);
+    if (!faults.members.empty()) canon::put(base, "faults", std::move(faults));
+    Value lights = canon::array();
+    for (const auto& l : r.base.lights) {
+        Value one = canon::object();
+        put_lights(c, one, l);
+        lights.items.push_back(std::move(one));
+    }
+    canon::put(base, "lights", std::move(lights));
+    if (!r.base.cases.empty()) {
+        Value cases = canon::array();
+        for (const auto& one : r.base.cases) {
+            Value o = canon::object();
+            put_case(c, o, one);
+            cases.items.push_back(std::move(o));
+        }
+        canon::put(base, "cases", std::move(cases));
+    }
+    canon::put(v, "base", std::move(base));
+    Value inputs = canon::array();
+    for (const auto& input : r.inputs) {
+        Value one = canon::object();
+        canon::put(one, "tick", canon::number(static_cast<double>(input.tick)));
+        Value what;
+        if (const auto* command = std::get_if<Command>(&input.what)) {
+            canon::put(one, "id", canon::number(static_cast<double>(command->id)));
+            what = command_value(*command, in);
+        } else if (const auto* t = std::get_if<HistoryTrain>(&input.what)) {
+            what = train_value(*t, people);
+        } else if (const auto* f = std::get_if<HistoryFaults>(&input.what)) {
+            what = canon::object();
+            canon::put(what, "faults", canon::boolean(true));
+            put_faults(c, what, *f);
+        } else if (const auto* p = std::get_if<HistoryThrown>(&input.what)) {
+            what = canon::object();
+            Value plus = canon::array(), minus = canon::array();
+            for (const auto& [sw, to_minus] : p->points) (to_minus ? minus : plus).items.push_back(enc(c, sw));
+            canon::put(what, "thrown_plus", std::move(plus));
+            canon::put(what, "thrown_minus", std::move(minus));
+        } else {
+            what = canon::object();
+            put_setting(c, what, std::get<WorldSetting>(input.what));
+        }
+        for (auto& member : what.members) one.members.push_back(std::move(member));
+        inputs.items.push_back(std::move(one));
+    }
+    canon::put(v, "inputs", std::move(inputs));
+    Value seen = canon::array();
+    for (const auto& s : r.seen) {
+        Value one = canon::object();
+        canon::put(one, "tick", canon::number(static_cast<double>(s.tick)));
+        if (const auto* l = std::get_if<HistoryLights>(&s.what)) put_lights(c, one, *l);
+        else if (const auto* k = std::get_if<HistoryCase>(&s.what)) put_case(c, one, *k);
+        else canon::put(one, "clock", canon::number(static_cast<double>(std::get<HistoryClock>(s.what).start_s)));
+        seen.items.push_back(std::move(one));
+    }
+    canon::put(v, "seen", std::move(seen));
+    Value end = canon::object();
+    canon::put(end, "tick", canon::number(static_cast<double>(r.end)));
+    if (r.end_world) canon::put(end, "world", world_value(*r.end_world, in));
+    canon::put(v, "end", std::move(end));
+    return v;
+}
+
+std::string history_from(const Value& v, std::shared_ptr<const Infrastructure> infra, HistoryRecord& out) {
+    const auto& in = *infra;
+    Ctx c{in, {}};
+    if (!v.is_object()) return trf("the history is not an object (%s)", v.where().c_str());
+    HistoryRecord r;
+    r.rules = static_cast<int>(canon::integer(v.find("rules")));
+    if (const auto hash = canon::string(v.find("infra")); hash != in.hash)
+        return trf("the history is of another line (its track differs: %s, here %s)", hash.c_str(), in.hash.c_str());
+    r.cut_short = canon::flag(v.find("cut_short"));
+    const Value* base = v.find("base");
+    const Value* world = base ? base->find("world") : nullptr;
+    const Value* end = v.find("end");
+    if (!world || !end) return trf("the history has no beginning or no end (%s)", v.where().c_str());
+    std::string error;
+    r.base.world = world_from(*world, in, error);
+    if (!error.empty()) return error;
+    r.base.start_s = canon::integer(base->find("start_s"));
+    HistoryPeople people;
+    if (const Value* trains = base->find("trains"); trains && trains->is_array())
+        for (const auto& one : trains->items) {
+            const auto t = train_from(one, people);
+            HistoryField::Train train{t.part, {}};
+            auto& e = train.extent;
+            e.train = t.train;
+            e.number = t.number;
+            e.kind = t.kind;
+            e.dir = t.dir;
+            e.standing = t.standing;
+            e.certain = t.certain;
+            e.edges = t.head;
+            if (!t.covers.empty()) {
+                for (const auto edge : e.edges) e.covers.push_back({0, edge < in.edges.size() ? in.edges[edge].length_mm : 0});
+                for (const auto& cover : t.covers)
+                    if (cover.at < e.covers.size()) e.covers[cover.at] = {cover.low_mm, cover.high_mm};
+            }
+            r.base.field.trains.push_back(std::move(train));
+        }
+    if (const Value* faults = base->find("faults")) r.base.field.faults = faults_from(c, *faults);
+    if (const Value* lights = base->find("lights"); lights && lights->is_array())
+        for (const auto& one : lights->items) r.base.lights.push_back(lights_from_value(c, one));
+    if (const Value* cases = base->find("cases"); cases && cases->is_array())
+        for (const auto& one : cases->items) r.base.cases.push_back(case_from(c, one));
+    if (const Value* inputs = v.find("inputs"); inputs && inputs->is_array())
+        for (const auto& one : inputs->items) {
+            HistoryInput input;
+            input.tick = static_cast<Tick>(canon::integer(one.find("tick")));
+            if (one.find("cmd")) {
+                Command command;
+                if (auto wrong = command_from(one, in, command); !wrong.empty()) return wrong;
+                command.id = static_cast<std::uint64_t>(canon::integer(one.find("id")));
+                input.what = std::move(command);
+            } else if (one.find("train")) {
+                input.what = train_from(one, people);
+            } else if (one.find("faults")) {
+                input.what = faults_from(c, one);
+            } else if (one.find("thrown_plus")) {
+                HistoryThrown thrown;
+                std::vector<SwitchId> list;
+                for (const bool minus : {false, true}) {
+                    if (const Value* m = one.find(minus ? "thrown_minus" : "thrown_plus")) dec(c, *m, list);
+                    for (const auto sw : list) thrown.points.emplace_back(sw, minus);
+                    list.clear();
+                }
+                input.what = std::move(thrown);
+            } else if (one.find("set")) {
+                input.what = setting_from(c, one);
+            } else {
+                return trf("a line of the history is not known (%s)", one.where().c_str());
+            }
+            r.inputs.push_back(std::move(input));
+        }
+    if (const Value* seen = v.find("seen"); seen && seen->is_array())
+        for (const auto& one : seen->items) {
+            HistorySeen s;
+            s.tick = static_cast<Tick>(canon::integer(one.find("tick")));
+            if (one.find("lights")) s.what = lights_from_value(c, one);
+            else if (one.find("case") || one.find("case_end")) s.what = case_from(c, one);
+            else if (const Value* clock = one.find("clock")) s.what = HistoryClock{canon::integer(clock)};
+            else continue; // of a newer program: only seen, the state does not depend on it
+            r.seen.push_back(std::move(s));
+        }
+    if (!c.error.empty()) return c.error;
+    r.end = static_cast<Tick>(canon::integer(end->find("tick")));
+    if (const Value* m = end->find("world")) {
+        r.end_world = world_from(*m, in, error);
+        if (!error.empty()) return error;
+    }
+    if (r.end < r.base.tick()) return trf("the history has no beginning or no end (%s)", v.where().c_str());
+    const auto by_tick = [](const auto& a, const auto& b) { return a.tick < b.tick; };
+    std::stable_sort(r.inputs.begin(), r.inputs.end(), by_tick);
+    std::stable_sort(r.seen.begin(), r.seen.end(), by_tick);
+    r.infra = std::move(infra);
+    out = std::move(r);
     return {};
 }
 

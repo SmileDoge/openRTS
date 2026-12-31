@@ -865,6 +865,31 @@ if(TARGET openrts_signalling_sim)
     target_link_libraries(openrts_signalling_graph_test PRIVATE openrts_signalling_sim openrts_text)
     target_compile_definitions(openrts_signalling_graph_test PRIVATE OPENRTS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
     add_test(NAME openrts.signalling_graph COMMAND openrts_signalling_graph_test)
+    # The last minutes of a line, played again to the same state byte for byte
+    # (signalling/history.hpp); with a game folder, on Kuban with trains.
+    add_executable(openrts_signalling_history_test signalling_history_test.cpp)
+    openrts_configure_target(openrts_signalling_history_test)
+    target_link_libraries(openrts_signalling_history_test PRIVATE openrts_signalling_sim openrts_text)
+    target_compile_definitions(openrts_signalling_history_test PRIVATE OPENRTS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+    add_test(NAME openrts.signalling_history COMMAND openrts_signalling_history_test)
+    if(TARGET openrts_signalling_route AND TARGET openrts_server)
+        target_link_libraries(openrts_signalling_history_test PRIVATE openrts_server openrts_signalling_route openrts_simulation openrts_formats openrts_core)
+        target_compile_definitions(openrts_signalling_history_test PRIVATE OPENRTS_WITH_ROUTES=1)
+        if(OPENRTS_TEST_ROOT)
+            add_test(NAME openrts.content.signalling_history COMMAND openrts_signalling_history_test "${OPENRTS_TEST_ROOT}")
+        endif()
+    endif()
+    # The tests made of cases (signalling/signal_test.hpp): one signal at one moment, on grounds. The repository's
+    # are of the learning station; those made of the installed routes' cases are other people's maps and lie in a
+    # developer's own folder: here, or in the environment's OPENRTS_SIGNAL_CASES. None: that one is skipped.
+    set(OPENRTS_SIGNAL_CASES "" CACHE PATH "Folder of a developer's own signalling tests, made of the installed routes' cases")
+    add_executable(openrts_signalling_case_test signalling_case_test.cpp)
+    openrts_configure_target(openrts_signalling_case_test)
+    target_link_libraries(openrts_signalling_case_test PRIVATE openrts_signalling openrts_core openrts_text)
+    target_compile_definitions(openrts_signalling_case_test PRIVATE OPENRTS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+    add_test(NAME openrts.signalling_cases COMMAND openrts_signalling_case_test)
+    add_test(NAME openrts.signalling_cases_own COMMAND openrts_signalling_case_test "${OPENRTS_SIGNAL_CASES}")
+    set_tests_properties(openrts.signalling_cases_own PROPERTIES SKIP_RETURN_CODE 77)
 endif()
 
 # A console's bells (dispatch/sounds.hpp): when the approach bell and the

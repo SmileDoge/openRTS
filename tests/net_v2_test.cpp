@@ -547,6 +547,16 @@ void tapes() {
     check(!decode_tape_part(encode(TapePart{.tape = 1, .total = 5, .offset = 3, .data = "abc"})), "tape_part: past its total is not read");
     check(!decode_tape_part(encode(TapePart{.tape = 1, .total = 5, .offset = 6})), "tape_part: beginning past its total is not read");
     check(!decode_tape_part(encode(TapePart{.total = 5, .data = "abc"})), "tape_part: without its number is not read");
+    {
+        const auto report = decode_signal_report(encode(SignalReport{.item = 70'000, .words = "не тот", .expected = "yellow"}));
+        check(signal_reports_revision == 8 && report && report->item == 70'000 && report->words == "не тот" && report->expected == "yellow", "signal_report: there and back");
+        using S = SignalAnswer::State;
+        for (const auto& m : {SignalAnswer{}, SignalAnswer{.state = S::taken, .text = "Ч2"}, SignalAnswer{.state = S::refused, .text = "рано"}}) {
+            const auto back = decode_signal_answer(encode(m));
+            check(back && back->state == m.state && back->text == m.text, "signal_answer: there and back");
+        }
+        check(message_name(46) == "signal_report" && message_name(47) == "signal_answer", "their names");
+    }
     using State = TapeAnswer::State;
     for (const auto& m : {TapeAnswer{.tape = 1, .next = 32'768}, TapeAnswer{.tape = 2, .state = State::taken, .next = 7},
                           TapeAnswer{.tape = 9, .state = State::decoded, .text = "{ violations: 2 }"}, TapeAnswer{.tape = 4, .state = State::refused, .text = "нет места"}}) {

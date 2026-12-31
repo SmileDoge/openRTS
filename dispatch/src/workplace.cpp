@@ -3,6 +3,8 @@
 
 #include <openrts/dispatch/workplace.hpp>
 
+#include "case_desk.hpp"
+
 #include <openrts/core/json5.hpp>
 #include <openrts/dispatch/desk.hpp>
 #include <openrts/dispatch/line_desk.hpp>
@@ -207,6 +209,7 @@ struct Workplace::Impl {
     std::string graph_train; // the train last chosen on the graph
     std::uint64_t graph_note = 0; // ... and the mark last clicked there (GraphDesk::note_serial)
     std::unique_ptr<dispatch::SelectorDesk> selector;
+    dispatch::CaseDesk cases; // the cases of wrong signals: reported, fetched, looked at
     sg::Role role = sg::Role::dsp;
     sg::StationId station = sg::StationId::none; // the ДСП's seat, or the station the ДНЦ has opened
 
@@ -310,7 +313,64 @@ struct Workplace::Impl {
         d->real_line = real_line();
         if (!line->stations[ix(id)].shapes.empty()) d->shapes = &line->stations[ix(id)].shapes;
         d->hint_ends = hint_ends;
+        d->can_report = takes_cases();
         return d;
+    }
+
+    // --- The cases of wrong signals (case_desk.hpp)
+
+    // The server on a real route's line keeps them, from the wire's level 11 on.
+    [[nodiscard]] bool takes_cases() const {
+        return remote && on_line && real_line() && client && client->hello().knows(11) && server && server->state() == ServerConnection::State::up;
+    }
+    [[nodiscard]] dispatch::CaseDesk::Host case_host() {
+        dispatch::CaseDesk::Host host;
+        host.line = line;
+        host.remote = takes_cases() ? remote.get() : nullptr;
+        host.client = client.get();
+        host.station = station;
+        host.records = records;
+        host.trainer = !embedded;
+        host.line_of = [this](const std::string& hash) -> std::shared_ptr<const sim::Line> {
+            if (local_line && local_line->infra->hash == hash) return local_line;
+            for (const auto& choice : lines)
+                if (auto loaded = sim::load_line(choice.file); loaded.ok() && loaded.line->infra->hash == hash) return loaded.line;
+            return nullptr;
+        };
+        if (options.routes.open && route_root[0] != 0)
+            host.build = [open = options.routes.open, root = path_of(route_root)](const std::string& route) {
+                std::string note;
+                return open(root, route, note);
+            };
+        return host;
+    }
+    // «Продолжить в тренажёре»: the simulator of this process on a copy of the line, from the moment looked at.
+    void go_on(dispatch::CaseReview::GoOn on) {
+        if (on_line) disconnect();
+        playing.clear();
+        next_input = 0;
+        adopt(on.simulator->line_ptr(), false);
+        on_route.clear();
+        role = sg::Role::dsp;
+        const auto at = infra().station(on.station);
+        station = at != sg::StationId::none ? at : static_cast<sg::StationId>(0);
+        paused = true;
+        speed = 1;
+        // The seats were people's of the server: this station is the person's now, the others are the automation's.
+        for (std::size_t i = 0; i < infra().stations.size(); ++i) {
+            sim::SimAction a;
+            a.kind = sim::SimAction::Kind::set_control;
+            a.object = infra().stations[i].name;
+            const bool own = static_cast<sg::StationId>(i) == station;
+            a.control = own ? sg::Control::dsp : sg::Control::nobody;
+            a.user = own ? sim::player_user : 0;
+            on.simulator->act(std::move(a));
+        }
+        const std::string from = on.from;
+        start(std::move(on.simulator));
+        steps = 1; // the seats' actions take a tick
+        cases.close_review();
+        say(trf("A copy goes on from %s. It stands: «Продолжить» or a step runs it. A train that stood is held; where on its section a train was, and its stops, are not known.", from.c_str()), Tone::ok);
     }
 
     // This console's seat: a ДСП at a station, or the ДНЦ. A new session, as a console that has just connected.
@@ -1039,8 +1099,12 @@ struct Workplace::Impl {
             say(trf("Cannot read %s", utf8(file).c_str()), Tone::error);
             return false;
         }
-        const auto parsed = core::json5::parse(*text);
         const std::string name = utf8(file.filename());
+        if (dispatch::CaseDesk::looks_like_case(*text)) {
+            cases.look(*text, name);
+            return true;
+        }
+        const auto parsed = core::json5::parse(*text);
         // A file of another of the trainer's lines: that line is taken with it. One of no line
         // known here is read on this one, which says how its track differs.
         auto on = line;
@@ -1370,6 +1434,8 @@ struct Workplace::Impl {
         ImGui::DockBuilderFinish(dockspace);
     }
 
+    double frame_dt = 0.0;    // this frame's real time
+    bool case_shown = false;  // a case was looked at a frame ago
     bool leave_asked = false; // «Отключиться» of the menu: done after the frame's windows
 
     bool menu_bar() {
@@ -1398,6 +1464,9 @@ struct Workplace::Impl {
             if (!embedded) ImGui::Separator();
             if (ImGui::MenuItem(tr("Save a recording"), nullptr, false, simulator || client)) save(false);
             if (ImGui::MenuItem(tr("Save a snapshot"), nullptr, false, simulator || client)) save(true);
+            ImGui::Separator();
+            if (ImGui::MenuItem(tr("Report a wrong signal…"), nullptr, false, takes_cases())) cases.report({});
+            if (ImGui::MenuItem(tr("Wrong signals: the cases…"))) cases.show_list();
             ImGui::Separator();
             if (embedded) {
                 if (ImGui::MenuItem(tr("A seat on the line..."), nullptr, false, on_line && client)) picker_open = true;
@@ -2523,7 +2592,10 @@ struct Workplace::Impl {
         }
         // The game's keys are the consoles' only while one of their windows has the focus.
         if (embedded) set_keys_enabled(keyboard && shown);
+        // ... nor while a case is looked at: Space and the arrows are its own.
+        else set_keys_enabled(!cases.focused());
         update(time, dt, still);
+        frame_dt = dt;
         if (embedded && !shown) {
             keyboard = false;
             // The windows stay docked while the host is hidden: a dock space left out of a frame turns into
@@ -2565,6 +2637,8 @@ struct Workplace::Impl {
         const bool script_ready = server || on_line ? !simulator && client && client->mirror.valid : true;
         if (script_wait > 0) {
             --script_wait;
+        } else if (frames >= 6 && script_at < script.size() && script[script_at].starts_with("case.") && cases.busy()) {
+            // An answer of the server's, a case being read: the script waits for it.
         } else if (time < script_until) {
             // "sleep:1.5": real seconds, for a capture with other consoles on the same server.
         } else if (frames >= 6 && script_at < script.size() && script_ready) {
@@ -2583,6 +2657,8 @@ struct Workplace::Impl {
                 set_time(speed, token != "pause:0", 0);
             } else if (token.starts_with("sim.")) {
                 scripted(token.substr(4));
+            } else if (token.starts_with("case.")) {
+                cases.perform(case_host(), token.substr(5));
             } else if (token.starts_with("panel:")) {
                 // panel:<trains, journal, protocol, legend or mini>:<0 or 1>, as «Вид» has them
                 auto& shown = dispatch::panels();
@@ -2694,6 +2770,15 @@ struct Workplace::Impl {
         timetable.update(*client, on_line ? nullptr : simulator.get());
     }
 
+    // The cases' windows; the trainer going on from one of them takes the line's place.
+    void case_windows(const double time, const bool still) {
+        // The trainer's own time stands while a case is looked at; a server's runs on.
+        if (simulator && cases.reviewing() && !case_shown) paused = true;
+        case_shown = cases.reviewing();
+        cases.draw(case_host(), fonts, time, frame_dt, still);
+        if (auto on = cases.take_go_on()) go_on(std::move(*on));
+    }
+
     bool draw(const double time, const bool still) {
         bool open = true;
         if (embedded) {
@@ -2775,6 +2860,7 @@ struct Workplace::Impl {
             seat_picker();
             if (windows_serial == before && !embedded) connect_window();
             help_window();
+            if (windows_serial == before) case_windows(time, still);
             return open;
         }
 
@@ -2832,6 +2918,13 @@ struct Workplace::Impl {
         if (!embedded) connect_window();
         if (windows_serial == before && !embedded) route_window();
         if (windows_serial == before) seat_picker();
+        if (windows_serial == before) {
+            if (desk) {
+                desk->can_report = takes_cases();
+                if (!desk->report_asked.empty()) cases.report(std::exchange(desk->report_asked, {}));
+            }
+            case_windows(time, still);
+        }
         if (windows_serial != before) {
             seat_asked.reset();
             return open;
@@ -3002,8 +3095,14 @@ std::unique_ptr<Workplace> Workplace::open(const WorkplaceOptions& options, cons
         }
         if (id != sg::StationId::none) impl->station = id;
     }
-    if (options.play.empty()) {
+    // A case is looked at over the usual line.
+    const bool play_case = !options.play.empty() && [&] {
+        const auto text = read_file(path_of(options.play));
+        return text && dispatch::CaseDesk::looks_like_case(*text);
+    }();
+    if (options.play.empty() || play_case) {
         impl->start(std::make_unique<sim::Simulator>(impl->line, impl->line->scenario));
+        if (play_case) (void)impl->open_file(path_of(options.play), 0, false);
     } else if (!impl->open_file(path_of(options.play), options.until, options.until != 0, options.seat.empty())) {
         error = impl->message;
         return nullptr;

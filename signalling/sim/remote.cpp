@@ -33,6 +33,7 @@ struct RemoteLink::Impl {
     diagram::CrossingStates crossings;
     std::optional<DestinationOffer> destinations;
     std::vector<TrainPapers> papers; // not yet taken
+    std::vector<CaseAnswer> case_answers;
     bool seat_pending = false;
     std::string seat_refusal;
     wire::Seated seat;
@@ -198,6 +199,12 @@ void RemoteLink::pump() {
             break;
         }
         case T::papers: {
+            if (is_case_message(text)) {
+                CaseAnswer answer;
+                if (case_answer_from(text, answer).empty()) m.case_answers.push_back(std::move(answer));
+                else ++m.counts.broken;
+                break;
+            }
             TrainPapers papers;
             if (papers_from(text, papers).empty()) m.papers.push_back(std::move(papers));
             else ++m.counts.broken;
@@ -306,6 +313,14 @@ void RemoteLink::ask_papers(const PapersAsk& ask) {
 
 std::vector<TrainPapers> RemoteLink::take_papers() {
     return std::exchange(impl_->papers, {});
+}
+
+void RemoteLink::ask_case(const CaseAsk& ask) {
+    impl_->send(wire::Type::papers, case_ask_text(ask));
+}
+
+std::vector<CaseAnswer> RemoteLink::take_cases() {
+    return std::exchange(impl_->case_answers, {});
 }
 
 void RemoteLink::ask_seat(const wire::SeatAsk& ask) {

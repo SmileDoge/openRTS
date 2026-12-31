@@ -926,6 +926,10 @@ void Desk::act(const std::string& action) {
         *c = static_cast<int>(std::strtol(end + 1, &end, 10));
         return end && *end == 0;
     };
+    if (const auto key_of_signal = after("desk.report:")) {
+        report_asked = *key_of_signal;
+        return;
+    }
     if (action == "desk.accept:1") return send(sg::AcceptControl{station_, true});
     if (action == "desk.accept:0") return send(sg::AcceptControl{station_, false});
     if (action == "desk.request:1") return send(sg::RequestControl{station_, true});
@@ -1517,6 +1521,7 @@ void Desk::build_hint() {
     console.hint_lead.clear();
     console.hint_items.clear();
     console.hint_tone = Tone::info;
+    if (view_only) return;
     const auto strip = [&](std::string lead, std::string text, const Tone tone) {
         console.hint_lead = std::move(lead);
         console.hint = std::move(text);
@@ -1930,6 +1935,7 @@ void Desk::build_object() {
                      : s.shown == sg::Aspect::off     ? Chip{tr("dark"), Tone::error, ""}
                      : open ? Chip{trf("open: %s", aspect_text(s.shown)), s.shown == sg::Aspect::green ? Tone::ok : Tone::warn, ""}
                             : Chip{tr("closed (a signal)"), Tone::neutral, ""};
+        if (view_only) panel.chip.reset(); // said over the panel already, by both signallings
         prop(tr("Kind"), trf("%s, %s", signal_kind_text(g), g.dir > 0 ? tr("odd (a direction)") : tr("even (a direction)")));
         prop(tr("Aspect"), shown_text(g, s.shown), open ? Tone::warn : Tone::normal);
         if (const auto* inst = instance_from(id, true)) {
@@ -1958,7 +1964,7 @@ void Desk::build_object() {
         if (s.blocked) prop(tr("Blocking"), tr("blocked: no route from it"), Tone::blocked);
         if (s.fault != sg::LampFault::none)
             prop(tr("Fault"), s.fault == sg::LampFault::red ? tr("the red lamp has burnt out") : tr("a permissive lamp has burnt out"), Tone::error);
-        if (!g.lenses.empty()) {
+        if (!g.lenses.empty() && !view_only) { // (the review draws both signallings' lights itself)
             Block heading;
             heading.kind = "heading";
             heading.text = tr("Lights on site");
@@ -1968,6 +1974,13 @@ void Desk::build_object() {
             lights.lenses = sg::lenses_shown(in, id);
             diagram::aspect_lenses(aspect_of(s.shown), lights.lenses, lights.lit, lights.flashing);
             more.push_back(std::move(lights));
+        }
+        if (can_report && !view_only) {
+            Block row;
+            row.kind = "buttons";
+            row.per_row = 1;
+            row.items.push_back(button(tr("Report a wrong signal…"), "desk.report:" + k));
+            more.push_back(std::move(row));
         }
         break;
     }
@@ -2103,7 +2116,7 @@ void Desk::build_object() {
     }
     panel.blocks.push_back(std::move(props));
     for (auto& b : more) panel.blocks.push_back(std::move(b));
-    const auto list = acts(pick);
+    const auto list = view_only ? std::vector<Act>{} : acts(pick);
     if (!list.empty()) {
         Block heading;
         heading.kind = "heading";
@@ -2191,6 +2204,7 @@ void Desk::build(const double time) {
         c.title = semi ? whole ? trf("Stretch %s (semi-automatic block)", stretch.name.c_str()) : trf("Stretch %s", stretch.name.c_str())
                        : trf("Stretch %s (automatic block on each track)", stretch.name.c_str());
         c.right = right;
+        c.buttons = !view_only;
         // The way to a works or a depot (StationCut::access) has no direction to change and no consent to give, so no
         // row (found 2026-12-29: Немцово's «Перегон Немцово — конец линии» listed «п/п Мебельный комбинат» and
         // «п/п ООО» as tracks III and IV): no arrows over it on the diagram, and no entry signal at either end. An
@@ -2218,8 +2232,8 @@ void Desk::build(const double time) {
             const std::string ids = std::to_string(ix(id)) + ":" + std::to_string(k);
             row.change_action = "desk.dir:" + ids;
             row.consent_action = "desk.consent:" + ids + ":1";
-            row.can_change = row.receiving && row.pending.empty();
-            row.can_consent = row.pending == "consent";
+            row.can_change = !view_only && row.receiving && row.pending.empty();
+            row.can_consent = !view_only && row.pending == "consent";
             if (pending_.command) {
                 const auto* change = std::get_if<sg::ChangeDirection>(&*pending_.command);
                 const auto* consent = std::get_if<sg::GiveConsent>(&*pending_.command);
@@ -2285,12 +2299,14 @@ void Desk::build(const double time) {
                 } else {
                     staff.text = trf("key-staff of track %s: withdrawn %s at %s", track_name.c_str(), at.c_str(), in.at(way.station).name.c_str());
                 }
+                if (view_only) staff.button.clear();
                 c.keys.push_back(std::move(staff));
             } else if (entry != sg::SignalId::none && sg::beyond_kind(in, st, entry) == sg::BeyondKind::staff) {
                 StretchKey staff;
                 staff.text = trf("key-staff of track %s: in its instrument", track_name.c_str());
                 staff.button = tr("Withdraw the key-staff…");
                 staff.action = "desk.directive:10";
+                if (view_only) staff.button.clear();
                 c.keys.push_back(std::move(staff));
             }
         }
@@ -2503,6 +2519,18 @@ void Desk::perform(const std::string& action) {
     } else {
         act(action);
     }
+}
+
+void Desk::look(const Fonts& fonts, const double time, const bool still) {
+    build(time);
+    console.actions.clear();
+    station_diagram(console, fonts, time, still);
+    if (console.interaction.clicked && console.interaction.clicked->kind != diagram::PickKind::variant) selected_ = *console.interaction.clicked;
+}
+
+void Desk::look_object(const Fonts& fonts, const double time, const bool still) {
+    build_object();
+    object_panel(console, fonts, time, still);
 }
 
 void Desk::draw(const Fonts& fonts, const double time, const bool bar) {

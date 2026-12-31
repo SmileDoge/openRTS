@@ -9,6 +9,7 @@
 //   openrts_signalling_server_test <game folder> <route> [<stretch>]   the stretches' report (stretch_report)
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <deque>
@@ -17,6 +18,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <openrts/core/core.hpp>
@@ -27,7 +29,9 @@
 #include <openrts/server/server_route.hpp>
 #include <openrts/server/signalling_route_host.hpp>
 #include <openrts/server/transport.hpp>
+#include <openrts/signalling/case_file.hpp>
 #include <openrts/signalling/chain.hpp>
+#include <openrts/signalling/history.hpp>
 #include <openrts/signalling/route_line.hpp>
 #include <openrts/signalling/sim/remote.hpp>
 #include <openrts/signalling/sim/room.hpp>
@@ -1528,6 +1532,105 @@ void run(const std::filesystem::path& root) {
     std::cout << "signalling server: " << host->command({"signalling"}) << '\n';
     const auto snapshot = host->command({"signalling", "snapshot"});
     check(snapshot.find("snapshot-") != std::string::npos, "the snapshot is written: " + snapshot);
+    // The line's last minutes: whatever was done above, played again they come to the same state; a wrong
+    // signal reported from a console and from a cab is a file, with what stood there then.
+    {
+        const auto record = host->history().record();
+        const auto differs = sg::repeat_difference(record);
+        std::string lines;
+        for (const auto& line : differs) lines += "\n      " + line;
+        check(differs.empty(), "the line's history played again comes to the same state" + lines);
+        const auto size = host->history().size();
+        std::cout << "signalling server: the history: " << static_cast<double>(size.to - size.from) * 0.1 << " s, " << size.bytes / 1024 << " KB, " << size.inputs << " inputs, "
+                  << size.seen << " seen\n";
+        check(size.to - size.from >= 3000 || size.from == 0, "five minutes are kept");
+        std::cout << "signalling server: " << host->command({"signalling", "history"}) << '\n';
+        const auto before = rig.log.size();
+        (void)host->command({"signalling", "history", "check"});
+        const auto until = [&](const std::string& part) {
+            for (int i = 0; i < 4000 && !rig.logged(part, before); ++i) {
+                rig.step(0.01);
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            }
+            return rig.logged(part, before);
+        };
+        check(until("the same state byte for byte"), "the console's check says so too");
+        Console console(77, "Диспетчер Секретный");
+        console.attach(*host);
+        const auto talk = [&](const auto& done) {
+            for (int i = 0; i < 4000 && !done(); ++i) {
+                console.pump(*host);
+                rig.step(0.01);
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+        };
+        talk([&] { return console.link.line() != nullptr; });
+        std::vector<sg::CaseAnswer> answers;
+        const auto ask = [&](const sg::CaseAsk& what) {
+            answers.clear();
+            console.link.ask_case(what);
+            talk([&] {
+                for (auto& a : console.link.take_cases()) answers.push_back(std::move(a));
+                return !answers.empty();
+            });
+            return answers.empty() ? sg::CaseAnswer{.error = "no answer"} : answers.front();
+        };
+        using What = sg::CaseAsk::What;
+        std::string signal;
+        for (const auto& s : in.signals)
+            if (signal.empty() && s.kind == sg::SignalKind::entry && !s.wrong_track) signal = s.key;
+        // A route a player asks from his map: the interlocking's queue names him, a case does not.
+        std::optional<std::uint32_t> way;
+        if (ran_pick) {
+            const auto& r = in.at(ran_pick->route);
+            const auto stop = r.next_signal != sg::SignalId::none ? r.next_signal : r.end_signal;
+            const auto& items = host->line().binding.signal_items;
+            std::string result;
+            const server::GameServer::RouteOrigin origin(game, openrts::ui::trf("player %s from the map", "Машинист Тайный"));
+            way = game.set_free_route(items[ix(ran_pick->signal)], {items[ix(stop)]}, server::GameServer::RouteKind::train, result);
+            check(way.has_value(), "a player's route is asked: " + result);
+        }
+        rig.run(1.0);
+        const auto names = [](const sg::HistoryRecord& of) {
+            std::size_t count = 0;
+            for (const auto& input : of.inputs)
+                if (const auto* command = std::get_if<sg::Command>(&input.what))
+                    if (const auto* set = std::get_if<sg::SetRoute>(&command->body)) count += set->source.find("Тайный") != std::string::npos ? 1 : 0;
+            return count;
+        };
+        check(!way || names(host->history().record()) > 0, "the line's own history has his name with the route");
+        const auto written = ask({.what = What::report, .signal = signal, .words = "горит\nне тот", .expected = "yellow"});
+        check(written.error.empty() && written.file.starts_with("case-"), "a console's report is written down: " + written.error);
+        const auto again = ask({.what = What::report, .signal = signal, .words = "ещё раз"});
+        check(!again.error.empty(), "another at once is not taken");
+        const auto list = ask({.what = What::list});
+        check(list.cases.size() == 1 && list.cases.front().file == written.file && list.cases.front().signal == signal && list.cases.front().words == "горит не тот" &&
+                  list.cases.front().expected == "yellow" && list.cases.front().from == "console" && !list.cases.front().native.empty() && list.cases.front().bytes > 1000,
+              "it is in the list");
+        const auto file = ask({.what = What::open, .file = written.file});
+        sg::SignalCase one;
+        const auto error = sg::read_case(file.text, host->line().infra, one);
+        check(error.empty() && sg::repeat_difference(one.history).empty(), "it comes whole and plays to the same state: " + error);
+        check(console.link.line() && sg::read_case(file.text, console.link.line()->infra, one).empty() && sg::repeat_difference(one.history).empty(), "... on the console's own line too");
+        check(one.card.find("native") && one.card.find("game") && one.card.find("sections"), "both sides stand in it");
+        check(file.text.find("Секретный") == std::string::npos && file.text.find("Тайный") == std::string::npos, "nobody's name is in it");
+        if (way) {
+            std::string result;
+            (void)game.cancel_free_route(*way, result);
+        }
+        for (const auto& bad : {"../server.json5", "case-../../x.json5", "case-19990101-000000.json5", ""}) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            rig.run(4.0); // no oftener than once in three seconds
+            const auto none = ask({.what = What::open, .file = bad});
+            check(!none.error.empty() && none.text.empty(), std::string("no such file is given: ") + bad);
+        }
+        rig.run(4.0);
+        const auto now = ask({.what = What::history});
+        check(now.error.empty() && sg::read_case(now.text, host->line().infra, one).empty() && sg::repeat_difference(one.history).empty(), "the line's history comes and plays to the same state");
+        console.cable.up = false;
+        host->detach_console(77);
+        std::cout << "signalling server: a case is " << file.text.size() / 1024 << " KB\n";
+    }
     const auto [mean, longest] = host->step_ms();
     std::cout << "signalling server: a step of the interlocking " << mean << " ms on average, " << longest << " ms the longest\n";
     check(mean < 1.0, "the interlocking's step takes under a millisecond on average");

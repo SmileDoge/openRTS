@@ -113,6 +113,7 @@ struct StretchCells {
     std::vector<StretchTrack> tracks;
     std::vector<StretchKey> keys;
     bool right = false;
+    bool buttons = true; // false: only to look at
 };
 
 // One thing in a row of controls. kind: text, chip, train, button, toggle,

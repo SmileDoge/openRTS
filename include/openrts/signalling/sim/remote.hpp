@@ -15,6 +15,7 @@
 // console's mirror, session.hpp): it asks for a snapshot again, once, and
 // once more if none has come in three seconds of the line's time.
 
+#include <openrts/signalling/case_file.hpp>
 #include <openrts/signalling/sim/room.hpp>
 
 #include <cstdint>
@@ -71,6 +72,10 @@ public:
     // (signalling/train_papers.hpp); the server's answers since the last call.
     void ask_papers(const PapersAsk& ask);
     [[nodiscard]] std::vector<TrainPapers> take_papers();
+    // A wrong signal reported, the cases kept, one of them, the line's last minutes (signalling/case_file.hpp;
+    // a server of level 11); its answers since the last call.
+    void ask_case(const CaseAsk& ask);
+    [[nodiscard]] std::vector<CaseAnswer> take_cases();
 
     // A seat asked for; the answer comes later: session() is then the new
     // seat's, or seat_refusal() says why not.

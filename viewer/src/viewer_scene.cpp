@@ -96,6 +96,7 @@
 #include "track_control.hpp"
 #include "inspector.hpp"
 #include "desks.hpp"
+#include "signal_report.hpp"
 #include "tape_handin.hpp"
 #include "tape_view.hpp"
 #include "net_session.hpp"
@@ -696,6 +697,8 @@ public:
                         // A player's map: the trains' numbers and names as
                         // the server keeps them, nothing sent.
                         track_control_->set_network_actions({
+                            .report_signal = [this](const std::uint32_t object) { signal_report_.open(object); },
+                            .takes_signal_reports = [net = net_.get()] { return net->takes_signal_reports(); },
                             .train_names = [net = net_.get()](const std::uint64_t train) -> std::pair<std::string, std::string> {
                                 const auto id = net->server_train(train);
                                 if (!id) return {};
@@ -2585,6 +2588,27 @@ public:
         for (const auto& answer : net_->take_tape_answers()) tape_handin_.answer(answer, now);
         tape_handin_.step(now, net_->takes_tapes(), [this](const net::v2::TapePart& part) { return net_->send_tape_part(part); });
     }
+    // A signal that shows a wrong light, reported to the server (signal_report.hpp).
+    void draw_signal_report() const {
+        const bool takes = net_->takes_signal_reports();
+        train_->set_signal_report(takes && signals_ ? std::function<void()>([this] { signal_report_.open({}); }) : std::function<void()>());
+        for (const auto& answer : net_->take_signal_answers()) signal_report_.answer(answer);
+        if (!signals_) return;
+        const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        // OPENRTS_TEST_SIGNAL_REPORT=<s>[:<words>] (automated runs): the window opened so long after the first frame, the words (plain Latin) sent.
+        if (static const char* test = std::getenv("OPENRTS_TEST_SIGNAL_REPORT"); test && takes && !signal_report_tested_) {
+            if (signal_report_from_ == 0.0) signal_report_from_ = now;
+            if (now - signal_report_from_ >= std::atof(test)) {
+                signal_report_tested_ = true;
+                signal_report_.open({});
+                if (const std::string_view text = test; text.find(':') != std::string_view::npos) signal_report_.send_words(std::string(text.substr(text.find(':') + 1)));
+            }
+        }
+        const auto* train = train_->train();
+        signal_report_.draw(now, takes, signals_->system(), train && signals_->system() ? signals_->system()->positions_ahead(*train) : std::vector<simulation::SignalPosition>(),
+                            [this](const std::uint32_t object) { return signals_->object_name(object); },
+                            [this](const net::v2::SignalReport& report) { return net_->send_signal_report(report); });
+    }
     [[nodiscard]] std::optional<TapeRow> tape_row() const override {
         if (!net_ || !net_->takes_tapes() || !train_) return std::nullopt;
         if (train_->tape_rolling() && train_->tape_way() >= 100.0)
@@ -3393,6 +3417,7 @@ public:
             if (net_ && !net_->console())
                 if (const auto tape = tape_handin_.draw(takes, tape_trip_over_ > 3.0)) tape_view_.show(*tape);
         }
+        if (net_ && !net_->console() && train_) draw_signal_report();
         desks_.draw(train_ ? train_->cab_hands() : nullptr);
         // The game's HUD: not in the map editor's Edit tab.
         if (!editor_edit_) {
@@ -5160,6 +5185,9 @@ private:
     // Ctrl+F9: the tapes drawn as a speed recorder's paper.
     mutable TapeView tape_view_;
     mutable TapeHandIn tape_handin_;
+    mutable SignalReportWindow signal_report_;
+    mutable double signal_report_from_ = 0.0;
+    mutable bool signal_report_tested_ = false;
     double tape_trip_over_ = 0.0; // s he has had no train
     double tape_test_at_ = 0.0;
     // The player's own control desks: read here, at work in the train

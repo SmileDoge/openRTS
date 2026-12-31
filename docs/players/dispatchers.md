@@ -100,6 +100,12 @@ players' trains do not run on it yet. A dispatcher who joined such a
 server from the game opens the same workstation with the "АРМ ДСП / ДНЦ:
 открыть окно" button in the "Централизация (АРМ ДСП / ДНЦ)" window.
 
+**A signal shows a wrong light.** Choose it and press "Сообщить об ошибке
+СЦБ…". The server keeps a case: that signal and the last five minutes of the
+line. "Файл" → "Ошибки СЦБ: случаи…" lists them and opens one: every event,
+back and forward by a tenth of a second. The file can be sent to Discord: it
+has no names in it.
+
 The АРМ speaks Russian only, like the real ones.
 
 **Where to get it.** From the release after v0.74.2 on,

@@ -6,8 +6,10 @@
 
 #include <openrts/signalling/canonical.hpp>
 #include <openrts/signalling/chain.hpp>
+#include <openrts/signalling/history.hpp>
 #include <openrts/signalling/profile.hpp>
 #include <openrts/signalling/session.hpp>
+#include <openrts/signalling/signal_test.hpp>
 #include <openrts/signalling/sim/local_session.hpp>
 #include <openrts/signalling/sim/recording.hpp>
 #include <openrts/signalling/sim/room.hpp>
@@ -1635,6 +1637,8 @@ void test_semi_automatic(const std::shared_ptr<const sim::Line>& line, const std
     const auto block = [&](const Rig& rig) { return rig.st().stretches[ix(stretch)][0].block; };
     {
         Rig rig(line, scenario(true), "Ясеневая");
+        History history(rig.sim->world(), rig.sim->start_s(), {.keep = 1000000, .base_every = 1000000});
+        rig.sim->set_watcher(&history);
         rig.run(5);
         const auto early = rig.command(set());
         check(early.outcome == Outcome::refused && has(early, ReasonCode::no_consent), "no departure without the consent: " + rig.why(early));
@@ -1652,6 +1656,7 @@ void test_semi_automatic(const std::shared_ptr<const sim::Line>& line, const std
         check(route.outcome != Outcome::refused, "the departure is set by the consent: " + rig.why(route));
         for (int i = 0; i < 600 && block(rig) == LineBlock::consent; ++i) rig.run(1);
         check(block(rig) == LineBlock::sent && rig.said("пока станция Рябиновая не даст прибытие"), "the exit signal open, the stretch is closed");
+        const auto opened = rig.st().tick;
         check(has(rig.command(signal(east, BlockSignal::arrival), {}, 0, &there), ReasonCode::stretch_departure) || block(rig) != LineBlock::sent,
               "no arrival while the departure stands");
         for (int i = 0; i < 6000 && block(rig) == LineBlock::sent; ++i) rig.run(1);
@@ -1683,6 +1688,14 @@ void test_semi_automatic(const std::shared_ptr<const sim::Line>& line, const std
         check(has(rig.command(signal(west, BlockSignal::arrival)), ReasonCode::waits_arrival), "the arrival is given by the station that received");
         const auto arrival = rig.command(signal(east, BlockSignal::arrival), {}, 0, &there);
         check(arrival.outcome == Outcome::done && block(rig) == LineBlock::neutral, "the arrival frees the stretch: " + rig.why(arrival));
+        // The minutes of it are played again to the same state, and make a test of the exit signal.
+        rig.sim->set_watcher(nullptr);
+        const auto record = history.record();
+        check(repeat_difference(record).empty(), "a train by the semi-automatic block is played again the same");
+        SignalTest test;
+        test.grounds = "the exit opens by the neighbour's consent";
+        const auto error = make_signal_test(record, in.at(out).start, opened, test);
+        check(error.empty() && test.shown == Aspect::green, "a test is made of the exit signal: " + error + std::string(aspect_key(test.shown)));
     }
     {
         // The exit opened and closed again with no train: only the artificial arrival frees the stretch.

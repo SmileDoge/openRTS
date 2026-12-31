@@ -17,6 +17,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace openrts::signalling {
 
@@ -208,12 +209,18 @@ inline constexpr int rules_version = 27;
 // Reads it, finds the routes and finishes it (its hash is then the sender's, or the two
 // programs differ). The error; empty when `out` is the infrastructure.
 [[nodiscard]] std::string infrastructure_from(const core::json5::Value& value, std::shared_ptr<Infrastructure>& out);
+// The same with its routes and the links found with them (a test made of a case, signal_test.hpp): it is read again as
+// it stands, whatever way a later program derives a station and finds its routes.
+[[nodiscard]] core::json5::Value infrastructure_whole_value(const Infrastructure& infra);
+[[nodiscard]] std::string infrastructure_whole_from(const core::json5::Value& value, std::shared_ptr<Infrastructure>& out);
 
 // The text of a canonical value: one object a line where objects hold objects.
 [[nodiscard]] std::string canonical_text(const core::json5::Value& value);
 // xxh3-128 of a text, 32 hex digits.
 [[nodiscard]] std::string hash_text(std::string_view text);
 [[nodiscard]] std::string state_hash(const State& state, const Infrastructure& infra);
+// The lines of two canonical texts that differ: "- " what was, "+ " what is.
+[[nodiscard]] std::vector<std::string> text_difference(const std::string& before, const std::string& after, std::size_t limit = 40);
 
 // A command as a recording's line holds it: its objects by key.
 [[nodiscard]] core::json5::Value command_value(const Command& command, const Infrastructure& infra);

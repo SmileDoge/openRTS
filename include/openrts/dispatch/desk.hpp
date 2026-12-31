@@ -60,6 +60,10 @@ public:
     // bar: the command bar and its keys are this desk's (the ДНЦ's line has
     // the bar while its own tab is the one shown).
     void draw(const Fonts& fonts, double time, bool bar = true);
+    // A state to look at, not to work with (case_review.hpp; `view_only`): the diagram alone in the current
+    // window, a click on it chooses an object; then the chosen object's panel in the current window.
+    void look(const Fonts& fonts, double time, bool still);
+    void look_object(const Fonts& fonts, double time, bool still);
 
     [[nodiscard]] signalling::StationId station() const noexcept { return station_; }
     [[nodiscard]] bool commands() const { return client_.commands(station_); }
@@ -87,6 +91,9 @@ public:
     bool hint_ends = true; // «Подсказывать концы маршрута» (the view's setting)
     // «Выезд за входной»: this instance waits for a consent this seat gives.
     [[nodiscard]] bool consent_asked(const signalling::RouteInstance& instance) const;
+    bool view_only = false;  // no commands, no word of what the console waits for
+    bool can_report = false; // the server takes reports of wrong signals: the signal's panel has the button
+    std::string report_asked; // ... pressed: the signal's key (the host takes it)
     bool real_line = false; // a real route's line: a station nobody holds keeps what was set, no automation is promised
     // ... and where the graph's edges lie on this diagram (sim::StationView::shapes); null: at their nodes' x, y.
     const std::map<std::uint32_t, std::vector<diagram::Point>>* shapes = nullptr;

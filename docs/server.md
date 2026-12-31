@@ -1840,7 +1840,8 @@ the server changes. It cannot be given together with `--signalling-line`
   the main one), `cancel <station> <signal>`, `switch <station>
   <number> plus|minus`, `seats`, `free <name>`, `auto <station>|all
   on|off`, `far <station>|all on|off`, `snapshot` (into
-  `<data>/signalling/`), `compare [on|off|report]` (below). A station by its name, its beginning or its
+  `<data>/signalling/`), `history [check]`, `case <station> <signal> [words]`,
+  `cases` ("A wrong signal reported"), `compare [on|off|report]` (below). A station by its name, its beginning or its
   number in `signalling stations`. `far` lets a route be set at the
   station past its first train signal to a far one at once, from a
   dispatcher's console or by `signalling route` (off by default and after
@@ -1992,6 +1993,37 @@ right by itself.
   state are the same all the way.
 
 Code: `server/src/signalling_compare.cpp`.
+
+### A wrong signal reported
+
+A signal shows not what it should: the dispatcher presses «Сообщить об
+ошибке СЦБ…» on its card, the driver «Ошибка СЦБ…» on the F4 card (the
+signal ahead; another by the list, or by a click on the map). One line of
+words and, if known, what it should show. The server writes a case into
+`<data>/signalling/cases`: that signal both ways and the last five minutes
+of the line (`signalling-recordings.md`, "The case's file"). It works with
+the interlocking on the route, without the comparison too.
+
+- **It has nobody's name**, no address, no chat, no voice. The journal of
+  the server's own says which signal, not who.
+- **Not too often**: once in 15 s and 30 times an hour from one person. The
+  folder holds 256 MB at most: once it is full the server takes no more and
+  says so; it deletes no case by itself.
+- **Looked at in the АРМ**: «Файл» → «Ошибки СЦБ: случаи…» lists the server's
+  cases, fetches one and opens it; «Последние пять минут участка» fetches the
+  history as it is now, without a case (once in 3 s at most).
+- **At the console**: `signalling case <station> <signal> [words]`,
+  `signalling cases`, `signalling history` (how much is kept and what it
+  takes), `signalling history check` (played again beside the server, the
+  states compared).
+- **Where**: files are written, read and played on a thread of their own.
+- **Older programs**: a console below level 11 and a game below revision 8
+  are told nothing of it and work as they did.
+
+Nothing here changes a signal, and no difference is put right by itself.
+
+Code: `server/src/signalling_cases.cpp`, `dispatch/src/case_desk.cpp`,
+`dispatch/src/case_review.cpp`, `viewer/src/signal_report.cpp`.
 
 ## Helpers
 

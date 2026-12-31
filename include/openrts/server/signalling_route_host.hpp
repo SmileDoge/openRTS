@@ -59,6 +59,7 @@ struct RouteDatabase;
 struct WorldObjectPlacement;
 }
 namespace openrts::signalling {
+class History;
 struct RouteCorrections;
 class World;
 struct RouteLine;
@@ -150,6 +151,10 @@ public:
     // The answer is for the console.
     std::string compare(bool on);
     [[nodiscard]] const SignallingCompare* comparison() const noexcept; // null: off
+    // The last minutes of the line, kept always (signalling/history.hpp).
+    [[nodiscard]] const signalling::History& history() const noexcept;
+    // Off: to measure what it takes (a test's); a server keeps it always.
+    void keep_history(bool on);
     // A step's time: the mean and the longest, ms.
     [[nodiscard]] std::pair<double, double> step_ms() const noexcept;
 

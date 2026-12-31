@@ -384,6 +384,14 @@ bool NetSession::takes_tapes() const noexcept {
     return connection_ && !console_ && !down_ && connection_->protocol() == 2 && connection_->revision() >= net::v2::tapes_revision;
 }
 
+bool NetSession::takes_signal_reports() const noexcept {
+    return signal_reports_ && connection_ && !console_ && !down_ && connection_->protocol() == 2 && connection_->revision() >= net::v2::signal_reports_revision;
+}
+
+bool NetSession::send_signal_report(const net::v2::SignalReport& report) {
+    return takes_signal_reports() && connection_->send_message(net::v2::MessageType::signal_report, net::v2::encode(report));
+}
+
 bool NetSession::send_tape_part(const net::v2::TapePart& part) {
     return takes_tapes() && connection_->send_message(net::v2::MessageType::tape_part, net::v2::encode(part));
 }
@@ -1031,6 +1039,12 @@ void NetSession::v2_messages(const double t) {
             break;
         case MessageType::tape_answer:
             if (auto answer = net::v2::decode_tape_answer(message.body); answer && tape_answers_.size() < 64) tape_answers_.push_back(std::move(*answer));
+            break;
+        case MessageType::signal_answer:
+            if (auto answer = net::v2::decode_signal_answer(message.body)) {
+                if (answer->state == net::v2::SignalAnswer::State::open) signal_reports_ = true;
+                else if (signal_answers_.size() < 16) signal_answers_.push_back(std::move(*answer));
+            }
             break;
         case MessageType::player_place:
             // Another player's place in the car he rides in (revision 4).

@@ -2,6 +2,8 @@
 
 #include <openrts/signalling/route_corrections.hpp>
 
+#include <openrts/signalling/canonical.hpp>
+
 #include <openrts/core/json5.hpp>
 #include <openrts/core/vfs.hpp>
 #include <openrts/core/virtual_path.hpp>
@@ -124,7 +126,10 @@ RouteCorrections load_route_corrections(const core::Vfs& vfs, const std::string_
     if (!path || !vfs.exists(*path)) return {};
     std::string error;
     if (const auto text = vfs.read(*path, &error))
-        if (auto read = parse_route_corrections(*text, &error)) return std::move(*read);
+        if (auto read = parse_route_corrections(*text, &error)) {
+            read->hash = hash_text(*text);
+            return std::move(*read);
+        }
     if (notes) notes->push_back(name + ": " + error);
     return {};
 }

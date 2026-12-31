@@ -1511,7 +1511,10 @@ message 79; nothing in the messages before it has changed, and a console
 asks it only of a server of that level. Level 9 (rules 22): the level
 crossings' states in the state and its changes (`road_crossings`), the
 command `crossing` and the reasons `crossing_…`. Level 10 (rules 25): when a
-trap switch goes back by itself (`return_at`). The
+trap switch goes back by itself (`return_at`). Level 11: the cases of
+wrong signals (`signalling/case_file.hpp`), asked and answered inside the
+message 79 by a `what` that begins with `case_`; nothing in the state has
+changed. The
 server says its own level in `sig_seated` (`level`; a
 server that does not say it is of level 4), and a console offers its
 dispatcher nothing an older server has no words for.

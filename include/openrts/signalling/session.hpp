@@ -329,7 +329,8 @@ public:
 //      reasons. An older console is told which are closed beside its trains, as before;
 //   10 rules 25: when a trap switch goes back by itself (SwitchState::return_at);
 //   11 rules 27: the semi-automatic block's state (StretchTrackState::block), its
-//      signals (SendBlockSignal) and reasons.
+//      signals (SendBlockSignal) and reasons; the cases (case_file.hpp), asked for by
+//      the console: an older one never asks, nothing of the state is of them.
 // To a console of an older level the server writes the nearest of what that
 // console knows, in the state, in its changes and in the hash it checks its
 // copy against: such a console works as it did, without the new words. (A

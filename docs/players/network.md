@@ -52,6 +52,10 @@ instead: `91.231.182.3:800`. It is the same server.
   the trip's end press "Send for decoding" in the window that opens (or
   Esc → "Exit" on the way): the server checks the tape and shows you what
   it found; its owner sees it too.
+- **A signal shows a wrong light:** press «Ошибка СЦБ…» on the F4 card, or
+  right-click the signal on the map. Say in a line what is wrong: the server
+  keeps the last five minutes, and it can be looked into. Only where the
+  server runs openRTS's interlocking.
 - In a network game the server sets the time, its speed and the weather:
   your own environment settings are then greyed out.
 

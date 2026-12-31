@@ -105,6 +105,39 @@ struct TickOutput {
     std::vector<JournalEntry> journal;
 };
 
+// What is set in the world by its owner's own hand, outside the commands (World::set_*).
+struct WorldSetting {
+    enum class Kind : std::uint8_t { rules, dnc, control, compound, points };
+    Kind kind = Kind::rules;
+    bool on = false;                     // rules, dnc, compound; points: they lie in minus
+    StationId station = StationId::none; // dnc, control, compound
+    Control control = Control::nobody;
+    std::uint32_t user = 0;
+    SwitchId sw = SwitchId::none;
+    friend bool operator==(const WorldSetting&, const WorldSetting&) = default;
+};
+
+// Somebody who sees all that comes to a world from outside, as it comes: with the state it came to
+// it is all the world's state is made of, so the same given to a world of the same state gives the
+// same state again (history.hpp). It only looks.
+class WorldWatcher {
+public:
+    virtual ~WorldWatcher() = default;
+    // Before anything of the tick is done: the field and the commands it will take, in their order.
+    virtual void on_tick(const Field& field, const std::vector<Command>& commands) = 0;
+    // The setting is something new; it is done right after.
+    virtual void on_setting(const WorldSetting& setting) = 0;
+};
+
+// The whole of a world's state between two ticks, kept as it is (no text is made of it: a moment's
+// work on the largest line); World::copy, World::assign.
+struct WorldCopy;
+[[nodiscard]] const State& state_of(const WorldCopy& copy) noexcept;
+[[nodiscard]] std::size_t memory_of(const WorldCopy& copy); // bytes, about
+// As World::save writes it.
+[[nodiscard]] core::json5::Value world_value(const WorldCopy& copy, const Infrastructure& infra);
+[[nodiscard]] std::shared_ptr<const WorldCopy> world_from(const core::json5::Value& value, const Infrastructure& infra, std::string& error);
+
 class World {
 public:
     // `aspects`: what the signals show by (aspect_table.hpp); none: the table built in. It is not in the state, a
@@ -156,6 +189,15 @@ public:
     // returns nothing on success, else what is wrong.
     [[nodiscard]] core::json5::Value save() const;
     [[nodiscard]] std::string load(const core::json5::Value& value);
+    // The same without a text, of a world of the same infrastructure. Commands submitted and not yet
+    // taken by a tick are no part of either.
+    [[nodiscard]] std::shared_ptr<const WorldCopy> copy() const;
+    void assign(const WorldCopy& copy);
+
+    // One, or none (null). It has to outlive the world or be taken off.
+    void set_watcher(WorldWatcher* watcher);
+    // A setting as a watcher saw it.
+    void set(const WorldSetting& setting);
 
     struct Impl;
 
