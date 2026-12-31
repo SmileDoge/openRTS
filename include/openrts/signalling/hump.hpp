@@ -38,6 +38,14 @@ struct HumpLying {
     friend bool operator==(const HumpLying&, const HumpLying&) = default;
 };
 struct HumpCars {
+    // A retarder of Hump::brakes before the cars or under them: from the first car's centre to where it begins to brake
+    // one, and from the last car's to where it no longer does, mm; `to` is below zero once the first is on it.
+    struct Reach {
+        std::uint16_t brake = 0;
+        std::int32_t to = 0;
+        std::int32_t left = 0;
+        friend bool operator==(const Reach&, const Reach&) = default;
+    };
     struct Body { // cars coupled together
         std::uint64_t lead = 0;          // the car farthest down the hump, by a number that stays its own
         std::vector<SectionId> sections; // where it lies, the farthest down first
@@ -45,6 +53,7 @@ struct HumpCars {
         bool engine = false; // with a locomotive
         std::int32_t cars = 0; // without the locomotives
         std::int32_t speed_kmh = 0;
+        std::vector<Reach> reaches; // those they have not left behind, on every way from where they are (hump_ground.hpp)
     };
     std::vector<Body> bodies;
     std::vector<std::int32_t> on_track; // the cars on each of Hump::tracks
@@ -143,7 +152,9 @@ struct HumpView {
     bool uncouple = false;
     std::uint32_t gone = 0; // cuts gone this turn
     std::vector<Cut> cuts;
-    std::vector<std::uint8_t> brakes; // of Hump::brakes: 1 raised, 2 left raised
+    // Of Hump::brakes, bits: raised, left raised; a cut is over it; the nearest cut coming to its position comes to it.
+    enum Brake : std::uint8_t { raised = 1, stays = 2, under = 4, next = 8 };
+    std::vector<std::uint8_t> brakes;
     std::vector<std::int32_t> on_track, metres; // as HumpCars has them
     std::vector<HumpLying> lying;
     std::int32_t air = 0; // hundredths of kg/cm²
@@ -155,6 +166,10 @@ struct HumpView {
     std::uint32_t notes = 0; // ... and how many there were
     friend bool operator==(const HumpView&, const HumpView&) = default;
 };
+
+// The brakes one key of a whole position works: those with a cut over them; with none there, the one the nearest cut
+// comes to. Empty: nothing is coming.
+[[nodiscard]] std::vector<std::size_t> hump_aim(const Hump& hump, const HumpView& view, std::uint8_t position);
 
 [[nodiscard]] bool is_hump_message(std::string_view text) noexcept;
 [[nodiscard]] std::string hump_ask_text(const HumpAsk& ask);
@@ -223,6 +238,7 @@ private:
     void follow(const State& state, const HumpCars& cars);
     void switches(const State& state, bool lit, Step& out);
     void brakes(const State& state, Step& out);
+    void aim(const State& state, const HumpCars& cars);
 
     const Infrastructure& in_;
     std::size_t index_;

@@ -1446,6 +1446,43 @@ the tab «Сортировочный лист». The list is made from the train
 button: a cut for each run of cars to one place. A car whose tare the server
 does not know has no weight, and its cut «—».
 
+**The block look** of the same console («Вид: схема / блочный» over the
+diagram; remembered, the diagram by default) stands for a console built of
+equal cells (`dispatch/hump_blocks.hpp`): the diagram's own places put on whole
+cells by one rule, each switch and each signal in a cell of its own. Only the
+drawing and the windows' places are others: the clicks, the commands and what
+the server is told are the diagram's.
+- *The field* (`dispatch/src/hump_block_desk.cpp`): a free track is a thin
+  line; an occupied piece is red; the way of a cut that has gone is white as far
+  as the switches lie for it; a switch that is being thrown or has lost its
+  control flashes. On a switch's point is its handle with the lamp of its
+  position; on a track of the yard the cells its cars stand on are red, over it
+  «17 (238)», the cars and their metres.
+- *The shelf* under it: the hump signals, «Маршрут» (the displays, the digits,
+  «М» and «П»), the cuts, the retarders as levers in a row by their positions,
+  the air. In a small window it scrolls, nothing covers anything.
+
+**The keys** are one table for both looks (`hump_hotkeys`), and the buttons'
+names take the key from it. They work whichever window is in front, not while a
+text is typed; ImGui moves no list by them (`own_hotkeys`).
+
+| Key | What it does |
+|---|---|
+| 0–9, Enter, Backspace or Esc | a track is typed, taken, erased |
+| Num * held | «Замена» |
+| End | «Стоп»: closes the hump signal that is open |
+| ←, ↓, → held | the 1st, the 2nd, the 3rd position brakes |
+| F9, F10, F11, F12 held | one retarder before the tracks, in their order |
+
+An arrow works the retarder of its position that a cut is over, both where a
+cut is over each; with none there, the one the nearest cut comes to. While it
+is held the choice is made anew as the cuts go by; with no cut nothing is
+raised. The retarder it would work now has the arrow by it. The server tells
+which that is (`HumpView::under`, `next`; `hump_aim`): it knows how far each
+retarder is from the cars (`signalling/hump_ground.hpp`), and a cut's way by its
+task, else as the switches lie. Cars a locomotive still pushes are no cut here,
+nor are those that have come to their place on a track.
+
 **The list on paper** (`dispatch/hump_sheets.hpp`): two buttons on the list's
 tab, the «сортировочный листок» (a row a cut) and the «натурно-сортировочный
 лист» (a row a car), upright A4, the sums of the tracks at the end.

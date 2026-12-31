@@ -1,7 +1,9 @@
 // The workplace of a hump yard's duty officer (hump_desk.hpp): what lies over the diagram, the «Роспуск» window, the
-// keys. The sorting list is in sorting_list.cpp.
+// keys. The sorting list is in sorting_list.cpp, the block console's look in hump_block_desk.cpp.
 
 #include <openrts/dispatch/hump_desk.hpp>
+
+#include "hump_look.hpp"
 
 #include <openrts/ui/layout.hpp>
 #include <openrts/ui/text.hpp>
@@ -29,7 +31,6 @@ namespace {
 using What = sg::HumpAsk::What;
 
 constexpr double beat_every = 0.3; // seconds: a retarder held is said to be so again (HumpControl lets it go after a second)
-constexpr std::array<ImGuiKey, 4> brake_keys{ImGuiKey_F9, ImGuiKey_F10, ImGuiKey_F11, ImGuiKey_F12};
 
 ImU32 window_colour() { return ImGui::GetColorU32(ImGuiCol_WindowBg); }
 
@@ -43,6 +44,7 @@ ImRect text_at(ImDrawList* list, ImFont* font, const float size, const ImVec2 ce
 
 // A button that is lit in its colour while it stands pressed.
 bool lit_button(const char* label, const bool lit, const ImU32 colour, const ImVec2 size) {
+    if (hump_look::on_plates()) return hump_look::key(label, lit, colour, size);
     const ImU32 ground = window_colour();
     if (lit) {
         ImGui::PushStyleColor(ImGuiCol_Button, diagram::mix(colour, ground, 0.35f));
@@ -121,20 +123,27 @@ void gauge(ImDrawList* list, const ImVec2 centre, const float radius, const floa
         list->AddLine(on(share, radius - 4.0f), on(share, radius - (i % 5 == 0 ? 12.0f : 8.0f)), diagram::mix(ink, ground, 0.3f), 1.5f);
     }
     const float at = std::clamp(value, 0.0f, 1.0f);
-    list->AddLine(on(at, -radius * 0.18f), on(at, radius - 9.0f), diagram::colour("other"), 2.5f);
-    list->AddCircleFilled(centre, 4.0f, diagram::colour("other"), 16);
+    const ImU32 needle = hump_look::on_plates() ? IM_COL32(196, 32, 24, 255) : diagram::colour("other");
+    list->AddLine(on(at, -radius * 0.18f), on(at, radius - 9.0f), needle, 2.5f);
+    list->AddCircleFilled(centre, 4.0f, needle, 16);
 }
 
 } // namespace
 
 HumpDesk::HumpDesk(Client& client, const sg::Hump& hump, const diagram::Layout& station)
-    : desk(client, hump.station, hump_diagram(client.infra(), hump, station).layout), client_(client), hump_(hump), diagram_(hump_diagram(client.infra(), hump, station)) {
+    : desk(client, hump.station, hump_diagram(client.infra(), hump, station).layout), client_(client), hump_(hump), diagram_(hump_diagram(client.infra(), hump, station)), blocks_(hump_blocks(client.infra(), hump, station)) {
+    lay_tiles();
+    hotkeys_ = hump_hotkeys(hump_);
     desk.for_hump(hump_);
     desk.shapes = &diagram_.shapes;
-    desk.console.over = [this](const diagram::Geometry& g, const ImRect& rect, const bool hovered) { return over(g, rect, hovered); };
+    desk.console.over = [this](const diagram::Geometry& g, const ImRect& rect, const bool hovered) { return by_blocks_ ? over_blocks(g, rect, hovered) : over(g, rect, hovered); };
+    desk.console.bar_action = [this](const std::string& action) {
+        if (action.starts_with("hump.view:")) view_asked_ = action.substr(10) == tr("block (the hump console's look)");
+    };
     held_.assign(hump.brakes.size(), false);
     wanted_ = scripted_ = held_;
     beat_.assign(hump.brakes.size(), -1.0e9);
+    aimed_.resize(hump.brakes.size());
 }
 
 const sg::HumpView& HumpDesk::seen() const {
@@ -171,6 +180,87 @@ void HumpDesk::send(const What what, std::string track, const bool on, const std
     a.on = on;
     a.brake = brake;
     ask(a);
+}
+
+// --- The keys
+
+std::vector<HumpHotkey> hump_hotkeys(const sg::Hump& hump) {
+    std::vector<HumpHotkey> out;
+    for (int d = 0; d <= 9; ++d)
+        for (const auto first : {ImGuiKey_0, ImGuiKey_Keypad0}) out.push_back({static_cast<ImGuiKey>(first + d), "hump.key:" + std::to_string(d)});
+    for (const auto key : {ImGuiKey_Enter, ImGuiKey_KeypadEnter}) out.push_back({key, "hump.enter"});
+    for (const auto key : {ImGuiKey_Backspace, ImGuiKey_Escape}) out.push_back({key, "hump.erase"});
+    out.push_back({ImGuiKey_KeypadMultiply, "hump.replace", true});
+    out.push_back({ImGuiKey_End, "hump.stop"});
+    // The positions down the slope, each by its arrow: the retarder there that a cut is over or comes to.
+    for (const auto& [key, position] : {std::pair{ImGuiKey_LeftArrow, 1}, std::pair{ImGuiKey_DownArrow, 2}, std::pair{ImGuiKey_RightArrow, 3}})
+        if (std::any_of(hump.brakes.begin(), hump.brakes.end(), [&](const sg::Hump::Brake& b) { return b.position == position; })) out.push_back({key, "hump.position:" + std::to_string(position), true});
+    // The retarders before the tracks, in their order; the tracks' own have none.
+    auto key = static_cast<int>(ImGuiKey_F9);
+    for (std::size_t b = 0; b < hump.brakes.size() && key <= ImGuiKey_F12; ++b)
+        if (hump.brakes[b].tracks.size() > 1) out.push_back({static_cast<ImGuiKey>(key++), "hump.brake:" + std::to_string(b + 1), true});
+    return out;
+}
+
+std::string hotkey_name(const ImGuiKey key) {
+    switch (key) {
+    case ImGuiKey_KeypadMultiply: return "Num *";
+    case ImGuiKey_KeypadDivide: return "Num /";
+    case ImGuiKey_KeypadAdd: return "Num +";
+    case ImGuiKey_KeypadSubtract: return "Num -";
+    case ImGuiKey_KeypadDecimal: return "Num .";
+    case ImGuiKey_LeftArrow: return "←";
+    case ImGuiKey_RightArrow: return "→";
+    case ImGuiKey_UpArrow: return "↑";
+    case ImGuiKey_DownArrow: return "↓";
+    default: return ImGui::GetKeyName(key);
+    }
+}
+
+void own_hotkeys(const std::vector<HumpHotkey>& keys) {
+    // Enter and Escape stay a dialog's too.
+    for (const auto& k : keys)
+        if (k.key != ImGuiKey_Enter && k.key != ImGuiKey_KeypadEnter && k.key != ImGuiKey_Escape) ImGui::SetKeyOwner(k.key, ImHashStr("the hump's console"));
+}
+
+std::string HumpDesk::key_of(const std::string& action) const {
+    const auto it = std::find_if(hotkeys_.begin(), hotkeys_.end(), [&](const HumpHotkey& k) { return k.action == action; });
+    return it == hotkeys_.end() ? std::string() : hotkey_name(it->key);
+}
+
+bool HumpDesk::key_held(const std::string& action) const {
+    return live() && keys_enabled() && !ImGui::GetIO().WantTextInput &&
+           std::any_of(hotkeys_.begin(), hotkeys_.end(), [&](const HumpHotkey& k) { return k.held && k.action == action && ImGui::IsKeyDown(k.key); });
+}
+
+// Whatever window is in front. The held ones with their buttons on the console and a script's words.
+void HumpDesk::press_hotkeys() {
+    if (live() && keys_enabled() && !ImGui::GetIO().WantTextInput) {
+        own_hotkeys(hotkeys_);
+        for (const auto& k : hotkeys_)
+            if (!k.held && key_pressed(k.key)) perform(k.action);
+    }
+    for (std::size_t b = 0; b < wanted_.size(); ++b)
+        if (key_held("hump.brake:" + std::to_string(b + 1))) wanted_[b] = true;
+    for (const auto& [position, brakes] : aims_)
+        if (scripted_positions_.contains(position) || key_held("hump.position:" + std::to_string(position)))
+            for (const auto b : brakes) wanted_[b] = true;
+    replace(live() && (replace_button_ || key_held("hump.replace") || replace_script_));
+}
+
+// What each position's key would work now: another one as soon as a cut has gone over it.
+void HumpDesk::find_aims() {
+    aims_.clear();
+    aimed_.assign(hump_.brakes.size(), {});
+    for (const auto& b : hump_.brakes)
+        if (live() && !aims_.contains(b.position)) aims_[b.position] = sg::hump_aim(hump_, seen(), b.position);
+    for (const auto& [position, brakes] : aims_)
+        for (const auto b : brakes) aimed_[b] = key_of("hump.position:" + std::to_string(position));
+}
+
+void HumpDesk::stop() {
+    for (const auto& a : hump_.approaches)
+        if (client_.state().signals[ix(a.signal)].hump != sg::Aspect::red) light(a, sg::Aspect::red);
 }
 
 // --- «Маршрут»
@@ -265,6 +355,11 @@ void HumpDesk::perform(const std::string& action) {
         if (const auto* a = approach()) desk.give(sg::HumpButton{a->signal, verb == "hump.pull", word(2) == "1"}, true);
     } else if (verb == "hump.brake") {
         if (const auto b = number(1); b >= 1 && b <= scripted_.size()) scripted_[b - 1] = word(2) == "1";
+    } else if (verb == "hump.position") {
+        if (word(2) == "1") scripted_positions_.insert(static_cast<std::uint8_t>(number(1)));
+        else scripted_positions_.erase(static_cast<std::uint8_t>(number(1)));
+    } else if (verb == "hump.stop") {
+        stop();
     } else if (verb == "hump.latch") {
         if (const auto b = number(1); b >= 1 && b <= hump_.brakes.size()) send(What::latch, {}, word(2) == "1", static_cast<std::int32_t>(b - 1));
     } else if (verb == "hump.list") {
@@ -295,6 +390,8 @@ void HumpDesk::perform(const std::string& action) {
             track_texts_.clear();
             send_list();
         }
+    } else if (verb == "hump.view") {
+        set_blocks(word(1) == "blocks");
     } else if (verb == "hump.sheet") {
         if (word(1) == "cuts" || word(1) == "cars") sheet_.open(word(1) == "cars" ? HumpSheet::cars : HumpSheet::cuts);
         else if (word(1) == "pdf") sheet_.save(sheet_data());
@@ -385,8 +482,8 @@ bool HumpDesk::over(const diagram::Geometry& g, const ImRect& rect, const bool h
         for (const float k : {-0.22f, 0.22f}) list->AddLine({box.Min.x + 3, c.y + bh * k}, {box.Max.x - 3, c.y + bh * k}, up ? IM_COL32(20, 14, 8, 255) : ink, 1.5f);
         if (stays) diagram::draw_icon(list, "lock", {box.Max.x + 9.0f, c.y}, 12.0f, diagram::colour("blocked"), window_colour());
         if (unit >= 17.0f)
-            text_at(list, sans, std::clamp(unit * 0.36f, 10.0f, 14.0f), {c.x, box.Max.y + unit * 0.24f}, up ? diagram::colour("blocked") : diagram::colour("section_label"),
-                    up ? tr("raised (a retarder)") : tr("released (a retarder)"));
+            text_at(list, sans, std::clamp(unit * 0.36f, 10.0f, 14.0f), {c.x, box.Max.y + unit * 0.24f}, up ? diagram::colour("blocked") : aimed_[b].empty() ? diagram::colour("section_label") : diagram::colour("selected"),
+                    (aimed_[b].empty() ? "" : aimed_[b] + " ") + (up ? tr("raised (a retarder)") : tr("released (a retarder)")));
     }
     if (pressed_) {
         if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) wanted_[*pressed_] = true;
@@ -438,6 +535,7 @@ void HumpDesk::approach_part(const sg::Hump::Approach& a, const std::size_t inde
         const bool lit = sg::hump_light(s.shown) != 0;
         auto* list = ImGui::GetWindowDrawList();
         list->AddCircleFilled({p.x + r, p.y + ImGui::GetTextLineHeight() / 2}, r, lit ? aspect_colour(s.shown) : diagram::colour("lamp_red"), 16);
+        if (hump_look::on_plates()) list->AddCircle({p.x + r, p.y + ImGui::GetTextLineHeight() / 2}, r + 1.0f, IM_COL32(60, 64, 62, 255), 16, 1.5f);
         ImGui::SetCursorScreenPos({p.x + 2 * r + 6.0f, p.y});
         ImGui::PushFont(fonts.bold);
         ImGui::TextUnformatted((in.at(a.signal).name + ": " + (s.hump != sg::Aspect::red && !lit ? std::string(tr("waits for the switches (the hump signal)")) : std::string(sg::hump_aspect_text(lit ? s.shown : sg::Aspect::red)))).c_str());
@@ -460,11 +558,17 @@ void HumpDesk::approach_part(const sg::Hump::Approach& a, const std::size_t inde
         button(on[i], half);
     }
     const ImU32 red = diagram::colour("error");
-    ImGui::PushStyleColor(ImGuiCol_Button, diagram::mix(red, window_colour(), s.hump == sg::Aspect::red ? 0.75f : 0.4f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, diagram::mix(red, window_colour(), 0.3f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, diagram::mix(red, window_colour(), 0.15f));
-    if (ImGui::Button(button_text(sg::Aspect::red), {width, ImGui::GetFrameHeight() * 1.25f})) light(a, sg::Aspect::red);
-    ImGui::PopStyleColor(3);
+    const ImVec2 size{width, ImGui::GetFrameHeight() * 1.25f};
+    const std::string words = button_text(sg::Aspect::red) + (" (" + key_of("hump.stop") + ")");
+    if (hump_look::on_plates()) {
+        if (hump_look::key(words.c_str(), true, s.hump == sg::Aspect::red ? IM_COL32(150, 40, 34, 255) : IM_COL32(226, 44, 34, 255), size)) light(a, sg::Aspect::red);
+    } else {
+        ImGui::PushStyleColor(ImGuiCol_Button, diagram::mix(red, window_colour(), s.hump == sg::Aspect::red ? 0.75f : 0.4f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, diagram::mix(red, window_colour(), 0.3f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, diagram::mix(red, window_colour(), 0.15f));
+        if (ImGui::Button(words.c_str(), size)) light(a, sg::Aspect::red);
+        ImGui::PopStyleColor(3);
+    }
     if (h < st.humps.size()) {
         const bool consent = (st.humps[h].consent >> index & 1u) != 0;
         if (lit_button(consent ? tr("Consent to push: given") : tr("Consent to push: none"), consent, diagram::colour("ok"), {width, 0.0f})) desk.give(sg::HumpButton{a.signal, false, !consent}, true);
@@ -478,21 +582,24 @@ void HumpDesk::approach_part(const sg::Hump::Approach& a, const std::size_t inde
     ImGui::PopID();
 }
 
-void HumpDesk::route_part(const Fonts& fonts) {
+// The three displays: the one being typed, the next, the one after it.
+void HumpDesk::displays(const Fonts& fonts, const float width) {
     const auto& v = seen();
     const float gap = ImGui::GetStyle().ItemSpacing.x;
-    const float width = ImGui::GetContentRegionAvail().x;
     auto* list = ImGui::GetWindowDrawList();
-    // The three displays: the one being typed, the next, the one after it.
     const float dw = std::floor((width - 2 * gap) / 3), dh = 40.0f;
     const auto display = [&](const char* label, const std::string& text, const ImU32 colour) {
         ImGui::BeginGroup();
         ImGui::TextUnformatted(label);
         const ImVec2 p = ImGui::GetCursorScreenPos();
-        list->AddRectFilled(p, {p.x + dw, p.y + dh}, IM_COL32(8, 9, 11, 255), 3.0f);
-        list->AddRect(p, {p.x + dw, p.y + dh}, diagram::colour("lamp_off"), 3.0f, 0, 1.5f);
         ImFont* const font = fonts.title ? fonts.title : ImGui::GetFont();
-        text_at(list, font, 30.0f, {p.x + dw / 2, p.y + dh / 2}, colour, text);
+        if (hump_look::on_plates()) {
+            hump_look::display(list, {p.x + 2.0f, p.y + 2.0f}, {dw - 4.0f, dh - 4.0f}, text.c_str(), text != "—" && text != "00", fonts.diagram.mono_bold ? fonts.diagram.mono_bold : font);
+        } else {
+            list->AddRectFilled(p, {p.x + dw, p.y + dh}, IM_COL32(8, 9, 11, 255), 3.0f);
+            list->AddRect(p, {p.x + dw, p.y + dh}, diagram::colour("lamp_off"), 3.0f, 0, 1.5f);
+            text_at(list, font, 30.0f, {p.x + dw / 2, p.y + dh / 2}, colour, text);
+        }
         ImGui::Dummy({dw, dh});
         ImGui::EndGroup();
     };
@@ -501,23 +608,61 @@ void HumpDesk::route_part(const Fonts& fonts) {
     display(tr("Next (a cut's track)"), v.zero ? "00" : v.queue.empty() ? "—" : v.queue[0].track, v.zero || v.queue.empty() ? diagram::colour("lamp_off") : diagram::colour("lamp_green"));
     ImGui::SameLine();
     display(tr("After it (a cut's track)"), v.queue.size() < 2 ? "—" : v.queue[1].track, v.queue.size() < 2 ? diagram::colour("lamp_off") : diagram::colour("lamp_green"));
+}
 
-    // The lamps: «ГАЦ» blinks as a track joins the queue, «Накопитель» says how many stand there.
-    {
-        const bool joined = time_ < joined_until_;
-        const bool on = joined && std::fmod(time_, 0.4) < 0.25;
-        const ImVec2 p = ImGui::GetCursorScreenPos();
-        const float r = ImGui::GetTextLineHeight() * 0.36f, y = p.y + ImGui::GetTextLineHeight() / 2;
-        const auto lamp = [&](const float x, const bool lit, const ImU32 colour) { list->AddCircleFilled({x + r, y}, r, lit ? colour : diagram::colour("lamp_off"), 16); };
-        lamp(p.x, on, diagram::colour("lamp_red"));
-        ImGui::SetCursorScreenPos({p.x + 2 * r + 5.0f, p.y});
-        ImGui::TextUnformatted(tr("GAC (a lamp)"));
-        ImGui::SameLine(0.0f, 18.0f);
-        const ImVec2 q = ImGui::GetCursorScreenPos();
-        lamp(q.x, !v.queue.empty(), diagram::colour("lamp_green"));
-        ImGui::SetCursorScreenPos({q.x + 2 * r + 5.0f, q.y});
-        ImGui::TextUnformatted(trf("Queue of the cuts: %d of %d", static_cast<int>(v.queue.size()), v.program ? static_cast<int>(sg::hump_program_most) : 1).c_str());
+// The lamps: «ГАЦ» blinks as a track joins the queue, «Накопитель» says how many stand there.
+void HumpDesk::queue_lamps() {
+    const auto& v = seen();
+    auto* list = ImGui::GetWindowDrawList();
+    const bool joined = time_ < joined_until_;
+    const bool on = joined && std::fmod(time_, 0.4) < 0.25;
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const float r = ImGui::GetTextLineHeight() * 0.36f, y = p.y + ImGui::GetTextLineHeight() / 2;
+    const auto lamp = [&](const float x, const bool lit, const ImU32 colour) { list->AddCircleFilled({x + r, y}, r, lit ? colour : diagram::colour("lamp_off"), 16); };
+    lamp(p.x, on, diagram::colour("lamp_red"));
+    ImGui::SetCursorScreenPos({p.x + 2 * r + 5.0f, p.y});
+    ImGui::TextUnformatted(tr("GAC (a lamp)"));
+    ImGui::SameLine(0.0f, 18.0f);
+    const ImVec2 q = ImGui::GetCursorScreenPos();
+    lamp(q.x, !v.queue.empty(), diagram::colour("lamp_green"));
+    ImGui::SetCursorScreenPos({q.x + 2 * r + 5.0f, q.y});
+    ImGui::TextUnformatted(trf("Queue of the cuts: %d of %d", static_cast<int>(v.queue.size()), v.program ? static_cast<int>(sg::hump_program_most) : 1).c_str());
+}
+
+void HumpDesk::keypad(const float width, const float height) {
+    const float gap = ImGui::GetStyle().ItemSpacing.x, kw = std::floor((width - 2 * gap) / 3);
+    ImGui::BeginGroup();
+    for (const char* row : {"789", "456", "123"}) {
+        for (int i = 0; i < 3; ++i) {
+            if (i > 0) ImGui::SameLine();
+            const std::string label(1, row[i]);
+            if (lit_button(label.c_str(), false, 0, {kw, height})) type(row[i]);
+        }
     }
+    if (lit_button("0", false, 0, {kw, height})) type('0');
+    ImGui::SameLine();
+    if (lit_button(tr("Erase (a typed track)"), false, 0, {kw * 2 + gap, height})) typed_.clear();
+    ImGui::EndGroup();
+}
+
+// «М»: one cut at a time; «П»: the program.
+void HumpDesk::mode_keys(const float width, const float height) {
+    const auto& v = seen();
+    ImGui::BeginGroup();
+    if (lit_button(tr("M: one cut"), !v.program, diagram::colour("info"), {width, height})) send(What::mode, {}, false);
+    if (lit_button(tr("P: a program"), v.program, diagram::colour("info"), {width, height})) send(What::mode, {}, true);
+    (void)lit_button(trf("Replace: hold (%s)", key_of("hump.replace").c_str()).c_str(), replacing_, diagram::colour("release"), {width, height});
+    replace_button_ = ImGui::IsItemActive();
+    if (lit_button(tr("Empty the program"), false, 0, {width, height})) send(What::clear);
+    ImGui::EndGroup();
+}
+
+void HumpDesk::route_part(const Fonts& fonts) {
+    const auto& v = seen();
+    const float gap = ImGui::GetStyle().ItemSpacing.x;
+    const float width = ImGui::GetContentRegionAvail().x;
+    displays(fonts, width);
+    queue_lamps();
     std::string rest;
     for (std::size_t i = 2; i < v.queue.size(); ++i) rest += (rest.empty() ? "" : "  ") + v.queue[i].track;
     if (!rest.empty()) ui::wrapped_hint(trf("Then: %s", rest.c_str()).c_str());
@@ -528,40 +673,16 @@ void HumpDesk::route_part(const Fonts& fonts) {
     }
 
     ImGui::BeginDisabled(!live());
-    const float kw = std::floor((width * 0.44f - 2 * gap) / 3), kh = 28.0f;
-    ImGui::BeginGroup();
-    for (const char* row : {"789", "456", "123"}) {
-        for (int i = 0; i < 3; ++i) {
-            if (i > 0) ImGui::SameLine();
-            const std::string label(1, row[i]);
-            if (ImGui::Button(label.c_str(), {kw, kh})) type(row[i]);
-        }
-    }
-    if (ImGui::Button("0", {kw, kh})) type('0');
-    ImGui::SameLine();
-    if (ImGui::Button(tr("Erase (a typed track)"), {kw * 2 + gap, kh})) typed_.clear();
-    ImGui::EndGroup();
+    keypad(width * 0.44f, 28.0f);
     ImGui::SameLine(0.0f, gap * 2);
-    ImGui::BeginGroup();
-    const float side = ImGui::GetContentRegionAvail().x;
-    // «М»: one cut at a time; «П»: the program.
-    if (lit_button(tr("M: one cut"), !v.program, diagram::colour("info"), {side, kh})) send(What::mode, {}, false);
-    if (lit_button(tr("P: a program"), v.program, diagram::colour("info"), {side, kh})) send(What::mode, {}, true);
-    (void)lit_button(tr("Replace: hold (Num *)"), replacing_, diagram::colour("release"), {side, kh});
-    const bool held = ImGui::IsItemActive();
-    if (ImGui::Button(tr("Empty the program"), {side, kh})) send(What::clear);
-    ImGui::EndGroup();
+    mode_keys(ImGui::GetContentRegionAvail().x, 28.0f);
     ImGui::EndDisabled();
-    const auto& io = ImGui::GetIO();
-    const bool key = keys_enabled() && !io.WantTextInput && ImGui::IsKeyDown(ImGuiKey_KeypadMultiply);
-    replace(live() && (held || key || replace_script_));
 }
 
 void HumpDesk::brake_part() {
     ImGui::BeginDisabled(!live());
     const float gap = ImGui::GetStyle().ItemSpacing.x;
     const float width = ImGui::GetContentRegionAvail().x;
-    std::size_t key = 0;
     int position = 0, column = 0;
     for (std::size_t b = 0; b < hump_.brakes.size(); ++b) {
         const auto& brake = hump_.brakes[b];
@@ -572,11 +693,8 @@ void HumpDesk::brake_part() {
         else ImGui::SameLine();
         position = brake.position;
         std::string label = wide ? brake_name(b) : brake.tracks.empty() ? brake_name(b) : hump_.tracks[brake.tracks.front()].number;
-        ImGuiKey hot = ImGuiKey_None;
-        if (wide && key < brake_keys.size()) {
-            label += std::string(" ") + ImGui::GetKeyName(brake_keys[key]);
-            hot = brake_keys[key++];
-        }
+        if (const auto key = key_of("hump.brake:" + std::to_string(b + 1)); !key.empty()) label += " " + key;
+        if (!aimed_[b].empty()) label += " " + aimed_[b];
         if (wide) label += std::string(": ") + (latched(b) ? tr("left raised (a retarder)") : raised(b) ? tr("raised (a retarder)") : tr("released (a retarder)"));
         else if (latched(b)) label += " •";
         ImGui::PushID(static_cast<int>(b));
@@ -586,7 +704,6 @@ void HumpDesk::brake_part() {
         if (ImGui::IsItemActive()) wanted_[b] = true;
         if (ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) latch(b);
         ImGui::PopID();
-        if (hot != ImGuiKey_None && keys_enabled() && !ImGui::GetIO().WantTextInput && live() && ImGui::IsKeyDown(hot)) wanted_[b] = true;
         ++column;
     }
     ImGui::EndDisabled();
@@ -594,20 +711,21 @@ void HumpDesk::brake_part() {
 
 void HumpDesk::cut_part() {
     const auto& v = seen();
+    const bool narrow = hump_look::on_plates();
     if (v.cuts.empty()) {
-        ImGui::TextDisabled("%s", trf("none now, gone since the start: %u", static_cast<unsigned>(v.gone)).c_str());
+        ui::wrapped_hint(trf("none now, gone since the start: %u", static_cast<unsigned>(v.gone)).c_str());
         return;
     }
     if (!ImGui::BeginTable("##on_hump", 4, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg)) return;
-    ImGui::TableSetupColumn(tr("No. (a cut)"), ImGuiTableColumnFlags_WidthFixed, 34.0f);
-    ImGui::TableSetupColumn(tr("Onto track"), ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableSetupColumn(tr("Cars (a sorting list)"), ImGuiTableColumnFlags_WidthFixed, 64.0f);
-    ImGui::TableSetupColumn(tr("km/h (a cut's speed)"), ImGuiTableColumnFlags_WidthFixed, 70.0f);
+    ImGui::TableSetupColumn(tr("No. (a cut)"), ImGuiTableColumnFlags_WidthFixed, narrow ? 24.0f : 34.0f);
+    ImGui::TableSetupColumn(narrow ? tr("Track (a cut goes to)") : tr("Onto track"), ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn(tr("Cars (a sorting list)"), ImGuiTableColumnFlags_WidthFixed, narrow ? 58.0f : 64.0f);
+    ImGui::TableSetupColumn(tr("km/h (a cut's speed)"), ImGuiTableColumnFlags_WidthFixed, narrow ? 36.0f : 70.0f);
     ImGui::TableHeadersRow();
     for (const auto& c : v.cuts) {
         const bool alarm = c.standing || !c.meant.empty() || c.track.empty();
         ImGui::TableNextRow();
-        if (alarm) ImGui::PushStyleColor(ImGuiCol_Text, tone_colour(Tone::error));
+        if (alarm) ImGui::PushStyleColor(ImGuiCol_Text, hump_look::tone_ink(Tone::error));
         ImGui::TableNextColumn();
         ImGui::TextUnformatted(std::to_string(c.number).c_str());
         ImGui::TableNextColumn();
@@ -627,7 +745,7 @@ void HumpDesk::cut_part() {
 void HumpDesk::air_part(const Fonts& fonts) {
     const auto& v = seen();
     const float width = ImGui::GetContentRegionAvail().x;
-    const float r = std::clamp(width * 0.12f, 34.0f, 52.0f);
+    const float r = hump_look::on_plates() ? 36.0f : std::clamp(width * 0.12f, 34.0f, 52.0f);
     const float half = width / 2;
     auto* list = ImGui::GetWindowDrawList();
     const ImVec2 p = ImGui::GetCursorScreenPos();
@@ -635,7 +753,6 @@ void HumpDesk::air_part(const Fonts& fonts) {
     const float line = ImGui::GetTextLineHeight();
     // The manometer, 0 to 10 kg/cm², red up to the pressure the signal closes at.
     const bool low = view && v.air * 10 < hump_.air.closes;
-    gauge(list, {p.x + r + 2, p.y + r + 2}, r, static_cast<float>(v.air) / 1000.0f, static_cast<float>(hump_.air.closes) / 10000.0f, 10);
     const auto words = [&](const float x, const std::vector<std::pair<std::string, ImU32>>& lines) {
         float y = p.y + 4.0f;
         for (const auto& [text, colour] : lines) {
@@ -646,13 +763,43 @@ void HumpDesk::air_part(const Fonts& fonts) {
         return y;
     };
     const ImU32 ink = ImGui::GetColorU32(ImGuiCol_Text), dim = ImGui::GetColorU32(ImGuiCol_TextDisabled);
-    const float a = words(2 * r + 12.0f, {{trf("%s kg/cm2", decimal(v.air).c_str()), low ? tone_colour(Tone::error) : ink},
-                                          {trf("closes at %s", decimal(hump_.air.closes / 10).c_str()), dim},
-                                          {v.compressor ? tr("compressor: runs") : tr("compressor: off"), v.compressor ? tone_colour(Tone::ok) : dim}});
     const int moving = throwing();
+    const std::vector<std::pair<std::string, ImU32>> air{{trf("%s kg/cm2", decimal(v.air).c_str()), low ? hump_look::tone_ink(Tone::error) : ink},
+                                                         {trf("closes at %s", decimal(hump_.air.closes / 10).c_str()), dim},
+                                                         {v.compressor ? tr("compressor: runs") : tr("compressor: off"), v.compressor ? hump_look::tone_ink(Tone::ok) : dim}};
+    const std::vector<std::pair<std::string, ImU32>> current{{tr("The switches' current"), ink},
+                                                             {moving > 0 ? trf("being thrown: %d", moving) : std::string(tr("none is being thrown")), moving > 0 ? hump_look::tone_ink(Tone::moving) : dim}};
+    if (hump_look::on_plates()) {
+        // Each gauge over its words.
+        const auto column = [&](const float x, const std::vector<std::pair<std::string, ImU32>>& lines) {
+            float y = p.y + 2 * r - 4.0f;
+            for (const auto& [text, colour] : lines) {
+                text_at(list, &lines.front().first == &text ? bold : ImGui::GetFont(), ImGui::GetFontSize(), {x, y + line / 2}, colour, text);
+                y += line;
+            }
+            return y;
+        };
+        const float left = p.x + width * 0.29f, right = p.x + width * 0.79f; // the pressure has the longer words
+        gauge(list, {left, p.y + r + 2}, r, static_cast<float>(v.air) / 1000.0f, static_cast<float>(hump_.air.closes) / 10000.0f, 10);
+        gauge(list, {right, p.y + r + 2}, r, static_cast<float>(moving) / 4.0f, 0.0f, 8);
+        ImGui::Dummy({width, std::max(column(left, air), column(right, current)) - p.y});
+        return;
+    }
+    gauge(list, {p.x + r + 2, p.y + r + 2}, r, static_cast<float>(v.air) / 1000.0f, static_cast<float>(hump_.air.closes) / 10000.0f, 10);
+    const float a = words(2 * r + 12.0f, air);
     gauge(list, {p.x + half + r + 2, p.y + r + 2}, r, static_cast<float>(moving) / 4.0f, 0.0f, 8);
-    const float b = words(half + 2 * r + 12.0f, {{tr("The switches' current"), ink}, {moving > 0 ? trf("being thrown: %d", moving) : std::string(tr("none is being thrown")), moving > 0 ? tone_colour(Tone::moving) : dim}});
+    const float b = words(half + 2 * r + 12.0f, current);
     ImGui::Dummy({width, std::max({2 * r + 6.0f, a - p.y, b - p.y, line})});
+}
+
+void HumpDesk::uncouple_part(const bool named) {
+    if (named) ImGui::TextUnformatted(tr("Uncoupling (at the hump)"));
+    ImGui::BeginDisabled(!live());
+    const float half = std::floor((ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) / 2);
+    if (lit_button(tr("the shunter (uncouples)"), !seen().uncouple, diagram::colour("info"), {half, 0.0f})) send(What::uncouple, {}, false);
+    ImGui::SameLine();
+    if (lit_button(tr("the server, by the list"), seen().uncouple, diagram::colour("info"), {half, 0.0f})) send(What::uncouple, {}, true);
+    ImGui::EndDisabled();
 }
 
 void HumpDesk::work_window(const Fonts& fonts) {
@@ -681,12 +828,7 @@ void HumpDesk::work_window(const Fonts& fonts) {
         ImGui::SeparatorText(tr("Retarders: LMB holds, RMB leaves raised"));
         brake_part();
         ImGui::SeparatorText(tr("Uncoupling (at the hump)"));
-        ImGui::BeginDisabled(!live());
-        const float half = std::floor((ImGui::GetContentRegionAvail().x - gap) / 2);
-        if (lit_button(tr("the shunter (uncouples)"), !v.uncouple, diagram::colour("info"), {half, 0.0f})) send(What::uncouple, {}, false);
-        ImGui::SameLine();
-        if (lit_button(tr("the server, by the list"), v.uncouple, diagram::colour("info"), {half, 0.0f})) send(What::uncouple, {}, true);
-        ImGui::EndDisabled();
+        uncouple_part(false);
         ImGui::SeparatorText(tr("Air and current"));
         air_part(fonts);
     }
@@ -697,19 +839,30 @@ void HumpDesk::draw(const Fonts& fonts, const double time) {
     time_ = time;
     fonts_ = &fonts;
     std::fill(wanted_.begin(), wanted_.end(), false);
-    if (!live()) std::fill(scripted_.begin(), scripted_.end(), false);
+    replace_button_ = false;
+    if (!live()) {
+        std::fill(scripted_.begin(), scripted_.end(), false);
+        scripted_positions_.clear();
+    }
+    find_aims();
     take_train();
+    {
+        Item look;
+        look.kind = "segment";
+        look.options = {tr("diagram (the hump console's look)"), tr("block (the hump console's look)")};
+        look.selected = by_blocks_ ? 1 : 0;
+        look.action = "hump.view";
+        Item name;
+        name.text = tr("View: (the hump console's look)");
+        desk.console.bar_items = {std::move(name), std::move(look)};
+    }
     desk.draw(fonts, time);
-    work_window(fonts);
+    if (by_blocks_) shelf_window(fonts);
+    else work_window(fonts);
+    if (view_asked_) set_blocks(*std::exchange(view_asked_, {}));
     list_window(fonts);
     if (sheet_.shown()) sheet_.draw(sheet_data(), fonts);
-    // The track typed on the number keys, whatever window is in front.
-    if (live() && keys_enabled() && !ImGui::GetIO().WantTextInput) {
-        for (int d = 0; d <= 9; ++d)
-            if (key_pressed(static_cast<ImGuiKey>(ImGuiKey_0 + d)) || key_pressed(static_cast<ImGuiKey>(ImGuiKey_Keypad0 + d))) type(static_cast<char>('0' + d));
-        if (key_pressed(ImGuiKey_Enter) || key_pressed(ImGuiKey_KeypadEnter)) enter();
-        if (key_pressed(ImGuiKey_Backspace) || key_pressed(ImGuiKey_Escape)) typed_.clear();
-    }
+    press_hotkeys();
     hold_brakes();
 }
 

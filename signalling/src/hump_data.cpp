@@ -431,8 +431,9 @@ std::vector<Hump> derive_humps(const std::map<std::string, HumpFile>& files, con
                     const auto length = in.edges[s.edge].length_mm;
                     std::vector<std::pair<std::int64_t, std::uint32_t>> here;
                     const bool on_track = &s == &way->steps.back();
-                    for (const auto& r : retarders) {
-                        if (r.edge != s.edge) continue;
+                    for (std::size_t i = 0; i < retarders.size(); ++i) {
+                        const auto& r = retarders[i];
+                        if (r.edge != s.edge || (i > 0 && retarders[i - 1].id == r.id)) continue; // by its first point
                         const auto at = s.dir > 0 ? r.at_mm : length - r.at_mm;
                         if (!on_track || at * 2 <= length) here.emplace_back(along + at, r.id);
                     }

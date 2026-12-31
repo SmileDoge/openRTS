@@ -11,6 +11,7 @@
 #include <openrts/signalling/explain.hpp>
 #include <openrts/signalling/hump.hpp>
 #include <openrts/signalling/hump_data.hpp>
+#include <openrts/signalling/hump_ground.hpp>
 #include <openrts/signalling/plan.hpp>
 #include <openrts/signalling/route_corrections.hpp>
 #include <openrts/signalling/sim/room.hpp>
@@ -155,8 +156,9 @@ struct Yard {
         int cars = 2;
     };
     std::vector<Car> cars;
+    sg::HumpGround ground;
 
-    explicit Yard(const sg::HumpFile& file = {}) : infra(yard(file)), world(infra, sg::game_settings(), 7), control(*infra, 0) {
+    explicit Yard(const sg::HumpFile& file = {}) : infra(yard(file)), world(infra, sg::game_settings(), 7), control(*infra, 0), ground(*infra, infra->humps.front(), openrts::tests::places(*infra)) {
         world.set_control(in().station("Горка"), sg::Control::dsp, 1);
         world.set_hump(in().station("Горка"), 2);
         run(1);
@@ -228,6 +230,14 @@ struct Yard {
                 sg::HumpCars::Body b{.lead = c.lead, .sections = {}, .standing = c.speed == 0, .engine = c.engine, .cars = c.cars, .speed_kmh = static_cast<int>(c.speed * 36 / 1000)};
                 for (const auto edge : c.edges)
                     if (const auto sec = in().edges[edge].section; std::find(b.sections.begin(), b.sections.end(), sec) == b.sections.end()) b.sections.push_back(sec);
+                std::vector<sg::HumpGround::Lie> under;
+                for (std::int64_t left = c.length, low = 0; const auto edge : c.edges) {
+                    const auto high = edge == c.edges.front() ? c.at : in().edges[edge].length_mm;
+                    low = std::max<std::int64_t>(0, high - left);
+                    left -= high - low;
+                    under.push_back({edge, static_cast<std::int32_t>(low), static_cast<std::int32_t>(high)});
+                }
+                if (!c.engine) b.reaches = ground.reaches(under, 7000, 7000);
                 seen.bodies.push_back(std::move(b));
             }
             world.tick(field, out);
@@ -606,6 +616,95 @@ void brakes() {
     same(p.control.force(0), 0, "... and lies by the next");
 }
 
+// Which retarder the key of a whole position works: the one a cut is over, else the one the nearest cut comes to.
+void aims() {
+    Yard y;
+    const auto& h = y.in().humps.front();
+    const auto aim = [&](const int position) {
+        std::string text;
+        for (const auto b : sg::hump_aim(h, y.control.view(), static_cast<std::uint8_t>(position))) text += (text.empty() ? "" : " ") + std::to_string(b);
+        return text;
+    };
+    // Its brakes: 0 before the head switch, 1 and 2 before the bunches of tracks 1, 2 and 3, 4, then a track's own each.
+    check(h.brakes.size() == 7 && h.brakes[1].tracks.front() == 0 && h.brakes[2].tracks.front() == 2, "the brakes as they were");
+    y.run(1);
+    check(aim(1).empty() && aim(2).empty() && aim(3).empty(), "no cars, nothing to brake");
+    // The switches lie to track 1. A cut with no task goes there.
+    y.put(1, 28, 0, 1'000, 0);
+    y.run(1);
+    check(aim(1).empty(), "cars that stand come to nothing");
+    y.car(1)->speed = 300;
+    y.run(1);
+    const std::string way = y.sw("3").minus ? "2" : "1";
+    check(aim(1) == "0" && aim(2) == way, "it comes to the first one and to the one the switches lead to: " + aim(1) + ", " + aim(2));
+    int over = 0, behind = 0;
+    for (int i = 0; i < 400 && y.car(1)->speed > 0; ++i) {
+        y.run(1);
+        if ((y.control.view().brakes[0] & sg::HumpView::under) != 0) ++over;
+        else if (over > 0) ++behind;
+        if (behind == 1) check(aim(1).empty() && aim(2) == way, "it has left the first one");
+    }
+    // Two points 15 m apart and no reach: the cars' 14 m between their centres and that.
+    check(over >= 95 && over <= 100, "over it as long as a car is: " + std::to_string(over));
+    // The next one behind it is the key's as soon as the first is off; both, when each is over its own.
+    Yard z;
+    z.add({"1", "4"});
+    (void)z.light("Г1", sg::Aspect::yellow_green);
+    z.run(60);
+    z.put(1, 24, 0, 1'000, 300);
+    z.run(400);
+    z.put(2, 24, 0, 1'000, 300);
+    std::vector<std::string> steps;
+    for (int i = 0; i < 700; ++i) {
+        z.run(1);
+        std::string now;
+        for (const auto b : sg::hump_aim(h, z.control.view(), 2)) now += (now.empty() ? "" : " ") + std::to_string(b);
+        if (steps.empty() || steps.back() != now) steps.push_back(now);
+    }
+    std::string told;
+    for (const auto& s : steps) told += "[" + s + "]";
+    check(told == "[1][2][]", "one cut, then the one behind it: " + told);
+    Yard w;
+    w.put(1, 33, 2, 5'000, 100);
+    w.put(2, 33, -2, 5'000, 100);
+    w.run(1);
+    // Both roll to their own; the nearer.
+    w.car(2)->at = 9'000;
+    w.run(1);
+    std::string both;
+    const auto two = [&] {
+        both.clear();
+        for (const auto b : sg::hump_aim(h, w.control.view(), 2)) both += (both.empty() ? "" : " ") + std::to_string(b);
+        return both;
+    };
+    check(two() == "2", "the nearer of two: " + two());
+    for (int i = 0; i < 170 && two() != "1 2"; ++i) w.run(1);
+    check(two() == "1 2", "a cut over each: both: " + two());
+    // On a track cars come to stand on the retarder there: they are no cut any more. One stopped by it is.
+    Yard t;
+    t.put(1, 60, 3, 40'000, 100);
+    t.run(1);
+    check(!sg::hump_aim(h, t.control.view(), 3).empty(), "it rolls over the track's own");
+    const auto own = sg::hump_aim(h, t.control.view(), 3).front();
+    t.car(1)->speed = 0;
+    t.run(1);
+    check(sg::hump_aim(h, t.control.view(), 3).empty(), "it has come to its place on the track");
+    t.car(1)->speed = 100;
+    t.ask(W::latch, {}, true, static_cast<int>(own));
+    t.run(1);
+    t.car(1)->speed = 0;
+    t.run(1);
+    check(sg::hump_aim(h, t.control.view(), 3) == std::vector<std::size_t>{own}, "stopped by the raised one it is still the key's");
+    t.ask(W::latch, {}, false, static_cast<int>(own));
+    t.run(2);
+    check(sg::hump_aim(h, t.control.view(), 3).empty(), "... till that lies");
+    // What a locomotive still pushes is no cut.
+    Yard p;
+    p.put(1, 28, 0, 20'000, 100).engine = true;
+    p.run(1);
+    check(sg::hump_aim(h, p.control.view(), 1).empty(), "a train with its locomotive");
+}
+
 // The approach tracks: the consent, «Подтягивание».
 void consent() {
     Yard y;
@@ -762,7 +861,7 @@ int main(int argc, char** argv) {
     ui::set_ui_language(ui::UiLanguage::russian);
     // One of them alone, by its number.
     const int only = argc > 1 ? std::atoi(argv[1]) : 0;
-    void (*const tests[])() = {data, signal, switch_returns, program, replace, catch_up, list, brakes, consent, levels, room};
+    void (*const tests[])() = {data, signal, switch_returns, program, replace, catch_up, list, brakes, aims, consent, levels, room};
     for (std::size_t i = 0; i < std::size(tests); ++i)
         if (only == 0 || only == static_cast<int>(i) + 1) tests[i]();
     if (failures == 0) std::printf("the hump: every check has passed\n");

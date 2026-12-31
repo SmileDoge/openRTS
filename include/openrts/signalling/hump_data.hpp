@@ -45,11 +45,12 @@ struct HumpFile {
 // `humps` of the file read; what is wrong with it is said in `error`.
 [[nodiscard]] bool parse_humps(const core::json5::Value& value, std::map<std::string, HumpFile>& out, std::string& error);
 
-// A retarder of the game on the line's graph.
+// A retarder of the game on the line's graph: a point of one, those of the same retarder one after another.
 struct RetarderPlace {
     std::uint32_t id = 0; // simulation::Retarders'
     std::uint32_t edge = no_edge;
-    std::int32_t at_mm = 0; // along the edge, from its a
+    std::int32_t at_mm = 0;    // along the edge, from its a
+    std::int32_t reach_mm = 0; // a car's centre so near it is braked
 };
 
 // The hump yards on the line; what the file names and the line has not is said in `notes`, one line each.

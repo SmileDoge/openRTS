@@ -95,6 +95,8 @@ public:
     // The desk of the hump yard's duty officer (hump_desk.hpp): the hump's part of the station, its commands alone. A
     // click on a switch of the hump throws it at once. Once, before the first frame.
     void for_hump(const signalling::Hump& hump);
+    // Another drawing of the same objects from now on (the hump's two looks): where they lie, and the edges on it.
+    void show_layout(const diagram::Layout& layout, const std::map<std::uint32_t, std::vector<diagram::Point>>* on);
     // A command of a window beside this desk's own: the strip over the diagram has its answer. `quiet`: only a refusal.
     void give(signalling::CommandBody body, bool quiet = false) { send(std::move(body), {}, 0, quiet); }
 
@@ -170,6 +172,7 @@ private:
         signalling::RouteId route = signalling::RouteId::none; // the route refused: another way there may be free
     };
 
+    void take_lenses(); // a signal that can show two yellows is drawn with two yellow lenses
     void build(double time);
     void build_state();
     void build_bar();

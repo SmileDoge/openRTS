@@ -128,6 +128,7 @@ void station_diagram(Console& console, const Fonts& fonts, const double time, co
         scale.options = {scales[0], scales[1], scales[2]};
         scale.width = 176.0f;
         scale.action = "scale";
+        bar.insert(bar.end(), console.bar_items.begin(), console.bar_items.end());
         const std::size_t codes_at = bar.size();
         if (console.codes_known) {
             Item codes;
@@ -182,6 +183,7 @@ void station_diagram(Console& console, const Fonts& fonts, const double time, co
                         console.scale = i;
                         console.zoom_unit = 0.0f;
                     }
+            if (console.bar_action) console.bar_action(action);
         }
         context.actions.clear();
     }
@@ -300,7 +302,8 @@ void station_diagram(Console& console, const Fonts& fonts, const double time, co
         options.time = time;
         options.background = ImGui::GetColorU32(ImGuiCol_WindowBg);
         options.fonts = &fonts.diagram;
-        console.geometry = diagram::draw(ImGui::GetWindowDrawList(), rect, *console.layout, console.state, options, &console.interaction);
+        console.geometry = console.paint ? console.paint(ImGui::GetWindowDrawList(), rect, options, &console.interaction)
+                                         : diagram::draw(ImGui::GetWindowDrawList(), rect, *console.layout, console.state, options, &console.interaction);
         console.diagram_rect = rect;
         if (console.codes_known && console.codes_shown) draw_codes(console.codes, *console.layout, console.state, console.geometry, rect);
         draw_overlays(console.overlays, *console.layout, console.geometry, rect, context);

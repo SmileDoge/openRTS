@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 
 namespace openrts::signalling {
 
@@ -615,7 +616,7 @@ void HumpControl::brakes(const State& state, Step& out) {
         const bool raised = b.latched || (h.brakes[i].held && b.held);
         if (raised && !b.raised) air_ = std::max(0.0, air_ - static_cast<double>(h.air.lift) * static_cast<double>(h.brakes[i].retarders.size()));
         b.raised = raised;
-        view_.brakes[i] = static_cast<std::uint8_t>((raised ? 1 : 0) + (b.latched ? 2 : 0));
+        view_.brakes[i] = static_cast<std::uint8_t>((view_.brakes[i] & HumpView::under) | (raised ? HumpView::raised : 0) | (b.latched ? HumpView::stays : 0));
     }
     if (air_ <= h.air.starts) view_.compressor = true;
     if (view_.compressor) air_ += static_cast<double>(h.air.refill) / 10.0;
@@ -633,6 +634,69 @@ void HumpControl::brakes(const State& state, Step& out) {
         }
 }
 
+// Which retarders a cut is over, and which the nearest one comes to on each position. The cars a locomotive still
+// pushes are no cut yet.
+void HumpControl::aim(const State& state, const HumpCars& cars) {
+    const auto& h = hump();
+    std::vector<std::uint8_t> bits(h.brakes.size(), 0);
+    struct Nearest {
+        std::int32_t to = 0;
+        std::size_t brake = 0;
+    };
+    std::map<std::uint8_t, Nearest> nearest; // by position
+    // With no task: whether the switches lead it to this one of the position's retarders before it. Those that all of
+    // these are past alike are behind it or decide nothing.
+    const auto led = [&](const HumpCars::Body& body, const Hump::Brake& b) {
+        std::vector<std::uint16_t> among;
+        for (const auto& r : body.reaches)
+            if (r.brake < h.brakes.size() && h.brakes[r.brake].position == b.position) among.insert(among.end(), h.brakes[r.brake].tracks.begin(), h.brakes[r.brake].tracks.end());
+        const auto shared = [&](const SwitchSetting& w) { return std::all_of(among.begin(), among.end(), [&](const std::uint16_t t) { return has(h.tracks[t].way, w); }); };
+        return std::any_of(b.tracks.begin(), b.tracks.end(), [&](const std::uint16_t t) {
+            return std::all_of(h.tracks[t].way.begin(), h.tracks[t].way.end(), [&](const SwitchSetting& w) { return shared(w) || state.switches[ix(w.sw)].position == (w.minus ? Position::minus : Position::plus); });
+        });
+    };
+    for (const auto& body : cars.bodies) {
+        if (body.engine || body.cars == 0) continue;
+        // Its track: the one it is on; its task.
+        const Hump::Track* goes = nullptr;
+        bool on_yard = false;
+        for (const auto& t : h.tracks)
+            if (has(body.sections, t.section)) {
+                goes = &t;
+                on_yard = body.sections.size() == 1;
+            }
+        if (const auto c = std::find_if(cuts_.begin(), cuts_.end(), [&](const Cut& cut) { return cut.lead == body.lead; }); !goes && c != cuts_.end()) goes = track(c->track);
+        if (const auto c = std::find(coming_.begin(), coming_.end(), body.lead); !goes && c != coming_.end())
+            if (const auto n = static_cast<std::size_t>(c - coming_.begin()); n < view_.queue.size()) goes = track(view_.queue[n].track);
+        for (const auto& r : body.reaches) {
+            if (r.brake >= h.brakes.size() || r.left <= 0) continue;
+            const auto& b = h.brakes[r.brake];
+            if (r.to <= 0) {
+                // Cars that have come to their place on a track are no cut any more; one just stopped by the retarder is.
+                constexpr auto holds = HumpView::under | HumpView::raised;
+                if (!on_yard || !body.standing || (view_.brakes[r.brake] & holds) == holds) bits[r.brake] |= HumpView::under;
+                continue;
+            }
+            if (body.standing) continue;
+            if (goes ? !has(b.tracks, static_cast<std::uint16_t>(goes - h.tracks.data())) : !led(body, b)) continue;
+            const auto [it, first] = nearest.try_emplace(b.position, Nearest{r.to, r.brake});
+            if (!first && r.to < it->second.to) it->second = {r.to, r.brake};
+        }
+    }
+    for (const auto& [position, n] : nearest) bits[n.brake] |= HumpView::next;
+    for (std::size_t i = 0; i < bits.size(); ++i) view_.brakes[i] = static_cast<std::uint8_t>((view_.brakes[i] & (HumpView::raised | HumpView::stays)) | bits[i]);
+}
+
+std::vector<std::size_t> hump_aim(const Hump& hump, const HumpView& view, const std::uint8_t position) {
+    std::vector<std::size_t> under, next;
+    for (std::size_t i = 0; i < std::min(hump.brakes.size(), view.brakes.size()); ++i) {
+        if (hump.brakes[i].position != position) continue;
+        if ((view.brakes[i] & HumpView::under) != 0) under.push_back(i);
+        if ((view.brakes[i] & HumpView::next) != 0) next.push_back(i);
+    }
+    return under.empty() ? next : under;
+}
+
 HumpControl::Step HumpControl::step(const State& state, const HumpCars& cars) {
     Step out;
     follow(state, cars);
@@ -642,6 +706,7 @@ HumpControl::Step HumpControl::step(const State& state, const HumpCars& cars) {
         if (const auto aspect = state.signals[ix(a.signal)].hump; aspect != Aspect::red && aspect != Aspect::white) open = &a;
     switches(state, open != nullptr, out);
     brakes(state, out);
+    aim(state, cars);
     view_.zero = state.tick < zero_until_;
     if (cars.on_track.size() == view_.on_track.size()) view_.on_track = cars.on_track;
     if (cars.metres.size() == view_.metres.size()) view_.metres = cars.metres;

@@ -52,6 +52,9 @@ using SignalPlaces = std::map<std::uint32_t, SignalKey>;
 [[nodiscard]] SignalPlaces signal_places(std::span<const formats::WorldObjectPlacement> objects);
 [[nodiscard]] std::set<std::pair<std::int32_t, std::int32_t>> signal_tiles(const AuthorEdits& edits);
 
+// The route's retarders on its line's graph; one off it is left out.
+[[nodiscard]] std::vector<RetarderPlace> retarder_places(const simulation::TrackNetwork& network, const Infrastructure& in, const RouteBinding& binding);
+
 // What the map's author set over what openRTS derives (signalling_file.hpp, AuthorEdits), as the line has it.
 struct AuthorReport {
     struct Signal {

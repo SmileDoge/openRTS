@@ -2,6 +2,7 @@
 // ImGui (include/openrts/dispatch/blocks.hpp).
 
 #include "blocks_internal.hpp"
+#include "hump_look.hpp"
 
 #include <openrts/dispatch/client.hpp>
 #include <openrts/ui/layout.hpp>
@@ -1499,6 +1500,14 @@ void legend_symbol(ImDrawList* list, const LegendItem& item, const ImRect& box, 
     } else if (k == "bare") { // a track with no overhead wire: the diagram's strokes beside its line
         for (float x = x0 + 4; x < x1; x += 7) list->AddLine({x + 1.9f, cy + lw / 2 + 2.4f}, {x - 1.9f, cy + lw / 2 + 7.8f}, col, 1.6f);
         list->AddLine({x0, cy}, {x1, cy}, track, lw);
+    } else if (k == "slot" || k == "slotflash" || k == "beams") { // a cell of a block console: a free track, its lit slot; a raised retarder's beams
+        list->AddRectFilled({x0, y0}, {x1, y1}, hump_look::tile, 2.0f);
+        const float half = item.colours.empty() || k == "beams" ? 1.5f : 3.5f;
+        list->AddRectFilled({x0 + 2, cy - half}, {x1 - 2, cy + half}, half < 2.0f ? hump_look::way : hump_look::slot);
+        const bool lit = k == "slotflash" ? context.still || std::fmod(context.time, 1.0) < 0.55 : k == "slot" && !item.colours.empty();
+        if (lit) list->AddRectFilled({x0 + 4, cy - 1.5f}, {x1 - 4, cy + 1.5f}, col);
+        if (k == "beams")
+            for (const float s : {-1.0f, 1.0f}) list->AddRectFilled({x0 + 4, cy + s * 5.0f - 1.5f}, {x1 - 4, cy + s * 5.0f + 1.5f}, col, 1.0f);
     } else if (k == "crossing") { // a level crossing closed: the diagram's road across the track
         const float mid = (x0 + x1) / 2;
         list->AddLine({x0, cy}, {x1, cy}, track, lw);

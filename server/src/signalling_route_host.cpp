@@ -21,6 +21,7 @@
 #include <openrts/signalling/coding.hpp>
 #include <openrts/signalling/crossing_watch.hpp>
 #include <openrts/signalling/explain.hpp>
+#include <openrts/signalling/hump_ground.hpp>
 #include <openrts/signalling/occupancy.hpp>
 #include <openrts/signalling/review.hpp>
 #include <openrts/signalling/route_line.hpp>
@@ -106,6 +107,7 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
     std::unique_ptr<SignallingLights> lights;
     // The hump signals lit by the interlocking where no zone has them: the map's own script knows no light a ДСПГ asks for.
     std::unique_ptr<SignallingLights> hump_lights;
+    std::vector<sg::HumpGround> grounds; // of the line's humps
     // What is coded in the rails there, and the sections it says it of: those of the zones openRTS lights, 0 the others.
     std::unique_ptr<sg::Coding> coding;
     std::vector<char> coded_sections;
@@ -507,6 +509,18 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
                 b.engine = row->engines > 0;
                 b.cars = std::max(0, row->cars - row->engines);
                 b.speed_kmh = row->speed_kmh;
+                if (!b.engine && h < grounds.size()) {
+                    std::vector<sg::HumpGround::Lie> under;
+                    for (std::size_t i = 0; i < e.edges.size(); ++i) {
+                        const auto k = ahead ? i : e.edges.size() - 1 - i;
+                        if (k < e.covers.size()) under.push_back({e.edges[k], std::min(e.covers[k][0], e.covers[k][1]), std::max(e.covers[k][0], e.covers[k][1])});
+                        else under.push_back({e.edges[k], 0, in.edges[e.edges[k]].length_mm});
+                    }
+                    const auto half = [](const simulation::CarState& car) { return static_cast<std::int32_t>(std::lround(car.definition ? car.definition->length * 500.0f : 0.0f)); };
+                    const auto& first = body->cars().front();
+                    const auto& last = body->cars().back();
+                    b.reaches = grounds[h].reaches(under, half(ahead != rear_first ? first : last), half(ahead != rear_first ? last : first));
+                }
                 double covered = 0.0;
                 std::vector<std::pair<std::size_t, double>> here;
                 for (std::size_t i = 0; i < e.edges.size(); ++i) {
@@ -541,6 +555,11 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
             for (const auto n : metres) cars.metres.push_back(static_cast<std::int32_t>(std::lround(n)));
             room->set_hump_cars(h, std::move(cars));
         }
+    }
+
+    void ground_humps() {
+        const auto retarders = sg::retarder_places(network, infra(), line->binding);
+        for (const auto& hump : infra().humps) grounds.emplace_back(infra(), hump, retarders);
     }
 
     // The codes of the humps' stations: their printed sheets have them.
@@ -2345,6 +2364,7 @@ std::unique_ptr<SignallingRouteHost> SignallingRouteHost::start(GameServer& game
     impl.bind();
     impl.light_humps({});
     impl.code_humps();
+    impl.ground_humps();
     impl.history = std::make_unique<SignallingHistory>(impl.world(), impl.line->binding, signals && signals->dispatched() ? signals : nullptr, impl.start_s);
     impl.room->simulator().set_watcher(&impl.history->kept());
     impl.corrections_hash = corrections ? corrections->hash : std::string();

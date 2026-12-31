@@ -258,11 +258,7 @@ Item button(std::string text, std::string action, const bool responsible = false
 
 Desk::Desk(Client& client, const sg::StationId station, const diagram::Layout& layout) : client_(client), station_(station), layout_(layout) {
     console.layout = &layout_;
-    // A signal that can show two yellows is drawn with two yellow lenses (lenses_shown).
-    for (auto& g : layout_.signals) {
-        const auto id = client.infra().signal(key(g.name));
-        if (id != sg::SignalId::none) g.lenses = sg::lenses_shown(client.infra(), id);
-    }
+    take_lenses();
     const auto& in = client.infra();
     const auto stub_of = [&](const std::string& name) {
         Stub s;
@@ -317,6 +313,23 @@ Desk::Desk(Client& client, const sg::StationId station, const diagram::Layout& l
     console.live = true;
     console.yscale = 1.22f;
     console.station_tabs = {{trf("Station %s", client.infra().at(station).name.c_str()), "station"}};
+}
+
+void Desk::take_lenses() {
+    for (auto& g : layout_.signals) {
+        const auto id = client_.infra().signal(key(g.name));
+        if (id != sg::SignalId::none) g.lenses = sg::lenses_shown(client_.infra(), id);
+    }
+}
+
+void Desk::show_layout(const diagram::Layout& layout, const std::map<std::uint32_t, std::vector<diagram::Point>>* on) {
+    layout_ = layout;
+    take_lenses();
+    shapes = on;
+    // Scrolled and scaled anew.
+    console.scrolled_layout = nullptr;
+    console.zoom_unit = 0.0f;
+    console.zoom_anchor.reset();
 }
 
 void Desk::for_hump(const sg::Hump& hump) {

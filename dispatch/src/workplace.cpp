@@ -52,6 +52,7 @@ namespace {
 
 constexpr int max_ticks_per_frame = 4; // the time slows down rather than skip (an invitation's hold counts on it)
 constexpr float strip_height = 62.0f;
+constexpr float shelf_height = 236.0f; // of the hump's block console
 
 std::optional<std::string> read_file(const fs::path& file) {
     std::ifstream in(file, std::ios::binary);
@@ -398,6 +399,12 @@ struct Workplace::Impl {
             hump->desk.real_line = real_line();
             hump->desk.hint_ends = hint_ends;
             hump->ask = [this](const sg::HumpAsk& ask) { if (remote) remote->ask_hump(ask); };
+            if (!hump_view_read && !options.layouts.empty()) {
+                std::error_code ec;
+                hump_blocks = fs::exists(hump_file(), ec);
+            }
+            hump_view_read = true;
+            hump->set_blocks(hump_blocks);
         } else if (r == sg::Role::dsp) desk = make_desk(station);
         else line_desk = std::make_unique<dispatch::LineDesk>(*client);
         graph = std::make_unique<dispatch::GraphDesk>(*client);
@@ -1391,8 +1398,23 @@ struct Workplace::Impl {
     // --- The windows
 
     // The ДСП's windows and the ДНЦ's differ: each seat's layout is its own file.
-    [[nodiscard]] const char* role_key() const { return role == sg::Role::dnc ? "dnc" : role == sg::Role::hump ? "hump" : "dsp"; }
+    [[nodiscard]] const char* role_key() const { return role == sg::Role::dnc ? "dnc" : role != sg::Role::hump ? "dsp" : hump_blocks ? "hump-blocks" : "hump"; }
     [[nodiscard]] fs::path layout_file(const std::string& key) const { return options.layouts / ("layout-1-" + key + ".ini"); }
+
+    // The hump's console stands as a block one: that file is there. Its windows lie otherwise then, by a layout of its own.
+    [[nodiscard]] fs::path hump_file() const { return options.layouts / "hump-blocks.txt"; }
+    bool hump_blocks = false, hump_view_read = false;
+    void hump_look() {
+        if (!hump || hump->by_blocks() == hump_blocks) return;
+        hump_blocks = hump->by_blocks();
+        relayout = use_saved = true;
+        front = {"###object", "###journal", "###hump", "###station"};
+        if (options.layouts.empty()) return;
+        std::error_code ec;
+        fs::create_directories(options.layouts, ec);
+        if (hump_blocks) (void)write_file(hump_file(), "the hump's console: a block one\n");
+        else fs::remove(hump_file(), ec);
+    }
 
     void write_layout() {
         if (options.layouts.empty() || layout_role.empty() || frames < 4) return;
@@ -1459,6 +1481,26 @@ struct Workplace::Impl {
         ImGui::DockBuilderSetNodeSize(dockspace, size);
         ImGuiID bar = 0, rest = 0, right = 0, middle = 0, right_top = 0, right_bottom = 0, bottom = 0, centre = 0, queue = 0, journal = 0;
         ImGui::DockBuilderSplitNode(dockspace, ImGuiDir_Up, std::clamp(strip_height / std::max(1.0f, size.y), 0.03f, 0.5f), &bar, &rest);
+        if (role == sg::Role::hump && hump_blocks) {
+            // A block console: the field, its shelf along the whole of the bottom, the rest in a column beside the field.
+            ImGuiID shelf = 0;
+            ImGui::DockBuilderSplitNode(rest, ImGuiDir_Down, std::clamp(shelf_height / std::max(1.0f, size.y - strip_height), 0.1f, 0.5f), &shelf, &rest);
+            ImGui::DockBuilderSplitNode(rest, ImGuiDir_Right, std::clamp(380.0f / std::max(1.0f, size.x), 0.1f, 0.4f), &right, &centre);
+            ImGui::DockBuilderSplitNode(right, ImGuiDir_Up, 0.5f, &right_top, &right_bottom);
+            tab_order.clear();
+            const std::pair<const char*, ImGuiID> places[] = {{"###commands", bar},     {"###station", centre}, {"###sorting", centre}, {"###graph", centre},        {"###hump", shelf},
+                                                              {"###object", right_top}, {"###queue", right_top}, {"###sim", right_top},  {"###journal", right_bottom}};
+            for (const auto& [name, node] : places) {
+                ImGui::DockBuilderDockWindow(name, node);
+                tab_order[ImHashStr(name)] = static_cast<int>(tab_order.size());
+            }
+            resort_at = frames + 3;
+            for (const auto id : {bar, shelf})
+                if (auto* node = ImGui::DockBuilderGetNode(id))
+                    node->LocalFlags |= ImGuiDockNodeFlags_NoTabBar | ImGuiDockNodeFlags_NoWindowMenuButton | ImGuiDockNodeFlags_NoCloseButton;
+            ImGui::DockBuilderFinish(dockspace);
+            return;
+        }
         ImGui::DockBuilderSplitNode(rest, ImGuiDir_Right, std::clamp(430.0f / std::max(1.0f, size.x), 0.1f, 0.6f), &right, &middle);
         // The hump's windows need the height: what is about an object and the server lies under the diagram there.
         const bool at_hump = role == sg::Role::hump;
@@ -2978,7 +3020,10 @@ struct Workplace::Impl {
                 laid_out_at = frames;
             }
         }
-        if (hump) hump->draw(fonts, time);
+        if (hump) {
+            hump->draw(fonts, time);
+            hump_look();
+        }
         graph->draw(fonts, time);
         // A train chosen on the graph is the console's chosen object: its card in the «Объект» panel.
         if (graph->selected_train != graph_train) {

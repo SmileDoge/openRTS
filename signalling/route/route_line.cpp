@@ -8,6 +8,7 @@
 #include <openrts/formats/route_database.hpp>
 #include <openrts/formats/route_world.hpp>
 #include <openrts/formats/signal_config.hpp>
+#include <openrts/simulation/retarders.hpp>
 #include <openrts/simulation/signals.hpp>
 #include <openrts/simulation/track_network.hpp>
 
@@ -621,6 +622,25 @@ RouteLine::Diagram draw_station(const RouteLine& line, const std::size_t station
     return d;
 }
 
+std::vector<RetarderPlace> retarder_places(const simulation::TrackNetwork& network, const Infrastructure& in, const RouteBinding& binding) {
+    std::vector<RetarderPlace> places;
+    const auto* retarders = network.retarders();
+    if (!retarders) return places;
+    for (const auto& p : retarders->points()) {
+        if (!p.placed) continue;
+        const auto spans = binding.pieces.find(p.node);
+        if (spans == binding.pieces.end()) continue;
+        for (const auto& s : spans->second) {
+            if (p.offset < s.from || p.offset > s.to) continue;
+            const double share = s.to > s.from ? (p.offset - s.from) / (s.to - s.from) : 0.0;
+            const auto length = static_cast<double>(in.edges[s.edge].length_mm);
+            places.push_back({p.retarder, s.edge, static_cast<std::int32_t>(std::lround((s.forward ? share : 1.0 - share) * length)), static_cast<std::int32_t>(std::lround(p.reach * 1000.0f))});
+            break;
+        }
+    }
+    return places;
+}
+
 RouteLineResult build_route_line(const simulation::TrackNetwork& network, const formats::RouteDatabase& database,
                                  const std::span<const diagram::Edit> edits, const RouteBuildOptions& options, const formats::SignalConfig* lamps,
                                  const simulation::Electrification* wire, const std::vector<formats::WorldObjectPlacement>* world,
@@ -709,20 +729,7 @@ RouteLineResult build_route_line(const simulation::TrackNetwork& network, const 
         if (!own.rules.empty()) built.infra->set_author(std::move(own.rules));
     }
     if (!corrections.humps.empty()) {
-        std::vector<RetarderPlace> places;
-        if (const auto* retarders = network.retarders())
-            for (const auto& p : retarders->points()) {
-                if (!p.placed || p.index != 0) continue;
-                const auto spans = built.binding.pieces.find(p.node);
-                if (spans == built.binding.pieces.end()) continue;
-                for (const auto& s : spans->second) {
-                    if (p.offset < s.from || p.offset > s.to) continue;
-                    const double share = s.to > s.from ? (p.offset - s.from) / (s.to - s.from) : 0.0;
-                    const auto length = static_cast<double>(built.infra->edges[s.edge].length_mm);
-                    places.push_back({p.retarder, s.edge, static_cast<std::int32_t>(std::lround((s.forward ? share : 1.0 - share) * length))});
-                    break;
-                }
-            }
+        const auto places = retarder_places(network, *built.infra, built.binding);
         built.infra->set_humps(derive_humps(corrections.humps, *built.infra, places, &line->correction_notes));
     }
     line->infra = std::move(built.infra);

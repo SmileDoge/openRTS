@@ -5,6 +5,7 @@
 #include "made_hump.hpp"
 
 #include <openrts/core/core.hpp>
+#include <openrts/dispatch/hump_blocks.hpp>
 #include <openrts/dispatch/hump_desk.hpp>
 #include <openrts/dispatch/hump_layout.hpp>
 #include <openrts/signalling/infrastructure.hpp>
@@ -12,8 +13,14 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <map>
 #include <set>
 #include <string>
+#include <utility>
+#include <vector>
+
+#include <imgui.h>
+#include <imgui_internal.h>
 
 namespace {
 
@@ -22,6 +29,7 @@ namespace sg = openrts::signalling;
 using sg::ix;
 
 int failures = 0;
+bool shown = false; // an argument: the block console's field is printed
 
 void check(const bool ok, const std::string& what) {
     if (ok) return;
@@ -76,6 +84,204 @@ void diagram_of(const bool turned) {
     check(head && yard && head->x < yard->x, "a cut goes from the head switch to its track" + word);
     check(!d.place(sg::SectionId::none, std::nullopt), "a cut that is nowhere has no place" + word);
     check(d.left < d.right && d.bottom < d.top, "the borders" + word);
+}
+
+// The same hump on the cells of a block console.
+void blocks_of(const bool turned) {
+    const std::string word = turned ? " (upside down)" : "";
+    auto plan = tests::yard_plan();
+    auto built = sg::build(plan);
+    if (!built.ok()) return;
+    auto& in = *built.infra;
+    in.set_humps(sg::derive_humps({{"Горка", {}}}, in, tests::places(in), nullptr));
+    if (in.humps.empty()) return;
+    const auto& hump = in.humps.front();
+    diagram::Layout station;
+    station.station = "Горка";
+    for (const auto& p : plan.stations.front().pieces) station.tracks.push_back({p.section, {p.ax, turned ? -p.ay : p.ay}, {p.bx, turned ? -p.by : p.by}, 0});
+    station.finish();
+    const auto f = dispatch::hump_blocks(in, hump, station);
+    using Kind = dispatch::HumpBlocks::Kind;
+    check(f.clashes.empty(), "nothing lies over anything in the cells: " + std::to_string(f.clashes.size()) + word);
+
+    // Every switch, signal and retarder in a cell of its own.
+    std::map<std::pair<int, int>, int> owned;
+    std::set<sg::SwitchId> switches;
+    std::set<sg::SignalId> signals;
+    std::set<std::size_t> brakes;
+    for (const auto& c : f.cells) {
+        ++owned[{c.column, c.row}];
+        if (c.kind == Kind::switch_) switches.insert(c.sw);
+        if (c.kind == Kind::signal) signals.insert(c.signal);
+        if (c.kind == Kind::brake) brakes.insert(c.brake);
+        check(c.column >= f.left && c.column <= f.right && c.row >= f.bottom && c.row <= f.top, "the cell is on the field" + word);
+    }
+    for (const auto& [at, n] : owned) check(n == 1, "one thing in a cell: " + std::to_string(at.first) + ", " + std::to_string(at.second) + word);
+    check(switches.size() == hump.switches.size() && signals.size() == hump.signals.size() && brakes.size() == hump.brakes.size(), "all of them are there" + word);
+
+    // The ways through a cell: a switch's three halves of one switch, a plain cell's two, a crossing's four aslant.
+    std::map<std::pair<int, int>, std::vector<const dispatch::HumpBlocks::Slot*>> through;
+    for (const auto& s : f.slots) {
+        through[{s.column, s.row}].push_back(&s);
+        check(std::abs(s.middle.x - s.column) < 1e-9 && std::abs(s.middle.y - s.row) < 1e-9, "a slot begins in its cell's middle" + word);
+        check(std::abs(std::abs(s.side.x - s.middle.x) - 0.5) < 1e-9 && (s.side.y == s.middle.y || std::abs(std::abs(s.side.y - s.middle.y) - 0.5) < 1e-9), "... and goes to a side or a corner" + word);
+        check(s.section != sg::SectionId::none && s.from <= s.to, "it is of a section" + word);
+    }
+    for (const auto& [at, slots] : through) {
+        const bool own = owned.contains(at);
+        const auto sw = std::find_if(slots.begin(), slots.end(), [](const auto* s) { return s->sw != sg::SwitchId::none; });
+        const std::string where = std::to_string(at.first) + ", " + std::to_string(at.second) + word;
+        if (sw != slots.end()) {
+            check(slots.size() == 3 && std::all_of(slots.begin(), slots.end(), [&](const auto* s) { return s->sw == (*sw)->sw; }), "a switch's cell has its three ways alone: " + where);
+        } else {
+            check(slots.size() <= 2 || (slots.size() == 4 && !own && std::all_of(slots.begin(), slots.end(), [](const auto* s) { return s->side.y != s->middle.y; })),
+                  "one way through a cell, or two that cross aslant: " + where);
+        }
+    }
+
+    // The joints between the cells: a way goes on where it left off. The edges cover their sections.
+    for (const auto& s : hump.sections)
+        check(std::any_of(f.slots.begin(), f.slots.end(), [&](const auto& slot) { return slot.section == s; }), "section " + in.at(s).name + " has cells" + word);
+    for (const auto& c : f.diagram.chains)
+        for (const auto e : c.edges) check(f.diagram.shapes.contains(e), "an edge has its line" + word);
+    // The tracks' numbers in one column, their order the diagram's; the order of the positions.
+    for (std::size_t t = 1; t < f.diagram.tracks.size(); ++t) {
+        const double down = (f.diagram.tracks[t - 1].y - f.diagram.tracks[t].y) * (turned ? -1.0 : 1.0);
+        check(down > 0.9 && f.diagram.tracks[t].x == f.diagram.tracks[0].x, "the tracks one under another" + word);
+    }
+    for (std::size_t a = 0; a < hump.brakes.size(); ++a)
+        for (std::size_t b = 0; b < hump.brakes.size(); ++b)
+            if (hump.brakes[a].position < hump.brakes[b].position) check(f.diagram.brakes[a].x < f.diagram.brakes[b].x, "a position before another lies before it" + word);
+    const auto yard = f.diagram.place(hump.tracks[0].section, 0);
+    check(yard && yard->x > f.diagram.brakes.front().x, "a cut goes to its track" + word);
+
+    // What is lit. A cut before switch 3 on its way to track 2, cars on that track: white up to them, nothing beside.
+    using Light = dispatch::BlockLight;
+    sg::State st;
+    st.sections.resize(in.sections.size());
+    st.switches.resize(in.switches.size());
+    st.signals.resize(in.signals.size());
+    const auto lights = [&](const sg::HumpView& v) {
+        std::map<std::string, std::map<Light, int>> by;
+        const auto list = dispatch::hump_lights(f, in, hump, st, v);
+        for (std::size_t i = 0; i < list.size(); ++i) ++by[in.at(f.slots[i].section).name][list[i]];
+        return by;
+    };
+    check(lights({}).at("5СП").size() == 1 && lights({}).at("5СП").contains(Light::dark), "nothing lit at rest" + word);
+    sg::HumpView v;
+    v.cuts.push_back({1, "2", {}, 0, in.section("Горка:3СП"), 2, 12, false});
+    st.sections[sg::ix(v.cuts[0].at)].occupancy = sg::Occupancy::occupied;
+    const auto two = in.section("Горка:2П");
+    st.sections[sg::ix(two)].occupancy = sg::Occupancy::occupied;
+    v.lying.push_back({1, 0, 100, 145, false});
+    for (const auto& s : hump.tracks[1].way) {
+        st.switches[sg::ix(s.sw)].minus = s.minus;
+        st.switches[sg::ix(s.sw)].position = s.minus ? sg::Position::minus : sg::Position::plus;
+    }
+    {
+        const auto by = lights(v);
+        const auto of = [&](const char* name, const Light l) {
+            const auto& m = by.at(name);
+            const auto it = m.find(l);
+            return it == m.end() ? 0 : it->second;
+        };
+        check(of("3СП", Light::occupied) > 0 && of("3СП", Light::dark) > 0, "the cut's section is red where the switch lies, dark beside" + word);
+        check(of("5СП", Light::route) > 0 && of("5СП", Light::dark) > 0 && of("7СП", Light::route) == 0, "white over the switches to its track alone" + word);
+        check(of("2П", Light::occupied) >= 1 && of("2П", Light::occupied) <= 6 && of("2П", Light::route) >= 1 && of("2П", Light::dark) >= 1,
+              "the track: white to the cars, red at them, dark past them: " + std::to_string(of("2П", Light::occupied)) + word);
+        check(of("1П", Light::route) == 0, "the track beside is dark" + word);
+    }
+    const auto last = hump.tracks[1].way.back();
+    st.switches[sg::ix(last.sw)].position = sg::Position::moving;
+    {
+        const auto by = lights(v);
+        check(!by.at("2П").contains(Light::route) && by.at("5СП").contains(Light::route), "a switch on its way: white up to it" + word);
+    }
+    v.lying.clear();
+    st.sections[sg::ix(two)].occupancy = sg::Occupancy::unknown;
+    check(lights(v).at("2П").size() == 1 && lights(v).at("2П").contains(Light::unknown), "a section nothing is known of" + word);
+
+    if (shown) { // the field in letters, to look at
+        for (int r = f.top; r >= f.bottom; --r) {
+            std::string line;
+            for (int c = f.left; c <= f.right; ++c) {
+                char mark = '.';
+                if (const auto it = through.find({c, r}); it != through.end()) mark = it->second.front()->side.y == it->second.front()->middle.y && it->second.back()->side.y == it->second.back()->middle.y ? '-' : '/';
+                for (const auto& cell : f.cells)
+                    if (cell.column == c && cell.row == r) mark = cell.kind == Kind::switch_ ? 'Y' : cell.kind == Kind::signal ? 'o' : '#';
+                line += mark;
+            }
+            std::printf("%3d %s\n", r, line.c_str());
+        }
+    }
+}
+
+// One key does one thing, the station's console's own among them.
+void hotkeys() {
+    sg::Hump hump;
+    hump.brakes.resize(4);
+    hump.brakes[0].tracks = {0, 1, 2, 3};
+    hump.brakes[1].tracks = {0, 1};
+    hump.brakes[2].tracks = {2, 3};
+    hump.brakes[3].tracks = {0};
+    std::set<int> taken{ImGuiKey_F1, ImGuiKey_F2, ImGuiKey_F3, ImGuiKey_F5, ImGuiKey_F7, ImGuiKey_F8};
+    std::map<std::string, std::string> names;
+    for (const auto& k : dispatch::hump_hotkeys(hump)) {
+        check(taken.insert(k.key).second, "key " + dispatch::hotkey_name(k.key) + " has one action, not also " + k.action);
+        names.emplace(k.action, dispatch::hotkey_name(k.key));
+    }
+    check(names["hump.brake:1"] == "F9" && names["hump.brake:2"] == "F10" && names["hump.brake:3"] == "F11" && !names.contains("hump.brake:4"), "the retarders before the tracks have the keys from F9 on");
+    check(names["hump.replace"] == "Num *" && names["hump.key:7"] == "7", "the keys of the program");
+    check(names["hump.stop"] == "End" && names["hump.position:1"] == "←" && !names.contains("hump.position:2"), "the arrow of a position the hump has, «Стоп»");
+    hump.brakes[1].position = hump.brakes[2].position = 2;
+    hump.brakes[3].position = 3;
+    names.clear();
+    for (const auto& k : dispatch::hump_hotkeys(hump)) names.emplace(k.action, dispatch::hotkey_name(k.key));
+    check(names["hump.position:1"] == "←" && names["hump.position:2"] == "↓" && names["hump.position:3"] == "→", "the positions by the arrows, down the slope");
+}
+
+// An arrow held to brake moves no choice of ImGui's; without the console's hold on the keys it does.
+void arrows() {
+    ImGui::CreateContext();
+    auto& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    io.DisplaySize = {300.0f, 300.0f};
+    unsigned char* pixels = nullptr;
+    int width = 0, height = 0;
+    io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
+    sg::Hump hump;
+    hump.brakes.resize(2);
+    hump.brakes[1].position = 2;
+    const auto keys = dispatch::hump_hotkeys(hump);
+    ImGuiID chosen = 0;
+    const auto frames = [&](const int count, const bool ours) {
+        for (int i = 0; i < count; ++i) {
+            io.DeltaTime = 0.02f;
+            ImGui::NewFrame();
+            ImGui::SetNextWindowSize({200.0f, 200.0f});
+            ImGui::Begin("a list");
+            for (const char* row : {"one", "two", "three", "four"}) {
+                ImGui::Selectable(row);
+                if (ImGui::IsWindowAppearing() && *row == 'o') ImGui::SetKeyboardFocusHere(-1);
+            }
+            ImGui::End();
+            if (ours) dispatch::own_hotkeys(keys);
+            ImGui::Render();
+            chosen = ImGui::GetCurrentContext()->NavId;
+        }
+    };
+    for (const bool ours : {true, false}) {
+        frames(4, ours);
+        const auto before = chosen;
+        io.AddKeyEvent(ImGuiKey_DownArrow, true);
+        frames(3, ours);
+        const bool seen = ImGui::IsKeyDown(ImGuiKey_DownArrow);
+        io.AddKeyEvent(ImGuiKey_DownArrow, false);
+        frames(3, ours);
+        check(before != 0 && seen && (chosen == before) == ours, ours ? "the arrow is the console's: the list stays" : "without that it goes down the list");
+    }
+    ImGui::DestroyContext();
 }
 
 void list() {
@@ -173,8 +379,13 @@ void marks() {
 int main(int argc, char** argv) {
     core::Utf8CommandLine command_line(argc, argv);
     core::utf8_console();
+    shown = argc > 1;
     diagram_of(false);
     diagram_of(true);
+    blocks_of(false);
+    blocks_of(true);
+    hotkeys();
+    arrows();
     list();
     marks();
     if (failures == 0) std::printf("the hump's console: every check has passed\n");

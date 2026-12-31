@@ -661,6 +661,16 @@ HumpDiagram hump_diagram(const sg::Infrastructure& in, const sg::Hump& hump, con
             const auto a = spot(ends[i].start), b = spot(ends[i].end);
             layout.track_labels.push_back({hump.approaches[i].track, grid(a.x + (b.x - a.x) * 0.2, a.y), in.at(hump.approaches[i].section).name, false, false});
         }
+    for (std::size_t k = 0; k < w.chains.size(); ++k) {
+        const auto& c = w.chains[k];
+        out.chains.push_back({c.from, c.to, c.edges, c.yard, c.yard >= 0 ? w.yards[static_cast<std::size_t>(c.yard)].track : -1, reach[k], {}});
+    }
+    for (std::size_t b = 0; b < hump.brakes.size(); ++b)
+        if (brake_chain[b] >= 0) out.chains[static_cast<std::size_t>(brake_chain[b])].brakes.push_back(b);
+    for (const auto n : w.key) out.rows[n] = w.row[n];
+    out.beyond = w.back;
+    out.inside = w.region;
+    out.leftwards = side < 0;
     std::map<int, int> laid; // by chain: how many are there
     for (std::size_t b = 0; b < hump.brakes.size(); ++b) {
         if (brake_chain[b] < 0) {

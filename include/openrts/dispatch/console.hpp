@@ -126,6 +126,12 @@ struct Console {
     // ... and what a console of its own has there (hump_desk.hpp), in the diagram's window: `hovered`, the mouse is on
     // it. True: the mouse is over something of that, not over the diagram's objects.
     std::function<bool(const diagram::Geometry& geometry, const ImRect& rect, bool hovered)> over;
+    // Another drawing of the same diagram in its place (hump_desk.hpp, the block console); what it returns and what is
+    // picked on it are the diagram's.
+    std::function<diagram::Geometry(ImDrawList* list, const ImRect& rect, const diagram::DrawOptions& options, diagram::Interaction* picks)> paint;
+    // More of the toolbar's items, after its scale, and who takes what they ask for.
+    std::vector<Item> bar_items;
+    std::function<void(const std::string& action)> bar_action;
     std::vector<StretchCells> cells;
     std::vector<LegendItem> legend; // the line under the diagram; empty: the usual one
     // What the dispatcher did on the diagram this frame, and where it drew its objects.

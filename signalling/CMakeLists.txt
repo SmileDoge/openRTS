@@ -34,6 +34,7 @@ add_library(openrts_signalling STATIC
     src/author_rules.cpp
     src/hump.cpp
     src/hump_data.cpp
+    src/hump_ground.cpp
     rules/aspect_table.cpp
     rules/situation.cpp
     coding/coding.cpp

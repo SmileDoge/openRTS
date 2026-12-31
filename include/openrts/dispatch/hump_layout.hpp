@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <set>
 #include <vector>
 
 namespace openrts::dispatch {
@@ -35,6 +36,22 @@ struct HumpDiagram {
         diagram::Point middle;
     };
     std::vector<Part> parts;
+
+    // What it is made of, for another drawing of the same (hump_blocks.hpp): the graph between the places that
+    // matter (nodes: the switches, the signals, the ends), those places' rows.
+    struct Chain {
+        std::uint32_t from = 0, to = 0;   // the way the cars roll
+        std::vector<std::uint32_t> edges; // in that order
+        int yard = -1;                    // a piece of a level track, the yard's or beside them: its number here
+        int track = -1;                   // ... of Hump::tracks
+        std::vector<bool> tracks;         // of Hump::tracks: those a cut comes to over it
+        std::vector<std::size_t> brakes;  // on it, of Hump::brakes
+    };
+    std::vector<Chain> chains;
+    std::map<std::uint32_t, double> rows;
+    std::set<std::uint32_t> beyond; // the nodes from the tracks' far ends on
+    std::set<std::uint32_t> inside; // the hump's edges
+    bool leftwards = false;         // the cars roll to the left
 };
 
 [[nodiscard]] HumpDiagram hump_diagram(const signalling::Infrastructure& in, const signalling::Hump& hump, const diagram::Layout& station);

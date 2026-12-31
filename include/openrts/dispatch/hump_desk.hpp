@@ -12,9 +12,13 @@
 //
 // A retarder is raised while its button is held, on the diagram, in the window or by its key; the right button
 // leaves it raised. A track's number is typed on the number keys whatever window is in front.
+//
+// Two looks of the same console, chosen on the diagram's toolbar («Вид»): the diagram, and a block console's field
+// of equal cells (hump_blocks.hpp) with «Роспуск» as the shelf under it (hump_block_desk.cpp).
 
 #include <openrts/dispatch/client.hpp>
 #include <openrts/dispatch/desk.hpp>
+#include <openrts/dispatch/hump_blocks.hpp>
 #include <openrts/dispatch/hump_layout.hpp>
 #include <openrts/dispatch/hump_sheets.hpp>
 #include <openrts/signalling/hump.hpp>
@@ -24,6 +28,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -96,6 +101,19 @@ private:
     bool said_error_ = false;
 };
 
+// The console's keys, one table for both looks: what a key does, in HumpDesk::perform()'s words, and so what its button
+// is called by. A key of another action is one line more in hump_hotkeys(). `held`: the action is on while the key is
+// down («:1», «:0»).
+struct HumpHotkey {
+    ImGuiKey key = ImGuiKey_None;
+    std::string action;
+    bool held = false;
+};
+[[nodiscard]] std::vector<HumpHotkey> hump_hotkeys(const signalling::Hump& hump);
+[[nodiscard]] std::string hotkey_name(ImGuiKey key); // as a button has it: "F9", "Num *", "←"
+// This frame's keys of the table are the console's alone: ImGui moves no list and no choice by them. Once a frame.
+void own_hotkeys(const std::vector<HumpHotkey>& keys);
+
 class HumpDesk {
 public:
     HumpDesk(Client& client, const signalling::Hump& hump, const diagram::Layout& station);
@@ -104,11 +122,16 @@ public:
     void draw(const Fonts& fonts, double time);
     // Desk::perform's, and the hump's own: "hump.key:<digit>", "hump.enter", "hump.erase", "hump.replace:1|0",
     // "hump.mode:1|0", "hump.clear", "hump.light:<signal>:slow|normal|fast|back|stop", "hump.consent:<track>:1|0",
-    // "hump.pull:<track>:1|0", "hump.brake:<number from 1>:1|0", "hump.latch:<number>:1|0", "hump.uncouple:1|0",
+    // "hump.pull:<track>:1|0", "hump.stop" (every hump signal that is open), "hump.brake:<number from 1>:1|0",
+    // "hump.position:<position>:1|0" (the retarder there a cut is over or comes to), "hump.latch:<number>:1|0", "hump.uncouple:1|0",
     // "hump.list:take|turn|add|clear|program", "hump.list:track:<row>:<track>", "hump.list:cars:<row>:<cars>",
     // "hump.list:mark:<row>:<text>", "hump.list:roll|marks|note:<car from 1>:<text>", "hump.list:by:cuts|cars",
-    // "hump.sheet:cuts|cars|pdf|close".
+    // "hump.sheet:cuts|cars|pdf|close", "hump.view:blocks|diagram".
     void perform(const std::string& action);
+
+    // The block console's look; the workplace keeps the choice and lays the windows out for it.
+    [[nodiscard]] bool by_blocks() const noexcept { return by_blocks_; }
+    void set_blocks(bool blocks);
 
     Desk desk;
     std::function<void(const signalling::HumpAsk&)> ask; // to the server
@@ -121,6 +144,11 @@ private:
     [[nodiscard]] bool raised(std::size_t brake) const;
     [[nodiscard]] bool latched(std::size_t brake) const;
     [[nodiscard]] int throwing() const; // the hump's switches on their way now
+    void find_aims();
+    void stop(); // the hump signals that are open
+    [[nodiscard]] std::string key_of(const std::string& action) const; // the name of its first key; empty: it has none
+    void press_hotkeys(); // once a frame: what the keys pressed and held ask for
+    [[nodiscard]] bool key_held(const std::string& action) const;
     void send(signalling::HumpAsk::What what, std::string track = {}, bool on = false, std::int32_t brake = -1);
     void type(char digit);
     void enter();
@@ -131,13 +159,26 @@ private:
     void send_list();
     void take_train();
 
+    // What is shown now: the diagram or the cells.
+    [[nodiscard]] const HumpDiagram& drawn() const noexcept { return by_blocks_ ? blocks_.diagram : diagram_; }
     bool over(const diagram::Geometry& geometry, const ImRect& rect, bool hovered);
+    void lay_tiles();
+    diagram::Geometry paint_blocks(ImDrawList* list, const ImRect& rect, const diagram::DrawOptions& options, diagram::Interaction* interaction);
+    bool over_blocks(const diagram::Geometry& geometry, const ImRect& rect, bool hovered);
+    void shelf_window(const Fonts& fonts);
+    void route_shelf(const Fonts& fonts);
     void work_window(const Fonts& fonts);
     void approach_part(const signalling::Hump::Approach& approach, std::size_t index, float width, const Fonts& fonts);
     void route_part(const Fonts& fonts);
+    void displays(const Fonts& fonts, float width);
+    void queue_lamps();
+    void keypad(float width, float height); // `height`: of a key
+    void mode_keys(float width, float height);
     void brake_part();
+    void lever_part(const Fonts& fonts); // ... on the shelf
     void cut_part();
     void air_part(const Fonts& fonts);
+    void uncouple_part(bool named); // who parts the cuts; `named`: the words before the buttons too
     void list_window(const Fonts& fonts);
     void cuts_table(float height);
     void cars_table(float height);
@@ -148,6 +189,15 @@ private:
     Client& client_;
     const signalling::Hump& hump_;
     HumpDiagram diagram_;
+    HumpBlocks blocks_;
+    bool by_blocks_ = false;
+    std::optional<bool> view_asked_; // by the toolbar this frame
+    struct Tile { // a cell with something in it
+        int column = 0, row = 0;
+        std::vector<std::size_t> slots; // of blocks_.slots
+        std::optional<std::size_t> own; // of blocks_.cells
+    };
+    std::vector<Tile> tiles_;
     const Fonts* fonts_ = nullptr;
     double time_ = 0.0;
 
@@ -157,10 +207,15 @@ private:
     double joined_until_ = 0.0; // «ГАЦ» blinks: a track has joined the queue
     bool replacing_ = false;    // «Замена» is held here
     bool replace_script_ = false;
+    bool replace_button_ = false; // its button is held this frame
 
+    std::vector<HumpHotkey> hotkeys_;
     std::vector<bool> held_;      // the retarders held raised by this console now,
     std::vector<bool> wanted_;    // ... asked for this frame,
     std::vector<bool> scripted_;  // ... by a script
+    std::set<std::uint8_t> scripted_positions_;
+    std::map<std::uint8_t, std::vector<std::size_t>> aims_; // the retarders the key of each position works now,
+    std::vector<std::string> aimed_;                        // ... and that key's name by retarder, empty at the others
     std::vector<double> beat_;    // when each was last said to be held
     std::optional<std::size_t> pressed_; // by the mouse on the diagram
 
