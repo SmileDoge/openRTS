@@ -1008,6 +1008,7 @@ void name_unit(const Work& w, Unit& u) {
 }
 
 void assign_rows(Work& w) {
+    if (w.options.cancel && w.options.cancel->load(std::memory_order_relaxed)) throw Cancelled();
     // Units: bodies in line through a switch's plus (stem to plus, plus to
     // stem), through short runs up to 160 m, the line's curve kept.
     std::vector<std::uint32_t> parent(w.runs.size());

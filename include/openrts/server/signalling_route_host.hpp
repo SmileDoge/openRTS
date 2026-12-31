@@ -1,5 +1,7 @@
 #pragma once
 
+#include <openrts/signalling/route_line.hpp>
+
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -89,14 +91,15 @@ public:
     // wire; null: they say nothing of it. `world`: the world's LevelCr
     // objects, for the crossings on their diagrams; null: none there.
     // `route_limit`: the route's own speed limit, m/s: the trains close the
-    // crossings from as far as in the game.
+    // crossings from as far as in the game. `extras`: the map's author's edits (signalling_file.hpp).
     [[nodiscard]] static std::unique_ptr<SignallingRouteHost> start(GameServer& game, simulation::TrackNetwork& network,
                                                                    simulation::SignalSystem* signals, const formats::RouteDatabase& database,
                                                                    const std::string& route, const std::filesystem::path& data,
                                                                    std::string& error, std::vector<std::string>& lines,
                                                                    const simulation::Electrification* wire = nullptr,
                                                                    const std::vector<formats::WorldObjectPlacement>* world = nullptr, float route_limit = 0.0f,
-                                                                   const signalling::RouteCorrections* corrections = nullptr);
+                                                                   const signalling::RouteCorrections* corrections = nullptr,
+                                                                   const signalling::LineExtras& extras = {});
     ~SignallingRouteHost();
     SignallingRouteHost(const SignallingRouteHost&) = delete;
     SignallingRouteHost& operator=(const SignallingRouteHost&) = delete;

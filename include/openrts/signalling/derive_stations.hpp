@@ -95,6 +95,9 @@ struct RouteTrack {
         // A head of it lights one yellow and one green together (mark_yellow_green, by the route's sigcfg): a mast of a
         // four-aspect block.
         bool yellow_green = false;
+        // Where `lenses` says nothing (the head's name is not one of RTS's): the colours of its NORMAL heads' lamps by the
+        // route's sigcfg, each once, in no order. For the author's questions alone: nothing is derived of it.
+        std::string lamps;
     };
     // A siding's or a platform's stretch of track: its text, its pieces.
     struct Span {

@@ -65,7 +65,9 @@ public:
 
     StationRoutes() = default;
     // `database` must outlive the result (it points into it).
-    [[nodiscard]] static StationRoutes build(const simulation::TrackNetwork& network, const formats::RouteDatabase& database);
+    // `lay_paths` off: the points and the routes between them alone, no way laid on the track (nearly all of the work:
+    // 0.5 s on Kuban), for whoever asks where they are and what they are called.
+    [[nodiscard]] static StationRoutes build(const simulation::TrackNetwork& network, const formats::RouteDatabase& database, bool lay_paths = true);
 
     [[nodiscard]] const std::vector<Point>& points() const noexcept { return points_; }
     [[nodiscard]] const std::vector<Route>& routes() const noexcept { return routes_; }

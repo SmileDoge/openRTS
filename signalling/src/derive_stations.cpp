@@ -1988,7 +1988,7 @@ std::string works_title(const std::string& name, const std::string& station) {
 }
 
 RouteStations derive_stations(const RouteTrack& t, const simulation::TrackNetwork& network, const formats::RouteDatabase& database) {
-    const auto routes = simulation::StationRoutes::build(network, database);
+    const auto routes = simulation::StationRoutes::build(network, database, false);
     SameStations same;
     auto out = derive(t, routes, database, {}, &same);
     if (same.empty()) return out;

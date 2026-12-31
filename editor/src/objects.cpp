@@ -72,6 +72,7 @@ std::string component_title(const std::string_view name) {
         {"MstsObject", "MSTS world object"},
         {"MstsTrackItems", "Its items of the track"},
         {"MstsSignal", "MSTS signal"},
+        {"TrackSignal", "Signal"},
         {"MstsTransfer", "MSTS transfer (a decal)"},
         {"Forest", "Forest"},
         {"MstsLevelCrossing", "MSTS level crossing"},
@@ -291,6 +292,7 @@ std::string ObjectsEditor::status() const {
     if (unsaved > 0) text += "  " + trf("(%zu scenes unsaved, Ctrl+S)", unsaved);
     if (const auto lamps = world_.unsaved_models().size(); lamps > 0) text += "  " + trf("(the lamps of %zu models unsaved, Ctrl+S)", lamps);
     if (const auto tiles = also_unsaved_ ? also_unsaved_() : 0; tiles > 0) text += "  " + trf("(%zu tiles unsaved, Ctrl+S)", tiles);
+    if (signalling_unsaved_ && signalling_unsaved_()) text += "  " + std::string(tr("(the signalling unsaved, Ctrl+S)"));
     return text;
 }
 
@@ -847,7 +849,7 @@ void ObjectsEditor::draw_windows(const bool tree, const bool properties) {
         auto& undo = world_.undo();
         const auto unsaved = world_.unsaved().size();
         const auto lamps = world_.unsaved_models().size();
-        const auto tiles = also_unsaved_ ? also_unsaved_() : 0; // the ground, the trees
+        const auto tiles = (also_unsaved_ ? also_unsaved_() : 0) + (signalling_unsaved_ && signalling_unsaved_() ? 1 : 0); // the ground, the trees, the signalling's file
         const bool any = unsaved + lamps + tiles > 0;
         const std::string save_label = any && tiles     ? std::string(tr("Save (Ctrl+S)"))
                                      : unsaved && lamps ? trf("Save %zu scenes and the lamps of %zu models (Ctrl+S)", unsaved, lamps)
@@ -1075,6 +1077,8 @@ void ObjectsEditor::inspector() {
         }
         if (everywhere) common.push_back(&type);
     }
+    // What a signal is comes before where it stands.
+    std::stable_partition(common.begin(), common.end(), [](const reflect::TypeInfo* type) { return type->name == "TrackSignal"; });
     const auto touch_all = [&] {
         for (const auto& key : keys) world_.touch(key);
     };
@@ -1107,6 +1111,7 @@ void ObjectsEditor::inspector() {
                 options.changed = [&](const reflect::Member& member) { return own_change(type->name, member.name) != nullptr; };
                 options.take_back = [&](const reflect::Member& member) { take_back = *own_change(type->name, member.name); };
             }
+            if (type->name == "TrackSignal" && signal_ui_ && objects.size() == 1 && !any_fixed && keys.front().scene.track) signal_ui_(keys.front());
             if (edit_members(*type, data, options)) edited = true;
             if (type->name != "Transform" && !any_fixed) {
                 // Small and dim at the card's right: there, not in the way.
@@ -1807,7 +1812,8 @@ void ObjectsEditor::add_tools(mcp::Endpoint& endpoint) {
                                                                        {"redo_next", mcp::string_value(undo.redo_name())},
                                                                        {"unsaved_scenes", mcp::number_value(static_cast<double>(world_.unsaved().size()))},
                                                                        {"unsaved_models", mcp::number_value(static_cast<double>(world_.unsaved_models().size()))},
-                                                                       {"unsaved_tiles", mcp::number_value(static_cast<double>(also_unsaved_ ? also_unsaved_() : 0))}}),
+                                                                       {"unsaved_tiles", mcp::number_value(static_cast<double>(also_unsaved_ ? also_unsaved_() : 0))},
+                                                                       {"unsaved_signalling", mcp::boolean_value(signalling_unsaved_ && signalling_unsaved_())}}),
                                                     {.strict = true})));
             },
     });

@@ -98,6 +98,8 @@ public:
     [[nodiscard]] std::vector<ObjectMark> marks();
     // Ctrl+S: the changed scenes written; `then` (the host's build) after.
     bool save(std::string& error);
+    // A signal's own rows over its component's fields (the host's: its letter, its purpose in the signalling).
+    void set_signal_ui(std::function<void(const ObjectKey&)> draw) { signal_ui_ = std::move(draw); }
     void set_saved_callback(std::function<void()> then) { saved_ = std::move(then); }
     // Saved with the scenes (the ground's tiles, 3.3), and how many of it
     // are not saved.
@@ -105,6 +107,9 @@ public:
         also_save_ = std::move(save);
         also_unsaved_ = std::move(unsaved);
     }
+
+    // Is the signalling's file, saved with them too, changed?
+    void set_signalling_unsaved(std::function<bool()> unsaved) { signalling_unsaved_ = std::move(unsaved); }
 
     // The MCP tools on the objects (docs/editor.md, "MCP").
     void add_tools(mcp::Endpoint& endpoint);
@@ -120,8 +125,10 @@ private:
     std::string tried_project_;
     bool has_mouse_ = false;
     std::function<void()> saved_;
+    std::function<void(const ObjectKey&)> signal_ui_;
     std::function<bool(std::string&)> also_save_;
     std::function<std::size_t()> also_unsaved_;
+    std::function<bool()> signalling_unsaved_;
 
     // The Hierarchy.
     char filter_[128]{};

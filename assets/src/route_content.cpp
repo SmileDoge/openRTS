@@ -605,10 +605,9 @@ RouteContent::Stats RouteContent::stats() const {
     return impl_->stats;
 }
 
-std::vector<formats::WorldObjectPlacement> level_crossing_objects(const core::Vfs& vfs, const core::VirtualPath& route, const formats::TrackDatabase& tdb) {
-    std::set<RouteContent::TileKey> tiles;
-    for (const auto& item : tdb.items)
-        if (item.kind == formats::TrackItemKind::level_crossing && item.has_position) tiles.emplace(item.tile_x, item.tile_z);
+namespace {
+
+std::vector<formats::WorldObjectPlacement> objects_of(const core::Vfs& vfs, const core::VirtualPath& route, const std::set<std::pair<std::int32_t, std::int32_t>>& tiles, const formats::WorldObjectKind kind) {
     std::vector<formats::WorldObjectPlacement> out;
     if (tiles.empty()) return out;
     const auto content = RouteContent::open(vfs, route);
@@ -617,9 +616,22 @@ std::vector<formats::WorldObjectPlacement> level_crossing_objects(const core::Vf
         if (!file) continue;
         auto tile = content->read_world_tile(*file);
         for (auto& object : tile.objects)
-            if (object.kind == formats::WorldObjectKind::level_crossing) out.push_back(std::move(object));
+            if (object.kind == kind) out.push_back(std::move(object));
     }
     return out;
+}
+
+} // namespace
+
+std::vector<formats::WorldObjectPlacement> level_crossing_objects(const core::Vfs& vfs, const core::VirtualPath& route, const formats::TrackDatabase& tdb) {
+    std::set<std::pair<std::int32_t, std::int32_t>> tiles;
+    for (const auto& item : tdb.items)
+        if (item.kind == formats::TrackItemKind::level_crossing && item.has_position) tiles.emplace(item.tile_x, item.tile_z);
+    return objects_of(vfs, route, tiles, formats::WorldObjectKind::level_crossing);
+}
+
+std::vector<formats::WorldObjectPlacement> signal_objects(const core::Vfs& vfs, const core::VirtualPath& route, const std::set<std::pair<std::int32_t, std::int32_t>>& tiles) {
+    return objects_of(vfs, route, tiles, formats::WorldObjectKind::signal);
 }
 
 } // namespace openrts::assets

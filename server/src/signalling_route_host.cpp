@@ -2049,14 +2049,14 @@ std::unique_ptr<SignallingRouteHost> SignallingRouteHost::start(GameServer& game
                                                                const std::filesystem::path& data, std::string& error,
                                                                std::vector<std::string>& lines, const simulation::Electrification* wire,
                                                                const std::vector<formats::WorldObjectPlacement>* world, const float route_limit,
-                                                               const sg::RouteCorrections* corrections) {
+                                                               const sg::RouteCorrections* corrections, const sg::LineExtras& extras) {
     const auto began = std::chrono::steady_clock::now();
     // With the route's sigcfg: a white lens the heads' type names do not say is added to the signal's
     // letters (the invitation is asked only where the mast has one, rules 16).
     // With its electrification: the consoles hatch the tracks that have no wire. With the world's LevelCr
     // objects: they show the level crossings.
     auto built = sg::build_route_line(network, database, {}, {}, signals ? &signals->config() : nullptr, wire, world, route_limit,
-                                      corrections ? *corrections : sg::RouteCorrections{});
+                                      corrections ? *corrections : sg::RouteCorrections{}, extras);
     if (!built.ok()) {
         error = trf("the interlocking on the route: %s", built.error.c_str());
         return nullptr;

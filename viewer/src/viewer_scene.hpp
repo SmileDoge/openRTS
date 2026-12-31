@@ -42,6 +42,7 @@
 #include "camera.hpp"
 
 namespace openrts::editor {
+struct SignalsShown;
 class UndoStack;
 struct TerrainUpdate;
 struct PlayStart;
@@ -550,6 +551,8 @@ public:
     [[nodiscard]] virtual std::optional<std::pair<glm::vec3, float>> editor_track_near(const glm::vec3& /*local*/, float /*metres*/) const {
         return std::nullopt;
     }
+    // The lamps of the editor's signals in place of the game's (Bridge::show_signals).
+    virtual void show_signals(std::shared_ptr<const editor::SignalsShown> /*signals*/) {}
     [[nodiscard]] virtual std::optional<std::pair<glm::vec3, glm::vec3>> editor_model_box(const EditorObjectId&) const { return std::nullopt; }
     // The consist editor's "Show on the track" (docs/consist-editor.md): the
     // .con at `file` put down as a standing, sleeping train on the track

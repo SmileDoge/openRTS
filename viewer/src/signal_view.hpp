@@ -29,6 +29,10 @@
 
 #include "viewer_scene.hpp"
 
+namespace openrts::editor {
+struct SignalsShown;
+}
+
 namespace openrts::viewer {
 
 // The route's signals in the viewer: the signal system (loaded in the
@@ -73,6 +77,9 @@ public:
     // any way, a flashing one while it is on.
     void collect_lamps(std::span<const renderer::StreamedInstance> instances, std::span<const SceneLists::Entry> entries,
                        renderer::ModelLibrary& library, const glm::vec3& eye, std::vector<renderer::SignalLens>& lenses);
+    // The lights of these signals of another system drawn in place of its own (the map editor's «Check the lights»: the
+    // same route's sigcfg.dat); null: its own again.
+    void show(std::shared_ptr<const editor::SignalsShown> signals);
     // The signal lights (where RTS draws its lights: after the glass, before the cab).
     // The lights as drawn by draw_lights, into the bloom's source.
     void draw_bloom(WGPURenderPassEncoder pass, const FrameView& frame, float viewport_height);
@@ -150,6 +157,7 @@ private:
     // dark half.
     struct LitLens {
         std::uint32_t object = 0, head = 0;
+        const formats::SignalConfig* config = nullptr; // the system's it belongs to
         const formats::SignalType* type = nullptr;
         float radius = 0.0f; // sigcfg's Radius
         std::array<std::uint8_t, 4> argb{};
@@ -161,6 +169,8 @@ private:
     template <class Visit>
     void visit_lit(std::span<const renderer::StreamedInstance> instances, std::span<const SceneLists::Entry> entries,
                    renderer::ModelLibrary& library, const glm::vec3& eye, float distance, Visit&& visit);
+    std::shared_ptr<const editor::SignalsShown> shown_;
+    std::vector<ObjectNames> shown_names_; // by shown_->system->objects()
     // hidden_parts by object, found by their names (lower-cased, each of the
     // shape's against each of the rig's) once a rig.
     struct HiddenParts {

@@ -18,9 +18,14 @@
 #include <openrts/signalling/route_crossings.hpp>
 #include <openrts/signalling/route_infrastructure.hpp>
 #include <openrts/signalling/route_wire.hpp>
+#include <openrts/signalling/signalling_file.hpp>
 
+#include <atomic>
+#include <cstdint>
 #include <map>
 #include <memory>
+#include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -40,6 +45,24 @@ struct WorldObjectPlacement;
 
 namespace openrts::signalling {
 
+// Where the map's signals stand in the world: a TDB signal item's object.
+using SignalPlaces = std::map<std::uint32_t, SignalKey>;
+// Of these objects' signals; the tiles the edits' signals stand on, to read them from.
+[[nodiscard]] SignalPlaces signal_places(std::span<const formats::WorldObjectPlacement> objects);
+[[nodiscard]] std::set<std::pair<std::int32_t, std::int32_t>> signal_tiles(const AuthorEdits& edits);
+
+// What the map's author set over what openRTS derives (signalling_file.hpp, AuthorEdits), as the line has it.
+struct AuthorReport {
+    struct Signal {
+        std::optional<SignalKey> key;            // its object in the world, where it is known
+        std::optional<SignalKind> derived;       // what openRTS takes it for; none: it found nothing
+        std::optional<AuthorEdits::Functions> edit; // what the author says
+        bool conflict = false;                   // he said it over another value: it is not taken
+    };
+    std::vector<Signal> signals;           // by RouteTrack::signals; empty where nobody asked (LineExtras)
+    std::vector<SignalKey> signals_gone;   // the author's that stand on the track no more
+};
+
 struct RouteLine {
     RouteTrack track;
     RouteStations stations;
@@ -56,15 +79,38 @@ struct RouteLine {
     RouteWire wire; // where its tracks have no overhead wire (build_route_line's `line`)
     std::vector<RouteCrossing> crossings; // its level crossings (build_route_line's `world`); Infrastructure::road_crossings in the same order
     RouteReport report;
+    AuthorReport author;
+    std::vector<std::uint8_t> reused; // by the derivation's station: its diagram is one drawn before (LineExtras::drawn)
     std::vector<std::string> correction_notes; // what of the corrections is not so on this map (route_corrections.hpp)
     double derive_ms = 0.0, diagrams_ms = 0.0, build_ms = 0.0;
 };
 
+struct Question; // author.hpp
 struct RouteLineResult {
     std::shared_ptr<const RouteLine> line;
     std::string error;
+    bool cancelled = false;
+    std::shared_ptr<const std::vector<Question>> questions; // without a line: what its author can do about it (author.hpp, trackless_stations)
     [[nodiscard]] bool ok() const noexcept { return line != nullptr; }
 };
+
+// What the map's author and the map editor give a line besides.
+struct LineExtras {
+    const AuthorEdits* author = nullptr;   // his file's edits
+    const SignalPlaces* places = nullptr;  // where the signals of `author` are found by; without them no signal of his is
+    // The stations' diagrams drawn before, by the station's key (DerivedStation::key): one that is still the same station is
+    // taken from there. Drawing is nine tenths of the whole work, up to 20 s for one big station.
+    const std::map<std::string, std::shared_ptr<const RouteLine::Diagram>>* drawn = nullptr;
+    // Off: no other diagram is drawn (draw_station does it when one is looked at). Their switches have their TDB numbers
+    // meanwhile; the routes are the same.
+    bool draw = true;
+    const std::atomic<bool>* cancel = nullptr; // set: the work ends at the next step (RouteLineResult::cancelled)
+};
+
+// A station's diagram as its console draws it (`station`: the derivation's index); not `made` where it cannot be, nor when
+// `cancel` was set meanwhile.
+[[nodiscard]] RouteLine::Diagram draw_station(const RouteLine& line, std::size_t station, std::span<const diagram::Edit> edits = {},
+                                              const std::atomic<bool>* cancel = nullptr);
 
 // The names the diagrams and the author's edits give: each station's
 // switches by their junctions, its sections renamed («section:NAME» with a
@@ -128,6 +174,6 @@ void mark_yellow_green(RouteTrack& track, const formats::TrackDatabase& tdb, con
                                                std::span<const diagram::Edit> edits = {}, const RouteBuildOptions& options = {},
                                                const formats::SignalConfig* lamps = nullptr, const simulation::Electrification* wire = nullptr,
                                                const std::vector<formats::WorldObjectPlacement>* world = nullptr, float route_limit = 0.0f,
-                                               const RouteCorrections& corrections = {});
+                                               const RouteCorrections& corrections = {}, const LineExtras& extras = {});
 
 } // namespace openrts::signalling

@@ -276,6 +276,9 @@ public:
     // (walked along the track; the picture's line).
     [[nodiscard]] std::vector<glm::dvec3> span_line(const scene::Object& object);
 
+    // A chosen signal's part of another's making (the host's: its purpose in the signalling).
+    std::function<void(const ObjectKey&)> signal_ui;
+
     // The train paths, the contact lines.
     [[nodiscard]] TrainPathTools& train_paths() noexcept { return paths_; }
     [[nodiscard]] CatenaryTools& contact_lines() noexcept { return lines_; }

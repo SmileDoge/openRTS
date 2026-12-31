@@ -50,6 +50,7 @@
 #include <openrts/signalling/derive_stations.hpp>
 #include <openrts/signalling/infrastructure.hpp>
 #include <openrts/signalling/routes.hpp>
+#include <openrts/signalling/signalling_file.hpp>
 
 #include <array>
 #include <cstdint>
@@ -100,6 +101,9 @@ struct RouteBuildOptions {
     // train that waits at it would shut the next track for as long as it stands.
     bool tight = true;
     bool tight_tracks = false;
+    // What the map's author says of the stretches (signalling_file.hpp, AuthorEdits::stretches), after the corrections: it
+    // is his map. Null: nothing.
+    const std::map<std::string, AuthorEdits::Stretch>* author_stretches = nullptr;
     // Every way with up to two crossovers more than the best one (dispatchers among the testers, 2026-12-27:
     // Ведмидивка's Н5 by 30-24-22-20, Краснодар-1's НМ5БП by 122-100, buttons with no way behind them); the
     // most between two ends of the installed routes is 36.
@@ -127,6 +131,20 @@ struct RouteBinding {
     [[nodiscard]] std::uint32_t edge_at(std::uint32_t tdb_node, double offset) const;
 };
 
+// What a stretch is by itself, and what the map's author made of it (RouteReport::stretch_natures, by StretchId).
+struct StretchNature {
+    BlockType block = BlockType::ab3; // by its masts, or by a correction
+    bool block_known = false;         // something says so; else it is what openRTS takes it for
+    bool one_sided = false;           // of its tracks each has masts one way alone, the way it runs by default
+    bool masts = false;               // it has a mast at all
+    std::string author_name;          // as the author's file writes it; empty: it says nothing of the stretch
+    std::optional<AuthorEdits::Block> block_edit;
+    std::optional<AuthorEdits::OneWay> one_way_edit;
+    bool block_conflict = false, one_way_conflict = false; // the edit was made over another value: it is not taken
+    [[nodiscard]] BlockType block_now() const { return block_edit && !block_conflict ? block_edit->set : block; }
+    [[nodiscard]] bool one_way_now() const { return one_way_edit && !one_way_conflict && one_way_edit->set; }
+};
+
 struct RouteReport {
     std::size_t nodes = 0, edges = 0, sections = 0, switches = 0, signals = 0, routes = 0, stations = 0, stretches = 0;
     std::size_t track_sections = 0, switch_sections = 0, block_sections = 0;
@@ -149,6 +167,8 @@ struct RouteReport {
     };
     std::vector<BlockMasts> block_masts;
     std::vector<std::string> unknown_stretches; // the corrections' that the route has not
+    std::vector<StretchNature> stretch_natures;      // by StretchId
+    std::vector<std::string> author_stretches_gone;  // the author's that the route has not, as he wrote them
     std::size_t signals_off_station = 0; // an exit, route or shunting signal outside every station: it stands, no route starts at it
     std::size_t renamed_signals = 0;   // a second «М1» of a station: «М1(2)»
     std::size_t twists = 0;            // ways the direction turns on (a wye, a loop)

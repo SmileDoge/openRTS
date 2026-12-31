@@ -49,7 +49,7 @@ AUDIENCES = [
      ["get-rts", "install", "start-menu", "in-game", "controls", "differences",
       "network", "own-server", "dispatchers", "problems"]),
     ("plain", "In plain words", "Простыми словами",
-     ["brakes", "signals", "graphics", "mods", "editor"]),
+     ["brakes", "signals", "graphics", "mods", "editor", "map-signalling"]),
     ("api", "Scripting API", "API скриптинга",
      [("Start", "Начало", ["first-mod", "mod-files", "lifecycle"]),
       ("Modules", "Модули",

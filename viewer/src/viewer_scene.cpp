@@ -4201,6 +4201,10 @@ private:
         return *height - static_cast<float>(origin_.y);
     }
 
+    void show_signals(std::shared_ptr<const editor::SignalsShown> signals) override {
+        if (signals_) signals_->show(std::move(signals));
+    }
+
     [[nodiscard]] std::optional<std::pair<glm::vec3, float>> editor_track_near(const glm::vec3& local, const float metres) const override {
         if (!track_) return std::nullopt;
         constexpr double tile_size = formats::route_tile_size;

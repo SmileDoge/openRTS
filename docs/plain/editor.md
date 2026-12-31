@@ -42,6 +42,9 @@ RTS route.
   and every copy changes; one copy can have changes of its own.
 - **Track objects** (the "Track objects" tool): signals, speed limit
   signs, kilometre signs. The signals keep RTS's logic.
+- **Signalling:** "Build the signalling" finds the stations and the routes,
+  asks what is not clear and shows the real lights:
+  [Your map's signalling](map-signalling.md).
 
 Objects and terrain came in the releases up to v0.74.2. The terrain
 tools, the track and the track objects come in the release after

@@ -135,6 +135,7 @@
 #include <openrts/formats/png_file.hpp>
 #include <openrts/formats/route_database.hpp>
 #include <openrts/formats/signal_config.hpp>
+#include <openrts/signalling/author.hpp>
 #include <openrts/signalling/canonical.hpp>
 #include <openrts/signalling/derive_stations.hpp>
 #include <openrts/signalling/route_crossings.hpp>
@@ -505,9 +506,16 @@ signalling::RouteLineResult line_of(const core::Vfs& vfs, const core::VirtualPat
                                     const simulation::Electrification* wire = nullptr, const std::vector<formats::WorldObjectPlacement>* world = nullptr) {
     std::vector<std::string> notes;
     const auto corrections = signalling::load_route_corrections(vfs, route.str(), &notes);
-    auto built = signalling::build_route_line(network, database, edits, options, lamps, wire, world, 0.0f, corrections);
+    std::vector<std::string> wrong;
+    const auto file = signalling::load_signalling_file(vfs, route, wrong);
+    const auto author = file ? file->edits : signalling::AuthorEdits{};
+    const auto places = signalling::signal_places(assets::signal_objects(vfs, route, signalling::signal_tiles(author)));
+    auto built = signalling::build_route_line(network, database, edits, options, lamps, wire, world, 0.0f, corrections, {.author = &author, .places = &places});
     if (built.ok()) notes.insert(notes.end(), built.line->correction_notes.begin(), built.line->correction_notes.end());
     for (const auto& note : notes) std::printf("  corrections: %s\n", note.c_str());
+    if (built.ok())
+        for (const auto& note : signalling::author_notes(*built.line)) wrong.push_back(note);
+    for (const auto& note : wrong) std::printf("  signalling.json5: %s\n", note.c_str());
     return built;
 }
 

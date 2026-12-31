@@ -56,6 +56,10 @@ add_library(openrts_editor STATIC
     src/track_turnouts.cpp
     src/track_issues.cpp
     src/track_built.cpp
+    src/signalling_data.cpp
+    src/signalling_build.cpp
+    src/signalling_check.cpp
+    src/signalling_tools.cpp
     src/track_map_window.cpp
     src/overlays.cpp
     src/overlay_tools.cpp
@@ -68,6 +72,9 @@ add_library(openrts_editor STATIC
     src/fill_tools.cpp)
 openrts_configure_target(openrts_editor)
 target_link_libraries(openrts_editor PUBLIC openrts_ui openrts_mcp openrts_project openrts_route_convert openrts_track openrts_trackmap openrts_simulation openrts_assets openrts_scene openrts_platform openrts_core)
+# The signalling window (src/signalling_tools.cpp): the interlocking's line of the map, a station's diagram, the
+# interlocking's aspects on the masts' lamps.
+target_link_libraries(openrts_editor PUBLIC openrts_signalling_lights openrts_signalling_route openrts_signalling openrts_diagram_ui)
 # Relief from geodata (src/dem.cpp): gzipped HGT and Deflate GeoTIFF.
 target_link_libraries(openrts_editor PRIVATE ZLIB::ZLIB)
 if(WIN32)

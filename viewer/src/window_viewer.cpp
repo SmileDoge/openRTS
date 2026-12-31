@@ -5616,6 +5616,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                     return hit;
                 },
             .model_box = [&](const editor::PickedObject& object) { return scene.editor_model_box({object.tile_x, object.tile_z, object.uid}); },
+            .show_signals = [&](std::shared_ptr<const editor::SignalsShown> signals) { scene.show_signals(std::move(signals)); },
             .thumbnail = [&](const std::string& path) { return editor_thumbnails->get(path); },
             .scene_thumbnail = [&](const std::string& name, const std::function<editor::ThumbnailScene()>& scene) { return editor_thumbnails->get(name, scene); },
             .picture = [&](const std::string& key, const std::uint32_t width, const std::uint32_t height, const std::vector<std::uint8_t>& rgba) {

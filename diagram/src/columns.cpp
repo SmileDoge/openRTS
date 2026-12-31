@@ -235,6 +235,7 @@ std::size_t abreast_in_column(const Work& w, const std::vector<std::vector<std::
 }
 
 void assign_columns(Work& w, const std::vector<double>* order) {
+    if (w.options.cancel && w.options.cancel->load(std::memory_order_relaxed)) throw Cancelled();
     const std::size_t N = w.nodes.size();
     const std::size_t B = w.bend_count;
     const std::size_t T = w.track_labels.size();

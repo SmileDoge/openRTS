@@ -559,6 +559,7 @@ void TrackObjectTools::signals_ui(const std::vector<ObjectKey>& keys) {
     if (ahead) signal_values_ui(keys, false, true);
     if (ahead && behind) look::section(tr("Its heads the other way"));
     if (behind) signal_values_ui(keys, true, !ahead);
+    if (one && signal_ui) signal_ui(key);
     // Where it stands.
     if (one) {
         ImGui::Spacing();

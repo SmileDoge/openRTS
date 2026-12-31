@@ -38,6 +38,9 @@ namespace openrts::assets {
 class RouteContent;
 struct TerrainTile;
 }
+namespace openrts::simulation {
+class SignalSystem;
+}
 
 namespace openrts::editor {
 
@@ -361,6 +364,14 @@ struct ThumbnailScene {
     std::vector<Lamp> lamps;
 };
 
+// Signals lit by the editor in place of the game's own (a station tried out:
+// «Check» of the signalling window): the lamps drawn on the masts of these.
+struct SignalsShown {
+    std::shared_ptr<const simulation::SignalSystem> system;
+    std::shared_ptr<const void> track; // what the system refers to, kept with it
+    std::map<PickedObject, std::uint32_t> objects; // the game's object -> the system's
+};
+
 struct Bridge {
     std::function<std::string()> state; // the game's state, a JSON object
     std::function<std::string(int lines, int level, const std::string& filter)> log_tail;
@@ -385,6 +396,9 @@ struct Bridge {
     std::function<std::optional<SurfaceHit>(const formats::RoutePosition& place, double metres)> track_near;
     // A world object's model box in its own axes (min, max), if it is drawn.
     std::function<std::optional<std::pair<glm::vec3, glm::vec3>>(const PickedObject& object)> model_box;
+    // The lamps of these signals drawn in the Edit picture till others, or
+    // none (null), are given.
+    std::function<void(std::shared_ptr<const SignalsShown>)> show_signals;
     // The picture of a VFS file (a model or an image), made in the
     // background: asked for each frame it is shown.
     std::function<Thumbnail(const std::string& path)> thumbnail;

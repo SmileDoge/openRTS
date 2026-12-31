@@ -2194,9 +2194,22 @@ struct Builder {
         return std::find(list.begin(), list.end(), name(s.a, s.b)) != list.end() || std::find(list.begin(), list.end(), name(s.b, s.a)) != list.end();
     }
 
+    // The passing signals of a stretch's track that light a yellow and a green together; `masts`: all of them.
+    [[nodiscard]] std::vector<SignalId> yellow_green_masts(const StretchTrack& track, std::size_t& masts) const {
+        std::vector<SignalId> both;
+        for (const auto id : track.signals) {
+            const auto& s = in.signals[ix(id)];
+            if (s.kind != SignalKind::block || s.als_only || s.lenses.find("К") == std::string::npos || std::binary_search(in.through.begin(), in.through.end(), id)) continue;
+            ++masts;
+            if (yellow_green.contains(id)) both.push_back(id);
+        }
+        return both;
+    }
+
     void semi_automatic() {
         const auto named = [&](const std::vector<std::string>& list, const Stretch& s) { return named_stretch(list, s); };
         std::set<std::string> found;
+        report.stretch_natures.assign(in.stretches.size(), {});
         for (auto& st : in.stretches) {
             if (st.a == StationId::none || st.b == StationId::none) continue;
             const bool semi = named(opt.semi_automatic, st), automatic = named(opt.automatic, st);
@@ -2217,6 +2230,24 @@ struct Builder {
                     found.insert(in.stations[ix(st.a)].name + " — " + in.stations[ix(st.b)].name);
                     found.insert(in.stations[ix(st.b)].name + " — " + in.stations[ix(st.a)].name);
                 }
+            auto& nature = report.stretch_natures[static_cast<std::size_t>(&st - in.stretches.data())];
+            nature.one_sided = st.tracks.size() > 1;
+            for (const auto& track : st.tracks) {
+                bool ours = false, against = false; // masts the way it runs by default, and the other way
+                for (const auto id : track.signals) {
+                    const auto& s = in.signals[ix(id)];
+                    if (!s.als_only) (s.dir == track.normal_dir ? ours : against) = true;
+                }
+                nature.masts = nature.masts || ours || against;
+                nature.one_sided = nature.one_sided && ours && !against;
+                if (track.semi_automatic) nature.block = BlockType::pab;
+                std::size_t masts = 0;
+                const auto both = yellow_green_masts(track, masts);
+                if (nature.block == BlockType::ab3 && !both.empty() && 2 * both.size() >= masts) nature.block = BlockType::ab4;
+            }
+            if (nature.block == BlockType::ab3 && named(opt.four_aspect, st)) nature.block = BlockType::ab4;
+            if (nature.block == BlockType::ab4 && named(opt.three_aspect, st)) nature.block = BlockType::ab3;
+            nature.block_known = nature.masts || semi || automatic;
         }
         for (const auto* list : {&opt.semi_automatic, &opt.automatic, &opt.four_aspect, &opt.three_aspect})
             for (const auto& name : *list)
@@ -2229,21 +2260,19 @@ struct Builder {
     // light a yellow and a green together. On the Kiev line 47 tracks out of Moscow have them all; on five more the one
     // before the entry signal, or one other, is a mast without it (2026-12-31). Such a mast shows its green
     // there: the lights are the mast's own to give, on the consoles too.
+    // The map's author has the last word (author_stretches comes before it).
     void four_aspects() {
         for (std::size_t i = 0; i < in.stretches.size(); ++i) {
             const auto& st = in.stretches[i];
             const bool known = st.a != StationId::none && st.b != StationId::none;
-            const bool four = known && named_stretch(opt.four_aspect, st), three = known && named_stretch(opt.three_aspect, st);
+            const auto& nature = report.stretch_natures[i];
+            const bool author = nature.block_edit && !nature.block_conflict;
+            const bool four = known && (author ? nature.block_edit->set == BlockType::ab4 : named_stretch(opt.four_aspect, st));
+            const bool three = known && (author ? nature.block_edit->set != BlockType::ab4 : named_stretch(opt.three_aspect, st));
             for (std::size_t k = 0; k < st.tracks.size(); ++k) {
                 if (st.tracks[k].semi_automatic) continue;
                 RouteReport::BlockMasts row{.stretch = static_cast<StretchId>(i), .track = static_cast<std::uint8_t>(k)};
-                std::vector<SignalId> both;
-                for (const auto id : st.tracks[k].signals) {
-                    const auto& s = in.signals[ix(id)];
-                    if (s.kind != SignalKind::block || s.als_only || s.lenses.find("К") == std::string::npos || std::binary_search(in.through.begin(), in.through.end(), id)) continue;
-                    ++row.masts;
-                    if (yellow_green.contains(id)) both.push_back(id);
-                }
+                const auto both = yellow_green_masts(st.tracks[k], row.masts);
                 row.yellow_green = both.size();
                 row.four_aspect = !three && !both.empty() && (four || 2 * both.size() >= row.masts);
                 if (row.four_aspect) ++report.four_aspect;
@@ -2252,6 +2281,38 @@ struct Builder {
             }
         }
         std::sort(in.four_aspect.begin(), in.four_aspect.end());
+    }
+
+    // What the map's author says of the stretches, over what they are by themselves. Said over another value than is
+    // found now, it is not taken: the map has changed under it, and he is asked (author.hpp).
+    void author_stretches() {
+        if (!opt.author_stretches) return;
+        for (const auto& [name, edit] : *opt.author_stretches) {
+            bool there = false;
+            for (std::size_t i = 0; i < in.stretches.size(); ++i) {
+                auto& st = in.stretches[i];
+                if (st.a == StationId::none || st.b == StationId::none) continue;
+                const auto& a = in.stations[ix(st.a)].name;
+                const auto& b = in.stations[ix(st.b)].name;
+                if (name != a + " — " + b && name != b + " — " + a) continue;
+                there = true;
+                auto& nature = report.stretch_natures[i];
+                nature.author_name = name;
+                nature.block_edit = edit.block;
+                nature.one_way_edit = edit.one_way;
+                nature.block_conflict = edit.block && edit.block->was && *edit.block->was != nature.block;
+                nature.one_way_conflict = edit.one_way && edit.one_way->was && *edit.one_way->was;
+                for (auto& track : st.tracks) {
+                    if (edit.block && !nature.block_conflict) {
+                        report.semi_automatic -= track.semi_automatic ? 1 : 0;
+                        track.semi_automatic = edit.block->set == BlockType::pab;
+                        report.semi_automatic += track.semi_automatic ? 1 : 0;
+                    }
+                    if (nature.one_way_now()) track.one_way = true;
+                }
+            }
+            if (!there) report.author_stretches_gone.push_back(name);
+        }
     }
 
     // ---------------------------------------------------------------- three yellows
@@ -2325,6 +2386,7 @@ RouteBuildResult build_route(const RouteTrack& track, const RouteStations& stati
     b.three_yellows();
     b.through_signals();
     b.semi_automatic();
+    b.author_stretches();
     b.four_aspects();
     b.tight();
     infra->finish();

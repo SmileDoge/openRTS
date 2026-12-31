@@ -972,6 +972,18 @@ if(TARGET openrts_signalling_route)
         add_test(NAME openrts.content.signalling_route COMMAND openrts_signalling_route_test "${OPENRTS_TEST_ROOT}")
     endif()
 endif()
+# A map author's part of the signalling (signalling/author.hpp): his corrections, the questions to him, a station's part
+# of a line built alone; with a game folder on the installed routes.
+if(TARGET openrts_signalling_route)
+    add_executable(openrts_signalling_author_test signalling_author_test.cpp)
+    openrts_configure_target(openrts_signalling_author_test)
+    target_link_libraries(openrts_signalling_author_test PRIVATE openrts_signalling_route openrts_signalling_sim openrts_simulation openrts_assets openrts_formats openrts_core openrts_text)
+    target_compile_definitions(openrts_signalling_author_test PRIVATE OPENRTS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+    add_test(NAME openrts.signalling_author COMMAND openrts_signalling_author_test)
+    if(OPENRTS_TEST_ROOT)
+        add_test(NAME openrts.content.signalling_author COMMAND openrts_signalling_author_test "${OPENRTS_TEST_ROOT}")
+    endif()
+endif()
 # What a signal shows (signalling/data/cis/aspects.json5): the table's checks, and the table against the code it was
 # written from (signalling_aspects_before.hpp) on every situation; with a game folder on every installed route.
 if(TARGET openrts_signalling_route)
@@ -1653,6 +1665,11 @@ if(TARGET openrts_editor)
     openrts_configure_target(openrts_editor_autosave_test)
     target_link_libraries(openrts_editor_autosave_test PRIVATE openrts_editor openrts_mcp openrts_project openrts_assets openrts_ui openrts_core)
     add_test(NAME openrts.editor_autosave COMMAND openrts_editor_autosave_test)
+    # Its Signalling window (editor/src/signalling_tools.cpp): two stations laid from nothing, their interlocking, its lights.
+    add_executable(openrts_editor_signalling_test editor_signalling_test.cpp)
+    openrts_configure_target(openrts_editor_signalling_test)
+    target_link_libraries(openrts_editor_signalling_test PRIVATE openrts_editor openrts_mcp openrts_project openrts_assets openrts_signalling_route openrts_ui openrts_core)
+    add_test(NAME openrts.editor_signalling COMMAND openrts_editor_signalling_test)
     # Its gizmo by the mouse (editor/src/objects.cpp, draw_gizmo): arrows, rings and handles dragged over the picture.
     add_executable(openrts_editor_gizmo_test editor_gizmo_test.cpp)
     openrts_configure_target(openrts_editor_gizmo_test)

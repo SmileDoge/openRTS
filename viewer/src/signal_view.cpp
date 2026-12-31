@@ -9,6 +9,10 @@
 
 #include "ui_text.hpp"
 
+#ifdef OPENRTS_HAS_IMGUI
+#include <openrts/editor/host.hpp>
+#endif
+
 #include <openrts/core/core.hpp>
 #include <openrts/formats/route_database.hpp>
 
@@ -343,12 +347,24 @@ std::span<const renderer::NodeAdjustment> SignalView::hidden_parts(const rendere
     return hidden;
 }
 
+void SignalView::show(std::shared_ptr<const editor::SignalsShown> signals) {
+#ifdef OPENRTS_HAS_IMGUI
+    // (What was found by a light's place in its sigcfg.dat goes with that file.)
+    if (signals && (!shown_ || &shown_->system->config() != &signals->system->config())) {
+        lens_textures_.clear();
+        light_colours_.clear();
+    }
+    if (!signals || !shown_ || shown_->system != signals->system) shown_names_.assign(signals ? signals->system->objects().size() : 0, {});
+    shown_ = std::move(signals);
+#else
+    (void)signals;
+#endif
+}
+
 template <class Visit>
 void SignalView::visit_lit(const std::span<const renderer::StreamedInstance> instances, const std::span<const SceneLists::Entry> entries,
                            renderer::ModelLibrary& library, const glm::vec3& eye, const float distance, Visit&& visit) {
     if (!system_) return;
-    const auto& config = system_->config();
-    const auto& heads = system_->heads();
     const bool keep_names = SceneLists::enabled();
     if (keep_names && found_names_.size() != system_->objects().size()) found_names_.assign(system_->objects().size(), {});
     // RTS 0x4491E8: the light's Position plus the translation (not the
@@ -377,14 +393,30 @@ void SignalView::visit_lit(const std::span<const renderer::StreamedInstance> ins
         if (instance.kind != formats::WorldObjectKind::signal) continue;
         const auto position = glm::vec3{instance.transform[3]};
         if (glm::distance(position, eye) > distance) continue;
-        const auto found = by_world_object.find({instance.world_tile_x, instance.world_tile_z, instance.uid});
-        if (found == by_world_object.end()) continue;
-        const auto& object = system_->objects()[found->second];
+        const simulation::SignalSystem* system = nullptr;
+        std::uint32_t index = 0;
+#ifdef OPENRTS_HAS_IMGUI
+        if (shown_)
+            if (const auto lit = shown_->objects.find({instance.world_tile_x, instance.world_tile_z, instance.uid}); lit != shown_->objects.end()) {
+                system = shown_->system.get();
+                index = lit->second;
+            }
+#endif
+        auto& kept_names = system ? shown_names_ : found_names_;
+        if (!system) {
+            const auto found = by_world_object.find({instance.world_tile_x, instance.world_tile_z, instance.uid});
+            if (found == by_world_object.end()) continue;
+            system = system_.get();
+            index = found->second;
+        }
+        const auto& config = system->config();
+        const auto& heads = system->heads();
+        const auto& object = system->objects()[index];
         const auto* model = entry.model ? entry.model : library.find(instance.source_path);
         const auto* rig = model ? model->rig() : nullptr;
         // The names found once an object and its model's rig (a reload
         // makes another rig: found again).
-        ObjectNames* names = keep_names ? &found_names_[found->second] : nullptr;
+        ObjectNames* names = keep_names ? &kept_names[index] : nullptr;
         if (names && (!names->found || names->rig != rig)) {
             names->shape = config.find_shape(core::path_text(object.placement.shape_file.filename()));
             names->rig = rig;
@@ -450,8 +482,9 @@ void SignalView::visit_lit(const std::span<const renderer::StreamedInstance> ins
                 const auto axis_y = glm::normalize(glm::vec3{frame[1]});
                 // Every lens faces -Z of its shape (collect_lights).
                 const auto facing = -glm::normalize(glm::vec3{frame[2]});
-                visit(LitLens{.object = found->second,
+                visit(LitLens{.object = index,
                               .head = h,
+                              .config = &config,
                               .type = &type,
                               .radius = light->radius,
                               .argb = colour->argb,
@@ -469,11 +502,10 @@ void SignalView::collect_lights(const std::span<const renderer::StreamedInstance
                                 const glm::vec3& eye, const float draw_distance, const float zoom) {
     sprites_.clear();
     if (!system_) return;
-    const auto& config = system_->config();
     const bool keep_names = SceneLists::enabled();
     // RTS 0x408574: far, distance * 0.012 * LightsScale * |u1 - u0|,
     // times width / 512 for an ACE texture (PROBABLE: flag +13).
-    const auto lens_texture = [&](const formats::SignalType& type, bool& complete) {
+    const auto lens_texture = [&](const formats::SignalConfig& config, const formats::SignalType& type, bool& complete) {
         LensTexture lens;
         complete = true;
         if (const auto* light_texture = config.find_texture(type.light_texture)) {
@@ -496,12 +528,12 @@ void SignalView::collect_lights(const std::span<const renderer::StreamedInstance
                 lens = kept->second;
             } else {
                 bool complete = false;
-                lens = lens_texture(*lit.type, complete);
+                lens = lens_texture(*lit.config, *lit.type, complete);
                 if (complete) lens_textures_.emplace(lit.type, lens);
             }
         } else {
             bool complete = false;
-            lens = lens_texture(*lit.type, complete);
+            lens = lens_texture(*lit.config, *lit.type, complete);
         }
         const std::uint32_t texture = lens.texture;
         const glm::vec4 uv = lens.uv;

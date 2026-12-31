@@ -7,7 +7,7 @@ objects (2026-12-08); 3.2, the terrain tile's format and the height
 sampler (2026-12-09) and its CDLOD renderer (2026-12-11); 3.3, the
 terrain tools, 3.4, the map overlays, and 3.5, the terrain converter
 (2026-12-18); stage 4, parts 1–7, and stage 5, parts 1–5 (2026-12-18); stage 6's
-prefabs (2026-12-25); the rest of stages 6–8 and
+prefabs (2026-12-25); the signalling's author level (2026-12-31); the rest of stages 6–8 and
 the acceptance test planned (2026-12-20). Each has "Built" under it. The order in which openRTS's
 map editor is built, on the design in `scene.md` (objects and components,
 scenes in JSON5) and `assets.md` (assets, importing, building). Each stage
@@ -3876,6 +3876,115 @@ the ground):**
   Problems), `track_scene` with a content root (every installed route's
   units there and back).
 
+## Signalling: the author's level (built 2026-12-31)
+
+The interlocking works from the track and the signals alone
+(`native-signalling-implementation.md`, "The derivation"). Here its author
+sees what it made of the map, is asked what it could not tell, and tries
+the lights out. It is one window, "Signalling" (menu "Route" > "Build the
+signalling", `show_window` `signalling`), docked beside the Log. Sections,
+flank switches, route tables, speeds: not here (stage 9 of
+`native-signalling-implementation.md`). For map authors in plain words:
+`plain/map-signalling.md`.
+
+**"Build the signalling".**
+- The same line as the server makes of the built route
+  (`signalling/route/*`, `build_route_line`), of the track scene as it is
+  now, unsaved edits in it. The project's build is not needed for it; the
+  installed route shown by the game is, as for every tool of the track.
+- It is made on a thread of its own: the window goes on, "Cancel" ends it
+  (a diagram being drawn too). After the first time it follows the map by
+  itself, 0.4 s after the last change of the track, an answer at once.
+- What is made again: the route's graph (stations, routes, blocks), whole,
+  as it is quick; the diagrams, nine tenths of the work, only of the
+  station being checked, and only when that station changed
+  (`LineExtras::drawn`).
+
+| Route | Stations, routes | The graph | One station changed | Every diagram |
+| --- | --- | --- | --- | --- |
+| Kuban | 14, 3014 | 0.15 s | 0.12 s | 1.2 s |
+| Pavlovsk | 28, 5212 | 0.20 s | 0.20 s | 4.8 s |
+| Novokuznetsk | 42, 9177 | 0.49 s | 0.32 s | 5.9 s |
+| Uspensk | 28, 4638 | 0.13 s | 0.13 s | 11.7 s |
+
+  One station's diagram: 0.1 to 1.6 s, the largest (Uspensk's Успенская)
+  10 s. In the editor on Kuban: 0.2 s on its thread; the window's own share is
+  under 15 ms, and the track's build, which every change of the track costs
+  already (56 ms). Memory: 50 MB more.
+
+**The list.** On the left the stations and stretches with the number of
+their questions, on the right the questions, a row each: what, where, the
+answers, the proposed one first and marked. A click on a row takes the
+camera there and chooses the signal. "Does not matter" sets a question
+aside ("Set aside: N", "Ask again").
+
+| Question | The answers |
+| --- | --- |
+| a signal with no letter | the next free one of the station: "Name it Н3" (none for a signal of a stretch: its number is its kilometre's) |
+| what is the signal for | the purposes; what openRTS holds it for first |
+| no route leads from a signal | it is not in the signalling |
+| a track with no number | the next free number |
+| a station made by its platforms, its tracks without numbers | a number; or a siding's name put on the track |
+| the station ends with no entry signal | — |
+| what is the block of a stretch | automatic, semi-automatic (four aspects, by the cab signal alone: in the Inspector) |
+| does each track carry one way only | one way, both ways |
+| too many ways between two signals | the row says how many were left out |
+| the map has changed under an edit | keep mine, take the found one |
+
+  Heads whose lamps are under the ground, as the maps' hidden helpers have
+  them, are no signals to ask about, nor are those of level crossings.
+
+**The author's edits** go into the project's `Content/signalling.json5`
+(`signalling-file.md`) with the next save, and into the autosave; letters
+and tracks' numbers are the map's own, in the track scene.
+- Each is `{ set, was }`: what the author set and what openRTS had derived.
+  Building again never takes an edit off. When the derived value is
+  another one by then, the edit is held, not applied, and is a question.
+- In the editor an edit belongs to the signal's object: a signal moved,
+  into another tile too, keeps its edit, a deleted one brought back has it
+  again. One whose signal is gone when the file is read is a question.
+- Undo and redo are the editor's own, together with the objects'.
+- What the file holds besides (zones, other words, comments) stays as it
+  was. A file that does not read is not written over: the window says so.
+
+**A signal in the Inspector.** Its card, "Signal", is the first: the letter
+(two for a signal facing both ways), and under "In the signalling" the
+purpose, the block of its stretch and, with two tracks or more, how trains
+run on each. By each value: "found by the map", "by default" or "set by
+hand", there with "Take the found one: …".
+
+**"Check the lights"** (a station's button).
+- A click on a signal, then on a track, in the world or on the diagram: the
+  route is set in an interlocking of its own (`signal_trial.hpp`), a train
+  stands as many free blocks past the signal as "Free ahead: 0 1 2 3" says,
+  and the masts in the world burn as in the game: through
+  `server/src/signalling_lights.cpp`, the pick of the lamps the server uses.
+- Above the diagram: what the signal shows and by what ("in, over a
+  diverging switch, the next signal is open"). A mast without such lamps:
+  "The mast has no such lamps, it burns: …".
+- The diagram is the consoles' (`diagram/`), its clicks too.
+- Esc, "Back to the questions", another project: the game's own lights
+  come back.
+
+**MCP:** `signalling_build`, `signalling_questions` (`go_to`),
+`signalling_answer`, `signalling_edit` (purpose, letter, block, one way),
+`signalling_check`; `show_window` `signalling`.
+
+**Not done:**
+- the console's simulator on the unsaved map ("sit at the console"): build
+  the route and run `openrts-arm --sim --route <id>`;
+- a stretch's "no wire" is not hatched on the check's diagram;
+- the stations' names and borders, route tables, sections by hand;
+- signals left in the tiles, not in the track scene, cannot have edits;
+- a question set aside about a signal is asked again once the signal is
+  moved into another tile.
+
+Tests: `editor_signalling` (a line of two stations made from nothing by the
+editor's commands, its routes, the questions, twelve pictures of lamps on
+the masts, saved and opened again, a signal moved, a switch deleted, the
+conflict), `signalling_author` (with a game folder: each route's line from
+the diagrams of before is the one made from nothing), `signalling_file`.
+
 ## Before stage 6: a small acceptance run (plan, 2026-12-20)
 
 Stages 1–5 were built in two weeks and checked by tests and captures; no
@@ -5216,6 +5325,9 @@ by stage 3 (when the tools edit):
   `road_list` (2026-12-26, part 4); `platform_list`, `platform_place`,
   `platform_finish`, `platform_set` (2026-12-26, part 5); `fence_list`,
   `fence_draw`, `fence_finish`, `fence_set` (2026-12-26, part 6).
+- signalling. Built (2026-12-31): `signalling_build`,
+  `signalling_questions`, `signalling_answer`, `signalling_edit`,
+  `signalling_check`.
 - cars (`car-editor.md`). Built (2026-12-25): `car_data`,
   `car_data_set`, `car_data_reset`, `car_data_save`; `car_open`,
   `car_tree`, `car_view`, `car_place`, `car_attach`.
@@ -5348,6 +5460,9 @@ splines.
   `editor/src/catenary_tools.cpp`: the contact line (part 9).
   `project/src/signal_units.cpp` and
   `editor/src/track_signal_values.cpp`: a signal's RTS values (part 10).
+- `signalling/route/author.cpp`, `signal_trial.cpp`,
+  `signalling/src/signalling_file.cpp` and `editor/src/signalling_*.cpp`:
+  the signalling ("Signalling: the author's level").
 - `assets/src/scatter.cpp`, `editor/src/scatter.cpp`,
   `editor/src/fill_row.cpp`, `editor/src/fill_tools.cpp`: the scatter
   brush and the rows of objects (stage 8, parts 1 and 2);

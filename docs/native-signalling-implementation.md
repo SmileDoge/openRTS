@@ -1212,6 +1212,37 @@ its report lines:
 Golden numbers for the tests (research V): Kuban 56 entry, 76 block, 341
 shunting signals, functions agreeing for 698 of 746; Uspensk 836 of 878.
 
+### The map's author (built 2026-12-31)
+
+Where the derivation cannot know, the map's author says. The part that needs
+no window is here (`signalling/author.hpp`, `signal_trial.hpp`,
+`signalling_file.hpp`); the editor's window over it, `editor.md`,
+"Signalling: the author's level".
+
+- **His edits** (`AuthorEdits`): a signal's functions, a stretch's block and
+  whether its tracks are one way, questions set aside; each `{ set, was }`,
+  read from and written into the map's `signalling.json5`
+  (signalling-file.md), the file's other words left as they stand. They go
+  into the derivation (`LineExtras::author`) before the stations are looked
+  for, over openRTS's own corrections (`packs/signalling`). `was` no longer
+  what is derived: the edit is not taken, and that is said.
+- **Who takes them**: the server's line, the console's simulator, the editor
+  and `openrts-signalling`. Without the file nothing is another: the line is
+  the same to the byte.
+- **Questions** (`questions`, `trackless_stations`): what the derivation
+  could not tell, each with its key (the same on every build of the same
+  map), its place and its answers, the proposed one first. An answer is an
+  edit (`take_answer`) or the map's own data (a letter, a track's number).
+- **Where a value comes from** (`signal_nature`, `StretchNature`): found by
+  the map, by default, by hand; with what is found under an edit.
+- **A line made again** (`LineExtras::drawn`): a diagram is drawn again only
+  where its station's slice is another one; `draw = false` draws none, for a
+  caller that looks at one station. A drawing under way can be given up
+  (`diagram::BuildOptions::cancel`).
+- **A signal tried out** (`SignalTrial`): a world of the line, a route set in
+  it as a console sets it, a train N free blocks past its end; what the
+  signals show and why is the engine's own.
+
 ### The diagram
 
 `include/openrts/diagram/layout.hpp`:
@@ -4482,8 +4513,8 @@ hash stay as they were on every route.
   `{object: "switch:48", kind: "column", amount: 2}` puts 48, НМI and
   ЧМIС in the columns of 50, НМII and ЧМ2С (checked with
   `openrts-signalling --edits`). But the server builds the diagrams with
-  no edits: of a route's `signalling.json5` only the zones have an effect
-  yet (signalling-file.md), so such an edit reaches only the tool.
+  no edits: a route's `signalling.json5` has none of a diagram's
+  (signalling-file.md), so such an edit reaches only the tool.
 - *Server.* The server builds the consoles' layouts
   (`signalling/route/route_line.cpp`) and sends them; a console draws what
   it gets. The new drawings and the platforms reach the consoles once the
@@ -6926,6 +6957,13 @@ protocol v2 steps 1–3.
 - a v0.71-style client is refused at the hash with a Russian reason.
 
 ### Stage 7: authoring
+
+**Built 2026-12-31: the author's level.** "Build the signalling" in the map
+editor, its questions with their answers, the edits in `signalling.json5`, a
+signal's purpose and a stretch's block in the Inspector, "Check the lights"
+with the diagram and the map's masts, the MCP tools: "The map's author" above
+and `editor.md`, "Signalling: the author's level". The rest below (routes,
+flanks, sections, speeds, lenses, the layout's edits) is the expert's level.
 
 **Builds.** In Track control and then in the editor: the signal editor
 (38–40), the topology editor (41–45), the author's check (34), edits with

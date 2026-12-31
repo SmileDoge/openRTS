@@ -10,6 +10,7 @@
 #include <openrts/formats/signal_config.hpp>
 #include <openrts/signalling/route_line.hpp>
 #include <openrts/signalling/route_profile.hpp>
+#include <openrts/signalling/signalling_file.hpp>
 #include <openrts/signalling/sim/simulator.hpp>
 #include <openrts/signalling/sim/timetable_line.hpp>
 #include <openrts/simulation/electrification.hpp>
@@ -70,8 +71,13 @@ sim::LineResult open_route(const fs::path& root, const std::string& route, std::
     const auto electrification = simulation::Electrification::load(vfs, *path, *network);
     const auto crossings = assets::level_crossing_objects(vfs, *path, network->database());
     const auto definition = formats::load_route_definition(vfs, *path);
+    // The map's author's edits, as the server takes them.
+    std::vector<std::string> wrong;
+    const auto file = sg::load_signalling_file(vfs, *path, wrong);
+    const auto edits = file ? file->edits : sg::AuthorEdits{};
+    const auto places = sg::signal_places(assets::signal_objects(vfs, *path, sg::signal_tiles(edits)));
     auto built = sg::build_route_line(*network, database, {}, {}, lamps.ok() ? &lamps : nullptr, electrification.get(), &crossings,
-                                      definition.ok() ? definition.speed_limit : 0.0f, sg::load_route_corrections(vfs, route));
+                                      definition.ok() ? definition.speed_limit : 0.0f, sg::load_route_corrections(vfs, route), {.author = &edits, .places = &places});
     if (!built.ok()) {
         out.error = trf("the interlocking on the route: %s", built.error.c_str());
         return out;

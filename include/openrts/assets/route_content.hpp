@@ -34,6 +34,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -140,6 +141,9 @@ private:
 // for the dispatchers' diagrams (signalling/route_crossings.hpp) where nobody walks the whole world.
 [[nodiscard]] std::vector<formats::WorldObjectPlacement> level_crossing_objects(const core::Vfs& vfs, const core::VirtualPath& route,
                                                                                 const formats::TrackDatabase& tdb);
+// The Signal objects of these tiles ({x, z}): for the signals a map's signalling.json5 names (signalling_file.hpp).
+[[nodiscard]] std::vector<formats::WorldObjectPlacement> signal_objects(const core::Vfs& vfs, const core::VirtualPath& route,
+                                                                        const std::set<std::pair<std::int32_t, std::int32_t>>& tiles);
 
 // A world file's name, w-012345+014567.w (MSTS: x then z, signed, 6 digits).
 [[nodiscard]] std::string world_file_name(std::int32_t tile_x, std::int32_t tile_z);

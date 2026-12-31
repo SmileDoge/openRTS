@@ -2,6 +2,8 @@
 
 #include <openrts/server/signalling_host.hpp>
 #include <openrts/server/signalling_route_host.hpp>
+#include <openrts/assets/route_content.hpp>
+#include <openrts/signalling/author.hpp>
 #include <openrts/signalling/route_corrections.hpp>
 #include <openrts/signalling/signalling_file.hpp>
 
@@ -270,15 +272,20 @@ std::unique_ptr<ServerSession> ServerSession::start(SessionSettings settings, st
         } else {
             std::string why;
             const auto corrections = signalling::load_route_corrections(route.vfs(), settings.route, &lines);
-            s.signalling_route_ = SignallingRouteHost::start(game, route.network(), route.signals(), route.route_database(), settings.route, settings.data, why, lines, &route.line(), &route.level_crossings(), route.speed_limit(), &corrections);
+            // The map's own file: what its author says of the signals and the stretches, and whose lights the signals of
+            // its zones have.
+            std::vector<std::string> wrong;
+            const auto file = signalling::load_signalling_file(route.vfs(), route.route_path(), wrong);
+            const auto edits = file ? file->edits : signalling::AuthorEdits{};
+            const auto places = signalling::signal_places(assets::signal_objects(route.vfs(), route.route_path(), signalling::signal_tiles(edits)));
+            s.signalling_route_ = SignallingRouteHost::start(game, route.network(), route.signals(), route.route_database(), settings.route, settings.data, why, lines, &route.line(), &route.level_crossings(), route.speed_limit(), &corrections, {.author = &edits, .places = &places});
             if (!s.signalling_route_) lines.push_back(std::string(tr("error: ")) + why + tr("; the server runs without the interlocking"));
             else {
-                // The map's own file: whose lights the signals of its zones have.
-                std::vector<std::string> wrong;
-                if (const auto file = signalling::load_signalling_file(route.vfs(), route.route_path(), wrong)) {
+                if (file) {
                     for (const auto& note : file->notes) lines.push_back(trf("signalling.json5: %s", note.c_str()));
                     for (const auto& what : signalling::base_differences(file->base, signalling::signalling_base(route.vfs(), route.route_path())))
                         lines.push_back(trf("signalling.json5: %s", what.c_str()));
+                    for (const auto& what : signalling::author_notes(s.signalling_route_->line())) lines.push_back(trf("signalling.json5: %s", what.c_str()));
                     s.signalling_route_->set_zones(*file, settings.signalling_lights, lines);
                 } else if (!wrong.empty()) {
                     lines.push_back(std::string(tr("error: ")) + tr("signalling.json5 is not taken, the map's signalling lights every signal:"));

@@ -65,7 +65,7 @@ void reading() {
     check(one && errors.empty() && one->zones.size() == 1 && one->zones[0].stations.size() == 2 && one->zones[0].tracks == std::vector<std::string>{"А — Б:I"} && one->zones[0].line == 5,
           "a zone" + joined(errors));
 
-    // The sections of the later stages: their form is checked, and each says that it does nothing yet.
+    // The author's edits, and the sections of the later stages: their form is checked, and each says that it does nothing yet.
     const std::string later = R"(
   stations: { "А": { esr: "524001", tracks: { "3": { coded: true, use: ["freight"] } } } },
   signals: { "-4539,14592#10957": { functions: { set: ["exit", "shunting"], was: ["exit"] } } },
@@ -74,7 +74,12 @@ void reading() {
   hidden_doubts: ["А:Ч5:no-white-lens"],
 )";
     const auto more = sg::parse_signalling_file(file("", later), errors);
-    check(more && errors.empty() && more->notes.size() == 5, "the sections with no effect yet are read, each has its note" + joined(errors) + (more ? joined(more->notes) : ""));
+    check(more && errors.empty() && more->notes.size() == 2, "the sections with no effect yet are read, each has its note" + joined(errors) + (more ? joined(more->notes) : ""));
+    check(more && more->edits.signals.size() == 1 && more->edits.signals.at({-4539, 14592, 10957}).set == std::vector{sg::SignalKind::exit, sg::SignalKind::shunt} &&
+              more->edits.stretches.at("А — Б").block->set == sg::BlockType::ab3 && more->edits.hidden_doubts.size() == 1,
+          "the author's edits");
+    const auto least = sg::parse_signalling_file("{ format: \"openrts.signalling\", version: 1, profile: \"cis\" }", errors);
+    check(least && errors.empty() && least->zones.empty() && sg::base_differences(least->base, one->base).empty(), "a map's own file needs neither the map's hashes nor zones" + joined(errors));
     const auto unknown = sg::parse_signalling_file(file(R"({ name: "Х", stations: ["А"], colour: 1 })", "  weather: 1,\n"), errors);
     check(unknown && errors.empty() && unknown->notes.size() == 2, "a word not known is told of and does no harm" + joined(errors));
 }
@@ -94,8 +99,6 @@ void mistakes() {
         {"{ format: \"openrts.route\", version: 1 }", "format"},
         {"{ format: \"openrts.signalling\", version: 2 }", "version"},
         {"{ format: \"openrts.signalling\", version: 1 }", "«profile» is missing"},
-        {head + "  zones: [] }", "«base» is missing"},
-        {head + base + "}", "«zones» is missing"},
         {head + "  base: { tdb: \"sha1:12\", world: \"sha1:" + zeros + "\" }, zones: [] }", "base.tdb"},
         {head + "  base: { tdb: \"sha1:12\", world: \"sha1:" + zeros + "\" }, zones: [] }", "«sigcfg» is missing"},
         {file("{ stations: [\"А\"] }"), "«name» is missing"},
@@ -112,6 +115,8 @@ void mistakes() {
         {file("", "  routes: { \"А:Н-3П\": { speed: { set: 1000, was: null } } },\n"), "from 5 to 400"},
         {file("", "  routes: { \"А:Н-3П\": { flank: { add: [{ switch: \"7\" }] } } },\n"), "«at» is missing"},
         {file("", "  stretches: { \"А — Б\": { one_way: 1 } },\n"), "true or false"},
+        {file("", "  stretches: { \"А — Б\": { block: { set: null, was: \"ab3\" } } },\n"), "one of these"},
+        {file("", "  stretches: { \"А — Б\": { block: { set: \"pab\" } } },\n"), "«was» is missing"},
         {file("", "  stations: { \"А\": { tracks: { \"3\": { use: [\"cargo\"] } } } },\n"), "one of these"},
     };
     for (const auto& c : cases) {

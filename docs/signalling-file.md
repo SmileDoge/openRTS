@@ -1,17 +1,24 @@
 # A map's signalling file (`signalling.json5`)
 
 Built 2026-12-31. A map, or a mod over it, may carry a file that says what
-openRTS cannot derive of the map's signalling by itself. For now it does one
-thing: it names the **zones** where the signals' lights are lit by openRTS's
-interlocking and not by the map's scripts. A map without the file works as
-before, to the bit.
+openRTS cannot derive of the map's signalling by itself. It does two things:
+
+- the **author's edits**: what a signal is for, how the trains of a stretch
+  are kept apart, whether its tracks are one way. The map editor writes them
+  (`docs/editor.md`, "Signalling"); nobody has to write them by hand;
+- the **zones** where the signals' lights are lit by openRTS's interlocking
+  and not by the map's scripts.
+
+A map without the file works as before, to the bit.
 
 - Where: `ROUTES/<route>/signalling.json5`. In a mod:
   `MODS_OPENRTS/<mod>/ROUTES/<route>/signalling.json5`, the mod named in
   `openrts.ini`'s `[Mods]`. The map's own files are not touched.
 - Who reads it: the server, with the interlocking on the route on
-  (`--signalling-route`). Players and consoles need neither the file nor the
-  mod: the server sends them the lights.
+  (`--signalling-route`); the simulator of the console (`openrts-arm --sim
+  --route`) and `openrts-signalling` read the edits too. Players and
+  consoles need neither the file nor the mod: the server sends them the
+  lights and the line.
 - Single player does not read it yet (see "Limits").
 
 ## The file
@@ -38,9 +45,34 @@ before, to the bit.
 | `base` | the map's files the author had, by SHA-1: `tdb` the track database, `world` the WORLD folder, `sigcfg` `sigcfg.dat`. The server's console prints them: `signalling base` |
 | `zones` | the zones: a `name`, whole `stations`, `tracks` of stretches written `<station> — <station>:<track>`. The smallest zone is one station or one track |
 
-All five are needed. `stations`, `signals`, `routes`, `stretches` and
-`hidden_doubts` (the author's corrections) are read and checked by their
-form and **have no effect yet**; the server's journal says so.
+`format`, `version` and `profile` are needed; `zones` only for the lights,
+`base` only with them.
+
+### The author's edits
+
+```json5
+    signals: {
+        "0,-1#17": { functions: { set: ["shunting"], was: ["exit"] } },
+    },
+    stretches: {
+        "Берёзово — Сосновка": { block: { set: "pab", was: null }, one_way: true },
+    },
+    hidden_doubts: ["0,-1#23:nowhere"],
+```
+
+| Word | What it is |
+| --- | --- |
+| `signals` | by the signal's place in the map's files, `<tile x>,<tile z>#<UiD>`. `functions`: what it is for (`entry`, `route`, `exit`, `block`, `shunting`; the first in this order counts); an empty list: it is not in the signalling |
+| `stretches` | by the stretch's name. `block`: `ab3`, `ab4` automatic block of three and four aspects, `also` by the cab signal alone, `pab` semi-automatic; `one_way`: each track is for one way |
+| `hidden_doubts` | the questions of the editor its author set aside |
+
+- `was` is what openRTS derived when the edit was made. The map has changed
+  since and it derives something else: the edit **is not taken**, the
+  server's journal names it, the editor asks which of the two is right. A
+  plain value (`one_way: true`) has no `was` and is always taken.
+- `stations` and `routes` are read, checked by their form and **have no
+  effect yet**; the server's journal says so.
+- `ab4` and `also` run as an automatic block of three aspects for now.
 
 **Read strictly.** Anything wrong (a word missing, twice, of another kind, a
 hash that is none) and the file is not taken at all: the journal lists every
@@ -61,10 +93,11 @@ not know is passed over and named in the journal.
 | --- | --- | --- |
 | Whose | the map's author's, or a mod's | openRTS's own |
 | Where | in the map or in a mod | `GLOBAL/OPENRTS/SIGNALLING` in the pack `openrts-signalling.zip` |
-| What for | who lights the signals; later the author's corrections | where openRTS's derivation is wrong on a map openRTS does not own: trap switches, names, block kinds |
-| Changes the line consoles get | no | yes |
+| What for | the author's edits; who lights the signals | where openRTS's derivation is wrong on a map openRTS does not own: trap switches, names, block kinds |
+| Changes the line consoles get | the edits do | yes |
 
-Both may be there at once; neither changes the other.
+Both may be there at once: openRTS's corrections come first, the author's
+edits over them.
 
 ## Who lights the signals
 
@@ -121,6 +154,10 @@ or a stretch is being turned; the answer names what is in the way.
 
 ## Checks
 
+- `openrts.signalling_author`: the edits written over a file by hand (its
+  comments and other sections kept), read, taken, in conflict; the
+  questions. `openrts.content.signalling_author`: the same on the installed
+  maps.
 - `openrts.signalling_file`: the reading, 25 wrong files, a mod's file over
   the map's, the zones on the training line.
 - `openrts.content.signalling_zone` (the installed Kuban, by a file made on

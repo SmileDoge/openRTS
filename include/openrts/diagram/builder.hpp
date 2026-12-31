@@ -31,9 +31,11 @@
 #include <openrts/signalling/derive_stations.hpp>
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -66,6 +68,7 @@ struct Slice {
         // A trap switch: which of its ways, 1 or 2 of `edges`, is the dead end it normally stands into
         // (signalling::RouteTrack::Node::trap). The drawing's shape goes by `edges`, its plus is that way.
         std::uint8_t trap = 0;
+        friend bool operator==(const Node&, const Node&) = default;
     };
     struct Edge {
         std::uint32_t a = 0, b = 0;
@@ -77,8 +80,10 @@ struct Slice {
         struct Part {
             int track = -1;
             double from = 0.0, to = 0.0; // along the TDB node, from < to
+            friend bool operator==(const Part&, const Part&) = default;
         };
         std::vector<Part> parts; // every station track on it
+        friend bool operator==(const Edge&, const Edge&) = default;
     };
     struct Signal {
         std::uint32_t edge = 0;
@@ -89,6 +94,7 @@ struct Slice {
         std::string lenses;
         bool wrong_track = false;
         std::vector<std::uint32_t> items; // TDB signal items
+        friend bool operator==(const Signal&, const Signal&) = default;
     };
     struct Track {
         std::string number;
@@ -96,6 +102,7 @@ struct Slice {
         std::string purpose;
         bool main = false;
         bool platform = false;
+        friend bool operator==(const Track&, const Track&) = default;
     };
     // A platform of the station's (its two TDB items) along its track: drawn
     // beside the track's line (testers 2026-12-21: no platforms on the
@@ -107,9 +114,12 @@ struct Slice {
         struct Span {
             std::uint32_t tdb = 0;       // a TDB vector node
             double from = 0.0, to = 0.0; // along it, from <= to
+            friend bool operator==(const Span&, const Span&) = default;
         };
         std::vector<Span> spans;
         std::size_t mark = 0; // its RouteTrack mark
+        // Its mark is a number in a list of the whole route's: the same platform has another once a label is put elsewhere.
+        friend bool operator==(const Platform& a, const Platform& b) { return a.text == b.text && a.track == b.track && a.spans == b.spans; }
     };
     // A level crossing's road: where it meets the tracks of the route (those not of this station are passed
     // over). On a console it is drawn across them in one column where the diagram takes that (a tester,
@@ -119,8 +129,10 @@ struct Slice {
         struct Place {
             std::uint32_t tdb = 0; // a TDB vector node
             double metres = 0.0;   // along it
+            friend bool operator==(const Place&, const Place&) = default;
         };
         std::vector<Place> places;
+        friend bool operator==(const Road&, const Road&) = default;
     };
     std::string station;
     std::vector<Node> nodes;
@@ -130,6 +142,8 @@ struct Slice {
     std::vector<std::string> parks;
     std::vector<Platform> platforms;
     std::vector<Road> roads;
+    // The same station: its diagram comes out the same.
+    friend bool operator==(const Slice&, const Slice&) = default;
 };
 
 // A station of the route's derivation cut out at its entry signals.
@@ -466,7 +480,11 @@ struct BuildOptions {
     double xscale = 1.0;  // the columns apart, units
     double yscale = 1.22; // the rows apart, units
     bool explain = false; // the empty rows left between near neighbours, each with why (Report::NearGaps::gaps)
+    const std::atomic<bool>* cancel = nullptr; // set by whoever waits for it (a big station takes seconds): build() throws Cancelled
     [[nodiscard]] constexpr bool spaced() const noexcept { return unit > 0.0; }
+};
+struct Cancelled : std::runtime_error {
+    Cancelled() : std::runtime_error("the drawing was cancelled") {}
 };
 // The consoles of a real route (signalling/route/route_line.cpp builds its
 // stations so; dispatch's station window draws by the layout's own scale).

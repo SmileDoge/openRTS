@@ -70,6 +70,7 @@ struct TextPair {
 [[nodiscard]] std::span<const TextPair> signal_values_texts();
 // A map's signalling file, the zones openRTS lights (text_signalling_file.cpp).
 [[nodiscard]] std::span<const TextPair> signalling_file_texts();
+[[nodiscard]] std::span<const TextPair> signalling_editor_texts();
 // The cases of wrong signals: the server's history, the console's windows (text_signal_cases.cpp).
 [[nodiscard]] std::span<const TextPair> signal_case_texts();
 

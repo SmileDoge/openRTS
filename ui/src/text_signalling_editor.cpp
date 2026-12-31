@@ -1,0 +1,130 @@
+// The Russian of the map editor's Signalling window, of a signal's rows in its Inspector and of the questions the map's
+// author is asked (editor/src/signalling_*.cpp, signalling/route/author.cpp, signal_trial.cpp; docs/ru/editor.md).
+
+#include "text_tables.hpp"
+
+#include <iterator>
+
+namespace openrts::ui {
+namespace {
+
+constexpr TextPair texts[] = {
+    // The window (editor/src/signalling_tools.cpp).
+    {"Signalling", "Сигнализация"},
+    {"Build the signalling", "Собрать СЦБ"},
+    {"Finds the stations, the routes and the blocks by the track.", "Найдёт по путям станции, маршруты и блок-участки."},
+    {"The track is being laid out...", "Раскладываются пути..."},
+    {"Stations and routes are being found...", "Ищутся станции и маршруты..."},
+    {"The station's diagram is being drawn...", "Чертится схема станции..."},
+    {"%zu station", "%zu станция"},
+    {"%zu stations##few", "%zu станции"},
+    {"%zu stations", "%zu станций"},
+    {"%zu route", "%zu маршрут"},
+    {"%zu routes##few", "%zu маршрута"},
+    {"%zu routes", "%zu маршрутов"},
+    {"%zu question", "%zu вопрос"},
+    {"%zu questions##few", "%zu вопроса"},
+    {"%zu questions", "%zu вопросов"},
+    {"Station %s: %s", "Станция %s: %s"},
+    {"All questions", "Все вопросы"},
+    {"No questions here.", "Вопросов нет."},
+    {"No questions: everything is clear.", "Вопросов нет: всё ясно."},
+    {"Set aside: %zu", "Отложено как неважное: %zu"},
+    {"Ask again", "Спросить снова"},
+    {"Name a station's track along it, as RTS does: a siding «Beryozovo п.1».", "Подпишите путь станции вдоль него, как в RTS: боковой путь «Берёзово п.1»."},
+    {"Name a track", "Подписать путь"},
+    {"no questions", "вопросов нет"},
+    {"Trains on a track", "Движение по пути"},
+    {"Set the way of a stretch's trains", "Задать направление движения на перегоне"},
+    {"Take the found way of a stretch's trains", "Вернуть найденное направление движения"},
+    {"Closed: %s ahead is occupied", "Закрыт: впереди занято (%s)"},
+    {"The mast has no such lamps, it burns: %s", "Таких огней на мачте нет, горит: %s"},
+    {"Build the signalling first.", "Сначала соберите СЦБ."},
+    {"No such station: %s", "Нет такой станции: %s"},
+    {"The place is not on the track any more.", "Этого места на путях больше нет."},
+    {"This signal is not in the track scene: it cannot be changed here.", "Этого светофора нет в сцене пути: здесь его не изменить."},
+    {"the track does not build", "путь не собирается"},
+    {"The route has no sigcfg.dat: the lamps of its signals are not known.", "В карте нет sigcfg.dat: огни её светофоров неизвестны."},
+    {"the signalling: signalling.json5", "сигнализация: signalling.json5"},
+    {"signalling.json5 does not read, nothing is written into it:", "signalling.json5 не читается, в него ничего не пишется:"},
+    {"signalling.json5 was changed by another program and does not read now: put it right, then save again.", "signalling.json5 изменила другая программа, и он не читается: исправьте его и сохраните снова."},
+    {"Open the project whose built route the game shows.", "Откройте проект, чью собранную карту показывает игра."},
+    {"(the signalling unsaved, Ctrl+S)", "(сигнализация не сохранена, Ctrl+S)"},
+    // The undo's steps.
+    {"Hide a question of the signalling", "Отложить вопрос по СЦБ"},
+    {"Answer a question of the signalling", "Ответить на вопрос по СЦБ"},
+    {"Ask the hidden questions again", "Вернуть отложенные вопросы"},
+    {"Set a signal's purpose", "Назначение светофора"},
+    {"Take a signal's found purpose", "Вернуть найденное назначение"},
+    {"Set a stretch's block", "Блокировка перегона"},
+    {"Take a stretch's found block", "Вернуть найденную блокировку"},
+    // A station's lights checked (editor/src/signalling_check.cpp).
+    {"Check the lights", "Проверить огни"},
+    {"Back to the questions", "К вопросам"},
+    {"The station is not ready yet.", "Станция ещё не готова."},
+    {"The station is being made ready...", "Станция готовится..."},
+    {"Click a signal, then the track: on the map or on the diagram.", "Щёлкните светофор, потом путь: на карте или на схеме."},
+    {"First the signal, then the track.", "Сначала светофор, потом путь."},
+    {"Now the track.", "Теперь путь."},
+    {"No route leads there from %s.", "Туда от %s маршрута нет."},
+    {"No track there: click the track itself.", "Здесь нет пути: щёлкните по самому пути."},
+    {"Free ahead:", "Свободно впереди:"},
+    {"the route cannot be set", "маршрут не задаётся"},
+    // A signal in the Inspector.
+    {"In the signalling", "В сигнализации"},
+    {"Letter, the other way", "Литера, обратная сторона"},
+    {"Purpose", "Назначение"},
+    {"The stretch", "Перегон"},
+    {"Its block", "Блокировка"},
+    {"found by the map", "найдено по карте"},
+    {"by default", "по умолчанию"},
+    {"set by hand", "задано вручную"},
+    {"Take the found one: %s", "Вернуть найденное: %s"},
+    {"Known once the project is built.", "Станет известно после сборки проекта."},
+    {"Its purpose is found once the signalling is built.", "Назначение найдётся, когда собрана СЦБ."},
+    {"This signal is on no track of the signalling.", "Этот светофор не на путях СЦБ."},
+    {"The game does not have this signal yet.", "В игре этого светофора ещё нет."},
+    {"The map has changed: it now says «%s»", "Карта изменилась: теперь по ней «%s»"},
+    // The questions and their answers (signalling/route/author.cpp).
+    {"Not in the signalling yet: its tracks have no numbers", "В СЦБ ещё не входит: у её путей нет номеров"},
+    {"A signal with no letter", "Светофор без литеры"},
+    {"%s: what is it for?", "%s: для чего он?"},
+    {"%s: no route leads from it", "%s: от него нет ни одного маршрута"},
+    {"A track with no number", "Путь без номера"},
+    {"The station ends with no entry signal", "Станция кончается без входного светофора"},
+    {"No entry signal from %s", "Нет входного светофора со стороны станции %s"},
+    {"How are the trains kept apart?", "Какая здесь блокировка?"},
+    {"Do trains run one way on each track?", "Поезда идут по каждому пути только в одну сторону?"},
+    {"%s: too many ways, %d left out", "%s: слишком много вариантов, пропущено %d"},
+    {"%s: you set «%s», the map now says «%s»", "%s: задано «%s», а по карте теперь «%s»"},
+    {"You set «%s», the masts now say «%s»", "Задано «%s», а по светофорам теперь «%s»"},
+    {"The signal you set by hand is not on the track any more", "Светофора, заданного вручную, на пути больше нет"},
+    {"The trains' ways set by hand are not the map's any more", "Заданные вручную направления больше не подходят карте"},
+    {"There is no such stretch any more", "Такого перегона больше нет"},
+    {"no letter", "без литеры"},
+    {"Off the stations", "Вне станций"},
+    {"Name it %s", "Назвать %s"},
+    {"One way", "В одну сторону"},
+    {"Both ways", "В обе стороны"},
+    {"Keep mine", "Оставить заданное"},
+    {"Take the found one", "Взять найденное"},
+    {"Does not matter", "Не важно"},
+    {"entry (a signal)", "входной"},
+    {"exit (a signal)", "выходной"},
+    {"route (a signal)", "маршрутный"},
+    {"shunting (a signal)", "маневровый"},
+    {"block (a signal)", "проходной"},
+    {"not in the signalling", "не участвует в СЦБ"},
+    {"automatic block, four aspects", "четырёхзначная АБ"},
+    {"by the cab signal alone", "по АЛС, без огней"},
+    {"semi-automatic block", "полуавтоматическая"},
+    {"%s: the map has changed under this edit, it is not taken", "%s: карта под этой правкой изменилась, правка не действует"},
+};
+
+} // namespace
+
+std::span<const TextPair> signalling_editor_texts() {
+    return {texts, std::size(texts)};
+}
+
+} // namespace openrts::ui
