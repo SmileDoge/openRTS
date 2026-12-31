@@ -139,7 +139,7 @@ int main(int argc, char** argv) {
         } else if (arg == "--replan" || arg == "--savpe" || arg == "--ek-lines") {
         } else if (arg == "--ek" && i + 2 < argc) {
             i += 2;
-        } else if ((arg == "--ek-drive" || arg == "--ek-node" || arg == "--ek-file" || arg == "--ek-k1" || arg == "--ek-order") && i + 1 < argc) {
+        } else if ((arg == "--ek-drive" || arg == "--ek-node" || arg == "--ek-file" || arg == "--ek-k1" || arg == "--ek-beyond" || arg == "--ek-order") && i + 1 < argc) {
             ++i;
         } else if (arg == "--ek-route" && i + 1 < argc) {
             ++i;
@@ -678,7 +678,9 @@ int main(int argc, char** argv) {
     // instead of the paths ("n,m": one after the other; again for more:
     // each on its own; "*": every one out of a station track, that track's
     // number entered);
-    // --ek-enter <m> <track>: another number entered there on the way.
+    // --ek-enter <m> <track>: another number entered there on the way;
+    // --ek-beyond <m>: that far on past the last route's end, as the
+    // switches lie (their MainRoute), to the next station.
     for (int a = 4; a + 1 < argc; ++a) {
         if (std::string(argv[a]) != "--ek-drive") continue;
         const auto number = static_cast<std::uint32_t>(std::atoi(argv[a + 1]));
@@ -776,6 +778,23 @@ int main(int argc, char** argv) {
             }
             if (!drive.legs.empty()) drives.push_back(std::move(drive));
         }
+        for (int b = 4; b + 1 < argc; ++b) {
+            if (std::string(argv[b]) != "--ek-beyond") continue;
+            for (auto& drive : drives) {
+                auto& leg = drive.legs.back();
+                const auto end = leg.at(leg.length());
+                if (!end) continue;
+                simulation::TrackTraveller t(*network, end->node, end->offset, end->forward);
+                for (double left = std::atof(argv[b + 1]); left > 0.0;) {
+                    const auto* n = network->node(t.node());
+                    const double rest = (std::max)(t.forward() ? n->length - t.offset() : t.offset(), 0.01);
+                    const double from = t.offset(), step = (std::min)(rest, left);
+                    leg.spans.push_back({.node = t.node(), .forward = t.forward(), .from = from, .to = t.forward() ? from + step : from - step, .start = leg.length()});
+                    left -= step;
+                    if (!t.move(step + 0.01).ok()) break;
+                }
+            }
+        }
         const bool by_routes = !drives.empty();
         for (const auto& path : paths) {
             if (by_routes) break;
@@ -812,6 +831,12 @@ int main(int argc, char** argv) {
                     if (!at) break;
                     // The train signals passed since the last step (on this node, the way it runs).
                     std::vector<std::uint32_t> passed;
+                    if (before && before->node != at->node) // the rest of the node before, and on from this one's start
+                        for (const auto& [place, from_start] : {std::pair{*before, false}, std::pair{*at, true}})
+                            for (const auto* s : on_node[place.node])
+                                if (s->forward == place.forward && (s->offset > place.offset) != (place.forward == from_start)
+                                    && std::abs(s->offset - place.offset) <= 5.0)
+                                    passed.push_back(s->object);
                     if (before && before->node == at->node) {
                         const double low = (std::min)(before->offset, at->offset), high = (std::max)(before->offset, at->offset);
                         for (const auto* s : on_node[at->node])

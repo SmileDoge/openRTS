@@ -152,9 +152,22 @@ void DllWorldFeed::feed(LegacyWorld& world, const DllRoute& route, const DllTrai
         if (front) {
             world.electronic_map = [map, network = train.network(), node = front->node(), offset = front->offset(),
                                     forward = front->forward(), passed = std::move(passed), unit_of,
-                                    limits = route.limits, category = place.category,
+                                    limits = route.limits, category = place.category, from_rear, length = train.length(),
+                                    moved = std::abs(train.speed()) * simulation::train_step,
                                     objects = world.klub_objects](const std::uint32_t number, simulation::EkState& state) {
                 auto target = map->update(state, *network, node, offset, forward, number, passed);
+                // Past a fork's exit on the ЭК's own line: its kilometres
+                // there (testers 2026-12-31), as the train's from the rear.
+                if (state.beside && target.matched) {
+                    simulation::update_milepost(state.milepost, *network, state.beside->node, state.beside->offset, state.beside->forward, moved);
+                    if (auto at = state.milepost; at.base >= 0.0f) {
+                        if (from_rear) at.decreasing = !at.decreasing;
+                        else at.base += static_cast<float>(at.decreasing ? length : -length) * 0.001f;
+                        target.milepost = at;
+                    }
+                } else {
+                    state.milepost = {};
+                }
                 // In the ЭК mode the limits ahead are the entered track's
                 // way's (testers 2026-11-26): its speed posts, and 40 km/h
                 // at each switch it takes off the straight. So the objects of

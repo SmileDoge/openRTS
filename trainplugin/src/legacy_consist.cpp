@@ -2585,6 +2585,13 @@ const simulation::KlubState* LegacyConsist::klub_state(const std::size_t car) co
     return found != klub_.end() && found->second && found->second->on ? &found->second->state : nullptr;
 }
 
+std::optional<float> LegacyConsist::klub_milepost(const std::size_t car) const {
+    if (!klub_state(car)) return std::nullopt;
+    const auto& ek = klub_.find(cars_[flat(0, car)].key)->second->ek;
+    if (!ek.beside || ek.milepost.base < 0.0f) return std::nullopt;
+    return ek.milepost.base;
+}
+
 void LegacyConsist::klub_key(const std::size_t at, const std::uint32_t id) {
     if (at >= cars_.size()) return;
     const auto found = klub_.find(cars_[at].key);
@@ -3023,6 +3030,7 @@ void LegacyConsist::klub_after(const StepRequest& request, const LegacyWorld& wo
         // both ways' bits: the way runs from the driven end.
         std::vector<simulation::KlubTrackItem> way_items;
         bool way_known = false;
+        std::optional<simulation::MilepostState> way_milepost; // EkTarget::milepost
         // К1s entered since the last step (KlubState::branch_entries): the map's to take or refuse.
         const std::uint32_t branch_commands = car.state.branch_entries - car.ek_branch_entries;
         car.ek_branch_entries = car.state.branch_entries;
@@ -3043,6 +3051,7 @@ void LegacyConsist::klub_after(const StepRequest& request, const LegacyWorld& wo
             if (simulation::klub_real_rules() && world.electronic_map_other_way && simulation::klub_sign_back(car.state, car.ek.parity, in.powered))
                 target = world.electronic_map_other_way(car.state.track & 0x7Fu, car.ek, std::move(target));
             way_known = target.objects_known;
+            way_milepost = target.milepost;
             for (const auto& o : target.objects) {
                 const auto metres = static_cast<float>(o.distance);
                 if (o.item < 0) way_items.push_back({.type = simulation::klub_switch_item, .distance = metres, .pos = 3});
@@ -3239,7 +3248,7 @@ void LegacyConsist::klub_after(const StepRequest& request, const LegacyWorld& wo
             si.tskbm_switch = on(p.cabs[c].tskbm);
             si.block_value = var_at(296, 0.0f);
             si.saut_distance = (p.settings.setup & 1) ? car.state.saut_distance : var_at(308, 0.0f);
-            si.milepost = out.engine.milepost;
+            si.milepost = way_milepost ? simulation::car_milepost(*way_milepost, input.zord) : out.engine.milepost;
             si.saut_caught = (((p.settings.setup & 1) ? car.state.saut_flags : var_bits(88)) & 0x100u) != 0;
             simulation::draw_klub(car.state, p.settings, si, car.screens[c]);
         }

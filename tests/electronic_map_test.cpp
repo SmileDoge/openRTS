@@ -2238,6 +2238,10 @@ int main(int argc, char* argv[]) {
                 struct K1Drive {
                     std::vector<std::string> shown, leads;
                     std::vector<Answer> answers;
+                    // The ЭК on a line the train is not on: its metres, and
+                    // whether after them it is as entered there afresh.
+                    double beside_from = -1.0, beside_to = -1.0;
+                    bool own_again = false;
                 };
                 const auto drive = [&](const simulation::MapRoute& route, const double from, const double to, const std::uint32_t number,
                                        const std::vector<double>& k1, const std::vector<double>& at) {
@@ -2264,6 +2268,14 @@ int main(int argc, char* argv[]) {
                         }
                         const auto target = ek.map.update(state, *net, t.node(), t.offset(), t.forward(), number, passed);
                         if (pressed) out.answers.push_back({target.branch, target.branch_to, target.branch_past, last_route()});
+                        if (state.beside) {
+                            if (out.beside_from < 0.0) out.beside_from = here;
+                            out.beside_to = here;
+                        } else if (out.beside_to >= 0.0 && here == out.beside_to + 5.0) {
+                            simulation::EkState fresh{.parity = state.parity};
+                            const auto there = ek.map.update(fresh, *net, t.node(), t.offset(), t.forward(), number, passed);
+                            out.own_again = there.matched == target.matched && there.has_target == target.has_target && there.object == target.object;
+                        }
                         for (; next_at < at.size() && here >= at[next_at]; ++next_at) {
                             out.shown.push_back(!target.matched ? std::string("без ЭК") : target.has_target ? ek.name(target.object) : std::string("-"));
                             out.leads.push_back(last_route());
@@ -2327,6 +2339,37 @@ int main(int argc, char* argv[]) {
                           "Данилово, К1 300 m past Ч1 (reach 200): not taken, got " +
                               (late.answers.empty() ? std::string("none") : std::to_string(static_cast<int>(late.answers[0].branch)) + " at " +
                                                                                std::to_string(static_cast<int>(late.answers[0].past)) + " m"));
+
+                    // Past the exit the ЭК keeps to its line up to the next
+                    // station (testers 2026-12-31): К1 forgotten on the way to
+                    // Новоданилово, or entered in vain on the way to
+                    // Краснодарская, the signals are those of a train on the
+                    // line it leads by, at the same metres; at the station the
+                    // train comes to its own again. К1 right, or not needed:
+                    // the train's own place all the way.
+                    std::vector<double> far_at;
+                    for (double m = 65.0; m < 4000.0; m += 200.0) far_at.push_back(ch1 + m);
+                    const double far = ch1 + 12000.0;
+                    const auto on_main = drive(*to_main, ch1 - 400.0, far, 1, {}, far_at);
+                    const auto forgotten = drive(*to_branch, ch1 - 400.0, far, 1, {}, far_at);
+                    const auto on_branch = drive(*to_branch, ch1 - 400.0, far, 1, {ch1 - 300.0}, far_at);
+                    const auto in_vain = drive(*to_main, ch1 - 400.0, far, 1, {ch1 - 300.0}, far_at);
+                    const auto keeps = [&](const K1Drive& other, const K1Drive& line, const std::string& what) {
+                        std::size_t same = 0, asked = 0;
+                        std::string wrong;
+                        for (std::size_t k = 0; k < far_at.size() && k < other.shown.size() && k < line.shown.size(); ++k) {
+                            if (far_at[k] > other.beside_to) break;
+                            ++asked;
+                            if (other.shown[k] == line.shown[k]) ++same;
+                            else wrong += " " + std::to_string(static_cast<int>(far_at[k] - ch1)) + " m " + other.shown[k] + ", not " + line.shown[k];
+                        }
+                        std::cout << "Данилово, " << what << ": beside its line " << other.beside_from - ch1 << " .. " << other.beside_to - ch1
+                                  << " m past Ч1, " << same << " of " << asked << " signals the line's" << std::endl;
+                        check(asked >= 4 && same == asked && other.own_again, "Данилово, " + what + ": the ЭК keeps to its line up to the next station;" + wrong);
+                    };
+                    keeps(forgotten, on_main, "К1 forgotten");
+                    keeps(in_vain, on_branch, "К1 in vain");
+                    check(on_main.beside_from < 0.0 && on_branch.beside_from < 0.0, "Данилово, the train on the ЭК's line: its own place");
 
                     // Out of Данилово the other way (to Павловск-3): one line.
                     const auto other_way = drive(*odd, 0.0, 15.0, 1, {10.0}, {});

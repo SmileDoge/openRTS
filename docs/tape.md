@@ -117,7 +117,9 @@ Notes (RTS, CONFIRMED unless marked):
   `+0x90`, each only when set.
 - **The kilometre** (46): from the nearest kilometre post behind within
   5 km, counting up or down as the next one ahead tells (`0x508520`, the
-  bit `0x800000` of the train's flags).
+  bit `0x800000` of the train's flags). openRTS: while its КЛУБ's ЭК keeps
+  to a line the train is not on (past a fork, К1), that line's, as on the
+  screen: a real КЛУБ writes the ЭК's (testers 2026-12-31).
 - **The labels** of `lenta.xls`'s columns 6–8 read ТЦ, ТМ, ЛТ, while its
   macro names them `TM`, `LM`, `TZ`: field 6 is the brake pipe. Its signal
   names (1 КЖ, 2 Б, 3 Ж, 4 Ж-Ж, 5 Ж, 6 З, 7 З, 8 К, otherwise -) are the

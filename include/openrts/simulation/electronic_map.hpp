@@ -13,6 +13,7 @@
 #include <vector>
 
 #include <openrts/formats/route_database.hpp>
+#include <openrts/simulation/milepost.hpp>
 #include <openrts/simulation/track_network.hpp>
 #include <openrts/simulation/train_route.hpp>
 
@@ -209,6 +210,20 @@ struct EkState {
     std::string branch_station, branch_to;
     std::uint32_t branch_requests{};
     std::optional<std::size_t> branch_departure;
+    // Past the exit of such a station (testers 2026-12-31): the ЭК keeps to
+    // the line it leads by up to the next station the train comes to, the
+    // train itself on another of the station's lines (К1 forgotten, or
+    // entered in vain) or not; going over to another line by itself it left
+    // К1 without a meaning. `branch_past`: the train's metres past the exit
+    // of `branch_departure` (< 0 short of it; none: not out of such a
+    // station); `beside`: the train not on that line itself, the place on it
+    // as far from the exit, which the map then takes for the train's;
+    // `front`: the train's at the last step.
+    std::optional<double> branch_past;
+    std::optional<TrackLocation> beside, front;
+    // The kilometres at `beside` (the caller's: the КЛУБ shows them with its
+    // signals while the ЭК keeps to that line, and the tape has them).
+    MilepostState milepost;
 
     // The number entered is the own one of the corrections' line the train
     // is on (EkCorrections::lines, its index); kept off it up to the first
@@ -255,6 +270,9 @@ struct EkTarget {
     // caller while the line shows them): `objects_known` once the way is.
     bool objects_known = false;
     std::vector<EkWayObject> objects;
+    // The train's kilometres along the line the ЭК keeps to, another than
+    // the train's (set by the caller from EkState::beside); none: its own.
+    std::optional<MilepostState> milepost;
     // К1 this step (EkState::branch_requests), the last one's answer;
     // taken: the neighbour the ЭК leads to now; too_far: the metres past
     // the exit and the station's reach.
@@ -568,9 +586,25 @@ private:
     // branch_to set) or why not; `out` gets the answer.
     [[nodiscard]] bool branch_command(EkState& state, const TrackNetwork& network, std::uint32_t node, double offset, std::uint32_t number,
                                       EkTarget& out) const;
+    // Past a fork station's exit (EkState::branch_past): the train's way
+    // since the last step taken, at another station its own place again; and,
+    // `turned` (a К1 taken) the route out planned again, the place the map
+    // takes for the train's: `at` and the train signals passed, `met`, left
+    // as they are or put on the ЭК's line.
+    void past_fork(EkState& state, const TrackNetwork& network, const TrackLocation& front, std::uint32_t entered,
+                   std::span<const std::uint32_t> passed, double& moved) const;
+    void keep_to_line(EkState& state, const TrackNetwork& network, TrackLocation& at, std::uint32_t number, double moved, bool turned,
+                      std::vector<std::uint32_t>& met) const;
+    // The place `to` m along route `r`, past its end on along MainRoute; the
+    // train signals from `from` m on up to there added to `met`. None: the
+    // track ends before.
+    [[nodiscard]] std::optional<TrackLocation> out_along(const TrackNetwork& network, const MapRoute& r, double from, double to,
+                                                         std::vector<std::uint32_t>& met) const;
     // Metres from route `r`'s start to its exit: the last signal along it of
     // its station's tracks, else its first signal, else its start.
     [[nodiscard]] double exit_along(const MapRoute& r) const;
+    // The front's metres past the exit of `departure`, a route of `state`'s chain.
+    [[nodiscard]] double past_exit(const EkState& state, std::size_t departure) const;
     // The route out onto the line among the table's way's routes of the
     // station its first one is of, that station one of the corrections'
     // branches; else none.

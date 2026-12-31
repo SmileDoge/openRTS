@@ -14103,6 +14103,9 @@ simulation::TapeRecord TrainView::tape_record(const std::size_t u, const std::si
             r.klub_permitted = simulation::klub_why_permitted(*klub);
             r.klub_why = simulation::klub_why_text(*klub);
         }
+        // The kilometres of the line its ЭК keeps to, as on its screen: a real
+        // КЛУБ writes those (testers 2026-12-31).
+        if (const auto km = legacy_->klub_milepost(driven_car())) r.ordinate = *km;
     }
     return r;
 }

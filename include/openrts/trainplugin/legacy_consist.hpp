@@ -603,6 +603,9 @@ public:
     }
     // Its state on a car (nullptr: not there).
     [[nodiscard]] const simulation::KlubState* klub_state(std::size_t car) const;
+    // The kilometre its ЭК shows while it keeps to a line the train is not
+    // on (EkState::beside), at the driven end; none: the train's own.
+    [[nodiscard]] std::optional<float> klub_milepost(std::size_t car) const;
 
 private:
     struct KlubCar;

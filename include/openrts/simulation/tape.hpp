@@ -45,7 +45,9 @@ struct TapeRecord {
     std::uint8_t weather{};      // 0 clear, 1 snow, 2 rain
     bool ep = false;             // ЭПТ engaged (BrakeSystemsEngaged bit 1)
     float equalising{};          // atm (Engine::UR)
-    float ordinate = -1.0f;      // km by the kilometre posts (train +0x70), -1 none
+    // km by the kilometre posts (train +0x70), -1 none; openRTS's КЛУБ: of the
+    // line its ЭК keeps to, where the train is on another.
+    float ordinate = -1.0f;
     // openRTS's, after RTS's fields (lenta.xls reads up to 44): 47 the
     // КЛУБ's permitted speed as its screen shows it (km/h, -1 no КЛУБ), 48
     // why (klub_why_text, UTF-8, no '#'): testers 2026-11-29, to catch a

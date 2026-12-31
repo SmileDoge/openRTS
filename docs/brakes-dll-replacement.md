@@ -1026,9 +1026,18 @@ Brakes.dll's way above.
   ЭК", at a station not listed, and out by its side with one line it is
   not taken. The screen shows nothing of it (whether the real КЛУБ-У
   does is not known): the log says "КЛУБ ЭК: К1 принята, ЭК ведёт на …"
-  or why not. Past the station's routes the ЭК follows the line the
-  train runs on, as before; the choice is forgotten once the train
-  runs on another station's routes. Back from a branch nothing is needed: the
+  or why not. From there the ЭК leads along the line chosen up to the
+  next station, the train itself gone by another one (К1 forgotten, or
+  entered in vain) or not: it does not go over to the train's line by
+  itself, that left К1 without a meaning (testers 2026-12-31). The
+  signals, the metres to them, the limits and the kilometres on the
+  screen are the chosen line's, as far from the exit signal as the train
+  has gone (`EkState::beside`), and the tape has the same kilometres;
+  САУТ's are the train's own. К1 within `reach` switches to the next line here too. At
+  the station the train really comes to (its entry signal passed or a
+  track of it taken) the ЭК finds its place anew by the number entered,
+  and the choice is forgotten; so too where the chosen line's track ends
+  or the number is taken off. Back from a branch nothing is needed: the
   station's routes from the branch lead on to its other side as they
   always did. A route's neighbour is found along the line from the
   route's end, every branch of the way followed up to the first other
