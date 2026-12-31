@@ -182,6 +182,7 @@ jobs:
           Copy-Item packs/snow/CREDITS.txt "$out/PACKS/openrts-snow-CREDITS.txt"
           Copy-Item packs/rails/CREDITS.txt "$out/PACKS/openrts-rails-CREDITS.txt"
           Copy-Item packs/cargo/CREDITS.txt "$out/PACKS/openrts-cargo-CREDITS.txt"
+          Copy-Item packs/people/CREDITS.txt "$out/PACKS/openrts-people-CREDITS.txt"
           # What people miss first: the VC++ runtime and the RTS installation.
           @(
             'openRTS - перед запуском / before you start',

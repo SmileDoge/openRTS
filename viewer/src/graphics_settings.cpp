@@ -151,6 +151,7 @@ using Lookup = std::function<std::optional<std::string>(std::string_view)>;
         {"grass_density", text(s.grass_density)},
         {"grass_reach", text(s.grass_reach)},
         {"world_draw_distance", text(s.world_draw_distance)},
+        {"platform_people", text(s.platform_people)},
         {"signal_lights_real_size", text(s.signal_lights_real_size)},
         {"night_textures", text(s.night_textures)},
         {"night_over_day", text(s.night_over_day)},
@@ -266,6 +267,7 @@ void read_settings(GraphicsSettings& s, const Lookup& value_of) {
     s.grass_density = number(value_of, "grass_density", s.grass_density, 0.1f, 2.0f);
     s.grass_reach = number(value_of, "grass_reach", s.grass_reach, 20.0f, 200.0f);
     s.world_draw_distance = number(value_of, "world_draw_distance", s.world_draw_distance, 500.0f, 4000.0f);
+    s.platform_people = whole(value_of, "platform_people", s.platform_people, -1, 2);
     s.signal_lights_real_size = flag_not_zero(value_of, "signal_lights_real_size", s.signal_lights_real_size);
     s.night_textures = flag_not_zero(value_of, "night_textures", s.night_textures);
     s.night_over_day = flag_one(value_of, "night_over_day", s.night_over_day);

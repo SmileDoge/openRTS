@@ -72,6 +72,8 @@ struct Outdoors {
     // RTS's walking among the world's objects' ESD_Complex boxes (0x4322F0,
     // mode 1): a step from `from` to `to` (scene), his height.
     std::function<BoxStep(const glm::vec3& from, const glm::vec3& to, float height)> boxes;
+    // The top of what he was put inside (a platform over the terrain's ground), up to waist and chest height.
+    std::function<std::optional<float>(const glm::vec3&)> over;
 };
 
 class Engineer {
@@ -211,6 +213,12 @@ public:
     // The scene's origin moved by `delta` (scene coordinates of a fixed point grew by it).
     void shift(const glm::vec3& delta) noexcept;
     [[nodiscard]] glm::vec3 feet() const noexcept { return feet_; }
+    // What he sits on in `cab` (its coordinates): the chair's or the seat's
+    // place, the eye Height1 above it; none risen from it or on foot.
+    [[nodiscard]] std::optional<glm::vec3> sits_at(const CabView& cab) const;
+    // His feet in `cab` as its floor is seen: the planes he walks on often
+    // lie under it. Risen at the chair: there.
+    [[nodiscard]] glm::vec3 feet_on_floor(const CabView& cab) const;
     // He walked into an open door to the next car (WAGON_FRONT / WAGON_BACK):
     // the door, once; the scene finds the car and calls arrive().
     [[nodiscard]] std::optional<std::size_t> take_pass() noexcept { return std::exchange(pass_, std::nullopt); }
@@ -294,6 +302,7 @@ private:
     std::size_t passage_door_ = SIZE_MAX;   // the car's ExteriorDoor it goes through
     OutsideFooting last_;                   // on the car's outside: what he stood on last (RTS dword_61D6B0)
     float fall_ = 0.0f;                     // m/s down (RTS flt_61D418)
+    bool put_ = false;                      // outside, put there and not a step taken yet
     float fall_target_ = 0.0f;              // on the car: the height he falls to
     std::optional<float> box_top_;          // on the ground: the box's top he stands on
     Event event_;

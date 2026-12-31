@@ -22,6 +22,7 @@
 #include <openrts/net/v2/messages.hpp>
 #include <openrts/net/voice.hpp>
 #include <openrts/net/world.hpp>
+#include <openrts/net/player_figures.hpp>
 #include <openrts/simulation/crossings.hpp>
 #include <openrts/simulation/rail_code.hpp>
 
@@ -343,6 +344,16 @@ public:
     // is drawn now (their PlayerPlace, revision 4), else by their camera's
     // place as heard.
     [[nodiscard]] std::vector<Player> players(const TrainView* trains = nullptr) const;
+    // The other players' figures as they stand now (v2::PlayerBody, revision
+    // 8): on the ground, or in the car `key` of TrainView (0: this game has
+    // no such car drawn). None for who is in the free camera or on an older
+    // openRTS: their name alone.
+    struct PlayerFigure {
+        std::uint32_t user{};
+        std::uint32_t key{};
+        net::FigureTrail::Shown shown;
+    };
+    [[nodiscard]] std::vector<PlayerFigure> figures() const;
     // Our help: asked for, given, refused, ended (the server's last word).
     struct Help {
         std::uint32_t train{};          // the server train
@@ -706,6 +717,11 @@ private:
     };
     std::map<std::uint32_t, Ride> rides_;
     bool riding_sent_ = false;
+    // The players' figures by what was told of them, and ours as last sent.
+    std::map<std::uint32_t, net::FigureTrail> figures_;
+    std::optional<net::v2::PlayerBody> body_sent_;
+    double body_at_ = 0.0;
+    void send_body(const TrainView& trains, double now);
     // The car of TrainView key `key` in a train of the game: (the server's
     // train, its index there).
     [[nodiscard]] std::optional<std::pair<std::uint32_t, std::uint32_t>> server_car_of(std::uint32_t key) const;

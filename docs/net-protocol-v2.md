@@ -377,6 +377,15 @@ user's PC).
    "Codes in the rails"): of each train in a zone openRTS lights, the code
    under its front and its rear. An older peer gets none and reads the
    signals' aspects, as before.
+
+   And players' figures (`player_body`, 81; `passengers.md`, "What is
+   built"). `player_pos` is the camera's place: it does not say whether the
+   player stands there or flies over the station by the free camera, so a
+   figure could not be drawn by it. A player's openRTS says whether they
+   have a figure, how it stands (standing or walking, seated) and where, on
+   the ground or in a car; the server fills in who and hands it to the
+   players within 2 km. An older peer is told none and shows names, as
+   before; a player of an older openRTS has a name without a figure.
 3. All motion on the server: the driver's client sends its hands, moves
    them at once and draws its own train smoothly from the server's state;
    couplings, contacts, nobody's cars and handovers on the server (6–8). It

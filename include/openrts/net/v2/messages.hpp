@@ -64,7 +64,10 @@ namespace openrts::net::v2 {
 // signal said by a player (SignalReport, SignalAnswer): sent only to a server
 // that has said it takes them. And the code in the rails under a train's ends where
 // openRTS codes them by sections (RailCodes): an older client's cab goes on
-// reading the signals' heads, which it has in every case.
+// reading the signals' heads, which it has in every case. And whether a
+// player has a body, how it stands and where (PlayerBody): their figure is
+// drawn from it; an older peer is sent none and draws names alone, and a
+// player of an older one has a name alone.
 inline constexpr std::uint32_t revision = 8;
 inline constexpr std::uint32_t oldest_revision = 1;
 // The revision from which the server alone couples and cuts trains.
@@ -100,6 +103,10 @@ inline constexpr std::uint32_t works_revision = 8;
 inline constexpr std::uint32_t signal_reports_revision = 8;
 // The revision from which the codes in the rails are told (RailCodes).
 inline constexpr std::uint32_t rail_codes_revision = 8;
+// The revision from which a player's figure is told (PlayerBody).
+inline constexpr std::uint32_t player_body_revision = 8;
+// How far from a player others' figures are told them, m (farther a person is a few pixels).
+inline constexpr double player_body_reach = 2000.0;
 
 enum class MessageType : std::uint32_t {
     hello = 1,   // client -> server, first
@@ -160,6 +167,8 @@ enum class MessageType : std::uint32_t {
     // (48 to 79: the interlocking's with the consoles, net/v2/signalling.hpp.)
     // Revision 8: the codes in the rails under the trains' ends.
     rail_codes = 80,        // server -> client
+    // Revision 8: how a player's figure stands and where.
+    player_body = 81,       // both ways
 };
 
 [[nodiscard]] std::string_view message_name(std::uint32_t type) noexcept;
@@ -527,6 +536,31 @@ struct PlayerPlace {
     float heading{};       // where he faces in it (rad about its up axis, 0 its +z)
 };
 
+// A player's figure (revision 8, 2026-12-31): whether they have one, how it
+// stands and where. PlayerPosition is the camera's place, which may be the
+// free camera's, high over the station: a figure drawn by it would hang in
+// the air. The client says it with its player_pos, at once when the figure
+// comes or goes, every 5 s while it stays; the server fills in the user and
+// hands it to the players of revision 8 within player_body_reach (its end,
+// `none`, to all of them).
+struct PlayerBody {
+    enum class Stance : std::uint8_t {
+        none = 0,     // no figure: the free camera, an outside view of nobody's
+        standing = 1, // or walking: which, the receiver sees by its moves
+        seated = 2,
+    };
+    std::uint32_t user{};  // the server's, who (a client's own: absent)
+    Stance stance = Stance::none;
+    std::uint32_t train{}; // the server's train they are in or on, 0 on the ground
+    std::uint32_t car{};   // its index in the train (the server's order)
+    // On the ground: the tile; the place is in it (as formats::RoutePosition).
+    std::int32_t tile_x{}, tile_z{};
+    // Standing: what is under the feet; seated: the seat. In a car: in its
+    // shape's space (m: x right, y up, z its front).
+    float x{}, y{}, z{};
+    float heading{}; // where the figure faces there (rad about the up axis, 0 +z)
+};
+
 // Where the cars go to be worked next (docs/cargo.md, "Destinations";
 // revision 5): the server's choice, or the host's and the dispatchers'. The
 // whole of it to a joiner after the world, with the route's places by
@@ -717,6 +751,7 @@ struct PlayerAt {
 [[nodiscard]] Bytes encode(const FormClosed& m);
 [[nodiscard]] Bytes encode(const TrainSound& m);
 [[nodiscard]] Bytes encode(const PlayerPlace& m);
+[[nodiscard]] Bytes encode(const PlayerBody& m);
 [[nodiscard]] Bytes encode(const CarDestinations& m);
 [[nodiscard]] Bytes encode(const LevelCrossings& m);
 [[nodiscard]] Bytes encode(const RailCodes& m);
@@ -758,6 +793,8 @@ struct PlayerAt {
 [[nodiscard]] std::optional<TrainSound> decode_train_sound(ByteView body);
 // None for a place that is not finite (a broken peer).
 [[nodiscard]] std::optional<PlayerPlace> decode_player_place(ByteView body);
+// None for a place that is not finite or a stance there is not.
+[[nodiscard]] std::optional<PlayerBody> decode_player_body(ByteView body);
 [[nodiscard]] std::optional<CarDestinations> decode_car_destinations(ByteView body);
 [[nodiscard]] std::optional<LevelCrossings> decode_level_crossings(ByteView body);
 [[nodiscard]] std::optional<RailCodes> decode_rail_codes(ByteView body);

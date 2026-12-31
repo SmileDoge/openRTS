@@ -15,6 +15,13 @@ inline float& world_draw_distance() {
     return metres;
 }
 
+// The people on the platforms as the settings have them
+// (GraphicsSettings::platform_people), read each frame.
+inline int& platform_people_setting() {
+    static int amount = -1;
+    return amount;
+}
+
 struct FlyMovement {
     bool forward = false;
     bool backward = false;

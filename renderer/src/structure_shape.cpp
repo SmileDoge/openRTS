@@ -45,6 +45,10 @@ StructureObject find_structure(const core::Vfs& vfs, const core::VirtualPath& pa
     return result;
 }
 
+std::optional<core::VirtualPath> structure_path(const core::VirtualPath& world_file, const std::uint32_t uid) {
+    return structure_shape_path(world_file, uid);
+}
+
 std::shared_ptr<const formats::StructureShape> structure_of(const core::Vfs& vfs, const core::VirtualPath& path) {
     return path.extension() == ".structure" ? find_structure(vfs, path).shape : nullptr;
 }

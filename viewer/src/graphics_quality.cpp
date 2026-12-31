@@ -75,6 +75,11 @@ const RowText rows[quality_row_count] = {
      {"No grass.", "Sparse grass up to 60 m.", "Sparse grass up to 90 m.", "Grass up to 120 m.", "Thicker, up to 160 m.",
       "Thicker, up to 200 m."},
      6},
+    {"People on the platforms",
+     false,
+     {"No people", "Few", "Many"},
+     {"Empty platforms.", "A few people waiting at each platform.", "Crowded platforms."},
+     3},
     {"Ray tracing",
      true,
      {"Off", "Shadows", "Shadows and light", "Everything"},
@@ -137,6 +142,7 @@ int quality_level(const GraphicsSettings& s, const QualityRow row) noexcept {
     case QualityRow::effects: return !s.cloud_shadows ? 0 : !e.light_shafts ? 1 : e.lamp_air ? 3 : 2;
     case QualityRow::draw_distance: return nearest(s.world_draw_distance, draw_distances);
     case QualityRow::grass: return s.grass ? 1 + nearest(s.grass_reach, grass_reaches) : 0;
+    case QualityRow::people: return platform_people_shown(s.platform_people, s.experimental);
     case QualityRow::rays:
         if (e.ray_reflections) return 3;
         if (e.ray_sky > 0 || e.ray_bounce) return 2;
@@ -198,6 +204,10 @@ void set_quality_level(GraphicsSettings& s, const QualityRow row, int level) {
             s.grass_density = grass_densities[static_cast<std::size_t>(level - 1)];
             s.grass_reach = grass_reaches[static_cast<std::size_t>(level - 1)];
         }
+        break;
+    case QualityRow::people:
+        // The renderer's own choice stays a default, and goes with the renderer.
+        s.platform_people = level == platform_people_shown(-1, s.experimental) ? -1 : level;
         break;
     case QualityRow::rays:
         e.ray_shadows = level >= 1;

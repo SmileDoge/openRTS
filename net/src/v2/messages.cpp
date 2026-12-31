@@ -48,6 +48,7 @@ std::string_view message_name(const std::uint32_t type) noexcept {
     case MessageType::signal_report: return "signal_report";
     case MessageType::signal_answer: return "signal_answer";
     case MessageType::rail_codes: return "rail_codes";
+    case MessageType::player_body: return "player_body";
     case MessageType::tape_part: return "tape_part";
     case MessageType::tape_answer: return "tape_answer";
     }
@@ -1018,6 +1019,53 @@ std::optional<PlayerPlace> decode_player_place(const ByteView body) {
     }
     for (const float v : {m.x, m.y, m.z, m.heading})
         if (!std::isfinite(v)) return std::nullopt;
+    return done(r, std::move(m));
+}
+
+// PlayerBody: 1 user, 2 stance, 3 train, 4 car, 5 tile x, 6 tile z, 7 x,
+// 8 y, 9 z, 10 heading (f32). No figure: the stance left out, nothing after it.
+Bytes encode(const PlayerBody& m) {
+    Writer w;
+    w.uint_if(1, m.user);
+    if (m.stance == PlayerBody::Stance::none) return w.take();
+    w.uint(2, static_cast<std::uint64_t>(m.stance));
+    if (m.train != 0) {
+        w.uint(3, m.train);
+        w.uint_if(4, m.car);
+    } else {
+        w.sint(5, m.tile_x);
+        w.sint(6, m.tile_z);
+    }
+    w.f32(7, m.x);
+    w.f32(8, m.y);
+    w.f32(9, m.z);
+    w.f32(10, m.heading);
+    return w.take();
+}
+
+std::optional<PlayerBody> decode_player_body(const ByteView body) {
+    PlayerBody m;
+    std::uint64_t stance = 0;
+    Reader r(body);
+    while (r.next()) {
+        switch (r.field()) {
+        case 1: m.user = static_cast<std::uint32_t>(r.uint()); break;
+        case 2: stance = r.uint(); break;
+        case 3: m.train = static_cast<std::uint32_t>(r.uint()); break;
+        case 4: m.car = static_cast<std::uint32_t>(r.uint()); break;
+        case 5: m.tile_x = static_cast<std::int32_t>(r.sint()); break;
+        case 6: m.tile_z = static_cast<std::int32_t>(r.sint()); break;
+        case 7: m.x = r.f32(); break;
+        case 8: m.y = r.f32(); break;
+        case 9: m.z = r.f32(); break;
+        case 10: m.heading = r.f32(); break;
+        default: break;
+        }
+    }
+    for (const float v : {m.x, m.y, m.z, m.heading})
+        if (!std::isfinite(v)) return std::nullopt;
+    if (stance > static_cast<std::uint64_t>(PlayerBody::Stance::seated)) return std::nullopt;
+    m.stance = static_cast<PlayerBody::Stance>(stance);
     return done(r, std::move(m));
 }
 

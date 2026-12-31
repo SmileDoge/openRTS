@@ -19,6 +19,10 @@ add_library(openrts_viewer_core STATIC
     src/cargo_view.cpp
     src/object_bounds.cpp
     src/road_traffic.cpp
+    src/person_models.cpp
+    src/player_figures.cpp
+    src/people_places.cpp
+    src/platform_people.cpp
     src/scene_lists.cpp
     src/still_objects.cpp
     src/hang_watch.cpp

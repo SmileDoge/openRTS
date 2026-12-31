@@ -722,6 +722,8 @@ GraphicsSettings full_benchmark_settings(const BenchmarkSegmentPlan& part, const
     // The textures as the player's game loads them (applied as they load:
     // switched here, everything would load again).
     s.texture_size = player.texture_size;
+    // The platforms empty, as in the runs before there were people: the results compare.
+    s.platform_people = 0;
     s.compress_textures = player.compress_textures;
     s.smooth_train_textures = player.smooth_train_textures;
     return s;

@@ -10,8 +10,8 @@
 
 namespace openrts::viewer {
 
-enum class QualityRow { renderer, textures, shadows, shaders, occlusion, lamps, effects, draw_distance, grass, rays };
-inline constexpr int quality_row_count = 10;
+enum class QualityRow { renderer, textures, shadows, shaders, occlusion, lamps, effects, draw_distance, grass, people, rays };
+inline constexpr int quality_row_count = 11;
 
 // English keys for tr(): the row's name, a level's name and a sentence on
 // what the level does.

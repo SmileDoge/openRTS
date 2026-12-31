@@ -29,6 +29,7 @@
 #include "structure_surfaces.hpp"
 #include "dynamic_track_shape.hpp"
 #include "forest_shape.hpp"
+#include "person_shape.hpp"
 #include "transfer_shape.hpp"
 
 namespace openrts::renderer {
@@ -264,6 +265,28 @@ RecentImages& recent_images() {
     texture.source_path = core::VirtualPath::parse("TRAINS/TRAINSET/openrts-car-box.ace");
     texture.image = std::make_shared<const formats::AceRgbaImage>(std::move(box.image));
     result.textures.push_back(std::move(texture));
+    return result;
+}
+
+// A person (person_shape.hpp), loaded as a shape: a picture a level, one for
+// all the frames of its steps. Cloth for the experimental path, no snow on it.
+[[nodiscard]] StreamedModelAsset load_person_asset(const core::Vfs& vfs, const core::VirtualPath& path) {
+    StreamedModelAsset result{.source_path = path};
+    auto built = build_person_model(vfs, path);
+    if (!built.error.empty()) {
+        result.error = built.error;
+        return result;
+    }
+    result.model = procedural_model(built.model, "person");
+    for (std::size_t i = 0; i < built.images.size(); ++i) {
+        StreamedTextureAsset texture{.image_name = result.model.images[i]};
+        texture.source_path = core::VirtualPath::parse("GLOBAL/TEXTURES/" + result.model.images[i] + ".ace");
+        texture.image = std::move(built.images[i]);
+        result.textures.push_back(std::move(texture));
+    }
+    result.model.material_patches.resize(result.model.materials.size());
+    for (auto& patch : result.model.material_patches) patch.roughness = 0.82f;
+    load_model_materials(vfs, result);
     return result;
 }
 
@@ -637,6 +660,7 @@ StreamedModelAsset load_model_asset_unguarded(const core::Vfs& vfs,
     if (shape.extension() == ".forest") return load_forest_asset(vfs, shape, cache, variant);
     if (shape.extension() == ".cargopile" || shape.extension() == ".cargostream" || shape.extension() == ".storeheap") return load_cargo_asset(vfs, shape, cache, variant);
     if (shape.extension() == ".carbox") return load_car_box_asset(shape);
+    if (shape.extension() == ".person") return load_person_asset(vfs, shape);
     if (shape.extension() == ".catenary") return load_catenary_asset(vfs, shape);
     if (shape.extension() == ".structure") return load_structure_asset(vfs, shape, variant);
     StreamedModelAsset result{.source_path = shape};

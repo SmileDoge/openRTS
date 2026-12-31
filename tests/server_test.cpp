@@ -8689,6 +8689,56 @@ void network_steadiness() {
         check(take_messages(2, MessageType::player_place).empty(), "player place: not taken from a revision 3 player");
     }
 
+    // 2b. A player's figure (revision 8): to Bob with Ann's id, not to Cy
+    // (an older openRTS: names alone), not back to her; to nobody over 2 km
+    // away, its end (the free camera) to all; dropped in a train or a car
+    // that is not there; none taken from an older openRTS.
+    {
+        using Body = v2::PlayerBody;
+        const auto at = [&](const server::ConnectionId who, const std::int16_t tile_x) {
+            net::PlayerPosition p;
+            p.tile_x = tile_x;
+            game.received(who, P(Package::player_pos), net::encode_player_pos(p));
+        };
+        const auto ann_id = [&] {
+            for (const auto& u : game.users())
+                if (u.nick == "Ann") return u.id;
+            return 0u;
+        }();
+        const auto send = [&](const server::ConnectionId who, const Body& body) { game.received_message(who, type(MessageType::player_body), v2::encode(body)); };
+        const auto got = [&](const server::ConnectionId who) -> std::optional<Body> {
+            const auto messages = take_messages(who, MessageType::player_body);
+            return messages.size() == 1 ? v2::decode_player_body(messages[0].body) : std::nullopt;
+        };
+        at(1, 0);
+        at(2, 0);
+        for (const server::ConnectionId c : {1u, 2u, 3u}) rec.messages[c].clear();
+        send(1, {.user = 77, .stance = Body::Stance::seated, .train = *a, .car = 1, .x = 0.5f, .y = 1.7f, .z = 6.0f, .heading = 0.1f});
+        const auto bob = got(2);
+        check(bob && bob->user == ann_id && bob->stance == Body::Stance::seated && bob->train == *a && bob->car == 1 && bob->x == 0.5f && bob->y == 1.7f &&
+                  bob->z == 6.0f && bob->heading == 0.1f,
+              "player body: to a revision 8 player, with the sender's id");
+        check(take_messages(3, MessageType::player_body).empty() && take_messages(1, MessageType::player_body).empty(),
+              "player body: not to an older openRTS, not back to its sender");
+        const Body walks{.stance = Body::Stance::standing, .tile_x = 0, .tile_z = 0, .x = 3.0f, .y = 0.5f, .z = 9.0f};
+        at(2, 1); // the next tile: 2048 m
+        rec.messages[2].clear();
+        send(1, walks);
+        check(take_messages(2, MessageType::player_body).empty(), "player body: over 2 km away: not told");
+        send(1, {.user = 0});
+        const auto gone = got(2);
+        check(gone && gone->user == ann_id && gone->stance == Body::Stance::none, "player body: its end told however far");
+        at(2, 0);
+        rec.messages[2].clear();
+        send(1, walks);
+        const auto near_by = got(2);
+        check(near_by && near_by->stance == Body::Stance::standing && near_by->train == 0 && near_by->z == 9.0f, "player body: on the ground near by");
+        send(1, {.stance = Body::Stance::standing, .train = *a, .car = 2});
+        send(1, {.stance = Body::Stance::standing, .train = 999});
+        send(3, walks);
+        check(take_messages(2, MessageType::player_body).empty(), "player body: a car or a train not there, an older openRTS's: dropped");
+    }
+
     // 3. Flood: a v2 client sending what waited after a stalled link at
     // once (12 000 packages, 6 000 of them sound) stays; a steady flood
     // (4 000 a second) does not, told once however much more comes.

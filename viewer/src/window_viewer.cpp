@@ -1097,6 +1097,7 @@ struct PanelState {
     float grass_density = 0.25f;
     float grass_reach = 120.0f;
     float world_draw_distance = 1800.0f;
+    int platform_people = -1;
     int hdr_calibration = 0; // the HDR calibration's step shown (0: closed)
     bool native_water = true; // the openRTS water instead of the environment's layers
     bool native_sky = true;   // openRTS's own sky (atmosphere, volumetric clouds) instead of RTS's dome
@@ -1192,6 +1193,7 @@ void set_panel_graphics(PanelState& panel, const GraphicsSettings& g) {
     panel.grass_density = g.grass_density;
     panel.grass_reach = g.grass_reach;
     panel.world_draw_distance = g.world_draw_distance;
+    panel.platform_people = g.platform_people;
     panel.signal_lights_real_size = g.signal_lights_real_size;
     panel.night_textures = g.night_textures;
     panel.night_over_day = g.night_over_day;
@@ -1232,6 +1234,7 @@ void set_panel_graphics(PanelState& panel, const GraphicsSettings& g) {
     g.grass_density = panel.grass_density;
     g.grass_reach = panel.grass_reach;
     g.world_draw_distance = panel.world_draw_distance;
+    g.platform_people = panel.platform_people;
     g.signal_lights_real_size = panel.signal_lights_real_size;
     g.night_textures = panel.night_textures;
     g.night_over_day = panel.night_over_day;
@@ -6398,6 +6401,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         renderer::grass_density() = panel.grass ? panel.grass_density : 0.0f;
         renderer::grass_reach() = panel.grass_reach;
         world_draw_distance() = panel.world_draw_distance;
+        platform_people_setting() = panel.platform_people;
 #ifdef OPENRTS_HAS_IMGUI
         // The map editor's windows for this frame, the game's picture in its
         // panel; `follow_panel`: its target made at the panel's size (not
@@ -6625,6 +6629,12 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         if (capture && options.capture_passage && capture_passed) {
             const double since = glfwGetTime() - capture_start;
             if (since >= options.capture_at * 0.6 && since < options.capture_at * 0.75) frame_input.walk_forward = true;
+        }
+        // Tests: on foot ahead between two seconds ("20:35"), for other players' pictures of the steps.
+        if (static const char* walk = std::getenv("OPENRTS_TEST_WALK"); walk && capture) {
+            const double since = glfwGetTime() - capture_start;
+            double from = 0.0, to = 0.0;
+            if (std::sscanf(walk, "%lf:%lf", &from, &to) == 2 && since >= from && since < to) frame_input.walk_forward = true;
         }
         if (capture && !options.capture_board.empty()) {
             const double since = glfwGetTime() - capture_start;

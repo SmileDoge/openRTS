@@ -57,6 +57,28 @@ const char* mode_name(const Engineer::Mode m) {
     return "?";
 }
 
+// Put on foot where a platform lies over the terrain: up onto it once its
+// surface is known; walking, only a step's height as before.
+void put_under_a_platform() {
+    std::optional<float> top;
+    const viewer::Outdoors outdoors{.floor = [](const glm::vec3&) -> std::optional<float> { return 0.0f; },
+                                    .over = [&top](const glm::vec3& p) -> std::optional<float> { return top && *top > p.y ? top : std::nullopt; }};
+    Engineer man;
+    viewer::ViewerCamera camera;
+    man.stand_outside({1.0f, 0.0f, 2.0f});
+    man.update_on_foot({}, outdoors, 0.05f, camera);
+    check(man.feet().y == 0.0f, "put on foot: on the ground until the platform is read");
+    top = 1.1f;
+    man.update_on_foot({}, outdoors, 0.05f, camera);
+    check(man.feet().y == 1.1f, "put on foot: up onto the platform over the ground");
+    top.reset();
+    man.stand_outside({1.0f, 0.0f, 2.0f});
+    man.update_on_foot({.forward = true}, outdoors, 0.05f, camera);
+    top = 1.1f;
+    man.update_on_foot({}, outdoors, 0.05f, camera);
+    check(man.feet().y == 0.0f, "having walked: under it he stays");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -64,6 +86,7 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "usage: openrts_engineer_test <RTS root>\n");
         return 2;
     }
+    put_under_a_platform();
     const std::filesystem::path root = std::filesystem::path(argv[1]);
     core::Vfs vfs;
     core::mount_installation(vfs, root, core::load_installation_config(root));

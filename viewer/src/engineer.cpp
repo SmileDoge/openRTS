@@ -454,6 +454,7 @@ void Engineer::stand_outside(const glm::vec3& feet) {
     passage_.stop();
     fall_ = 0.0f;
     box_top_.reset();
+    put_ = true;
 }
 
 void Engineer::off() noexcept {
@@ -480,6 +481,25 @@ glm::vec3 Engineer::local_eye(const CabView& cab) const {
         return seat + glm::vec3{0.0f, seated_eye_, 0.0f} + lean_;
     }
     return feet_ + glm::vec3{0.0f, rise(cab), 0.0f};
+}
+
+std::optional<glm::vec3> Engineer::sits_at(const CabView& cab) const {
+    if (mode_ != Mode::seated || up_) return std::nullopt;
+    const auto& sd = cab.description();
+    if (seat_) {
+        if (*seat_ < sd.seats.size()) return vec(sd.seats[*seat_].seated);
+        return std::nullopt;
+    }
+    return chair_ < sd.chairs.size() ? vec(sd.chairs[chair_].seated) : cab.eye();
+}
+
+glm::vec3 Engineer::feet_on_floor(const CabView& cab) const {
+    glm::vec3 at = risen() ? up_feet_ : feet_;
+    if (const auto* surfaces = cab.collision()) {
+        // The highest a foot could stand on a little above or under the plane.
+        if (const auto floor = surfaces->floor(at.x, at.z, at.y - 0.15f, at.y + 0.42f, cab.skip())) at.y = *floor;
+    }
+    return at;
 }
 
 glm::vec3 Engineer::eye_in(const CabView& cab) const {
@@ -668,6 +688,14 @@ void Engineer::settle(const float support, const float elapsed) {
 
 void Engineer::walk_outside(const glm::vec3& step, const Outdoors& outdoors, const float elapsed) {
     if (glm::length(glm::vec2{step.x, step.z}) < 1e-6f) {
+        // Put on the terrain where a platform lies over it: up onto the
+        // platform, once its surface is read.
+        if (put_ && outdoors.over) {
+            if (const auto top = outdoors.over(feet_)) {
+                feet_.y = *top;
+                put_ = false;
+            }
+        }
         // Standing: only falling on (RTS tests a step while he moves or falls).
         if (fall_ <= 0.0f) return;
         std::optional<float> support = box_top_;
@@ -675,6 +703,7 @@ void Engineer::walk_outside(const glm::vec3& step, const Outdoors& outdoors, con
         if (support) settle(*support, elapsed);
         return;
     }
+    put_ = false;
     auto blocked = [&](const glm::vec3& to) { return outdoors.blocked && outdoors.blocked(feet_, to); };
     glm::vec3 to = feet_ + step;
     // The world's objects' boxes (RTS 0x4322F0): pushed out of walls, onto

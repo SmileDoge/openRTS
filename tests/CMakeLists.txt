@@ -2086,6 +2086,23 @@ openrts_configure_target(openrts_file_time_test)
 target_include_directories(openrts_file_time_test PRIVATE ${PROJECT_SOURCE_DIR}/include)
 add_test(NAME openrts.file_time COMMAND openrts_file_time_test)
 
+# People in the world: the platforms' crowd (viewer/src/people_places.cpp),
+# the pack of figures (packs/people), another player's figure between its words.
+add_executable(openrts_people_test people_test.cpp ../viewer/src/people_places.cpp)
+openrts_configure_target(openrts_people_test)
+target_link_libraries(openrts_people_test PRIVATE openrts_renderer openrts_net openrts_core glm::glm)
+add_test(NAME openrts.people COMMAND openrts_people_test "${PROJECT_SOURCE_DIR}/packs/people")
+
+# The same crowd on an installed route's own platforms.
+if(OPENRTS_TEST_ROOT AND TARGET openrts_viewer)
+    add_executable(openrts_platform_people_test platform_people_test.cpp
+        ../viewer/src/platform_people.cpp ../viewer/src/people_places.cpp ../viewer/src/person_models.cpp
+        ../viewer/src/cab_view.cpp ../viewer/src/cab_screens.cpp ../viewer/src/screen_glyphs.cpp ../viewer/src/screen_glow.cpp ../viewer/src/walk_rules.cpp)
+    openrts_configure_target(openrts_platform_people_test)
+    target_link_libraries(openrts_platform_people_test PRIVATE openrts_assets openrts_audio openrts_formats openrts_renderer openrts_simulation openrts_trainplugin openrts_text)
+    add_test(NAME openrts.content.platform_people COMMAND openrts_platform_people_test "${OPENRTS_TEST_ROOT}")
+endif()
+
 # Script mods, stage 1 (docs/mods-api.md, "the base"): manifests, where mods
 # are found, the host of each side and its sandbox, the SDK's examples
 # (it reads them from the sources). `openrts_mods_test --bench` measures.

@@ -43,6 +43,9 @@ namespace openrts::viewer {
 
 namespace {
 
+// A player's eye over the figure's soles (packs/people: the driver's).
+constexpr double figure_eye = 1.66;
+
 std::optional<std::string> environment(const char* name) {
 #ifdef _WIN32
     char* value = nullptr;
@@ -586,6 +589,7 @@ void NetSession::update(simulation::TrackNetwork& network, simulation::SignalSys
             }
         }
     }
+    if (connection_ && !paused_) send_body(trains, t);
     // A remote train the camera comes back to (within 3 km after being
     // beyond): its owner is asked for its whole look again, as rts1.exe
     // asks when it loads the train again (0x4D0228). Meanwhile the server
@@ -1062,6 +1066,13 @@ void NetSession::v2_messages(const double t) {
                 if (place->train == 0) rides_.erase(place->user);
                 else rides_[place->user] = {.train = place->train, .car = place->car, .at = {place->x, place->y, place->z},
                                             .heading = place->heading, .heard = t};
+            }
+            break;
+        case MessageType::player_body:
+            // How another player's figure stands and where; none: the free camera.
+            if (const auto body = net::v2::decode_player_body(message.body); body && body->user != 0) {
+                if (body->stance == net::v2::PlayerBody::Stance::none) figures_.erase(body->user);
+                else figures_[body->user].told(*body, t);
             }
             break;
         case MessageType::radio_call:
@@ -2170,12 +2181,73 @@ std::uint32_t NetSession::car_key_of(const std::uint32_t train, const std::uint3
     return record && car < record->cars.size() ? record->cars[car].key : 0;
 }
 
+// Ours to the others (revision 8): at once when it comes, goes, sits down or
+// gets up, up to four times a second while it moves or turns, every 5 s at rest.
+void NetSession::send_body(const TrainView& trains, const double now) {
+    if (connection_->revision() < net::v2::player_body_revision) return;
+    using Stance = net::v2::PlayerBody::Stance;
+    net::v2::PlayerBody body;
+    if (const auto place = trains.engineer_body()) {
+        const auto car = place->key != 0 ? server_car_of(place->key) : std::nullopt;
+        if (place->key == 0) {
+            body.stance = Stance::standing;
+            body.tile_x = place->ground.tile_x;
+            body.tile_z = place->ground.tile_z;
+            body.x = static_cast<float>(place->ground.x);
+            body.y = static_cast<float>(place->ground.y);
+            body.z = static_cast<float>(place->ground.z);
+        } else if (car) {
+            body.stance = place->seated ? Stance::seated : Stance::standing;
+            body.train = car->first;
+            body.car = car->second;
+            body.x = place->at.x;
+            body.y = place->at.y;
+            body.z = place->at.z;
+        }
+        body.heading = place->heading;
+    }
+    const auto had = body_sent_ ? body_sent_->stance : Stance::none;
+    if (body.stance == Stance::none && had == Stance::none) return;
+    bool due = body.stance != had;
+    if (!due && now >= body_at_ + net::FigureTrail::every) {
+        const auto way = net::way_between(*body_sent_, body);
+        due = !way || *way > 0.04 || std::abs(std::remainder(body.heading - body_sent_->heading, 2.0f * 3.14159265f)) > 0.12f || now >= body_at_ + 5.0;
+    }
+    if (!due) return;
+    connection_->send_message(net::v2::MessageType::player_body, net::v2::encode(body));
+    body_sent_ = body;
+    body_at_ = now;
+}
+
+std::vector<NetSession::PlayerFigure> NetSession::figures() const {
+    std::vector<PlayerFigure> out;
+    const double t = now();
+    for (const auto& [user, trail] : figures_) {
+        const auto player = players_.find(user);
+        if (player == players_.end() || t - player->second.heard > 20.0) continue; // left the game
+        if (auto shown = trail.at(t)) {
+            const auto key = shown->body.train != 0 ? car_key_of(shown->body.train, shown->body.car) : 0u;
+            if (shown->body.train != 0 && key == 0) continue;
+            out.push_back({.user = user, .key = key, .shown = std::move(*shown)});
+        }
+    }
+    return out;
+}
+
 std::vector<NetSession::Player> NetSession::players(const TrainView* trains) const {
     std::vector<Player> out;
     const double t = now();
     for (const auto& [_, p] : players_) {
         if (t - p.heard > 20.0) continue;
         out.push_back(p);
+        // On foot with a figure: the name over it, as smoothly as it walks.
+        if (const auto trail = figures_.find(p.user); trail != figures_.end()) {
+            if (const auto shown = trail->second.at(t); shown && shown->body.train == 0) {
+                const auto& b = shown->body;
+                out.back().at = {.tile_x = b.tile_x, .tile_z = b.tile_z, .x = b.x, .y = b.y + figure_eye, .z = b.z};
+                continue;
+            }
+        }
         // Riding in a train drawn here (his PlayerPlace, sent with each
         // player_pos, at least every 5 s): on his car as it is drawn this
         // frame, smoothly with it.

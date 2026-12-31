@@ -1,7 +1,9 @@
 # Passengers: a plan
 
-Status: **a plan only** (2026-12-19, the user's idea, written with him). No
-code yet. It builds on the editor (`editor.md`), the mods' API
+Status: **the motionless people on the platforms are built** (2026-12-31,
+"What is built" below), with the figures other players of a network game are
+drawn as; **the rest is a plan** (2026-12-19, the user's idea, written with
+him): nobody walks, boards or is counted yet. It builds on the editor (`editor.md`), the mods' API
 (`mods-api.md`, §3.9 "Events, not polling"), protocol v2
 (`net-protocol-v2.md`), the reflection's per-car fields (a car's mass set
 from code) and the native signalling's consoles (`native-signalling.md`).
@@ -84,6 +86,48 @@ Drawing: instanced people with vertex animation textures (walk, several
 idles, board, alight), several hundred near the camera; far ones as flat
 cards. Skeletal animation is not in the renderer yet; vertex animation is the
 first step and enough for crowds.
+
+## What is built
+
+**The people on the platforms** (2026-12-31; `viewer/src/platform_people.*`,
+`people_places.*`). They stand and wait; no trains know of them.
+
+- *Who and where* is a function of the route's name, the platform's marker in
+  the track database and the person's number, so everybody in a game has the
+  same people at the same places. The server knows nothing of them and
+  nothing is sent.
+- *The platform is found by its surface*, not taken from the marker: beside
+  the marked stretch of track, 1.3–3.2 m from the axis, a level surface from
+  0.15 m under the rail heads to 1.45 m over them, at least 1.4 m deep and going on along the
+  track for 10 m. Where there is none (a marker with no platform, one that is
+  the terrain) nobody stands.
+- *A place is kept* when the surface goes on for 0.6 m round it, nothing
+  stands in or right over the person, they are not shut in by walls (a
+  kiosk), another person is 0.9 m off, and another track is not nearer than
+  the marker's own: the two halves of an island platform have their people
+  from their own tracks.
+- *Alone, by twos and threes*; most look towards the track or along it. The
+  clothes are of the season.
+- The world's objects round a platform are read off the frame when the camera
+  comes within 420 m; a person is drawn up to 300 m.
+- *Setting*: "People on the platforms" (`platform_people`): none, few (one a
+  14 m of platform, 14 at most), many (one a 5 m, 45 at most); the few are the
+  first of the many. By default few in openRTS's renderer, none in RTS's.
+
+**The figures** (`tools/people`, the pack `packs/people`, `docs/vfs.md`) are
+openRTS's own: solids put together, dressed, posed and painted by a script,
+nothing of others' in them. A file has three levels of detail (5000, 1400 and
+340 triangles), a picture of paint numbers and several sets of colours for
+them; steps are 24 frames of the vertices. `python tools/people/make_people.py`
+makes them again.
+
+**Other players** (`viewer/src/player_figures.*`, `net/player_figures.hpp`;
+`player_body`, `net-protocol-v2.md`): on foot a driver in a vest (in winter in
+a coat) stands on the ground or a car's floor, turned where the player looks,
+and steps as far as they go; at the desk it sits on the cab's seat. The free
+camera has no figure, the player's own is not drawn to them, nor is there one
+at a train whose cab has no model. In both renderers. A player put on foot
+beside a train stands on the platform there, not on the terrain under it.
 
 ## What the editor places
 

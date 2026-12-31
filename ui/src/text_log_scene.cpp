@@ -125,6 +125,9 @@ constexpr TextPair texts[] = {
 
     // viewer/src/road_traffic.cpp, particle_effects.cpp
     {"road traffic: %s", "движение на дорогах: %s"},
+    {"people: %s: %s", "люди: %s: %s"},
+    {"players' figures: %zu, %zu drawn", "фигуры игроков: %zu, видно %zu"},
+    {"platform people: %zu platforms, %zu worked out, %zu people, %zu drawn", "люди на платформах: платформ %zu, разобрано %zu, людей %zu, видно %zu"},
     {"car shape '%s': %s", "модель автомобиля '%s': %s"},
     {"effect texture %s: %s", "текстура эффекта %s: %s"},
 

@@ -87,7 +87,11 @@
 #include "coupler_sounds.hpp"
 #include "speed_post_view.hpp"
 #include "particle_effects.hpp"
+#include "graphics_settings.hpp"
 #include "road_traffic.hpp"
+#include "person_models.hpp"
+#include "platform_people.hpp"
+#include "player_figures.hpp"
 #include "mod_objects_view.hpp"
 #include "stores_view.hpp"
 #include "works_view.hpp"
@@ -618,6 +622,10 @@ public:
             retarder_sounds_ = std::make_unique<RetarderSounds>(content_.vfs(), route_);
             posts_ = std::make_unique<SpeedPostView>(content_.vfs(), route_, &track_->network());
         }
+        people_ = std::make_unique<PersonModels>(content_.vfs());
+        player_figures_ = std::make_unique<PlayerFigures>(content_.vfs(), *people_);
+        if (track_) platform_people_ = std::make_unique<PlatformPeopleView>(content_.vfs(), route_, track_->network(), *people_);
+        if (platform_people_ && !platform_people_->ready()) platform_people_.reset();
         roads_ = std::make_unique<RoadTraffic>(content_.vfs(), route_, origin_);
         if (!roads_->ready()) roads_.reset();
         precipitation_ = std::make_unique<PrecipitationView>(gpu.device, gpu.target_format, content_.vfs());
@@ -1621,6 +1629,10 @@ public:
             coupler_sounds_->update(clock.elapsed, jerks, camera.eye(), audio_, outside_gain);
         }
         if (roads_ && effects_.traffic) roads_->update(clock.elapsed, streamer_->visible_instances(), scene_lists_.spawners(), crossings_.get(), *library_);
+        if (people_) people_->update(*library_);
+        if (platform_people_)
+            platform_people_->update(renderer::route_position(last_eye_, origin_),
+                                     static_cast<PeopleAmount>(platform_people_shown(platform_people_setting(), experimental_)));
         if (cargo_) cargo_->set_works(works_.stocks());
         if (cargo_ && train_) cargo_->update(clock.elapsed + static_cast<float>(time_ahead_), streamer_->visible_instances(), scene_lists_.pickups(), *library_, *train_, camera.eye(), audio_, outside_gain);
         parts.mark(UpdatePart::world);
@@ -1977,6 +1989,8 @@ public:
             renderer.set_owner(k + 1);
             if (instance.kind == formats::WorldObjectKind::forest) renderer.set_forest(true);
         }
+        if (platform_people_)
+            platform_people_->submit(last_clock_.season, origin_, renderer, *library_, culling_ ? &frustum : nullptr, frame.eye);
         // Trains and road traffic move (the sun's shadow cache).
         renderer.set_moving(true);
         if (train_) {
@@ -1998,6 +2012,10 @@ public:
                 mod_objects_->set_screens(nullptr);
             mod_objects_->submit(renderer, *library_, origin_, culling_ ? &frustum : nullptr, frame.eye, culling_ ? draw_distance_now() : 0.0f);
         }
+        // The other players of a network game, on foot and in the cabs.
+        if (net_ && player_figures_)
+            player_figures_->submit(*net_, train_.get(), origin_, last_clock_.season == renderer::rts::Season::winter, renderer, *library_,
+                                    culling_ ? &frustum : nullptr, frame.eye);
         if (roads_ && effects_.traffic) roads_->submit(renderer, *library_, culling_ ? &frustum : nullptr, frame.eye, culling_ ? draw_distance_now() : 0.0f);
         renderer.set_moving(false);
         // The lists as the visible instances are now (an editor's change
@@ -2994,6 +3012,8 @@ public:
                 + std::to_string(terrain_->own_triangles()) + " triangles)";
         }
         if (roads_) report += std::string(1, '\n') + "road traffic" + roads_->report(crossings_.get());
+        if (platform_people_) report += std::string(1, '\n') + platform_people_->report();
+        if (net_ && player_figures_) report += std::string(1, '\n') + trf("players' figures: %zu, %zu drawn", net_->figures().size(), player_figures_->drawn());
         if (train_ && train_->placed()) report += std::string(1, '\n') + "trains: " + train_->systems_report();
         return report;
     }
@@ -5543,6 +5563,9 @@ private:
     std::unique_ptr<renderer::ScreenQuadRenderer> post_digits_;
     std::unordered_map<std::string, std::uint32_t> post_textures_; // ACE path key -> texture (0: failed)
     std::unique_ptr<RoadTraffic> roads_;
+    std::unique_ptr<PersonModels> people_; // the figures of people, for those below
+    std::unique_ptr<PlayerFigures> player_figures_;
+    std::unique_ptr<PlatformPeopleView> platform_people_;
     std::unique_ptr<ModObjectsView> mod_objects_; // the script mods' world objects (stage 4)
     std::unique_ptr<StoresView> stores_;          // the open stores
     WorksView works_;                             // the route's works

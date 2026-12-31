@@ -58,6 +58,19 @@ double ForestClearance::nearest(const double x, const double z, const double wit
     return best;
 }
 
+std::vector<ForestClearance::Way> ForestClearance::ways_in(const double x0, const double z0, const double x1, const double z1) const {
+    std::vector<std::uint32_t> found;
+    for (auto cx = static_cast<std::int64_t>(std::floor(x0 / cell)); cx <= static_cast<std::int64_t>(std::floor(x1 / cell)); ++cx)
+        for (auto cz = static_cast<std::int64_t>(std::floor(z0 / cell)); cz <= static_cast<std::int64_t>(std::floor(z1 / cell)); ++cz)
+            if (const auto here = cells_.find(key(cx, cz)); here != cells_.end()) found.insert(found.end(), here->second.begin(), here->second.end());
+    std::sort(found.begin(), found.end());
+    found.erase(std::unique(found.begin(), found.end()), found.end());
+    std::vector<Way> ways;
+    ways.reserve(found.size());
+    for (const auto index : found) ways.push_back(pieces_[index]);
+    return ways;
+}
+
 void set_forest_clearance_axes(std::shared_ptr<const ForestClearance> axes) {
     const std::lock_guard lock(setting_mutex);
     setting_axes = std::move(axes);

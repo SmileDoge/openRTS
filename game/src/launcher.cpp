@@ -2681,6 +2681,13 @@ void Launcher::State::draw_graphics(const float height) {
                           level == 0 ? Load::none : level <= 2 ? Load::medium : level <= 4 ? Load::above_medium : Load::high);
                 quality_list("##grass", viewer::QualityRow::grass);
             }
+            {
+                int level = viewer::quality_level(g, viewer::QualityRow::people);
+                group_row(tr("People on the platforms"), Load::none, level == 0 ? Load::none : Load::negligible);
+                const char* names[] = {tr("No people"), tr("Few"), tr("Many")};
+                ImGui::SetNextItemWidth(-1.0f);
+                if (ImGui::Combo("##platform_people", &level, names, 3)) viewer::set_quality_level(g, viewer::QualityRow::people, level);
+            }
             group_row(tr("Keep trees off tracks and roads (not as in RTS)"), Load::negligible, Load::none);
             ImGui::Checkbox("##forest_clearance", &g.forest_clearance);
             ImGui::BeginDisabled(!g.forest_clearance);

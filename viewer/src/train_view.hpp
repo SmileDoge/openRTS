@@ -413,6 +413,22 @@ public:
     };
     [[nodiscard]] std::optional<CarPlace> camera_in_car() const;
     [[nodiscard]] std::optional<formats::RoutePosition> place_in_car(std::uint32_t key, const glm::vec3& at) const;
+    // The player's own figure as the network's other players see it
+    // (v2::PlayerBody): the engineer seated, standing or walking, wherever
+    // the camera looks from (F3's views of the train keep him at the desk).
+    // None in the free camera: there is no engineer then.
+    struct BodyPlace {
+        bool seated = false;
+        std::uint32_t key{};          // the car he is in or on; 0 on the ground
+        glm::vec3 at{0.0f};           // in that car's shape space: the seat, or what is under the feet
+        formats::RoutePosition ground; // on the ground: what is under the feet
+        float heading{};              // where he faces there, 0 +z
+    };
+    [[nodiscard]] std::optional<BodyPlace> engineer_body() const;
+    // Car `key` (any train's) as this frame draws it, its shape's space to
+    // the scene: swaying on its springs, but the car whose inside the
+    // camera is in (its cab is drawn at rest, RTS 0x424488).
+    [[nodiscard]] std::optional<glm::mat4> drawn_car(std::uint32_t key) const;
 
     // The trains' displays drawn by RmlUi (docs/train-displays.md): the
     // scene's, null without them; the game's time of day they show.
@@ -1881,6 +1897,7 @@ private:
     // The engineer outside: what is around him this frame.
     void gather_walk_world(const glm::vec3& around, renderer::ModelLibrary& library);
     [[nodiscard]] std::optional<float> walk_floor(const glm::vec3& at) const;
+    [[nodiscard]] std::optional<float> walk_over(const glm::vec3& at) const; // the platform he was put inside
     [[nodiscard]] bool walk_blocked(const glm::vec3& from, const glm::vec3& to) const;
     // A car by its key: (unit, car).
     [[nodiscard]] std::optional<std::pair<std::size_t, std::size_t>> find_car(std::uint32_t key) const;

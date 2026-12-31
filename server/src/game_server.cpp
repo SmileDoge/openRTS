@@ -2809,6 +2809,30 @@ void GameServer::received_message(const ConnectionId connection, const std::uint
             }
         }
         return;
+    case MessageType::player_body:
+        // Revision 8: how a player's figure stands and where, with their id
+        // to the players of revision 8 near by; its end to all of them (who
+        // was near may be far by now). In a train the server lacks, in a car
+        // past its end: dropped.
+        if (auto figure = net::v2::decode_player_body(body); figure && user->playing && user->revision >= net::v2::player_body_revision) {
+            if (figure->train != 0) {
+                const auto* t = impl.train(figure->train);
+                if (!t || figure->car >= t->record.cars.size()) return;
+            }
+            figure->user = user->id;
+            const bool gone = figure->stance == net::v2::PlayerBody::Stance::none;
+            const auto from = user->where();
+            const auto message = net::v2::encode(*figure);
+            for (const auto& [uid, other] : impl.users) {
+                if (uid == user->id || !other.playing || !other.connection || !other.v2 || other.revision < net::v2::player_body_revision) continue;
+                if (!gone) {
+                    const auto to = other.where();
+                    if (from && to && std::hypot(from->x - to->x, from->z - to->z) > net::v2::player_body_reach) continue;
+                }
+                transport_.send_message(other.connection, static_cast<std::uint32_t>(MessageType::player_body), message);
+            }
+        }
+        return;
     case MessageType::coupling_ask:
         if (const auto ask = net::v2::decode_coupling_ask(body); ask && user->revision >= net::v2::structure_by_server_revision)
             coupling_asked(*user, *ask);

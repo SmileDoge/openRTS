@@ -9518,6 +9518,26 @@ void TrainView::update(const SceneInput& given_input, ViewerCamera& camera, cons
             std::cout << "helper cab hook: to car " << target + 1 << (cab ? "" : ": no cab") << ", helper car now " << helper_car() + 1 << std::endl;
         }
     }
+    // Tests: into chair C at T s, as by Enter, the look turned by the angles
+    // (rad): "T:C:yaw:pitch" (another player's figure at the desk).
+    if (static const char* hook = std::getenv("OPENRTS_TEST_SIT"); hook && engineer_.inside()) {
+        static double clock = 0.0;
+        static bool done = false;
+        clock += elapsed;
+        double at = 0.0;
+        int chair = 0;
+        float yaw = 0.0f, pitch = 0.0f;
+        const auto* cab = engineer_cab();
+        if (!done && cab && std::sscanf(hook, "%lf:%d:%f:%f", &at, &chair, &yaw, &pitch) >= 1 && clock >= at) {
+            done = true;
+            engineer_.sit(static_cast<std::size_t>(chair));
+            auto spot = engineer_.spot();
+            spot.look_yaw += yaw;
+            spot.look_pitch += pitch;
+            engineer_.put(*cab, spot);
+            std::cout << "sit hook: chair " << chair << " of " << cab->description().chairs.size() << std::endl;
+        }
+    }
     if (static const char* hook = std::getenv("OPENRTS_CHANGE_CAB"); hook && !units_.empty() && units_.front().train) {
         static double clock = 0.0, logged = 0.0;
         static std::size_t changes = 0;
@@ -10329,6 +10349,32 @@ std::optional<float> TrainView::walk_floor(const glm::vec3& at) const {
     return best;
 }
 
+std::optional<float> TrainView::walk_over(const glm::vec3& at) const {
+    constexpr float highest = 1.6f; // a high platform's top is 1.1-1.3 m over the rails, the terrain a little under them
+    static const std::vector<std::uint8_t> none;
+    std::optional<float> best;
+    for (const auto& object : walk_objects_near_) {
+        const auto surface = [&](const float low, const float high) -> std::optional<float> {
+            const glm::vec3 a{object.inverse * glm::vec4{at.x, low, at.z, 1.0f}};
+            const glm::vec3 b{object.inverse * glm::vec4{at.x, high, at.z, 1.0f}};
+            const auto y = object.mesh->floor(a.x, a.z, a.y, b.y, none);
+            if (!y) return std::nullopt;
+            return glm::vec3{object.transform * glm::vec4{a.x, *y, a.z, 1.0f}}.y;
+        };
+        const auto top = surface(at.y + 0.05f, at.y + highest);
+        // Room to stand on it: not a shelf inside something.
+        if (top && !surface(*top + 0.3f, *top + engineer_.height() + 0.1f) && (!best || *top > *best)) best = top;
+    }
+    for (float up = highest; !walk_boxes_near_.empty() && up > 0.05f; up -= 0.25f) {
+        const glm::vec3 p = at + glm::vec3{0.0f, up, 0.0f};
+        const auto stood = step_among_boxes(walk_boxes_near_, p, p, engineer_.height());
+        if (!stood.on_box || std::abs(stood.to.x - p.x) + std::abs(stood.to.z - p.z) > 0.01f) continue;
+        if (stood.to.y > at.y + 0.05f && (!best || stood.to.y > *best)) best = stood.to.y;
+        break;
+    }
+    return best;
+}
+
 bool TrainView::walk_blocked(const glm::vec3& from, const glm::vec3& to) const {
     constexpr float radius = 0.25f;
     for (const auto& car : walk_cars_) {
@@ -10452,6 +10498,7 @@ void TrainView::update_engineer(const SceneInput& input, ViewerCamera& camera, c
         .boxes = [this](const glm::vec3& from, const glm::vec3& to, const float height) {
             return step_among_boxes(walk_boxes_near_, from, to, height);
         },
+        .over = [this](const glm::vec3& p) { return walk_over(p); },
     };
     board_prompt_.clear();
     // On a car's outside (RTS mode 6): its walkways, ladders, doors.
@@ -17345,6 +17392,52 @@ std::optional<formats::RoutePosition> TrainView::place_in_car(const std::uint32_
     const auto body = body_pose(units_[car->first], car->second, false);
     if (!body) return std::nullopt;
     return renderer::route_position(glm::vec3{body->transform * glm::vec4{at, 1.0f}}, origin_);
+}
+
+std::optional<TrainView::BodyPlace> TrainView::engineer_body() const {
+    if (!engineer_.active()) return std::nullopt;
+    // He faces where he looks; seen from outside, ahead.
+    const bool looking = car_view_ == CarView::off;
+    if (engineer_.mode() == Engineer::Mode::outside) {
+        return BodyPlace{.ground = renderer::route_position(engineer_.feet(), origin_), .heading = std::atan2(look_.x, look_.z)};
+    }
+    const bool on_car = engineer_.mode() == Engineer::Mode::on_car;
+    std::optional<std::pair<std::size_t, std::size_t>> at;
+    if (on_car) at = outside_car_ ? find_car(*outside_car_) : std::nullopt;
+    else if (!units_.empty() && engineer_car_ < units_.front().cars.size()) at = std::pair{std::size_t{0}, engineer_car_};
+    if (!at) return std::nullopt;
+    const auto body = body_pose(units_[at->first], at->second, false);
+    if (!body) return std::nullopt;
+    const glm::vec3 facing = looking ? glm::mat3(glm::inverse(body->transform)) * look_ : glm::vec3{0.0f, 0.0f, 1.0f};
+    BodyPlace place{.key = units_[at->first].cars[at->second].key, .heading = std::atan2(facing.x, facing.z)};
+    if (on_car) {
+        place.at = engineer_.feet();
+        return place;
+    }
+    const auto* cab = engineer_cab();
+    if (!cab || !cab->loaded()) return std::nullopt;
+    const auto in_car = [&](const glm::vec3& p) { return glm::vec3{cab->placement() * glm::vec4{p, 1.0f}}; };
+    if (const auto seat = engineer_.sits_at(*cab)) {
+        place.seated = true;
+        place.at = in_car(*seat);
+        // The body stays in the chair while the head turns: a cab's chair
+        // faces the end it is by, a chair amidships or a salon's seat the end
+        // he looks to.
+        const bool to_front = !engineer_.seat() && std::abs(place.at.z) > 1.0f ? place.at.z > 0.0f : facing.z >= 0.0f;
+        place.heading = to_front ? 0.0f : pi;
+        return place;
+    }
+    place.at = in_car(engineer_.feet_on_floor(*cab));
+    return place;
+}
+
+std::optional<glm::mat4> TrainView::drawn_car(const std::uint32_t key) const {
+    const auto car = find_car(key);
+    if (!car) return std::nullopt;
+    const bool inside = viewing_inside() && car->first == 0 && car->second == engineer_car_;
+    const auto body = body_pose(units_[car->first], car->second, !inside);
+    if (!body) return std::nullopt;
+    return body->transform;
 }
 
 std::optional<TrainView::BodyPose> TrainView::body_pose(const Unit& unit, const std::size_t i, const bool sway) const {

@@ -674,6 +674,31 @@ void player_place() {
     check(!decode_player_place(encode(broken)), "player_place: a place not finite: not read");
 }
 
+// A player's figure (revision 8): there and back, how small, no figure in a
+// couple of bytes, what is broken not read.
+void player_body() {
+    using Stance = PlayerBody::Stance;
+    check(player_body_revision == 8 && static_cast<std::uint32_t>(MessageType::player_body) == 81 && message_name(81) == "player_body", "revision 8, player_body");
+    const PlayerBody ground{.user = 3, .stance = Stance::standing, .tile_x = -6159, .tile_z = 14840, .x = -1003.5f, .y = 74.25f, .z = 12.125f, .heading = -2.0f};
+    const auto on_foot = decode_player_body(encode(ground));
+    check(on_foot && on_foot->user == 3 && on_foot->stance == Stance::standing && on_foot->train == 0 && on_foot->tile_x == -6159 && on_foot->tile_z == 14840 &&
+              on_foot->x == -1003.5f && on_foot->y == 74.25f && on_foot->z == 12.125f && on_foot->heading == -2.0f,
+          "player_body: on the ground, there and back");
+    check(encode(ground).size() <= 34, "player_body: in " + std::to_string(encode(ground).size()) + " bytes");
+    const PlayerBody desk{.user = 3, .stance = Stance::seated, .train = 41, .car = 7, .x = 0.6f, .y = 2.1f, .z = 6.25f, .heading = 0.5f};
+    const auto at_desk = decode_player_body(encode(desk));
+    check(at_desk && at_desk->stance == Stance::seated && at_desk->train == 41 && at_desk->car == 7 && at_desk->x == 0.6f && at_desk->y == 2.1f && at_desk->z == 6.25f &&
+              at_desk->heading == 0.5f,
+          "player_body: at the desk, there and back");
+    // The free camera: nothing but who; whatever place was left in it is not told.
+    const PlayerBody none{.user = 3, .stance = Stance::none, .tile_x = 5, .x = 1.0f};
+    const auto camera = decode_player_body(encode(none));
+    check(encode(none).size() <= 2 && camera && camera->user == 3 && camera->stance == Stance::none && camera->tile_x == 0 && camera->x == 0.0f,
+          "player_body: no figure, in 2 bytes");
+    check(!decode_player_body(encode(PlayerBody{.stance = Stance::standing, .y = std::numeric_limits<float>::infinity()})), "player_body: a place not finite: not read");
+    check(!decode_player_body(encode(PlayerBody{.stance = static_cast<Stance>(3)})), "player_body: a stance there is not: not read");
+}
+
 // Revision 5 (2026-12-25): the switches told again several in one, another
 // player's place without his name; there and back, and how small.
 void compact() {
@@ -722,6 +747,7 @@ int main() {
     mods_messages();
     train_sound();
     player_place();
+    player_body();
     car_destinations();
     level_crossings();
     rail_codes();

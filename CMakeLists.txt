@@ -509,7 +509,8 @@ endif()
 # packs/stock (the stock rules in Luau, docs/scripting.md), packs/snow (the
 # bodies' snow masks in MATERIALS, docs/pbr-materials.md), packs/rails (the
 # track's PBR materials in MATERIALS), packs/cargo (openRTS's own cargo
-# kinds and their textures, docs/cargo.md), packs/ek (routes' ЭК
+# kinds and their textures, docs/cargo.md), packs/people (openRTS's own
+# figures of people, docs/passengers.md), packs/ek (routes' ЭК
 # corrections in GLOBAL/OPENRTS/EK, docs/brakes-dll-replacement.md) and
 # packs/signalling (the interlocking's corrections of routes in
 # GLOBAL/OPENRTS/SIGNALLING, docs/native-signalling-implementation.md)
@@ -542,6 +543,9 @@ if(OPENRTS_BUILD_TOOLS AND TARGET openrts_pack)
                     --kind global
             COMMAND $<TARGET_FILE:openrts_pack> pack "${CMAKE_SOURCE_DIR}/packs/cargo"
                     -o "$<TARGET_FILE_DIR:${program}>/PACKS/openrts-cargo.zip" --method deflate --name openrts-cargo
+                    --kind global
+            COMMAND $<TARGET_FILE:openrts_pack> pack "${CMAKE_SOURCE_DIR}/packs/people" --as GLOBAL/OPENRTS/PEOPLE
+                    -o "$<TARGET_FILE_DIR:${program}>/PACKS/openrts-people.zip" --method deflate --name openrts-people
                     --kind global
             COMMAND $<TARGET_FILE:openrts_pack> pack "${CMAKE_SOURCE_DIR}/packs/ek" --as GLOBAL/OPENRTS/EK
                     -o "$<TARGET_FILE_DIR:${program}>/PACKS/openrts-ek.zip" --method deflate --name openrts-ek

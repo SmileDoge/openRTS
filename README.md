@@ -596,6 +596,9 @@ Creative Commons 0. Подробности — в `packs/thunder/CREDITS.txt`.
 [Discord](https://discord.openrts.dev): укажем вас или уберём текстуры. Подробности —
 в `packs/cargo/CREDITS.txt`.
 
+Фигуры людей (пак `openrts-people`, `packs/people`) сделаны для openRTS скриптами
+`tools/people`; чужих моделей, текстур и снимков в них нет.
+
 openRTS распространяется по лицензии **GNU General Public License v3.0**:
 программу можно свободно использовать, изучать, изменять и распространять, а
 изменённые версии — только под той же лицензией и с исходным кодом. Полный
