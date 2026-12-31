@@ -156,6 +156,10 @@ void SignallingDetails::update(const TrackFrame& frame, const std::shared_ptr<co
         if (const auto drawn = now.signal(now.at(id_).name + ":" + g.name); drawn != sg::SignalId::none) g.lenses = sg::lenses_shown(now, drawn);
     ground_.build(*result, id_);
     apart_of_ = sg::RouteId::none;
+    // Kept by the result's address: another one may lie where the last was
+    // (points taken away, the station built again with fewer sections).
+    section_rows_of_.first = nullptr;
+    bans_of_ = nullptr;
     shown_.reset();
     missing_.reset();
     // The tracks first, in their order, then the throats.
