@@ -32,11 +32,12 @@ inline constexpr double stub_columns = 3.0; // a stretch's two arrows past the e
 inline constexpr double access_columns = 1.0; // a console's: an access track past the last thing on it, its name beside its end
 
 struct Node {
-    enum class Kind : std::uint8_t { switch_, end, cut, joint };
+    // turn: a place amid a track where the line goes back the way it came, both its edges on one side (slice.cpp).
+    enum class Kind : std::uint8_t { switch_, end, cut, joint, turn };
     Kind kind = Kind::end;
     std::uint32_t slice_node = none;
     double x = 0.0, z = 0.0;
-    // switch: stem, plus, minus; joint: its two edges; end and cut: [0].
+    // switch: stem, plus, minus; joint and turn: its two edges; end and cut: [0].
     std::uint32_t ports[3] = {none, none, none};
     std::uint8_t degree = 0;
     std::vector<std::uint32_t> signals; // the slice's signals standing here
@@ -206,6 +207,11 @@ struct Work {
     // there already (build.cpp); anywhere at a switch without.
     std::optional<std::set<std::pair<std::uint32_t, std::uint32_t>>> main_joints;
     bool join_slips = false; // a double slip's level line one line through it, whatever its two sides are (rows.cpp)
+    // A switch a line comes to by a slant on the row of the way nearer to where it comes from (rows.cpp,
+    // place_free_nodes), and with `links` the short ways between two such switches slants too, whatever line they
+    // are of. build.cpp keeps the best of the three drawings.
+    enum class Slants : std::uint8_t { none, switches, links };
+    Slants slants = Slants::none;
     bool free_crossings = false; // lines that cross on site have no order between them on a row they share (columns.cpp)
     // Every numbered track at the station's scale (columns.cpp; build.cpp sets it for the
     // finished drawing's last solution only).
@@ -224,6 +230,9 @@ struct Work {
     // The signals that stand abreast before a throat (abreast_signals) each group in one column, on the finished
     // drawing's columns (columns.cpp; build.cpp sets it for one more solution).
     bool abreast_rule = false;
+    // The dead ends stopped before a line they do not cross on the ground (build.cpp, dead_ends_across): their
+    // length on the ground is not asked for (length_rule). Runs.
+    std::set<std::uint32_t> cut_short;
     // The labels' order along each row the finished drawing's columns were solved with (build.cpp).
     std::vector<double> column_order;
     // A track's labels on the side of its line with no platform's bar near it (labels.cpp,
@@ -491,6 +500,20 @@ struct Polyline {
 // every drawing of the station (Work::real_edge_pairs).
 [[nodiscard]] std::set<std::pair<std::uint32_t, std::uint32_t>> real_crossing_edges(const Work& w);
 void count_crossings(const Work& w, Report& report, DrawnFaults* faults = nullptr);
+// The dead ends drawn on through slants of lines they do not cross on site: each with those slants, the
+// nearest to its switch first.
+struct DeadEndAcross {
+    std::uint32_t run = 0, stop = 0; // its end's node
+    std::uint32_t before = 0;        // the node next to it: its last signal or its switch
+    bool right = false;              // the end is the way the columns grow
+    struct Slant {
+        std::uint32_t var = 0; // `off` columns past this one
+        double off = 0.0, x = 0.0;
+        double s = 0.0; // along the station, as the rows' order has it (columns.cpp)
+    };
+    std::vector<Slant> slants;
+};
+[[nodiscard]] std::vector<DeadEndAcross> dead_ends_across(const Work& w);
 
 // columns.cpp
 // With `order`, the columns of an earlier try with no labels: each band's

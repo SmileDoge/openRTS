@@ -2119,6 +2119,74 @@ void place_free_nodes(Work& w) {
             w.nodes[a].unit = -1;
         }
     }
+    // A line that comes to a switch by a slant goes on from it the same way or level: the switch stands on the row
+    // of the way nearer to where the line comes from, the farther one climbs on from there. On the farther one's row
+    // the nearer way went back down beside the slant (testers 2026-12-28, Околицы's 78 and 76: «сделай везде как на
+    // первом»; 2026-12-30, Коромыслово's 71-77-18: «что за треугольник?»). A main line's switch stays on its row.
+    constexpr double longest_slant = 200.0; // metres
+    for (int round = 0; w.slants != Work::Slants::none && round < 4; ++round) {
+        bool changed = false;
+        for (std::uint32_t v = 0; v < N; ++v) {
+            auto& n = w.nodes[v];
+            if (n.kind != Node::Kind::switch_ || slip_node[v] || by_street[v] || main_port(w, v) != 0) continue;
+            int at[3] = {0, 0, 0};
+            bool known = true;
+            std::uint32_t link = none; // the way it is come to by, where that is a short one of a line's own row
+            for (int k = 0; k < 3 && known; ++k) {
+                const auto e = n.ports[k];
+                const auto r = e == none ? none : w.edges[e].run;
+                if (r == none || w.runs[r].first == w.runs[r].last) {
+                    known = false;
+                    break;
+                }
+                const auto& R = w.runs[r];
+                const auto far = R.first == v ? R.last : R.first;
+                if (R.unit < 0 && !w.placed[far]) known = false;
+                at[k] = R.unit >= 0 ? w.units[static_cast<std::size_t>(R.unit)].row : w.nodes[far].row;
+                // A short way from another switch, with no number, is a slant itself where that switch lies on another row.
+                if (w.slants == Work::Slants::links && k == 0 && R.unit >= 0 && R.track < 0 && R.length <= longest_slant && w.placed[far] && w.nodes[far].row != at[0] &&
+                    w.nodes[far].kind == Node::Kind::switch_ && !slip_node[far] && !w.main_edges[e]) {
+                    link = r;
+                    at[0] = w.nodes[far].row;
+                }
+            }
+            const int came = n.row - at[0];
+            if (!known || came == 0 || ((at[1] - n.row) * came >= 0 && (at[2] - n.row) * came >= 0)) continue;
+            // On both sides of the line: level with it. On one side: on the nearer way's row.
+            const int one = at[1] - at[0], two = at[2] - at[0];
+            const int to = one * two <= 0 ? at[0] : at[0] + (std::abs(one) < std::abs(two) ? one : two);
+            if (to == n.row || occupied(to, n.s, v)) continue;
+            // Level with a main line's switch it is a side way of, it would have that line turn there (Околицы's 100 and 96).
+            const bool beside_main = std::any_of(std::begin(n.ports), std::end(n.ports), [&](const std::uint32_t e) {
+                const auto& R = w.runs[w.edges[e].run];
+                const auto far = R.first == v ? R.last : R.first;
+                return main_port(w, far) != 0 && w.nodes[far].row == to && !w.main_edges[R.first == v ? R.edges.back() : R.edges.front()];
+            });
+            if (beside_main) continue;
+            if (link != none) {
+                auto& R = w.runs[link];
+                std::erase(w.units[static_cast<std::size_t>(R.unit)].runs, link);
+                R.unit = -1;
+            }
+            // The signals on its short ways that stand on its row go with it.
+            for (const auto e : w.adjacent[v]) {
+                const auto r = w.edges[e].run;
+                if (r == none || w.runs[r].unit >= 0 || w.main_edges[e]) continue;
+                const auto& R = w.runs[r];
+                auto at_node = v;
+                for (std::size_t k = 0; k + 1 < R.edges.size(); ++k) {
+                    at_node = w.other(w.edges[R.first == v ? R.edges[k] : R.edges[R.edges.size() - 1 - k]], at_node);
+                    if (w.nodes[at_node].kind != Node::Kind::joint || w.nodes[at_node].row != n.row) break;
+                    w.nodes[at_node].row = to;
+                    w.nodes[at_node].unit = -1;
+                }
+            }
+            n.row = to;
+            n.unit = -1;
+            changed = true;
+        }
+        if (!changed) break;
+    }
     // A switch whose two branches would both leave it level (both go on on
     // its row): the one ending at a free node (else at a body's end, not
     // inside one) moves a row off, to its side.

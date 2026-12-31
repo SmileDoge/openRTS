@@ -499,6 +499,92 @@ Maker close_mains(const bool with_switches, const double east = 0.0) {
     return m;
 }
 
+// A main line I and a park of 10 and 11 beside it: the way from the park's east throat goes on east and comes
+// round to the main line's, so that the loop of the two cannot be drawn without its line going back somewhere.
+Maker round_station() {
+    Maker m;
+    const int tI = m.track("I", true), t10 = m.track("10"), t11 = m.track("11");
+    const auto w = m.cut(-1200, 0, "Западная"), e = m.cut(1200, 0, "Восточная");
+    const auto a = m.sw(-600, 0), d = m.sw(600, 0), p = m.sw(400, 60), q = m.sw(-300, 60);
+    const auto in = m.edge(w, 0, a, 0);
+    const auto one = m.edge(a, 1, d, 0, tI);
+    const auto out = m.edge(d, 1, e, 0);
+    m.edge(a, 2, q, 0, -1, {{-500, 30}});
+    const auto e10 = m.edge(q, 1, p, 1, t10);
+    const auto e11 = m.edge(q, 2, p, 2, t11, {{-250, 65}, {350, 65}});
+    const auto round = m.edge(d, 2, p, 0, -1, {{900, 10}, {1000, 35}, {900, 60}});
+    m.signal(in, 10, +1, "Н", SignalKind::entry);
+    m.signal(out, m.s.edges[out].length - 10, -1, "Ч", SignalKind::entry);
+    m.s.nodes[w].signal = 0;
+    m.s.nodes[e].signal = 1;
+    for (const auto& [edge, number] : {std::pair{one, "I"}, std::pair{e10, "10"}, std::pair{e11, "11"}}) {
+        m.signal(edge, 40, -1, std::string("Ч") + number, SignalKind::exit);
+        m.signal(edge, m.s.edges[edge].length - 40, +1, std::string("Н") + number, SignalKind::exit);
+    }
+    m.signal(round, m.s.edges[round].length - 60, +1, "Ч1Б", SignalKind::exit);
+    return m;
+}
+
+// A park off the main line, as Коромыслово's: off switch 65 the way on past 16 to 71, from it to 77 with 18 and 20
+// and to 79 with 21, the farthest.
+Maker park_beside_21() {
+    Maker m;
+    const int tI = m.track("I", true), t16 = m.track("16"), t18 = m.track("18"), t20 = m.track("20"), t21 = m.track("21");
+    const auto w = m.cut(-1200, 0, "Западная"), e = m.cut(1200, 0, "Восточная");
+    const auto a = m.sw(-800, 0), b = m.sw(800, 0), s65 = m.sw(-600, 10), s71 = m.sw(-370, 15), s77 = m.sw(-312, 18), s79 = m.sw(-199, 25);
+    const auto s87 = m.sw(520, 15), s89 = m.sw(580, 10);
+    m.edge(w, 0, a, 0);
+    m.edge(a, 1, b, 1, tI);
+    m.edge(b, 0, e, 0);
+    m.edge(a, 2, s65, 0);
+    m.edge(b, 2, s89, 0);
+    m.edge(s65, 1, s89, 1, t16);
+    m.edge(s65, 2, s71, 0);
+    m.edge(s71, 2, s77, 0);
+    m.edge(s71, 1, s79, 0);
+    m.edge(s77, 1, s87, 1, t18, {{-252, 15}});
+    m.edge(s77, 2, s87, 2, t20, {{-252, 20}, {460, 20}});
+    m.edge(s79, 1, m.end(550, 25), 0, t21);
+    m.edge(s79, 2, m.end(101, 30), 0, -1, {{-119, 30}});
+    m.edge(s87, 0, s89, 2);
+    return m;
+}
+
+// Краснодарская's side of dead ends: 27, of 880 m, turns away from the station and back; on the ground nothing
+// crosses it.
+Maker dead_end_turning_away() {
+    Maker m;
+    const int t3 = m.track("3А", true), t23 = m.track("23"), t27 = m.track("27"), t29 = m.track("29");
+    const auto w = m.cut(-600, 26, "Западная"), e = m.cut(2000, -60, "Восточная");
+    const auto s17 = m.sw(153, 8), s21 = m.sw(226, -7), s23 = m.sw(244, -9), s27 = m.sw(317, -26), s29 = m.sw(328, -22);
+    const auto s31 = m.sw(927, -86), s33 = m.sw(943, -86), s37 = m.sw(1018, -81), s43 = m.sw(1063, -80), s53 = m.sw(1153, -80);
+    m.edge(w, 0, s17, 0);
+    m.edge(s17, 1, s53, 1, t3, {{500, -35}, {1033, -74}});
+    m.edge(s53, 0, e, 0);
+    m.edge(s17, 2, s21, 1);
+    m.edge(s21, 2, m.end(23, 14), 0, m.track("31"));
+    m.edge(s21, 0, s23, 0);
+    m.edge(s23, 1, s29, 0);
+    m.edge(s23, 2, s27, 1);
+    m.edge(s27, 2, m.end(67, 0), 0, m.track("33"));
+    const auto dead = m.edge(s27, 0, m.end(141, -499), 0, t27, {{324, -27}, {468, -111}, {526, -268}, {471, -426}, {325, -513}});
+    const auto e23 = m.edge(s29, 1, s31, 1, t23, {{524, -60}, {798, -81}});
+    m.edge(s29, 2, m.end(531, -123), 0, m.track("25"), {{367, -31}, {490, -94}});
+    const auto e29 = m.edge(s31, 2, m.end(720, -620), 0, t29, {{918, -100}, {850, -250}, {800, -400}, {760, -520}});
+    m.edge(s31, 0, s33, 0);
+    m.edge(s33, 2, m.end(1154, -101), 0, m.track("21"));
+    m.edge(s33, 1, s37, 1);
+    m.edge(s37, 2, m.end(772, -70), 0, m.track("17"));
+    m.edge(s37, 0, s43, 1);
+    m.edge(s43, 2, m.end(858, -70), 0, m.track("5А"));
+    m.edge(s43, 0, s53, 2);
+    m.signal(dead, 45, -1, "М17", SignalKind::shunt, "БК");
+    m.signal(e23, 40, -1, "М21", SignalKind::shunt, "БК");
+    m.signal(e23, 560, +1, "М56", SignalKind::shunt, "БК");
+    m.signal(e29, 40, +1, "М58", SignalKind::shunt, "БК");
+    return m;
+}
+
 void synthetic() {
     {
         // Two tracks side by side on the ground with an empty row between them (testers 2026-12-25,
@@ -934,6 +1020,32 @@ void synthetic() {
             check(std::abs(built.layout.find_signal("М11")->at.x - outer - first) < 1e-6, name + ": no longer for a longer name");
             check(built.layout.view[0] < end->at.x - 1.0, name + ": the window has room for the name");
         }
+    }
+    {
+        // A line that comes round goes back amid a track, not at a switch (a dispatcher among the testers,
+        // 2026-12-30, Ильичёвск-I: «Ч1Б далеко от своего места»; slice.cpp, Node::Kind::turn).
+        const std::string name = "a line that comes round, a console's layout";
+        const auto built = diagram::build(round_station().s, {}, diagram::console_spacing);
+        expect_clean(built, name);
+        for (const auto& s : built.layout.signals)
+            check(s.dir == (s.name.starts_with("Н") ? +1 : -1), name + ": " + s.name + " faces its way (" + std::to_string(s.dir) + ")");
+        const auto *own = built.layout.find_signal("Ч1Б"), *beside = built.layout.find_signal("Н10");
+        check(own && beside && own->at.x > beside->at.x && own->at.x - beside->at.x < 8.0, name + ": Ч1Б by the park's throat");
+    }
+    {
+        // A switch a line comes to by a slant stands on the nearer way's row: no way goes back beside the slant (a
+        // dispatcher among the testers, 2026-12-28 and 2026-12-31: «сделай везде как на первом»; rows.cpp).
+        const std::string name = "a park beside a longer track, a console's layout";
+        const auto built = diagram::build(park_beside_21().s, {}, diagram::console_spacing);
+        expect_clean(built, name);
+        check(built.report.back_switches == 0, name + ": no way goes back (" + std::to_string(built.report.back_switches) + ")");
+    }
+    {
+        // A dead end stops before a line it does not cross on the ground (a tester, 2026-12-31, Краснодарская's 27:
+        // «это что за не существующее пересечение?»; build.cpp, dead_ends_across).
+        const std::string name = "a dead end that turns away, a console's layout";
+        const auto built = diagram::build(dead_end_turning_away().s, {}, diagram::console_spacing);
+        expect_clean(built, name);
     }
     {
         // Two tracks of one number (Успенская's 43: a yard's and a depot's): each line of it has the number.
@@ -1566,7 +1678,8 @@ void okolicy_mains(core::Vfs& vfs) {
     check(s73 && s75 && std::abs(s73->at.y - s75->at.y) < 1.5, "Околицы: switches 73 and 75 on rows side by side");
     const auto& c = built.report.climbs;
     std::printf("Околицы: the ways climb %zu rows over one, %zu now\n", c.rows, c.rows_left);
-    check(c.result == diagram::Report::Climbs::Result::kept && c.rows_left < c.rows, "Околицы: its ways climb less");
+    // 76 rows before that rule, 52 with it.
+    check(c.rows_left <= 52, "Околицы: its ways climb less (" + std::to_string(c.rows_left) + ")");
     // «Ход от стрелки 128 к 112 пересекает путь у 126, на местности пересечения нет»: its crossings are
     // the ones on site, each once. The way 42-38-34-26-20 is one level line through the slip
     // 24/26/32/34, not four rows up over 22 and down again.

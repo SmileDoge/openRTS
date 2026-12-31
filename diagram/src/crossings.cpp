@@ -166,6 +166,47 @@ std::set<std::pair<std::uint32_t, std::uint32_t>> real_crossing_edges(const Work
     return pairs;
 }
 
+std::vector<DeadEndAcross> dead_ends_across(const Work& w) {
+    std::vector<DeadEndAcross> out;
+    std::set<std::pair<std::uint32_t, std::uint32_t>> worked_out;
+    if (!w.real_edge_pairs) worked_out = real_crossing_edges(w);
+    std::set<std::pair<std::uint32_t, std::uint32_t>> on_site; // by runs
+    for (const auto& [a, b] : w.real_edge_pairs ? *w.real_edge_pairs : worked_out)
+        on_site.insert({std::min(w.edges[a].run, w.edges[b].run), std::max(w.edges[a].run, w.edges[b].run)});
+    const auto ends = [&](const std::uint32_t v) { return w.nodes[v].kind == Node::Kind::end; };
+    for (std::uint32_t r = 0; r < w.runs.size(); ++r) {
+        const auto& R = w.runs[r];
+        if (R.unit < 0 || R.edges.empty() || ends(R.first) == ends(R.last)) continue;
+        DeadEndAcross d;
+        d.run = r;
+        d.stop = ends(R.first) ? R.first : R.last;
+        d.before = w.other(w.edges[d.stop == R.first ? R.edges.front() : R.edges.back()], d.stop);
+        const double from = w.x[d.stop == R.first ? R.last : R.first], to = w.x[d.stop];
+        d.right = to > from;
+        const int row = w.nodes[d.stop].row;
+        const auto between = [&](const int a, const int b) { return (a < row && row < b) || (b < row && row < a); };
+        const auto slant = [&](const std::uint32_t var, const double off, const double s) {
+            const double x = w.x[var] + off;
+            if (x > std::min(from, to) && x < std::max(from, to)) d.slants.push_back({var, off, x, s});
+        };
+        for (const auto& E : w.edges) {
+            if (E.a == E.b || E.run == none || E.run == r || E.slip_cross || E.slip_curve || on_site.contains({std::min(r, E.run), std::max(r, E.run)})) continue;
+            const auto L = w.low(E), H = w.high(E);
+            const int yl = w.nodes[L].row, yh = w.nodes[H].row;
+            if (E.bend != none) {
+                if (between(yl, yh)) slant(E.bend, std::abs(row - yl), E.bend_s);
+                continue;
+            }
+            if (between(yl, E.home)) slant(L, std::abs(row - yl), w.nodes[L].s);
+            if (between(E.home, yh)) slant(H, -std::abs(yh - row), w.nodes[H].s);
+        }
+        if (d.slants.empty()) continue;
+        std::sort(d.slants.begin(), d.slants.end(), [&](const auto& a, const auto& b) { return d.right ? a.x < b.x : a.x > b.x; });
+        out.push_back(std::move(d));
+    }
+    return out;
+}
+
 void count_crossings(const Work& w, Report& report, DrawnFaults* faults) {
     // On site: the plan's lines, worked out once a build (Work::real_edge_pairs: the plan's
     // long lines, segment by segment, took most of a station's time when every count of a

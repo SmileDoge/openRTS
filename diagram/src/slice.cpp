@@ -587,15 +587,6 @@ void prepare(Work& w) {
     // drawing. Each component turned so that its odd signals face right.
     std::size_t conflicts = 0;
     for (const bool trusted : {false, true}) {
-    ParityUnion uf(w.edges.size());
-    conflicts = 0;
-    const auto sigma = [&](const std::uint32_t e, const std::uint32_t v) { return w.edges[e].a == v ? 1 : -1; };
-    const auto relate = [&](const std::uint32_t v, const std::uint32_t e1, const std::uint32_t e2, const int k) {
-        if (e1 == none || e2 == none || e1 == e2) return;
-        if (w.edges[e1].a == w.edges[e1].b || w.edges[e2].a == w.edges[e2].b) return;
-        // out(e1,v) = k out(e2,v); out(e,v) = sigma o[e].
-        if (!uf.unite(e1, e2, k * sigma(e1, v) * sigma(e2, v))) ++conflicts;
-    };
     // A loop of pieces whose switches cannot all agree (a wye: its apex's two
     // branches lead round to opposite sides) breaks where it agrees least:
     // the switches whose stem lies along the station's way there first (a
@@ -642,18 +633,128 @@ void prepare(Work& w) {
     for (std::uint32_t v = 0; v < w.nodes.size(); ++v)
         if (w.nodes[v].kind == Node::Kind::switch_ || w.nodes[v].kind == Node::Kind::joint) by_trust.emplace_back(trusted ? -along_station(v) : 0.0, v);
     if (trusted) std::stable_sort(by_trust.begin(), by_trust.end());
-    for (const auto& [trust, v] : by_trust) {
-        const auto& n = w.nodes[v];
-        if (n.kind == Node::Kind::switch_) {
-            relate(v, n.ports[1], n.ports[2], +1);
-            relate(v, n.ports[0], n.ports[1], -1);
-            relate(v, n.ports[0], n.ports[2], -1);
-        } else if (n.kind == Node::Kind::joint) {
-            relate(v, n.ports[0], n.ports[1], -1);
+    // The edges' ways tied together. With `turned` an edge cut in two in its middle, the line going back there:
+    // its part by its b is the edge w.edges.size().
+    const auto part_at = [&](const std::uint32_t e, const std::uint32_t v, const std::uint32_t turned) {
+        return e == turned && w.edges[e].b == v ? static_cast<std::uint32_t>(w.edges.size()) : e;
+    };
+    const auto tie = [&](ParityUnion& uf, const std::uint32_t turned) {
+        std::size_t against = 0;
+        const auto sigma = [&](const std::uint32_t e, const std::uint32_t v) { return w.edges[e].a == v ? 1 : -1; };
+        const auto relate = [&](const std::uint32_t v, const std::uint32_t e1, const std::uint32_t e2, const int k) {
+            if (e1 == none || e2 == none || e1 == e2) return;
+            if (w.edges[e1].a == w.edges[e1].b || w.edges[e2].a == w.edges[e2].b) return;
+            // out(e1,v) = k out(e2,v); out(e,v) = sigma o[e].
+            if (!uf.unite(part_at(e1, v, turned), part_at(e2, v, turned), k * sigma(e1, v) * sigma(e2, v))) ++against;
+        };
+        for (std::uint32_t v = 0; v < w.nodes.size(); ++v)
+            if (w.nodes[v].kind == Node::Kind::turn) relate(v, w.nodes[v].ports[0], w.nodes[v].ports[1], +1);
+        if (turned != none) uf.unite(turned, static_cast<std::uint32_t>(w.edges.size()), -1);
+        for (const auto& [trust, v] : by_trust) {
+            const auto& n = w.nodes[v];
+            if (n.kind == Node::Kind::switch_) {
+                relate(v, n.ports[1], n.ports[2], +1);
+                relate(v, n.ports[0], n.ports[1], -1);
+                relate(v, n.ports[0], n.ports[2], -1);
+            } else if (n.kind == Node::Kind::joint) {
+                relate(v, n.ports[0], n.ports[1], -1);
+            }
+        }
+        return against;
+    };
+    // Where such a loop is left, a switch has its stem and a branch on one side, and all the track from it on is
+    // drawn the other way than its signals say: Ильичёвск-I's 1Б, which leads from the park's throat round to the
+    // main one's, turned back at switch 13 with its Ч1Б at the far right, a kilometre from Ч10, beside which it
+    // stands (a dispatcher among the testers, 2026-12-30). The line goes back amid a track instead, where the most of
+    // the «Н» signals then face right and of the «Ч» ones left, by an entry or exit signal's worth more at least; of
+    // as many, on the longest.
+    if (trusted) {
+        constexpr double min_gain = 6.0;
+        const auto agreeing = [&](ParityUnion& uf, const std::uint32_t turned) {
+            std::map<std::uint32_t, double> votes;
+            for (std::uint32_t si = 0; si < sl.signals.size(); ++si) {
+                const auto& s = sl.signals[si];
+                const int oe = odd_even(s.name);
+                if (oe == 0 || w.signal_node[si] < 0) continue;
+                const auto v = static_cast<std::uint32_t>(w.signal_node[si]);
+                for (const auto e : w.adjacent[v]) {
+                    if (w.edges[e].slice_edge != s.edge) continue;
+                    const auto [root, parity] = uf.find(part_at(e, v, turned));
+                    votes[root] += (s.kind == SignalKind::entry || s.kind == SignalKind::exit ? 3.0 : 1.0) * oe * s.dir * parity;
+                    break;
+                }
+            }
+            double sum = 0.0;
+            for (const auto& [root, vote] : votes) sum += std::abs(vote);
+            return sum;
+        };
+        for (int guard = 0; guard < 8; ++guard) {
+            ParityUnion now(w.edges.size());
+            const auto against = tie(now, none);
+            if (against == 0) break;
+            const double as_is = agreeing(now, none);
+            std::uint32_t best = none;
+            double most = 0.0;
+            for (std::uint32_t e = 0; e < w.edges.size(); ++e) {
+                const auto& E = w.edges[e];
+                if (E.a == E.b || E.line.size() < 2 || w.nodes[E.a].kind == Node::Kind::end || w.nodes[E.b].kind == Node::Kind::end) continue;
+                ParityUnion uf(w.edges.size() + 1);
+                if (tie(uf, e) >= against) continue;
+                const double agree = agreeing(uf, e);
+                if (agree < as_is + min_gain || agree < most || (agree == most && best != none && E.length <= w.edges[best].length)) continue;
+                best = e;
+                most = agree;
+            }
+            if (best == none) break;
+            const auto id = static_cast<std::uint32_t>(w.edges.size()), t = static_cast<std::uint32_t>(w.nodes.size());
+            Edge rest = w.edges[best];
+            auto& E = w.edges[best];
+            const auto c = cumulative(E.line);
+            const double half = E.length / 2;
+            const auto p = along(E.line, c, c.back() / 2);
+            Node n;
+            n.kind = Node::Kind::turn;
+            n.x = p[0];
+            n.z = p[1];
+            n.ports[0] = best;
+            n.ports[1] = id;
+            n.degree = 2;
+            n.component = w.nodes[E.a].component;
+            n.number_s = (w.nodes[E.a].number_s + w.nodes[E.b].number_s) / 2;
+            for (auto& port : w.nodes[E.b].ports)
+                if (port == best) port = id;
+            for (auto& x : w.adjacent[E.b])
+                if (x == best) x = id;
+            w.adjacent.push_back({best, id});
+            comp.push_back(comp[E.a]);
+            rest.a = t;
+            rest.length = half;
+            rest.from = E.from + half;
+            rest.line = sub_line(E.line, c, c.back() / 2, c.back());
+            rest.sums = std::make_shared<const std::vector<double>>(cumulative(rest.line));
+            E.line = sub_line(E.line, c, 0.0, c.back() / 2);
+            E.sums = std::make_shared<const std::vector<double>>(cumulative(E.line));
+            E.b = t;
+            E.length = half;
+            E.to = rest.from;
+            w.nodes.push_back(n);
+            w.edges.push_back(std::move(rest));
         }
     }
+    ParityUnion uf(w.edges.size());
+    conflicts = tie(uf, none);
     for (std::uint32_t e = 0; e < w.edges.size(); ++e) w.edges[e].orient = uf.find(e).second;
 
+    // One of its slice edge's work edges the signal stands at.
+    const auto edge_of = [&](const std::uint32_t si, const bool there) {
+        const auto of = sl.signals[si].edge;
+        if (there && w.signal_node[si] >= 0)
+            for (const auto e : w.adjacent[static_cast<std::size_t>(w.signal_node[si])])
+                if (w.edges[e].slice_edge == of) return e;
+        for (std::uint32_t e = 0; e < w.edges.size(); ++e)
+            if (w.edges[e].slice_edge == of) return e;
+        return none;
+    };
     // Each union-find class decides its sign; a component may hold several
     // classes only where nothing ties them (no switch or joint between them).
     std::map<std::uint32_t, double> vote;
@@ -663,12 +764,10 @@ void prepare(Work& w) {
         const int oe = odd_even(s.name);
         if (oe == 0) continue;
         const double weight = s.kind == SignalKind::entry || s.kind == SignalKind::exit ? 3.0 : 1.0;
-        // The signal stands on one of its slice edge's work edges; all of them share a class.
+        // The signal stands on one of its slice edge's work edges; all of them share a class, those up to a turn a way.
         const auto node = w.signal_node[si];
         if (node < 0) continue;
-        std::uint32_t we = none;
-        for (std::uint32_t e = 0; e < w.edges.size() && we == none; ++e)
-            if (w.edges[e].slice_edge == s.edge) we = e;
+        const auto we = edge_of(si, trusted);
         if (we == none) continue;
         const auto [root, parity] = uf.find(we);
         vote[root] += weight * oe * s.dir * parity;
@@ -884,6 +983,12 @@ void prepare(Work& w) {
                 orient = e.orient;
                 break;
             }
+        if (w.signal_node[si] >= 0) // past a turn the other way
+            for (const auto e : w.adjacent[static_cast<std::size_t>(w.signal_node[si])])
+                if (w.edges[e].slice_edge == sg.edge) {
+                    orient = w.edges[e].orient;
+                    break;
+                }
         w.signal_dir[si] = sg.dir * orient;
     }
 }

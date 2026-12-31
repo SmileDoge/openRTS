@@ -1032,7 +1032,7 @@ void assign_columns(Work& w, const std::vector<double>* order) {
         };
         std::vector<Level> levels;
         for (const auto& R : w.runs) {
-            if (R.unit < 0 || R.track < 0 || R.first == R.last || R.edges.empty()) continue;
+            if (R.unit < 0 || R.track < 0 || R.first == R.last || R.edges.empty() || w.cut_short.contains(static_cast<std::uint32_t>(&R - w.runs.data()))) continue;
             if (w.nodes[R.first].kind == Node::Kind::cut || w.nodes[R.last].kind == Node::Kind::cut) continue;
             const bool first_low = w.nodes[R.first].s <= w.nodes[R.last].s;
             const std::uint32_t lo = first_low ? R.first : R.last, hi = first_low ? R.last : R.first;

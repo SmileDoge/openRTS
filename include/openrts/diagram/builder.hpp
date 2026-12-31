@@ -222,6 +222,7 @@ struct Report {
     std::size_t extra_crossings = 0; // on the diagram, not on site
     std::size_t overlaps = 0;        // pieces drawn over one another
     std::size_t bad_switches = 0;    // a switch whose two ways leave the same way
+    std::size_t back_switches = 0;   // a switch a line comes to by a slant, one of its ways going back down beside it
     std::vector<std::string> bad_switch_numbers; // their numbers
     // Each overlap (at most 8): the two lines' ends (switch numbers, «end», «cut»)
     // and where they touch on the grid, «41-43 / 25-27 at 120,31», for checks.

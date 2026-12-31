@@ -1616,7 +1616,11 @@ Drawing draw(const Work& prepared, const Report& found, const std::vector<std::v
                         add.push_back(s);
                     }
                 }
-                if (count(add) == add.size()) return;
+                // On one line already (Work::slants) and drawn as such: nothing to do. Else its columns too are a ladder's.
+                const auto as_ladder = [&](const detail::Street& s) {
+                    return s.switches.size() < 2 || std::any_of(w.streets.begin(), w.streets.end(), [&](const auto& d) { return d.switches.front().node == s.switches.front().node; });
+                };
+                if (count(add) == add.size() && std::all_of(add.begin(), add.end(), as_ladder)) return;
                 least = with_none;
                 auto set = before_it;
                 set.insert(set.end(), add.begin(), add.end());
@@ -1690,6 +1694,32 @@ Drawing draw(const Work& prepared, const Report& found, const std::vector<std::v
         const auto now = labels_of(y), was = labels_of(w);
         return now[0] <= was[0] && now[1] <= was[1] && now[2] <= was[2];
     };
+    // A dead end that runs on through lines it does not cross on the ground (a tester, 2026-12-31,
+    // Краснодарская's 27, which turns away from the station there: «что за несуществующее пересечение?») stops
+    // short of them, of the nearest to its switch that can be: along the station it then ends before that line,
+    // and its length is not asked for. The last solution once more so, kept where it has fewer extra crossings.
+    if (options.spaced() && std::get<0>(faults(w)) > 0) {
+        int tries = 0;
+        for (const auto& d : detail::dead_ends_across(w)) {
+            for (const auto& at : d.slants) {
+                const double s = at.s + (d.right ? -0.5 : 0.5);
+                if (d.right ? s <= w.nodes[d.before].s + 0.5 : s >= w.nodes[d.before].s - 0.5) continue; // its signal stands past the line
+                if (++tries > 8) break;
+                Work y = w;
+                Report y_rep = rep;
+                y.nodes[d.stop].s = s;
+                if (d.stop < y.column_order.size() && at.var < y.column_order.size())
+                    y.column_order[d.stop] = y.column_order[at.var] + at.off + (d.right ? -1.0 : 1.0);
+                y.cut_short.insert(d.run);
+                again(y, y_rep);
+                if (std::get<0>(faults(y)) >= std::get<0>(faults(w)) || !as_good(y, y_rep)) continue;
+                rep.dropped_constraints = y_rep.dropped_constraints;
+                w = std::move(y);
+                w.report = &rep;
+                break;
+            }
+        }
+    }
     for (const auto numbers : {Work::Numbers::each, Work::Numbers::level}) {
         if (!options.spaced()) break;
         Work y = w;
@@ -1768,6 +1798,11 @@ Drawing draw(const Work& prepared, const Report& found, const std::vector<std::v
     for (const auto& n : slice.nodes)
         if (n.kind == Slice::Node::Kind::switch_) ++rep.switches;
     rep.switches_placed = out.layout.switches.size();
+    rep.back_switches = 0;
+    for (const auto& s : out.layout.switches) {
+        const double came = s.at.y - s.stem.y;
+        if (!s.trap && std::min((s.plus.y - s.at.y) * came, (s.minus.y - s.at.y) * came) < -1e-6) ++rep.back_switches;
+    }
     rep.tracks = slice.tracks.size();
     // A track is placed with a piece of its own, or by its parts: «5» drawn
     // as «5А» and «5Б».
@@ -1870,7 +1905,35 @@ BuildResult build(const Slice& slice, const std::span<const Edit> edits, const B
     Report::Slips slips;
     slips.found = w.slips.size();
     auto sets = slips_to_turn(w, mains, slips.better);
-    Drawing best = draw(w, found, mains, edits);
+    // Three of them to begin with, side by side: the switches as their tracks lie, those at a slant's end on the
+    // nearer way's row, and the short ways between them slants as well (Work::slants). The first, unless another
+    // has fewer faults, a switch with a way going back beside the slant one of them, and costs less by its rows and
+    // those faults together (by the rows alone the third always would: a slant has no row to climb to). A main line
+    // turns at no more switches for it. A console's drawing only, as the ladders.
+    using Slants = Work::Slants;
+    constexpr long long fault = 2000; // metre-rows
+    Drawing best;
+    {
+        const auto faults = [&](const Drawing& d) {
+            const Report& r = d.result.report;
+            return fault * static_cast<long long>(r.extra_crossings + r.bad_switches + r.overlaps + r.main_lines.turns) +
+                   fault / 2 * static_cast<long long>(r.whole.overlaps + r.back_switches) + fault / 4 * static_cast<long long>(r.whole.on_tracks);
+        };
+        const auto drawn = [&w, &found, &mains, edits](const Slants slants) {
+            Work t = w;
+            t.slants = slants;
+            return draw(t, found, mains, edits);
+        };
+        std::vector<std::pair<Slants, std::future<Drawing>>> other;
+        for (const auto s : {Slants::switches, Slants::links})
+            if (options.spaced()) other.emplace_back(s, std::async(std::launch::async, drawn, s));
+        best = drawn(Slants::none);
+        for (auto& [slants, drawing] : other)
+            if (Drawing d = drawing.get(); d.result.report.main_lines.turns <= best.result.report.main_lines.turns && faults(d) < faults(best) && d.rows_cost + faults(d) < best.rows_cost + faults(best)) {
+                best = std::move(d);
+                w.slants = slants;
+            }
+    }
     bool pair = false; // two slips whose ways cross (slip_ways_cross)
     for (std::size_t i = 0; i < w.slips.size(); ++i)
         for (std::size_t j = i + 1; j < w.slips.size(); ++j) pair = pair || detail::slip_ways_cross(w, w.slips[i], w.slips[j]);
@@ -1894,7 +1957,6 @@ BuildResult build(const Slice& slice, const std::span<const Edit> edits, const B
     {
         const Report as_is = best.result.report;
         const auto cost = [&](const Drawing& d) {
-            constexpr long long fault = 2000; // metre-rows
             const Report& r = d.result.report;
             return d.rows_cost + fault * static_cast<long long>(r.extra_crossings + r.bad_switches + r.overlaps);
         };
