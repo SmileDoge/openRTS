@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The map editor's live world (docs/editor.md 3.1, editor/world.hpp): a
 // small project built into a route, the World over it; its steps through the
 // undo and back, an edit of several objects at once, copy and paste into

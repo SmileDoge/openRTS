@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The hump yard's console without its windows (dispatch/hump_layout.hpp, SortingList of dispatch/hump_desk.hpp): the
 // diagram of a made-up hump has all of it, the approach tracks in the middle and the tracks in their order; the sorting
 // list made from a train's cars and corrected.

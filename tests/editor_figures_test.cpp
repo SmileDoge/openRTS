@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The map editor's figures (editor/src/block_tools.cpp; docs/editor.md,
 // "Figures") worked with the mouse and by MCP, the whole editor drawn without
 // a screen: one put on the ground from the Create menu, its sides dragged, its

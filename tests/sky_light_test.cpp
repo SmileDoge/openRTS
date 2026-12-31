@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The sky's light (renderer/sky_light.hpp, PBR stage 2) on the CPU: the SH9
 // basis and its Lambert light (a uniform sky shows itself on a white surface;
 // the lower hemisphere's coefficients light a surface facing down fully and

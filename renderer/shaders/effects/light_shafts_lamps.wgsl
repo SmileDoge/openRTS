@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The lamps' and the signals' light in the air (lamp_air.hpp): each lamp a
 // rectangle of the half-size image, added to the sun's shafts there. After
 // light_shafts_common.

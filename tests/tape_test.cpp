@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The tape (simulation/tape.hpp): the line as RTS writes it (rts1.exe
 // 0x5050B0) field by field, the file's name (0x504FA8), a line each game
 // second, and the file read back; the lines read as lenta.xls reads them, a

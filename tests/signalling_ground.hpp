@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 #pragma once
 
 // A real route with its interlocking on the server and nobody on it, for the tests of a zone openRTS signals

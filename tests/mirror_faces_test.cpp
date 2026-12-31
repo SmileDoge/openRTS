@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The side mirrors of a car's model (assets/mirror_faces.hpp): the glass
 // found by the part's name and its form, whatever the train; what is only
 // called so (a mirrored half of a body, a lamp's reflector) or only looks so

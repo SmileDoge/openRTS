@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 #include <openrts/formats/rolling_stock.hpp>
 #include <openrts/simulation/cargo.hpp>
 #include <openrts/simulation/train.hpp>

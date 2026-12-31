@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The reflection and the editor's scenes (docs/scene.md, docs/editor.md 2.1,
 // docs/scripting.md "The reflection"): members by type, get and set by value,
 // properties, JSON5 and back, the built form; a scene's objects and their

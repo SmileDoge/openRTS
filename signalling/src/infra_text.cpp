@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The infrastructure as a text's value (include/openrts/signalling/canonical.hpp): what a real
 // route's console is sent instead of the files it would build the graph from. Rows of numbers,
 // -1 for «none»: the nodes, edges, sections, switches, signals, stations and stretches; the

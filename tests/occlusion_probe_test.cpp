@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // renderer::OcclusionProbe (labels hidden behind the scene) and
 // renderer::WideLineRenderer (the helper lines), single and multisampled, on a
 // headless device: a depth target cleared to a known depth, two wide lines,

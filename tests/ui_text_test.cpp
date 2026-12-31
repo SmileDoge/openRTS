@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The interface's translation (openrts_text, ui/src/text*.cpp): Russian by
 // key, ids kept, English and unknown text passed through, printf formats; the
 // Russian texts keep their keys' conversions, and the server's keys all have

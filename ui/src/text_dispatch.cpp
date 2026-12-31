@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The dispatchers' consoles' texts (diagram/, dispatch/, arm/): the АРМ ДСП's
 // windows and the legends (docs/native-signalling-implementation.md).
 

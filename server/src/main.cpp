@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // openrts-server: the openRTS server, Legacy on (docs/server.md). rts1.exe
 // and openRTS clients log in to it as to rts_server.exe; its console is the
 // dispatcher's (type "help").

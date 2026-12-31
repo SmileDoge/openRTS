@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // A network game: what the server set for the cars alone (the mods'
 // car:SetData and trains.Spawning; docs/mods-api.md §6.5) set the same on
 // this game's own trains (GameModWorld::server_car_data), so a train this

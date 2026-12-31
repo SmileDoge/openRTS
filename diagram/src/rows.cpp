@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The rows (builder.hpp; research G §5): the runs between switches, the long
 // ones as bodies drawn level, bodies in line through the switches' plus as
 // one unit on one row; «above/below» between units found by the local

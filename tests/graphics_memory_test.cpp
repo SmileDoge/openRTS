@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The video memory and the graphics API (renderer/video_memory.hpp; testers
 // 2026-12-21): the automatic API's Direct3D 12 on Intel's integrated
 // graphics, the driver's version shown, the textures' step down for want of

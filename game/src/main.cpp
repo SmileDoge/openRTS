@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // openrts_game: the start menu. It chooses the route, consist, path, time and
 // settings and runs the game (openrts_viewer) as a process of its own.
 

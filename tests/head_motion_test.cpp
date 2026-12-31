@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The driver's head on its neck in the cab (viewer/src/head_motion): still
 // at rest, thrown forward by braking and back once at the stop, jolted by
 // the body, the same at any frame rate, held at the neck's reach; the

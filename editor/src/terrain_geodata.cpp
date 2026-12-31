@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Relief from geodata (docs/editor.md, stage 7): the Ground window's mode
 // "Relief from geodata" (tiles clicked or dragged over in the Edit picture),
 // the map window (a point or a box chosen on OpenStreetMap's map), their

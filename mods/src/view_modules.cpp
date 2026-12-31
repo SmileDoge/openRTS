@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Stage 3 (docs/mods-api.md §6.10 - §6.13): what a player's mods show,
 // play and listen to, and the server's forms. The documents (ui.Open,
 // ui.Screen) and forms (ui.ShowTo) are handles with a data model: a Luau

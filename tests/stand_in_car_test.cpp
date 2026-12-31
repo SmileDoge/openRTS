@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // A car whose files are not here (a network game's train): its stand-in
 // definition (formats::stand_in_wagon) and its dark box (renderer
 // car_box_shape), loaded as the train view loads a car's shape.

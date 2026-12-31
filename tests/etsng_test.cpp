@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The ЕТСНГ cargo classifier (openrts/etsng/etsng.hpp): its table as it is
 // built in, the search of a cargo by its code or its words, the codes of the
 // game's cargo kinds; with an installation, of the kinds it has.

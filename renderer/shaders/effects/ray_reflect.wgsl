@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Reflections by rays (2026-12-10; docs/ray-tracing.md, "Reflections by
 // rays"): what a glossy surface reflects, traced from each pixel of the
 // camera's pre-pass, in place of the sky's probe alone.

@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // A map's signalling file (signalling/signalling_file.hpp, docs/signalling-file.md): what is read and what is wrong with
 // one; an aspect table of the map's own, checked and not used; its zones on the training line; a signal others light, seen past a zone's
 // border (signalling::Seen), on that line's block signals and routes.

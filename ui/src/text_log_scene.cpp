@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The game's log in Russian: the scene, the activity, the renderer (viewer/src/viewer_scene.cpp, activity_view.cpp, cargo_view.cpp, signal_view.cpp, thunder_view.cpp, road_traffic.cpp, particle_effects.cpp, train_extra_sounds.cpp, renderer/src). The key is the English text as the
 // code writes it (tr, trf), printf conversions kept in their order.
 

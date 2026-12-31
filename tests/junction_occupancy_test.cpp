@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // A switch under a train is never free nor thrown (2026-12-14). Before: a
 // junction was one occupied flag, and the train whose tail let it go freed
 // it and set its switch back even with another train on it - a train

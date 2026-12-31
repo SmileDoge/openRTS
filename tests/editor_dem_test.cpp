@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Relief from geodata (docs/editor.md, stage 7; editor/dem.hpp), offline:
 // HGT files made by the test (1201 posts a side, gzipped as the Terrain
 // Tiles' are) read and sampled at a latitude and longitude; GeoTIFFs in UTM

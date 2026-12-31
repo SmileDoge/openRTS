@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The system's file and folder dialogs (viewer/src/file_dialog.hpp) opened
 // from the thread of a window where COM already runs multi-threaded, as the
 // sound's library leaves it (a tester, 2026-12-29: "Browse..." of the map

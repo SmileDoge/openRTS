@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The open stores (docs/cargo.md, "Open stores"): which transfers are ones,
 // what lies on them and how much, how it is laid out, and the stock as cars
 // near them are worked. With an installation: its cargo objects' own models.

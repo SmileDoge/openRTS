@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // A console's end of its session: the messages sorted out (client.hpp).
 
 #include <openrts/dispatch/client.hpp>

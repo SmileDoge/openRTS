@@ -1,3 +1,6 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
 
 // openRTS's rain and snow in the experimental path's linear HDR frame
 // (WeatherParticleRenderer::render with SceneEffects' bind group), after

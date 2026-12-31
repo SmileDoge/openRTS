@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Prefabs in the editor's windows (docs/editor.md, stage 6): the name asked
 // for one to be made, the Inspector's part for a copy, the line over the Edit
 // picture while one is open, what a click on a copy chooses. The work itself

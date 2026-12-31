@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The industries (docs/cargo.md, "Destinations"): what the tracks' labels
 // say, the places of work found from the pickups on a made-up station, which
 // suit a car, where it goes next. With an installation: Kuban's.

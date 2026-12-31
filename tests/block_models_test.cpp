@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Blocks in the built route (project/block_models.hpp, docs/editor.md,
 // "Figures"): the ones near one another one model by their materials, the
 // faces hidden in others left out, those one sees through hiding nothing;

@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The map editor's gizmo worked with the mouse (editor/src/objects.cpp,
 // draw_gizmo): its arrows, rings and handles over the Edit picture, which is
 // itself a button of ImGui's. The whole editor is drawn without a screen;

@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // BMP and TGA (formats/bmp_tga.cpp): the kinds in use read texel for texel,
 // headers that say what is not so refused before any memory is taken. Then
 // all of them with bytes spoilt and cut at every place: an error or a whole

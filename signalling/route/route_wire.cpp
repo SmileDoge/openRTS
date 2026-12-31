@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Where a route's tracks have no overhead wire (include/openrts/signalling/route_wire.hpp).
 
 #include <openrts/signalling/route_wire.hpp>

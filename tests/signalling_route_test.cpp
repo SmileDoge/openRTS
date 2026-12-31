@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The interlocking's infrastructure of a real route
 // (signalling/route_infrastructure.hpp, stage 1 of
 // docs/native-signalling-implementation.md): a station and a stretch written

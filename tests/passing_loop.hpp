@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // A passing loop for the world's tests (world_order_test, junction_occupancy_test):
 // end 10 - [1: 400 m] - J20 < [2: 300 m] (branch 0), [3: 300 m] (branch 1) > J40 - [6: 400 m] - end 16,
 // everything along +z; its switches' ClearanceDist 25 m. And a plain stock:

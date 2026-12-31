@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The Assets window's tiles (docs/editor.md, "Tiles"): only those in sight
 // are drawn and ask for their pictures, a folder of ten thousand files too;
 // a long name wraps; the click, the double click, a file brought into sight.

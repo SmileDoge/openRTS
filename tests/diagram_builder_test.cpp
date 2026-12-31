@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The station diagram's builder (diagram/builder.hpp, stage 1a of
 // docs/native-signalling-implementation.md): synthetic stations (through,
 // junction, terminal, a hump's ladder) laid out with no crossing the track

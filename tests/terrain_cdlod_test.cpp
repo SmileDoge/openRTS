@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // openRTS's own terrain tiles drawn by CDLOD (renderer/src/terrain_cdlod.hpp,
 // docs/editor.md 3.2): the selection covers each cell once, neighbouring
 // areas differ by a level at most, no cracks where the levels meet (the

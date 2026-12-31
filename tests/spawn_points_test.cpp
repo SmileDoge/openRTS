@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The points where freight trains appear (docs/server.md, "Points where
 // trains appear"): the train made of what is installed (its cars by the
 // route's industries, its engine by the line and the load), the track it is

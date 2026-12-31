@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The signals' own data in the route database (project/signal_units.hpp,
 // docs/editor.md 2026-12-28): the .rtsdb edited in place, every byte beside
 // a change as it was; the converter's units on their signals; the build

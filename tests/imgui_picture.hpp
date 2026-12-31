@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The last ImGui frame drawn by the processor into a PNG: how a test's
 // windows look, with no window and no graphics card, so nothing of the
 // desktop is touched. Only the font's own texture is known; a picture of

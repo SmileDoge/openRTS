@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Protocol v2's message format, frames and messages (docs/net.md, "Protocol
 // v2"): varints, tagged fields read in any order with unknown ones skipped,
 // frames cut from a stream fed byte by byte, every message there and back,

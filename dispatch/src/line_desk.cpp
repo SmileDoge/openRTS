@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // АРМ ДНЦ's line, the ГИД and the selector in work (line_desk.hpp).
 
 #include <openrts/dispatch/line_desk.hpp>

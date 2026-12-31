@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The described types' labels and units in Russian (reflect::Meta: the
 // editor's inspector, later MCP's and the mods' descriptions). Their
 // describe() functions: scene/src/scene.cpp (the scene's components),

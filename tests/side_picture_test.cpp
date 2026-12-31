@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // A picture of models from their side (assets/side_picture.hpp; the consist
 // editor's cards of cars, docs/consist-editor.md "The catalogue"), made
 // with no card: a car's body fitted to the picture, its front on the left,

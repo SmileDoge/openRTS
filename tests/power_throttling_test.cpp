@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Windows' power throttling off for an openRTS program (platform/src/
 // power_throttling.cpp): asked, then read back from Windows; its line in
 // Russian and in English.

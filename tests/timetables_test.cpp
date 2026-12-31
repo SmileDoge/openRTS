@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The timetables' library (timetables/, docs/timetables.md), with no line of
 // the interlocking and no route:
 //   - a train's category by its number, its parity;

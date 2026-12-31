@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The map editor's terrain tools (docs/editor.md 3.3, editor/terrain_edit.hpp,
 // editor/src/terrain_tools.hpp): the brushes on tiles made by the test (each
 // over a corner four tiles share, their edges kept equal), a stroke's undo

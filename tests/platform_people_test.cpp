@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The platforms' people on an installed route: worked out twice they are the
 // same, somebody is found, everybody stands beside their own track within a
 // platform's reach. `--list <route> [marker]` prints every platform's people

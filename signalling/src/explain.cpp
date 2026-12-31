@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Why a signal shows what it shows (include/openrts/signalling/explain.hpp): the walks of conditions.hpp and
 // rules/block_signal.hpp with a sink that keeps every condition, and the words of what they gave. Nothing is decided
 // here: a condition the interlocking does not look at is a note, not a condition.

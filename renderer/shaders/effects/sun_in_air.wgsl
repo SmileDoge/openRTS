@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Whether the sun reaches a point of the air: the scene's shadows and the
 // clouds'. For the light shafts and the mist on the ground; after
 // common/effects_struct.

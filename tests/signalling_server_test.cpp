@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The interlocking on the server's own route (server/src/signalling_route_host.cpp,
 // --signalling-route) with the game's files: Kuban's line built at the start, the
 // switches where the game has them; a reception asked at the server's console opens

@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The trains' textures without DXT1's squares (renderer/bc7.hpp): BC7
 // mode 6 back within a few levels, the smoothing of block edges (a real edge
 // left), and on an installation's 2ES6 body the blocks' edges brought down

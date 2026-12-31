@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // openRTS's dynamic weather (viewer/src/weather_cycle.hpp, docs/weather.md
 // "Dynamic weather"): the same seed and time give the same weather; it
 // changes without jumps; the season's climate holds (snow in winter, no

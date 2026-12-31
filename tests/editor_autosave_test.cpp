@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The map editor's autosave (editor/src/autosave.hpp, docs/editor.md): edits
 // of every kind copied beside the project's files; the project as a killed
 // editor left it opened again, the copy put back and saved: byte for byte what

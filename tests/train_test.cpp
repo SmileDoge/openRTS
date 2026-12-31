@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Trains: RTS value units, wagon parsing, brakes with and without distributor
 // stability, and the train ends staying a train length apart at a buffer stop.
 #include <algorithm>

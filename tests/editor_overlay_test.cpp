@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The map editor's overlays (docs/editor.md 3.4): their files read and
 // written, images tied by pins (a similarity, an affine map) and by
 // corners, Web Mercator's tiles and zooms, the tile cache under OSM's tile

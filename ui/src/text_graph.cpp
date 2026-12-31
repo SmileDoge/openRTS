@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The Russian of the graph window (docs/graph-editor.md): its canvas, forms
 // and files (editor/src/graph_*.cpp), its commands (graph/src/editing.cpp),
 // the animation's part (editor/src/anim_graph.cpp). A graph's file and its

@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // People in the world (docs/passengers.md): the platforms' motionless crowd
 // stands at the same places for the same seed, on the platform and nowhere
 // else; the pack's figures read; another player's figure between its words

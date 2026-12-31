@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The player's own control desk (viewer/src/desk_controls.cpp): an axis
 // divided into a handle's positions, its trembling, buttons for positions,
 // the cab's handles kept where the real ones stand, a desk unplugged on the

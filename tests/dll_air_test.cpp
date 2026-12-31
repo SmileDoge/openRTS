@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Trains with legacy DLLs under the realistic air (docs/train.md, "Realistic
 // air with DLL locomotives"): the DLL controller on outputs made here, no DLL
 // run. As RTS the train keeps RTS's air; with the DLL's valve the pipe

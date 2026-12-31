@@ -1,3 +1,8 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// Copyright (C) 2026 Davydov (the level crossings)
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Level crossings: openRTS's approach section and RTS's own distance / speed,
 // side by side on a synthetic track. The crossing has one rail item at 1000 m
 // of a straight 5 km track; the train is placed by its front.

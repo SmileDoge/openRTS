@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The sky's light over its round (SkyLight::update): after a change of the
 // sky's probe alone (its clouds) six calls make what one whole call makes
 // from it, to the bit; a change of the sun, or a lightning's flash, is

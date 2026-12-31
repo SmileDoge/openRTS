@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Cars as entities, step 1 (docs/car-architecture.md): the world's car
 // registry. Ids are given once and never again, a released id is found no
 // more, running out is an error; a saved game's keys come back without

@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The surface a ray meets (effects/ray_hit, 2026-12-08; docs/ray-tracing.md
 // "The surface a ray meets"), on the GPU: a scene of known surfaces, rays
 // traced at them by a compute shader with the renderer's own pieces

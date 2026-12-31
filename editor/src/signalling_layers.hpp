@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 #pragma once
 
 // A station of the signalling drawn (docs/editor.md, "Signalling"): on its diagram, the dispatcher's (diagram/draw.hpp), and

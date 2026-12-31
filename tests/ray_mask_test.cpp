@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The cut-outs' masks for the rays (renderer/ray_scene.hpp, coverage_mask):
 // made smaller, a texture keeps its share of solid texels against its cut-off.
 // The surface a ray meets (2026-12-08): the normals and materials packed as

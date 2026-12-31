@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // openRTS's own terrain tile and the height sampler (docs/editor.md, 3.2):
 // the floor and step, the container and the sources there and back, the
 // min/max tree, the sampler's rule against MSTS's, an MSTS tile turned into

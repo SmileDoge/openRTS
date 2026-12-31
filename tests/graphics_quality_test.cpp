@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The graphics' short rows (viewer/src/graphics_quality: the game's Esc
 // menu): each preset reads as levels that give the preset's settings back,
 // the levels step through the presets' values, and every level has a name

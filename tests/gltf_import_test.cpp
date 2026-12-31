@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The glTF importer (docs/editor.md 3.1, assets/gltf_import.hpp): a small
 // glTF made here (no outside files) read as openRTS's model: the axes turned
 // to MSTS's, the winding reversed, a distance level by its node's name, the

@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Text shapes are transcoded into the binary token stream and parsed by the
 // binary reader (formats/src/shape_text.cpp).
 #include <algorithm>

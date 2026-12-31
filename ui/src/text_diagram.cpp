@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The station diagrams' builder's texts (diagram/, stage 1a): its report's
 // remarks and the derivation's notes (signalling/src/derive_stations.cpp).
 // Joined by dispatch_texts() (text_dispatch.cpp).

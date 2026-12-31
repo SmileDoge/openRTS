@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // A world tile as a scene and back (docs/editor.md, 2.5): every placement
 // the same, bit for bit, through the scene's JSON5 text and its built form.
 // With an RTS root: every .w of every installed route.

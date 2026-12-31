@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Projects and building them into routes (docs/editor.md, 2.3): the
 // project file, the build's rules, skipping what has not changed, a new
 // rule version, deleted sources, import settings, another program's model

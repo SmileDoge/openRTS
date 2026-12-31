@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // openRTS's cab brake devices (simulation/cab_brakes.hpp, the
 // replacement of Brakes.dll's, docs/brakes-dll-replacement.md): each does
 // what the installed Brakes.dll's does in runs, with its

@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Several points of one pickup at once (docs/cargo.md, "Several points"):
 // each point serves one car and each car one point, at that point's rate;
 // the stock and the pickup's whole rate shared fairly; a point keeps its car

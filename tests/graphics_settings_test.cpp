@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The graphics settings the start menu and the game share
 // (viewer/src/graphics_settings): the game's defaults are the High preset,
 // every preset is found again after it is set, only changed keys are

@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Models brought into the editor from elsewhere (docs/editor.md 2.3, "Models
 // from the disk"): what a model is made of and how big it comes out, its
 // unit and place guessed; what is copied where, put in and taken out again

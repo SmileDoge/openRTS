@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // openRTS's materials (PBR stage 4): the JSON5 reader (core/json5.hpp), the
 // material files, their merging field by field and the shape files'
 // selectors (formats/material.hpp).

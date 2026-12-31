@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Marks and lines out of .gpx and .kml files (formats/geo_marks.hpp): both
 // formats' marks, lines and their breaks, the folders, the colours by the
 // styles, CDATA, entities and prefixes; the latitude and the longitude each

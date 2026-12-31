@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // openRTS's pneumatics, levels 1 and 2 of docs/pneumatics.md's test plan:
 // the numerical method against analytical solutions and conservation, then
 // the moving parts (pistons, valves, selectors, check valves) against

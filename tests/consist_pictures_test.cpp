@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The consist editor's cards' pictures (viewer/src/consist_pictures.hpp),
 // with no window and no video card: the folder they are kept in is held
 // under its size (the files longest unused go first, a half-written one

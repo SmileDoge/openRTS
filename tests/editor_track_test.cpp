@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The map editor's track laying (docs/editor.md stage 4, part 2): pieces
 // laid in the World's track scene with the magnet (landing, turning round,
 // a turnout's connector), joints made both ways, alignments drawn from free

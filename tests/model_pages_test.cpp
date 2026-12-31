@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Models made on the loading threads while a picture is drawn from the
 // shared pages of vertices, indices and materials (ModelPools): every one of
 // them is there afterwards. A page not written whole is cleared by wgpu at its

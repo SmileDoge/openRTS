@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Blocks (docs/scene.md, "Blocks"; scene/block.hpp): the figures' corners,
 // edges and faces, the pictures on them in metres, a block moved, sized,
 // cut, made higher, made hollow, bent only outwards; the ones that cannot be

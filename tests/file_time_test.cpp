@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // A file's time on the system clock without clock_cast (core/file_time.hpp):
 // the same time as clock_cast gives where Windows has its icu.dll, and a
 // file written now reads as now.

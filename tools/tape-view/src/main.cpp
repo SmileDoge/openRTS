@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // openrts-tape: a speed recorder tape opened without the game (docs/tape.md,
 // "openrts-tape"). The game's tape window (Ctrl+F9) as a program of its own,
 // on OpenGL (never WebGPU), so it runs on any PC with the VC++ runtime: the

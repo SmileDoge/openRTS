@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The map editor's contact lines (docs/editor.md, "Contact line"): a stretch
 // drawn between two places of the track, its masts off the turnouts, the
 // crossings and the other tracks, behind a platform, on each track's own

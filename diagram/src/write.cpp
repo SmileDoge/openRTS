@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // A layout as its JSON5 file (builder.hpp: write_layout): the keys
 // load_layout reads (arm/demo/berezovo.layout.json5), each object's TDB
 // source as keys it passes over (tdb, junction, place, items).

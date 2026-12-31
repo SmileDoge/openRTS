@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The map editor's shared materials (docs/editor.md 3.1, "Materials of their
 // own"): what the project has and on which parts each lies, a set of maps
 // known by its names, a material made, changed, renamed, deleted, laid on a

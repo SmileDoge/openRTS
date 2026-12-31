@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The Russian of the map editor's Signalling window, of a signal's rows in its Inspector and of the questions the map's
 // author is asked (editor/src/signalling_*.cpp, signalling/route/author.cpp, signal_trial.cpp; docs/ru/editor.md).
 

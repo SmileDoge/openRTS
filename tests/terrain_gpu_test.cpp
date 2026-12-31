@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The terrain's pipelines on the GPU, once a graphics API: an openRTS tile's
 // (renderer/src/terrain_cdlod.hpp) bind the most textures together, and wgpu's
 // OpenGL has 16 places for a pipeline's and aborts at one more.

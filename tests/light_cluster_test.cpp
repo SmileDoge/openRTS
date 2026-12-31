@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The lamps of a cluster (effects/light_clusters.wgsl, run on the video
 // card): a point a lamp's cone reaches has that lamp on its cluster's list
 // while the list has room; with less room the lamps it keeps still reach

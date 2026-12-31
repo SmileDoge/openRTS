@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The ground brought to the track (docs/editor.md 3.3, "The ground to the
 // track"; editor/track_ground.hpp, editor/src/track_ground_tools.hpp) and a
 // drawn track's profile along the ground (track/ground_profile.hpp): the

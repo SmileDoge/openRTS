@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The graph editor without its window (docs/graph-editor.md): the canvas's
 // view, boxes, arcs and pins, what is under the mouse, putting in order; every
 // command with its undo and its redo; copying with new names; a kind of graph

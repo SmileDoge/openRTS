@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The printed sheets' font (hump_sheets.hpp): read from the system's own files, measured by ImGui's stb_truetype.
 
 #include <openrts/dispatch/hump_sheets.hpp>

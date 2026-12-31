@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The editor's platforms (docs/editor.md, "Platforms";
 // editor/src/platform_tools.hpp, editor/platform_lay.hpp) in a project, no
 // window: one placed by two clicks is one object and one step of the undo,

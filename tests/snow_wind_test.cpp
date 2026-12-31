@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The air round the eye for the snow (snow_wind.hpp, renderer::snow_wind_volume):
 // the wind near the ground, where the volume and the shelters' map stand and
 // when the map is drawn again, how much snow each bogie throws up a step, and

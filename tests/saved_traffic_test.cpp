@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // A traffic train's lines of a saved game (viewer/src/saved_traffic): the
 // speeds set by hand, the scenario's fields and speeds come back as they
 // were; a game saved up to 0.78.0, with both under "traffic=", too.

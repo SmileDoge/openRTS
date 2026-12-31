@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The budgets of openRTS's own Luau scripts (docs/scripting.md, "Budgets"):
 // the air distributors' scripts, the trains' displays' and the track
 // formulas' count operations, the same on every computer; the real time

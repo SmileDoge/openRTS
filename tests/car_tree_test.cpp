@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // A car as a tree of its parts (docs/car-editor.md): from files of the
 // test's own, what the tree holds and where it is, a ray's hit, the search;
 // a broken car and one with no models still have a tree. With the test

@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // What the passes tracing rays from the camera's pre-pass depth share
 // (effects/ray_shadow, effects/ray_sky): the uniform, the depth, the ray
 // scene (ray_scene.hpp), the cut-outs' masks, the instances' owners; a

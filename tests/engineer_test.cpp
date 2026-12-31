@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The engineer on foot in a real cab (RTS content): the VL10k's cab shape
 // and .sd. He sits at the driver's seat, stands up, walks to the cab door,
 // opens it, goes through to the vestibule, opens the side door, gets off,

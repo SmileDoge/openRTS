@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Moving and renaming a project's files (docs/editor.md, "Moving assets"):
 // the references follow, what is MSTS's is listed and not touched, the move
 // taken back returns every file byte for byte, a failure in the middle and

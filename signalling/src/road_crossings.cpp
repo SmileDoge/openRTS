@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The level crossings in the interlocking (include/openrts/signalling/infrastructure.hpp, RoadCrossing; rules 22;
 // a dispatcher among the testers, 2026-12-28).
 //

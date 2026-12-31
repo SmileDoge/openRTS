@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The lights of cars no DLL drives (simulation/train_lights, RTS 0x4F07D4 /
 // 0x4FFDF8 / 0x4FF9B8): each Conditions value against the train, the car's
 // place and the world; the fade and the States' cycle.

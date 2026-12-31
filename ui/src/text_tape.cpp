@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The speed recorder tape's texts (tape/, tools/tape-view, the game's
 // Ctrl+F9 window): its analysis, table, rules, profile and journal.
 // Joined by text.cpp's table.

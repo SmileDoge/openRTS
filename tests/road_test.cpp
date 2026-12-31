@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Roads (docs/editor.md, "Roads"; track/road.hpp), no window: the line and
 // its corners; the heights laid on the ground (smooth, no steeper than
 // asked, through a crossing's rail heads); the tracks and the roads it

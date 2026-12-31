@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The ГИД's rows and the line's mini-diagram beside it (dispatch/graph.hpp),
 // laid out in ImGui frames with no window shown (the frame is built, not
 // drawn): a line of many stations at «Высота: все станции по окну» keeps

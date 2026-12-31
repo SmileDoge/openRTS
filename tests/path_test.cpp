@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Paths, the dispatcher's junction reservations, speed limits and the test
 // driver (docs/paths.md) on a synthetic station with a passing loop.
 #include <cmath>

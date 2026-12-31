@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The game's log in Russian: the network game (viewer/src/net_session.cpp, discord_status.cpp). The key is the English text as the
 // code writes it (tr, trf), printf conversions kept in their order.
 

@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The drivers' speed recorder tapes handed in to the server (tape_desk.hpp;
 // docs/tape.md, "Handed in for decoding"): the zip of a tape and its journal
 // there and back, a report as its text there and back, a tape sent in pieces

@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // What a signal shows, read in one place (simulation/signal_reading.hpp).
 // Without the game's files: the reading of made-up heads; openRTS's signalling answering for a head, which trains,
 // the scripts before it and the server's units see like any other; and the sources, where nobody else takes a

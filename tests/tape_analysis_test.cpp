@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The tape read back (tape/, docs/tape.md): the brake journal beside it and
 // its events on the tape's lines (an old journal and one with the columns of
 // 0.74.3), the track's profile from the lines' positions, the automatic

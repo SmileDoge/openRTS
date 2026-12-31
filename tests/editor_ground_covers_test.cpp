@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The ground's covers (docs/editor.md 3.3): a new project's first ground
 // under its grid of metres, a picture that becomes a cover (put into the
 // folder, or brought in by the window), a set of maps one cover, a tile

@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The models' short shader (PipelineKey::plain in model_renderer.cpp;
 // docs/shaders.md, "What a pixel pays for") draws what the whole one draws:
 // scenery, a cab, glass, a cut-out and a thin wire of every light material

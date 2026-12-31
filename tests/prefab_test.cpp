@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Prefabs (docs/scene.md, "Prefabs"): a scene used as an object of another.
 // The copies' parts made of the prefab and never written, their overrides,
 // a prefab in a prefab, one inside itself refused (and one too deep, too

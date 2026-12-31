@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Cargo formats: RTSCargo.dat's WagonTypes, RTSObjects.dat, a .sd's
 // ESD_Pickup_Object, a world Pickup, the cargo kinds (docs/reverse/cargo.md).
 

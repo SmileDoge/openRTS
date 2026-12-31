@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Every installed route's track as the track scene (docs/editor.md, stage
 // 4, "The converter"): each TDB vector node's sections laid on the pieces
 // and alignments made of them (their ends at the objects' connectors, an

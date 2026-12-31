@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The semi-automatic block (StretchTrack::semi_automatic; state.hpp, LineBlock): one train between two
 // stations, let out by the neighbour's consent and followed by his «Дача прибытия» (rules 27, from the
 // dispatchers among the testers: 2026-11-22, 2026-12-10, 2026-12-11, 2026-12-18).

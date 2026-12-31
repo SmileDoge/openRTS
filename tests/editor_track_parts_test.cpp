@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Track as parts in the editor's world (docs/editor.md, "Parts of a curve",
 // "Moving and turning track"): a curve between straights with its cant,
 // laid in parts at once; for a line of several tracks and with the second

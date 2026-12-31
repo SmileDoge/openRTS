@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // openRTS's own shading. Lighting is computed in linear light (textures and
 // the RTS sun colours are display-encoded, gamma 2.2) and encoded back with a
 // soft shoulder instead of a hard clip:

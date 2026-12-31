@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // RTS scenarios (formats/activity): the header, services and their trains,
 // events with their conditions and outcomes, the player's service, times;
 // with a content root, the route's scenarios as they are (Kuban's).

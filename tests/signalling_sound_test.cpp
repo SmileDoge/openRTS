@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // A console's bells (dispatch/sounds.hpp), on the trainer's line:
 //   - the approach bell rings once for each train, when it comes onto the
 //     approach to an entry signal of the ДСП's own station, for that seat

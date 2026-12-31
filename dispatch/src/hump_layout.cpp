@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The hump's diagram (hump_layout.hpp). The graph is cut into chains between its switches, signals and ends; the rows
 // go by the tree: each track one, a switch on the row of the branch that goes on level, so that every fan is a
 // diagonal; the columns are the longest ways from the left to the tracks and from the right back to them.

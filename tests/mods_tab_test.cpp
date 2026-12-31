@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The start menu's Mods tab (game/src/mods_tab.hpp), drawn without a window:
 // its boxes and buttons pressed, openrts.ini read after each.
 #include <algorithm>

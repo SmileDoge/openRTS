@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The car editor's mode (docs/car-editor.md) in an ImGui of the test's own,
 // with no window and no graphics: a car opened, its tree in the Hierarchy,
 // the picture asked for in the Studio; a click on a part in the picture

@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // A server's line and its consoles over a wire (signalling/sim/room.hpp,
 // remote.hpp, signalling/wire.hpp), all in one process: the room that a
 // server keeps, three consoles each behind a wire of this test's own that

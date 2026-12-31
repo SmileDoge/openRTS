@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The mist (renderer/mist.hpp), the lamps' light in the air (lamp_air.hpp)
 // and the signals' lenses as light sources (signal_lamp.hpp), without a
 // video card: how thick the air is by the weather, the hour and the season,

@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // openRTS's pantograph arcs (viewer/src/pantograph_arcs.hpp): an arc when
 // a head touches the wire and when it leaves it, none on a dead line; on an
 // icy wire sparks while running, at every pantograph, the leading one most; the made

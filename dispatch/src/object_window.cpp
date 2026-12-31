@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // АРМ ДСП: the chosen object's panel (screen 01, right): its name and state,
 // its properties, a signal's lights as on site, its commands, its history.
 

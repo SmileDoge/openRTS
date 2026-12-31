@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The map editor's texts in Russian (editor/src: its menu, toolbar, panels,
 // the Assets and MCP windows; the viewer's side of it): the key is the
 // English text as the code writes it (tr, trf), printf conversions kept in

@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Thin wires found when a model is made (renderer/thin_wires.hpp): a long
 // thin prism and a flat strip are wires, each vertex keeping its way out from
 // the axis and the ring's radius; a pole's narrow bevel beside its broad

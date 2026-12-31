@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // A station diagram's layout: its geometry (pieces, joints, directions) and
 // its file (include/openrts/diagram/layout.hpp).
 

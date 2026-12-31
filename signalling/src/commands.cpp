@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The interlocking's commands (include/openrts/signalling/commands.hpp):
 // who may, what stands against each, the two steps of a responsible one, and
 // what each does.

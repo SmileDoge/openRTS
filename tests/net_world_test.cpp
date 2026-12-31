@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // A snapshot in openRTS terms on a synthetic track (docs/net.md): distances
 // along the track, junctions set the server's way, a train's front from the
 // rear end RTS gives, and a remote train drawn one interval behind.

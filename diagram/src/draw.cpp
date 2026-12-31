@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Drawing a station's diagram into an ImGui draw list
 // (include/openrts/diagram/draw.hpp): the `arm` style of the consoles.
 

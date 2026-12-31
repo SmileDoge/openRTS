@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The ZDS converter's RTS route (tools/zds-convert route_writer): a main
 // track's points fitted with arcs and straights, written as an RTS route and
 // read back with openRTS's own readers, the line walked section by section

@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Lights drawn with a texture that gives no light (paint_texture,
 // glow_sprites.hpp): black letters among the lights added stay black letters
 // on what is lit behind them, near and far, over a lit strip whichever

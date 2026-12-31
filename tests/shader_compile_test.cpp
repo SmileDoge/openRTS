@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Every scene shader of the renderer builds into its pipelines on a headless
 // device: the model renderer (both shading paths, every pipeline variant), the
 // terrain, the rain and snow and the tone mapping pass, with and without MSAA and with the HDR

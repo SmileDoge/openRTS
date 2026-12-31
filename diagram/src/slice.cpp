@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The station's slice (builder.hpp: slice()) and the builder's first pass:
 // the graph cut at the signals, each piece's way along the station and the
 // coordinate s along it by least squares over the pieces' lengths (research

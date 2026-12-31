@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The aspect table (include/openrts/signalling/aspect_table.hpp): its text read and checked, the tree of questions
 // made of its rules. The rules are gone through once, here: every situation there can be comes to a rule or is told
 // as a gap, and a rule none comes to is told too. What the interlocking runs is the tree.

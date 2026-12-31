@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The Track tool's aids (docs/editor.md, "Track tools"; editor/src/track_aids.hpp)
 // without a window: the ruler (what two points measure, the track's points
 // it lands on, the metres along the track across a joint), a track beside

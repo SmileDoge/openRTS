@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The listener's reserve (audio/voice_playout.hpp, 2026-12-27) on drawn
 // patterns of the frames' arrival: an even link, 5 % of the frames lost and
 // brought back by the datagrams after them, frames in bunches, a hang of

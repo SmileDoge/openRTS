@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Platforms (docs/editor.md, "Platforms"; track/platform_body.hpp), no
 // window: the edge along the track by the clearance, on the straight, in a
 // curve with its cant, over a joint and through a switch, on either side,

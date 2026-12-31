@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The signals' lamps as filaments (renderer/signal_filament.hpp) and the
 // light in a lens's hood (signal_lamp.hpp), without a video card: how fast a
 // lamp warms up and cools down, the same at any frame rate; a flashing one

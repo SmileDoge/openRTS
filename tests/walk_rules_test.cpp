@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The engineer's walking rules without a cab or a route (viewer/src/walk_rules.cpp):
 // - doorway_out: the way out through a cab's outer door, by its rooms
 //   (InteriorAreas). The M62's cab.sd as it is written: DOOR_D's floor runs

@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The derivation's step 4: the route's track for the diagrams and its
 // stations, tracks and parks (include/openrts/signalling/derive_stations.hpp).
 

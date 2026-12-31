@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The flank switches of routes (signalling/flanks.hpp) and the joints that do not clear (Infrastructure::tight), rules
 // 28: a small station for each case (a crossover, a trap switch, a track with a signal, a dead end, a switch other
 // routes run over, a joint too near on either way of a switch), its routes set, refused and explained, and what a

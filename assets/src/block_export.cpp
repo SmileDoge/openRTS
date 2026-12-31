@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Blocks as a model file of their own (docs/editor.md, "Blocks": "Save as a
 // model"): a GLB as another program would write it, so that the project's
 // import makes a model of it like of any other.

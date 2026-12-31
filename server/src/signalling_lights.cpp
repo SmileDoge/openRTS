@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The signals of a zone lit by the interlocking (signalling_lights.hpp).
 
 #include "signalling_lights.hpp"

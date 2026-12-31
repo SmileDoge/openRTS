@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The САВПЭ's loudspeaker (audio/speaker_filter.hpp): clean leaves the file;
 // a car's speaker and a worn-out one keep the voice band and cut the lows
 // and the highs, keep the file's level and length, hold the peaks, and give

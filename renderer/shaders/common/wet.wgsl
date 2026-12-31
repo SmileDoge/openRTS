@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Wet surfaces (renderer/wet_places.hpp): what the rain does to a surface. How wet
 // the place is, how smooth the water on it stands and its ripples come from
 // the pass before (effects/wet_mask.wgsl), a value a pixel; here the surface

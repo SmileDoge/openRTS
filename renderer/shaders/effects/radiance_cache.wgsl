@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The light kept in the world, its cells kept up as each frame begins
 // (effects/radiance_cache_common; docs/ray-tracing.md, "The light kept in
 // the world"), before the light thrown back's rays (effects/ray_sky) read

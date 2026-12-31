@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // @openrts/anim (docs/mods-api.md §1.21): a world object whose model has
 // bones, moved by an animation graph (docs/animation.md) at this player. The
 // graph is played by the game; the mod sets its parameters, pulls its

@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The route's own signals beside the interlocking's (include/openrts/server/signalling_compare.hpp).
 
 #include <openrts/server/signalling_compare.hpp>

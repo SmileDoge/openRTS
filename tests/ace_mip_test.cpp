@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // ACE mipmaps as RTS has them (0x44F554, 0x44150C): built levels (the box
 // filter of gluBuild2DMipmaps) and, with an installation (argument), the
 // file's own chains of a raw ACE with options 5 and a DXT1 ACE with options 21.

@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // A sheet on paper (hump_sheets.hpp): Windows' own printing window, the pages drawn with GDI on the printer it gives.
 // Elsewhere there is only the PDF.
 

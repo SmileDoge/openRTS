@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The track map's names kept apart (trackmap/label_layout.hpp, 2026-12-21):
 // turned boxes overlap or not; names piled on one point come out apart, the
 // most important at its own place, the rest moved or left out; the same

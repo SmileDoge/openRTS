@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The main pass's draws kept between frames (renderer/src/draw_groups.hpp)
 // against a plain frame's: the groups met, each with its count, sorted by
 // their keys, whatever models come and go between the frames.

@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The track's model (docs/editor.md, stage 4): clothoids against numerical
 // integration, an alignment's plan from its intersection points (joints of
 // its elements, tangents, unequal transitions, the issues), cant run out,

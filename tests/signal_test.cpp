@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Signals: the RTS script compiler (text assembly as RTS writes it), the VM
 // rules, and the signal system on a synthetic track with a train.
 #include <array>

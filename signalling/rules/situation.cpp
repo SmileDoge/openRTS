@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // What the aspect table is asked with (include/openrts/signalling/aspect_table.hpp): the facts of a signal on its
 // line, by the infrastructure and the state alone. A fact is worked out when the table asks for it.
 

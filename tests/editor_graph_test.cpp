@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The map editor's graph window (docs/graph-editor.md) without a graphics
 // card: its canvas worked with a mouse and keys fed to the test's own ImGui,
 // each act a step back and forth; files opened, saved, changed outside, put

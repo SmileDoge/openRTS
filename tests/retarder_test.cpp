@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Track retarders (docs/track.md, "Track retarders"; docs/reverse/track.md):
 // the .objectindex and a shape's ESD_Retarder read, the descriptions merged
 // in RTS's order, the points put on the track by the ref's QDirection, the

@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // openRTS's speed recorder's parts in place of Brakes.dll's
 // (simulation/recorder.hpp): the УКБМ's periodic check (SL_SETUP 8) and the
 // КПД-3's screen (SL_KPDSPD1).

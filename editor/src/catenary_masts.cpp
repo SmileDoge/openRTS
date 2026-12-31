@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The contact line's masts by hand (catenary_tools.hpp): one alone by the
 // track, one put into a finished stretch and taken out of it, wires hung
 // between those there are, a mast's own model and where the wires are fixed

@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The engineer's keys in the prompts (viewer/src/key_layout): on foot in
 // openRTS's keys Enter shows as E and Ctrl+Enter as Shift+E; seated, and in
 // RTS's keys, as written; what Enter alone is offered.

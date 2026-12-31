@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // A car's data as described (simulation/car_data.hpp; docs/mods-api.md
 // §6.5): the definition of a car's file read by a path, a value set for one
 // car alone on its own copy, which its train reads from then on; what is

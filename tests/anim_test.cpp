@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Skeletal animation (docs/animation.md): graph documents read, written,
 // checked and edited; clips from keys and back; poses mixed; the players of
 // a graph: states, transitions, blends, layers, events, another graph in

@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The labels (builder.hpp): their room on the grid while the columns are
 // found (signals' heads and names, track numbers, switch numbers, the
 // neighbours' names as the console's drawing puts them, at 100 %), and the

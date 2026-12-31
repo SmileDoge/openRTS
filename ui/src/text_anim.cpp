@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The Russian of the animation (docs/animation.md) and of the graphs it is
 // written in (docs/graphs.md): graph/, anim/, the mods' module anim
 // (mods/src/anim_module.cpp), the viewer's figures.

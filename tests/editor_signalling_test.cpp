@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The map editor's Signalling window (editor/src/signalling_tools.hpp, docs/editor.md "Signalling"): two stations laid from
 // nothing by the editor's own commands (points, tracks, signals, labels), the interlocking built of them, its questions
 // answered, a station's lights checked against the lamps of the masts, saved, opened again; edits through a rebuild, a

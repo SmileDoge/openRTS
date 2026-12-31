@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Cars rolled over a real route's hump by the server (server/src/signalling_route_host.cpp, signalling/hump.hpp): a
 // train pushed to the hump by an engine the server runs, a ДСПГ's console with a sorting list, the cuts uncoupled past
 // the crest, each to its own track; one changed by «Замена», one that catches up, «Стоп»; cuts of every length braked by

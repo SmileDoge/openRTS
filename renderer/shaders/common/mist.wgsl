@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The mist's layer on the ground (renderer/mist.hpp), summed along a ray in
 // closed form: no steps, no noise, nothing to flicker. After effects_struct,
 // `effects` bound.

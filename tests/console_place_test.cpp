@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The dispatcher's console puts a consist on the server's track by its cars
 // (viewer/src/console_panel.hpp, consist_place): a .con from anywhere on the
 // dispatcher's computer too (the map's "Browse...": a path the server does

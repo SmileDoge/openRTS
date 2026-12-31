@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 #pragma once
 
 // A map's signalling file (docs/signalling-file.md): ROUTES/<route>/signalling.json5, of the map or of a mod over it.

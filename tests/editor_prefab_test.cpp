@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Prefabs in the map editor (docs/scene.md, "Prefabs"; editor/world.hpp,
 // editor/src/prefab_ui.cpp): objects made a prefab, its copies placed and
 // moved as one, a part edited in one copy alone, the prefab opened and

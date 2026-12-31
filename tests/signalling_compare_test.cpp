@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The route's own signals compared with the interlocking's (server/src/signalling_compare.cpp).
 // Without the game's files: what counts as a difference. With them: the same traffic, shunting,
 // cancels and turned stretches run twice on Kuban, with the comparison and without it. Every

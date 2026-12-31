@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // openrts-industry-check: a route's industries as the game and the server
 // find them (docs/cargo.md, "Destinations"), and where its cars would go:
 //

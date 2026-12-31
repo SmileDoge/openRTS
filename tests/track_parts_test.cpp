@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // An alignment's parts (track/parts.hpp): told by its plan, taken apart
 // into objects and put together again with the plan, the curvature, the
 // cant and the heights as they were, edited with the straights kept on

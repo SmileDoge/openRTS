@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The signalling as a map's author has it (signalling/author.hpp, signal_trial.hpp, signalling_file.hpp): his edits
 // written into signalling.json5 beside what else the file holds, their part in the line, the questions put to him and
 // what the answers do, a signal tried out with so many blocks free past it. On a line made by hand.

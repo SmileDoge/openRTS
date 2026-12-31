@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Prefabs among a project's files (docs/editor.md, "Asset references",
 // "Moving assets"): what a prefab's file names and who names it, the files
 // in what a copy has otherwise than its prefab; a prefab, a model of one and

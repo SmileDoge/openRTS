@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The session's messages (include/openrts/signalling/session.hpp): the
 // changes of a tick as a message, and the console's copy kept by them.
 

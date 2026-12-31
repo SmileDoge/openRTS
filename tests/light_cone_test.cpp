@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // A lamp's cone test (renderer/src/rts_light_shapes.hpp, light_cone_test):
 // the shaders leave a clustered lamp out of a point its cone misses before
 // reading the rest of it (light_shapes.wgsl, light_misses), so no point the

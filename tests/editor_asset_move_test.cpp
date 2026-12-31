@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The editor's moves of files (docs/editor.md, "Moving assets"): the
 // change shown first, done over the scenes, the ground and the planting it
 // holds, saved and not, one step of the undo that returns every file byte for byte and

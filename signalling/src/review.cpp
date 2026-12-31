@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // A history as a list of what happened (include/openrts/signalling/review.hpp).
 
 #include <openrts/signalling/review.hpp>

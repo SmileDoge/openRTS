@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // RTS's rings of further lights (renderer::LightRings; rts1.exe 0x4AF7D4,
 // 0x4B009C, 0x4B042C): which rings a light goes into, a full ring's
 // replacement, and the ring an object takes.

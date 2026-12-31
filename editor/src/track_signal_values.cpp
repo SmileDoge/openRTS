@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The Track objects tool's signals: what RTS keeps of each (docs/editor.md,
 // 2026-12-28): its letter, UnitFlags and DefaultAspect (the route
 // database's SignalUnit), its sigcfg.dat shape and its heads' types, the

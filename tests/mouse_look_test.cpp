@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The mouse's look, smoothed (viewer/src/mouse_look.hpp): without a window
 // the move at once; with one a mouse count's jump spread evenly over it,
 // the whole move taken at any frame rate, and nothing left turning once

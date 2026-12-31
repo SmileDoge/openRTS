@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The sky and the light thrown back, by rays (the light by rays' first two
 // steps): from each pixel of the camera's pre-pass depth, rays into the
 // hemisphere over its surface, cosine-weighted (as light falls on it).

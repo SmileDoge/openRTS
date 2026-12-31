@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The block decoders (formats/block_compression.hpp) against a GPU's: blocks
 // of every format (random bits; BC7 each of its 8 modes and 64 partitions)
 // uploaded as they are, read back texel by texel through a compute shader,

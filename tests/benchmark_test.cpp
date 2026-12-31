@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The benchmark (viewer/src/benchmark): the frames summarised (FPS, the 1%
 // and 0.1% lows, the quantiles), the course of a run (loading, warm-up, the
 // measure's seconds) and of the full one (each part's wait and measure), the

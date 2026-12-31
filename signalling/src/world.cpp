@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The World's tick (include/openrts/signalling/world.hpp): the field,
 // progress, the signals. The commands are in commands.cpp.
 

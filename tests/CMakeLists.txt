@@ -2253,3 +2253,6 @@ add_test(NAME openrts.mods COMMAND openrts_mods_test)
 # Its misbehaving mods are timed (a 50 ms limit, a tick's 10 ms): alone, not
 # beside seven other tests on the CPU.
 set_tests_properties(openrts.mods PROPERTIES RUN_SERIAL TRUE)
+
+# Every source file begins with its header (tests/source_headers.cmake).
+add_test(NAME openrts.source_headers COMMAND "${CMAKE_COMMAND}" "-DROOT=${PROJECT_SOURCE_DIR}" -P "${CMAKE_CURRENT_SOURCE_DIR}/source_headers.cmake")

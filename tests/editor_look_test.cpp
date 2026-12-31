@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The map editor's look (ui/look.hpp, docs/editor.md "The editor's look"),
 // with ImGui and no window: the editor's frame (editor::Host) puts its
 // style and font on its own windows and takes them off again, so ImGui's

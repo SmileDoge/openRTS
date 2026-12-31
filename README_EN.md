@@ -610,3 +610,4 @@ licence and with their source. The full text is in [LICENSE](LICENSE). An
 additional permission, for the release carrying Microsoft's DXC shader
 compiler (`dxcompiler.dll`, `dxil.dll`, their terms in `licenses/dxc`), is in
 [LICENSE-EXCEPTIONS.md](LICENSE-EXCEPTIONS.md).
+Those whose code is in openRTS are listed in [AUTHORS](AUTHORS).

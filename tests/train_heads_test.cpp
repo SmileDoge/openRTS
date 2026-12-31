@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The trains' heads on the consoles' maps (2026-12-20; the event of
 // 2026-12-19: arrows against the way trains went). The arrow: moving, the
 // end the train goes towards, by its speed along its car list, over its cab

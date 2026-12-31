@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // «Торможение: автоматически» (docs/native-signalling-implementation.md, "Automatic braking"): every cut on the hump on
 // its way with its slopes (hump_run.hpp), what each retarder before it is to leave it with, and the retarders raised and
 // let go for that. The retarders at the tracks' far ends work so whichever way the others are worked.

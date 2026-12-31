@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The Russian of a map's signalling file and of the zones whose signals openRTS lights
 // (signalling/src/signalling_file.cpp, server/src/signalling_lights.cpp, docs/ru/signalling-file.md).
 

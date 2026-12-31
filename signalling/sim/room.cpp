@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // A line with several people at its consoles (include/openrts/signalling/sim/room.hpp).
 
 #include <openrts/signalling/sim/room.hpp>

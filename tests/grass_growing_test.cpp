@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The grass grown by a thread of its own (renderer/src/terrain_grass,
 // docs/grass.md): the same field whatever the order it grew in, off and on,
 // a tile taken away, and at speed nothing in reach left bare ahead of the

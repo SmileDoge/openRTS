@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // An RTS scenario's events run (viewer/src/activity_view) on a made-up
 // world: the start's messages with a pause between, a modal message holding
 // the rest, boarding and the report menu (F8), a signal overridden and let

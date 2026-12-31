@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The editor's roads (docs/editor.md, "Roads"; editor/src/road_tools.hpp,
 // editor/road_lay.hpp) in a project, no window: a road drawn by clicks is
 // one object and one step of the undo with the ground brought to it, shown

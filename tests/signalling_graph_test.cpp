@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The train graph's own writer (signalling/sim/graph_watch.hpp) and its marks
 // (signalling/session.hpp, GraphMark), on the trainer's line:
 //   - the line's running times read from its file;

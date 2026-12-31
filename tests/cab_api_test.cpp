@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The cab for the player's other programs (viewer/src/cab_api.cpp, its
 // port line_port.cpp; docs/controls-api.md): what a program is told, what it
 // may ask for, what the cab refuses, who is not let in. The cab is made up

@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Script mods, stage 1 (docs/mods-api.md, "the base"), headless: manifests,
 // where mods are found and their load order, the host of each side (require,
 // MOD, util, time, events, commands and their refusals, Vector and Location,

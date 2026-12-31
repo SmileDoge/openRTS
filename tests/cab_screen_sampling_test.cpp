@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // How RTS samples a cab screen's textures (viewer::screen_texel; the
 // renderer's screen sampler repeats so): linear and repeated, an object whose
 // UV is one point at the image's corner taking the mix of its four corners.

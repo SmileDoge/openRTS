@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The openRTS server (docs/server.md): the login and its refusals, the
 // snapshot, the relays by RTS's rules, junctions, couplings and cuts, pause
 // and time, a reconnect, flooding; then over real TCP with openRTS's client;

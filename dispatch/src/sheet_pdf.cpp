@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // A printed sheet as a PDF (hump_sheets.hpp): lines and texts, with the letters it needs of its font. Nothing of it is
 // packed: a page is a few kilobytes, the letters some tens.
 

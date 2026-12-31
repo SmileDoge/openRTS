@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Native modules of mods (docs/mods-api.md, "Native modules"): the SDK's
 // example module (sdk/native/examples/hello, built with the tests; its file
 // is this test's argument) loaded through the mods host, and every rule

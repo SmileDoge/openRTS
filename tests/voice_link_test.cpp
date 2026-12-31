@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The voice at a poor link (docs/net.md, "Voice at a poor link", 2026-12-27):
 // the server between a talker and two who hear him, their UDP spoiled as
 // drawn here (frames lost singly and by two, datagrams out of order, no way

@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Where the cars of a network game go to be worked (docs/cargo.md,
 // "Destinations"; docs/server.md): the server chooses as trains appear and
 // their cargo changes, tells the players of revision 5, takes the host's

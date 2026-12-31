@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Parity: one locomotive logic as a legacy RTS DLL (dllhost/test/fake_loco.cpp,
 // run by openrts-dllhost32) and as a native openRTS plugin
 // (sdk/samples/fake_native), driven through the same script. Every step the

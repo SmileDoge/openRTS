@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // A dispatcher's workplace (workplace.hpp): the simulator of openrts-arm, a
 // server's line in its place, the same in a window of the game.
 

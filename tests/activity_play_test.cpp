@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Every scenario of an installation played through on a made-up world by a
 // player who does what its events wait for, one after another: boards,
 // arrives at the places, couples, reports from the menu, answers the

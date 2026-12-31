@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // A car's lamp behind its own glass is drawn a centimetre in front of it
 // (renderer/lamp_panes.hpp): by the ЭП1М's headlight, its pane 9 to 12 cm in
 // front of the lamp and slanting; a lamp with no pane over its middle, one

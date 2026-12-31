@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The consist editor's train as its pictures place it (docs/consist-editor.md,
 // "The 3D view"; editor/consist_scene.hpp), with no window: every car's
 // place by the lengths the model reads, a turned car turned, a car whose

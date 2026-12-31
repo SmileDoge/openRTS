@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The empty rows between near neighbours closed (builder_work.hpp,
 // close_near_gaps; testers 2026-12-25 on Краснодар-1's right throat, 2 and 1
 // two rows apart with no platform between: «зачем увеличил междупутье?»).

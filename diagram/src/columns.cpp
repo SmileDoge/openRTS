@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The columns (builder.hpp; research G §5): difference constraints x[to] >=
 // x[from] + gap — each piece as long as its diagonals and a level step,
 // the things on a row in their order along the station, the labels' room

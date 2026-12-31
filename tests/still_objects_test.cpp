@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // StillObjects::update (viewer/src/still_objects.hpp): tiles of a route come
 // and go in every order, the editor changes one, the scene's origin moves,
 // models come in, are made again and leave; each time what was brought over

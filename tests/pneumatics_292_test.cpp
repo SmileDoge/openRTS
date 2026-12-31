@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Level 2 for the passenger distributor 292-001 and the electro-pneumatic
 // distributor 305 (docs/pneumatics.md, "Level 2: components"): on Krylov's
 // stands (1983, fig. 258 and 259: a 78 l ЗР, a 14" cylinder at 130 mm, a

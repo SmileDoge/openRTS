@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The view in a side mirror (renderer/side_mirrors.hpp): the image laid on
 // the glass shows each thing where a real mirror does, its left and right
 // with it; nothing behind the mirror is in it; which mirrors are drawn, and

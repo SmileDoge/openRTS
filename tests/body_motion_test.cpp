@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // openRTS's body motion (simulation/body_motion.hpp): the track's errors
 // laid along a node (the same every time, nothing at the ends, millimetres),
 // cars of one kind not swaying in step, a curve leaning the body outwards,

@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // What a pixel pays for in the models' shader (docs/shaders.md, "What a pixel
 // pays for"), counted in its WGSL without a video card: the texture reads and
 // the length of the code a pipeline's constants leave, each function as many

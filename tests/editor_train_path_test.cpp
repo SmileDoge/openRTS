@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The map editor's train paths (docs/editor.md stage 5, "Train paths"): a
 // path drawn on the track scene's rails with its switches, named by the
 // stations at its ends; a turn back put in past a switch; no way: where it

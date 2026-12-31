@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The hump on the cells of a block console (hump_blocks.hpp).
 
 #include <openrts/dispatch/hump_blocks.hpp>

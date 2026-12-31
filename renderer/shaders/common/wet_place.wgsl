@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // How wet a pixel's place is: x wet (0..1); y how smooth the water on it
 // stands (0 in the pores alone .. 1 a puddle, five bits) and how much of a bed
 // of stones it lies on (0..1, three bits); zw a puddle's ripples' tilt (x and z).

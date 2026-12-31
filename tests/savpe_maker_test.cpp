@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The САВПЭ timetable maker's window (docs/savpe.md, stage 4) in an ImGui of
 // the test's own, with no window and no graphics: the doors' order and the
 // route's voice chosen by the mouse, kept for the next trains till the

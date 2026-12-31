@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The consist editor's data of a car (docs/consist-editor.md, stage 3): a
 // car's fields read by the description, changed, taken back and kept in a
 // project's companion; the rest of the companion stays to the letter; the

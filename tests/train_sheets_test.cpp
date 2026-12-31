@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // What a dispatcher's console is told of a train's cars and locomotives
 // (server/train_sheets.hpp, signalling/train_papers.hpp): what is read off the
 // cars' files, what a dispatcher writes over it, the locomotives' runs, and

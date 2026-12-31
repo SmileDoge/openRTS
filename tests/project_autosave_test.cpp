@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The copies of what is not saved (project/autosave.hpp, docs/editor.md,
 // "Autosave"): whole or not there at all, two editors at once, one damaged in
 // every way, one older than the project's files, one of another version; the

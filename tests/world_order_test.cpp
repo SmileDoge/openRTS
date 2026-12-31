@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The world's step does not depend on the order its trains step in
 // (docs/net-protocol-v2.md, "State ownership" 4 and 6): the trains' junction
 // writes are queued and applied after the last train, in an order of their

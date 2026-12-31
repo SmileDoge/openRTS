@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The graph window's MCP tools (docs/graph-editor.md, "MCP"): the same
 // commands its canvas and its forms give, by names; whatever one call does
 // is one step of the graph's undo.

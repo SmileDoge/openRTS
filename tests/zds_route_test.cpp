@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // ZDSimulator route files (formats/zds_route) and the converter's layout of
 // them (tools/zds-convert): a small made-up route written here (no ZDS
 // content in the repository).

@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The map editor's Fill tool's texts in Russian (docs/editor.md, stage 8;
 // editor/src/fill_tools.cpp and its parts) and the Track tool's aids'
 // (editor/src/track_aids.cpp): the key is the English text as the code

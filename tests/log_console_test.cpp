@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The console's capture (viewer/src/log_console.hpp): std::cout's and
 // std::cerr's lines kept whole and marked by their words, written by
 // several threads at once; the numbering through a clear.

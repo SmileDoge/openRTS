@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Route electrification (docs/electrification.md): the .electrotype /
 // .electrodb parsers, the line under a car as RTS finds it (0x5B53A8), the
 // train's supply (0x503CE4), WorksOnLineVoltages and the keyboard driver

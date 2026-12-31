@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // A scenario train's timetable (simulation/timetable.hpp): its stops found
 // on the route as RTS finds them (the next pass of the station's platform,
 // NumSkipped passes left out, a train starting on a platform), the boarding

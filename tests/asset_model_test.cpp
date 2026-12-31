@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // openRTS's own model (docs/editor.md, 2.2): the .orc container, the MSTS
 // shape importer against the shape's own fields, a model through the
 // container and back, the import cache. With an RTS root: every .s of

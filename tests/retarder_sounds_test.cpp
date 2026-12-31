@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The track retarders' sound (viewer/src/retarder_sounds.hpp): RTS's
 // triggers 1..6 and openRTS's 7 from the setting and the cars braked, the
 // cars a retarder brakes and its variables, and openRTS's own script: its

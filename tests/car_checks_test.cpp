@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // What does not hold together in a car's data (docs/car-editor.md): each
 // check on a car made for it, a sound car with none, the curves its data
 // give. With an installation: every .wag and .eng of it, how many cars each

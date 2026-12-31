@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The rays' tables and cut-out masks (RayScene) filled by the loading
 // threads while the first traced frame is sent: all of it is there
 // afterwards. What was never written of a buffer or a layer is cleared by

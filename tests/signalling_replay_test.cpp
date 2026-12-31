@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The recordings of simulator sessions kept as regression tests
 // (tests/data/signalling/*.json5, docs/signalling-recordings.md): each is
 // played again on the simulator's line and must end in the state whose hash it

@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The ground drawn after the solid models and the cut-outs' depth
 // (ModelRenderer::render, `after_solids`; renderer::ground_after_models)
 // leaves the picture it leaves drawn before them: solid models before,

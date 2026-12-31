@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // A world tile's objects (formats/route_world): every kind takes its
 // QDirection, also those whose own fields come first (a level crossing, a
 // forest, a car spawner). Pavlovsk's rm_vorota2.s gates (LevelCr) had lost

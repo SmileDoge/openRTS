@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The train physics settings the start menu, the game's menu and the Train
 // window share (viewer/src/brake_settings_ui): derailment (2026-12-20) is on
 // by default and in both presets, not part of them (a preset chosen keeps

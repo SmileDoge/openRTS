@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // openRTS's braking sound (viewer/src/train_extra_sounds.hpp): an 11 kHz
 // recording's highs remade; a train braking to a stop squeals car by car,
 // its stop's moan begins to end with the stop and the squeak comes at the

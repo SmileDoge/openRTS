@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The retarders of a hump and the cars coming down to them (include/openrts/signalling/hump_ground.hpp).
 
 #include <openrts/signalling/hump_ground.hpp>

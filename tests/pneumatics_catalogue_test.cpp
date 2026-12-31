@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The catalogue of references of the component pneumatics (docs/pneumatics.md,
 // "The catalogue of references"): the norms', the books' and the testers'
 // figures, each within its tolerance or on the list of known differences

@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Level 2 for the freight distributor 483 (docs/pneumatics.md, "Level 2:
 // components"): on a stand whose brake pipe follows a programme, against
 // Krylov's (1983) and ПТО-2014's numbers. Pressures in MPa gauge, as the

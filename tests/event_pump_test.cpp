@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The frames going on while Windows holds a window in a loop of its own
 // (platform/event_pump.hpp): a hidden window whose procedure runs such a
 // loop as a drag does (WM_ENTERSIZEMOVE, its own GetMessage, then

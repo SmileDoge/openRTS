@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The surfaces the rays meet, shown (material views 11-13,
 // SceneEffects::show_hits; docs/ray-tracing.md, "The surface a ray
 // meets"): a ray from the eye through each pixel, what it meets as the

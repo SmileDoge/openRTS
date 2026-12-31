@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The interlocking (signalling/) on the simulator's line: routes found by
 // walking the track, locking and release under a train, refusals, the cancel's
 // time delay, responsible commands with their tokens, the invitation held by

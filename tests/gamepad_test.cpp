@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The gamepad as the keyboard and the mouse (viewer/src/gamepad): the
 // user's default on RTS's cab keys; A a tap a click, held the button down,
 // with the triggers the wheel alone (no click), with the right stick a

@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // openRTS's КЛУБ's electronic map (simulation/electronic_map) on Kuban's
 // route database: its station tracks placed on the track; a train coming up
 // to Албаши from Староминская with a track entered gets the map's target and

@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The morning's mist on the ground (renderer/ground_mist.hpp): patches a
 // metre or two high over the grass and in the hollows. Marched at half the
 // frame's size through the map of the ground to what the frame shows, then

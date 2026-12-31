@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 #ifdef OPENRTS_HAS_WGPU
 #include <openrts/renderer/gpu_pass_timer.hpp>
 #include <openrts/renderer/benchmark_overrides.hpp>

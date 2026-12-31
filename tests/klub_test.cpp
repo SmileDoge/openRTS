@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // openRTS's КЛУБ-У (simulation/klub.hpp, the replacement of Brakes.dll's,
 // docs/brakes-dll-replacement.md step 3): each rule as
 // the installed КЛУБ follows it. The whole of it is set against

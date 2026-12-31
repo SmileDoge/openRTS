@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The codes in the rails, section by section (openrts/signalling/coding.hpp).
 //   openrts_signalling_coding_test                 the table, and the function on the learning station
 //   openrts_signalling_coding_test <game folder>   on Kuban, in a zone openRTS signals: trains run through it, and what is

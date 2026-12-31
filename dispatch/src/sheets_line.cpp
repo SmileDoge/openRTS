@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The ДНЦ's line (sheets 20-24; include/openrts/dispatch/line.hpp): the
 // stations along the line and the stretches between them drawn from a
 // LineView, its legend, and a stretch's track before and after a change of

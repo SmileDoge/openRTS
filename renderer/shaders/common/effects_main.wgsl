@@ -1,3 +1,6 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
 
 @group(2) @binding(0) var<uniform> effects: Effects;
 @group(2) @binding(1) var shadow_map: texture_depth_2d_array;

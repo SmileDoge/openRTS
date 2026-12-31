@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The OBJ and FBX importers (docs/editor.md 3.1, assets/model_import.hpp) on
 // small models made here, no outside files: an OBJ with its MTL, the same FBX
 // written as binary and as text; their axes and units, normals, materials,

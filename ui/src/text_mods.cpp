@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Script mods in Russian (docs/mods-api.md): their manifests, loading and
 // errors (mods/src), the server's console (server/src/session.cpp). The
 // key is the English text as the code writes it (tr, trf), printf

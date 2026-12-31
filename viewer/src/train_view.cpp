@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 #ifdef OPENRTS_HAS_WGPU
 #include "train_view.hpp"
 #include <openrts/core/file_time.hpp>

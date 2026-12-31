@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The consoles' panels as data: blocks and the items of their rows drawn by
 // ImGui (include/openrts/dispatch/blocks.hpp).
 

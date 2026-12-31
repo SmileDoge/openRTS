@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The trains' cars' moves frame to frame (renderer::MovingCars, 2026-12-05):
 // a point on a car taken back to where it was the last frame, a car new this
 // frame or one put elsewhere not moved, the nearest cars kept, the box found.

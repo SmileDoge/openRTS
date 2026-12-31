@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The track scene built into a track database (docs/editor.md, stage 4,
 // part 6): a network laid in the editor (an alignment with transitions and
 // a grade, a turnout, a straight, a straight laid the other way, an

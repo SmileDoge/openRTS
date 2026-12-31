@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The signalling as the map's author sees it (include/openrts/signalling/author.hpp).
 
 #include <openrts/signalling/author.hpp>

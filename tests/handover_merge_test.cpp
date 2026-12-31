@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The handover (2026-11-30): the cars a player handed over go into our
 // train by their uids; their state over ours for those cars, their motion
 // staying ours; only their DLLs' states.

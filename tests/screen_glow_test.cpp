@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // A cab screen's text as a vacuum fluorescent display's (viewer/src/
 // screen_glow, the САВПЭ's: docs/savpe.md, "Its colour"): the font's dots in
 // the phosphor's colour, a halo for each glyph, both on the text's quads of

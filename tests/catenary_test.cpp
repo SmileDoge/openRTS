@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The overhead contact line (docs/editor.md, "Contact line"; track/catenary.hpp),
 // no window: the masts put along a way (spans by the radius, evenly, none
 // where it may not stand, one put by hand kept, a span too long told); the

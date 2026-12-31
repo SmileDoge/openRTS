@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // PBR stage 1's surfaces from RTS's data (renderer/pbr.hpp): every light
 // material a dielectric; LoShine and HiShine reflect fully, their highlight's
 // peak at normal incidence (GGX, Smith, Schlick, as shaders/common/pbr.wgsl) near the

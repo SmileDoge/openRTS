@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The way back after a broken connection (2026-12-20, docs/net.md
 // "Keep-alive and drops"): the viewer's NetRejoin against the server over
 // a link that stalls both ways; the server lets the silent player go, his

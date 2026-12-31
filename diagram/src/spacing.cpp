@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The rows between near neighbours (builder.hpp, SpacingGap): on a finished
 // layout, whoever drew it, the stretches where two tracks standing side by
 // side on the ground are drawn with a row between them and nothing on it.

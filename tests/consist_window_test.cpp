@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The consist editor's window (docs/consist-editor.md, stage 2) in an ImGui
 // of the test's own, with no window and no graphics: the mouse and the keys
 // are given to it as events. Rows chosen with Shift and Ctrl, a number typed

@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The group signals (signalling/group_signals.hpp; docs/native-signalling-implementation.md, "Group signals"): one mast
 // in a throat for several tracks that have none of their own that way. A made-up yard with one for shunting and a
 // station with one for trains: which tracks are its own, a route with the track it is left from picked, its switches

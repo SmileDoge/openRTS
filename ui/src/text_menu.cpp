@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The game's menu on Esc in Russian (viewer/src/game_menu.cpp) and the
 // graphics' short rows (viewer/src/graphics_quality.cpp). The key is the
 // English text as the code writes it (tr, trf), printf conversions kept in

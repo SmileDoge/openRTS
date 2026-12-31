@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Where a route is on the globe (formats/route_geo.hpp): the oblique
 // stereographic projection against EPSG's published example (Amersfoort /
 // RD New, Guidance Note 7-2, method 9809), there and back; a route tied by a

@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Laid out as EffectsUniform in scene_effects.cpp.
 struct Effects {
     cascades: array<mat4x4<f32>, 4>, // world -> shadow clip, per cascade

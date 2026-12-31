@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The map editor's pictures of a material (assets/material_preview.hpp,
 // docs/editor.md 3.1, "Materials of their own"), made on the processor: the
 // ball in its studio, the part of a model a ray meets first, that part with

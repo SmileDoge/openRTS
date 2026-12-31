@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // openRTS's САВПЭ, stage 1 (simulation/savpe.hpp): a line's voices read from
 // a САВПЭ script's timetables, both ways the installed one makes them (of
 // parts, of whole phrases), and the stops given the line that fits them;

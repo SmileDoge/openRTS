@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Opacity micromaps' baking (renderer/opacity_micromap.hpp): the bird-curve
 // micro-triangles tile the triangle once each, and a micro-triangle said
 // opaque or transparent is so at every point of it.

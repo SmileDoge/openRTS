@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Stage 4 of the mods' API (docs/mods-api.md §6.3, §6.4): the world's
 // objects (a scene of the session's; at a player the server's he was sent
 // and his own view objects beside them), their components (the engine's

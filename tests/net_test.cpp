@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The RTS wire format, package names, the startup snapshot, the packages of
 // a game in play and a connection to a fake RTS server on the loopback
 // (docs/net.md). With a game folder: RTS/multdata, the snapshot the client

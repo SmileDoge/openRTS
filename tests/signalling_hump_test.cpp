@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The hump yards (signalling/hump_data.hpp, hump.hpp; docs/native-signalling-implementation.md, "The hump"): a made-up
 // station with two approach tracks and four yard tracks. What is found on it by the rule, the hump signal, its fast
 // switches, cars rolled over it by a program (its queue, «00», «Замена», a cut that catches up, one that stops), the

@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // A train's cars made ready before the train is built (mods/train_spawn.hpp,
 // docs/mods-api.md §6.5): the one way of the server (GameServer::add_train)
 // and of single player (GameModWorld::spawn, which the game's TrainView

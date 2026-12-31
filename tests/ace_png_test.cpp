@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // openrts-ace's formats: PNG read and written (palette with tRNS, 16-bit
 // grey, interlaced), ACE written in each kind and read back by the game's own
 // reader (structured exactly, DXT1 closely, its mask, the file's mipmaps).

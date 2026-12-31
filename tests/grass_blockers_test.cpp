@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The grass's blockers (renderer::GrassBlockers, docs/grass.md): which
 // points a box covers, and the sums the grass compares to grow again only
 // where the boxes changed (a model loaded near the eye).

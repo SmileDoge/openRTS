@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The works (docs/cargo.md, "Works"): the file, the works set up on a
 // made-up station, what comes off a car and onto it, the work itself, the
 // open stores beside them, a game told of it all. With an installation:

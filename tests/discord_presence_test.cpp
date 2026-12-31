@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Discord's Rich Presence (platform/discord_presence): the SET_ACTIVITY JSON,
 // and on Windows a talk with a stand-in for the Discord client on a pipe of
 // its own: the handshake, an activity once READY, the latest of quick

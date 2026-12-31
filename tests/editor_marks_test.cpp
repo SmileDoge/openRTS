@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The map editor's layers of marks and lines (docs/editor.md 3.4) out of
 // .gpx and .kml files: a known latitude and longitude on its terrain tile
 // and metres, by a point of the project's own and by MSTS's map; the lines

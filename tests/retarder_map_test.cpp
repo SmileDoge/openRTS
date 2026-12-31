@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The track map's retarder layer (trackmap/track_map.hpp), with ImGui and no
 // window: a retarder's point picked under the cursor (a train over it wins
 // unless the cursor is right on its mark), a left drag up setting it

@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // A side mirror's glass (renderer/side_mirrors.hpp): its image, drawn from
 // the eye mirrored in the reflecting plane, laid on the glass where the eye's
 // ray through each pixel meets that plane (mirror_uv).

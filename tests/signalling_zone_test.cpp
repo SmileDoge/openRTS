@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The signals of a zone lit by the interlocking (server/src/signalling_lights.hpp, docs/signalling-file.md) on Kuban:
 // two stations and the stretch between them by a file made here for the installed map, as an author's mod would have it.
 //

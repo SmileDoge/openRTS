@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The exhausts' smoke (viewer/src/smoke_puffs.hpp, 2026-12-25) against the
 // plain form it was until then, kept here: every puff drawn is the same to
 // the bit, in the same order, whatever the frames, the wind and the trains

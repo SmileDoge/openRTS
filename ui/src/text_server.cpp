@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The server's messages and its log in Russian (server/src/game_server.cpp:
 // the log lines, the answers to the dispatcher's and the players' requests,
 // the routes' reasons): the key is the English text as the code writes it

@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Auto exposure (PBR stage 3, renderer/auto_exposure.hpp) on a headless
 // device: a frame of one known luminance measures as its log2, gives the
 // factor the formula says (the key: 1; darker: up to the limit; brighter:

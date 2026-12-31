@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The crossings (builder.hpp): where pieces cross on site (a diamond, an
 // overpass: they cross in the plan) and where they cross on the diagram;
 // a crossing on the diagram that is not on site is an extra one, pieces

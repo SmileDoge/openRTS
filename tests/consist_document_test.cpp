@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The consist editor's document (docs/consist-editor.md, stages 1 and 2): a
 // .con kept whole. Unchanged it is written back byte for byte; a car added,
 // removed, moved, copied or turned changes only that car's text, a setting

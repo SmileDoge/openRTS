@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Raindrops and snow on a cab's glass, not on labels laid over its walls
 // (renderer::lies_on_surface, formats::shows_through): which triangles of a
 // large translucent primitive vote on whether it lies on an opaque surface.

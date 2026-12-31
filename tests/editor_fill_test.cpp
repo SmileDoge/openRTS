@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The map editor's Fill tool (docs/editor.md, stage 8; assets/scatter.hpp,
 // editor/src/scatter.hpp, editor/src/fill_tools.hpp): the scattered
 // instances' files (a source read and written, the built file, the

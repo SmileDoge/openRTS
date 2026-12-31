@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // openrts-path-check <installation root> <route> <consist> [path...] [--seconds N] [--together] [--following M] [--mount <folder|zip>]
 // openrts-path-check <installation root> <route> x --replan      (plan every path from its ends, compare)
 // openrts-path-check <installation root> <route> x --junction N  (a junction, its tracks and their signals)

@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // A locomotive with a cab at each end in one cab shape (the ЭП20: headlight
 // switches 25 and 225, both on H and G, CHECKDISTANCEONPRESS, 2 m): a key
 // works the desk the engineer is at, the other end's switch stays

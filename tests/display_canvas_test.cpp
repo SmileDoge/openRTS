@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // A train display's canvas (docs/train-displays.md, "The canvas"): the
 // commands' checks (formats/display_canvas.hpp), their carrying out into
 // triangles and texts (viewer/src/display_canvas), and a display's Luau

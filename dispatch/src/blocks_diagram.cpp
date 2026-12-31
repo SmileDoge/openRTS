@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // A diagram as a block, and what is drawn over it: frames around objects,
 // numbered marks, notes, labels with leaders, dimmed areas, the pointer
 // (include/openrts/dispatch/blocks.hpp).

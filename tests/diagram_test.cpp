@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The station diagram (diagram/): Берёзово's layout read from its JSON5,
 // a route setting its switches, and the drawing reporting a click on a
 // signal through ImGui's own events, with no window (no backend: the frame

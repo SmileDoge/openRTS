@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // "Why does it show that" (openrts/signalling/explain.hpp): for every reason a route is refused, waits or keeps its
 // signal closed by, and for every reason a block signal is closed, the right one is named with the right object, in
 // the World and on a console that has the state alone; and on every tick, of these worlds and of the recordings, all

@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // A project's consists and cars' data in its built route (docs/editor.md,
 // 2.3; docs/consist-editor.md): Trains/ carried into it and out of it again,
 // nothing of the installation changed, a consist whose car is nowhere told

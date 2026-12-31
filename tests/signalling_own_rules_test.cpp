@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // What the map's author says of single routes and tracks, and his bans (signalling/author_rules.hpp,
 // Infrastructure::author): found on a line, in the interlocking, in a console's text of the line; a ban keeps a signal
 // closed and does nothing else; the edits set and taken off, asked about when the map has changed under them.

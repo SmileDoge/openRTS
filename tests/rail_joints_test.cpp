@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The rail joints along the track (simulation/rail_joints): RTS's layout as
 // before, openRTS's jointed track every 25 m and welded strings with
 // equalizing spans of two or three 12.5 m rails, the same for a node every

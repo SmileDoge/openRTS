@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // openrts-signal-check <installation root> [route...] [--asm <file>] [--dump <file>] [--run [consist]]
 //
 // For each route (all routes by default): reads sigcfg.dat, compiles its

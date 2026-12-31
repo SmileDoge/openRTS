@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Brake distributors (simulation/distributor.hpp, docs/scripting.md): the
 // built-in ones on the test stand behave as a ВР should; the Luau copy of
 // the 292 (sdk/luau/vr292.luau) gives what the built-in one gives; Luau's

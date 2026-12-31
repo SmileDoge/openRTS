@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // What a signal shows (signalling/data/cis/aspects.json5, signalling/rules/): the table against the code it was
 // written from (signalling_aspects_before.hpp), which stays beside it until the two have been compared.
 //

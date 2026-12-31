@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Cab keys held down (viewer/src/key_repeat): a press at once, again once
 // per key delay while held, nothing after the release; the press's
 // modifiers kept; two keys each on their own.

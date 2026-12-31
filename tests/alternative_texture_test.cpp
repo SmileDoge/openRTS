@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Night and seasonal textures (ESD_Alternative_Texture) and scenery lamps
 // (ESD_LightSources): the folder rule, the .sd reader, and with an installed
 // Kuban_RTS (argument: the installation) a lamp's images by night and day.

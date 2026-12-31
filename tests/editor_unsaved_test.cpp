@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // What is not saved is asked about before the map editor lets it go
 // (editor/src/host.cpp, let_go): the project closed, another one opened from
 // the recent ones or made, the editor started again on the project's route.

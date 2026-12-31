@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The main lines through a station (builder_work.hpp, main_lines): what a
 // dispatcher's diagram draws straight from one side to the other, the rest
 // of the station round them (a dispatcher among the testers, 2026-12-27:

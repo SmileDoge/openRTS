@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // SHA-1 as FIPS 180-4 writes it (sha1.hpp).
 
 #include <openrts/core/sha1.hpp>

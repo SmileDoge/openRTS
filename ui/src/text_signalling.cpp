@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The interlocking's and the simulator's texts (signalling/): the commands'
 // names, the refusals' reasons, the journal's lines, the files' errors, and
 // the АРМ simulator's windows (dispatch/src/desk*.cpp, arm/src/sim*.cpp).

@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Collapsed windows as wide as their title (ui/layout.hpp,
 // narrow_collapsed_windows; testers 2026-12-22), with ImGui and no window:
 // a 600 px window collapsed shrinks to its title, opened again it is 600 px;

@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Fences (docs/editor.md, "Fences"; track/fence.hpp), no window: the posts
 // evenly apart, at every corner and at both sides of a gate; the line by
 // its points and beside the track; its mesh: panels from post to post with

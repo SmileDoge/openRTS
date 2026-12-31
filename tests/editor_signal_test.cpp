@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The map editor's signals (docs/editor.md, 2026-12-28): placed by a click,
 // their letter typed at once, the next one's offered; their flags, default
 // aspect and shape, for one and for several; a head's type out of those that

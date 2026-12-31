@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Which of a project's files use which (docs/editor.md, "Asset
 // references"): the references in every kind of file, where each leads,
 // both ways round, names with blanks, Cyrillic letters, another case and

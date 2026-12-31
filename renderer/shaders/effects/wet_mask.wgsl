@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // How wet each pixel's place is (renderer/wet_places.hpp), from the camera's
 // depth, before the scene: x wet, y how smooth the water on it stands (1 a
 // puddle) and how much of a bed of stones it lies on, zw the tilt of a

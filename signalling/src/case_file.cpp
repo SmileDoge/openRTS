@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // A case's file and the consoles' messages about the cases (include/openrts/signalling/case_file.hpp).
 
 #include <openrts/signalling/case_file.hpp>

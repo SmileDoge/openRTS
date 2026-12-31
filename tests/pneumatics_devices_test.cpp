@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // openRTS's pneumatics, level 2 of docs/pneumatics.md's test plan, the
 // devices: the driver's valve 395 on the stand of the norms (a 20 l УР, a
 // 55 l reservoir for the brake pipe, [К] pp. 304-305) against the norms and

@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // cull_spheres (renderer/sphere_cull.hpp) against the plain tests it stands
 // for, sphere by sphere: the draw distance over the ground, the frustum,
 // the near ones out of view; random scenes, every count's remainder of four.

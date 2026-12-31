@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // A car loaded from the start (docs/cargo.md, "Loaded from the start"): a
 // consist's FreightAnim that names a cargo becomes the car's ordinary load,
 // worked at the pickups; one that names none stays fastened. And the loads a

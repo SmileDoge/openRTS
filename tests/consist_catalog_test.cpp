@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The consist editor's catalogue of cars (docs/consist-editor.md, "The
 // catalogue"; editor/consist_catalog.hpp), with no window: every car's
 // section from what its file says, the search by the file's name, the

@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The history of a line (include/openrts/signalling/history.hpp): what is kept is played again to the
 // same state byte for byte.
 //

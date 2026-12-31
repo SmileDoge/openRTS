@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The hump's printed sheets (dispatch/hump_sheets.hpp) with made-up cars: nothing lies over anything else or over the
 // page's edge, every column has its own, a cut goes to the next page whole, what is not known is left empty; the marks
 // of a car; the PDF; the same page drawn by Windows on a picture. With a folder given the sheets are left there.

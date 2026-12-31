@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // All that a signal head can show (include/openrts/simulation/signal_outcomes.hpp).
 
 #include <openrts/simulation/signal_outcomes.hpp>

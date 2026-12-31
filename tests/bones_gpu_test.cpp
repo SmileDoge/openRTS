@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Models held by bones on the video card (docs/animation.md): a figure drawn
 // by its bones beside the same figure whose vertices were put there here, in
 // both renderers. Once a graphics API: where the first instance of a draw or

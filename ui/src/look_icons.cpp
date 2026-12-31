@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The map editor's icons (openrts/ui/look.hpp): openRTS's own, each drawn
 // here as strokes and fills on a 16 x 16 grid and rasterized at the font's
 // size into its atlas, as glyphs from U+E000 on. No icon font is shipped.

@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The Russian of the map editor's contact lines (editor/src/catenary_tools.cpp,
 // catenary_masts.cpp, track/catenary.hpp, track/catenary_lay.hpp).
 

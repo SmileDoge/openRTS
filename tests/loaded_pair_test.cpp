@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // A car's weight limit from its loaded pair (docs/cargo.md, "A car's weight
 // limit"): the pair's name and load, read from the cars' files; a tank filled
 // at a rack up to it; MaximumWeight before it; no pair and a pair that is not

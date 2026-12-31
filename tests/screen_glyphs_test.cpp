@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Characters a screen's font lacks (viewer/src/screen_glyphs): look-alikes,
 // and I and V put together from Т, Н and Х, on a 5 x 7 dot font drawn here
 // and, with an installation (argument), on the КЛУБ font of the 2ТЭ10's cab.

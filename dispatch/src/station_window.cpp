@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // АРМ ДСП: the station window (screen 01): its toolbar, the strip of what
 // the console waits for, the diagram with the live state and what is drawn
 // over it, the stretches' cells under it and the legend line.

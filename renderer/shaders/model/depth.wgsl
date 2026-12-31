@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Depth only (SceneEffects: the shadow cascades and the camera's pre-pass):
 // the instance's placement as the shading paths have it, the view-projection
 // of the pass by a dynamic offset; alpha-tested primitives cut out at 0.5,

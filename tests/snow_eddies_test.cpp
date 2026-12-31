@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The wind's eddies for the snow (renderer::eddy_noise): the air neither
 // gathers nor thins (no divergence, so the flakes do not clump), its mean
 // square 1, smooth from texel to texel, fitting the 8 bits it is kept in,

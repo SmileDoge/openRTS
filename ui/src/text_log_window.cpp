@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The game's log in Russian: the window, the start, the graphics (viewer/src/window_viewer.cpp, main.cpp, dlss_upscaler.cpp, vr_session.cpp, graphics_presets_ui.cpp, viewer_state.cpp). The key is the English text as the
 // code writes it (tr, trf), printf conversions kept in their order.
 

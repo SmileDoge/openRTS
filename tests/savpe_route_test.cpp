@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // openRTS's САВПЭ and a path edited while it works (docs/savpe.md): its
 // stops are the path's as it is now, whatever address its route lies at
 // (testers 2026-12-25: a path extended point by point kept the stops of

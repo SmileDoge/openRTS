@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // openrts-dllhost32 end to end with the fake locomotive DLL
 // (dllhost/test/fake_loco.cpp): setup, entering a cab with a multiple-unit
 // group, steps, CanSwitch / Switched, sounds and DLL messages.

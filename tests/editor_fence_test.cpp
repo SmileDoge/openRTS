@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The editor's fences (docs/editor.md, "Fences";
 // editor/src/fence_tools.hpp) in a project, no window: one by points and one
 // along the track, shown as it will stand while it is drawn, dropped with

@@ -1,3 +1,7 @@
+// openRTS: https://github.com/SmileDoge/openRTS
+// Copyright (C) 2026 SmileDoge and openRTS contributors
+// SPDX-License-Identifier: GPL-3.0-only
+
 // The map editor's shell (docs/editor.md, stage 1): a window point in the
 // game panel's coordinates, the steady size of the game's target, and the
 // MCP server: its JSON-RPC answers (both protocol eras), the token, the
