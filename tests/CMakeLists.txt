@@ -1985,6 +1985,13 @@ if(TARGET openrts_editor)
     target_link_libraries(openrts_editor_track_parts_test PRIVATE openrts_editor openrts_track openrts_project openrts_assets openrts_formats openrts_scene openrts_core)
     target_include_directories(openrts_editor_track_parts_test PRIVATE ${PROJECT_SOURCE_DIR}/editor/src)
     add_test(NAME openrts.editor_track_parts COMMAND openrts_editor_track_parts_test)
+    # The ground's covers (docs/editor.md 3.3): a new project's grid, a
+    # picture that becomes a cover, a tile filled.
+    add_executable(openrts_editor_ground_covers_test editor_ground_covers_test.cpp)
+    openrts_configure_target(openrts_editor_ground_covers_test)
+    target_link_libraries(openrts_editor_ground_covers_test PRIVATE openrts_editor openrts_project openrts_assets openrts_formats openrts_scene openrts_core)
+    target_include_directories(openrts_editor_ground_covers_test PRIVATE ${PROJECT_SOURCE_DIR}/editor/src)
+    add_test(NAME openrts.editor_ground_covers COMMAND openrts_editor_ground_covers_test)
 endif()
 
 add_executable(openrts_moving_cars_test moving_cars_test.cpp)

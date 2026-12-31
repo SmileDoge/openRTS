@@ -604,7 +604,7 @@ length and cut step from the model's description.
   project.json5   name, route id, first tile, mounts (ORTSAddMountRoutePath), where to build, converted_from, folders for dropped files by type, new_ground
   Scenes/         route.scene.json5, tiles/<x>_<z>.scene.json5, (stage 4) track.scene.json5
   Content/        what ROUTES/<id>/ holds: SHAPES, TEXTURES (+seasons/NIGHT), TERRTEX, ENVFILES, SOUND, MATERIALS,
-                  own Models/, Textures/, raw MSTS data (TDB, tsection.dat, sigcfg/sigscr, PATHS, ACTIVITIES, TILES …)
+                  own Models/, Textures/, Ground/ (the ground's covers, 3.3), raw MSTS data (TDB, tsection.dat, sigcfg/sigscr, PATHS, ACTIVITIES, TILES …)
   Trains/         the project's consists and its cars' data, in folders as the game's TRAINS ("The project's consists and cars", below)
   Terrain/        stage 3        Overlays/  the editor's only
   Trash/          removed tiles' files (3.3), not built
@@ -1863,6 +1863,37 @@ with it). Before, new tiles came only from a heightmap's import.
   tiles there, the removed ones gone, the trash listed, put back refused
   over a made tile, then put back after removing it (the converted tile's
   `.t` and `_y.raw` back in `Content/TILES`); delete for good.
+
+**Built 2026-12-31 (covers, the first ground):**
+- **The covers' folder**, `Content/Ground` (`Project::ground()`, the drop
+  folder `ground`), made with a project; an older project gets it with its
+  first cover. A picture put there is a cover at once: its
+  `<name>.material.json5` is written beside it (the picture, roughness
+  0.9, no metal) and built; a set by its names (`moss_color.png`,
+  `moss_normal.png`) is one cover. PNG, JPG, TGA, BMP, ACE.
+- **The Paint brush** (`editor/ground_covers.*`) shows what it paints
+  with: the cover's picture, name and metres a repeat, then the covers
+  as tiles: the folder's, TERRTEX's materials, those the ground has from
+  elsewhere, all the project's materials by a tick box. "Add a
+  picture..." or pictures let go on the window (or on the picture of the
+  world while painting) are copied into the folder: one step of the undo.
+  A material dragged from the Materials window is taken too. The tool's
+  line names the cover.
+- **"Fill tile X, Z"** covers the tile in the middle of the view (looking
+  far off, the one the camera is over) all over, one step; its heights,
+  water and holes stay; its edge is drawn green while the button is under
+  the mouse.
+- **A new project's ground** is no longer empty: its start tile flat under
+  a grid drawn by the program (`Ground/grid.*`: squares of 10 m, lines
+  each metre), the same grid `new_ground` for "Add ground". Relief from
+  geodata takes the place of that tile while nothing was done to it.
+  Older projects are not touched.
+- **MCP:** `terrain_covers` (the list; `add`, `choose`, `all`),
+  `terrain_fill` (a tile, a cover, its repeat). Tests:
+  `editor_ground_covers`.
+- A layer's own roughness and occlusion maps are not read by the ground
+  (its shader takes the colour, the normals and one packed ORM map), so a
+  set's separate ones are left out.
 
 ### 3.4 Map overlays (the editor's only, never built into a route)
 
@@ -4998,6 +5029,11 @@ track; players' suggestion):**
   track (within 10 m) with its offset. One movement is one step of the
   undo, the joints with it.
 - **Scale** is not for track: there is one gauge. The tool's line says so.
+- **The chosen track** is outlined along its ballast, a line at each edge
+  and one across each end (the active one yellow, the others blue), not by
+  its model's box: of a line of several tracks and of a switch the edges
+  all round. Its points are as close as the curve asks; far off, where the
+  edges are one line, the axis alone (`editor/src/track_outline.*`).
 - **MCP:** `track_parts`, `track_part_edit`, `track_take_apart`,
   `track_put_together`, `track_move` (objects, east, up, north, turn,
   about, magnet).
@@ -5456,7 +5492,7 @@ by stage 3 (when the tools edit):
   rewritten), `assets_moved_outside` (files moved in Explorer),
   `assets_view` (what the "Assets" window shows), `asset_reimport`,
   `build_route`, `route_convert`, `asset_picture`; (2026-12-25)
-  `pack_route` (the built route to `<id>.zip`), `project_new` (an empty
+  `pack_route` (the built route to `<id>.zip`), `project_new` (a new
   project, opened), `project_recover` (2.6), `materials_list`, `material_read`, `material_edit`,
   `material_apply`, `material_drop` (3.1), `asset_import`,
   `asset_import_settings` (2.3);
@@ -5469,7 +5505,8 @@ by stage 3 (when the tools edit):
     `terrain_stroke` (every brush, painting too), `terrain_import`,
     `terrain_overlay`; (2026-12-20) `terrain_add_tiles`,
     `terrain_remove_tile`, `terrain_trash`, `terrain_trash_restore`,
-    `terrain_trash_delete`, `terrain_new_ground`; (2026-12-21)
+    `terrain_trash_delete`, `terrain_new_ground`; (2026-12-31)
+    `terrain_covers`, `terrain_fill`; (2026-12-21)
     `terrain_geodata` (stage 7); (2026-12-27) `terrain_overlay` with layers
     of marks and lines (3.4);
 - stage 4: connectors near a point, a section to a connector, a free

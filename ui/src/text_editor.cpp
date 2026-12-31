@@ -470,7 +470,7 @@ constexpr TextPair texts[] = {
     {"Set a height", "Задать высоту"},
     {"Noise", "Шум"},
     {"Ramp", "Уклон"},
-    {"Paint a layer", "Рисовать слоем"},
+    {"Paint a layer", "Покрытие"},
     {"Holes", "Дыры"},
     {"Smooth (an S)", "Плавный (S-кривая)"},
     {"Linear", "Линейный"},

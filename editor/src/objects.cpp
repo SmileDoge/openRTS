@@ -19,6 +19,7 @@
 #include <openrts/track/fence.hpp>
 #include <openrts/track/platform_body.hpp>
 #include <openrts/track/road.hpp>
+#include <openrts/track/placements.hpp>
 #include <openrts/ui/game_view.hpp>
 #include <openrts/ui/layout.hpp>
 #include <openrts/ui/look.hpp>
@@ -658,8 +659,8 @@ void ObjectsEditor::draw_gizmo(const ImVec2 pos, const ImVec2 size, const ImGuiI
         const glm::dvec3 way = glm::dvec3{glm::vec3{change * glm::vec4{0.0f, 0.0f, 1.0f, 0.0f}}};
         // (To a tenth of a millimetre: the gizmo's floats are not the numbers meant.)
         const TrackMove::Motion wanted{from + origin, glm::round((to - from) * 1e4) / 1e4, operation == ImGuizmo::TRANSLATE ? 0.0 : std::atan2(way.x, way.z)};
-        const double near = glm::length(glm::dvec3{to} - glm::dvec3{camera.eye}) * 2.0 * std::tan(camera.fov * 0.5) / size.y;
-        const auto done = track_move_->put(world_, wanted, io.KeyCtrl ? std::nullopt : std::optional(near));
+        const double metres_a_pixel = glm::length(glm::dvec3{to} - glm::dvec3{camera.eye}) * 2.0 * std::tan(camera.fov * 0.5) / size.y;
+        const auto done = track_move_->put(world_, wanted, io.KeyCtrl ? std::nullopt : std::optional(metres_a_pixel));
         change = glm::mat4_cast(glm::angleAxis(static_cast<float>(done.turn), glm::vec3{0.0f, 1.0f, 0.0f}));
         const glm::vec3 about{from};
         change[3] = glm::vec4{about + glm::vec3{done.by} - glm::vec3{change * glm::vec4{about, 0.0f}}, 1.0f};
@@ -1502,7 +1503,8 @@ std::vector<ObjectMark> ObjectsEditor::marks() {
                 ObjectMark mark;
                 mark.pose = *pose;
                 mark.active = is_active;
-                mark.framed = object->get<scene::Block>() != nullptr; // (BlockTools::draw_chosen)
+                // (BlockTools::draw_chosen, TrackOutline)
+                mark.framed = object->get<scene::Block>() != nullptr || (k.scene.track && track::is_track_object(*object));
                 (void)in_game(mark, k);
                 out.push_back(mark);
             }

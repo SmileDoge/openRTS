@@ -809,7 +809,7 @@ void own_folders_checks(const fs::path& work) {
     const std::vector<std::tuple<std::string, std::string, std::string, std::string>> moves{
         {"Scenes", "Old", "Scenes/route.scene.json5 > Old/route.scene.json5\nScenes/" + scene_name + " > Old/" + scene_name + "\nScenes/флаг.s > Old/флаг.s\n",
          "Scenes/tiles/two.scene.json5 1\nTerrain/0_0.terrain.json5 1\n"},
-        {"Terrain", "Ground", "Terrain/0_0.terrain.json5 > Ground/0_0.terrain.json5\n", ""},
+        {"Terrain", "Land", "Terrain/0_0.terrain.json5 > Land/0_0.terrain.json5\n", ""},
         {"Scatter", "Forests", "Scatter/" + scatter_name + " > Forests/" + scatter_name + "\n", ""},
         {"project.json5", "notes.json5", "project.json5 > notes.json5\n", ""},
         {"Scenes/флаг.s", "SHAPES/флаг.s", "Scenes/флаг.s > SHAPES/флаг.s\n", "Scenes/tiles/two.scene.json5 1\nTerrain/0_0.terrain.json5 1\n"}};
@@ -853,7 +853,7 @@ void own_folders_checks(const fs::path& work) {
             if (!killed) break;
         }
         fs::remove_all(c / path("Old")); // an empty folder of a killed one may stay
-        fs::remove_all(c / path("Ground"));
+        fs::remove_all(c / path("Land"));
         expect_same(was, p.root, from + " killed and put back");
     }
     // Into them no new name: they would be taken for the project's own.

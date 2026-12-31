@@ -681,9 +681,9 @@ void TrackParts::draw_in_picture(const ImVec2 pos, const ImVec2 size) {
     const track::Profile heights(line.heights);
     // Where the parts meet.
     const auto tick = [&](const double s, const ImU32 colour, const float thick) {
-        const double near = 0.5;
+        const double reach = 0.5;
         const auto at = line_point(line, heights, s);
-        const auto a = line_point(line, heights, (std::max)(0.0, s - near)), b = line_point(line, heights, (std::min)(line.length, s + near));
+        const auto a = line_point(line, heights, (std::max)(0.0, s - reach)), b = line_point(line, heights, (std::min)(line.length, s + reach));
         const auto way = glm::dvec2{b.x - a.x, b.z - a.z};
         const double length = glm::length(way);
         if (!(length > 0.0)) return;

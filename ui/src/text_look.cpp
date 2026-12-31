@@ -46,7 +46,7 @@ constexpr TextPair texts[] = {
     {"The folder for the project", "Папка для проекта"},
     {"The project's folder", "Папка проекта"},
     {"The ground here has no cover (grey): the \"Paint a layer\" brush lays a material.",
-     "Земля здесь без покрытия (серая): кисть «Рисовать слоем» кладёт материал."},
+     "Земля здесь без покрытия (серая): кисть «Покрытие» кладёт материал."},
     {"the folder is not found", "папка не найдена"},
     {"project.json5 does not read", "project.json5 не читается"},
     {"just now", "только что"},

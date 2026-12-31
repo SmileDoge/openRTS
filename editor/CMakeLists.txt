@@ -43,6 +43,7 @@ add_library(openrts_editor STATIC
     src/prefab_ui.cpp
     src/terrain_edit.cpp
     src/terrain_tools.cpp
+    src/ground_covers.cpp
     src/terrain_geodata.cpp
     src/dem.cpp
     src/track_tools.cpp
@@ -80,6 +81,7 @@ add_library(openrts_editor STATIC
     src/fill_row.cpp
     src/track_aids.cpp
     src/track_move.cpp
+    src/track_outline.cpp
     src/track_parts.cpp
     src/fill_tools.cpp)
 openrts_configure_target(openrts_editor)

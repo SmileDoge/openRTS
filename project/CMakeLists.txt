@@ -5,6 +5,7 @@ add_library(openrts_project STATIC
     src/build.cpp
     src/file_lock.cpp
     src/files.cpp
+    src/first_ground.cpp
     src/materials.cpp
     src/move.cpp
     src/project.cpp

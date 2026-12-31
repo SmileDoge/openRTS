@@ -21,10 +21,12 @@
 #include <cstdint>
 #include <deque>
 #include <filesystem>
+#include <functional>
 #include <future>
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -36,6 +38,8 @@ struct ImportFrame {
     ProjectWork* work = nullptr;
     World* world = nullptr;
     std::string assets_folder; // the one of Content/ open in "Assets"
+    // A window (by its name) that takes files let go on it itself: true, taken.
+    std::function<bool(std::string_view window, const std::vector<std::filesystem::path>& files)> take;
 };
 
 class AssetImport {

@@ -1187,7 +1187,7 @@ void TrackAids::take_beside_of(const std::vector<ObjectKey>& tracks) {
     const auto& first = along->objects.front();
     beside_start_ = track::TrackSpot{first.object, 0, first.against ? first.to - first.from : 0.0};
     beside_run_ = track_run(*track_scene(), frame_.world->track_pieces(), *beside_start_, (std::max)(row_track_run, line.length + 100.0));
-    if (const auto near = beside_run_.nearest({end.x, end.y}); near && near->second <= 0.05) beside_end_ = near->first;
+    if (const auto at_end = beside_run_.nearest({end.x, end.y}); at_end && at_end->second <= 0.05) beside_end_ = at_end->first;
 }
 
 void TrackAids::refresh() {

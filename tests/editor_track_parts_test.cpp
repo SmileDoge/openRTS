@@ -329,8 +329,8 @@ void in_world() {
             if (laid.object && laid.more.size() == 1) {
                 const auto one = track::track_path(*object_of(laid.object->id), 0, world.track_pieces());
                 const auto other = track::track_path(*object_of(laid.more[0].id), 0, world.track_pieces());
-                const auto near = track::nearest_on_path(*other, one->pose(one->length * 0.5).position);
-                check(near && std::abs(near->aside - 4.5) < 1e-3, "4.5 m apart in the curve: " + std::to_string(near ? near->aside : -1.0));
+                const auto beside = track::nearest_on_path(*other, one->pose(one->length * 0.5).position);
+                check(beside && std::abs(beside->aside - 4.5) < 1e-3, "4.5 m apart in the curve: " + std::to_string(beside ? beside->aside : -1.0));
             }
             world.undo().undo();
             check(count() == before, "undone: both");

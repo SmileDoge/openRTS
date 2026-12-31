@@ -22,6 +22,7 @@
 #include "track_tools.hpp"
 #include "track_aids.hpp"
 #include "track_move.hpp"
+#include "track_outline.hpp"
 #include "track_parts.hpp"
 #include "project_work.hpp"
 #include "start_screen.hpp"
@@ -374,6 +375,7 @@ struct Host::Impl {
     // Its aids: the ruler, a track beside, a curve between straights.
     TrackAids track_aids{track};
     TrackParts track_parts;
+    TrackOutline track_outline;
     TrackMove track_move;
     // Objects on the track (stage 5): signals.
     TrackObjectTools track_objects{track};
@@ -595,8 +597,9 @@ struct Host::Impl {
         endpoint->add_tool({
             .name = "project_new",
             .title = "Make a new project",
-            .description = "Makes an empty project and opens it, as File > New project does (docs/editor.md 2.2): name (its route's, as "
-                           "players see it), id (the built route's folder name: letters, digits, _ - .), folder (where the project's "
+            .description = "Makes a new project (its start tile flat under a grid of metres) and opens it, as File > New project does "
+                           "(docs/editor.md 2.2): name (its route's, as players see it), id (the built route's folder name: letters, "
+                           "digits, _ - .), folder (where the project's "
                            "folder <id> is made; default the projects folder). Refused while the open project has edits not saved "
                            "(objects_history save: another project closes its scenes). Then build_route, and open_project_route once "
                            "project.building is false: the editor starts again on the empty route.",
@@ -2459,6 +2462,7 @@ struct Host::Impl {
             block_edit.draw_in_picture(at, size, game_hovered && !putting, ImGui::GetItemID());
             objects.draw_in_picture(at, size, game_hovered && !putting && !consist.has_mouse() && !signalling.has_mouse() && !blocks.has_mouse());
             terrain.draw_in_picture(at, size, game_hovered);
+            track_outline.draw(objects.world(), frame.edit_camera, at, size);
             track.draw_in_picture(at, size, game_hovered && !track_aids.armed());
             track_aids.draw_in_picture(at, size, game_hovered);
             if (!track_aids.armed()) track_parts.draw_in_picture(at, size);
@@ -3430,7 +3434,8 @@ void Host::begin_frame(const FrameState& state) {
                            .bridge = &impl.standing,
                            .work = &impl.project,
                            .world = &impl.objects.world(),
-                           .assets_folder = impl.assets.source_folder});
+                           .assets_folder = impl.assets.source_folder,
+                           .take = [&impl](const std::string_view window, const std::vector<std::filesystem::path>& files) { return impl.terrain.take_files(window, files); }});
     // What came in, where "Assets" shows it.
     if (const auto imported = impl.from_disk.take_imported(); !imported.empty()) {
         impl.assets.source_folder = imported.substr(0, (std::min)(imported.rfind('/'), imported.size()));
@@ -3455,7 +3460,9 @@ void Host::begin_frame(const FrameState& state) {
                          .planted = [&impl](const std::int32_t tile_x, const std::int32_t tile_z) {
                              return impl.fill.field().standing(tile_x, tile_z);
                          },
-                         .over_map = [&impl](ImDrawList* list, const MapPicture& map) { impl.overlays.draw_on_map(list, map); }});
+                         .over_map = [&impl](ImDrawList* list, const MapPicture& map) { impl.overlays.draw_on_map(list, map); },
+                         .files_version = impl.project.files_version(),
+                         .build = [&impl](std::vector<project::Source> files) { impl.project.build(std::move(files)); }});
     impl.track.update({.frame = &impl.frame,
                        .bridge = &impl.bridge,
                        .project = impl.project.project() ? &*impl.project.project() : nullptr,

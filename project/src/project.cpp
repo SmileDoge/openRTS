@@ -355,7 +355,7 @@ std::optional<Project> create_project(const fs::path& folder, const std::string&
         error = utf8(folder) + ": a project is there already";
         return std::nullopt;
     }
-    for (const char* sub : {"Scenes/tiles", "Content/SHAPES", "Content/TEXTURES", "Content/Models", "Content/Textures", "Terrain", "Overlays",
+    for (const char* sub : {"Scenes/tiles", "Content/SHAPES", "Content/TEXTURES", "Content/Models", "Content/Textures", "Content/Ground", "Terrain", "Overlays",
                             "Library"}) {
         fs::create_directories(folder / sub, ec);
         if (ec) {
@@ -368,7 +368,7 @@ std::optional<Project> create_project(const fs::path& folder, const std::string&
     p.name = name.empty() ? id : name;
     p.id = id;
     p.drop_folders = {{"models", "Content/Models"},   {"textures", "Content/Textures"}, {"sounds", "Content/Sounds"},
-                      {"scripts", "Content/Scripts"}, {"other", "Content/Other"}};
+                      {"scripts", "Content/Scripts"}, {"other", "Content/Other"},     {"ground", "Content/Ground"}};
     write_file_atomically(folder / "Library" / ".gitignore", "*\n");
     write_file_atomically(folder / ".gitignore", "Library/\n");
     if (!save_project(p, error)) return std::nullopt;

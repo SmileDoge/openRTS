@@ -28,9 +28,13 @@ RTS route.
 
 - **Objects:** choose with a click, move, turn, delete; undo.
 - **Terrain:** openRTS's own terrain format. Brushes (raise, lower,
-  smooth, set the height, noise, slope, paint a layer, holes and more);
+  smooth, set the height, noise, slope, paint, holes and more);
   importing a height map; map underlays: your own image tied to
   coordinates, or an OpenStreetMap map.
+- **The ground's cover:** the "Paint a layer" brush shows the covers as
+  tiles. Drop your own picture into the window (or into the project's
+  `Content/Ground` folder): it is a cover at once. "Fill tile" covers a
+  whole tile. A new project starts on flat ground under a grid of metres.
 - **Track:** the "Track" tool: sections from the library (straights,
   curves, switches, crossovers) and free drawing. The **magnet** joins
   sections and turns a new one round so that it fits. Stretches by
