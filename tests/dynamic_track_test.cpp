@@ -1,5 +1,5 @@
 // openRTS: https://github.com/SmileDoge/openRTS
-// Copyright (C) 2026 SmileDoge and openRTS contributors
+// Copyright (C) 2026-2027 SmileDoge and openRTS contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
 // Dynamic track: a world file's Dyntrack read (formats/route_world) and a

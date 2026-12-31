@@ -1,5 +1,5 @@
 // openRTS: https://github.com/SmileDoge/openRTS
-// Copyright (C) 2026 SmileDoge and openRTS contributors
+// Copyright (C) 2026-2027 SmileDoge and openRTS contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
 // How wet each pixel's place is (renderer/wet_places.hpp), from the camera's

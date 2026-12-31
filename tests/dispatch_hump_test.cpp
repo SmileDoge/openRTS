@@ -1,5 +1,5 @@
 // openRTS: https://github.com/SmileDoge/openRTS
-// Copyright (C) 2026 SmileDoge and openRTS contributors
+// Copyright (C) 2026-2027 SmileDoge and openRTS contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
 // The hump yard's console without its windows (dispatch/hump_layout.hpp, SortingList of dispatch/hump_desk.hpp): the

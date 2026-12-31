@@ -1,5 +1,5 @@
 // openRTS: https://github.com/SmileDoge/openRTS
-// Copyright (C) 2026 SmileDoge and openRTS contributors
+// Copyright (C) 2026-2027 SmileDoge and openRTS contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
 // The budgets of openRTS's own Luau scripts (docs/scripting.md, "Budgets"):

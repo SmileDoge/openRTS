@@ -1,5 +1,5 @@
 // openRTS: https://github.com/SmileDoge/openRTS
-// Copyright (C) 2026 SmileDoge and openRTS contributors
+// Copyright (C) 2026-2027 SmileDoge and openRTS contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
 // An RTS scenario's events run (viewer/src/activity_view) on a made-up

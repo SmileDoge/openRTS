@@ -1,5 +1,5 @@
 // openRTS: https://github.com/SmileDoge/openRTS
-// Copyright (C) 2026 SmileDoge and openRTS contributors
+// Copyright (C) 2026-2027 SmileDoge and openRTS contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
 // The game's log in Russian: the train, its DLLs, sounds (viewer/src/train_view.cpp, trainplugin/src, audio/src). The key is the English text as the
