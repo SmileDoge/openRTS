@@ -286,6 +286,7 @@ struct RouteContent::Impl {
     // The editor's live tiles (set_live).
     bool live = false;
     std::map<TileKey, std::shared_ptr<const formats::WorldTile>> live_tiles;
+    std::map<TileKey, std::map<std::uint32_t, std::shared_ptr<const formats::StructureShape>>> live_structures; // by the UiD, told since the tile was set
     std::uint64_t revision = 0;
 
     // A live tile's WORLD name listed.
@@ -410,6 +411,7 @@ void RouteContent::set_live(const bool on) {
     if (impl_->live == on) return;
     impl_->live = on;
     if (!on) impl_->live_tiles.clear();
+    impl_->live_structures.clear();
     impl_->scanned = false;
     ++impl_->revision;
 }
@@ -418,10 +420,29 @@ void RouteContent::set_live_tile(const std::int32_t tile_x, const std::int32_t t
     const std::lock_guard lock(impl_->mutex);
     if (!impl_->live) return;
     impl_->scan();
+    impl_->live_structures.erase({tile_x, tile_z});
     if (tile) impl_->live_tiles[{tile_x, tile_z}] = std::move(tile);
     else impl_->live_tiles.erase({tile_x, tile_z});
     impl_->list_live();
     ++impl_->revision;
+}
+
+void RouteContent::set_live_structure(const std::int32_t tile_x, const std::int32_t tile_z, const std::uint32_t uid,
+                                      std::shared_ptr<const formats::StructureShape> shape) {
+    const std::lock_guard lock(impl_->mutex);
+    if (!impl_->live) return;
+    if (shape) impl_->live_structures[{tile_x, tile_z}][uid] = std::move(shape);
+    else if (const auto it = impl_->live_structures.find({tile_x, tile_z}); it != impl_->live_structures.end()) it->second.erase(uid);
+}
+
+std::shared_ptr<const formats::StructureShape> RouteContent::live_structure(const core::VirtualPath& world_file, const std::uint32_t uid) const {
+    const auto key = formats::parse_world_tile_name(world_file.filename());
+    if (!key) return nullptr;
+    const std::lock_guard lock(impl_->mutex);
+    const auto tile = impl_->live_structures.find(*key);
+    if (tile == impl_->live_structures.end()) return nullptr;
+    const auto it = tile->second.find(uid);
+    return it == tile->second.end() ? nullptr : it->second;
 }
 
 void RouteContent::clear_live() { set_live(false); }
@@ -469,6 +490,18 @@ std::map<RouteContent::TileKey, core::VirtualPath> RouteContent::world_tiles() c
     impl_->scan();
     impl_->check_track();
     return impl_->files;
+}
+
+std::set<RouteContent::TileKey> RouteContent::block_tiles() const {
+    std::set<TileKey> out;
+    const auto folder = impl_->route.resolve(std::string_view("Blocks"));
+    if (!folder) return out;
+    for (const auto& entry : impl_->vfs->list(*folder)) {
+        int x = 0, z = 0, end = 0;
+        const std::string name(entry.path.filename());
+        if (!entry.directory && std::sscanf(name.c_str(), "%d_%d_%*d.s.orc%n", &x, &z, &end) == 2 && end == static_cast<int>(name.size())) out.emplace(x, z);
+    }
+    return out;
 }
 
 std::optional<core::VirtualPath> RouteContent::world_tile_file(const std::int32_t tile_x, const std::int32_t tile_z) const {

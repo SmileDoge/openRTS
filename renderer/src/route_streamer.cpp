@@ -532,7 +532,10 @@ void RouteStreamer::apply(const std::span<const StreamedChange> changes) {
             impl.relocate(*made);
             made->shape = impl.shape_number(made->source_path);
         }
-        if (change.placement && generated(*change.placement) && made) impl.rebuilt.push_back(made->source_path);
+        // (A road, a platform, a fence or a block only moved: its model stays.)
+        const bool same_structure = made && made->structure && had != instances.end() && had->structure && had->source_path == made->source_path
+                                    && (had->structure == made->structure || (had->structure->hash != 0 && had->structure->hash == made->structure->hash));
+        if (change.placement && generated(*change.placement) && made && !same_structure) impl.rebuilt.push_back(made->source_path);
         if (had != instances.end() && had->structure) impl.changed_structures.push_back(had->position);
         if (made && made->structure) impl.changed_structures.push_back(made->position);
         if (had != instances.end() && made && had->source_path == made->source_path && had->kind == made->kind

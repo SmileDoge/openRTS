@@ -110,6 +110,8 @@ public:
     // A built route's track objects placed in a tile (above; none on a
     // route without a track scene).
     [[nodiscard]] std::vector<formats::WorldObjectPlacement> track_placements(std::int32_t tile_x, std::int32_t tile_z) const;
+    // The tiles whose blocks the build made into models (project/block_models.hpp).
+    [[nodiscard]] std::set<TileKey> block_tiles() const;
 
     // The editor's live world (docs/editor.md, 3.1): while it works on this
     // route's project, a tile set here is what every reader gets instead of
@@ -118,6 +120,11 @@ public:
     // revision() grew.
     void set_live(bool on);
     void set_live_tile(std::int32_t tile_x, std::int32_t tile_z, std::shared_ptr<const formats::WorldTile> tile);
+    // The shape of an object the game was told of before its tile is set (in
+    // the middle of a step of the editor's: something put, dragged), for the
+    // loader; null: none. Till the tile is set.
+    void set_live_structure(std::int32_t tile_x, std::int32_t tile_z, std::uint32_t uid, std::shared_ptr<const formats::StructureShape> shape);
+    [[nodiscard]] std::shared_ptr<const formats::StructureShape> live_structure(const core::VirtualPath& world_file, std::uint32_t uid) const;
     void clear_live();
     [[nodiscard]] bool live() const;
     [[nodiscard]] std::uint64_t revision() const;

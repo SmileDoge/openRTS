@@ -6897,6 +6897,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                     m.within = mark.within;
                     m.open = mark.open;
                     if (m.active && m.uid != 0) frame_input.editor_active_object = std::tuple{m.tile_x, m.tile_z, m.uid};
+                    if (mark.framed) continue;
                     frame_input.editor_marks.push_back(m);
                 }
             }

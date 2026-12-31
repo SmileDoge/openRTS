@@ -40,6 +40,12 @@ RTS route.
 - **Prefabs:** several objects made one (a platform with its lamps and
   benches), placed anywhere by dragging it from "Assets". Change it once,
   and every copy changes; one copy can have changes of its own.
+- **Figures and blocks:** "Create → Figure" puts a cube, a plane, a wedge,
+  a cylinder, a sphere or stairs: the size in metres, a material on each
+  face by dragging it there. The **"Block"** tool (the O key) draws blocks
+  over a grid: drag the base, move up for the height, click. Then its faces,
+  edges and corners are moved, the block is cut in two, made hollow, or saved
+  as a model. A platform, a wall or a small building is made without a 3D editor.
 - **Track objects** (the "Track objects" tool): signals, speed limit
   signs, kilometre signs. The signals keep RTS's logic.
 - **Signalling:** "Build the signalling" finds the stations and the routes,

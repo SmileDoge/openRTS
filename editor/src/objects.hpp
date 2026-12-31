@@ -63,6 +63,8 @@ public:
     void draw_windows(bool tree = true, bool properties = true);
     // The keys (Ctrl+S, Ctrl+Z ...); `picture`: the Edit picture has the keys.
     void shortcuts(bool picture);
+    // The Create menu's lines: a figure, an empty object, a light.
+    void create_menu();
     // F: the Edit camera to the chosen objects (true: done).
     bool focus() { return focus_on(world_.choice()); }
     // Esc: a gesture dropped, else the choice, else the prefab open closed
@@ -100,6 +102,17 @@ public:
     bool save(std::string& error);
     // A signal's own rows over its component's fields (the host's: its letter, its purpose in the signalling).
     void set_signal_ui(std::function<void(const ObjectKey&)> draw) { signal_ui_ = std::move(draw); }
+    // The figures' part of it (the host's: block_tools.hpp): their fields in
+    // place of the component's own (the edit's name for the undo, "" none);
+    // their menu, true when one was taken; a click on one chosen already,
+    // where in the picture (0..1); whether the Scale tool's handles are theirs.
+    struct Figures {
+        std::function<std::string(std::span<const ObjectKey> keys, bool read_only)> fields;
+        std::function<bool()> menu;
+        std::function<void(const ObjectKey& key, float x, float y)> clicked_again;
+        std::function<bool()> has_handles;
+    };
+    void set_figures(Figures figures) { figures_ = std::move(figures); }
     void set_saved_callback(std::function<void()> then) { saved_ = std::move(then); }
     // Saved with the scenes (the ground's tiles, 3.3), and how many of it
     // are not saved.
@@ -113,6 +126,18 @@ public:
 
     // The MCP tools on the objects (docs/editor.md, "MCP").
     void add_tools(mcp::Endpoint& endpoint);
+    // For the tools of others on them: a key as MCP gives and takes it; a
+    // call that changes them, one step of the undo ("MCP: ...").
+    [[nodiscard]] core::json5::Value key_value(const ObjectKey& key) const;
+    [[nodiscard]] std::optional<ObjectKey> key_of(const core::json5::Value& args);
+    [[nodiscard]] mcp::ToolResult in_step(const std::function<mcp::ToolResult()>& work);
+    // Fields of the chosen objects in another window than the Inspector
+    // (block_edit.cpp): what the step they began is ("" nothing changed);
+    // it ends once no field is held.
+    void name_step(std::string step) {
+        if (!step.empty()) edited_ = std::move(step);
+    }
+    void end_fields();
 
 private:
     struct Gesture;
@@ -126,6 +151,8 @@ private:
     bool has_mouse_ = false;
     std::function<void()> saved_;
     std::function<void(const ObjectKey&)> signal_ui_;
+    Figures figures_;
+    std::string edited_; // the fields' step's name, by who drew them ("": the usual one)
     std::function<bool(std::string&)> also_save_;
     std::function<std::size_t()> also_unsaved_;
     std::function<bool()> signalling_unsaved_;
@@ -183,13 +210,12 @@ private:
     void choose_picked(const PickResult& result, ChooseMode mode, bool box);
     void tree_node(const SceneKey& scene, scene::Object& object, const std::string& filter);
     void object_menu(const SceneKey& scene, scene::Object* object);
+    void create_items(const SceneKey& scene, const std::optional<ObjectKey>& parent);
     void inspector();
     void copy_choice();
     void paste(bool at_cursor);
     void begin_rename(const ObjectKey& key);
     [[nodiscard]] std::string tile_label(const SceneKey& key) const;
-    [[nodiscard]] core::json5::Value key_value(const ObjectKey& key) const;
-    [[nodiscard]] std::optional<ObjectKey> key_of(const core::json5::Value& args);
     // The prefab an object is a copy of, or a part of, and that copy.
     [[nodiscard]] std::optional<std::pair<std::string, ObjectKey>> prefab_of(const ObjectKey& key);
     // What a click on it chooses: a copy whole, then (chosen, and not

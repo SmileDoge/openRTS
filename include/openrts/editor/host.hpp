@@ -45,7 +45,7 @@ class SignalSystem;
 namespace openrts::editor {
 
 enum class Tab : std::uint8_t { edit, play };
-enum class Tool : std::uint8_t { select, move, rotate, scale, terrain, track, track_objects, fill };
+enum class Tool : std::uint8_t { select, move, rotate, scale, terrain, track, track_objects, fill, block };
 enum class Space : std::uint8_t { local, world };
 enum class PivotMode : std::uint8_t { pivot, centre };
 enum class SurfaceSnap : std::uint8_t { none, ground, ground_normal, track };
@@ -129,6 +129,7 @@ struct ObjectMark {
     bool whole = false;
     bool within = false;
     bool open = false; // the copy the open prefab is edited at
+    bool framed = false; // the editor draws its frame itself (a block's edges)
 };
 
 // The ground the editor changed (docs/editor.md 3.3), for the game: a tile
@@ -353,6 +354,7 @@ struct ConsistViewShown {
 struct ThumbnailScene {
     struct Model {
         std::string file;
+        std::shared_ptr<const formats::StructureShape> figure; // instead of a file: a figure's
         glm::mat4 place{1.0f};
     };
     struct Lamp {

@@ -6,11 +6,13 @@
 #include "field_ui.hpp"
 #include "objects.hpp"
 
+#include <openrts/assets/block_model.hpp>
 #include <openrts/assets/route_content.hpp>
 #include <openrts/assets/world_scene.hpp>
 #include <openrts/core/json5.hpp>
 #include <openrts/formats/route_world.hpp>
 #include <openrts/project/project.hpp>
+#include <openrts/scene/block.hpp>
 #include <openrts/scene/components.hpp>
 #include <openrts/scene/prefab.hpp>
 #include <openrts/ui/layout.hpp>
@@ -80,6 +82,9 @@ std::string change_name(const scene::PrefabOverride& change) {
 void add_to_picture(ThumbnailScene& out, const scene::Object& object, const glm::vec3& position, const glm::quat& rotation, const glm::vec3& scale) {
     if (const auto* model = object.get<scene::Model>(); model && !model->file.path.empty())
         out.models.push_back({.file = model->file.path, .place = glm::scale(glm::translate(glm::mat4(1.0f), position) * glm::mat4_cast(rotation), scale)});
+    if (const auto* block = object.get<scene::Block>())
+        if (auto shape = assets::block_shape(*block))
+            out.models.push_back({.figure = std::move(shape), .place = glm::scale(glm::translate(glm::mat4(1.0f), position) * glm::mat4_cast(rotation), scale)});
     if (const auto* light = object.get<scene::Light>()) out.lamps.push_back({.position = position, .colour = light->colour});
 }
 

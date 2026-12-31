@@ -19,6 +19,10 @@
 #include <openrts/renderer/night_glow.hpp>
 #include <openrts/renderer/rts_season.hpp>
 
+namespace openrts::formats {
+struct StructureShape;
+}
+
 namespace openrts::renderer {
 
 // One image of a shape, resolved and decoded on a worker thread.
@@ -249,5 +253,8 @@ struct TerrainMaterialAsset {
                                                   const std::vector<core::VirtualPath>& texture_directories,
                                                   TextureDecodeCache* cache = nullptr,
                                                   const TextureVariant& variant = {});
+// The same of a structure not in the route's tiles (a figure of a prefab,
+// for its picture): its materials from the route's folder.
+[[nodiscard]] StreamedModelAsset load_structure(const core::Vfs& vfs, const core::VirtualPath& route, const formats::StructureShape& shape);
 
 } // namespace openrts::renderer

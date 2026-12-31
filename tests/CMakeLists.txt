@@ -1764,6 +1764,11 @@ if(TARGET openrts_editor)
     openrts_configure_target(openrts_editor_gizmo_test)
     target_link_libraries(openrts_editor_gizmo_test PRIVATE openrts_editor openrts_mcp openrts_project openrts_assets openrts_ui openrts_core)
     add_test(NAME openrts.editor_gizmo COMMAND openrts_editor_gizmo_test)
+
+    add_executable(openrts_editor_figures_test editor_figures_test.cpp)
+    openrts_configure_target(openrts_editor_figures_test)
+    target_link_libraries(openrts_editor_figures_test PRIVATE openrts_editor openrts_mcp openrts_project openrts_assets openrts_ui openrts_core)
+    add_test(NAME openrts.editor_figures COMMAND openrts_editor_figures_test)
     # The consist editor's model (docs/consist-editor.md, stages 1, 2): edits as
     # steps of the undo, the totals, the checks, saving.
     add_executable(openrts_consist_editor_test consist_editor_test.cpp)
@@ -2140,6 +2145,18 @@ add_executable(openrts_prefab_test prefab_test.cpp)
 openrts_configure_target(openrts_prefab_test)
 target_link_libraries(openrts_prefab_test PRIVATE openrts_project)
 add_test(NAME openrts.prefab COMMAND openrts_prefab_test)
+
+# Blocks: the map editor's own figures and brushes (docs/scene.md, "Blocks").
+add_executable(openrts_block_test block_test.cpp)
+openrts_configure_target(openrts_block_test)
+target_link_libraries(openrts_block_test PRIVATE openrts_scene openrts_core)
+add_test(NAME openrts.scene_block COMMAND openrts_block_test)
+
+# The blocks of the built route: models of those near one another.
+add_executable(openrts_block_models_test block_models_test.cpp)
+openrts_configure_target(openrts_block_models_test)
+target_link_libraries(openrts_block_models_test PRIVATE openrts_project openrts_assets openrts_scene openrts_core)
+add_test(NAME openrts.project_block_models COMMAND openrts_block_models_test)
 
 # A world tile as a scene and back (docs/editor.md, 2.5).
 add_executable(openrts_world_scene_test world_scene_test.cpp)

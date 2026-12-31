@@ -98,7 +98,8 @@ struct EditorState final : ComponentOf<EditorState> {
 // Takes them off every object (true: there were some).
 bool strip_editor_only(Scene& scene);
 
-// Transform, Model, Light, MstsLink, EditorState, Prefab (scene/prefab.hpp).
+// Transform, Model, Light, MstsLink, EditorState, Prefab (scene/prefab.hpp),
+// Block (scene/block.hpp).
 void register_scene_components(Registry& registry);
 
 } // namespace openrts::scene

@@ -1,6 +1,7 @@
 # Projects and building them into routes (docs/editor.md, 2.3).
 add_library(openrts_project STATIC
     src/autosave.cpp
+    src/block_models.cpp
     src/build.cpp
     src/file_lock.cpp
     src/files.cpp

@@ -372,6 +372,8 @@ std::optional<LookIn> msts_look(const std::string_view file, const std::string_v
 // The scenes' fields (naming_fields, kept_blocks).
 constexpr std::array naming_list{
     NamingField{"Model", "file", LookIn::shapes},
+    NamingField{"Block", "faces[].material", LookIn::content},
+    NamingField{"Block", "rounds[].material", LookIn::content},
     NamingField{"TrackPiece", "piece", LookIn::content},
     NamingField{"Forest", "tree_texture", LookIn::textures},
     NamingField{"MstsSpeedPost", "digit_texture", LookIn::textures},

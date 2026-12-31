@@ -39,6 +39,11 @@ inline constexpr std::string_view material_file_suffix = ".material.json5";
 [[nodiscard]] std::string colour_picture_name(std::string_view material);
 [[nodiscard]] std::string colour_picture(const formats::MaterialPatch& material);
 
+// A shared material's patch as a model of the folder `to` has it ("Blocks/"
+// ...): whole, its maps' paths from there; one with no picture has its
+// colour's. `file`: its name from the folder `from`.
+[[nodiscard]] formats::MaterialPatch placed_material(formats::MaterialPatch shared, std::string_view file, std::string_view from, std::string_view to);
+
 struct WrittenOut {
     std::string text;    // the model's file with the shared materials' fields in it
     bool shared = false; // an entry names one (else `text` is the file as it was)

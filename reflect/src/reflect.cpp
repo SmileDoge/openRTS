@@ -200,7 +200,8 @@ void read_into(const TypeInfo& type, void* object, const json5::Value& source, R
 void read_value(const ValueType& type, void* value, const json5::Value& source, Reading& reading, const Path& path) {
     if (type.kind == Kind::structure) {
         if (!source.is_object()) return issue(reading, source, path, expected(type));
-        // Nested: what it does not know is told, not kept.
+        // Nested: what it does not know is told, not kept, unless the
+        // structure has a place for it (t.unknown).
         read_into(*type.structure, value, source, reading, path, false);
         return;
     }
@@ -235,6 +236,8 @@ void read_into(const TypeInfo& type, void* object, const json5::Value& source, R
             from = &migrated;
         }
     }
+    auto* const kept = type.unknown ? type.unknown(object) : top ? reading.unknown : nullptr;
+    if (type.unknown) kept->clear();
     for (const auto& [name, value] : from->members) {
         if (top && !reading.skip.empty() && name == reading.skip) continue;
         const auto* member = type.find(name);
@@ -248,7 +251,7 @@ void read_into(const TypeInfo& type, void* object, const json5::Value& source, R
             continue;
         }
         if (!member || !member->saved()) {
-            if (top && reading.unknown) reading.unknown->emplace_back(name, value);
+            if (kept) kept->emplace_back(name, value);
             else issue(reading, value, {.up = &path, .name = name}, "not a field of " + type.name + ": left out");
             continue;
         }
@@ -292,6 +295,8 @@ json5::Value to_json5(const TypeInfo& type, const void* object) {
             out.members.emplace_back(member.name, to_json5(member.type, held.get()));
         }
     }
+    if (type.unknown)
+        for (const auto& member : *type.unknown(object)) out.members.push_back(member);
     return out;
 }
 

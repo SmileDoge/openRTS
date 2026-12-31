@@ -247,6 +247,13 @@ struct TypeInfo {
     // version the members came from.
     std::function<void(core::json5::Value& members, int from)> migrate;
 
+    // Where a structure keeps the members it does not know (a newer build's:
+    // t.unknown), so that they are written back wherever it is nested. None:
+    // they are told and left out (a component keeps its own by
+    // Reading::unknown).
+    using Unknown = std::vector<std::pair<std::string, core::json5::Value>>;
+    std::function<Unknown*(const void*)> unknown;
+
     // By name, or by an old name.
     [[nodiscard]] const Member* find(std::string_view name) const noexcept;
     [[nodiscard]] const Method* find_method(std::string_view name) const noexcept;
@@ -651,6 +658,11 @@ public:
         event.name = name;
         event.side = meta.side;
         event.signature = meta.signature;
+    }
+
+    // A structure's own place for the members it does not know.
+    void unknown(TypeInfo::Unknown T::*pointer) {
+        info_.unknown = [pointer](const void* object) { return const_cast<TypeInfo::Unknown*>(&(static_cast<const T*>(object)->*pointer)); };
     }
 
     // The version of the members in the files, from 1 (the default). With a

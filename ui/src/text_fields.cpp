@@ -446,6 +446,15 @@ constexpr TextPair texts[] = {
     {"m³", "м³"},
     {"mm", "мм"},
     {"1/m", "1/м"},
+    // Blocks (scene/src/block.cpp)
+    {"Faces", "Грани"},
+    {"Round faces", "Круглые грани"},
+    {"The pictures are measured from", "Откуда меряются картинки"},
+    {"Out of the block", "Направление наружу"},
+    {"Sides", "Сторон"},
+    {"The picture covers", "Картинка кроет"},
+    {"The picture's shift", "Сдвиг картинки"},
+    {"The picture's turn", "Поворот картинки"},
 };
 
 } // namespace

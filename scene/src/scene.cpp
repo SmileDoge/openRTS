@@ -1,3 +1,4 @@
+#include <openrts/scene/block.hpp>
 #include <openrts/scene/components.hpp>
 #include <openrts/scene/prefab.hpp>
 #include <openrts/scene/scene.hpp>
@@ -95,6 +96,7 @@ void register_scene_components(Registry& registry) {
     registry.add<EditorState>();
     registry.add<ModelLamp>();
     registry.add<Prefab>();
+    registry.add<Block>();
 }
 
 const reflect::TypeInfo& Unknown::type() const noexcept {

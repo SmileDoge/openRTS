@@ -5162,6 +5162,78 @@ beside, a curve between straights; players' suggestion, 2026-12-22):**
   points, gates, a hill and a road under it, the track moved, the built
   route, MCP).
 
+**Built 2026-12-31 (figures):**
+
+- **Create → Figure:** a cube, a plane, a wedge, a cylinder, a sphere,
+  stairs. It follows the mouse over the ground and the other figures; a
+  click puts it, Shift puts one more, Esc puts it away. Afterwards it is an
+  object like any other: chosen, moved, turned, copied, put into a prefab,
+  undone.
+- **The size** is in metres, never a scale, so a picture is not stretched:
+  the fields of the Inspector's "Figure" card, or the small squares at the
+  figure's sides in the Select and the Scale tool (Ctrl turns the snapping
+  round). The other side and the pictures stay where they are. The gizmo of
+  the Scale tool is left for groups and models.
+- **The material** is one of the project's own (3.1): dragged from the
+  "Materials" window onto a face (Ctrl: onto the whole figure), or chosen in
+  the card for the face chosen with one more click on it. A picture lies by
+  metres: how many one covers, its shift and its turn; "Fit to the face"
+  lays it once over the whole face. A face with no material is light grey
+  with a line every metre. A material renamed or moved takes the figures'
+  faces along; one deleted leaves its name in the scene, and the build says so.
+- **The data** is the scene's `Block` (`scene.md`, "Blocks"): faces, not a
+  kind of figure, so a cube and a drawn block are the same thing.
+- **In the built route** there are no figures: the tile's blocks are put
+  together into ordinary models, `Blocks/<x>_<z>_<n>.s` (in the squares of
+  128 m, by their materials), so an older game shows them too. Faces that
+  lie wholly against or inside other blocks are left out. The materials are
+  written into the models. A scene without blocks is built as before, byte for byte.
+- **Drawn** by both renderers as any object is, with shadows; a material's
+  see-through and cut-out modes work without the experimental path as well.
+- **Not yet:** the game's traveller on foot and the camera pass through
+  figures as they do through every model; a face lying over part of another
+  is not cut, only whole hidden faces go.
+- **MCP:** `figures_list`, `figure_create` (kind, size, place, material),
+  `figure_edit` (size, sides, a face's material, step, shift, turn, `fit`).
+- **Files:** `scene/src/block.cpp` (the geometry), `assets/src/block_model.cpp`
+  (what is drawn), `project/src/block_models.cpp` (the built models),
+  `editor/src/block_tools.cpp` (the menu, the handles, the card, MCP),
+  `editor/src/picture_view.hpp`.
+- **Checks:** `openrts.scene_block` (the geometry, the pictures by metres,
+  reading and writing), `openrts.project_block_models` (put together, hidden faces,
+  a build and an incremental one, bytes), `openrts.editor_figures` (put,
+  dragged, a material dropped, undone, a prefab, MCP).
+
+**Built 2026-12-31 (blocks):**
+
+- **The Block tool** (O) draws a block over a grid: drag the base (or click
+  its two corners), move up for the height, click. The grid's step is 0.1,
+  0.25, 0.5 or 1 m, by the window's buttons or by `[` and `]`; Ctrl: a
+  centimetre. The sizes are shown at the edges. Over the ground the grid is
+  the tile's, over a block's face it is that face's, so blocks fit together.
+- **Faces:** a face is dragged out or in; with Shift a new block comes out
+  of it. **Edges** and **Corners:** a click takes one, Shift adds one, the
+  arrows move them. A block stays convex: a move that would bend it
+  inwards is not made, and the tool's line says why.
+- **Cut:** a line drawn over a face cuts the block straight in; both parts
+  stay, or one (the other is shown red).
+- **The window** has the rest: pull a face out by metres, make a block
+  hollow with walls of a given thickness (a chosen face stays open), make a
+  cylinder's or a sphere's sides flat so that its corners can be moved.
+- **"Save as a model":** the chosen blocks become `Models/<name>.glb` with
+  its materials file beside it, an ordinary model of the project; once it is
+  built it takes their place. Undone in two steps: the blocks back, then the
+  model's files gone.
+- **No cutting of one block out of another** (no CSG): walls and openings
+  are made of several blocks.
+- **MCP:** `block_edit` (`corners`, `move_face`, `move_corners`,
+  `make_flat`, `cut`, `extrude`, `hollow`, `save_model`), `set_tool` with
+  `block`, `block_mode` and `grid`.
+- **Files:** `editor/src/block_edit.cpp` (the tool, the window, MCP),
+  `assets/src/block_export.cpp` (the model's file).
+- **Checks:** the same three tests: drawing, faces, edges and corners by
+  the mouse, a cut, a hollow box, a saved model in the blocks' place.
+
 ## The acceptance test: a whole route (plan, 2026-12-20)
 
 openRTS has a route editor of its own once this goes through with no
@@ -5370,7 +5442,9 @@ by stage 3 (when the tools edit):
   `track_curve_between` (part 3); `road_draw`, `road_finish`, `road_set`,
   `road_list` (2026-12-26, part 4); `platform_list`, `platform_place`,
   `platform_finish`, `platform_set` (2026-12-26, part 5); `fence_list`,
-  `fence_draw`, `fence_finish`, `fence_set` (2026-12-26, part 6).
+  `fence_draw`, `fence_finish`, `fence_set` (2026-12-26, part 6);
+  `figures_list`, `figure_create`, `figure_edit`, `block_edit` (2026-12-31,
+  figures and blocks).
 - signalling. Built (2026-12-31): `signalling_build`,
   `signalling_questions`, `signalling_answer`, `signalling_edit`,
   `signalling_check`, `signalling_station`, `signalling_rule`,
@@ -5520,6 +5594,9 @@ splines.
   `track/src/platform_*.cpp`, `editor/src/platform_lay.cpp`,
   `editor/src/platform_tools.cpp`: platforms (stage 8, part 5).
   `track/src/fence*.cpp`, `editor/src/fence_tools.cpp`: fences (part 6).
+  `scene/src/block.cpp`, `assets/src/block_model.cpp`, `block_export.cpp`,
+  `project/src/block_models.cpp`, `editor/src/block_tools.cpp`,
+  `block_edit.cpp`: figures and blocks.
 - `project/src/autosave.cpp`, `project/src/file_lock.cpp` and
   `editor/src/autosave.cpp`: the autosave (2.6).
 - New modules: `scene/`, `editor/`, `mcp/`, `track/`,

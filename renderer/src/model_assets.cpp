@@ -14,6 +14,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
+#include <openrts/assets/block_model.hpp>
 #include <openrts/assets/model_loader.hpp>
 #include <openrts/assets/route_pickups.hpp>
 #include <openrts/assets/msts_shape_import.hpp>
@@ -333,21 +334,23 @@ RecentImages& recent_images() {
 // shape: its surfaces are made here too; one with a material of the
 // project's own takes it as a model does. In winter the RTS path has its
 // pictures under snow, the experimental one the material's snow.
-[[nodiscard]] StreamedModelAsset load_structure_asset(const core::Vfs& vfs, const core::VirtualPath& path, const TextureVariant& variant) {
+[[nodiscard]] StreamedModelAsset structure_asset(const core::Vfs& vfs, const core::VirtualPath& path, const core::VirtualPath& route, const formats::StructureShape& shape,
+                                                 const TextureVariant& variant) {
     StreamedModelAsset result{.source_path = path};
-    const auto object = find_structure(vfs, path);
-    result.sources = {object.world_file};
-    auto built = object.shape ? build_structure_model(*object.shape) : StructureModel{};
-    result.error = !object.error.empty() ? object.error : built.error;
+    auto built = build_structure_model(shape);
+    result.error = built.error;
     if (!result.error.empty()) {
         std::fprintf(stderr, "structure %s: %s\n", path.str().c_str(), result.error.c_str());
         return result;
     }
     result.model = procedural_model(built.model, structure_importer);
-    result.model.second_uv = true;
-    result.model.description.alternative_texture = 1;
-    result.texture_folders = alternative_texture_folders(1, variant);
-    result.texture_key = texture_variant_key(1, variant);
+    // A block is a model like any other: no season's pictures of its own.
+    const bool block = shape.block;
+    const std::uint32_t alternative = block ? 0u : 1u;
+    result.model.second_uv = !block;
+    result.model.description.alternative_texture = alternative;
+    result.texture_folders = alternative_texture_folders(alternative, variant);
+    result.texture_key = texture_variant_key(alternative, variant);
     const bool snowy = !result.texture_folders.empty() && !all_material_maps();
     auto& patches = result.model.material_patches;
     patches.resize(result.model.materials.size());
@@ -355,40 +358,54 @@ RecentImages& recent_images() {
     for (std::size_t i = 0; i < built.primitives.size() && i < patches.size(); ++i) {
         const auto& primitive = built.primitives[i];
         StreamedTextureAsset texture{.image_name = result.model.images[i]};
-        auto picture = surface_colour(primitive.stuff, snowy);
+        auto picture = block ? SurfacePicture{"openrts-block", assets::plain_block_picture()} : surface_colour(primitive.stuff, snowy);
         auto& patch = patches[i];
-        patch = surface_material(primitive.stuff);
-        if (primitive.material && primitive.material <= object.shape->materials.size()) {
-            const auto file = object.world_file.parent().parent().resolve(object.shape->materials[primitive.material - 1u].file);
+        patch = block ? assets::plain_block_material() : surface_material(primitive.stuff);
+        if (primitive.material && primitive.material <= shape.materials.size() && !shape.materials[primitive.material - 1u].file.empty()) {
+            const auto file = route.resolve(shape.materials[primitive.material - 1u].file);
             const auto text = file ? vfs.read(*file) : std::nullopt;
             if (file) materials.push_back(*file);
             if (auto own = text ? formats::parse_material(*text, file->str(), true) : formats::MaterialFile{}; text && own.ok()) {
                 patch = formats::whole_material(std::move(own.patch));
                 if (patch.base_color && patch.base_color->path.empty()) {
-                    // No picture: its colour alone.
+                    // No picture: its colour alone (a block's with its alpha, as the build has it).
                     const auto colour = patch.base_color_factor.value_or(std::array<float, 4>{1.0f, 1.0f, 1.0f, 1.0f});
+                    const auto alpha = static_cast<std::uint8_t>(std::lround(std::clamp(block ? colour[3] : 1.0f, 0.0f, 1.0f) * 255.0f));
                     formats::AceRgbaImage plain;
                     plain.width = plain.height = 4;
-                    for (int t = 0; t < 16; ++t)
-                        for (const float c : {colour[0], colour[1], colour[2], 1.0f})
+                    for (int t = 0; t < 16; ++t) {
+                        for (const float c : {colour[0], colour[1], colour[2]})
                             plain.pixels.push_back(static_cast<std::uint8_t>(std::lround(std::pow(std::clamp(c, 0.0f, 1.0f), 1.0f / 2.2f) * 255.0f)));
-                    picture = {"openrts-colour-" + std::to_string(plain.pixels[0]) + "-" + std::to_string(plain.pixels[1]) + "-" + std::to_string(plain.pixels[2]),
+                        plain.pixels.push_back(alpha);
+                    }
+                    picture = {"openrts-colour-" + std::to_string(plain.pixels[0]) + "-" + std::to_string(plain.pixels[1]) + "-" + std::to_string(plain.pixels[2]) +
+                                   (alpha == 255 ? std::string() : "-" + std::to_string(alpha)),
                                std::make_shared<const formats::AceRgbaImage>(std::move(plain))};
                     patch.base_color.reset();
                     patch.base_color_factor.reset();
                 }
             } else {
                 std::fprintf(stderr, "structure %s: the material %s is not found or not read; its own look instead\n", path.str().c_str(),
-                             object.shape->materials[primitive.material - 1u].file.c_str());
+                             shape.materials[primitive.material - 1u].file.c_str());
             }
         }
-        patch.shadow_mode = formats::ShadowMode::none;
+        if (block) assets::draw_by_alpha(result.model.materials[i], patch);
+        else patch.shadow_mode = formats::ShadowMode::none;
         texture.source_path = core::VirtualPath::parse("GLOBAL/TEXTURES/" + picture.name + ".ace");
         texture.image = std::move(picture.image);
         result.textures.push_back(std::move(texture));
     }
     load_model_materials(vfs, result);
     result.material_files.insert(result.material_files.end(), materials.begin(), materials.end());
+    return result;
+}
+
+[[nodiscard]] StreamedModelAsset load_structure_asset(const core::Vfs& vfs, const core::VirtualPath& path, const TextureVariant& variant) {
+    const auto object = find_structure(vfs, path);
+    StreamedModelAsset result{.source_path = path, .error = object.error};
+    if (object.shape) result = structure_asset(vfs, path, object.world_file.parent().parent(), *object.shape, variant);
+    else std::fprintf(stderr, "structure %s: %s\n", path.str().c_str(), result.error.c_str());
+    result.sources = {object.world_file};
     return result;
 }
 
@@ -634,6 +651,10 @@ StreamedModelAsset load_model_asset_unguarded(const core::Vfs& vfs,
                                               const TextureVariant& variant);
 
 } // namespace
+
+StreamedModelAsset load_structure(const core::Vfs& vfs, const core::VirtualPath& route, const formats::StructureShape& shape) {
+    return structure_asset(vfs, route, route, shape, {});
+}
 
 // Loaders run on workers and their futures' get() rethrows on the main
 // thread: a throw (no memory, a filesystem error, a parser's) is the

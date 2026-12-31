@@ -41,6 +41,8 @@ add_library(openrts_editor STATIC
     src/dem.cpp
     src/track_tools.cpp
     src/fence_tools.cpp
+    src/block_edit.cpp
+    src/block_tools.cpp
     src/platform_lay.cpp
     src/platform_tools.cpp
     src/road_lay.cpp

@@ -31,7 +31,10 @@ StructureObject find_structure(const core::Vfs& vfs, const core::VirtualPath& pa
         return result;
     }
     result.world_file = *world_file;
-    const auto tile = assets::RouteContent::for_world_file(vfs, *world_file)->world_tile(*world_file);
+    const auto content = assets::RouteContent::for_world_file(vfs, *world_file);
+    // One the editor is putting or changing now.
+    if (result.shape = content->live_structure(*world_file, uid); result.shape) return result;
+    const auto tile = content->world_tile(*world_file);
     if (!tile->ok()) {
         result.error = tile->error;
         return result;

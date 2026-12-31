@@ -57,13 +57,7 @@ struct Drawn {
     std::vector<assets::ThumbnailTexture> images;
 };
 
-Drawn load_drawn(const core::Vfs& vfs, const core::VirtualPath& file, const std::string& route_folder) {
-    std::vector<core::VirtualPath> folders;
-    if (!route_folder.empty())
-        if (auto textures = core::VirtualPath::parse(route_folder + "/TEXTURES")) folders.push_back(std::move(*textures));
-    if (auto global = core::VirtualPath::parse("GLOBAL/TEXTURES")) folders.push_back(std::move(*global));
-    Drawn drawn;
-    drawn.asset = renderer::load_model_asset(vfs, file, folders);
+Drawn with_pixels(Drawn drawn) {
     if (!drawn.asset.ok()) return drawn;
     drawn.decoded.resize(drawn.asset.model.images.size());
     drawn.images.resize(drawn.asset.model.images.size());
@@ -74,6 +68,14 @@ Drawn load_drawn(const core::Vfs& vfs, const core::VirtualPath& file, const std:
             drawn.images[i] = {.width = texture.image->width, .height = texture.image->height, .pixels = pixels->data()};
     }
     return drawn;
+}
+
+Drawn load_drawn(const core::Vfs& vfs, const core::VirtualPath& file, const std::string& route_folder) {
+    std::vector<core::VirtualPath> folders;
+    if (!route_folder.empty())
+        if (auto textures = core::VirtualPath::parse(route_folder + "/TEXTURES")) folders.push_back(std::move(*textures));
+    if (auto global = core::VirtualPath::parse("GLOBAL/TEXTURES")) folders.push_back(std::move(*global));
+    return with_pixels({.asset = renderer::load_model_asset(vfs, file, folders)});
 }
 
 } // namespace
@@ -137,11 +139,15 @@ EditorThumbnails::Made EditorThumbnails::make(const std::shared_ptr<const core::
     std::vector<assets::ThumbnailModel> models;
     std::string missing;
     for (const auto& one : scene.models) {
-        auto it = loaded.find(core::fold_case(one.file));
+        const auto name = one.figure ? "a figure " + std::to_string(one.figure->hash) : core::fold_case(one.file);
+        auto it = loaded.find(name);
         if (it == loaded.end()) {
-            it = loaded.try_emplace(core::fold_case(one.file)).first;
-            const auto found = resolver.resolve(assets::AssetKind::shape, one.file, {.route_name = scene.route});
-            if (found.found()) it->second = load_drawn(*vfs, *found.resolved_path, "ROUTES/" + scene.route);
+            it = loaded.try_emplace(name).first;
+            if (one.figure) {
+                if (const auto route = core::VirtualPath::parse("ROUTES/" + scene.route)) it->second = with_pixels({.asset = renderer::load_structure(*vfs, *route, *one.figure)});
+            } else if (const auto found = resolver.resolve(assets::AssetKind::shape, one.file, {.route_name = scene.route}); found.found()) {
+                it->second = load_drawn(*vfs, *found.resolved_path, "ROUTES/" + scene.route);
+            }
             if (it->second.asset.model.draws.empty()) missing = one.file;
         }
         if (it->second.asset.model.draws.empty()) continue;
