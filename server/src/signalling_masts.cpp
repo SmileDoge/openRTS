@@ -9,6 +9,7 @@
 #include <openrts/signalling/review.hpp>
 #include <openrts/signalling/reasons.hpp>
 #include <openrts/signalling/route_infrastructure.hpp>
+#include <openrts/simulation/signal_reading.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -218,7 +219,7 @@ MastLights RouteMasts::picture(const Mast& w) const {
         return code_of(best);
     }
     for (const auto& h : w.heads) {
-        const float draw = heads[h.head].draw_state;
+        const float draw = simulation::reading_of(heads[h.head]).draw_state;
         if (draw < 0.0f || static_cast<std::size_t>(draw) >= h.pictures->size()) continue;
         l = joined(l, (*h.pictures)[static_cast<std::size_t>(draw)]);
     }
@@ -227,7 +228,7 @@ MastLights RouteMasts::picture(const Mast& w) const {
 
 void RouteMasts::follow(Mast& mast) const {
     for (auto& h : mast.heads)
-        if (const float draw = signals.heads()[h.head].draw_state; draw != h.draw) h.draw_was = std::exchange(h.draw, draw);
+        if (const float draw = simulation::reading_of(signals.heads()[h.head]).draw_state; draw != h.draw) h.draw_was = std::exchange(h.draw, draw);
 }
 
 sg::GameSignal RouteMasts::game(const Mast& w, const MastLights& picture, const bool inputs) const {
@@ -340,18 +341,19 @@ Value RouteMasts::game_side(const Mast& w, const MastLights& game) const {
             std::vector<Value> each;
             for (const auto h : signals.unit_heads(*next))
                 if (const auto& head = signals.heads()[h]; head.type && head.type->function == formats::SignalFunction::normal)
-                    each.push_back(canon::number(std::trunc(head.state)));
+                    each.push_back(canon::number(std::trunc(simulation::reading_of(head).state)));
             if (each.size() > 1) canon::put(n, "heads", array(std::move(each)));
             canon::put(unit, "next", std::move(n));
         }
         std::vector<Value> heads;
         for (const auto h : signals.unit_heads(u)) {
             const auto& head = signals.heads()[h];
+            const auto shown = simulation::reading_of(head);
             auto one = canon::object();
             canon::put(one, "item", canon::number(head.track_item));
             canon::put(one, "type", canon::text(head.type ? head.type->name : std::string()));
-            canon::put(one, "state", canon::number(std::trunc(head.state)));
-            canon::put(one, "draw", canon::number(std::trunc(head.draw_state)));
+            canon::put(one, "state", canon::number(std::trunc(shown.state)));
+            canon::put(one, "draw", canon::number(std::trunc(shown.draw_state)));
             for (const auto& mine : w.heads)
                 if (mine.head == h && mine.draw_was >= 0.0f) canon::put(one, "draw_was", canon::number(std::trunc(mine.draw_was)));
             canon::put(one, "enabled", canon::number(std::trunc(head.enabled)));

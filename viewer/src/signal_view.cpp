@@ -25,6 +25,7 @@
 #include <openrts/formats/shape_file.hpp>
 #include <openrts/formats/signal_config.hpp>
 #include <openrts/formats/signal_script.hpp>
+#include <openrts/simulation/signal_reading.hpp>
 #include <openrts/simulation/train.hpp>
 
 #ifdef OPENRTS_HAS_IMGUI
@@ -454,12 +455,7 @@ void SignalView::collect_lights(const std::span<const renderer::StreamedInstance
                 min_pixels = 2.0f;
                 spread_light = 0.5f;
             }
-            if (head.draw_state < 0.0f) continue;
-            const auto draw = static_cast<std::uint32_t>(head.draw_state);
-            const formats::SignalDrawState* state = nullptr;
-            for (const auto& candidate : type.draw_states) {
-                if (candidate.index == draw) state = &candidate;
-            }
+            const auto* state = simulation::head_picture(head);
             if (!state) continue;
             // RTS 0x4491E8: the light's Position plus the translation (not
             // the rotation) of the head sub-object's matrix. Position is
@@ -471,7 +467,7 @@ void SignalView::collect_lights(const std::span<const renderer::StreamedInstance
             const glm::vec3 offset = names ? names->head_offsets[head_at] : head_offset(rig, shape, head.sub_object);
             const glm::mat4& frame = instance.transform;
             for (const auto& lit : state->lights) {
-                if (lit.flashing && !(head.flash_timer < type.flash_on)) continue;
+                if (!simulation::lamp_burns(head, lit.flashing)) continue;
                 const formats::SignalLight* light = nullptr;
                 for (const auto& candidate : type.lights) {
                     if (candidate.index == lit.light) light = &candidate;
@@ -680,15 +676,16 @@ void SignalView::collect_labels(std::vector<WorldLabel>& labels, const glm::vec3
         bool danger = false;
         for (const auto h : object.heads) {
             const auto& head = heads[h];
+            const auto shown = simulation::reading_of(head);
             if (head.type) {
                 for (const auto& light : head.type->lights) top = (std::max)(top, light.position[1]);
             }
             text += "\n#" + std::to_string(h) + " " + (head.type ? head.type->name : std::string{"?"}) + "  "
-                + aspect_name(head.state) + " (" + std::to_string(static_cast<int>(head.draw_state)) + ")";
+                + aspect_name(shown.state) + " (" + std::to_string(static_cast<int>(shown.draw_state)) + ")";
             // `enabled` (script variable): the head is in a train's chain of
             // signals ahead; the others run free every frame (RTS 0x479AFC).
             if (head.enabled != 0.0f) text += "  [train]";
-            danger = danger || head.state <= static_cast<float>(formats::SignalAspect::stop_and_proceed);
+            danger = danger || shown.state <= static_cast<float>(formats::SignalAspect::stop_and_proceed);
         }
         labels.push_back({.position = base + glm::vec3{0.0f, top + 1.2f, 0.0f},
                           .text = std::move(text),
@@ -744,11 +741,12 @@ void SignalView::draw_overlay() {
         }
         if (best) {
             const auto& head = heads[*best];
+            const auto shown = simulation::reading_of(head);
             ImGui::Text(tr("Head %u, %.0f m away: %s, item %u, node %u at %.1f m %s"), *best, best_distance,
                         head.type ? head.type->display_name.c_str() : "?", head.track_item, head.node, head.offset,
                         head.forward ? tr("forward") : tr("backward"));
-            ImGui::Text(tr("Aspect %s, draw state %.0f, speed %.1f, mode %.0f"), aspect_name(head.state), head.draw_state,
-                        head.speed, head.mode);
+            ImGui::Text(tr("Aspect %s, draw state %.0f, speed %.1f, mode %.0f"), aspect_name(shown.state), shown.draw_state,
+                        shown.speed, head.mode);
             ImGui::Text(tr("block_state %d, route_set %d%s"), system_->block_state(*best), system_->route_set(*best),
                         system_->reads_stale(*best) ? ", reads a stale local" : "");
             for (const auto& [name, value] : system_->locals(*best)) ImGui::Text("  local %s = %g", name.c_str(), value);

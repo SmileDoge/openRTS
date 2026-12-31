@@ -333,7 +333,7 @@ void SignallingLights::rebuild() {
             now.push_back(std::move(lit));
             continue;
         }
-        for (const auto h : lit.heads) signals_.release_head(h);
+        for (const auto h : lit.heads) signals_.set_answerer(h, simulation::SignalAnswerer::map);
         for (const auto& [unit, mode] : lit.modes) signals_.set_unit_mode(unit, mode);
     }
     for (std::size_t m = 0; m < masts.size(); ++m) {
@@ -445,7 +445,10 @@ void SignallingLights::show_all() {
         lit.shown = aspect;
         if (other) ++totals_.shown;
         const auto show = choice_.show(mast, aspect);
-        for (const auto& h : show.heads) signals_.light_head(h.head, h.aspect, h.draw_state, h.speed);
+        for (const auto& h : show.heads) {
+            signals_.set_answerer(h.head, simulation::SignalAnswerer::openrts);
+            signals_.answer(h.head, {.aspect = h.aspect, .draw_state = h.draw_state, .speed = h.speed});
+        }
         if (show.match == MastShow::Match::same || show.match == MastShow::Match::closed) continue;
         const auto key = masts_.full_name(mast.id) + '|' + std::string(sg::aspect_key(aspect));
         if (++misses_[key] == 1 && say_)

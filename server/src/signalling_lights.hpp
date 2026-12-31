@@ -2,7 +2,7 @@
 
 // The signals of a zone lit by the interlocking (docs/signalling-file.md, "Who lights the signals"): what the model
 // says a signal shows (signalling::World), as draw states of the heads that stand for it on the map, and as the RTS
-// aspects those lamps mean there. The scripts of these heads are not run meanwhile (SignalSystem::light_head); all the
+// aspects those lamps mean there. The scripts of these heads are not run meanwhile (SignalSystem::set_answerer); all the
 // others, before the zone and past it, run on and read the zone's signals as they read any.
 //
 // Past the border the other way: a signal of the zone looks at one the map lights. It is read by its lamps

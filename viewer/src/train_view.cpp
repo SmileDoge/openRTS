@@ -56,6 +56,7 @@
 #include <openrts/simulation/joint_items.hpp>
 #include <openrts/simulation/auto_mode.hpp>
 #include <openrts/simulation/distributor.hpp>
+#include <openrts/simulation/signal_reading.hpp>
 #include <openrts/simulation/track_traveller.hpp>
 #include <openrts/simulation/train_lights.hpp>
 
@@ -271,8 +272,8 @@ struct SignalLooks {
     }
     // A flashing light is on while the head's flash timer is in its lit part
     // (as SignalView draws it).
-    const bool flash_lit = !head->type || head->flash_timer < head->type->flash_on;
-    for (const auto& light : lights) out.dots.push_back({.colour = dot_colour(light.colour), .on = !light.flashing || flash_lit, .stripe = light.stripe});
+    for (const auto& light : lights)
+        out.dots.push_back({.colour = dot_colour(light.colour), .on = simulation::lamp_burns(*head, light.flashing), .stripe = light.stripe});
     const auto key = [](const C colour) -> const char* {
         switch (colour) {
         case C::red: return "red";
@@ -8070,14 +8071,12 @@ void TrainView::draw_profile_strip(const Unit& unit) {
                     const auto aspect = static_cast<int>(at.aspect[0]);
                     bool dark = false;
                     if (at.object < signals_->objects().size()) {
-                        const auto& heads = signals_->heads();
-                        const simulation::SignalHead* strongest = nullptr;
+                        simulation::StrongestHead strongest;
                         for (const auto h : signals_->objects()[at.object].heads) {
-                            const auto& head = heads[h];
-                            if (!head.type || head.type->function != formats::SignalFunction::normal || static_cast<int>(head.state) != aspect) continue;
-                            if (!strongest || simulation::head_dark(*strongest)) strongest = &head;
+                            const auto& head = signals_->heads()[h];
+                            if (simulation::reading_of(head).number() == aspect) strongest.add(head);
                         }
-                        dark = strongest && simulation::head_dark(*strongest);
+                        dark = strongest.head() && simulation::head_dark(*strongest.head());
                     }
                     const std::uint32_t colour = trackmap::signal_aspect_colour(aspect, dark);
                     profile_marks_.push_back({ProfileMark::Kind::signal, at.distance, signal_names_ ? signal_names_(at.object) : std::string(), colour});
@@ -8826,13 +8825,20 @@ void TrainView::draw_hud() {
             if (const auto* out = legacy_ && driven < unit->cars.size() ? legacy_->output(driven) : nullptr; out && out->has_engine) {
                 const auto a = out->cab_aspect;
                 const bool lit = out->engine.alsn_on != 0 && a < 8;
+                using Light = simulation::CabLight;
+                const auto light = simulation::cab_light(a);
                 const std::uint32_t colour = !lit ? IM_COL32(90, 90, 90, 255)
-                                             : a == 0 ? IM_COL32(230, 50, 40, 255)
-                                             : a == 1 ? IM_COL32(240, 130, 40, 255)
-                                             : a == 2 ? IM_COL32(240, 240, 240, 255)
-                                             : a <= 5 ? IM_COL32(250, 210, 40, 255)
-                                                      : IM_COL32(60, 210, 90, 255);
-                const char* name = !lit ? tr("out") : a == 0 ? "К" : a == 1 ? "КЖ" : a == 2 ? "Б" : a <= 5 ? "Ж" : "З";
+                                             : light == Light::red        ? IM_COL32(230, 50, 40, 255)
+                                             : light == Light::red_yellow ? IM_COL32(240, 130, 40, 255)
+                                             : light == Light::white      ? IM_COL32(240, 240, 240, 255)
+                                             : light == Light::yellow     ? IM_COL32(250, 210, 40, 255)
+                                                                          : IM_COL32(60, 210, 90, 255);
+                const char* name = !lit                         ? tr("out")
+                                   : light == Light::red        ? "К"
+                                   : light == Light::red_yellow ? "КЖ"
+                                   : light == Light::white      ? "Б"
+                                   : light == Light::yellow     ? "Ж"
+                                                                : "З";
                 const auto at = ImGui::GetCursorScreenPos();
                 const float h = ImGui::GetTextLineHeight();
                 ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(at.x + h * 0.5f, at.y + h * 0.5f), h * 0.38f, colour);
@@ -14165,9 +14171,7 @@ bool TrainView::at_rear_desk() const {
 }
 
 std::uint32_t TrainView::signal_aspect(const Unit& unit) const {
-    if (!signals_) return 0;
-    const auto next = signals_->ahead(*unit.train);
-    return next.valid ? static_cast<std::uint32_t>(next.aspect) : 0u;
+    return signals_ ? simulation::cab_aspect(signals_->ahead(*unit.train)) : 0u;
 }
 
 // RTS takes a pantograph as up from its animation parts (0x5031D8), so the

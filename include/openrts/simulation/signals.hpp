@@ -27,6 +27,12 @@ class Train;
 
 enum class SignalMode : std::uint8_t { normal = 0, shunt = 1, failed = 2, excluded = 3 };
 
+// Who answers what a head shows (signal_reading.hpp reads the answers). The
+// map: its signal script, and what stands in the script's place, a
+// SignalOverride or the dispatcher's hold_aspect. openrts: openRTS's own
+// signalling, by SignalSystem::answer(); the game gives it no head yet.
+enum class SignalAnswerer : std::uint8_t { map = 0, openrts = 1 };
+
 struct SignalHead {
     std::uint32_t object{};     // index into SignalSystem::objects()
     std::uint32_t sub_object{}; // the shape's sub-object (SignalUnit)
@@ -49,6 +55,7 @@ struct SignalHead {
     float speed = -1.0f; // m/s, -1 = none
     float mode{};        // SignalMode
     float flash_timer{}; // s
+    SignalAnswerer answerer = SignalAnswerer::map; // SignalSystem::set_answerer
 
     [[nodiscard]] formats::SignalAspect aspect() const noexcept;
 };
@@ -66,6 +73,13 @@ struct SignalOverride {
     std::optional<formats::SignalAspect> aspect;
     std::optional<int> draw_state; // -2: the type's draw state for the aspect
     std::optional<float> speed;    // m/s
+};
+
+// What openRTS's signalling says of a head it answers for.
+struct SignalAnswer {
+    formats::SignalAspect aspect = formats::SignalAspect::stop_and_proceed;
+    int draw_state = -1;  // the number of the type's draw state, -1: dark
+    float speed = -1.0f;  // m/s, -1 none
 };
 
 // RTS train flags read by the signal pass (0x508520). +7 bit 0 / bit 1: the
@@ -270,6 +284,18 @@ public:
     void set_override(std::uint32_t head, const SignalOverride& value);
     void clear_override(std::uint32_t head);
     [[nodiscard]] const SignalOverride* override_of(std::uint32_t head) const;
+    // Who answers for a head: the map unless told otherwise. A head of
+    // openRTS's signalling keeps what answer() said last: its script does not
+    // run, no override and no hold_aspect changes it (a unit all of whose
+    // heads are openRTS's does not take a held aspect at all); trains, the
+    // scripts of the signals before it and every reader see it as any other.
+    // Back to the map it runs again: at the next step, and with set_dispatched
+    // at once, by its unit's mode (set_unit_mode: an aspect held before is not
+    // held again).
+    void set_answerer(std::uint32_t head, SignalAnswerer who);
+    // What openRTS's signalling shows on a head of its own. False: the head
+    // is the map's, nothing changed.
+    bool answer(std::uint32_t head, const SignalAnswer& value);
     // A train's signal flags (by train id); default: none set.
     void set_train_settings(std::uint64_t train, const TrainSignalSettings& settings);
     [[nodiscard]] TrainSignalSettings train_settings(std::uint64_t train) const;
@@ -332,15 +358,9 @@ public:
     // dispatcher picked it. Held till its next mode (set_unit_mode,
     // restore_defaults): no script of it runs meanwhile.
     void hold_aspect(std::uint32_t unit, formats::SignalAspect aspect, bool pinned);
-    // Another answers for a head than its script (openRTS's own signalling in a zone of the route,
-    // docs/signalling-file.md): its script is not run, it shows what it is given till it is given back. Its
-    // place, its unit and all that reads it stay: the scripts of the signals before it, the trains, the cab
-    // signal, the players take its aspect, speed (m/s, -1 none) and draw state as any other
-    // head's. Its unit's mode still counts for the unit's heads that keep their scripts (a route indicator).
-    void light_head(std::uint32_t head, formats::SignalAspect aspect, int draw_state, float speed);
-    void release_head(std::uint32_t head); // back to its script, which runs at the next step
-    [[nodiscard]] bool head_lit(std::uint32_t head) const noexcept;
-    [[nodiscard]] bool unit_lit(std::uint32_t unit) const; // any head of it
+    // openRTS's signalling answers for a head of it (set_answerer): a zone of the route, docs/signalling-file.md.
+    // Its mode still counts for the heads that keep their scripts (a route indicator).
+    [[nodiscard]] bool unit_lit(std::uint32_t unit) const;
     void set_defaults(std::uint32_t unit, const UnitDefaults& defaults);
     [[nodiscard]] std::optional<UnitDefaults> defaults(std::uint32_t unit) const;
     // Back to its defaults (0x41F39C); a unit without any keeps its state.
@@ -365,7 +385,6 @@ public:
 private:
     void dispatch_step(std::span<const Train* const> trains, double dt);
     void run_unit(std::uint32_t unit, bool step = false);
-    void unit_told(std::uint32_t head);
     void build_units();
     void build_chains();
     bool dispatched_ = false;

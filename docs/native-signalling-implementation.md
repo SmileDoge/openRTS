@@ -1077,8 +1077,9 @@ replication.
 
 ### The read side
 
-`include/openrts/signalling/view.hpp`, the one interface every reader uses
-(eight readers take RTS heads directly today):
+The plan of the whole; what of it is built, and how, is in "Reading a signal"
+below. `include/openrts/signalling/view.hpp`, the one interface every reader
+uses:
 
 ```cpp
 class SignallingView {
@@ -1101,6 +1102,70 @@ and the signal's id; a signal marked `unsettled` or `rule_failed` reads as
 sender. In RTS mode `CabReading` comes from the aspect as КЛУБ does now
 (from stage 2a the code of the section the train is on); the train logic
 decides what it does with it (the user's craft).
+
+### Reading a signal (built 2026-12-31)
+
+What a signal shows is read in one place, `simulation/signal_reading.hpp` and
+what `SignalSystem` gives by it. Nothing looks or behaves otherwise than
+before: every reader's own formula was moved there as it stood.
+
+**One table answers.** Each head has its state (the aspect in RTS's numbers),
+its draw state and its speed (`SignalHead`). They are written by whoever
+answers for the head and only read by the others, so a reading costs the same
+whoever answers: a look into memory, no virtual call for each head and step.
+
+| Who reads | What | By |
+|---|---|---|
+| the lamps in the world | the draw state's lights, which of them burn now | `head_picture`, `lamp_burns` |
+| F4 and the limits panel | the lights of the head the train obeys, else the aspect's colour | `SignalSystem::ahead`, `head_lights`, `lamp_burns` |
+| the profile strip | the aspect of the NORMAL heads, dark or not | `positions`, `StrongestHead`, `head_dark` |
+| the game's map, the consoles' and the server's | a mark's aspect, dark or not; a head's draw state, speed | `StrongestHead`, `head_dark`, `reading_of`, `head_picture` |
+| «A wrong signal» | the lights of the whole mast | `head_lights` |
+| the DLLs' ALSN, the КЛУБ, the САУТ, a cab without Brakes.dll | the strongest aspect of each function, ahead and behind, the speed | `positions`, `ahead` |
+| the electronic map | the places alone, no aspect | `heads()` |
+| the tapes, the brake log, the САВПЭ, a cab without a DLL | the aspect ahead, the distance | `ahead`, `cab_aspect`, `cab_light` |
+| TRAFFIC trains, the automatic driver | the aspect (a stop or not), the speed, the distance | `ahead` |
+| the network, the console's `heads` | the numbers as they are | `reading_of` |
+| the comparison of the two signallings | the draw states, a unit's aspect and its next one's | `reading_of`, `unit_aspect`, `unit_next` |
+| Luau's signals | a head's aspect in words | `SignalHead::aspect` |
+| the map's scripts of the signals before it | the strongest and the weakest state of a mast | `highest_state`, `lowest_state` |
+
+**Who answers** is said for each head (`SignalHead::answerer`): the map (its
+script, an override or the dispatcher's held aspect) or openRTS's signalling.
+`SignalSystem::set_answerer` gives a head over, `SignalSystem::answer` says its
+aspect, draw state and speed. From then on its script does not run, and an
+override or `hold_aspect` does not change it; a train, a neighbour's script
+and every reader see it as any other head, and its unit's aspect on the server
+follows at once. The server gives the heads of a zone to openRTS so
+(signalling-file.md; without its file none). A player's game takes the
+server's answers for every head as it did (overrides), whoever gave them there.
+
+A map's script knows nothing more of a neighbour than its strongest and its
+weakest state by function (`next_sig_lr`, `next_sig_mr`, `dist_multi_sig_mr`,
+`this_sig_lr`, `this_sig_mr`), so this is all that crosses the border between
+the two signallings.
+
+**Where the readers part.** They were moved as they were, their differences
+too, and these stay to be decided on:
+- F4 shows the lights of the one head the train obeys; «A wrong signal» those
+  of the whole mast.
+- The aspect "of the signal" is one thing for a train (the heads it obeys, with
+  the speed of the head that gives it), another for ALSN's arrays (the
+  strongest of each function), for a map (the strongest NORMAL head of one way)
+  and for a unit (the strongest of its lowest function).
+- `hold_aspect` darkens a mast's other heads and leaves their state: a dark
+  head still counts for ALSN's arrays.
+- A head whose draw state's number is written twice in its type: the lamps take
+  the last such draw state, `head_dark` the first. No installed route has one.
+- Of the aspects past 7: the КЛУБ's screen lights its red at 8, the cab signal
+  of F4 is out, a map's mark is grey, the numbers go to the DLLs as they are.
+
+**Checks.** `openrts.signal_reading`: made-up heads; a head given to openRTS's
+signalling, in the game's way and in the server's; the sources, where nobody
+but these files takes a head's fields by itself. With the game's folder
+(`openrts.content.signal_reading`) every head and every signal of Kuban and
+Novokuznetsk, with trains and a dispatcher's orders, by the new reading and by
+each reader's formula of before (`tests/signal_reading_before.hpp`).
 
 ### The derivation
 
@@ -5214,6 +5279,11 @@ numbers and the infrastructure hash stay as they were.
   kept for the platforms).
 
 ### Stage 2: one read interface
+
+**Built 2026-12-31** as "Reading a signal" (above): the readers of what a
+signal shows are moved, onto a table and not onto a class with virtual calls;
+of `SignallingView` the cab's codes by section and the point events are still
+the plan.
 
 **Builds.** `SignallingView` with its four channels; `rts_view` over
 `SignalSystem`; every reader moved onto it.

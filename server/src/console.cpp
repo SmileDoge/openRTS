@@ -29,6 +29,7 @@
 #endif
 #include <openrts/simulation/electrification.hpp>
 #include <openrts/simulation/electronic_map.hpp>
+#include <openrts/simulation/signal_reading.hpp>
 
 namespace openrts::server {
 
@@ -2415,7 +2416,8 @@ static std::string run_command_unchecked(GameServer& server, ServerRoute& route,
         if (const auto* signals = route.signals()) {
             for (const auto& head : signals->heads()) {
                 // The mode as 0x460C carries it: the head's `enabled`, its unit's mode.
-                out << "head " << head.track_item << ' ' << static_cast<int>(head.state) << ' ' << static_cast<int>(head.draw_state) << ' '
+                const auto shown = simulation::reading_of(head);
+                out << "head " << head.track_item << ' ' << shown.number() << ' ' << static_cast<int>(shown.draw_state) << ' '
                     << static_cast<int>(signals->dispatched() ? head.enabled : head.mode) << '\n';
             }
         }

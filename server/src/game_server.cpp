@@ -31,6 +31,7 @@
 #include <openrts/simulation/joint_items.hpp>
 #include <openrts/simulation/track_traveller.hpp>
 #include <openrts/simulation/signals.hpp>
+#include <openrts/simulation/signal_reading.hpp>
 #include <openrts/simulation/electrification.hpp>
 #include <openrts/simulation/track_network.hpp>
 #include <openrts/simulation/train.hpp>
@@ -2375,7 +2376,8 @@ struct GameServer::Impl {
         // its object's mode before each run: 0 manual, 1 open, 2 automatic
         // block (live capture 2026-11-05).
         const float mode = signals && signals->dispatched() ? head.enabled : manual.contains(head.track_item) ? 0.0f : 1.0f;
-        return {.state = head.state, .draw_state = head.draw_state, .speed = head.speed, .mode = mode};
+        const auto now = simulation::reading_of(head);
+        return {.state = now.state, .draw_state = now.draw_state, .speed = now.speed, .mode = mode};
     }
 
     [[nodiscard]] std::vector<net::SignalHeadState> head_states() const {

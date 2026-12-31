@@ -6,6 +6,8 @@
 #include <cstdlib>
 #include <utility>
 
+#include <openrts/simulation/signal_reading.hpp>
+
 namespace openrts::simulation {
 
 namespace {
@@ -36,10 +38,14 @@ namespace {
 
 // The locomotive signal's letter: к (К, КЖ), б (Б), ж (Ж), з (З).
 [[nodiscard]] std::u16string signal_letter(const std::uint32_t aspect) {
-    if (aspect <= 1) return u"к";
-    if (aspect == 2) return u"б";
-    if (aspect <= 5) return u"ж";
-    if (aspect <= 7) return u"з";
+    switch (cab_light(aspect)) {
+    case CabLight::red:
+    case CabLight::red_yellow: return u"к";
+    case CabLight::white: return u"б";
+    case CabLight::yellow: return u"ж";
+    case CabLight::green: return u"з";
+    case CabLight::none: break;
+    }
     return {};
 }
 

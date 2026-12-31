@@ -16,6 +16,7 @@
 #include <utility>
 
 #include <openrts/core/core.hpp>
+#include <openrts/simulation/signal_reading.hpp>
 #include <openrts/simulation/track_traveller.hpp>
 #include <openrts/ui/game_view.hpp>
 #include <openrts/ui/layout.hpp>
@@ -2223,17 +2224,14 @@ void TrackControl::draw_signal_window(simulation::SignalSystem* signals) {
             std::snprintf(header, sizeof header, tr("Head %u: %s (%s)"), h, head.type ? head.type->name.c_str() : "?", functions[fn]);
             ImGui::SeparatorText(header);
             // The draw state's name from the type.
-            const char* draw_name = tr("dark");
-            if (head.type && head.draw_state >= 0.0f) {
-                for (const auto& state : head.type->draw_states) {
-                    if (state.index == static_cast<std::uint32_t>(head.draw_state)) draw_name = state.name.c_str();
-                }
-            }
+            const auto shown = simulation::reading_of(head);
+            const auto* picture = simulation::head_picture(head);
+            const char* draw_name = picture ? picture->name.c_str() : tr("dark");
             char limit[48];
-            if (head.speed >= 0.0f) std::snprintf(limit, sizeof limit, tr("%.0f km/h"), head.speed * 3.6f);
+            if (shown.speed >= 0.0f) std::snprintf(limit, sizeof limit, tr("%.0f km/h"), shown.speed * 3.6f);
             else std::snprintf(limit, sizeof limit, "%s", tr("no limit"));
-            ImGui::TextWrapped(tr("Aspect %s, lights %s (%.0f), speed limit %s"), formats::to_string(head.aspect()), draw_name,
-                               head.draw_state, limit);
+            ImGui::TextWrapped(tr("Aspect %s, lights %s (%.0f), speed limit %s"), formats::to_string(shown.aspect()), draw_name,
+                               shown.draw_state, limit);
             ImGui::TextWrapped(tr("Enabled %.0f, mode %s, block_state %d, route_set %d"), head.enabled,
                                mode_names[std::clamp(static_cast<int>(head.mode), 0, 3)], signals->block_state(h), signals->route_set(h));
             if (head.placed) {
@@ -2439,12 +2437,13 @@ void TrackControl::draw_panel(TrainView& trains, simulation::SignalSystem* signa
         ImGui::TextWrapped(tr("%s%sUiD %u, %zu head(s)"), name.c_str(), name.empty() ? "" : ", ", object.placement.uid, object.heads.size());
         for (const auto h : object.heads) {
             const auto& head = signals->heads()[h];
+            const auto shown = simulation::reading_of(head);
             constexpr const char* mode_names[] = {"NORMAL", "SHUNT", "FAILED", "EXCL"};
             const int mode = std::clamp(static_cast<int>(head.mode), 0, 3);
             // Wrapped: the panel is narrow and the lines are long.
             ImGui::Bullet();
             ImGui::TextWrapped(tr("%s: aspect %s, draw state %.0f, enabled %.0f, block %d, route %d, mode %s%s"),
-                               head.type ? head.type->name.c_str() : "?", formats::to_string(head.aspect()), head.draw_state,
+                               head.type ? head.type->name.c_str() : "?", formats::to_string(shown.aspect()), shown.draw_state,
                                head.enabled, signals->block_state(h), signals->route_set(h), mode_names[mode],
                                signals->override_of(h) ? tr(", OVERRIDE") : "");
         }

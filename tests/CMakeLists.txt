@@ -1004,6 +1004,19 @@ if(TARGET openrts_signalling_route AND TARGET openrts_server)
         add_test(NAME openrts.content.signalling_zone COMMAND openrts_signalling_zone_test "${OPENRTS_TEST_ROOT}")
     endif()
 endif()
+# What a signal shows, read in one place (simulation/signal_reading.hpp): by itself with openRTS's signalling
+# answering for a head and the sources looked through; with the content, on routes with trains against each
+# reader's own formula of before.
+if(TARGET openrts_server)
+    add_executable(openrts_signal_reading_test signal_reading_test.cpp)
+    openrts_configure_target(openrts_signal_reading_test)
+    target_link_libraries(openrts_signal_reading_test PRIVATE openrts_server openrts_simulation openrts_formats openrts_core)
+    target_compile_definitions(openrts_signal_reading_test PRIVATE OPENRTS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+    add_test(NAME openrts.signal_reading COMMAND openrts_signal_reading_test)
+    if(OPENRTS_TEST_ROOT)
+        add_test(NAME openrts.content.signal_reading COMMAND openrts_signal_reading_test "${OPENRTS_TEST_ROOT}")
+    endif()
+endif()
 
 # The legacy DLL host end to end with its fake locomotive DLL (no RTS content needed).
 if(TARGET openrts_dllhost32)

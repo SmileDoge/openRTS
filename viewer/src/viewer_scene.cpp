@@ -74,6 +74,7 @@
 #include <openrts/renderer/screen_quads.hpp>
 #include <openrts/renderer/wide_lines.hpp>
 #include <openrts/net/world.hpp>
+#include <openrts/simulation/signal_reading.hpp>
 #include <openrts/simulation/track_network.hpp>
 
 #include "track_view.hpp"
@@ -1361,7 +1362,7 @@ public:
                                       << ahead.distance << " m, aspect " << static_cast<int>(ahead.aspect);
                             for (const auto h : system.objects()[ahead.object].heads)
                                 std::cout << " [" << heads[h].track_item << ' ' << (heads[h].type ? heads[h].type->name : std::string("?"))
-                                          << ' ' << heads[h].state << ']';
+                                          << ' ' << simulation::reading_of(heads[h]).state << ']';
                         } else {
                             std::cout << "none";
                         }
@@ -1370,8 +1371,9 @@ public:
                     for (std::uint32_t h = 0; h < heads.size(); ++h) {
                         if (!system.override_of(h)) continue;
                         const auto& head = heads[h];
+                        const auto shown = simulation::reading_of(head);
                         std::cout << "held signal: item " << head.track_item << ' ' << (head.type ? head.type->name : std::string("?"))
-                                  << ": aspect " << head.state << ", draw state " << head.draw_state << ", mode " << head.mode << '\n';
+                                  << ": aspect " << shown.state << ", draw state " << shown.draw_state << ", mode " << head.mode << '\n';
                     }
                 }
             }
