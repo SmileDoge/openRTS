@@ -83,7 +83,7 @@ struct GlowSpriteRenderer::Impl {
     std::vector<Texture> textures;
     WGPUBuffer instances = nullptr;
     std::uint64_t capacity = 0;
-    float size_factor = 65.0f / 45.0f;
+    float size_factor = light_size_factor;
     // The sprites of one texture, one after another: a draw each.
     struct Range {
         std::uint32_t texture{};

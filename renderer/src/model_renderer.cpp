@@ -833,6 +833,43 @@ struct PickMeshBuilder {
     }
 };
 
+// A car's glass (RenderModel::panes): a blended primitive's triangles, but
+// those all but opaque where they are drawn (a whole painted wall may be a
+// blended primitive): what stands behind such a one is hidden, as it is in RTS.
+void add_panes(std::vector<glm::vec3>& panes, const assets::Model& model, const assets::Draw& range, const glm::mat4& world,
+               const formats::AceRgbaImage* image) {
+    constexpr unsigned opaque_alpha = 240; // the mean of the texels looked at
+    const bool texels = image && image->width > 0 && image->height > 0 &&
+                        image->pixels.size() >= std::size_t{image->width} * image->height * 4;
+    const auto alpha_at = [&](const float u, const float v) {
+        const auto texel = [](const float t, const std::uint32_t size) {
+            return (std::min)(static_cast<std::uint32_t>((t - std::floor(t)) * static_cast<float>(size)), size - 1);
+        };
+        return unsigned{image->pixels[(std::size_t{texel(v, image->height)} * image->width + texel(u, image->width)) * 4 + 3]};
+    };
+    const auto end = (std::min)(range.first_index + range.index_count, static_cast<std::uint32_t>(model.indices.size()));
+    for (auto index = range.first_index; index + 3 <= end; index += 3) {
+        const auto a = model.indices[index], b = model.indices[index + 1], c = model.indices[index + 2];
+        if (a >= model.vertices.size() || b >= model.vertices.size() || c >= model.vertices.size()) continue;
+        const std::array<const assets::Vertex*, 3> corners{&model.vertices[a], &model.vertices[b], &model.vertices[c]};
+        if (texels) {
+            // Its middle and three points half way from there to its corners.
+            unsigned sum = 0;
+            for (int k = -1; k < 3; ++k) {
+                float u = 0.0f, v = 0.0f;
+                for (int i = 0; i < 3; ++i) {
+                    const float share = k < 0 ? 1.0f / 3.0f : i == k ? 2.0f / 3.0f : 1.0f / 6.0f;
+                    u += corners[static_cast<std::size_t>(i)]->uv[0] * share;
+                    v += corners[static_cast<std::size_t>(i)]->uv[1] * share;
+                }
+                if (std::isfinite(u) && std::isfinite(v)) sum += alpha_at(u, v);
+            }
+            if (sum >= opaque_alpha * 4) continue;
+        }
+        for (const auto* corner : corners) panes.push_back(glm::vec3{world * glm::vec4{to_vec3(corner->position), 1.0f}});
+    }
+}
+
 struct BoundsAccumulator {
     glm::vec3 min{};
     glm::vec3 max{};
@@ -1460,6 +1497,8 @@ struct RenderModel::Impl {
     std::vector<glm::vec3> pick_points;
     std::vector<std::uint32_t> pick_triangles;
     std::uint64_t pick_bytes = 0;
+    // A car's glass (RenderModel::panes).
+    std::vector<glm::vec3> panes;
     // Distance levels (ShapeModel::level_distances); empty: one level.
     std::vector<float> level_distances;
 
@@ -1599,6 +1638,10 @@ std::optional<float> RenderModel::ray_hit(const glm::vec3& origin, const glm::ve
         if (t >= 0.0f && (!nearest || t < *nearest)) nearest = t;
     }
     return nearest;
+}
+
+std::span<const glm::vec3> RenderModel::panes() const noexcept {
+    return impl_ ? std::span<const glm::vec3>{impl_->panes} : std::span<const glm::vec3>{};
 }
 
 std::optional<formats::ShapeWheel> RenderModel::wheel(const std::size_t node) const noexcept {
@@ -3256,6 +3299,8 @@ void ModelRenderer::Impl::create_draws(RenderModel::Impl& gpu, const StreamedMod
             draw.height.w = (u_inside ? 1.0f : 0.0f) + (v_inside ? 2.0f : 0.0f);
         }
         if (editor_data && range.level == 0) pick.add(model, range, draw.world);
+        if (gpu.geometry && gpu.geometry->train && range.level == 0 && draw.alpha.blend && draw.alpha.depth_write)
+            add_panes(gpu.panes, model, range, draw.world, picture && picture->image ? &*picture->image : nullptr);
         // Its texture's pixels as drawn (an openRTS material's base colour
         // map instead of the shape's image): where it shows through (mark_labels).
         const formats::AceRgbaImage* drawn_image = nullptr;
@@ -3285,6 +3330,7 @@ void ModelRenderer::Impl::create_draws(RenderModel::Impl& gpu, const StreamedMod
     gpu.pick_triangles = std::move(pick.triangles);
     gpu.pick_points.shrink_to_fit();
     gpu.pick_triangles.shrink_to_fit();
+    gpu.panes.shrink_to_fit();
     gpu.pick_bytes = gpu.pick_points.size() * sizeof(glm::vec3) + gpu.pick_triangles.size() * sizeof(std::uint32_t);
     live_pick_bytes += gpu.pick_bytes;
     if (gpu.draws.empty()) return;

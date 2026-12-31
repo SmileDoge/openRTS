@@ -2110,7 +2110,7 @@ private:
     std::map<std::string, std::shared_ptr<const renderer::GpuTexture>> cab_textures_;
     std::size_t cab_texture_changes_ = 0; // drawn in the cab this frame (the capture's report)
     std::vector<float> lamp_level_; // the engineer's cab or salon, by lamp (LightFade)
-    void update_lights(float elapsed, const glm::vec3& eye);
+    void update_lights(float elapsed, const glm::vec3& eye, renderer::ModelLibrary& library);
     bool night_ = false;
     bool keyboard_ = true; // the game has the keyboard (SceneInput::keyboard)
     std::vector<std::uint8_t> pad_keys_; // the gamepad's keys held (SceneInput::pad_keys)

@@ -457,6 +457,10 @@ public:
     // when it misses. has_pick_mesh: there are triangles to test.
     [[nodiscard]] bool has_pick_mesh() const noexcept;
     [[nodiscard]] std::optional<float> ray_hit(const glm::vec3& origin, const glm::vec3& direction) const noexcept;
+    // A car's glass (a TRAINS/ shape's; else none): the nearest level's
+    // blended triangles that write depth and are seen through, at rest, in the
+    // shape's space, three points each (renderer/lamp_panes.hpp).
+    [[nodiscard]] std::span<const glm::vec3> panes() const noexcept;
     // A WHEELS* node's wheel as drawn (formats::shape_wheels: its height and
     // its rim); none for other nodes or one that draws nothing. Rolling
     // stock puts the drawn wheel on the rails with it where the file's

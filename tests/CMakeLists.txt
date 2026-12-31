@@ -128,6 +128,11 @@ target_include_directories(openrts_still_objects_test PRIVATE ${CMAKE_SOURCE_DIR
 target_link_libraries(openrts_still_objects_test PRIVATE openrts_viewer_core)
 add_test(NAME openrts.still_objects COMMAND openrts_still_objects_test)
 
+add_executable(openrts_lamp_panes_test lamp_panes_test.cpp)
+openrts_configure_target(openrts_lamp_panes_test)
+openrts_copy_wgpu_runtime(openrts_lamp_panes_test)
+target_link_libraries(openrts_lamp_panes_test PRIVATE openrts_renderer)
+add_test(NAME openrts.renderer_lamp_panes COMMAND openrts_lamp_panes_test)
 add_executable(openrts_thin_wires_test thin_wires_test.cpp)
 openrts_configure_target(openrts_thin_wires_test)
 openrts_copy_wgpu_runtime(openrts_thin_wires_test)

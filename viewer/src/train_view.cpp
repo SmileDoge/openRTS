@@ -22,6 +22,7 @@
 #include <openrts/core/profile.hpp>
 
 #include <openrts/renderer/car_box_shape.hpp>
+#include <openrts/renderer/lamp_panes.hpp>
 #include <openrts/renderer/photometric.hpp>
 #include <openrts/renderer/route_space.hpp>
 
@@ -557,6 +558,16 @@ struct TrainView::Car {
     std::shared_ptr<const formats::ExteriorDetails> outside;
     bool cold = false;      // an engine started cold (the consist's Cold; RTS LocoFlags bit 3)
     // Its lights' state is the car's (simulation::CarLights, lights_of()).
+    // How far in front of its Position each glow is drawn, past its own pane
+    // (renderer/lamp_panes.hpp): worked out when the lamp is first lit and
+    // when it moves; anew for another generation of the shape.
+    struct LampAhead {
+        glm::mat4 lamp{0.0f};
+        float radius = -1.0f;
+        float ahead = 0.0f;
+    };
+    std::vector<LampAhead> lamps_ahead;
+    const glm::vec3* lamp_panes = nullptr; // whose glass they were worked out by
     // A remote car's Var1..Var8 as its owner sends them (0x463D): its
     // sounds' (sounds_of).
     // Its owner's whole sound state (0x463A) until its sound object is made.
@@ -10205,7 +10216,7 @@ void TrainView::update(const SceneInput& given_input, ViewerCamera& camera, cons
             }
         }
     }
-    update_lights(elapsed, input.light_eye.value_or(camera.eye()));
+    update_lights(elapsed, input.light_eye.value_or(camera.eye()), library);
     update_listener(camera);
     post_cab_sounds();
     update_savpe(game_elapsed, sound);
@@ -12120,6 +12131,15 @@ std::string TrainView::systems_report() const {
                       unit.role == Role::driven ? "driven" : unit.role == Role::ai ? "ai" : "standing", unit.cars.size(),
                       unit.train->brake_model() == simulation::BrakeModel::realistic ? "realistic" : "RTS", lit);
         text += line;
+        // The first car's, by their place in its Lights (LightID): which its DLL switched on.
+        if (!unit.cars.empty() && lit > 0) {
+            const auto& first = lights_of(unit.cars.front()).lit;
+            std::string which;
+            int left = 24;
+            for (std::size_t k = 0; k < first.size() && left > 0; ++k)
+                if (first[k] != 0) which += (which.empty() ? "" : " ") + std::to_string(k), --left;
+            if (!which.empty()) text += " (" + which + (left > 0 ? ")" : " …)");
+        }
         for (std::size_t i = 0; i < unit.cars.size() && i < states.size(); ++i) {
             const auto& c = states[i];
             if (!c.definition->engine) continue;
@@ -14580,7 +14600,7 @@ std::optional<glm::mat4> TrainView::car_light_place(const std::uint64_t train, c
     return body->transform * car_light_local(l, l.states[(std::min)(state, l.states.size() - 1)], false);
 }
 
-void TrainView::update_lights(const float elapsed, const glm::vec3& eye) {
+void TrainView::update_lights(const float elapsed, const glm::vec3& eye, renderer::ModelLibrary& library) {
     // Every train's lights a frame: the ЭД9М's head cars have 920 each (its
     // route board's 900 dots, MARSHUZ), a matrix a lit one.
     OPENRTS_ZONE("trains: lights");
@@ -14716,6 +14736,7 @@ void TrainView::update_lights(const float elapsed, const glm::vec3& eye) {
         }
         car_lights.runners.resize(lights.size());
         const auto body = body_pose(each, i, !(u == 0 && viewing_inside() && i == engineer_car_));
+        std::optional<std::span<const glm::vec3>> panes; // asked for by the first glow lit
         for (std::size_t k = 0; k < lights.size(); ++k) {
             const auto& light = lights[k];
             const std::uint32_t flags = out && k < out->light_flags.size() ? out->light_flags[k] : 0u;
@@ -14753,8 +14774,19 @@ void TrainView::update_lights(const float elapsed, const glm::vec3& eye) {
                         b = static_cast<float>(argb & 0xFFu) / 255.0f, a = static_cast<float>(argb >> 24) / 255.0f;
             if (light.type == 0) {
                 if (glm::dot(eye - at, forward) <= 0.0f || s.radius <= 0.0f) continue; // a lamp is seen from its front
+                if (!panes) {
+                    const auto* shown = library.find(car.shape);
+                    panes = shown ? shown->panes() : std::span<const glm::vec3>{};
+                    if (car.lamps_ahead.size() != lights.size() || car.lamp_panes != panes->data()) {
+                        car.lamps_ahead.assign(lights.size(), {});
+                        car.lamp_panes = panes->data();
+                    }
+                }
+                auto& lamp = car.lamps_ahead[k];
+                if (lamp.radius != s.radius || lamp.lamp != lamp_local)
+                    lamp = {lamp_local, s.radius, renderer::lamp_ahead_of_panes(*panes, lamp_local, s.radius * renderer::light_size_factor)};
                 LightGlow glow;
-                glow.sprite.position = at;
+                glow.sprite.position = at + forward * lamp.ahead;
                 glow.sprite.radius = s.radius;
                 const auto alpha = static_cast<std::uint32_t>(std::clamp(a * level, 0.0f, 1.0f) * 255.0f);
                 glow.sprite.colour = alpha << 24 | (argb & 0xFFu) << 16 | (argb & 0xFF00u) | ((argb >> 16) & 0xFFu);

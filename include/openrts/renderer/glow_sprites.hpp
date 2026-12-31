@@ -24,6 +24,10 @@ inline bool& signal_lights_real_size() {
     return on;
 }
 
+// A light's quad is this many times its Radius, whatever the field of view:
+// RTS's fov / 45 at its installed FOV of 65 degrees (set_sprites).
+inline constexpr float light_size_factor = 65.0f / 45.0f;
+
 struct GlowSprite {
     glm::vec3 position{};
     float radius{};           // half size of the quad, m
