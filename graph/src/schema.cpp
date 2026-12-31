@@ -81,12 +81,19 @@ private:
         }
         for (const auto* list : types)
             for (const auto& type : *list)
-                if (type.required && !have.find(type.name)) say(where, line, column, trf("\"%s\" is missing", type.name.c_str()));
+                if (type.required && !have.find(type.name)) say(where, line, column, trf("\"%s\" is missing", called(type).c_str()));
+    }
+
+    // A property as the editor shows it, and as the file has it: "Clip (clip)".
+    [[nodiscard]] static std::string called(const PropertyType& type) {
+        const std::string label = type.label.empty() ? std::string() : std::string(tr(type.label.c_str()));
+        return label.empty() || label == type.name ? type.name : label + " (" + type.name + ")";
     }
 
     void value(const Value& v, const PropertyType& type, const std::string& where, const int line, const int column, const std::vector<Node>* siblings) {
         const auto wrong = [&](std::string text) { say(where, line, column, std::move(text)); };
-        const auto* name = type.name.c_str();
+        const auto shown = called(type);
+        const auto* name = shown.c_str();
         const auto parameter = [&](const std::vector<ParameterType>& types) {
             const auto* p = document_.parameter(v.string);
             if (!p) return wrong(trf("%s: the graph has no parameter \"%s\"", name, v.string.c_str()));
@@ -112,7 +119,8 @@ private:
             if (!v.is_string()) wrong(trf("%s: a text in quotes", name));
             return;
         case PropertyKind::reference:
-            if (!v.is_string() || v.string.empty()) wrong(trf("%s: a name in quotes", name));
+            if (!v.is_string()) wrong(trf("%s: a name in quotes", name));
+            else if (v.string.empty()) wrong(trf("%s: not chosen", name));
             return;
         case PropertyKind::choice: {
             std::vector<std::string> names;
@@ -181,7 +189,7 @@ private:
                 }
                 Properties fields;
                 for (const auto& [field, inner] : item.members) fields.set(field, inner);
-                auto own = std::string(name);
+                auto own = type.name;
                 if (const auto id = fields.text_or("name", ""); !id.empty()) {
                     own += " " + id;
                     if (!taken.insert(id).second) say(where, l, c, trf("two entries named \"%s\" in \"%s\"", id.c_str(), name));
@@ -320,7 +328,7 @@ bool rename_parameter(Document& document, const Schema& schema, const std::strin
     const auto it = std::find_if(document.parameters.begin(), document.parameters.end(), [&](const Parameter& p) { return p.name == from; });
     if (it == document.parameters.end()) return false;
     it->name = std::string(to);
-    const auto one = [&](Value& value, const PropertyType& type) {
+    each_property(document, schema, [&](Value& value, const PropertyType& type) {
         if (type.kind == PropertyKind::parameter || (type.or_parameter && value.is_string())) {
             if (value.string == from) value.string = std::string(to);
         } else if (type.kind == PropertyKind::conditions) {
@@ -332,10 +340,59 @@ bool rename_parameter(Document& document, const Schema& schema, const std::strin
                 item.string = write_condition(*condition);
             }
         }
-    };
-    each_value(document.properties, schema.properties, one);
-    each_value(schema, schema.top, document.nodes, document.links, one);
+    });
     return true;
+}
+
+std::size_t uses_of_parameter(const Document& document, const Schema& schema, const std::string_view name) {
+    std::size_t uses = 0;
+    auto copy = document;
+    each_property(copy, schema, [&](const Value& value, const PropertyType& type) {
+        if (type.kind == PropertyKind::parameter || (type.or_parameter && value.is_string())) {
+            if (value.string == name) ++uses;
+        } else if (type.kind == PropertyKind::conditions) {
+            for (const auto& item : value.items) {
+                std::string error;
+                const auto condition = item.is_string() ? read_condition(item.string, error) : std::nullopt;
+                if (condition && condition->parameter == name) ++uses;
+            }
+        }
+    });
+    return uses;
+}
+
+bool rename_entry(Document& document, const Schema& schema, const std::string_view list, const std::string_view from, const std::string_view to) {
+    const auto* found = document.properties.find(list);
+    if (!found || !found->is_array() || to.empty()) return false;
+    auto records = *found;
+    Value* own = nullptr;
+    for (auto& record : records.items)
+        for (auto& [field, value] : record.members) {
+            if (field != "name" || !value.is_string()) continue;
+            if (value.string == to && from != to) return false;
+            if (value.string == from && !own) own = &value;
+        }
+    if (!own) return false;
+    own->string = std::string(to);
+    document.properties.set(list, std::move(records));
+    each_property(document, schema, [&](Value& value, const PropertyType& type) {
+        if (type.kind == PropertyKind::entry && type.refers == list && value.string == from) value.string = std::string(to);
+    });
+    return true;
+}
+
+std::size_t uses_of_entry(const Document& document, const Schema& schema, const std::string_view list, const std::string_view name) {
+    std::size_t uses = 0;
+    auto copy = document;
+    each_property(copy, schema, [&](const Value& value, const PropertyType& type) {
+        if (type.kind == PropertyKind::entry && type.refers == list && value.string == name) ++uses;
+    });
+    return uses;
+}
+
+void each_property(Document& document, const Schema& schema, const std::function<void(Value&, const PropertyType&)>& f) {
+    each_value(document.properties, schema.properties, f);
+    each_value(schema, schema.top, document.nodes, document.links, f);
 }
 
 Node make_node(const Schema& schema, const std::string_view kind, std::string id, const Point at) {

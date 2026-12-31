@@ -58,6 +58,7 @@ add_library(openrts_viewer_core STATIC
     src/consist_look.cpp
     src/consist_pictures.cpp
     src/consist_studio.cpp
+    src/bones_studio.cpp
     src/inspector_lamps.cpp
     src/mod_files.cpp
     src/tape_view.cpp

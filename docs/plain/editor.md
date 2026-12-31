@@ -51,6 +51,10 @@ RTS route.
 - **Signalling:** "Build the signalling" finds the stations and the routes,
   asks what is not clear and shows the real lights:
   [Your map's signalling](map-signalling.md).
+- **Models' movement:** the "Graph" window. A model's clips (stands, walks,
+  sits down) are cards, the arrows between them say when one follows
+  another. A model beside it plays it at once. To open one: a double click
+  on a `*.animgraph.json5` in "Assets", or "Create > Animation graph" there.
 
 Objects and terrain came in the releases up to v0.74.2. The terrain
 tools, the track and the track objects come in the release after
@@ -71,5 +75,6 @@ changes from release to release.
   done.
 - [Scenes](../scene.md) and [assets](../assets.md): how projects are
   made.
+- [The graph editor](../graph-editor.md): keys, preview, files.
 - [Track](../track.md).
 - [World objects](../world-objects.md).

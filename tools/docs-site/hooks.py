@@ -79,7 +79,7 @@ TOPICS = [
     ("Multiplayer", "Сетевая игра",
      ["server", "net", "net-authority", "net-protocol-v2", "mp-event-2026-11-28"]),
     ("Editor, scripts and mods", "Редактор, скрипты и моды",
-     ["editor", "consist-editor", "car-editor", "scene", "graphs", "scripting", "mods-api"]),
+     ["editor", "consist-editor", "car-editor", "scene", "graphs", "graph-editor", "scripting", "mods-api"]),
 ]
 REVERSE_TOPICS = [
     ("How RTS is built", "Устройство RTS", ["runtime-overview"]),

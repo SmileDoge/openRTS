@@ -5461,6 +5461,10 @@ by stage 3 (when the tools edit):
 `…/scene/route` the route's scene, `…/scene/track` the track scene): a
 live scene as its file has it, the unsaved edits in it.
 
+**Graphs** (2026-12-31): `graph_open`, `graph_read`, `graph_edit`,
+`graph_check`, `graph_history`, `graph_view`, `graph_preview`:
+`graph-editor.md`, "MCP".
+
 **Texts:** interface and log strings through `tr()`/`trf()`, in Russian
 first. The tools' descriptions for the model are in English.
 
@@ -5597,6 +5601,8 @@ splines.
   `scene/src/block.cpp`, `assets/src/block_model.cpp`, `block_export.cpp`,
   `project/src/block_models.cpp`, `editor/src/block_tools.cpp`,
   `block_edit.cpp`: figures and blocks.
+- `graph/src/canvas.cpp`, `editing.cpp`, `editor/src/graph_*.cpp` and
+  `anim_graph.cpp`: the Graph window (`graph-editor.md`).
 - `project/src/autosave.cpp`, `project/src/file_lock.cpp` and
   `editor/src/autosave.cpp`: the autosave (2.6).
 - New modules: `scene/`, `editor/`, `mcp/`, `track/`,

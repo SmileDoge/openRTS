@@ -50,6 +50,7 @@ void Animator::change(std::shared_ptr<const Program> program) {
         const auto was = old->node(program_->nodes[i].path);
         if (was == none || old->nodes[was].kind != program_->nodes[i].kind) continue;
         auto state = states_[was];
+        state.link = none; // (the links may lie otherwise now)
         // Its children by their paths too.
         const auto child = [&](const std::uint32_t c) -> std::uint32_t {
             if (c == none || c == held) return c;
@@ -363,6 +364,7 @@ void Animator::enter(const std::uint32_t machine, const std::uint32_t child, con
     state.smooth = smooth;
     state.sync = sync && state.was != held;
     state.interrupt = interrupt;
+    state.link = none;
     begin(node.children[child].node);
     if (phase >= 0.0f) set_phase(node.children[child].node, phase);
     say(node.children[child].enter, node.children[child].node, loud);
@@ -388,6 +390,7 @@ void Animator::transitions(const std::uint32_t machine, const bool loud) {
         for (const auto& c : t.when)
             if (program_->parameters[c.parameter].type == graph::ParameterType::trigger) values_[c.parameter] = 0.0f;
         enter(machine, t.to, t.time, t.smooth, t.sync, t.interrupt, loud);
+        states_[machine].link = t.link;
         return;
     }
 }
@@ -531,6 +534,55 @@ std::string_view Animator::state(const std::string_view path) const noexcept {
 float Animator::share(const std::string_view path) const noexcept {
     const auto index = machine(path);
     return index == none ? 1.0f : share_of(states_[index]);
+}
+
+void Animator::played(const std::uint32_t index, const float weight, std::vector<Playing>& out) const {
+    const auto& node = program_->nodes[index];
+    const auto& state = states_[index];
+    out[index].weight += weight;
+    if (!state.running) return;
+    if (has_phase(index)) out[index].phase = state.phase;
+    using Kind = Program::Node::Kind;
+    if (node.kind == Kind::blend1d || node.kind == Kind::blend2d) {
+        std::array<float, Program::most_blended> w{};
+        weights(index, w);
+        for (std::size_t i = 0; i < node.children.size() && i < w.size(); ++i) played(node.children[i].node, weight * w[i], out);
+        return;
+    }
+    if (node.kind == Kind::clip || state.now == none) return;
+    const float share = share_of(state);
+    out[index].share = share;
+    if (state.was != none) out[index].link = state.link;
+    out[node.children[state.now].node].current = true;
+    played(node.children[state.now].node, weight * share, out);
+    if (state.was != none && state.was != held) played(node.children[state.was].node, weight * (1.0f - share), out);
+}
+
+std::vector<Animator::Playing> Animator::playing() const {
+    std::vector<Playing> out(program_->nodes.size());
+    for (std::size_t i = 0; i < program_->layers.size(); ++i) {
+        const float weight = layer_weights_[i] < 0.0f ? std::clamp(number(program_->layers[i].weight), 0.0f, 1.0f) : layer_weights_[i];
+        played(program_->layers[i].node, weight, out);
+    }
+    return out;
+}
+
+bool Animator::go(const std::string_view path) {
+    bool done = false;
+    for (std::uint32_t i = 0; i < program_->nodes.size(); ++i) {
+        const auto& node = program_->nodes[i];
+        if (node.kind != Program::Node::Kind::machine && node.kind != Program::Node::Kind::random) continue;
+        for (std::uint32_t k = 0; k < node.children.size(); ++k) {
+            const std::string_view child = program_->nodes[node.children[k].node].path;
+            if (path != child && !(path.size() > child.size() && path.starts_with(child) && path[child.size()] == '/')) continue;
+            // (An outer one's node begins anew, and the inner ones in it.)
+            states_[i].running = true;
+            if (states_[i].now != k || path == child) enter(i, k, 0.0f, true, false, Program::Transition::Interrupt::any, false);
+            done = true;
+            break;
+        }
+    }
+    return done;
 }
 
 float Animator::phase(const std::string_view path) const noexcept {

@@ -15,10 +15,10 @@
           id: "stand", kind: "random", at: [0, 0], time: 0.6,
           nodes: [
             { id: "wait", kind: "clip", at: [0, 0], clip: "stand", scatter: true, spread: 0.12, chance: 4, turns: 0.5 },
-            { id: "still", kind: "clip", at: [0, 90], clip: "stand", scatter: true, spread: 0.12, chance: 4 },
+            { id: "still", kind: "clip", at: [0, 120], clip: "stand", scatter: true, spread: 0.12, chance: 4 },
             { id: "shift", kind: "clip", at: [260, 0], clip: "shift", loop: false, spread: 0.12, chance: 2 },
-            { id: "left", kind: "clip", at: [260, 90], clip: "look_left", loop: false, spread: 0.12, chance: 1 },
-            { id: "right", kind: "clip", at: [260, 180], clip: "look_right", loop: false, spread: 0.12, chance: 1 },
+            { id: "left", kind: "clip", at: [260, 120], clip: "look_left", loop: false, spread: 0.12, chance: 1 },
+            { id: "right", kind: "clip", at: [260, 240], clip: "look_right", loop: false, spread: 0.12, chance: 1 },
           ],
         },
         {

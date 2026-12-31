@@ -329,19 +329,20 @@ counts, a car's components as today. No pose is ever sent.
 
 ### Tools
 
-- **The editor's Animation window:** a model, its clips (play, scrub,
-  loop), the skeleton drawn over it, the controller's graph (states as
-  nodes, transitions as arrows) with live parameters to move; saving the
-  `.animgraph.json5`. MCP tools for the same (`anim_clips`,
-  `anim_graph_get`, `anim_graph_set`, `anim_preview`).
+- **The editor's Graph window** (built 2026-12-31, `graph-editor.md`): the
+  controller's graph (states as nodes, transitions as arrows), a model beside
+  it that plays it, its skeleton, the parameters live; saving the
+  `.animgraph.json5`; MCP tools for the same (`graph_open`, `graph_read`,
+  `graph_edit`, `graph_preview` and others). Not there: scrubbing one clip,
+  watching a graph of the running game.
 - **The inspector (F5)** shows a character's current states, weights and
   parameters live.
 
 ## Stages
 
 Each stage ends with its tests and checks, as the editor's stages. Built
-2026-12-31: 1 to 4; of 6 the motion vectors; of 8 the players and the
-platforms' people.
+2026-12-31: 1 to 4; of 6 the motion vectors; of 7 the editor's window and its
+MCP tools; of 8 the players and the platforms' people.
 
 1. **Data and import.** Skeleton, skin and clip types; glTF skins and
    animations kept (all channels); the cache. Tests: a glTF made in the
@@ -364,7 +365,7 @@ platforms' people.
 6. **The renderer done properly.** Motion vectors from the last palette,
    ray-traced shadows of near characters (compute skinning, BLAS refit),
    the vertex-animation-texture baker for crowds (`passengers.md`).
-7. **Tools.** The editor's Animation window, MCP tools, the inspector's
+7. **Tools.** The editor's Graph window, MCP tools, the inspector's
    live view.
 8. **First users.** Other players' avatars in the network game (walking,
    standing, sitting, relative to the car); then passengers; then the

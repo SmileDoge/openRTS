@@ -8,6 +8,7 @@
 // The labels are English and shown through tr(), as reflect::Meta's.
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -27,11 +28,11 @@ enum class PropertyKind : std::uint8_t {
     point,      // two numbers
     texts,      // a list of texts
     parameter,  // a parameter of the graph by its name, of one of `parameters` types
-    node,       // a node of the graph inside this one, by its id
+    node,       // a node of the graph inside this one, by its id; not written: its first
     reference,  // the name of a thing outside the graph: `refers` says of what ("clip")
     entry,      // the `name` of a record in the document's property `refers` ("masks")
     conditions, // a list of condition lines (graph/condition.hpp)
-    records,    // a list of structures of `fields`
+    records,    // a list of structures of `fields`; the first field named "name" names each
 };
 
 struct PropertyType {
@@ -45,6 +46,8 @@ struct PropertyType {
     bool required = false;
     std::optional<double> min, max;
     std::vector<std::pair<std::string, std::string>> choices; // the value, its label
+    // A reference's and an entry's (above); a text's and a list of texts':
+    // of what the names an editor offers are ("bone"), "" any text.
     std::string refers;
     std::vector<ParameterType> parameters;
     // A number may be a parameter's name instead, whose value it takes.
@@ -84,6 +87,11 @@ struct NodeKind {
     std::vector<PropertyType> child_properties;
     std::optional<LinkKind> links;
     std::size_t least = 0; // nodes inside it at the least
+    // For a canvas: the order of the nodes inside it means something (an
+    // animation's layers, the lowest first); the property of theirs that is
+    // their place in its own space, a number or a point (a blend's "value").
+    bool ordered = false;
+    std::string place_by;
 };
 
 struct Schema {
@@ -111,6 +119,18 @@ struct Schema {
 bool rename_node(Document& document, const Schema& schema, std::string_view path, std::string_view id);
 // A parameter renamed everywhere: in the properties and in the conditions.
 bool rename_parameter(Document& document, const Schema& schema, std::string_view from, std::string_view to);
+
+// How many properties and conditions name a parameter.
+[[nodiscard]] std::size_t uses_of_parameter(const Document& document, const Schema& schema, std::string_view name);
+
+// The same for a record of a list of the document's (`list`: "masks") and
+// the properties that name it (PropertyKind::entry).
+bool rename_entry(Document& document, const Schema& schema, std::string_view list, std::string_view from, std::string_view to);
+[[nodiscard]] std::size_t uses_of_entry(const Document& document, const Schema& schema, std::string_view list, std::string_view name);
+
+// Every property written in the document that the schema knows, the fields
+// of records before their list.
+void each_property(Document& document, const Schema& schema, const std::function<void(Value& value, const PropertyType& type)>& f);
 
 // A node of a kind with the properties it must have, to be put in a graph.
 [[nodiscard]] Node make_node(const Schema& schema, std::string_view kind, std::string id, Point at);

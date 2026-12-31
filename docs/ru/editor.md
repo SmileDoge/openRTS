@@ -5459,6 +5459,10 @@ MSTS (`formats/msts_geo`); с 2026-12-27 у проекта есть своя п�
 сцена в виде её файла, с
 несохранёнными правками.
 
+**Графы** (2026-12-31): `graph_open`, `graph_read`, `graph_edit`,
+`graph_check`, `graph_history`, `graph_view`, `graph_preview` —
+`graph-editor.md`, «MCP».
+
 **Тексты:** строки интерфейса и журнала — через `tr()`/`trf()`, сначала
 по-русски. Описания инструментов для модели — по-английски.
 
@@ -5593,6 +5597,8 @@ MSTS (`formats/msts_geo`); с 2026-12-27 у проекта есть своя п�
   `scene/src/block.cpp`, `assets/src/block_model.cpp`, `block_export.cpp`,
   `project/src/block_models.cpp`, `editor/src/block_tools.cpp`,
   `block_edit.cpp`: фигуры и блоки.
+- `graph/src/canvas.cpp`, `editing.cpp`, `editor/src/graph_*.cpp` и
+  `anim_graph.cpp`: окно «Граф» (`graph-editor.md`).
 - `project/src/autosave.cpp`, `project/src/file_lock.cpp` и
   `editor/src/autosave.cpp`: автосохранение (2.6).
 - Новые модули: `scene/`, `editor/`, `mcp/`, `track/`,

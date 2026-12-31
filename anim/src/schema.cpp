@@ -28,8 +28,8 @@ using graph::Schema;
         {.name = "masks", .kind = PropertyKind::records, .label = "Bone masks",
          .fields = {
              {.name = "name", .kind = PropertyKind::text, .label = "Name", .required = true},
-             {.name = "bones", .kind = PropertyKind::texts, .label = "Bones with all that hangs on them", .required = true},
-             {.name = "without", .kind = PropertyKind::texts, .label = "But not these"},
+             {.name = "bones", .kind = PropertyKind::texts, .label = "Bones with all that hangs on them", .required = true, .refers = "bone"},
+             {.name = "without", .kind = PropertyKind::texts, .label = "But not these", .refers = "bone"},
              {.name = "soft", .kind = PropertyKind::integer, .label = "Bones the edge is spread over", .otherwise = graph::number(0.0), .min = 0.0, .max = 16.0},
          }},
     };
@@ -46,7 +46,7 @@ using graph::Schema;
             {.name = "scatter", .kind = PropertyKind::boolean, .label = "Each starts at a place of its own", .otherwise = graph::boolean(false)},
             {.name = "spread", .kind = PropertyKind::real, .label = "Speed differs by", .otherwise = graph::number(0.0), .min = 0.0, .max = 0.9},
             ground,
-            {.name = "travel", .kind = PropertyKind::text, .label = "Bone whose way over the ground is taken away"},
+            {.name = "travel", .kind = PropertyKind::text, .label = "Bone whose way over the ground is taken away", .refers = "bone"},
         },
     });
     s.nodes.push_back({
@@ -57,6 +57,7 @@ using graph::Schema;
         .contains = kinds,
         .child_properties = {{.name = "value", .kind = PropertyKind::real, .label = "At", .required = true}},
         .least = 1,
+        .place_by = "value",
     });
     s.nodes.push_back({
         .name = "blend2d",
@@ -70,11 +71,12 @@ using graph::Schema;
         .contains = kinds,
         .child_properties = {{.name = "value", .kind = PropertyKind::point, .label = "At", .required = true}},
         .least = 1,
+        .place_by = "value",
     });
     s.nodes.push_back({
         .name = "machine",
-        .label = "States",
-        .group = "States",
+        .label = "State machine",
+        .group = "States and transitions",
         .properties = {{.name = "start", .kind = PropertyKind::node, .label = "Starts with"}},
         .contains = kinds,
         .child_properties = {
@@ -101,7 +103,7 @@ using graph::Schema;
     s.nodes.push_back({
         .name = "random",
         .label = "One after another, by chance",
-        .group = "States",
+        .group = "States and transitions",
         .properties = {{.name = "time", .kind = PropertyKind::real, .label = "Crossfade", .unit = "s", .otherwise = graph::number(0.4), .min = 0.0, .max = 30.0}},
         .contains = kinds,
         .child_properties = {
@@ -126,6 +128,7 @@ using graph::Schema;
             {.name = "base", .kind = PropertyKind::choice, .label = "Added from", .otherwise = graph::text("start"), .choices = {{"start", "Each clip's beginning"}, {"rest", "The pose at rest"}}},
         },
         .least = 1,
+        .ordered = true,
     };
     return s;
 }

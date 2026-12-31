@@ -56,6 +56,20 @@ public:
     // How far a node is in its clip, 0..1.
     [[nodiscard]] float phase(std::string_view node) const noexcept;
 
+    // What plays now, as the program's nodes: for who shows the graph.
+    struct Playing {
+        float weight = 0.0f;   // its share of its layer, times the layer's weight, 0..1
+        float phase = -1.0f;   // how far it is in its clip or its common step; below 0: it has none
+        bool current = false;  // the state its machine is in or goes to
+        std::uint32_t link = none; // a machine's: the document's link it goes along; none: it is there, or went without one
+        float share = 1.0f;    // and how far along it, 0..1
+    };
+    [[nodiscard]] std::vector<Playing> playing() const;
+    // The state at a path made the current one, at once and whatever the
+    // transitions say; each machine on the way to it too. False: no machine
+    // has it.
+    bool go(std::string_view path);
+
     // The pose now; `out` as the skeleton's joints.
     void pose(std::span<Transform> out);
     // A curve of the clips as the last pose() mixed it; 0: nobody plays one.
@@ -76,6 +90,7 @@ private:
         float time = 0.0f, length = 0.0f; // of the transition
         bool smooth = true, sync = false;
         Program::Transition::Interrupt interrupt = Program::Transition::Interrupt::any;
+        std::uint32_t link = none; // Program::Transition::link of the last one
     };
     struct Pace {
         float period = 1.0f; // s a turn
@@ -98,6 +113,7 @@ private:
     void next_by_chance(std::uint32_t node, bool loud);
     void say(const std::string& event, std::uint32_t node, bool loud);
     void evaluate(std::uint32_t node, std::span<Transform> out, std::size_t depth, float weight);
+    void played(std::uint32_t node, float weight, std::vector<Playing>& out) const;
     [[nodiscard]] std::uint32_t machine(std::string_view path) const noexcept;
 
     std::shared_ptr<const Program> program_;

@@ -1868,6 +1868,13 @@ if(TARGET openrts_editor)
     target_link_libraries(openrts_editor_materials_test PRIVATE openrts_editor openrts_project openrts_assets openrts_formats openrts_scene openrts_ui openrts_core)
     target_include_directories(openrts_editor_materials_test PRIVATE ${PROJECT_SOURCE_DIR}/editor/src)
     add_test(NAME openrts.editor_materials COMMAND openrts_editor_materials_test)
+    # Its graph window (docs/graph-editor.md): the canvas by a mouse, the files, a kind with pins, the animation's part, the tools.
+    add_executable(openrts_editor_graph_test editor_graph_test.cpp)
+    openrts_configure_target(openrts_editor_graph_test)
+    target_link_libraries(openrts_editor_graph_test PRIVATE openrts_editor openrts_graph openrts_anim openrts_project openrts_assets openrts_formats openrts_scene openrts_ui openrts_mcp openrts_core)
+    target_include_directories(openrts_editor_graph_test PRIVATE ${PROJECT_SOURCE_DIR}/editor/src)
+    target_compile_definitions(openrts_editor_graph_test PRIVATE OPENRTS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+    add_test(NAME openrts.editor_graph COMMAND openrts_editor_graph_test)
     # Its terrain tools (docs/editor.md 3.3): brushes, undo, heightmaps.
     add_executable(openrts_editor_terrain_test editor_terrain_test.cpp)
     openrts_configure_target(openrts_editor_terrain_test)
@@ -2084,6 +2091,14 @@ openrts_configure_target(openrts_anim_test)
 target_link_libraries(openrts_anim_test PRIVATE openrts_anim openrts_assets openrts_text)
 target_compile_definitions(openrts_anim_test PRIVATE OPENRTS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 add_test(NAME openrts.anim COMMAND openrts_anim_test)
+
+# The graph editor without its window (docs/graph-editor.md): the canvas, the
+# commands and their undo, a kind of graph with pins. `--bench` measures.
+add_executable(openrts_graph_canvas_test graph_canvas_test.cpp)
+openrts_configure_target(openrts_graph_canvas_test)
+target_link_libraries(openrts_graph_canvas_test PRIVATE openrts_graph openrts_anim openrts_text)
+target_compile_definitions(openrts_graph_canvas_test PRIVATE OPENRTS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+add_test(NAME openrts.graph_canvas COMMAND openrts_graph_canvas_test)
 
 # BMP and TGA: every kind read, wrong headers refused, spoilt and cut files.
 add_executable(openrts_bmp_tga_test bmp_tga_test.cpp)

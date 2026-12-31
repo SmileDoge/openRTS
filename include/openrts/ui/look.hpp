@@ -82,7 +82,7 @@ enum class Icon : unsigned char {
     trash, copy, edit, lock, refresh,
     light, sound, tree, object, map, train, plug, terminal, list, sliders, clock, compass, pin, fullscreen,
     tile, speed_post, crossing, prefab, road,
-    plane, wedge, cylinder, ball, stairs, block,
+    plane, wedge, cylinder, ball, stairs, block, graph,
     count_,
     none = 255,
 };

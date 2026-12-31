@@ -14,6 +14,7 @@
 #include "signalling_tools.hpp"
 #include "consist_window.hpp"
 #include "fill_tools.hpp"
+#include "graph_window.hpp"
 #include "material_window.hpp"
 #include "terrain_tools.hpp"
 #include "track_ground_tools.hpp"
@@ -385,6 +386,8 @@ struct Host::Impl {
     MaterialWindow materials;
     BlockTools blocks{objects, materials};
     BlockEdit block_edit{objects, blocks, materials};
+    // The graphs' window (docs/graph-editor.md): each graph open has an undo of its own.
+    GraphWindow graphs;
     // Models from the disk (2.3): their steps on the objects' undo.
     AssetImport from_disk;
     // The car editor (docs/car-editor.md): the project's data of cars.
@@ -936,9 +939,9 @@ struct Host::Impl {
                            "overlays' window, opened if closed), track (the Track window, opened if closed), problems (the "
                            "track's Problems list, opened if closed), track_map (the Track map, opened if closed), fill (the Fill "
                            "tool's window, opened if closed), block (the Block tool's), make_prefab (\"Make a prefab\" of the chosen objects: the person names it), "
-                           "materials (the project's shared materials, opened if closed), signalling (opened if closed).",
+                           "materials (the project's shared materials, opened if closed), signalling (opened if closed), graph (the graphs' window, opened if closed).",
             .input_schema = object_schema({{"window", enum_schema({"log", "assets", "hierarchy", "inspector", "overlays", "track", "problems", "track_map", "consist", "fill", "block",
-                                                                   "make_prefab", "materials", "signalling"},
+                                                                   "make_prefab", "materials", "signalling", "graph"},
                                                                   "Which window.")}},
                                           {"window"}),
             .changes = false,
@@ -960,7 +963,8 @@ struct Host::Impl {
                     else if (name == "make_prefab") objects.ask_prefab();
                     else if (name == "materials") wanted_window = "###editor_materials", materials.open_window();
                     else if (name == "signalling") open_signalling();
-                    else return reply(mcp::text_result("window: log, assets, hierarchy, inspector, overlays, track, problems, track_map, consist, fill, make_prefab, materials or signalling", true));
+                    else if (name == "graph") wanted_window = GraphWindow::window, graphs.open_window();
+                    else return reply(mcp::text_result("window: log, assets, hierarchy, inspector, overlays, track, problems, track_map, consist, fill, make_prefab, materials, signalling or graph", true));
                     reply(mcp::text_result("window: " + name + " (in front with the next frame)"));
                 },
         });
@@ -1176,6 +1180,7 @@ struct Host::Impl {
         overlays.add_tools(*endpoint);
         consist.add_tools(*endpoint);
         materials.add_tools(*endpoint);
+        graphs.add_tools(*endpoint);
         from_disk.add_tools(*endpoint);
         cars.add_tools(
             *endpoint, [this] { return work == Work::car && cars.view().item() ? std::vector<StockItem>{*cars.view().item()} : consist.chosen_files(); },
@@ -1478,6 +1483,7 @@ struct Host::Impl {
         ImGui::DockBuilderDockWindow(edit_window, centre);
         ImGui::DockBuilderDockWindow(play_window, centre);
         ImGui::DockBuilderDockWindow("###editor_map", centre); // the viewer's track map (track_control.cpp)
+        ImGui::DockBuilderDockWindow(GraphWindow::window, centre);
         ImGui::DockBuilderDockWindow("###inspector_tree", left);
         ImGui::DockBuilderDockWindow("###inspector_properties", right);
         ImGui::DockBuilderDockWindow("###inspector_model", right);
@@ -1656,10 +1662,11 @@ struct Host::Impl {
             if (ImGui::MenuItem(tr("Close the project"), nullptr, false, project.project().has_value())) close_project();
             if (ImGui::MenuItem(tr("Convert an RTS route..."), nullptr, false, !project.building() && !project.converting())) convert_open = true;
             ImGui::Separator();
-            const auto unsaved = objects.world().unsaved().size() + objects.world().unsaved_models().size() + terrain.unsaved() + fill.unsaved() + (signalling.data().unsaved() ? 1 : 0);
+            const auto unsaved = objects.world().unsaved().size() + objects.world().unsaved_models().size() + terrain.unsaved() + fill.unsaved() + (signalling.data().unsaved() ? 1 : 0) + graphs.unsaved();
             if (ImGui::MenuItem(unsaved ? trf("Save (%zu changed)", unsaved).c_str() : tr("Save"), "Ctrl+S", false, unsaved > 0)) {
                 std::string error;
                 objects.save(error);
+                if (graphs.unsaved() > 0 && !graphs.save_all(error)) look::toast(look::Icon::error, error, look::Tone::bad, 6.0f);
             }
             if (ImGui::MenuItem(tr("Import..."), nullptr, false, project.project().has_value())) from_disk.choose_files();
             ImGui::Separator();
@@ -1669,7 +1676,13 @@ struct Host::Impl {
             ImGui::EndMenu();
         }
         if (ImGui::BeginMenu(tr("Edit"))) {
-            {
+            if (auto* own = graphs.undo()) {
+                // The graph window's, while it is the one worked in.
+                const std::string undo_label = own->can_undo() ? trf("Undo: %s", own->undo_name().c_str()) : std::string(tr("Undo"));
+                const std::string redo_label = own->can_redo() ? trf("Redo: %s", own->redo_name().c_str()) : std::string(tr("Redo"));
+                if (ImGui::MenuItem(undo_label.c_str(), "Ctrl+Z", false, own->can_undo())) own->undo();
+                if (ImGui::MenuItem(redo_label.c_str(), "Ctrl+Y", false, own->can_redo())) own->redo();
+            } else {
                 auto& world = objects.world();
                 auto& undo = world.undo();
                 const std::string undo_label = undo.can_undo() ? trf("Undo: %s", undo.undo_name().c_str()) : std::string(tr("Undo"));
@@ -1706,6 +1719,7 @@ struct Host::Impl {
             ImGui::MenuItem(tr("Assets"), nullptr, &assets_open);
             if (ImGui::MenuItem(tr("Materials"), nullptr, materials.window_open())) wanted_window = "###editor_materials", materials.open_window();
             ImGui::MenuItem(tr("MCP server"), nullptr, &mcp_open);
+            if (ImGui::MenuItem(tr("Graph##window"), nullptr, graphs.window_open())) wanted_window = GraphWindow::window, graphs.open_window();
             if (ImGui::MenuItem(tr("Consist"), nullptr, consist.window_open())) wanted_window = "###editor_consist", consist.open_window();
             ImGui::Separator();
             if (ImGui::BeginMenu(tr("Interface scale"))) {
@@ -1733,6 +1747,7 @@ struct Host::Impl {
             ImGui::Separator();
             if (ImGui::MenuItem(tr("Consist editor"), nullptr, consist.window_open())) wanted_window = "###editor_consist", consist.open_window();
             if (ImGui::MenuItem(tr("Signalling"), nullptr, signalling.window_open())) open_signalling();
+            if (ImGui::MenuItem(tr("Graph editor"), nullptr, graphs.window_open())) wanted_window = GraphWindow::window, graphs.open_window();
             ImGui::EndMenu();
         }
         if (ImGui::BeginMenu(tr("Route"))) {
@@ -2162,6 +2177,7 @@ struct Host::Impl {
             auto note = mcp::object_value({{"from", mcp::string_value(consist.model().from())}});
             out.push_back({.unit = {"consist", document.name()}, .version = core::hash64(document.bytes()), .note = std::move(note)});
         }
+        graphs.unsaved_parts(out);
         if (bridge.model_edits)
             for (const auto& edit : bridge.model_edits())
                 out.push_back({.unit = {edit.material ? "material" : "model", edit.shape}, .version = core::hash64(edit.bytes)});
@@ -2175,6 +2191,7 @@ struct Host::Impl {
         if (kind == "scatter") return fill.field().unsaved_files(part, until);
         if (kind == "car") return cars.data().unsaved_files(part);
         if (kind == SignallingData::unit_kind) return signalling.data().unsaved_files();
+        if (kind == GraphWindow::unit_kind) return graphs.unsaved_files(part);
         if (kind == "consist") {
             // Its file: in the project, elsewhere, or none yet.
             const auto& model = consist.model();
@@ -2218,6 +2235,8 @@ struct Host::Impl {
                 const auto why = consist.unsaved() ? std::string(tr("another one is open and not saved"))
                                                    : consist.restore(file.bytes, place, from && from->is_string() ? from->string : std::string());
                 if (!why.empty()) left(trf("the consist \"%s\"", part.unit.name.c_str()) + ": " + why);
+            } else if (kind == GraphWindow::unit_kind) {
+                if (const auto why = graphs.restore(part); !why.empty()) left(trf("the graph \"%s\"", part.unit.name.c_str()) + ": " + why);
             } else if (kind == "model" || kind == "material") {
                 if (!bridge.put_model_back || !bridge.put_model_back({.shape = part.unit.name, .material = kind == "material", .bytes = file.bytes}))
                     left(trf("the material of %s", part.unit.name.c_str()));
@@ -2651,7 +2670,7 @@ struct Host::Impl {
     // models' lamps, the ground, the trees, its cars' data) are lost with it. The consist and
     // a model's material (saved in a mod) are no project's: they stay as they
     // are till the editor's run ends.
-    [[nodiscard]] bool unsaved_work(const bool ends) { return unsaved_edits() || (ends && (consist.unsaved() || !unsaved_model().empty())); }
+    [[nodiscard]] bool unsaved_work(const bool ends) { return unsaved_edits() || (ends && (consist.unsaved() || graphs.unsaved() > 0 || !unsaved_model().empty())); }
     [[nodiscard]] std::string unsaved_model() const { return bridge.unsaved_model ? bridge.unsaved_model() : std::string(); }
 
     // Whether what is not saved may go now: nothing is, or the person has just
@@ -3018,6 +3037,8 @@ struct Host::Impl {
         if (fill.platforms().busy()) ImGui::BulletText("%s", tr("the platform being placed"));
         if (fill.fences().busy()) ImGui::BulletText("%s", tr("the fence being drawn"));
         if (ask_ends && consist.unsaved()) ImGui::BulletText("%s", trf("the consist \"%s\"", consist.model().document().name().c_str()).c_str());
+        if (ask_ends)
+            for (const auto& name : graphs.unsaved_names()) ImGui::BulletText("%s", trf("the graph \"%s\"", name.c_str()).c_str());
         if (const auto model = unsaved_model(); ask_ends && !model.empty()) ImGui::BulletText("%s", trf("the material of %s", model.c_str()).c_str());
         if (const auto files = cars.data().unsaved_files().size(); files > 0) ImGui::BulletText("%s", trf("the cars' data: files %zu", files).c_str());
         if (signalling.data().unsaved()) ImGui::BulletText("%s", tr("the signalling: signalling.json5"));
@@ -3036,6 +3057,7 @@ struct Host::Impl {
                 close_error = bridge.save_model ? bridge.save_model() : std::string();
                 close = close_error.empty();
             }
+            if (close && ask_ends && graphs.unsaved() > 0) close = graphs.save_all(close_error);
             // Not saved, or in no file yet: its window asks where or says why.
             if (close && ask_ends && consist.unsaved() && !consist.save()) {
                 close = false;
@@ -3077,8 +3099,10 @@ struct Host::Impl {
         if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_P, ImGuiInputFlags_RouteGlobal)) (frame.session ? commands.stop : commands.play) = true;
         if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_P, ImGuiInputFlags_RouteGlobal) && !frame.session)
             commands.play = commands.play_here = true;
-        if (ImGui::Shortcut(ImGuiMod_Shift | ImGuiKey_Space, ImGuiInputFlags_RouteGlobal)) maximized = !maximized;
+        if (!graphs.has_keys() && ImGui::Shortcut(ImGuiMod_Shift | ImGuiKey_Space, ImGuiInputFlags_RouteGlobal)) maximized = !maximized;
         if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_B, ImGuiInputFlags_RouteGlobal) && project.project()) project.build();
+        // The graph window has the keys: an Esc, a Delete, a Ctrl+Z are its own.
+        if (graphs.has_keys()) return;
         // (With the live world its own Ctrl+S saves the cars' data too.)
         if (!objects.active() && cars.unsaved() && ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_S, ImGuiInputFlags_RouteGlobal)) (void)cars.save();
         // Esc in Edit: the choice dropped, whichever of its windows has the
@@ -3261,7 +3285,7 @@ Host::Host(Options options) : impl_(std::make_unique<Impl>()) {
     impl_->dock_class = ImHashStr("openrts_editor");
     // Saved scenes built (a build under way: once it ends).
     // Ctrl+S, the menu's Save, MCP's save: the ground's tiles with the scenes.
-    impl_->objects.set_also_save([impl = impl_.get()](std::string& error) { return impl->terrain.save(error) && impl->fill.save(error) && impl->save_cars(error) && impl->signalling.data().save(error); },
+    impl_->objects.set_also_save([impl = impl_.get()](std::string& error) { return impl->terrain.save(error) && impl->fill.save(error) && impl->save_cars(error) && impl->signalling.data().save(error) && impl->graphs.save_all(error); },
                                  [impl = impl_.get()] { return impl->terrain.unsaved() + impl->fill.unsaved(); });
     impl_->objects.set_signalling_unsaved([impl = impl_.get()] { return impl->signalling.data().unsaved(); });
     impl_->assets.open_prefab = [impl = impl_.get()](const std::string& file) {
@@ -3366,6 +3390,17 @@ void Host::begin_frame(const FrameState& state) {
                            .bridge = &impl.bridge,
                            .project = impl.project.project() ? &*impl.project.project() : nullptr,
                            .world = &impl.objects.world()});
+    impl.graphs.update({.bridge = &impl.bridge,
+                        .vfs = impl.bridge.vfs && !impl.frame.loading ? impl.bridge.vfs() : nullptr,
+                        .project = impl.project.project() ? &*impl.project.project() : nullptr,
+                        .settings = impl.options.settings_file.parent_path(),
+                        .seconds = ImGui::GetIO().DeltaTime,
+                        .saved = [&impl] {
+                            impl.assets.sources.clear(); // listed again: it may be a new one
+                            if (!impl.project.project()) return;
+                            if (impl.project.building()) impl.build_after_save = true;
+                            else impl.project.build();
+                        }});
     impl.from_disk.update({.frame = &impl.frame,
                            .bridge = &impl.standing,
                            .work = &impl.project,
@@ -3469,12 +3504,16 @@ void Host::begin_frame(const FrameState& state) {
     window_class.ClassId = impl.dock_class;
     window_class.DockingAllowUnclassed = false;
     impl.keep_picture_room(viewport);
-    ImGui::DockSpaceOverViewport(impl.dock_id, viewport, impl.maximized ? ImGuiDockNodeFlags_KeepAliveOnly : 0, &window_class);
+    // The graphs over the whole window till another of its windows is asked for.
+    if (impl.graphs.full() && (impl.wanted_tab || impl.wanted_map || impl.maximized || (!impl.wanted_window.empty() && impl.wanted_window != GraphWindow::window))) impl.graphs.set_full(false), (void)impl.graphs.take_shown();
+    ImGui::DockSpaceOverViewport(impl.dock_id, viewport, impl.maximized || impl.graphs.full() ? ImGuiDockNodeFlags_KeepAliveOnly : 0, &window_class);
     impl.game_hovered = false;
     if (impl.asked_tab && (impl.wanted_tab || impl.maximized || impl.asked_frames-- <= 0)) impl.asked_tab.reset();
     if (impl.asked_tab && !impl.visible_[static_cast<int>(*impl.asked_tab)]) impl.wanted_tab = impl.asked_tab;
     if (impl.maximized) {
         impl.maximized_panel(viewport);
+    } else if (impl.graphs.full()) {
+        impl.visible_[0] = impl.visible_[1] = false;
     } else {
         // The edit panel first: as tabs of one node only the shown one draws.
         const std::string edit = std::string(tr("Edit##tab")) + edit_window;
@@ -3570,6 +3609,11 @@ void Host::end_frame(const core::Vfs* vfs) {
     // again for "Try it").
     impl.play.update(impl.play_frame(), impl.commands);
     if (impl.maximized) return;
+    if (impl.graphs.full()) {
+        if (impl.graphs.take_shown()) ImGui::SetNextWindowFocus();
+        impl.graphs.draw_window();
+        return;
+    }
     impl.objects.draw_windows(!impl.claimed.tree, !impl.claimed.properties);
     if (impl.claimed.tree) impl.cars.view().draw_tree();
     if (impl.claimed.properties) {
@@ -3626,6 +3670,11 @@ void Host::end_frame(const core::Vfs* vfs) {
         if (const auto* inspector = ImGui::FindWindowByName("###inspector_properties"); inspector && inspector->DockId)
             ImGui::DockBuilderDockWindow("###editor_materials", inspector->DockId);
     impl.materials.draw_window();
+    // The graphs' window beside Edit the first time it shows.
+    if (impl.graphs.take_shown()) impl.wanted_window = GraphWindow::window;
+    if (impl.graphs.window_open() && !ImGui::FindWindowByName(GraphWindow::window) && !ImGui::FindWindowSettingsByID(ImHashStr(GraphWindow::window)))
+        if (const auto* edit = ImGui::FindWindowByName(edit_window); edit && edit->DockId) ImGui::DockBuilderDockWindow(GraphWindow::window, edit->DockId);
+    impl.graphs.draw_window();
     // The viewer's Model window (lamps, materials) beside the Inspector, the
     // first time it shows.
     if (impl.objects.active() && !ImGui::FindWindowByName("###inspector_model") && !ImGui::FindWindowSettingsByID(ImHashStr("###inspector_model")))
@@ -3654,6 +3703,11 @@ void Host::end_frame(const core::Vfs* vfs) {
             self->wanted_window = "###editor_consist";
         };
         impl.assets.open_material = [&impl](const std::string& source) { impl.materials.open_material(source); };
+        impl.assets.open_graph = [&impl](const std::string& path, const bool game) {
+            const auto error = game ? impl.graphs.open_game(path) : impl.graphs.open_source(path);
+            if (!error.empty()) look::toast(look::Icon::warning, trf("The graph does not open: %s", error.c_str()), look::Tone::warn, 6.0f);
+        };
+        impl.assets.make_graph = [&impl](const GraphKind& kind, const std::string& folder, const std::string& name) { impl.graphs.ask_new(kind, folder, name); };
         impl.assets.open_import = [&impl](const std::string& source) { impl.from_disk.open_model(source); };
         impl.assets.open_car = [self = &impl](const std::string& path) {
             const auto item = stock_item_of(path);

@@ -41,6 +41,10 @@ struct TerrainTile;
 namespace openrts::simulation {
 class SignalSystem;
 }
+namespace openrts::anim {
+struct Rig;
+struct Matrix34;
+}
 
 namespace openrts::editor {
 
@@ -348,6 +352,35 @@ struct ConsistViewShown {
     std::uint64_t redraws = 0;
 };
 
+// The graph window's preview (docs/graph-editor.md): a figure of the
+// game's people, or any model with bones, by what the bridge calls it.
+struct BonesModel {
+    std::string id;            // for bones_rig and bones_view
+    std::string name;
+    std::string graph;         // the graph that plays it: a file's name without the folder and the extension
+    std::uint32_t colours = 1; // the sets of colours it has
+};
+// Its picture as its bones stand now, on a floor: the model's own space, m.
+struct BonesViewAsk {
+    std::string model;          // BonesModel::id, or a model's path in the game's files
+    std::filesystem::path file; // or a model on the disk; then `model` is not looked at
+    std::uint64_t version = 0;  // the file's: another one, it is read again
+    std::uint32_t colours = 0;
+    std::span<const anim::Matrix34> bones, before; // as its rig's; a frame ago
+    std::uint64_t stamp = 0;                       // another one for another pose
+    int width = 0, height = 0;                     // px
+    glm::vec3 eye{0.0f}, target{0.0f};
+    float fov = 0.6f;         // radians, from its top to its bottom
+    float floor_shift = 0.0f; // how far the floor went back under it, m
+    float background[3] = {0.09f, 0.10f, 0.12f};
+};
+struct BonesViewShown {
+    ImTextureID texture{}; // null: no picture yet, or none here
+    bool loading = false;
+    std::string error;     // why there will be none
+    float draw_ms = 0.0f;  // the last one's, on the processor
+};
+
 // Several models as they stand together, for one picture (a prefab's:
 // Bridge::scene_thumbnail): their files as the route's scenes name them,
 // MSTS axes, metres.
@@ -481,6 +514,13 @@ struct Bridge {
     // (GameMods::command, docs/mods-api.md §1.14); `may_change` false:
     // status and breakpoints only.
     std::function<std::string(const std::string& request, bool may_change)> mods;
+    // The people the game's files have, and the bones and the clips of one
+    // (both on any thread; null with why not); a model's picture, asked for
+    // in each frame it is shown; the picture and its model let go.
+    std::function<std::vector<BonesModel>(const core::Vfs& vfs)> bones_models;
+    std::function<std::shared_ptr<const anim::Rig>(const core::Vfs& vfs, const std::string& id, std::string& error)> bones_rig;
+    std::function<BonesViewShown(const BonesViewAsk& ask)> bones_view;
+    std::function<void()> bones_view_close;
     // The system's folder picker, starting in `start`, titled `title`
     // (UTF-8); blocks until it closes. Nothing when cancelled; not set
     // where the system has none.

@@ -22,6 +22,12 @@ add_library(openrts_editor STATIC
     src/consist_views.cpp
     src/consist_window.cpp
     src/consist_settings.cpp
+    src/graph_kind.cpp
+    src/graph_canvas.cpp
+    src/graph_form.cpp
+    src/graph_window.cpp
+    src/graph_mcp.cpp
+    src/anim_graph.cpp
     src/picture_maker.cpp
     src/material_library.cpp
     src/material_window.cpp
@@ -79,6 +85,8 @@ target_link_libraries(openrts_editor PUBLIC openrts_ui openrts_mcp openrts_proje
 # The signalling window (src/signalling_tools.cpp): the interlocking's line of the map, a station's diagram, the
 # interlocking's aspects on the masts' lamps.
 target_link_libraries(openrts_editor PUBLIC openrts_signalling_lights openrts_signalling_route openrts_signalling openrts_diagram_ui)
+# The graph window (src/graph_window.cpp) and its first kind, the animation's.
+target_link_libraries(openrts_editor PUBLIC openrts_graph openrts_anim)
 # Relief from geodata (src/dem.cpp): gzipped HGT and Deflate GeoTIFF.
 target_link_libraries(openrts_editor PRIVATE ZLIB::ZLIB)
 if(WIN32)

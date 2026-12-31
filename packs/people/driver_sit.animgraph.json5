@@ -8,10 +8,10 @@
       id: "body", kind: "random", at: [0, 0], time: 0.5,
       nodes: [
         { id: "sit", kind: "clip", at: [0, 0], clip: "sit", scatter: true, spread: 0.12, chance: 4, turns: 0.6 },
-        { id: "still", kind: "clip", at: [0, 90], clip: "sit", scatter: true, spread: 0.12, chance: 3 },
+        { id: "still", kind: "clip", at: [0, 120], clip: "sit", scatter: true, spread: 0.12, chance: 3 },
         { id: "look", kind: "clip", at: [260, 0], clip: "sit_look", loop: false, spread: 0.12, chance: 1.5 },
-        { id: "dials", kind: "clip", at: [260, 90], clip: "sit_dials", loop: false, spread: 0.12, chance: 3 },
-        { id: "lever", kind: "clip", at: [260, 180], clip: "sit_lever", loop: false, spread: 0.12, chance: 2 },
+        { id: "dials", kind: "clip", at: [260, 120], clip: "sit_dials", loop: false, spread: 0.12, chance: 3 },
+        { id: "lever", kind: "clip", at: [260, 240], clip: "sit_lever", loop: false, spread: 0.12, chance: 2 },
       ],
     },
   ],

@@ -3724,7 +3724,7 @@ const std::unordered_map<std::string_view, const char*>& russian() {
                                   fields_texts(), editor_texts(), consist_texts(), fill_texts(), air_texts(), dispatch_texts(), benchmark_texts(),
                                   menu_texts(), mods_texts(), tape_texts(), desk_texts(), sky_texts(), look_texts(), import_texts(), cargo_texts(), spawn_texts(),
                                   train_path_texts(), catenary_texts(), road_texts(), platform_texts(), fence_texts(), signal_values_texts(), signal_case_texts(), signalling_file_texts(),
-                                  signalling_editor_texts(), anim_texts()})
+                                  signalling_editor_texts(), anim_texts(), graph_texts()})
             for (const auto& [english, russian] : texts) table.emplace(english, russian);
         return true;
     }();

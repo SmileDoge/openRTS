@@ -7,6 +7,7 @@
 #include "editor_map_lines.hpp"
 #include "editor_thumbnails.hpp"
 #include "consist_pictures.hpp"
+#include "bones_studio.hpp"
 #include "consist_studio.hpp"
 #include "file_dialog.hpp"
 
@@ -5519,6 +5520,8 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
     std::unique_ptr<ConsistStudio> consist_studio;
     // The car editor's (docs/car-editor.md): the same studio with its one car, its models its own.
     std::unique_ptr<ConsistStudio> car_studio;
+    // The graph window's model (docs/graph-editor.md).
+    std::unique_ptr<BonesStudio> bones_studio;
     std::unique_ptr<ConsistPictures> consist_pictures;
     // The terrain tools' brush over the picture (3.3), by the main pass's depth.
     std::unique_ptr<BrushDecal> brush_decal;
@@ -5576,6 +5579,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         editor_thumbnails = std::make_unique<EditorThumbnails>(device);
         consist_studio = std::make_unique<ConsistStudio>(device);
         car_studio = std::make_unique<ConsistStudio>(device);
+        bones_studio = std::make_unique<BonesStudio>(device);
         consist_pictures = std::make_unique<ConsistPictures>(device);
         brush_decal = std::make_unique<BrushDecal>(device);
         overlay_decal = std::make_unique<OverlayDecal>(device);
@@ -5713,6 +5717,10 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                             const std::int32_t lamp) { scene.editor_car_lamp(folder, name, engine, lamp); },
             .train_settings = [] { return remembered_train_settings(); },
             .mods = [&](const std::string& request, const bool may_change) { return game_mods.command(request, may_change); },
+            .bones_models = &BonesStudio::people,
+            .bones_rig = &BonesStudio::rig,
+            .bones_view = [&](const editor::BonesViewAsk& ask) { return bones_studio->view(ask, scene.shared_vfs()); },
+            .bones_view_close = [&] { bones_studio->close(); },
 #ifdef _WIN32
             .pick_folder =
                 [](const std::filesystem::path& start, const std::string& title) {
@@ -6452,6 +6460,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
             // now, before the windows are.
             if (consist_studio) consist_studio->draw();
             if (car_studio) car_studio->draw();
+            if (bones_studio) bones_studio->draw();
             // What the editor asked: play, pause, stop (docs/editor.md, 1.7).
             const auto commands = editor->take_commands();
             if (commands.quit) glfwSetWindowShouldClose(window.get(), GLFW_TRUE);

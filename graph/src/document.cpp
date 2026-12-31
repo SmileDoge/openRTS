@@ -192,6 +192,7 @@ public:
                 else if (name == "at") node.at = point(value, own);
                 else if (name == "nodes") nodes(value, own, depth + 1, node.nodes);
                 else if (name == "links") links(value, own, node.links);
+                else if (name == "any_at") node.any_at = point(value, own);
                 else node.properties.set(name, value);
             }
             if (node.kind.empty()) say(tr("a node without a kind"), own, item);
@@ -276,7 +277,6 @@ public:
         }
     }
 
-private:
     [[nodiscard]] std::optional<Point> point(const Value& value, const std::string& where) {
         if (value.is_array() && value.items.size() == 2 && value.items[0].is_number() && value.items[1].is_number() && std::isfinite(value.items[0].number)
             && std::isfinite(value.items[1].number))
@@ -285,6 +285,7 @@ private:
         return std::nullopt;
     }
 
+private:
     std::vector<Message>& messages_;
     std::size_t count_ = 0;
 };
@@ -317,6 +318,7 @@ std::optional<Document> read(const std::string_view text, std::vector<Message>& 
         else if (name == "parameters") in.parameters(value, out.parameters);
         else if (name == "nodes") in.nodes(value, "", 0, out.nodes);
         else if (name == "links") in.links(value, "", out.links);
+        else if (name == "any_at") out.any_at = in.point(value, "");
         else out.properties.set(name, value);
     }
     return out;
@@ -327,6 +329,7 @@ std::optional<Document> read(const std::string_view text, std::vector<Message>& 
 namespace {
 
 [[nodiscard]] std::string value_text(const Value& value) { return json5::write(value); }
+[[nodiscard]] std::string point_text(const Point& p) { return "[" + json5::number(p.x, true) + ", " + json5::number(p.y, true) + "]"; }
 
 void write_links(const std::vector<Link>& links, const std::string& indent, std::string& out);
 
@@ -334,9 +337,10 @@ void write_nodes(const std::vector<Node>& nodes, const std::string& indent, std:
     out += "nodes: [\n";
     for (const auto& node : nodes) {
         out += indent + "  { id: " + json5::quote(node.id) + ", kind: " + json5::quote(node.kind);
-        if (node.at) out += ", at: [" + json5::number(node.at->x, true) + ", " + json5::number(node.at->y, true) + "]";
+        if (node.at) out += ", at: " + point_text(*node.at);
         if (!node.note.empty()) out += ", note: " + json5::quote(node.note);
         for (const auto& p : node.properties.all()) out += ", " + json5::key(p.name) + ": " + value_text(p.value);
+        if (node.any_at) out += ", any_at: " + point_text(*node.any_at);
         if (!node.nodes.empty()) {
             out += ",\n" + indent + "    ";
             write_nodes(node.nodes, indent + "    ", out);
@@ -394,6 +398,7 @@ std::string write(const Document& document) {
             out += "  " + json5::key(p.name) + ": " + value_text(p.value) + ",\n";
         }
     }
+    if (document.any_at) out += "  any_at: " + point_text(*document.any_at) + ",\n";
     out += "  ";
     write_nodes(document.nodes, "  ", out);
     out += ",\n";
@@ -403,6 +408,22 @@ std::string write(const Document& document) {
         out += ",\n";
     }
     return out + "}\n";
+}
+
+bool has_comments(const std::string_view text) noexcept {
+    char quote = 0;
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const char c = text[i];
+        if (quote) {
+            if (c == '\\') ++i;
+            else if (c == quote) quote = 0;
+        } else if (c == '"' || c == '\'') {
+            quote = c;
+        } else if (c == '/' && i + 1 < text.size() && (text[i + 1] == '/' || text[i + 1] == '*')) {
+            return true;
+        }
+    }
+    return false;
 }
 
 // --- finding and editing ----------------------------------------------------------
@@ -431,9 +452,9 @@ const Node* find(const Document& document, const std::string_view path) noexcept
 Node* find(Document& document, const std::string_view path) noexcept { return find_in(document.nodes, path); }
 
 Graph graph_in(Document& document, const std::string_view path) noexcept {
-    if (path.empty()) return {&document.nodes, &document.links};
+    if (path.empty()) return {&document.nodes, &document.links, &document.any_at};
     auto* node = find(document, path);
-    return node ? Graph{&node->nodes, &node->links} : Graph{};
+    return node ? Graph{&node->nodes, &node->links, &node->any_at} : Graph{};
 }
 
 std::string free_id(const std::vector<Node>& nodes, const std::string_view wanted) {

@@ -75,5 +75,7 @@ struct TextPair {
 [[nodiscard]] std::span<const TextPair> signal_case_texts();
 // The animation and the graphs it is written in (text_anim.cpp).
 [[nodiscard]] std::span<const TextPair> anim_texts();
+// The editor's graph window (text_graph.cpp).
+[[nodiscard]] std::span<const TextPair> graph_texts();
 
 } // namespace openrts::ui

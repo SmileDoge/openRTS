@@ -25,7 +25,7 @@
 //     }
 //
 // Every member of a node or a link that is not the document's own (id, kind,
-// at, note, nodes, links; from, to, note) is a property. Members the schema
+// at, note, nodes, links, any_at; from, to, note) is a property. Members the schema
 // does not know are kept and written back: a file of a newer version does
 // not lose them in an editor.
 
@@ -75,6 +75,7 @@ private:
 
 struct Point {
     float x = 0.0f, y = 0.0f; // to the right, down
+    bool operator==(const Point&) const = default;
 };
 
 // From a node (any: "*", where the schema allows it) to a node of the same
@@ -99,6 +100,9 @@ struct Node {
     // The graph inside it.
     std::vector<Node> nodes;
     std::vector<Link> links;
+    // Where "any node" ("*") stands on the canvas of that graph, once it was
+    // moved by hand; none: an editor finds a place.
+    std::optional<Point> any_at;
     int line = 0, column = 0;
 };
 
@@ -123,6 +127,7 @@ struct Document {
     Properties properties; // the whole graph's (an animation's masks)
     std::vector<Node> nodes;
     std::vector<Link> links;
+    std::optional<Point> any_at; // as a node's
 
     [[nodiscard]] const Parameter* parameter(std::string_view name) const noexcept;
 };
@@ -143,6 +148,8 @@ struct Message {
 [[nodiscard]] std::optional<Document> read(std::string_view json5, std::vector<Message>& messages);
 // The file's text: read() gives the same document back.
 [[nodiscard]] std::string write(const Document& document);
+// Whether a file has comments: write() does not keep them.
+[[nodiscard]] bool has_comments(std::string_view json5) noexcept;
 
 // --- finding and editing (an editor's steps; each keeps the document whole) --
 
@@ -153,6 +160,7 @@ struct Message {
 struct Graph {
     std::vector<Node>* nodes = nullptr;
     std::vector<Link>* links = nullptr;
+    std::optional<Point>* any_at = nullptr;
     explicit operator bool() const noexcept { return nodes != nullptr; }
 };
 [[nodiscard]] Graph graph_in(Document& document, std::string_view path) noexcept;

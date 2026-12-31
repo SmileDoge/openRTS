@@ -54,6 +54,7 @@ struct Program {
         bool smooth = true;
         bool sync = false;
         enum class Interrupt : std::uint8_t { any, forced, never } interrupt = Interrupt::any;
+        std::uint32_t link = none; // its place among the document's links there
     };
 
     struct Node {

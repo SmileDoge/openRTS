@@ -1,8 +1,8 @@
 # Graphs: the document an editor shows and a file keeps
 
 Status: **built 2026-12-31** (`graph/`, `include/openrts/graph/`), its first
-kind is the animation graph (`animation.md`). There is no visual editor yet:
-this is what it will stand on.
+kind is the animation graph (`animation.md`). It is edited in the map
+editor's Graph window: `graph-editor.md`.
 
 A graph is a **document**, apart from whatever runs it: nodes with typed
 properties, each at its place on a canvas; links between them; graphs inside
@@ -16,6 +16,8 @@ takes the document (for an animation `anim::make_program`).
 | The document | `graph/document.hpp` | `read`, `write`, `find`, `rename`, `erase`, `free_id` |
 | The schema | `graph/schema.hpp` | `Schema`, `NodeKind`, `LinkKind`, `PropertyType`, `Pin`; `check`, `rename_node`, `rename_parameter`, `make_node` |
 | A condition | `graph/condition.hpp` | `read_condition`, `write_condition` |
+| The canvas | `graph/canvas.hpp` | `lay_out`, `hit`, `taken`, `arrange`, `align`, `CanvasView` |
+| Editing | `graph/editing.hpp` | `Editing`: the open graph, the choice, every command and its step of the undo; `search` |
 
 ## The file
 
@@ -89,14 +91,20 @@ a value of a wrong type or outside its limits, a name that leads nowhere, a
 link that may not be, two nodes with one id. Errors: it cannot run;
 warnings: it runs without what is said.
 
-## What an editor needs from it
+## What the editor takes from it
 
 - **The list of nodes to add**: `Schema::nodes` by `group`, those in the
   open graph's `contains`; `make_node` makes one with what it must have.
 - **The form of a node**: its kind's `properties`, then the outer kind's
   `child_properties`; `property_type` gives one by name.
 - **The canvas**: `Node::at`; a node without a place gets one from the
-  editor, and `write` keeps it.
+  editor, and `write` keeps it. `any_at` (optional, `[x, y]`, beside the
+  `links` of a node or of the document): where the source "from any" stands
+  when it was moved by hand.
+- **What the order means**: `NodeKind::ordered` (the nodes inside go one over
+  another: an animation's layers; the canvas numbers them and moves them up
+  and down), `place_by` (they stand along a number: a blend's `value`; "Put in
+  order" places them by it).
 - **Going inside**: a node with `contains` opens; `graph_in` gives its nodes
   and links.
 - **Renaming** a node or a parameter with everything that names it:
@@ -104,10 +112,11 @@ warnings: it runs without what is said.
 - **Undo**: a `Document` is a value: a copy is a step.
 - **Problems**: `check`, then what the graph's own kind says
   (`anim::make_program` with a model's rig: "no such clip").
-- **References** (`PropertyKind::reference`, `refers: "clip"`): the names
+- **References** (`PropertyKind::reference`, `refers: "clip"`, `"bone"`): the names
   come from outside; for an animation from the model's rig.
-- **Live**: `anim::Animator::state`, `share`, `phase`, `value` by path and
-  name.
+- **Live**: `anim::Animator::playing` (each node's weight, phase, the link it
+  goes along), `go` (a state made the current one), `state`, `share`,
+  `phase`, `value` by path and name.
 
 ## Another kind
 
@@ -116,5 +125,7 @@ warnings: it runs without what is said.
 2. Take a checked `Document` and make what runs of it (as
    `anim/src/program.cpp`): names into numbers, once; the document is not
    needed while it runs.
-3. The labels' Russian into `ui/src/text_*.cpp`, the schema into the scan of
+3. Tell the editor of it: `editor::add_graph_kind` (`graph-editor.md`,
+   "Another kind of graph").
+4. The labels' Russian into `ui/src/text_*.cpp`, the schema into the scan of
    `tests/ui_text_test.cpp`.

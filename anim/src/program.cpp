@@ -247,6 +247,7 @@ private:
             if (const auto start = from.properties.text_or("start", ""); !start.empty()) node.begin = child_named(start);
             for (const auto& link : from.links) {
                 Program::Transition t;
+                t.link = static_cast<std::uint32_t>(&link - from.links.data());
                 t.from = link.from == graph::any_node ? Program::none : child_named(link.from);
                 t.to = child_named(link.to);
                 t.after = static_cast<float>(link.properties.number_or("after", -1.0));

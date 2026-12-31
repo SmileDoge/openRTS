@@ -111,6 +111,7 @@ constexpr Shape shapes[] = {
     {Icon::ball, "O8 8 6 M2 8 C2 10.8 14 10.8 14 8"},
     {Icon::stairs, "M2 13.5 V10.5 H5.8 V7.5 H9.6 V4.5 H13.5 V13.5 Z"},
     {Icon::block, "R3.5 3.5 9 9 0.5 F R1.5 1.5 4 4 0.6 R10.5 1.5 4 4 0.6 R1.5 10.5 4 4 0.6 R10.5 10.5 4 4 0.6"},
+    {Icon::graph, "R1.5 5.5 4.5 4.5 1 R10 1.5 4.5 4.5 1 R10 10 4.5 4.5 1 M6 7 L10 4.2 M6 8.6 L10 11.8"},
 };
 
 static_assert(std::size(shapes) == icon_count, "a shape for each icon");

@@ -135,7 +135,7 @@ void documents() {
     };
     ui::set_ui_language(ui::UiLanguage::english);
     one("{ version: 1, kind: \"animation\", nodes: [\n{ id: \"a\", kind: \"clop\" }] }", 2, "clop");
-    one("{ version: 1, kind: \"animation\", nodes: [\n{ id: \"a\", kind: \"clip\" }] }", 2, "\"clip\" is missing");
+    one("{ version: 1, kind: \"animation\", nodes: [\n{ id: \"a\", kind: \"clip\" }] }", 2, "\"Clip (clip)\" is missing");
     one("{ version: 1, kind: \"animation\", nodes: [{ id: \"a\", kind: \"clip\", clip: \"x\",\n speed: 99 }] }", 2, "from -10 to 10");
     one("{ version: 1, kind: \"animation\", nodes: [{ id: \"a\", kind: \"clip\", clip: \"x\",\n speed: \"fast\" }] }", 2, "no parameter \"fast\"");
     one("{ version: 1, kind: \"animation\", nodes: [{ id: \"m\", kind: \"machine\", nodes: [{ id: \"a\", kind: \"clip\", clip: \"x\" }], links: [\n{ from: \"a\", to: \"b\" }] }] }", 2,
@@ -706,6 +706,39 @@ void example() {
     check(crane.animator.state("hit") == "still" && glm::distance(tip(), still) < 0.2f, "and hangs again");
 }
 
+// What plays, for an editor that shows it, and a state gone to by hand.
+void what_plays() {
+    const std::shared_ptr<const anim::Rig> rig = small_man();
+    const auto program = program_of(man, rig);
+    if (!program) return check(false, "the graph is made ready");
+    anim::Animator a(program, 7);
+    const auto run = [&](const float seconds) {
+        for (float t = 0.0f; t < seconds - 1e-4f; t += 1.0f / 60.0f) a.update(1.0f / 60.0f);
+    };
+    const auto at = [&](const char* path) { return a.playing()[program->node(path)]; };
+    run(0.1f);
+    check(a.playing().size() == program->nodes.size() && at("body/stand").current && at("body/stand").weight == 1.0f && at("body/stand").phase >= 0.0f, "it stands, whole");
+    check(at("body/go").weight == 0.0f && !at("body/go").current && at("body").link == anim::Program::none && at("talk").weight == 0.0f, "and nothing else plays");
+    a.set("speed", 1.0f);
+    run(0.2f);
+    const auto stand = at("body/stand"), go = at("body/go"), body = at("body");
+    check(body.link == 0 && body.share > 0.3f && body.share < 0.7f && go.current && !stand.current, "on its way along the first link");
+    check(near(stand.weight + go.weight, 1.0f, 0.01f) && go.weight > 0.2f && stand.weight > 0.2f, "the two of them make the whole: " + std::to_string(stand.weight) + " + " + std::to_string(go.weight));
+    check(near(at("body/go/slow").weight + at("body/go/fast").weight, go.weight, 0.01f) && near(at("body/go/slow").weight, at("body/go/fast").weight, 0.02f), "half of it slow, half fast");
+    run(0.5f);
+    check(at("body").link == anim::Program::none && at("body/go").weight == 1.0f && at("body/stand").weight == 0.0f, "there");
+    a.set("talks", 1.0f);
+    run(1.0f);
+    check(near(at("talk").weight, 1.0f, 0.01f), "a layer over it");
+    // By hand: at once, along no link; the transitions go on from there.
+    check(a.go("body/wave") && a.state() == "wave" && a.share() == 1.0f, "gone to a state at once");
+    a.update(1.0f / 60.0f);
+    check(at("body/wave").current && at("body/wave").weight == 1.0f && at("body").link == anim::Program::none, "it plays");
+    run(2.0f);
+    check(a.state() != "wave", "and goes on by its links");
+    check(!a.go("body/nowhere") && !a.go("talk"), "what no machine has: no");
+}
+
 } // namespace
 
 int main(const int argc, char** argv) {
@@ -717,6 +750,7 @@ int main(const int argc, char** argv) {
     documents();
     clips();
     playing();
+    what_plays();
     blends();
     tube();
     example();
