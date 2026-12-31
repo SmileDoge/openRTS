@@ -479,6 +479,37 @@ struct Hump {
     friend bool operator==(const Hump&, const Hump&) = default;
 };
 
+// A group signal (групповой светофор; group_signals.hpp): one mast in a throat for several tracks with none of their own
+// that way. The dispatcher picks the track the train leaves from; the switches between that track and the mast are then
+// set, checked and locked with the route and let go behind the train, and the mast has the track's number while it is
+// open. A route from it with no track picked is what it was before there were group signals.
+struct GroupSignal {
+    struct Way { // from one of its tracks up to it: the best one, as a route's main way is picked
+        SectionId track = SectionId::none;
+        std::int8_t dir = +1;                // the way the train runs over its first edge
+        std::vector<SectionId> sections;     // in the train's order; the track is not one of them
+        std::vector<SwitchSetting> switches; // the way's, then the flank ones of its crossovers
+        std::vector<std::uint32_t> path;     // its edges
+        bool train = false;                  // for its train routes: the track has no exit signal of its own
+        bool shunting = false;               // for its shunting routes: it has no shunting one
+        // What it has on it and beside it, by its own sections, as a route has (crossings_of, roads_of, guards_of,
+        // beside_of). Found by set_groups(), not written.
+        std::vector<CrossingPass> crossings;
+        std::vector<RoadPass> roads;
+        std::vector<RouteGuard> guards;
+        std::vector<RouteBeside> beside;
+        [[nodiscard]] bool of(const RouteKind kind) const noexcept { return kind == RouteKind::train ? train : shunting; }
+    };
+    SignalId signal = SignalId::none;
+    std::vector<Way> ways; // by the tracks' numbers
+    // From this track for a route of the kind; null: it is none of the signal's.
+    [[nodiscard]] const Way* from(const SectionId track, const RouteKind kind) const {
+        for (const auto& w : ways)
+            if (w.track == track && w.of(kind)) return &w;
+        return nullptr;
+    }
+};
+
 struct Infrastructure {
     std::vector<Node> nodes;
     std::vector<Edge> edges;
@@ -514,6 +545,8 @@ struct Infrastructure {
     AuthorRules author;
     // The hump yards. Not in the hash: a console before level 14 does not read them and has the station as it was.
     std::vector<Hump> humps;
+    // The group signals. Not in the hash either: a console before level 14 sets their routes as it did.
+    std::vector<GroupSignal> groups;
     std::vector<VariantPoint> variants; // by station, each station's from В1; from the routes, not in the hash
 
     [[nodiscard]] const Section& at(SectionId id) const { return sections[ix(id)]; }
@@ -530,6 +563,15 @@ struct Infrastructure {
     void set_humps(std::vector<Hump> given);
     // Is a switch one of a hump's (Hump::tree).
     [[nodiscard]] bool hump_switch(const SwitchId id) const { return ix(id) < hump_switch_.size() && hump_switch_[ix(id)]; }
+
+    // The group signal a mast is; null: it is an ordinary one.
+    [[nodiscard]] const GroupSignal* group_of(SignalId signal) const;
+    // The way a route from a group signal has before it, from the track its train leaves (GroupSignal::Way); null: the
+    // signal is none, the track is not one of its, or the two do not go together: the way and the route want a switch
+    // each its own way, or run over one section.
+    [[nodiscard]] const GroupSignal::Way* lead_of(RouteId route, SectionId track) const;
+    // Sets them on an infrastructure finished already: they change neither its routes nor its hash.
+    void set_groups(std::vector<GroupSignal> given);
 
     // By key ("Берёзово:Н"); none when there is none.
     [[nodiscard]] SectionId section(std::string_view key) const;
@@ -582,7 +624,7 @@ struct Infrastructure {
     // The switches off its way that keep other moves from it: the trap switches of the tracks that join it (finish()
     // finds them on the graph; not written, not in the hash).
     [[nodiscard]] std::span<const RouteGuard> guards_of(RouteId id) const;
-    // Is a switch a flank one of any route.
+    // Is a switch a flank one of any route, or of a group signal's way.
     [[nodiscard]] bool guard(const SwitchId id) const { return ix(id) < guard_.size() && guard_[ix(id)]; }
     // The sections beside its way that are to be free for it (Infrastructure::tight).
     [[nodiscard]] std::span<const RouteBeside> beside_of(RouteId id) const;
@@ -616,6 +658,7 @@ private:
     void find_roads();
     void find_guards(); // flanks.cpp
     void find_beside();
+    void find_leads(); // group_signals.cpp: what the group signals' ways have on them and beside them
     void index_routes(); // routes_from_, routes_by_start_
     void find_bans();
     std::map<std::string, std::uint32_t, std::less<>> section_keys_, switch_keys_, signal_keys_, route_keys_, station_keys_,

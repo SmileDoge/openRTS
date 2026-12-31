@@ -157,6 +157,26 @@ struct Row {
     return v;
 }
 
+// A group signal: the mast, then a row for each of its tracks. What its ways have on them the reader finds itself.
+[[nodiscard]] Value group_value(const GroupSignal& g) {
+    Value ways = canon::array();
+    for (const auto& w : g.ways) {
+        Value over = canon::array(); // two cells a switch: it, and 1 minus + 2 a flank one
+        for (const auto& s : w.switches) {
+            over.items.push_back(id_value(s.sw));
+            over.items.push_back(canon::number((s.minus ? 1 : 0) + (s.flank ? 2 : 0)));
+        }
+        Value path = canon::array();
+        for (const auto e : w.path) path.items.push_back(canon::number(e));
+        Value r = canon::array();
+        r.items = {id_value(w.track), canon::number(w.dir), canon::number((w.train ? 1 : 0) + (w.shunting ? 2 : 0)), ids_value(w.sections), std::move(over), std::move(path)};
+        ways.items.push_back(std::move(r));
+    }
+    Value v = canon::array();
+    v.items = {id_value(g.signal), std::move(ways)};
+    return v;
+}
+
 [[nodiscard]] std::size_t count_of(const Value& root, const char* key) {
     const auto* v = root.find(key);
     return v && v->is_array() ? v->items.size() : 0;
@@ -394,6 +414,12 @@ Value infrastructure_value(const Infrastructure& in, const RouteSearch& search) 
         Value list = canon::array();
         for (const auto& h : in.humps) list.items.push_back(hump_value(h));
         canon::put(root, "humps", std::move(list));
+    }
+    // The group signals (GroupSignal): the same.
+    if (!in.groups.empty()) {
+        Value list = canon::array();
+        for (const auto& g : in.groups) list.items.push_back(group_value(g));
+        canon::put(root, "groups", std::move(list));
     }
     return root;
 }
@@ -796,6 +822,47 @@ namespace {
     return {};
 }
 
+// The group signals.
+[[nodiscard]] std::string read_groups(const Value& root, Infrastructure& in) {
+    const auto* list = root.find("groups");
+    if (!list || !list->is_array()) return {};
+    std::vector<GroupSignal> groups;
+    for (std::size_t i = 0; i < list->items.size(); ++i) {
+        Row row(list->items[i]);
+        GroupSignal g;
+        g.signal = row.id<SignalId>(in.signals.size());
+        const auto* ways = row.next();
+        if (!row.ok || g.signal == SignalId::none || !ways || !ways->is_array() || ways->items.empty()) return bad("group signal", i);
+        for (const auto& item : ways->items) {
+            Row r(item);
+            GroupSignal::Way w;
+            w.track = r.id<SectionId>(in.sections.size());
+            w.dir = r.whole() < 0 ? std::int8_t{-1} : std::int8_t{+1};
+            const auto kinds = r.whole();
+            w.train = (kinds & 1) != 0;
+            w.shunting = (kinds & 2) != 0;
+            w.sections = r.ids<SectionId>(in.sections.size());
+            const auto* over = r.next();
+            if (!over || !over->is_array() || over->items.size() % 2 != 0) return bad("group signal", i);
+            for (Row s(*over); s.at < over->items.size();) {
+                SwitchSetting set;
+                set.sw = s.id<SwitchId>(in.switches.size());
+                const auto how = s.whole();
+                set.minus = (how & 1) != 0;
+                set.flank = (how & 2) != 0;
+                if (!s.ok || set.sw == SwitchId::none) return bad("group signal", i);
+                w.switches.push_back(set);
+            }
+            w.path = r.ids<std::uint32_t>(in.edges.size());
+            if (!r.ok || w.track == SectionId::none || w.sections.empty() || w.path.empty()) return bad("group signal", i);
+            g.ways.push_back(std::move(w));
+        }
+        groups.push_back(std::move(g));
+    }
+    in.set_groups(std::move(groups));
+    return {};
+}
+
 // The author's rules, once the routes are there.
 [[nodiscard]] std::string read_author(const Value& root, Infrastructure& in) {
     const auto* author = root.find("author");
@@ -896,6 +963,7 @@ std::string infrastructure_from(const Value& root, std::shared_ptr<Infrastructur
     infra->finish();
     if (auto error = read_author(root, *infra); !error.empty()) return error;
     if (auto error = read_humps(root, *infra); !error.empty()) return error;
+    if (auto error = read_groups(root, *infra); !error.empty()) return error;
     out = std::move(infra);
     return {};
 }
@@ -1004,6 +1072,7 @@ std::string infrastructure_whole_from(const Value& root, std::shared_ptr<Infrast
     in.finish();
     if (auto error = read_author(root, in); !error.empty()) return error;
     if (auto error = read_humps(root, in); !error.empty()) return error;
+    if (auto error = read_groups(root, in); !error.empty()) return error;
     out = std::move(infra);
     return {};
 }

@@ -128,11 +128,11 @@ void Work::queued() {
     EveryOne every{out.queue};
     if (waiting->consent_wanted) every(false, waiting->why.code, waiting->why.subject, waiting->why.by, true);
     else {
-        to_lock(scene, in.at(waiting->route), false, waiting->id, every);
+        to_lock(scene, in.at(waiting->route), false, waiting->id, every, lead_of(in, *waiting));
         // Of a compound route: it waits whole, for the conditions of each of its routes.
         const auto of_chain = [&](const RouteInstance& i) {
             const auto from = out.queue.size();
-            to_lock(scene, in.at(i.route), false, i.id, every);
+            to_lock(scene, in.at(i.route), false, i.id, every, lead_of(in, i));
             for (auto k = from; k < out.queue.size(); ++k) out.queue[k].reason.route = i.route;
         };
         for (const auto* before = st.before(waiting->id); before; before = st.before(before->id)) of_chain(*before);
@@ -177,7 +177,8 @@ void Work::what_is_unseen(const RouteInstance& i, const std::size_t from) {
             // A section of the way itself is a condition of its own, seen by the console.
             const auto& r = in.at(i.route);
             const bool on_way = i.why.subject.kind == ObjectRef::section &&
-                                std::any_of(r.sections.begin(), r.sections.end(), [&](const SectionId sec) { return ref(sec) == i.why.subject; });
+                                (std::any_of(r.sections.begin(), r.sections.end(), [&](const SectionId sec) { return ref(sec) == i.why.subject; }) ||
+                                 (lead_of(in, i) && std::any_of(lead_of(in, i)->sections.begin(), lead_of(in, i)->sections.end(), [&](const SectionId sec) { return ref(sec) == i.why.subject; })));
             if (on_way) continue;
             c.verdict = Verdict::unmet;
             c.reason = i.why;
@@ -269,10 +270,10 @@ std::string Work::said(const Condition& c) const {
 void Work::route_lines() {
     const auto* i = led ? led : inst;
     if (s.kind == SignalKind::block) return;
-    if (!i) return line(Verdict::unmet, WhyPart::route, waiting ? trf("%s is not locked: it waits in the queue", in.at(waiting->route).name.c_str()) : std::string(tr("none is set from it")),
+    if (!i) return line(Verdict::unmet, WhyPart::route, waiting ? trf("%s is not locked: it waits in the queue", title_of(in, waiting->route, waiting->from).c_str()) : std::string(tr("none is set from it")),
                         waiting ? ref(waiting->route) : ObjectRef{});
     const auto& r = in.at(i->route);
-    const auto name = trf("%s (%s)", r.name.c_str(), r.kind == RouteKind::shunting ? tr("shunting (a route's kind)") : r.cls == RouteClass::departure ? tr("a departure") : tr("a reception"));
+    const auto name = trf("%s (%s)", title_of(in, i->route, i->from).c_str(), r.kind == RouteKind::shunting ? tr("shunting (a route's kind)") : r.cls == RouteClass::departure ? tr("a departure") : tr("a reception"));
     const auto left = span_text(i->timer_until > st.tick ? static_cast<std::int64_t>(i->timer_until - st.tick) : 0);
     std::string how;
     auto verdict = Verdict::met;
@@ -281,6 +282,9 @@ void Work::route_lines() {
     else if (i->phase == Phase::closed_by_train) {
         // What it still holds.
         std::vector<std::string> held;
+        if (const auto* const lead = lead_of(in, *i))
+            for (std::size_t k = 0; k < lead->sections.size(); ++k)
+                if (i->lead[k] < 2) held.push_back(in.at(lead->sections[k]).name);
         for (std::size_t k = 0; k < r.sections.size() && k < i->progress.size(); ++k)
             if (i->progress[k] < 2) held.push_back(in.at(r.sections[k]).name);
         how = held.empty() ? std::string(tr("the train is on it")) : trf("the train is on it, still locked: %s", joined(held).c_str());
@@ -297,6 +301,7 @@ void Work::route_lines() {
 // The conditions of a route: each not met by itself, those met of one part together.
 void Work::condition_lines(const std::vector<Condition>& list, const RouteInstance* const of) {
     const Route* r = of ? &in.at(of->route) : nullptr;
+    const auto* const lead = of ? lead_of(in, *of) : nullptr; // the way from the picked track to the group signal
     const auto part_of = [&](const Condition& c) {
         switch (c.reason.code) {
         case ReasonCode::signal_blocked:
@@ -330,7 +335,7 @@ void Work::condition_lines(const std::vector<Condition>& list, const RouteInstan
         }
     };
     for (const auto part : {WhyPart::switches, WhyPart::sections, WhyPart::conflicts, WhyPart::stretch, WhyPart::block, WhyPart::crossings, WhyPart::bans}) {
-        std::vector<std::string> sections, occupancy_not_asked, beside, flank;
+        std::vector<std::string> sections, before, occupancy_not_asked, beside, flank;
         bool nothing_against = false, crossing_free = false, any = false, bad = false;
         for (const auto& c : list) {
             if (c.matter != Matter::reason || part_of(c) != part || c.reason.code == ReasonCode::no_route_from) continue; // (the route's line says it)
@@ -353,7 +358,8 @@ void Work::condition_lines(const std::vector<Condition>& list, const RouteInstan
                 const auto same = [&](const Condition& o) { return o.reason.subject == what && o.verdict == Verdict::unmet && part_of(o) == part; };
                 if (std::any_of(list.begin(), list.end(), same)) continue;
                 const bool asked = std::any_of(list.begin(), list.end(), [&](const Condition& o) { return o.reason.subject == what && (o.reason.code == ReasonCode::section_occupied || o.reason.code == ReasonCode::block_occupied); });
-                auto& to = asked ? sections : occupancy_not_asked;
+                const bool of_lead = lead && part == WhyPart::sections && std::find(lead->sections.begin(), lead->sections.end(), static_cast<SectionId>(what.id)) != lead->sections.end();
+                auto& to = of_lead ? before : asked ? sections : occupancy_not_asked;
                 const auto& name = in.sections[what.id].name;
                 if (std::find(to.begin(), to.end(), name) == to.end()) to.push_back(name);
             }
@@ -364,8 +370,9 @@ void Work::condition_lines(const std::vector<Condition>& list, const RouteInstan
             std::vector<std::string> lie;
             for (const auto& c : list)
                 if (c.matter == Matter::reason && c.verdict == Verdict::met && part_of(c) == part && r)
-                    for (const auto& w : r->switches)
-                        if (ref(w.sw) == c.reason.subject) lie.push_back(switch_text(in, w));
+                    for (const auto* switches : {lead ? &lead->switches : nullptr, &r->switches})
+                        for (std::size_t k = 0; switches && k < switches->size(); ++k)
+                            if (ref((*switches)[k].sw) == c.reason.subject) lie.push_back(switch_text(in, (*switches)[k]));
             if (!lie.empty()) line(Verdict::met, part, trf("they lie by the route, with control: %s", joined(lie).c_str()));
             if (!flank.empty()) line(Verdict::met, part, trf("the flank ones lead away from the route: %s", joined(flank).c_str()));
             break;
@@ -378,6 +385,7 @@ void Work::condition_lines(const std::vector<Condition>& list, const RouteInstan
                     track = *at;
                     sections.erase(at);
                 }
+            if (!before.empty()) line(Verdict::met, part, trf("from track %s to the signal, locked in the route, no other train there: %s", in.at(lead->track).track.c_str(), joined(before).c_str()));
             if (!sections.empty()) line(Verdict::met, part, trf("locked in the route and free: %s", joined(sections).c_str()));
             if (!occupancy_not_asked.empty()) line(Verdict::met, part, trf("locked in the route: %s", joined(occupancy_not_asked).c_str()));
             if (!track.empty()) line(Verdict::met, part, trf("the track of the reception, %s, is free", track.c_str()), ref(r->destination));
@@ -423,7 +431,7 @@ void Work::condition_lines(const std::vector<Condition>& list, const RouteInstan
 void Work::queue_lines() {
     if (!waiting) return;
     // One more, asked while the signal has another route.
-    if (inst) line(Verdict::note, WhyPart::queue, trf("route %s waits in the queue", in.at(waiting->route).name.c_str()), ref(waiting->route));
+    if (inst) line(Verdict::note, WhyPart::queue, trf("route %s waits in the queue", title_of(in, waiting->route, waiting->from).c_str()), ref(waiting->route));
     bool any = false;
     for (const auto& c : out.queue)
         if (c.verdict != Verdict::met) {
@@ -577,7 +585,7 @@ void Work::rule_line() {
 void Work::summary() {
     const auto* route = led ? led : inst;
     if (out.open) {
-        out.summary = route ? trf("Open by route %s: %s", in.at(route->route).name.c_str(), aspect_text(out.shown).c_str()) : trf("Open: %s", aspect_text(out.shown).c_str());
+        out.summary = route ? trf("Open by route %s: %s", title_of(in, route->route, route->from).c_str(), aspect_text(out.shown).c_str()) : trf("Open: %s", aspect_text(out.shown).c_str());
         return;
     }
     if (out.shown == Aspect::invitation && inst) {
@@ -593,8 +601,8 @@ void Work::summary() {
     const bool queued = waiting && !inst;
     if (queued) {
         const auto first = std::find_if(out.queue.begin(), out.queue.end(), [](const Condition& c) { return c.verdict == Verdict::unmet; });
-        why = first == out.queue.end() ? trf("route %s waits in the queue", in.at(waiting->route).name.c_str())
-                                       : trf("route %s waits: %s", in.at(waiting->route).name.c_str(), said(*first).c_str());
+        why = first == out.queue.end() ? trf("route %s waits in the queue", title_of(in, waiting->route, waiting->from).c_str())
+                                       : trf("route %s waits: %s", title_of(in, waiting->route, waiting->from).c_str(), said(*first).c_str());
         more = unmet(out.queue);
     } else if (const auto* first = out.first_unmet()) {
         // While the switches go, the switches say it.
@@ -618,7 +626,7 @@ void Work::words() {
         if (inst && !inst->invitation && (standing(*inst) || inst->phase == Phase::throwing)) {
             std::vector<Condition> now;
             EveryOne every{now};
-            to_lock(scene, in.at(inst->route), false, inst->id, every);
+            to_lock(scene, in.at(inst->route), false, inst->id, every, lead_of(in, *inst));
             std::erase_if(now, [](const Condition& c) { return c.reason.code != ReasonCode::conflicting_route; });
             const auto at = std::find_if(out.lines.begin(), out.lines.end(), [](const WhyLine& l) { return l.part > WhyPart::conflicts; });
             const auto place = at - out.lines.begin(), size = static_cast<std::ptrdiff_t>(out.lines.size());

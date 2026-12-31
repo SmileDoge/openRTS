@@ -454,6 +454,12 @@ std::span<const TextPair> signalling_texts() {
         {"Train route from %s:", "Поездной маршрут от %s:"},
         {"LMB: the end, a signal or a track (lit light blue); Esc drops it", "ЛКМ — конец: светофор или путь (подсвечены голубым); Esc — сброс"},
         {"LMB: the end, a signal or a track; Esc drops it", "ЛКМ — конец: светофор или путь; Esc — сброс"},
+        // A group signal: the track the train leaves from (signalling/group_signals.hpp).
+        {"from which track? LMB on it or a button; Esc drops it", "с какого пути едут? ЛКМ на путь или кнопка; Esc — сброс"},
+        {"Shunting route %s:", "Маневровый маршрут %s:"},
+        {"Route %s:", "Маршрут %s:"},
+        {"Track %s (a button)", "Путь %s"},
+        {"With no track (a button)", "Без пути"},
         // The variant buttons («В2», signalling/variants.hpp).
         {"LMB: the end or a button «В…» (lit light blue); Esc drops it", "ЛКМ — конец или кнопка «В…» (подсвечены голубым); Esc — сброс"},
         {"LMB: the end or a button «В…»; Esc drops it", "ЛКМ — конец или кнопка «В…»; Esc — сброс"},
@@ -1170,6 +1176,9 @@ std::span<const TextPair> signalling_texts() {
         {"they lie by the route, with control: %s", "лежат по маршруту, с контролем: %s"},
         {"locked in the route and free: %s", "замкнуты в маршруте и свободны: %s"},
         {"locked in the route: %s", "замкнуты в маршруте: %s"},
+        // The group signals (signalling/group_signals.hpp).
+        {"%s from track %s", "%s с пути %s"},
+        {"from track %s to the signal, locked in the route, no other train there: %s", "от пути %s до светофора: замкнуты в маршруте, чужих поездов нет: %s"},
         {"the track of the reception, %s, is free", "путь приёма %s свободен"},
         {"the other track of the crossing of tracks on the way is free", "глухое пересечение на маршруте свободно"},
         {"there are none", "нет"},

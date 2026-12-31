@@ -216,8 +216,21 @@ struct RouteInstance {
     std::uint8_t consent_missing = 0; // ... whose: 1 the ДНЦ's, 2 the neighbouring station's ДСП's
     Tick permitted_at = 0;       // ... and when it was permitted
     RouteInstanceId next = RouteInstanceId::none; // of a compound route: the route after it, while that one lives
+    // From a group signal (Infrastructure::groups) with the track picked its train leaves: that track, and of the way
+    // from there to the signal, by its sections, what `progress` is of the route. Such a way is set, checked, locked
+    // and let go with the route. None: a route from any other signal, or one asked with no track.
+    SectionId from = SectionId::none;
+    std::vector<std::uint8_t> lead;
     friend bool operator==(const RouteInstance&, const RouteInstance&) = default;
 };
+// The way from the picked track to its group signal (RouteInstance::from); null: it has none.
+[[nodiscard]] inline const GroupSignal::Way* lead_of(const Infrastructure& infra, const RouteInstance& instance) {
+    if (instance.from == SectionId::none) return nullptr; // nearly every route, and asked of each in every tick
+    const auto* const way = infra.lead_of(instance.route, instance.from);
+    return way && way->sections.size() == instance.lead.size() ? way : nullptr;
+}
+// Its route's name, with the track picked: "М38 → 40П с пути 30".
+[[nodiscard]] std::string title_of(const Infrastructure& infra, RouteId route, SectionId from);
 
 // A train as the consoles see it: its number on the sections it occupies.
 struct TrainMark {

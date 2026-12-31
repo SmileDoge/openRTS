@@ -506,6 +506,13 @@ template <class Ar> void fields(Ar& ar, RouteInstance& r) {
     ar("consent_missing", r.consent_missing);
     ar("permitted_at", r.permitted_at);
     ar("next", r.next);
+    ar("from", r.from, SectionId::none);
+    ar("lead", r.lead);
+}
+// The way from a picked track (RouteInstance::from) is one of this line's too.
+bool fits(const Infrastructure& in, const RouteInstance& r) {
+    if (r.route == RouteId::none || r.progress.size() != in.at(r.route).sections.size()) return false;
+    return r.from == SectionId::none ? r.lead.empty() : lead_of(in, r) != nullptr;
 }
 template <class Ar> void fields(Ar& ar, TrainMark& t) {
     ar("id", t.id);
@@ -692,7 +699,7 @@ std::string state_from(const Value& v, const Infrastructure& in, State& state) {
     if (const Value* m = v.find("routes")) dec(c, *m, st.routes);
     if (const Value* m = v.find("trains")) dec(c, *m, st.trains);
     for (const auto& r : st.routes)
-        if (r.route == RouteId::none || r.progress.size() != in.at(r.route).sections.size())
+        if (!fits(in, r))
             c.fail(trf("a route of the state does not fit this line (%s)", v.where().c_str()));
     if (const Value* m = v.find("responsible"); m && m->is_array())
         for (const auto& one : m->items) {
@@ -788,6 +795,7 @@ Value command_value(const Command& command, const Infrastructure& in) {
             if (!b.source.empty()) canon::put(v, "source", canon::text(b.source));
             if (b.compound) canon::put(v, "compound", canon::boolean(true));
             if (!b.chain.empty()) canon::put(v, "chain", enc(c, b.chain));
+            if (b.from != SectionId::none) canon::put(v, "from", enc(c, b.from));
         }
         void operator()(const CancelRoute& b) const {
             canon::put(v, "cmd", canon::text("cancel_route"));
@@ -929,6 +937,7 @@ std::string command_from(const Value& v, const Infrastructure& in, Command& comm
         b.source = canon::string(v.find("source"));
         b.compound = canon::flag(v.find("compound"));
         get("chain", b.chain);
+        get("from", b.from);
         command.body = b;
     } else if (cmd == "cancel_route") {
         CancelRoute b;
@@ -1744,7 +1753,7 @@ void changes_from(Ctx& c, const Value& v, Changes& ch) {
     if (const Value* m = v.find("routes")) dec(c, *m, ch.routes);
     if (const Value* m = v.find("ended")) dec(c, *m, ch.ended);
     for (const auto& r : ch.routes)
-        if (r.route == RouteId::none || r.progress.size() != in.at(r.route).sections.size())
+        if (!fits(in, r))
             c.fail(trf("a route of the state does not fit this line (%s)", v.where().c_str()));
     if (const Value* m = v.find("trains")) {
         ch.trains.emplace();

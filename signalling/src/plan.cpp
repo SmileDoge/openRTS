@@ -2,6 +2,8 @@
 
 #include <openrts/signalling/plan.hpp>
 
+#include "way_over.hpp"
+
 #include <openrts/core/hash.hpp>
 #include <openrts/signalling/routes.hpp>
 #include <openrts/signalling/variants.hpp>
@@ -584,6 +586,7 @@ void Infrastructure::find_blocks() {
 void Infrastructure::set_road_crossings(std::vector<RoadCrossing> crossings_given) {
     road_crossings = std::move(crossings_given);
     find_roads();
+    find_leads();
 }
 
 void Infrastructure::set_humps(std::vector<Hump> given) {
@@ -606,6 +609,7 @@ void Infrastructure::set_author(AuthorRules rules) {
     std::sort(author.tracks.begin(), author.tracks.end(), [](const auto& a, const auto& b) { return a.section < b.section; });
     index_routes();
     find_guards();
+    find_leads();
     find_bans();
 }
 
@@ -651,73 +655,116 @@ std::span<const RoadPass> Infrastructure::roads_of(const RouteId id) const {
     return ix(id) < roads_of_.size() ? std::span<const RoadPass>(roads_of_[ix(id)]) : std::span<const RoadPass>();
 }
 
+RoadsAt roads_at(const Infrastructure& in) {
+    RoadsAt at_edge;
+    for (std::size_t c = 0; c < in.road_crossings.size(); ++c)
+        for (const auto& p : in.road_crossings[c].places) at_edge[p.edge].push_back(static_cast<RoadId>(c));
+    return at_edge;
+}
+
+std::vector<RoadPass> roads_over(const Infrastructure& in, const RoadsAt& at_edge, const WayOver& way) {
+    std::vector<RoadPass> passes;
+    for (const auto* list : way.edges)
+        for (std::size_t i = 0; list && i < list->size(); ++i) {
+            const auto e = (*list)[i];
+            const auto it = at_edge.find(e);
+            if (it == at_edge.end()) continue;
+            const auto sec = std::find(way.sections.begin(), way.sections.end(), in.edges[e].section);
+            const auto k = static_cast<std::uint32_t>(sec - way.sections.begin());
+            for (const auto road : it->second)
+                if (std::none_of(passes.begin(), passes.end(), [&](const RoadPass& x) { return x.road == road; })) passes.push_back({road, k});
+        }
+    return passes;
+}
+
 // The level crossings each route runs over: by its locked edges, and by its destination's where it locks that too.
 void Infrastructure::find_roads() {
     roads_of_.clear();
     if (road_crossings.empty()) return;
-    std::map<std::uint32_t, std::vector<RoadId>> at_edge;
-    for (std::size_t c = 0; c < road_crossings.size(); ++c)
-        for (const auto& p : road_crossings[c].places) at_edge[p.edge].push_back(static_cast<RoadId>(c));
-    roads_of_.assign(routes.size(), {});
-    for (std::size_t i = 0; i < routes.size(); ++i) {
-        const auto& r = routes[i];
-        auto& passes = roads_of_[i];
-        for (const auto* list : {&r.path, &r.tail})
-            for (const auto e : *list) {
-                const auto it = at_edge.find(e);
-                if (it == at_edge.end()) continue;
-                const auto sec = std::find(r.sections.begin(), r.sections.end(), edges[e].section);
-                const auto k = static_cast<std::uint32_t>(sec - r.sections.begin());
-                for (const auto road : it->second)
-                    if (std::none_of(passes.begin(), passes.end(), [&](const RoadPass& x) { return x.road == road; })) passes.push_back({road, k});
-            }
-    }
+    const auto at_edge = roads_at(*this);
+    roads_of_.reserve(routes.size());
+    for (const auto& r : routes) roads_of_.push_back(roads_over(*this, at_edge, {{&r.path, &r.tail}, r.sections, r.switches, r.destination}));
 }
 
 std::span<const RouteBeside> Infrastructure::beside_of(const RouteId id) const {
     return ix(id) < beside_of_.size() ? std::span<const RouteBeside>(beside_of_[ix(id)]) : std::span<const RouteBeside>();
 }
 
-// The sections past the joints that do not clear, by the routes over the other way of their switch.
-void Infrastructure::find_beside() {
-    beside_of_.clear();
-    if (tight.empty()) return;
-    std::map<std::pair<SwitchId, bool>, std::vector<RouteBeside>> by_way; // the way of the switch a route takes
-    for (const auto& j : tight) {
+BesideAt beside_at(const Infrastructure& in) {
+    BesideAt by_way;
+    for (const auto& j : in.tight) {
         RouteBeside b{.section = j.section, .at = j.sw};
         // The section's own switch the joint's track comes to.
         int dir = j.dir;
         auto edge = j.edge;
-        for (std::size_t step = 0; step < edges.size() && edge != no_edge && edges[edge].section == j.section; ++step) {
-            const auto node = far_node(edge, dir);
-            if (const auto sw = nodes[node].sw; sw != SwitchId::none) {
-                const auto& w = switches[ix(sw)];
+        for (std::size_t step = 0; step < in.edges.size() && edge != no_edge && in.edges[edge].section == j.section; ++step) {
+            const auto node = in.far_node(edge, dir);
+            if (const auto sw = in.nodes[node].sw; sw != SwitchId::none) {
+                const auto& w = in.at(sw);
                 if (edge != w.stem && w.section == j.section) {
                     b.toward = sw;
                     b.toward_minus = edge == w.minus;
                 }
                 break;
             }
-            edge = ways(node, dir, edge)[0];
+            edge = in.ways(node, dir, edge)[0];
         }
         by_way[{j.sw, !j.minus}].push_back(b);
     }
-    beside_of_.assign(routes.size(), {});
-    for (std::size_t i = 0; i < routes.size(); ++i) {
-        const auto& r = routes[i];
-        for (const auto& w : r.switches) {
-            const auto it = w.flank ? by_way.end() : by_way.find({w.sw, w.minus});
-            if (it == by_way.end()) continue;
-            const auto place = std::find(r.sections.begin(), r.sections.end(), switches[ix(w.sw)].section);
-            if (place == r.sections.end()) continue;
-            for (auto b : it->second) {
-                // A section of the route itself is looked at as one.
-                if (std::find(r.sections.begin(), r.sections.end(), b.section) != r.sections.end() || r.destination == b.section) continue;
-                b.place = static_cast<std::uint32_t>(place - r.sections.begin());
-                beside_of_[i].push_back(b);
-            }
+    return by_way;
+}
+
+std::vector<RouteBeside> beside_over(const Infrastructure& in, const BesideAt& by_way, const WayOver& way) {
+    std::vector<RouteBeside> found;
+    for (const auto& w : way.switches) {
+        const auto it = w.flank ? by_way.end() : by_way.find({w.sw, w.minus});
+        if (it == by_way.end()) continue;
+        const auto place = std::find(way.sections.begin(), way.sections.end(), in.at(w.sw).section);
+        if (place == way.sections.end()) continue;
+        for (auto b : it->second) {
+            // A section of the way itself is looked at as one.
+            if (std::find(way.sections.begin(), way.sections.end(), b.section) != way.sections.end() || way.destination == b.section) continue;
+            b.place = static_cast<std::uint32_t>(place - way.sections.begin());
+            found.push_back(b);
         }
     }
+    return found;
+}
+
+// The sections past the joints that do not clear, by the routes over the other way of their switch.
+void Infrastructure::find_beside() {
+    beside_of_.clear();
+    if (tight.empty()) return;
+    const auto by_way = beside_at(*this);
+    beside_of_.reserve(routes.size());
+    for (const auto& r : routes) beside_of_.push_back(beside_over(*this, by_way, {{&r.path, &r.tail}, r.sections, r.switches, r.destination}));
+}
+
+CrossingsAt crossings_at(const Infrastructure& in) {
+    CrossingsAt at_edge;
+    for (std::size_t c = 0; c < in.crossings.size(); ++c)
+        for (std::uint8_t k = 0; k < 2; ++k)
+            for (const auto e : in.crossings[c].sides[k]) at_edge[e].push_back({static_cast<std::uint32_t>(c), k});
+    return at_edge;
+}
+
+std::vector<CrossingPass> crossings_over(const Infrastructure& in, const CrossingsAt& at_edge, const WayOver& way) {
+    std::vector<CrossingPass> passes;
+    for (const auto* list : way.edges)
+        for (std::size_t i = 0; list && i < list->size(); ++i) {
+            const auto e = (*list)[i];
+            const auto it = at_edge.find(e);
+            if (it == at_edge.end()) continue;
+            for (const auto& [c, k] : it->second) {
+                auto p = std::find_if(passes.begin(), passes.end(), [&](const CrossingPass& x) { return x.crossing == c && x.side == k; });
+                if (p == passes.end()) {
+                    passes.push_back({c, k, {}});
+                    p = passes.end() - 1;
+                }
+                if (std::find(p->sections.begin(), p->sections.end(), in.edges[e].section) == p->sections.end()) p->sections.push_back(in.edges[e].section);
+            }
+        }
+    return passes;
 }
 
 void Infrastructure::finish() {
@@ -805,35 +852,20 @@ void Infrastructure::finish() {
     // The diamond crossings: in the hash, and each route's passes over them (its path and its tail).
     crossings_of_.assign(routes.size(), {});
     if (!crossings.empty()) {
-        std::map<std::uint32_t, std::vector<std::pair<std::uint32_t, std::uint8_t>>> at_edge;
         for (std::size_t c = 0; c < crossings.size(); ++c)
             for (std::uint8_t k = 0; k < 2; ++k)
                 for (const auto e : crossings[c].sides[k]) {
-                    at_edge[e].push_back({static_cast<std::uint32_t>(c), k});
                     h.add(static_cast<std::uint64_t>(0x63726f7373000000ull + c * 2 + k));
                     h.add(static_cast<std::uint64_t>(e));
                 }
-        for (std::size_t i = 0; i < routes.size(); ++i) {
-            auto& passes = crossings_of_[i];
-            const auto& r = routes[i];
-            for (const auto* list : {&r.path, &r.tail})
-                for (const auto e : *list) {
-                    const auto it = at_edge.find(e);
-                    if (it == at_edge.end()) continue;
-                    for (const auto& [c, k] : it->second) {
-                        auto p = std::find_if(passes.begin(), passes.end(), [&](const CrossingPass& x) { return x.crossing == c && x.side == k; });
-                        if (p == passes.end()) {
-                            passes.push_back({c, k, {}});
-                            p = passes.end() - 1;
-                        }
-                        if (std::find(p->sections.begin(), p->sections.end(), edges[e].section) == p->sections.end()) p->sections.push_back(edges[e].section);
-                    }
-                }
-        }
+        const auto at_edge = crossings_at(*this);
+        for (std::size_t i = 0; i < routes.size(); ++i)
+            crossings_of_[i] = crossings_over(*this, at_edge, {{&routes[i].path, &routes[i].tail}, routes[i].sections, routes[i].switches, routes[i].destination});
     }
     find_roads(); // not in the hash, as the two below
     find_guards();
     find_beside();
+    find_leads();
     find_bans();
     const auto digest = h.digest();
     char text[40];

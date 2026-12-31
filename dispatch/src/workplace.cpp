@@ -1325,6 +1325,29 @@ struct Workplace::Impl {
             act(std::move(a));
         } else if (what == "train") {
             chosen_train = rest; // train:<number>: chosen in the «Поезда» list
+        } else if (what == "stand") {
+            // stand:<number>:<cars>:<left|right>:<a section>: a locomotive with so many cars, held there, its head that way.
+            const auto first = rest.find(':'), second = rest.find(':', first == std::string::npos ? first : first + 1), third = rest.find(':', second == std::string::npos ? second : second + 1);
+            if (first == std::string::npos || second == std::string::npos || third == std::string::npos) return;
+            sim::SimAction a;
+            a.kind = sim::SimAction::Kind::add_train;
+            a.number = a.train.number = rest.substr(0, first);
+            a.train.kind = 3;
+            a.train.cars = std::atoi(rest.substr(first + 1, second - first - 1).c_str());
+            a.train.dir = rest.substr(second + 1, third - second - 1) == "left" ? std::int8_t{-1} : std::int8_t{+1};
+            a.train.where = rest.substr(third + 1);
+            a.train.speed_kmh = 15;
+            a.train.held = true;
+            act(std::move(a));
+        } else if (what == "go") {
+            // go:<number>: let go, and it runs by the shunting signals.
+            for (const auto kind : {sim::SimAction::Kind::shunting_train, sim::SimAction::Kind::hold_train}) {
+                sim::SimAction a;
+                a.kind = kind;
+                a.number = rest;
+                a.on = kind == sim::SimAction::Kind::shunting_train;
+                act(std::move(a));
+            }
         } else if (what == "couple") {
             // couple:<number>: the list's «Прицепка».
             sim::SimAction a;

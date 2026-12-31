@@ -329,6 +329,21 @@ struct Piece {
     }
     out.finish();
     if (!rules.empty()) out.set_author(std::move(rules));
+    std::vector<GroupSignal> groups;
+    for (const auto& g : in.groups) {
+        GroupSignal there{moved(to.signals, g.signal), {}};
+        for (const auto& w : g.ways) {
+            if (moved(to.sections, w.track) == SectionId::none || !std::all_of(w.path.begin(), w.path.end(), [&](const std::uint32_t e) { return to.edges[e] != gone; }) ||
+                !std::all_of(w.switches.begin(), w.switches.end(), [&](const SwitchSetting& s) { return to.switches[ix(s.sw)] != gone; }))
+                continue;
+            GroupSignal::Way way{.track = moved(to.sections, w.track), .dir = w.dir, .sections = moved_all(to.sections, w.sections), .switches = w.switches, .path = w.path, .train = w.train, .shunting = w.shunting};
+            for (auto& s : way.switches) s.sw = moved(to.switches, s.sw);
+            for (auto& e : way.path) e = to.edges[e];
+            there.ways.push_back(std::move(way));
+        }
+        if (there.signal != SignalId::none && !there.ways.empty()) groups.push_back(std::move(there));
+    }
+    if (!groups.empty()) out.set_groups(std::move(groups));
     return piece;
 }
 
@@ -381,6 +396,8 @@ struct Piece {
         if (route == RouteId::none) continue;
         auto& there = st.routes.emplace_back(inst);
         there.route = route;
+        there.from = moved(to.sections, there.from);
+        if (there.from == SectionId::none) there.lead.clear();
         there.why.subject = moved(to, there.why.subject);
         there.why.by = moved(to, there.why.by);
         there.why.route = moved(to.routes, there.why.route);
@@ -486,6 +503,7 @@ private:
         if (const auto token = tokens_.find(given.confirm); token != tokens_.end()) out.confirm = token->second;
         std::visit(overloaded{[&](SetRoute& c) {
                                   need(to.signals, c.start);
+                                  need(to.sections, c.from);
                                   if (c.route != RouteId::none) { // by its own place in the table, whatever its end is called
                                       need(to.routes, c.route);
                                       c.end = {moved(to.signals, c.end.signal), moved(to.sections, c.end.section)};

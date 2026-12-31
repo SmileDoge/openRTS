@@ -37,6 +37,7 @@ void subject(const CommandBody& body, const Infrastructure& in, const State& sta
     const auto instance = [&](const RouteInstanceId id) {
         if (const auto* inst = state.instance(id)) {
             signal(in.at(inst->route).start);
+            if (const auto* lead = lead_of(in, *inst)) add(event.sections, lead->sections);
             add(event.sections, in.at(inst->route).sections);
         }
     };

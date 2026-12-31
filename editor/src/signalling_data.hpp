@@ -61,10 +61,11 @@ private:
     struct Edits {
         struct Signal {
             signalling::SignalKey at; // where it stood last
-            signalling::AuthorEdits::Functions functions;
+            std::optional<signalling::AuthorEdits::Functions> functions;
+            std::optional<signalling::AuthorEdits::Group> group;
         };
         std::map<scene::ObjectId, Signal> signals;
-        std::map<signalling::SignalKey, signalling::AuthorEdits::Functions> gone; // no object of the scene stands there
+        std::map<signalling::SignalKey, Signal> gone; // no object of the scene stands there
         signalling::AuthorEdits rest; // the others hold to names: no signals here
     };
     void read();

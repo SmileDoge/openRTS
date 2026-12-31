@@ -70,6 +70,13 @@ const RouteInstance* State::from_signal(const Infrastructure& infra, SignalId si
     return used;
 }
 
+std::string title_of(const Infrastructure& in, const RouteId route, const SectionId from) {
+    const auto& name = in.at(route).name;
+    if (from == SectionId::none || ix(from) >= in.sections.size()) return name;
+    const auto& track = in.at(from);
+    return trf("%s from track %s", name.c_str(), track.track.empty() ? track.name.c_str() : track.track.c_str());
+}
+
 const TrainMark* State::train_in(SectionId section) const {
     for (const auto& t : trains)
         if (std::find(t.sections.begin(), t.sections.end(), section) != t.sections.end()) return &t;
@@ -421,11 +428,8 @@ void World::Impl::return_traps() {
     }
 }
 
-void World::Impl::release(RouteInstance& instance, std::size_t index) {
-    const auto& r = in.at(instance.route);
-    const auto sec = r.sections[index];
+void World::Impl::let_go(const RouteInstance& instance, const SectionId sec) {
     auto& s = st.sections[ix(sec)];
-    instance.progress[index] = 2;
     if (s.locked_by == instance.id || s.release_at != 0) {
         if (s.locked_by == instance.id) s.locked_by = RouteInstanceId::none;
         s.release_at = 0;
@@ -437,6 +441,18 @@ void World::Impl::release(RouteInstance& instance, std::size_t index) {
         w.locked_by = RouteInstanceId::none;
         touch(sw);
     }
+}
+
+void World::Impl::release_lead(RouteInstance& instance, const std::size_t index) {
+    const auto* const lead = lead_of(in, instance);
+    instance.lead[index] = 2;
+    if (lead) let_go(instance, lead->sections[index]);
+}
+
+void World::Impl::release(RouteInstance& instance, std::size_t index) {
+    const auto& r = in.at(instance.route);
+    instance.progress[index] = 2;
+    let_go(instance, r.sections[index]);
     // A shunting route's last section, the track or the place behind the signal it leads to, goes with
     // the last of its own: when the move has left the throat for it or the route is cancelled
     // (Route::locks_destination).
@@ -451,6 +467,8 @@ void World::Impl::release(RouteInstance& instance, std::size_t index) {
 }
 
 void World::Impl::unlock_all(RouteInstance& instance) {
+    for (std::size_t i = 0; i < instance.lead.size(); ++i)
+        if (instance.lead[i] < 2) release_lead(instance, i);
     for (std::size_t i = 0; i < instance.progress.size(); ++i)
         if (instance.progress[i] < 2) release(instance, i);
 }
@@ -502,6 +520,32 @@ SignalId World::Impl::turned_back_by(const RouteInstance& inst) const {
     return SignalId::none;
 }
 
+// The way from the track picked to the group signal, under the train that leaves by it: in the train's order, as the
+// route's own sections, but a train that has not come by it does not count. `entering`: the train's way onto the
+// sections; else their release behind it, the last one's once the train is past the signal.
+bool World::Impl::step_lead(RouteInstance& inst, const bool entering) {
+    const auto* const lead = lead_of(in, inst);
+    if (!lead) return false;
+    bool changed = false;
+    for (std::size_t i = 0; i < inst.lead.size(); ++i) {
+        if (entering) {
+            if (inst.lead[i] != 0) continue;
+            const auto sec = lead->sections[i], before = i > 0 ? lead->sections[i - 1] : lead->track;
+            if ((i > 0 && inst.lead[i - 1] == 0) || !occupied(sec)) break;
+            const auto comes = [&](const TrainMark& t) { return contains(t.sections, sec) && contains(t.sections, before); };
+            if (std::none_of(st.trains.begin(), st.trains.end(), comes)) break;
+            inst.lead[i] = 1;
+        } else {
+            if (inst.lead[i] >= 2) continue;
+            const bool next = i + 1 < inst.lead.size() ? inst.lead[i + 1] != 0 : !inst.progress.empty() && inst.progress[0] != 0;
+            if (inst.lead[i] == 0 || !next || occupied(lead->sections[i])) break;
+            release_lead(inst, i);
+        }
+        changed = true;
+    }
+    return changed;
+}
+
 // 0: it lives; 1: used and to be set again (auto working); 2: over.
 static int ended_how(const RouteInstance& instance) {
     return instance.auto_working ? 1 : 2;
@@ -532,12 +576,19 @@ bool World::Impl::step_instance(RouteInstance& inst) {
             if (st.switches[ix(w.sw)].position != (w.minus ? Position::minus : Position::plus)) ready = false;
         for (const auto& g : in.guards_of(inst.route))
             if (st.switches[ix(g.sw)].position != (g.minus ? Position::minus : Position::plus)) ready = false;
+        if (const auto* const lead = lead_of(in, inst)) {
+            for (const auto& w : lead->switches)
+                if (st.switches[ix(w.sw)].position != (w.minus ? Position::minus : Position::plus)) ready = false;
+            for (const auto& g : lead->guards)
+                if (st.switches[ix(g.sw)].position != (g.minus ? Position::minus : Position::plus)) ready = false;
+        }
         if (ready) {
             inst.phase = Phase::locked_full;
             changed = true;
         }
     }
     // The train's way through it, in the sections' order.
+    if (!inst.lead.empty() && step_lead(inst, true)) changed = true;
     for (std::size_t i = 0; i < n; ++i) {
         if (inst.progress[i] != 0) continue;
         if ((i > 0 && inst.progress[i - 1] == 0) || !occupied(r.sections[i])) break;
@@ -577,6 +628,7 @@ bool World::Impl::step_instance(RouteInstance& inst) {
     }
     // Sectional release, two-stage: a section frees once the train has
     // occupied it and the next one, and then left it; in the route's order.
+    if (!inst.lead.empty() && step_lead(inst, false)) changed = true;
     for (std::size_t i = 0; i < n; ++i) {
         if (inst.progress[i] >= 2) continue;
         if (inst.progress[i] == 0) break;
@@ -616,7 +668,8 @@ bool World::Impl::step_instance(RouteInstance& inst) {
                     in.at(r.start).name.c_str(), in.at(r.end_signal).name.c_str()));
         return false;
     }
-    if (n > 0 && std::all_of(inst.progress.begin(), inst.progress.end(), [](std::uint8_t p) { return p >= 2; })) {
+    if (n > 0 && std::all_of(inst.progress.begin(), inst.progress.end(), [](std::uint8_t p) { return p >= 2; }) &&
+        std::all_of(inst.lead.begin(), inst.lead.end(), [](std::uint8_t p) { return p >= 2; })) {
         if (was_used || inst.phase == Phase::closed_by_train) say(JournalKind::event, r.station, trf("Route %s is used and released", r.name.c_str()));
         else {
             say(JournalKind::event, r.station, trf("Route %s is released", r.name.c_str()));
@@ -656,6 +709,16 @@ void World::Impl::progress() {
                     touch(*owner);
                     released = true;
                 }
+            if (const auto* const lead = lead_of(in, *owner))
+                for (std::size_t k = 0; k < lead->sections.size(); ++k)
+                    if (lead->sections[k] == id) {
+                        const bool came = owner->lead[k] != 0;
+                        release_lead(*owner, k);
+                        if (!came) owner->lead[k] = 3;
+                        owner->auto_working = false;
+                        touch(*owner);
+                        released = true;
+                    }
         }
         if (!released) {
             s.locked_by = RouteInstanceId::none;
@@ -684,13 +747,14 @@ void World::Impl::progress() {
         RouteId route;
         Actor by;
         RouteInstanceId series;
+        SectionId from;
     };
     std::vector<Again> again;
     std::vector<RouteInstanceId> ended;
     for (auto& inst : st.routes) {
         if (!step_instance(inst)) continue;
         ended.push_back(inst.id);
-        if (ended_how(inst) == 1) again.push_back(Again{inst.route, inst.by, inst.series});
+        if (ended_how(inst) == 1) again.push_back(Again{inst.route, inst.by, inst.series, inst.from});
     }
     for (const auto id : ended) {
         unlink(id, st.instance(id)->next);
@@ -699,7 +763,7 @@ void World::Impl::progress() {
     }
     // Auto working: the route is asked again at once, a new instance of its series.
     for (const auto& a : again) {
-        const auto id = create(a.route, a.by, 0, a.series, Phase::waiting);
+        const auto id = create(a.route, a.by, 0, a.series, Phase::waiting, a.from);
         st.instance(id)->auto_working = true;
     }
 }
@@ -934,7 +998,7 @@ World::Preview World::preview(const SetRoute& request) const {
         return p;
     }
     p.route = static_cast<RouteId>(route - impl_->in.routes.data());
-    impl_->check(*route, false, RouteInstanceId::none, p.reasons);
+    impl_->check_from(p.route, request.from, RouteInstanceId::none, p.reasons);
     return p;
 }
 
@@ -986,7 +1050,7 @@ std::size_t memory_of(const WorldCopy& c) {
     std::size_t bytes = sizeof(WorldCopy) + of(c.st.sections) + of(c.st.switches) + of(c.st.signals) + of(c.st.stretches) + of(c.st.stations) +
                         of(c.st.routes) + of(c.st.trains) + of(c.st.road_crossings) + of(c.st.humps) + of(c.confirmations) + c.st.responsible.size() * 48;
     for (const auto& s : c.st.stretches) bytes += of(s);
-    for (const auto& r : c.st.routes) bytes += of(r.progress) + r.source.capacity();
+    for (const auto& r : c.st.routes) bytes += of(r.progress) + of(r.lead) + r.source.capacity();
     for (const auto& t : c.st.trains) bytes += of(t.sections) + t.number.capacity();
     return bytes;
 }

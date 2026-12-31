@@ -480,6 +480,17 @@ int main(int argc, char** argv) {
     h.make("signalling_edit", R"({"stretch":")" + between + R"(","block":"ab4"})");
     auto exit2 = edit(masts["Берёзово Н2"], R"("purpose":"route")");
     check(exit2.string("purpose") == "route" && exit2.string("found") == "exit" && exit2.find_true("by_hand"), "«Н2» a route signal by hand: " + exit2.text);
+    // Said to be a group signal beside its purpose: one step of the undo, in the list of what is set by hand. No tracks
+    // without signals lead to it here, so it is not taken.
+    edit(masts["Берёзово Н2"], R"("group":"2, 3")");
+    const auto grouped = h.make("signalling_edits", R"({})");
+    check(grouped.text.find("2, 3") != std::string::npos && grouped.text.find("\"taken\": false") != std::string::npos, "a group signal by hand: " + grouped.text);
+    if (!pictures.empty()) {
+        h.make("objects_choose", R"({"keys":[{"track":true,"id":)" + masts["Берёзово Н2"] + "}]}");
+        shot(h, "6_inspektor_gruppovoj", {{1280.0f, 720.0f}, {1920.0f, 1080.0f}});
+    }
+    history("undo");
+    check(h.make("signalling_edits", R"({})").text.find("2, 3") == std::string::npos, "undone, the purpose stays");
     if (!pictures.empty()) {
         h.make("objects_choose", R"({"keys":[{"track":true,"id":)" + masts["1"] + "}]}");
         shot(h, "6_inspektor_perehod_vverhu");

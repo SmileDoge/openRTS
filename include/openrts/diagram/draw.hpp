@@ -61,6 +61,7 @@ enum class Aspect : std::uint8_t {
 struct SignalState {
     std::optional<Aspect> aspect; // none: closed (red; a shunting signal blue, a block signal green)
     bool blocked = false;
+    std::string track; // a group signal open for a train from this track: its number, green past the head
 };
 
 struct RouteState {

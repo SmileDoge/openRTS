@@ -117,6 +117,9 @@
 //       the hump yards openRTS's files of the routes name (signalling/hump_data.hpp), as they are found: the approach
 //       tracks, the head switch, the gate, the tracks with their switches, the retarders' positions; --list: where
 //       the route's retarders lie
+//   openrts-signalling --root <game> --route "*" --groups [--list]
+//       the masts that stand for several tracks with no signal of their own (signalling/group_signals.hpp), those the
+//       route's file names marked; --list: the way from each track, its switches and sections
 //   openrts-signalling --root <game> --route "*" --four-aspects [--list]
 //       the stretches whose passing signals light a yellow and a green together: a four-aspect block
 //       (RouteBuildOptions::four_aspects turns it on); --list: each stretch's track with its masts
@@ -125,6 +128,7 @@
 
 #include "aspects.hpp"
 #include "flanks.hpp"
+#include "groups.hpp"
 #include "hand_switches.hpp"
 #include "journal.hpp"
 #include "raster.hpp"
@@ -211,6 +215,7 @@ struct Options {
     bool clearance = false;  // the joints that do not clear
     bool four_aspects = false; // the stretches with a four-aspect block
     bool humps = false;        // the hump yards
+    bool groups = false;       // the masts for several tracks with no signal of their own
     std::string together_out, together_against;
     std::optional<std::uint32_t> max_variants, slack; // with --variants: the search's limits, to compare
     std::string from, to;      // with --variants: the ways between two ends
@@ -2033,6 +2038,7 @@ int main(int argc, char** argv) {
         else if (a == "--clearance") o.clearance = true;
         else if (a == "--four-aspects") o.four_aspects = true;
         else if (a == "--humps") o.humps = true;
+        else if (a == "--groups") o.groups = true;
         else if (a == "--missed") o.missed = true;
         else if (a == "--max-variants" && more) o.max_variants = static_cast<std::uint32_t>(std::atoi(argv[++i]));
         else if (a == "--slack" && more) o.slack = static_cast<std::uint32_t>(std::atoi(argv[++i]));
@@ -2075,7 +2081,7 @@ int main(int argc, char** argv) {
             return 0;
         }
     }
-    if (o.route.empty() || (!o.aspects && o.journal.empty() && !o.stations && !o.all && !o.diamonds && !o.stretches && !o.platforms && !o.spacing && !o.invitation && !o.variants && !o.lamps && !o.split && !o.idle && !o.blocks && !o.signals && !o.by_hand && !o.together && !o.flanks && !o.clearance && !o.four_aspects && !o.humps && !o.wire && !o.inserts && !o.crossings && o.near.empty() && o.station.empty())) {
+    if (o.route.empty() || (!o.aspects && o.journal.empty() && !o.stations && !o.all && !o.diamonds && !o.stretches && !o.platforms && !o.spacing && !o.invitation && !o.variants && !o.lamps && !o.split && !o.idle && !o.blocks && !o.signals && !o.by_hand && !o.together && !o.flanks && !o.clearance && !o.four_aspects && !o.humps && !o.groups && !o.wire && !o.inserts && !o.crossings && o.near.empty() && o.station.empty())) {
         usage();
         return 2;
     }
@@ -2083,7 +2089,7 @@ int main(int argc, char** argv) {
     core::Vfs vfs;
     core::mount_installation(vfs, o.root, core::load_installation_config(o.root));
     vfs.build_index();
-    if (o.together || o.flanks || o.clearance || o.four_aspects || o.humps) {
+    if (o.together || o.flanks || o.clearance || o.four_aspects || o.humps || o.groups) {
         std::set<std::string> routes;
         std::error_code ec;
         if (o.route != "*") routes.insert(o.route);
@@ -2109,6 +2115,7 @@ int main(int argc, char** argv) {
             if (o.flanks) tools::flanks_report(in, name, o.list);
             if (o.clearance) tools::clearance_report(in, built.line->report, name, o.list);
             if (o.humps) humps_report(in, name);
+            if (o.groups) tools::groups_report(in, built.line->binding, name, o.list);
             if (o.humps && o.list && network->retarders())
                 for (const auto& p : network->retarders()->points())
                     std::printf("  retarder %u point %u: node %u at %.1f m%s\n", static_cast<unsigned>(p.retarder), static_cast<unsigned>(p.index), p.node, p.offset, p.placed ? "" : " (not on the track)");

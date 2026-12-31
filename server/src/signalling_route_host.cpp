@@ -21,6 +21,7 @@
 #include <openrts/signalling/coding.hpp>
 #include <openrts/signalling/crossing_watch.hpp>
 #include <openrts/signalling/explain.hpp>
+#include <openrts/signalling/group_signals.hpp>
 #include <openrts/signalling/hump_ground.hpp>
 #include <openrts/signalling/occupancy.hpp>
 #include <openrts/signalling/review.hpp>
@@ -804,20 +805,22 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
             Standing s{.id = static_cast<std::uint32_t>(ix(inst.id)), .kind = r.kind == sg::RouteKind::shunting ? GameServer::RouteKind::shunting
                                                                               : inst.invitation                  ? GameServer::RouteKind::invitation
                                                                                                                  : GameServer::RouteKind::train};
-            s.label = trf("%s, %s (interlocking)", in.at(r.station).name.c_str(), r.name.c_str());
+            s.label = trf("%s, %s (interlocking)", in.at(r.station).name.c_str(), sg::title_of(in, inst.route, inst.from).c_str());
             double at = 0.0;
-            for (std::size_t i = 0; i < r.path.size(); ++i) {
-                const auto edge = r.path[i];
+            const auto over = [&](const std::uint32_t edge, const int dir) {
                 const auto section = in.edges[edge].section;
-                if (section == sg::SectionId::none || st.sections[ix(section)].locked_by != inst.id) continue;
+                if (section == sg::SectionId::none || st.sections[ix(section)].locked_by != inst.id) return;
                 if (s.train == 0)
                     if (const auto* on = st.train_in(section)) s.train = static_cast<std::uint32_t>(on->id);
                 for (const auto& [node, piece] : edge_pieces[edge]) {
-                    const bool forward = piece.forward == (r.dir_at(i) > 0);
+                    const bool forward = piece.forward == (dir > 0);
                     s.leg.spans.push_back({.node = node, .forward = forward, .from = forward ? piece.from : piece.to, .to = forward ? piece.to : piece.from, .start = at});
                     at += piece.to - piece.from;
                 }
-            }
+            };
+            if (const auto* lead = sg::lead_of(in, inst)) // from a group signal's track: that way first
+                for (std::size_t i = 0; i < lead->path.size(); ++i) over(lead->path[i], sg::dir_over(in, *lead, i));
+            for (std::size_t i = 0; i < r.path.size(); ++i) over(r.path[i], r.dir_at(i));
             // No train on it yet: the one whose own way was laid over it since.
             if (s.train == 0)
                 for (const auto& [id, way] : ways)

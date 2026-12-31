@@ -71,8 +71,8 @@ struct World::Impl {
     // By diamond crossing and side (Infrastructure::crossings, crossing * 2 + side): the section of an
     // edge of it a train is on this tick; none: no train on that side. From the field, not the state.
     std::vector<SectionId> crossing_busy;
-    // Of a diamond crossing on the route's way: the other side's section a train is on, or none.
-    [[nodiscard]] SectionId crossing_train(RouteId id) const;
+    // Of the diamond crossings on a way: the other side's section a train is on, or none.
+    [[nodiscard]] SectionId crossing_train(std::span<const CrossingPass> passes) const;
 
     // road_crossings.cpp: the level crossings. Where the trains lie this tick, from the field, not the state;
     // which edges have one.
@@ -90,7 +90,7 @@ struct World::Impl {
     [[nodiscard]] bool road_approached(const RoadCrossing& road, const RoadCrossing::Place& place, int dir) const;
     // The set route over it whose train is in it before the level crossing, or right before its signal; none: there is no such.
     [[nodiscard]] RouteInstanceId road_route(RoadId road) const;
-    [[nodiscard]] bool before_signal(SignalId signal) const; // the section before it is occupied
+    [[nodiscard]] bool before_signal(const RouteInstance& instance) const; // a train stands before the route's signal, or runs to it from the track picked
     [[nodiscard]] bool road_wanted(RoadId road) const;       // something but the directive keeps it closed
 
     // world.cpp
@@ -106,6 +106,9 @@ struct World::Impl {
     [[nodiscard]] const Hump* hump_area(const CommandBody& body) const;
     bool step_instance(RouteInstance& instance); // true: it has ended
     void release(RouteInstance& instance, std::size_t index);
+    void release_lead(RouteInstance& instance, std::size_t index); // ... of the way from its group signal's track
+    void let_go(const RouteInstance& instance, SectionId section);
+    bool step_lead(RouteInstance& instance, bool entering); // true: something of that way has changed
     void unlock_all(RouteInstance& instance);
     // The signal by which the move of a shunting route has turned back and left it, wholly past that
     // signal (rules 16); none: it has not.
@@ -118,7 +121,9 @@ struct World::Impl {
 
     // commands.cpp
     // Every condition the route is not locked by now (conditions.hpp, to_lock).
-    void check(const Route& route, bool invitation, RouteInstanceId self, std::vector<Reason>& reasons) const;
+    void check(const Route& route, bool invitation, RouteInstanceId self, std::vector<Reason>& reasons, const GroupSignal::Way* lead = nullptr) const;
+    // ... with the track picked its train leaves (SetRoute::from; none: check()): no way from there is a reason too.
+    void check_from(RouteId route, SectionId from, RouteInstanceId self, std::vector<Reason>& reasons) const;
     [[nodiscard]] const Route* find_route(SignalId start, const RouteEnd& end, RouteKind kind) const;
     [[nodiscard]] const Route* find_route(const SetRoute& request) const; // by its way's own number when it names one
     // Why it finds none: there is no such way, or the map's author has switched it off.
@@ -126,9 +131,10 @@ struct World::Impl {
     // The routes of a compound one: those it names, else the best way with nothing against it (or the best
     // one, when each has something); `reasons`: what is against it, each with its route. Empty: there is none.
     [[nodiscard]] RouteChain find_chain(const SetRoute& request, std::vector<Reason>& reasons) const;
-    void check_chain(std::span<const RouteId> chain, std::span<const RouteInstanceId> selves, std::vector<Reason>& reasons) const;
+    // `from`: the track the first one's train leaves (SetRoute::from).
+    void check_chain(std::span<const RouteId> chain, std::span<const RouteInstanceId> selves, SectionId from, std::vector<Reason>& reasons) const;
     void retry_chain(RouteInstanceId first);
-    RouteInstanceId create(RouteId route, const Actor& by, std::uint64_t command, RouteInstanceId series, Phase phase);
+    RouteInstanceId create(RouteId route, const Actor& by, std::uint64_t command, RouteInstanceId series, Phase phase, SectionId from = SectionId::none);
     void lock(RouteInstance& instance);
     void retry_waiting();
     [[nodiscard]] static bool by_hand(const Actor& actor);

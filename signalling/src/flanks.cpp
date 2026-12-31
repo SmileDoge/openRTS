@@ -2,6 +2,8 @@
 
 #include <openrts/signalling/flanks.hpp>
 
+#include "way_over.hpp"
+
 #include <algorithm>
 #include <map>
 #include <set>
@@ -71,6 +73,36 @@ std::vector<FlankEnd> flank_walk(const Infrastructure& in, const SwitchId at, co
     return ends;
 }
 
+TrapsAt traps_at(const Infrastructure& in) {
+    TrapsAt traps;
+    for (std::size_t i = 0; i < in.switches.size(); ++i)
+        for (const bool minus : {false, true})
+            for (const auto& end : flank_walk(in, static_cast<SwitchId>(i), minus))
+                if (end.kind == FlankKind::trap) traps[{static_cast<SwitchId>(i), minus}].push_back(end.sw);
+    return traps;
+}
+
+std::vector<RouteGuard> guards_over(const Infrastructure& in, const TrapsAt& traps, const WayOver& way) {
+    std::vector<RouteGuard> list;
+    const auto on_way = [&](const SwitchId sw) { return std::any_of(way.switches.begin(), way.switches.end(), [&](const SwitchSetting& w) { return w.sw == sw; }); };
+    for (const auto& w : way.switches) {
+        const auto it = w.flank ? traps.end() : traps.find({w.sw, !w.minus});
+        if (it == traps.end()) continue;
+        const auto place = std::find(way.sections.begin(), way.sections.end(), in.at(w.sw).section);
+        if (place == way.sections.end()) continue;
+        const auto k = static_cast<std::uint32_t>(place - way.sections.begin());
+        // A trap switch of a crossover lies as its other one does.
+        for (const auto trap : it->second)
+            for (const auto sw : {trap, in.at(trap).pair}) {
+                if (sw == SwitchId::none || on_way(sw)) continue;
+                const auto same = std::find_if(list.begin(), list.end(), [&](const RouteGuard& g) { return g.sw == sw; });
+                if (same == list.end()) list.push_back({sw, false, k});
+                else same->section = std::max(same->section, k); // held till the last switch it protects is let go
+            }
+    }
+    return list;
+}
+
 void Infrastructure::find_guards() {
     guards_of_.clear();
     guards_found_.clear();
@@ -80,33 +112,12 @@ void Infrastructure::find_guards() {
     if (!said && std::none_of(switches.begin(), switches.end(), [](const Switch& w) { return w.trap; })) return;
     guards_of_.assign(routes.size(), {});
     guard_.assign(switches.size(), false);
-    // By a switch and the way of it another track joins by: the trap switches that track is come onto through.
-    std::map<std::pair<SwitchId, bool>, std::vector<SwitchId>> traps;
-    for (std::size_t i = 0; i < switches.size(); ++i)
-        for (const bool minus : {false, true})
-            for (const auto& end : flank_walk(*this, static_cast<SwitchId>(i), minus))
-                if (end.kind == FlankKind::trap) traps[{static_cast<SwitchId>(i), minus}].push_back(end.sw);
+    const auto traps = traps_at(*this);
     if (traps.empty() && !said) return;
     for (std::size_t i = 0; i < routes.size(); ++i) {
         const auto& r = routes[i];
-        const auto on_way = [&](const SwitchId sw) { return std::any_of(r.switches.begin(), r.switches.end(), [&](const SwitchSetting& w) { return w.sw == sw; }); };
-        for (const auto& w : r.switches) {
-            const auto it = w.flank ? traps.end() : traps.find({w.sw, !w.minus});
-            if (it == traps.end()) continue;
-            const auto place = std::find(r.sections.begin(), r.sections.end(), switches[ix(w.sw)].section);
-            if (place == r.sections.end()) continue;
-            const auto k = static_cast<std::uint32_t>(place - r.sections.begin());
-            // A trap switch of a crossover lies as its other one does.
-            for (const auto trap : it->second)
-                for (const auto sw : {trap, switches[ix(trap)].pair}) {
-                    if (sw == SwitchId::none || on_way(sw)) continue;
-                    auto& list = guards_of_[i];
-                    const auto same = std::find_if(list.begin(), list.end(), [&](const RouteGuard& g) { return g.sw == sw; });
-                    if (same == list.end()) list.push_back({sw, false, k});
-                    else same->section = std::max(same->section, k); // held till the last switch it protects is let go
-                    guard_[ix(sw)] = true;
-                }
-        }
+        guards_of_[i] = guards_over(*this, traps, {{&r.path, &r.tail}, r.sections, r.switches, r.destination});
+        for (const auto& g : guards_of_[i]) guard_[ix(g.sw)] = true;
     }
     if (!said) return;
     for (const auto& of : author.routes) {
@@ -155,6 +166,9 @@ const RouteInstance* flank_holder(const Infrastructure& in, const State& st, con
         if (inst.id == but || inst.phase == Phase::waiting || inst.phase == Phase::beyond) continue;
         for (const auto& g : in.guards_of(inst.route))
             if (g.sw == sw && g.section < inst.progress.size() && inst.progress[g.section] < 2) return &inst;
+        if (const auto* const lead = lead_of(in, inst))
+            for (const auto& g : lead->guards)
+                if (g.sw == sw && inst.lead[g.section] < 2) return &inst;
     }
     return nullptr;
 }

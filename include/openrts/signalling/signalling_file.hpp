@@ -133,13 +133,21 @@ struct AuthorEdits {
         std::string text;
         friend bool operator==(const Ban&, const Ban&) = default;
     };
+    // Is it a group signal (group_signals.hpp), whatever openRTS's own file of the route says; `tracks`: these alone of
+    // those the rule finds, none named: all of them.
+    struct Group {
+        bool on = true;
+        std::vector<std::string> tracks;
+        friend bool operator==(const Group&, const Group&) = default;
+    };
     std::map<SignalKey, Functions> signals;
+    std::map<SignalKey, Group> groups;        // beside `signals`: either may say nothing of the other's signal
     std::map<std::string, Stretch> stretches; // "Титаровка — Ведмидивка", either end first
     std::map<std::string, Route> routes;      // by the route's key: "Титаровка:Н-3П"
     std::map<std::string, std::map<std::string, Track>> tracks; // by the station's name and the track's number
     std::vector<Ban> bans;
     std::vector<std::string> hidden_doubts;   // the questions he does not care about (author.hpp, Question::key)
-    [[nodiscard]] bool empty() const noexcept { return signals.empty() && stretches.empty() && routes.empty() && tracks.empty() && bans.empty() && hidden_doubts.empty(); }
+    [[nodiscard]] bool empty() const noexcept { return signals.empty() && groups.empty() && stretches.empty() && routes.empty() && tracks.empty() && bans.empty() && hidden_doubts.empty(); }
     friend bool operator==(const AuthorEdits&, const AuthorEdits&) = default;
 };
 

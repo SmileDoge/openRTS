@@ -4,6 +4,7 @@
 
 #include <openrts/signalling/author.hpp>
 #include <openrts/signalling/crossing_watch.hpp>
+#include <openrts/signalling/group_signals.hpp>
 
 #include <openrts/formats/route_database.hpp>
 #include <openrts/formats/route_world.hpp>
@@ -589,6 +590,25 @@ void author_functions(RouteLine& line, const LineExtras& extras) {
         }
 }
 
+// Which of his signals are group ones, by his own word.
+void author_groups(RouteLine& line, const AuthorEdits& edits, const Infrastructure& in, const RouteBinding& binding, std::vector<GroupSignal>& groups) {
+    std::map<std::uint32_t, SignalId> by_item;
+    for (std::size_t i = 0; i < binding.signal_items.size(); ++i)
+        for (const auto item : binding.signal_items[i]) by_item.emplace(item, static_cast<SignalId>(i));
+    for (const auto& [key, edit] : edits.groups) {
+        bool taken = false; // a mast with heads for both ways is two signals of one object
+        for (std::size_t i = 0; i < line.author.signals.size(); ++i) {
+            if (line.author.signals[i].key != key) continue;
+            for (const auto item : line.track.signals[i].items)
+                if (const auto it = by_item.find(item); it != by_item.end()) {
+                    if (edit_group(groups, in, it->second, edit.on, edit.tracks)) taken = true;
+                    break;
+                }
+        }
+        if (!taken) line.author.groups_gone.push_back(key);
+    }
+}
+
 } // namespace
 
 SignalPlaces signal_places(const std::span<const formats::WorldObjectPlacement> objects) {
@@ -601,6 +621,7 @@ SignalPlaces signal_places(const std::span<const formats::WorldObjectPlacement> 
 std::set<std::pair<std::int32_t, std::int32_t>> signal_tiles(const AuthorEdits& edits) {
     std::set<std::pair<std::int32_t, std::int32_t>> out;
     for (const auto& [key, edit] : edits.signals) out.emplace(key.tile_x, key.tile_z);
+    for (const auto& [key, edit] : edits.groups) out.emplace(key.tile_x, key.tile_z);
     return out;
 }
 
@@ -732,6 +753,9 @@ RouteLineResult build_route_line(const simulation::TrackNetwork& network, const 
         const auto places = retarder_places(network, *built.infra, built.binding);
         built.infra->set_humps(derive_humps(corrections.humps, *built.infra, places, &line->correction_notes));
     }
+    auto groups = corrections.group_signals.empty() ? std::vector<GroupSignal>() : derive_group_signals(corrections.group_signals, *built.infra, &line->correction_notes);
+    if (extras.author && !extras.author->groups.empty()) author_groups(*line, *extras.author, *built.infra, built.binding, groups);
+    if (!groups.empty()) built.infra->set_groups(std::move(groups));
     line->infra = std::move(built.infra);
     line->binding = std::move(built.binding);
     result.line = std::move(line);

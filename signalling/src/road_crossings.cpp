@@ -10,6 +10,7 @@
 // An open signal is never closed by a crossing, and a stretch's crossing holds no signal: it has none on its console
 // to say why.
 
+#include "conditions.hpp"
 #include "model.hpp"
 
 #include <openrts/ui/text.hpp>
@@ -62,20 +63,25 @@ bool World::Impl::road_covered(const RoadCrossing& road) const {
     return false;
 }
 
-bool World::Impl::before_signal(const SignalId signal) const {
-    const auto behind = in.at(signal).behind;
+bool World::Impl::before_signal(const RouteInstance& inst) const {
+    if (const auto* const lead = lead_of(in, inst)) return scene().train_before(inst, lead);
+    const auto behind = in.at(in.at(inst.route).start).behind;
     return behind != SectionId::none && occupied(behind);
 }
 
 RouteInstanceId World::Impl::road_route(const RoadId road) const {
     for (const auto& inst : st.routes) {
         if (!set_from(inst) && inst.phase != Phase::closed_by_train) continue;
+        // Between the track picked and the group signal: the train there has not been over it yet.
+        if (const auto* const lead = lead_of(in, inst))
+            for (const auto& pass : lead->roads)
+                if (pass.road == road && inst.lead[pass.section] < 2 && before_signal(inst)) return inst.id;
         for (const auto& pass : in.roads_of(inst.route)) {
             if (pass.road != road || inst.progress.empty()) continue;
             const auto& r = in.at(inst.route);
             const auto k = std::min<std::size_t>(pass.section, inst.progress.size() - 1);
             if (inst.progress[k] >= 2) continue; // the train has been over it
-            if (set_from(inst) && before_signal(r.start)) return inst.id;
+            if (set_from(inst) && before_signal(inst)) return inst.id;
             for (std::size_t i = 0; i < k; ++i)
                 if (inst.progress[i] == 1 && occupied(r.sections[i])) return inst.id;
         }

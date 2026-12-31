@@ -112,11 +112,14 @@ struct SignalNature {
     bool by_hand = false, conflict = false;
     StationId station = StationId::none;
     StretchId stretch = StretchId::none;
+    std::vector<std::string> group;       // a group signal: the tracks its trains leave; none: it is not one
+    std::vector<std::string> group_found; // ... and those the rule finds for it (group_signals.hpp), one or not
 };
 [[nodiscard]] std::optional<SignalNature> signal_nature(const RouteLine& line, const SignalKey& key);
 
 // An edit of the author's set, or taken off (none): what openRTS derives is written beside it.
 void set_function(AuthorEdits& edits, const SignalKey& key, std::optional<SignalKind> derived, const std::optional<std::vector<SignalKind>>& functions);
+void set_group(AuthorEdits& edits, const SignalKey& key, const std::optional<AuthorEdits::Group>& group);
 void set_block(AuthorEdits& edits, const RouteLine& line, StretchId stretch, std::optional<BlockType> block);
 void set_one_way(AuthorEdits& edits, const RouteLine& line, StretchId stretch, std::optional<bool> one_way);
 // ... of a route and of a station's track. A speed, a yes and no that are what openRTS derives are no edit.

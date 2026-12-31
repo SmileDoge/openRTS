@@ -14,4 +14,9 @@
   humps: {
     "Успенская": {},
   },
+  // The group signals ("Group signals" there): each stands for several tracks of the yard that have none of their own
+  // that way (the dispatchers among the testers, 2026-12-31); which tracks, and the ways from them, the rule finds.
+  group_signals: {
+    "Успенская": ["М32", "М34", "М38"],
+  },
 }

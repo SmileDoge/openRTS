@@ -5,6 +5,7 @@
 #include <openrts/signalling/aspect_table.hpp>
 #include <openrts/signalling/coding.hpp>
 #include <openrts/signalling/flanks.hpp>
+#include <openrts/signalling/group_signals.hpp>
 
 #include <openrts/ui/text.hpp>
 
@@ -570,6 +571,11 @@ void set_function(AuthorEdits& edits, const SignalKey& key, const std::optional<
     if (derived) f.was.push_back(*derived);
 }
 
+void set_group(AuthorEdits& edits, const SignalKey& key, const std::optional<AuthorEdits::Group>& group) {
+    if (group) edits.groups[key] = *group;
+    else edits.groups.erase(key);
+}
+
 namespace {
 
 // The author's words for a stretch: its own edit's name, else the line's.
@@ -771,6 +777,7 @@ std::string use_text(const std::uint8_t use) {
 std::size_t edits_count(const AuthorEdits& edits) {
     std::size_t n = edits.signals.size() + edits.stretches.size() + edits.routes.size() + edits.bans.size();
     for (const auto& [station, tracks] : edits.tracks) n += tracks.size();
+    for (const auto& [key, group] : edits.groups) n += edits.signals.contains(key) ? 0 : 1;
     return n;
 }
 
@@ -787,9 +794,18 @@ std::vector<HandEdit> hand_edits(const RouteLine* line, const AuthorEdits& edits
     const auto problem = [&](const std::string& name, const std::int32_t ban) {
         return line && std::any_of(line->author.problems.begin(), line->author.problems.end(), [&](const AuthorProblem& p) { return p.name == name && p.ban == ban; });
     };
-    for (const auto& [key, f] : edits.signals) {
+    std::set<SignalKey> signals;
+    for (const auto& [key, f] : edits.signals) signals.insert(key);
+    for (const auto& [key, g] : edits.groups) signals.insert(key);
+    for (const auto& key : signals) {
         HandEdit e{.kind = HandEdit::Kind::signal, .key = key.text()};
-        e.text = function_text(main_function(f.set));
+        if (const auto f = edits.signals.find(key); f != edits.signals.end()) e.text = function_text(main_function(f->second.set));
+        const auto group = edits.groups.find(key);
+        if (group != edits.groups.end()) {
+            std::string numbers;
+            for (const auto& t : group->second.tracks) listed(numbers, t);
+            listed(e.text, !group->second.on ? std::string(tr("not a group signal")) : numbers.empty() ? std::string(tr("a group signal")) : trf("a group signal of tracks %s", numbers.c_str()));
+        }
         if (const auto n = in ? signal_nature(*line, key) : std::nullopt) {
             const auto& s = line->track.signals[static_cast<std::size_t>(n->signal)];
             e.name = n->letter;
@@ -797,7 +813,8 @@ std::vector<HandEdit> hand_edits(const RouteLine* line, const AuthorEdits& edits
             e.place = n->station != StationId::none ? in->at(n->station).name : n->stretch != StretchId::none ? in->at(n->stretch).name : std::string();
             e.node = line->track.pieces[s.piece].tdb;
             e.offset = s.offset;
-            e.taken = !n->conflict;
+            const auto& gone = line->author.groups_gone;
+            e.taken = !n->conflict && (group == edits.groups.end() || std::find(gone.begin(), gone.end(), key) == gone.end());
         } else e.taken = false;
         if (e.place.empty()) e.place = tr("Off the stations");
         out.push_back(std::move(e));
@@ -852,7 +869,7 @@ bool drop_edit(AuthorEdits& edits, const HandEdit& e) {
     switch (e.kind) {
     case K::signal: {
         const auto key = parse_signal_key(e.key);
-        return key && edits.signals.erase(*key) > 0;
+        return key && edits.signals.erase(*key) + edits.groups.erase(*key) > 0;
     }
     case K::stretch: return edits.stretches.erase(e.key) > 0;
     case K::route: return edits.routes.erase(e.key) > 0;
@@ -979,6 +996,7 @@ std::vector<std::string> author_notes(const RouteLine& line) {
     for (const auto& s : line.author.signals)
         if (s.conflict && s.key) passed("signals." + s.key->text());
     for (const auto& key : line.author.signals_gone) passed("signals." + key.text());
+    for (const auto& key : line.author.groups_gone) passed("signals." + key.text() + ".group");
     for (const auto& n : line.report.stretch_natures)
         if (n.block_conflict || n.one_way_conflict) passed("stretches." + n.author_name);
     for (const auto& name : line.report.author_stretches_gone) passed("stretches." + name);
@@ -1029,6 +1047,13 @@ std::optional<SignalNature> signal_nature(const RouteLine& line, const SignalKey
         where.place(q, s);
         n.station = q.station;
         n.stretch = q.stretch;
+        const auto numbers = [&](const GroupSignal& g) {
+            std::vector<std::string> out;
+            for (const auto& w : g.ways) out.push_back(line.infra->at(w.track).track);
+            return out;
+        };
+        if (const auto* g = line.infra->group_of(n.id)) n.group = numbers(*g);
+        if (const auto g = find_group_signal(*line.infra, n.id)) n.group_found = numbers(*g);
         return n;
     }
     return std::nullopt;

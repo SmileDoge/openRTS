@@ -766,6 +766,80 @@ way with still more crossovers runs over and the table has none by: none on
 Kuban and Stepy, 25 and 82 on Pavlovsk's and Kievskij's routes; `--ways <signal>
 <end signal>` lists the ways between two signals with their switches.
 
+### Group signals (built 2026-12-31)
+
+A **group signal** (групповой светофор) is one mast in a throat for several
+tracks that have no signal of their own that way. The dispatcher says which
+track the train leaves. The switches between that track and the mast are then
+set, checked and locked with the route and let go behind the train.
+
+**Which masts are** (`signalling/group_signals.hpp`, `Infrastructure::groups`).
+A walk back from the mast against its trains, over the switches, until a
+track of the station, the border, a dead end or a signal of the same sort for
+the same way. Two tracks and more with no such signal make a group signal: any
+signal a shunting route starts from counts for shunting ones, an exit or a
+route signal for train ones. This finds 199 masts on the eleven installed maps
+(`openrts-signalling --groups`). Most of them are the way out of a depot, a
+works or a port whose tracks have no signals at all, and the map does not tell
+those from a real group signal. So **the rule switches nothing on by itself**:
+the map's file names the masts and the rule finds their tracks and ways.
+
+```json5
+// packs/signalling/<RouteID>.json5
+group_signals: {
+  "Успенская": ["М32", "М34", "М38"],        // all the tracks the rule finds
+  "Другая": { "М5": ["28", "30"] },          // these of them
+}
+```
+
+The map's author says the same of one mast in `signalling.json5`
+([signalling-file.md](signalling-file.md), `group`): the Inspector's «Групповой»
+and the tracks beside it. That goes over openRTS's file.
+
+**The pick.** Left click the signal, then the track (on the diagram, where the
+signal's tracks are lit, or its button in the strip), then the end. Where one
+of the tracks alone is occupied it is picked already, and is seen in the strip
+and on the diagram. The end may be clicked first; then the track is asked
+last. «Без пути» gives the route as from any signal.
+
+**The route** (`SetRoute::from`, `RouteInstance::from` and `lead`). The way
+from the track to the signal is a part of the route:
+- its switches, their pairs and guard ones are thrown and locked, its sections
+  are locked;
+- hostile routes, joints that do not clear, diamond and level crossings, bans
+  on a section or a switch are asked for it as for the route's own sections;
+- **the train that leaves does not stand in the way of its own signal**: the
+  one on the picked track or, with that track free, the only one on the way,
+  all of it there. Any other train on the way, or an occupied section whose
+  train is not known, holds the signal closed;
+- it is let go behind the train section by section, by the same rule as the
+  rest; a cancel and the artificial release take it too; a train on the picked
+  track or on the way counts as one before the signal (the time delay);
+- auto working sets the next route from the same track; of a compound route
+  the first one has the track.
+
+A route with no track picked is what it was: the switches before the signal
+are not looked at. That is what the automation, the timetable, the map of the
+server's window and an older console ask for. The invitation and «Выезд за
+входной» take no track.
+
+**What is seen.** The route's name has the track: «М38 → 23П с пути 33». While
+the signal is open the track's number is green beside it on the station's
+diagram and on the hump's. «Почему так?» has a line of the way from the track.
+On the mast itself nothing is lit: the three group signals named so far have no
+route indicator beside them. Six others of the 199 masts have one, and its heads
+are bound to the ways ahead: it shows where a train goes, not where it comes from.
+
+**The wire.** `groups` is written into the line's description only where there
+are any, outside the hash; a route's `from` and `lead` and the command's `from`
+only where a track is picked. All of it is of level 14. A console before that
+sets the routes as it did, and a server before that names no group signals, so
+the console asks for no track. `rules_version` is the same.
+
+Checks: `openrts.signalling_group` (a made-up yard and station) and, with a
+game folder, `openrts.content.signalling_group`: every track of Успенская's
+three masts by every route, its train run over it.
+
 ### Occupancy
 
 `include/openrts/signalling/occupancy.hpp`:

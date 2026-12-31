@@ -20,6 +20,7 @@ constexpr TextPair texts[] = {
     {"%s: «%s» is written twice", "%s: «%s» записано дважды"},
     {"%s: «%s» is not known and is passed over; there are: %s", "%s: «%s» не известно и пропущено; бывает: %s"},
     {"%s: an object { … } is expected", "%s: ожидается объект { … }"},
+    {"%s: true, false or a list of tracks' numbers is expected", "%s: ожидается true, false или список номеров путей"},
     {"%s: a list [ … ] is expected", "%s: ожидается список [ … ]"},
     {"%s: a text in quotes is expected", "%s: ожидается текст в кавычках"},
     {"%s: true or false is expected", "%s: ожидается true или false"},

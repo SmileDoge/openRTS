@@ -175,7 +175,15 @@ struct Reader {
             const auto key = parse_signal_key(name);
             if (!key) wrong(s, trf("%s: a signal is named by its object in the world: «<tile x>,<tile z>#<number>»", where.c_str()));
             if (!object(s, where)) continue;
-            only(s, where, {"functions"});
+            only(s, where, {"functions", "group"});
+            if (const auto* g = s.find("group")) {
+                AuthorEdits::Group group;
+                const auto here = where + ".group";
+                if (g->is_boolean()) group.on = g->boolean;
+                else if (g->is_array() && !g->items.empty()) group.tracks = texts(*g, here);
+                else wrong(*g, trf("%s: true, false or a list of tracks' numbers is expected", here.c_str()));
+                if (key) file.edits.groups.insert_or_assign(*key, std::move(group));
+            }
             const auto* m = s.find("functions");
             if (!m) continue;
             AuthorEdits::Functions functions;
@@ -539,6 +547,16 @@ std::optional<std::string> write_author_edits(const std::string_view before, con
         if (!edits.signals.contains(key)) change({"signals", key.text()}, {{"functions", std::nullopt}});
     for (const auto& [key, f] : edits.signals)
         if (const auto it = now->edits.signals.find(key); it == now->edits.signals.end() || !(it->second == f)) change({"signals", key.text()}, {{"functions", functions(f)}});
+    const auto group = [&](const AuthorEdits::Group& g) {
+        if (!g.on || g.tracks.empty()) return flag(g.on);
+        std::string out;
+        for (const auto& t : g.tracks) out += (out.empty() ? "" : ", ") + core::json5::quote(t);
+        return "[" + out + "]";
+    };
+    for (const auto& [key, was] : now->edits.groups)
+        if (!edits.groups.contains(key)) change({"signals", key.text()}, {{"group", std::nullopt}});
+    for (const auto& [key, g] : edits.groups)
+        if (const auto it = now->edits.groups.find(key); it == now->edits.groups.end() || !(it->second == g)) change({"signals", key.text()}, {{"group", group(g)}});
     const auto stretch = [&](const std::string& name, const AuthorEdits::Stretch& s) {
         const auto word = [](const BlockType t) { return core::json5::quote(block_word(t)); };
         change({"stretches", name}, {{"block", s.block ? std::optional(edit(word(s.block->set), s.block->was ? word(*s.block->was) : "null")) : std::nullopt}, {"one_way", yes_or_no(s.one_way)}});

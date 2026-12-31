@@ -92,12 +92,17 @@ std::optional<scene::ObjectId> SignallingData::signal_at(const sg::SignalKey& ke
 
 SignallingData::Edits SignallingData::held(const sg::AuthorEdits& edits) {
     Edits out;
-    for (const auto& [key, functions] : edits.signals) {
-        if (const auto id = signal_at(key)) out.signals[*id] = {key, functions};
-        else out.gone[key] = functions;
+    std::map<sg::SignalKey, Edits::Signal> all;
+    for (const auto& [key, functions] : edits.signals) all[key].functions = functions;
+    for (const auto& [key, group] : edits.groups) all[key].group = group;
+    for (auto& [key, signal] : all) {
+        signal.at = key;
+        if (const auto id = signal_at(key)) out.signals[*id] = std::move(signal);
+        else out.gone[key] = std::move(signal);
     }
     out.rest = edits;
     out.rest.signals.clear();
+    out.rest.groups.clear();
     return out;
 }
 
@@ -105,13 +110,15 @@ sg::AuthorEdits SignallingData::edits() {
     auto out = edits_.rest;
     for (auto& [id, signal] : edits_.signals) {
         if (const auto now = key_of(id)) signal.at = *now;
-        out.signals[signal.at] = signal.functions;
+        if (signal.functions) out.signals[signal.at] = *signal.functions;
+        if (signal.group) out.groups[signal.at] = *signal.group;
     }
     for (auto it = edits_.gone.begin(); it != edits_.gone.end();) {
-        out.signals.emplace(it->first, it->second);
+        if (it->second.functions) out.signals.emplace(it->first, *it->second.functions);
+        if (it->second.group) out.groups.emplace(it->first, *it->second.group);
         // It is there after all (deleted when the file was written, brought back since).
         if (const auto id = signal_at(it->first); id && !edits_.signals.contains(*id)) {
-            edits_.signals[*id] = {it->first, it->second};
+            edits_.signals[*id] = it->second;
             it = edits_.gone.erase(it);
         } else ++it;
     }

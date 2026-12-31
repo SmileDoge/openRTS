@@ -198,18 +198,16 @@ bool any_route_from(const sg::Infrastructure& in, const sg::SignalId start, cons
     return std::any_of(from.begin(), from.end(), [&](const sg::RouteId id) { return in.at(id).kind == kind; });
 }
 
-// A route's band on the diagram: its edges' ends in the train's order, in
+// A band on the diagram: its edges' ends in the train's order (`dir_at`: the way it runs over each), in
 // runs of the edges kept (`keep` empty: all of them).
-std::vector<std::vector<diagram::Point>> route_runs(const sg::Infrastructure& in, const sg::Route& r, const std::function<bool(sg::SectionId)>& keep,
-                                                    const std::map<std::uint32_t, std::vector<diagram::Point>>* shapes = nullptr) {
+template <class DirAt>
+std::vector<std::vector<diagram::Point>> band_runs(const sg::Infrastructure& in, const std::vector<std::uint32_t>& edges, const DirAt& dir_at,
+                                                   const std::function<bool(sg::SectionId)>& keep, const std::map<std::uint32_t, std::vector<diagram::Point>>* shapes) {
     std::vector<std::vector<diagram::Point>> runs;
     std::vector<diagram::Point> run;
-    // A route that stands: with the dead-end track it has locked (Route::tail), by `keep`.
-    auto edges = r.path;
-    if (keep) edges.insert(edges.end(), r.tail.begin(), r.tail.end());
     for (std::size_t i = 0; i < edges.size(); ++i) {
         const auto e = edges[i];
-        const int dir = r.dir_at(i);
+        const int dir = dir_at(i);
         const auto& edge = in.edges[e];
         if (keep && !keep(edge.section)) {
             if (run.size() > 1) runs.push_back(run);
@@ -243,6 +241,28 @@ std::vector<std::vector<diagram::Point>> route_runs(const sg::Infrastructure& in
     }
     if (run.size() > 1) runs.push_back(run);
     return runs;
+}
+
+// A route's.
+std::vector<std::vector<diagram::Point>> route_runs(const sg::Infrastructure& in, const sg::Route& r, const std::function<bool(sg::SectionId)>& keep,
+                                                    const std::map<std::uint32_t, std::vector<diagram::Point>>* shapes = nullptr) {
+    // A route that stands: with the dead-end track it has locked (Route::tail), by `keep`.
+    auto edges = r.path;
+    if (keep) edges.insert(edges.end(), r.tail.begin(), r.tail.end());
+    return band_runs(in, edges, [&](const std::size_t i) { return r.dir_at(i); }, keep, shapes);
+}
+
+// ... and of the way to its group signal from the track picked; null: it has none.
+std::vector<std::vector<diagram::Point>> lead_runs(const sg::Infrastructure& in, const sg::GroupSignal::Way* const way, const std::function<bool(sg::SectionId)>& keep,
+                                                   const std::map<std::uint32_t, std::vector<diagram::Point>>* shapes = nullptr) {
+    if (!way) return {};
+    std::vector<int> dirs;
+    int dir = way->dir;
+    for (const auto e : way->path) {
+        dirs.push_back(dir);
+        if (in.nodes[in.far_node(e, dir)].turns) dir = -dir; // Node::turns
+    }
+    return band_runs(in, way->path, [&](const std::size_t i) { return dirs[i]; }, keep, shapes);
 }
 
 Item button(std::string text, std::string action, const bool responsible = false) {
@@ -503,6 +523,7 @@ void Desk::answer(const Sent& sent, const sg::Reply& reply) {
             if (r.by.kind != sg::ObjectRef::none) n.objects.push_back(r.by);
         }
         if (const auto* asked = std::get_if<sg::SetRoute>(&sent.body); asked && !asked->compound) {
+            n.from = asked->from;
             n.route = asked->route;
             if (n.route == sg::RouteId::none)
                 if (const auto* r = find_route(in, asked->start, asked->end, asked->kind)) n.route = static_cast<sg::RouteId>(r - in.routes.data());
@@ -672,8 +693,55 @@ const std::vector<sg::VariantId>& Desk::variants_open() {
 
 std::string Desk::start_name() const {
     const auto& in = client_.infra();
-    const auto& name = in.at(pending_.start).name;
+    auto name = in.at(pending_.start).name;
+    if (pending_.from != sg::SectionId::none) name = trf("%s from track %s", name.c_str(), in.at(pending_.from).track.c_str());
     return pending_.through.empty() ? name : trf("%s via %s", name.c_str(), sg::variant_names(in, pending_.through).c_str());
+}
+
+std::vector<const sg::GroupSignal::Way*> Desk::ways_to_start() const {
+    std::vector<const sg::GroupSignal::Way*> ways;
+    if (pending_.start == sg::SignalId::none || (directive_ != Directive::train_route && directive_ != Directive::shunting_route)) return ways;
+    const auto kind = directive_ == Directive::shunting_route ? sg::RouteKind::shunting : sg::RouteKind::train;
+    if (const auto* const group = client_.infra().group_of(pending_.start))
+        for (const auto& way : group->ways)
+            if (way.of(kind)) ways.push_back(&way);
+    return ways;
+}
+
+void Desk::begin(const sg::SignalId signal) {
+    pending_.start = signal;
+    const auto ways = ways_to_start();
+    if (ways.empty()) return;
+    const auto stands = [&](const sg::GroupSignal::Way* way) { return client_.state().sections[ix(way->track)].occupancy == sg::Occupancy::occupied; };
+    if (std::count_if(ways.begin(), ways.end(), stands) == 1) pending_.from = (*std::find_if(ways.begin(), ways.end(), stands))->track;
+    else pending_.ask_track = true;
+}
+
+void Desk::leave_from(const sg::SectionId track) {
+    pending_.from = track;
+    pending_.ask_track = false;
+    notice_.reset();
+    if (!(pending_.end == sg::RouteEnd{})) lead(pending_.end); // the end is picked already
+}
+
+void Desk::track_buttons() {
+    constexpr std::size_t most = 8; // the strip has room for so many; the others are picked on the diagram
+    const auto ways = ways_to_start();
+    if (ways.empty()) return;
+    const auto& in = client_.infra();
+    const auto add = [&](std::string text, const std::string& track, const bool chosen) {
+        auto b = button(std::move(text), "desk.from:" + track);
+        b.chosen = chosen;
+        console.hint_items.push_back(std::move(b));
+    };
+    std::size_t shown = 0;
+    for (const auto* way : ways) {
+        const bool chosen = pending_.from == way->track;
+        if (ways.size() > most && !chosen && (shown >= most || client_.state().sections[ix(way->track)].occupancy != sg::Occupancy::occupied)) continue;
+        add(trf("Track %s (a button)", in.at(way->track).track.c_str()), in.at(way->track).key, chosen);
+        ++shown;
+    }
+    add(tr("With no track (a button)"), "", !pending_.ask_track && pending_.from == sg::SectionId::none);
 }
 
 void Desk::press(const sg::VariantId button) {
@@ -681,7 +749,7 @@ void Desk::press(const sg::VariantId button) {
     if (const auto at = std::find(pending_.through.begin(), pending_.through.end(), button); at != pending_.through.end()) pending_.through.erase(at);
     else pending_.through.push_back(button);
     // The end is picked already: the same end, the other way.
-    if (pending_.command && !lead(pending_.end)) {
+    if ((pending_.command || !(pending_.end == sg::RouteEnd{})) && !lead(pending_.end)) {
         pending_.through = before;
         lead(pending_.end);
     }
@@ -691,12 +759,14 @@ bool Desk::lead(const sg::RouteEnd& end) {
     const auto& in = client_.infra();
     const auto kind = directive_ == Directive::shunting_route ? sg::RouteKind::shunting : sg::RouteKind::train;
     sg::SetRoute ask{pending_.start, end, kind, true, false};
+    ask.from = pending_.from;
     if (const auto* r = find_route(in, pending_.start, end, kind, pending_.through)) {
         const auto id = static_cast<sg::RouteId>(r - in.routes.data());
         if (r != find_route(in, pending_.start, end, kind)) ask.route = id; // not the main way: named by its number
         pending_.end = end;
         pending_.chain.clear();
-        ready(std::move(ask), id);
+        if (pending_.ask_track) pending_.route = id; // shown; the command is made once the track is picked
+        else ready(std::move(ask), id);
         return true;
     }
     // Past the first signal: the routes to it and on, set together. The interlocking finds the way; over the
@@ -704,20 +774,25 @@ bool Desk::lead(const sg::RouteEnd& end) {
     if (!compound()) return false;
     auto way = far_way(end);
     if (way.empty()) return false;
+    pending_.end = end;
+    if (pending_.ask_track) {
+        pending_.route = sg::RouteId::none;
+        pending_.chain = std::move(way);
+        return true;
+    }
     ask.compound = true;
     if (!pending_.through.empty()) ask.chain = std::move(way);
-    pending_.end = end;
     pending_.chain.clear();
     ready(std::move(ask));
     return true;
 }
 
-std::string Desk::way_round(const sg::RouteId route) {
+std::string Desk::way_round(const sg::RouteId route, const sg::SectionId from) {
     const auto& in = client_.infra();
     if (route == sg::RouteId::none || !commands() || !client_.link) return {};
     const auto ways = sg::other_ways(in, route);
     if (ways.empty()) return {};
-    auto& round = rounds_[route];
+    auto& round = rounds_[{route, from}];
     round.shown = time_;
     if (round.asked < 0.0 || time_ > round.asked + (round.previews.empty() ? 2.0 : 10.0)) {
         round.asked = time_;
@@ -727,6 +802,7 @@ std::string Desk::way_round(const sg::RouteId route) {
             const auto& r = in.at(id);
             sg::SetRoute ask{r.start, sg::end_of(r), r.kind, true, false};
             ask.route = id;
+            ask.from = from;
             round.previews.push_back({++previews_, id});
             client_.session.preview(previews_, ask);
         }
@@ -783,6 +859,10 @@ void Desk::click(const diagram::Pick& pick) {
     case Directive::invitation: {
         const auto kind = directive_ == Directive::shunting_route ? sg::RouteKind::shunting : sg::RouteKind::train;
         if (signal == sg::SignalId::none && section == sg::SectionId::none) return;
+        // At a group signal: one of its tracks is where the train leaves from, before the end is picked and after.
+        if (section != sg::SectionId::none)
+            for (const auto* way : ways_to_start())
+                if (way->track == section && !find_route(in, pending_.start, {sg::SignalId::none, section}, kind, pending_.through)) return leave_from(section);
         const bool starting = pending_.start == sg::SignalId::none || pending_.command.has_value();
         if (!starting) {
             sg::RouteEnd end;
@@ -858,7 +938,7 @@ void Desk::click(const diagram::Pick& pick) {
             no_invitation_light(signal);
             return;
         }
-        pending_.start = signal;
+        begin(signal);
         notice_.reset(); // what the strip said of the last click is over
         return;
     }
@@ -1025,12 +1105,18 @@ void Desk::act(const std::string& action) {
         return;
     }
     if (!commands() || !client_.link) return;
+    if (const auto track = after("desk.from:")) { // the strip's: the track a train leaves by a group signal
+        const auto section = in.section(*track);
+        const auto ways = ways_to_start();
+        if (!ways.empty() && (track->empty() || std::any_of(ways.begin(), ways.end(), [&](const auto* way) { return way->track == section; }))) leave_from(section);
+        return;
+    }
     if (const auto k = after("desk.route:")) {
         set_directive(Directive::train_route);
-        pending_.start = in.signal(*k);
+        begin(in.signal(*k));
     } else if (const auto k2 = after("desk.shunt:")) {
         set_directive(Directive::shunting_route);
-        pending_.start = in.signal(*k2);
+        begin(in.signal(*k2));
     } else if (const auto k3 = after("desk.invite:")) {
         set_directive(Directive::invitation);
         const auto signal = in.signal(*k3);
@@ -1133,8 +1219,10 @@ std::string Desk::routes_over(const sg::RoadId road) const {
     for (const auto& inst : client_.state().routes) {
         if (inst.phase == sg::Phase::waiting) continue;
         const auto over = in.roads_of(inst.route);
-        if (std::none_of(over.begin(), over.end(), [&](const sg::RoadPass& p) { return p.road == road; })) continue;
-        names += (names.empty() ? "" : ", ") + in.at(inst.route).name;
+        const auto* const lead = sg::lead_of(in, inst);
+        const auto of_road = [&](const sg::RoadPass& p) { return p.road == road; };
+        if (std::none_of(over.begin(), over.end(), of_road) && (!lead || std::none_of(lead->roads.begin(), lead->roads.end(), of_road))) continue;
+        names += (names.empty() ? "" : ", ") + sg::title_of(in, inst.route, inst.from);
     }
     return names;
 }
@@ -1201,7 +1289,7 @@ std::vector<Desk::Act> Desk::acts(const diagram::Pick& pick) const {
         std::string why;
         const auto* flank_of = sg::flank_holder(in, st, id);
         if (w.locked_by != sg::RouteInstanceId::none) why = tr("locked in a route");
-        else if (flank_of) why = trf("a flank one of route %s", in.at(flank_of->route).name.c_str());
+        else if (flank_of) why = trf("a flank one of route %s", sg::title_of(in, flank_of->route, flank_of->from).c_str());
         else if (w.blocked) why = tr("blocked");
         else if (w.run_through) why = tr("run through: it needs a repair");
         else if (section.occupancy != sg::Occupancy::free) why = tr("its section is occupied: only the auxiliary throw");
@@ -1373,12 +1461,17 @@ void Desk::build_state() {
         if (r.station != station_) continue;
         const bool yellow = r.kind == sg::RouteKind::shunting || inst.invitation; // an invitation's route stands as a yellow band
         if (inst.phase == sg::Phase::waiting) {
+            for (auto& run : lead_runs(in, sg::lead_of(in, inst), {}, shapes)) live.queued.push_back({yellow, std::move(run)});
             for (auto& run : route_runs(in, r, {}, shapes)) live.queued.push_back({yellow, std::move(run)});
             continue;
         }
         if (inst.phase == sg::Phase::requested || inst.phase == sg::Phase::refused || inst.phase == sg::Phase::ended) continue;
-        for (auto& run : route_runs(in, r, [&](const sg::SectionId s) { return st.sections[ix(s)].locked_by == inst.id; }, shapes))
-            live.routes.push_back({yellow, std::move(run)});
+        const auto still_locked = [&](const sg::SectionId s) { return st.sections[ix(s)].locked_by == inst.id; };
+        for (auto& run : lead_runs(in, sg::lead_of(in, inst), still_locked, shapes)) live.routes.push_back({yellow, std::move(run)});
+        for (auto& run : route_runs(in, r, still_locked, shapes)) live.routes.push_back({yellow, std::move(run)});
+        // The number of the track to leave from, at its group signal while that is open.
+        if (inst.from != sg::SectionId::none && inst.signal_open)
+            if (const auto it = live.signals.find(in.at(r.start).name); it != live.signals.end() && it->second.aspect) it->second.track = in.at(inst.from).track;
         if (r.beyond_entry) {
             // «Выезд за входной»: at the entry signal, while the permission stands.
             Overlay label;
@@ -1454,6 +1547,7 @@ void Desk::build_state() {
             live.selected.push_back(*pick);
     };
     if (pending_.start != sg::SignalId::none) mark(sg::ref(pending_.start));
+    if (pending_.from != sg::SectionId::none) mark(sg::ref(pending_.from));
     for (const auto s : pending_.sections) mark(sg::ref(s));
     if (pending_.command)
         std::visit(overloaded{[&](const sg::ThrowSwitch& c) { mark(sg::ref(c.sw)); }, [&](const sg::CloseTrack& c) { mark(sg::ref(c.section)); },
@@ -1482,6 +1576,8 @@ void Desk::build_state() {
             if (const auto* r = in.beyond_route(pending_.start, entry); r && r->destination != sg::SectionId::none)
                 live.candidate_tracks.insert(in.at(r->destination).name);
         }
+    } else if (picking && hint_ends && pending_.ask_track) {
+        for (const auto* way : ways_to_start()) live.candidate_tracks.insert(in.at(way->track).name);
     } else if (picking && hint_ends) {
         const auto ends_of = [&](const sg::Route& r) {
             if (r.end_signal != sg::SignalId::none && in.at(r.end_signal).station == station_) live.candidate_signals.insert(in.at(r.end_signal).name);
@@ -1523,6 +1619,12 @@ void Desk::build_state() {
     }
     const sg::Route* shown = pending_.route != sg::RouteId::none ? &in.at(pending_.route) : nullptr;
     auto whole = pending_.chain;
+    auto from = pending_.from; // at a group signal: the way from its track is shown with the route
+    if (pending_.ask_track && console.interaction.hovered && console.interaction.hovered->kind == diagram::PickKind::section) from = in.section(key(console.interaction.hovered->key));
+    if (from != sg::SectionId::none)
+        for (const auto* way : ways_to_start())
+            if (way->track == from)
+                for (auto& run : lead_runs(in, way, {}, shapes)) live.preview.push_back({kind == sg::RouteKind::shunting, std::move(run)});
     if (!shown && picking && console.interaction.hovered) {
         const auto& h = *console.interaction.hovered;
         sg::RouteEnd end;
@@ -1671,7 +1773,7 @@ void Desk::build_hint() {
             text += waits && !route && !st.professional ? tr("Now it would wait in the queue:") : tr("Now it would be refused:");
             text += " " + sg::describe(pending_.reasons, in, &st);
             if (route)
-                if (const auto round = way_round(pending_.route); !round.empty()) text += "; " + round;
+                if (const auto round = way_round(pending_.route, pending_.from); !round.empty()) text += "; " + round;
             tone = Tone::warn;
         } else if (sg::responsible(*pending_.command, in, st)) {
             text += ". ";
@@ -1688,6 +1790,18 @@ void Desk::build_hint() {
         // A wrong end was clicked: the strip says why (and what to click) while its notice lasts, then the hint again.
         if (notice_ && notice_->tone == Tone::warn && notice_->until != 0.0) {
             strip(notice_->lead, notice_->text, notice_->tone);
+            track_buttons();
+            return;
+        }
+        if (pending_.ask_track) {
+            std::string name = start_name();
+            if (pending_.route != sg::RouteId::none) name = in.at(pending_.route).name;
+            else if (!pending_.chain.empty()) name = sg::chain_name(in, pending_.chain);
+            const bool whole = !(pending_.end == sg::RouteEnd{});
+            strip(directive_ == Directive::shunting_route ? (whole ? trf("Shunting route %s:", name.c_str()) : trf("Shunting route from %s:", name.c_str()))
+                                                          : (whole ? trf("Route %s:", name.c_str()) : trf("Train route from %s:", name.c_str())),
+                  tr("from which track? LMB on it or a button; Esc drops it"), Tone::info);
+            track_buttons();
             return;
         }
         if (directive_ == Directive::beyond_entry) {
@@ -1705,6 +1819,7 @@ void Desk::build_hint() {
               : directive_ == Directive::invitation ? trf("Invitation at %s:", in.at(pending_.start).name.c_str())
                                                     : trf("Train route from %s:", start_name().c_str()),
               std::move(text), Tone::info);
+        track_buttons();
         return;
     }
     if (const auto* held = waits_for_clock()) {
@@ -1713,7 +1828,7 @@ void Desk::build_hint() {
     }
     if (notice_) {
         std::string text = notice_->text;
-        if (const auto round = way_round(notice_->route); !round.empty()) text += "; " + round;
+        if (const auto round = way_round(notice_->route, notice_->from); !round.empty()) text += "; " + round;
         strip(notice_->lead, std::move(text), notice_->tone);
         if (!notice_->objects.empty()) {
             auto b = button(show_blockers_ ? tr("Hide what blocks") : tr("Show what blocks"), "desk.blockers");
@@ -1814,11 +1929,12 @@ void Desk::build_queue() {
         const auto& inst = *shown;
         const auto& r = in.at(first.route);
         QueueRow row;
-        row.route = r.beyond_entry ? beyond_title(in, r) : r.name;
+        row.route = r.beyond_entry ? beyond_title(in, r) : sg::title_of(in, first.route, first.from);
         if (pieces.size() > 1) {
             sg::RouteChain chain;
             for (const auto* piece : pieces) chain.push_back(piece->route);
             row.route = sg::chain_name(in, chain);
+            if (first.from != sg::SectionId::none) row.route = trf("%s from track %s", row.route.c_str(), in.at(first.from).track.c_str());
         }
         row.waiting = inst.phase == sg::Phase::waiting;
         row.auto_working = inst.auto_working;
@@ -1827,6 +1943,7 @@ void Desk::build_queue() {
         const sg::TrainMark* train = start.behind != sg::SectionId::none ? st.train_in(start.behind) : nullptr;
         for (const auto sec : start.approach)
             if (!train) train = st.train_in(sec);
+        if (first.from != sg::SectionId::none && !train) train = st.train_in(first.from);
         if (train && train->dir == start.dir) {
             row.train.number = train->number;
             row.train.dir = train->dir * (start.behind != sg::SectionId::none ? odd_on_diagram(start.behind) : +1);
@@ -1844,7 +1961,7 @@ void Desk::build_queue() {
                     row.why = trf("waits for the consent of the DSP of %s", in.at(neighbour).name.c_str());
                 else if ((inst.consent_missing & 1) != 0) row.why = tr("waits for the DNC's consent");
             } else if (pieces.size() == 1 && !r.beyond_entry) {
-                if (const auto round = way_round(inst.route); !round.empty()) row.why += "; " + round;
+                if (const auto round = way_round(inst.route, inst.from); !round.empty()) row.why += "; " + round;
             }
             break;
         case sg::Phase::beyond:
@@ -2052,7 +2169,7 @@ void Desk::build_object() {
         prop(tr("Aspect"), shown_text(g, s.shown), open ? Tone::warn : Tone::normal);
         if (const auto* inst = instance_from(id, true)) {
             const auto& r = in.at(inst->route);
-            std::string text = r.name;
+            std::string text = sg::title_of(in, inst->route, inst->from);
             text += r.kind == sg::RouteKind::shunting ? std::string(", ") + tr("shunting (a route's kind)") : std::string(", ") + tr("train (a route's kind)");
             if (inst->phase == sg::Phase::waiting) text += std::string(" · ") + tr("in the queue");
             if (inst->auto_working) text += std::string(" · ") + tr("auto working");
@@ -2114,9 +2231,9 @@ void Desk::build_object() {
         if (w.pair != sg::SwitchId::none) prop(tr("Crossover"), trf("thrown together with switch %s", in.at(w.pair).number.c_str()));
         if (s.locked_by != sg::RouteInstanceId::none) {
             const auto* inst = st.instance(s.locked_by);
-            prop(tr("Locking"), inst ? trf("in route %s", in.at(inst->route).name.c_str()) : std::string(tr("in a route")), Tone::route);
+            prop(tr("Locking"), inst ? trf("in route %s", sg::title_of(in, inst->route, inst->from).c_str()) : std::string(tr("in a route")), Tone::route);
         }
-        if (const auto* inst = sg::flank_holder(in, st, id)) prop(tr("Flank switch"), trf("in route %s", in.at(inst->route).name.c_str()), Tone::route);
+        if (const auto* inst = sg::flank_holder(in, st, id)) prop(tr("Flank switch"), trf("in route %s", sg::title_of(in, inst->route, inst->from).c_str()), Tone::route);
         if (s.blocked) prop(tr("Blocking"), tr("blocked: it is not thrown"), Tone::blocked);
         if (s.run_through) prop(tr("Fault"), tr("trailed against its position: it has no control until it is repaired"), Tone::error);
         break;
@@ -2150,7 +2267,7 @@ void Desk::build_object() {
             prop(tr("Occupied"), train ? trf("train %s", train->number.c_str()) : std::string(tr("no train is known there (a faulty track circuit?)")), Tone::error);
         if (s.locked_by != sg::RouteInstanceId::none) {
             const auto* inst = st.instance(s.locked_by);
-            prop(tr("Locking"), inst ? trf("in route %s", in.at(inst->route).name.c_str()) : std::string(tr("in a route")), Tone::route);
+            prop(tr("Locking"), inst ? trf("in route %s", sg::title_of(in, inst->route, inst->from).c_str()) : std::string(tr("in a route")), Tone::route);
         }
         if (client_.coded(id)) {
             const auto why = sg::explain_code(in, *client_.coding(), st, id);

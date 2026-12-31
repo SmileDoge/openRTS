@@ -173,10 +173,15 @@ std::string describe(const CommandBody& body, const Infrastructure& in, const St
     return std::visit(
         overloaded{
             [&](const SetRoute& c) {
+                const auto from = [&](const std::string& name) {
+                    if (!known(c.from, in.sections)) return name;
+                    const auto& track = in.at(c.from);
+                    return trf("%s from track %s", name.c_str(), track.track.empty() ? track.name.c_str() : track.track.c_str());
+                };
                 if (c.compound && !c.chain.empty() && std::all_of(c.chain.begin(), c.chain.end(), [&](RouteId id) { return ix(id) < in.routes.size(); }))
-                    return trf("Route %s", chain_name(in, c.chain).c_str());
+                    return trf("Route %s", from(chain_name(in, c.chain)).c_str());
                 const bool own = c.route != RouteId::none && ix(c.route) < in.routes.size();
-                const auto name = own ? in.at(c.route).name : route_name(c.start, c.end, c.kind);
+                const auto name = from(own ? in.at(c.route).name : route_name(c.start, c.end, c.kind));
                 return c.kind == RouteKind::shunting ? trf("Shunting route %s", name.c_str()) : trf("Route %s", name.c_str());
             },
             [&](const CancelRoute& c) {
@@ -284,12 +289,12 @@ Reason World::Impl::not_found(const SignalId start, const RouteEnd& end, const R
                   end.signal != SignalId::none ? ref(end.signal) : end.section != SectionId::none ? ref(end.section) : ObjectRef{});
 }
 
-void World::Impl::check_chain(const std::span<const RouteId> chain, const std::span<const RouteInstanceId> selves,
+void World::Impl::check_chain(const std::span<const RouteId> chain, const std::span<const RouteInstanceId> selves, const SectionId from,
                               std::vector<Reason>& reasons) const {
     for (std::size_t i = 0; i < chain.size(); ++i) {
-        const auto from = reasons.size();
-        check(in.at(chain[i]), false, i < selves.size() ? selves[i] : RouteInstanceId::none, reasons);
-        for (auto k = from; k < reasons.size(); ++k) reasons[k].route = chain[i];
+        const auto first = reasons.size();
+        check_from(chain[i], i == 0 ? from : SectionId::none, i < selves.size() ? selves[i] : RouteInstanceId::none, reasons);
+        for (auto k = first; k < reasons.size(); ++k) reasons[k].route = chain[i];
     }
 }
 
@@ -305,7 +310,7 @@ RouteChain World::Impl::find_chain(const SetRoute& c, std::vector<Reason>& reaso
     }
     if (!c.chain.empty()) {
         if (is_chain(in, c.chain, c.start, c.end.signal, c.end.section)) {
-            check_chain(c.chain, {}, reasons);
+            check_chain(c.chain, {}, c.from, reasons);
             return c.chain;
         }
     } else {
@@ -315,14 +320,14 @@ RouteChain World::Impl::find_chain(const SetRoute& c, std::vector<Reason>& reaso
             const auto [at, first] = known_free.try_emplace(id, false);
             if (first) {
                 std::vector<Reason> against;
-                check(in.at(id), false, RouteInstanceId::none, against);
+                check_from(id, in.at(id).start == c.start ? c.from : SectionId::none, RouteInstanceId::none, against);
                 at->second = against.empty();
             }
             return at->second;
         };
         if (auto ways = find_chains(in, c.start, c.end.signal, c.end.section, 1, usable); !ways.empty()) return std::move(ways.front());
         if (auto ways = find_chains(in, c.start, c.end.signal, c.end.section, 1); !ways.empty()) {
-            check_chain(ways.front(), {}, reasons);
+            check_chain(ways.front(), {}, c.from, reasons);
             return std::move(ways.front());
         }
     }
@@ -333,13 +338,20 @@ RouteChain World::Impl::find_chain(const SetRoute& c, std::vector<Reason>& reaso
     return {};
 }
 
-void World::Impl::check(const Route& r, bool invitation, RouteInstanceId self, std::vector<Reason>& reasons) const {
+void World::Impl::check(const Route& r, bool invitation, RouteInstanceId self, std::vector<Reason>& reasons, const GroupSignal::Way* const lead) const {
     EveryUnmet every{reasons};
-    to_lock(scene(), r, invitation, self, every);
+    to_lock(scene(), r, invitation, self, every, lead);
 }
 
-SectionId World::Impl::crossing_train(const RouteId id) const {
-    for (const auto& p : in.crossings_of(id)) {
+void World::Impl::check_from(const RouteId route, const SectionId from, const RouteInstanceId self, std::vector<Reason>& reasons) const {
+    const auto* const lead = in.lead_of(route, from);
+    const auto& r = in.at(route);
+    if (!lead && from != SectionId::none) reasons.push_back(reason(ReasonCode::no_path, known(from, in.sections) ? ref(from) : ObjectRef{}, ref(r.start)));
+    else check(r, false, self, reasons, lead);
+}
+
+SectionId World::Impl::crossing_train(const std::span<const CrossingPass> passes) const {
+    for (const auto& p : passes) {
         const auto at = static_cast<std::size_t>(p.crossing) * 2 + (p.side == 0 ? 1 : 0);
         if (at < crossing_busy.size() && crossing_busy[at] != SectionId::none) return crossing_busy[at];
     }
@@ -464,7 +476,7 @@ void World::Impl::permit_beyond(RouteInstance& instance) {
     lock(inst);
 }
 
-RouteInstanceId World::Impl::create(RouteId route, const Actor& by, std::uint64_t command, RouteInstanceId series, Phase phase) {
+RouteInstanceId World::Impl::create(RouteId route, const Actor& by, std::uint64_t command, RouteInstanceId series, Phase phase, const SectionId from) {
     RouteInstance inst;
     inst.id = static_cast<RouteInstanceId>(next_instance++);
     inst.route = route;
@@ -473,6 +485,10 @@ RouteInstanceId World::Impl::create(RouteId route, const Actor& by, std::uint64_
     inst.command = command;
     inst.phase = phase;
     inst.progress.assign(in.at(route).sections.size(), 0);
+    if (const auto* const lead = in.lead_of(route, from)) {
+        inst.from = from;
+        inst.lead.assign(lead->sections.size(), 0);
+    }
     st.routes.push_back(std::move(inst));
     log.routes.push_back(st.routes.back().id);
     return st.routes.back().id;
@@ -480,10 +496,19 @@ RouteInstanceId World::Impl::create(RouteId route, const Actor& by, std::uint64_
 
 void World::Impl::lock(RouteInstance& inst) {
     const auto& r = in.at(inst.route);
-    for (const auto sec : r.sections) {
-        st.sections[ix(sec)].locked_by = inst.id;
-        touch(sec);
-    }
+    const auto* const lead = lead_of(in, inst);
+    for (const auto* sections : {lead ? &lead->sections : nullptr, &r.sections})
+        for (std::size_t i = 0; sections && i < sections->size(); ++i) {
+            st.sections[ix((*sections)[i])].locked_by = inst.id;
+            touch((*sections)[i]);
+        }
+    // Its train may stand on that way already: it has come there.
+    if (lead)
+        for (std::size_t k = lead->sections.size(); k > 0; --k)
+            if (occupied(lead->sections[k - 1])) {
+                std::fill(inst.lead.begin(), inst.lead.begin() + static_cast<std::ptrdiff_t>(k), static_cast<std::uint8_t>(1));
+                break;
+            }
     // The section a shunting route leads onto is locked with it (rules 9), an occupied one too (rules
     // 10): a move is sent onto an occupied track, and nothing else is set onto that track meanwhile.
     if (r.locks_destination()) {
@@ -494,30 +519,31 @@ void World::Impl::lock(RouteInstance& inst) {
         }
     }
     std::string thrown;
-    for (const auto& w : r.switches) {
-        auto& s = st.switches[ix(w.sw)];
-        if (!w.flank) {
-            s.locked_by = inst.id;
-            touch(w.sw);
-        }
-        if (s.minus != w.minus) {
-            start_throw(w.sw, w.minus);
-            if (!thrown.empty()) thrown += ", ";
-            thrown += in.at(w.sw).number;
-        }
-    }
-    // The flank ones off the way: not locked by it alone, several routes may keep the same one (flank_holder).
-    for (const auto& g : in.guards_of(inst.route)) {
-        if (st.switches[ix(g.sw)].minus == g.minus) continue;
-        start_throw(g.sw, g.minus);
+    const auto throw_to = [&](const SwitchId sw, const bool minus) {
+        if (st.switches[ix(sw)].minus == minus) return;
+        start_throw(sw, minus);
         if (!thrown.empty()) thrown += ", ";
-        thrown += in.at(g.sw).number;
-    }
+        thrown += in.at(sw).number;
+    };
+    for (const auto* switches : {lead ? &lead->switches : nullptr, &r.switches})
+        for (std::size_t i = 0; switches && i < switches->size(); ++i) {
+            const auto& w = (*switches)[i];
+            if (!w.flank) {
+                st.switches[ix(w.sw)].locked_by = inst.id;
+                touch(w.sw);
+            }
+            throw_to(w.sw, w.minus);
+        }
+    // The flank ones off the way: not locked by it alone, several routes may keep the same one (flank_holder).
+    if (lead)
+        for (const auto& g : lead->guards) throw_to(g.sw, g.minus);
+    for (const auto& g : in.guards_of(inst.route)) throw_to(g.sw, g.minus);
     inst.phase = Phase::throwing;
     inst.why = {};
     touch(inst);
-    if (thrown.empty()) say(JournalKind::event, r.station, trf("Route %s is locked", r.name.c_str()), &inst.by);
-    else say(JournalKind::event, r.station, trf("Route %s is locked; switches thrown: %s", r.name.c_str(), thrown.c_str()), &inst.by);
+    const auto name = title_of(in, inst.route, inst.from);
+    if (thrown.empty()) say(JournalKind::event, r.station, trf("Route %s is locked", name.c_str()), &inst.by);
+    else say(JournalKind::event, r.station, trf("Route %s is locked; switches thrown: %s", name.c_str(), thrown.c_str()), &inst.by);
 }
 
 void World::Impl::retry_waiting() {
@@ -530,8 +556,7 @@ void World::Impl::retry_waiting() {
             continue;
         }
         std::vector<Reason> reasons;
-        const auto& r = in.at(st.routes[i].route);
-        check(r, false, st.routes[i].id, reasons);
+        check_from(st.routes[i].route, st.routes[i].from, st.routes[i].id, reasons);
         auto& inst = st.routes[i];
         if (reasons.empty()) {
             lock(inst);
@@ -547,7 +572,7 @@ void World::Impl::retry_chain(const RouteInstanceId first) {
     RouteChain chain;
     for (const auto id : ids) chain.push_back(st.instance(id)->route);
     std::vector<Reason> reasons;
-    check_chain(chain, ids, reasons);
+    check_chain(chain, ids, st.instance(first)->from, reasons);
     // From the far one, as they were made (World::Impl::execute).
     for (auto id = ids.rbegin(); id != ids.rend(); ++id) {
         auto& inst = *st.instance(*id);
@@ -710,7 +735,7 @@ void World::Impl::conditions(const Command& command, std::vector<Reason>& reason
                         reasons.push_back(reason(ReasonCode::route_already_queued, ref(route)));
                         return;
                     }
-                check(*r, false, RouteInstanceId::none, reasons);
+                check_from(route, c.from, RouteInstanceId::none, reasons);
             },
             [&](const CancelRoute& c) {
                 const auto* inst = st.instance(c.instance);
@@ -1029,7 +1054,8 @@ void World::Impl::execute(const Command& command, Reply& reply) {
                     // From the far one to the near one: each is made knowing the one after it, and the journal
                     // tells them in the order their signals open.
                     for (auto route = whole.chain.rbegin(); route != whole.chain.rend(); ++route) {
-                        const auto id = create(*route, command.actor, command.id, RouteInstanceId::none, Phase::waiting);
+                        const auto id = create(*route, command.actor, command.id, RouteInstanceId::none, Phase::waiting,
+                                               std::next(route) == whole.chain.rend() ? c.from : SectionId::none);
                         auto& inst = *st.instance(id);
                         inst.next = reply.instance;
                         if (!by_hand(command.actor)) inst.source = c.source;
@@ -1042,7 +1068,7 @@ void World::Impl::execute(const Command& command, Reply& reply) {
                 const auto* r = find_route(c);
                 const auto route = static_cast<RouteId>(r - in.routes.data());
                 const bool waits = !reply.reasons.empty();
-                const auto id = create(route, command.actor, command.id, RouteInstanceId::none, Phase::waiting);
+                const auto id = create(route, command.actor, command.id, RouteInstanceId::none, Phase::waiting, c.from);
                 auto& inst = *st.instance(id);
                 inst.auto_working = c.auto_working && c.kind == RouteKind::train;
                 if (!by_hand(command.actor)) inst.source = c.source;
@@ -1431,6 +1457,7 @@ void World::Impl::cancel(RouteInstance& inst, const Actor* by) {
         say(JournalKind::event, r.station, trf("The key-staff of %s is put back: the move did not go out", key.c_str()));
     bool approach = false;
     for (const auto sec : in.at(r.start).approach) approach = approach || occupied(sec);
+    if (const auto* const lead = lead_of(in, inst)) approach = approach || scene().train_before(inst, lead);
     // By a semi-automatic block a train let out by the neighbour is on its way to the entry signal wherever it is on the
     // stretch (a dispatcher among the testers: 3 to 5 min with its departure received, else half a minute).
     if (const auto behind = in.at(r.start).behind; in.at(r.start).kind == SignalKind::entry && behind != SectionId::none) {
@@ -1459,6 +1486,7 @@ bool World::Impl::yields(const RouteInstance& inst) const {
         if (p != 0) return false;
     for (const auto sec : in.at(in.at(inst.route).start).approach)
         if (occupied(sec)) return false;
+    if (const auto* const lead = lead_of(in, inst)) return !scene().train_before(inst, lead);
     return true;
 }
 

@@ -124,6 +124,10 @@ private:
     struct Pending {
         signalling::SignalId start = signalling::SignalId::none; // a route's start, its end not yet
         std::vector<signalling::VariantId> through; // the variant buttons pressed after it
+        // The start is a group signal (GroupSignal): the track the train leaves from; none: with no track, from the
+        // signal alone. `ask_track`: it is not said yet, no command is made till it is.
+        signalling::SectionId from = signalling::SectionId::none;
+        bool ask_track = false;
         signalling::RouteEnd end;                   // its end, once picked: a button pressed then takes another way there
         std::vector<signalling::SectionId> sections;             // an artificial release's
         std::optional<signalling::CommandBody> command;          // complete: the right button sends it
@@ -170,6 +174,7 @@ private:
         std::vector<signalling::ObjectRef> objects; // what blocks
         double until = 0.0;                         // 0: until the next action
         signalling::RouteId route = signalling::RouteId::none; // the route refused: another way there may be free
+        signalling::SectionId from = signalling::SectionId::none; // ... and the track picked for it at a group signal
     };
 
     void take_lenses(); // a signal that can show two yellows is drawn with two yellow lenses
@@ -216,13 +221,21 @@ private:
     // already, to the end where it is picked. Found once for them, not each frame.
     [[nodiscard]] const std::vector<signalling::VariantId>& variants_open();
     void press(signalling::VariantId button); // a second press lets it go
+    // The start of a route picked: at a group signal the track the train leaves from is asked, one occupied track among
+    // its own is taken at once.
+    void begin(signalling::SignalId signal);
+    // The ways of the group signal that is the start picked, for the directive's kind of route; none: it is an ordinary one.
+    [[nodiscard]] std::vector<const signalling::GroupSignal::Way*> ways_to_start() const;
+    void leave_from(signalling::SectionId track); // the track picked; none: with no track
+    // The strip's buttons for it: its tracks and «Без пути».
+    void track_buttons();
     // The command for the route from the start over the buttons pressed to this end; false: there is none.
     bool lead(const signalling::RouteEnd& end);
-    // ... and what a start is called with them: "Н через В2".
+    // ... and what a start is called with them: "Н через В2", "М38 с пути 30".
     [[nodiscard]] std::string start_name() const;
     // A route that cannot be set now while another way between its ends is free: in words, which. The
     // interlocking says it (previews, asked anew while the line is shown). Empty: no other way, none free.
-    [[nodiscard]] std::string way_round(signalling::RouteId route);
+    [[nodiscard]] std::string way_round(signalling::RouteId route, signalling::SectionId from = signalling::SectionId::none);
 
     Client& client_;
     signalling::StationId station_;
@@ -288,7 +301,7 @@ private:
         std::vector<signalling::RouteId> coming;                                 // free ones of those answered
         std::vector<signalling::RouteId> free;
     };
-    std::map<signalling::RouteId, Round> rounds_;
+    std::map<std::pair<signalling::RouteId, signalling::SectionId>, Round> rounds_;
     signalling::RouteInstanceId queue_selected_ = signalling::RouteInstanceId::none;
     std::vector<signalling::RouteInstanceId> queue_ids_;
     double time_ = 0.0;

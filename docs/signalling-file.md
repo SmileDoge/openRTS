@@ -57,6 +57,7 @@ A map without the file works as before, to the bit.
 ```json5
     signals: {
         "0,-1#17": { functions: { set: ["shunting"], was: ["exit"] } },
+        "0,-1#21": { group: ["28", "30"] },
     },
     stretches: {
         "Берёзово — Сосновка": { block: { set: "pab", was: null }, one_way: true },
@@ -77,7 +78,7 @@ A map without the file works as before, to the bit.
 
 | Word | What it is |
 | --- | --- |
-| `signals` | by the signal's place in the map's files, `<tile x>,<tile z>#<UiD>`. `functions`: what it is for (`entry`, `route`, `exit`, `block`, `shunting`; the first in this order counts); an empty list: it is not in the signalling |
+| `signals` | by the signal's place in the map's files, `<tile x>,<tile z>#<UiD>`. `functions`: what it is for (`entry`, `route`, `exit`, `block`, `shunting`; the first in this order counts); an empty list: it is not in the signalling. `group`: is it one mast for several tracks with no signal of their own that way: `true` with every track found, a list of them, or `false` ([native-signalling-implementation.md](native-signalling-implementation.md), "Group signals") |
 | `stretches` | by the stretch's name. `block`: `ab3`, `ab4` automatic block of three and four aspects, `also` by the cab signal alone, `pab` semi-automatic; `one_way`: each track is for one way |
 | `routes` | by the route's key, `<station>:<signal>-<end>`; `way` (its switches as they lie) only where several routes lead between the same ends. `enabled: false`: nobody can set it. `speed`, 5 to 400 km/h: in a zone the cab is told no more than that past the open signal; the lights are not changed. `flank`: `add` flank switches with their position, `remove` those openRTS found |
 | `stations`: `<name>`: `tracks`: `<number>` | `use`: whom the track is for (`freight`, `passenger`, `suburban`, `shunting`), shown and nothing more; `coded`: the codes in its rails, below |
@@ -92,6 +93,8 @@ A map without the file works as before, to the bit.
   plain value (`one_way: true`) has no `was` and is always taken.
 - An edit whose route, track or switch the map has no more is not taken
   either, stays in the file and is a question of the editor.
+- A `group` at a signal no two such tracks lead to is not taken: the server's
+  journal and the editor's list of what is set by hand say so.
 - `ab4` and `also` run as an automatic block of three aspects for now.
 
 ### Bans
@@ -143,7 +146,7 @@ not know is passed over and named in the journal.
 | --- | --- | --- |
 | Whose | the map's author's, or a mod's | openRTS's own |
 | Where | in the map or in a mod | `GLOBAL/OPENRTS/SIGNALLING` in the pack `openrts-signalling.zip` |
-| What for | the author's edits; who lights the signals | where openRTS's derivation is wrong on a map openRTS does not own: trap switches, names, block kinds |
+| What for | the author's edits; who lights the signals | where openRTS's derivation is wrong on a map openRTS does not own: trap switches, names, block kinds, humps, group signals |
 | Changes the line consoles get | the edits do | yes |
 
 Both may be there at once: openRTS's corrections come first, the author's

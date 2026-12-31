@@ -11,7 +11,8 @@
 //     automatic_block: ["<station> — <station>"],
 //     four_aspect_block: ["<station> — <station>"],
 //     three_aspect_block: ["<station> — <station>"],
-//     humps: { "<station>": { … } } }
+//     humps: { "<station>": { … } },
+//     group_signals: { "<station>": ["<signal>"] } }
 //
 // A trap switch («сбрасывающая стрелка», «улавливающий тупик»): its normal
 // position leads into a short dead end, away from the main tracks. The map has
@@ -27,8 +28,10 @@
 // three (four_aspects there; RouteBuildOptions::four_aspects turns such blocks on).
 //
 // `humps`: the stations with a hump yard; what of it the map does not tell (hump_data.hpp).
+// `group_signals`: the masts that stand for several tracks with none of their own (group_signals.hpp).
 
 #include <openrts/signalling/derive_stations.hpp>
+#include <openrts/signalling/group_signals.hpp>
 #include <openrts/signalling/hump_data.hpp>
 
 #include <map>
@@ -56,10 +59,11 @@ struct RouteCorrections {
     std::vector<std::string> automatic_block;
     std::vector<std::string> four_aspect_block, three_aspect_block;
     std::map<std::string, HumpFile> humps; // the stations with a hump yard (hump_data.hpp)
+    GroupFile group_signals;               // (group_signals.hpp)
     std::string hash; // of the file's text; empty: no file
     [[nodiscard]] bool empty() const noexcept {
         return trap_switches.empty() && ordinary_switches.empty() && semi_automatic_block.empty() && automatic_block.empty() &&
-               four_aspect_block.empty() && three_aspect_block.empty() && humps.empty();
+               four_aspect_block.empty() && three_aspect_block.empty() && humps.empty() && group_signals.empty();
     }
 };
 

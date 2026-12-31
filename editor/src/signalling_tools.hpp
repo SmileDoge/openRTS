@@ -72,6 +72,7 @@ public:
     // The camera taken to it, its signal chosen.
     std::string show(const signalling::Question& question);
     std::string set_function(const ObjectKey& signal, const std::optional<std::vector<signalling::SignalKind>>& functions);
+    std::string set_group(const ObjectKey& signal, const std::optional<signalling::AuthorEdits::Group>& group);
     std::string set_block(signalling::StretchId stretch, std::optional<signalling::BlockType> block);
     std::string set_one_way(signalling::StretchId stretch, std::optional<bool> one_way);
     // A station's lights to try out: "" the check ends.

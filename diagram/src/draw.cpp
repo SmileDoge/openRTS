@@ -1238,8 +1238,19 @@ Geometry draw(ImDrawList* list, const ImRect& rect, const Layout& layout, const 
         } else {
             nb = text(list, f_sig, {base.x - d * 4, sy}, d > 0 ? "rm" : "lm", name_col, s.name);
         }
-        const float bx0 = std::min({nb.Min.x, lens_x0, base.x});
-        const float bx1 = std::max({nb.Max.x, lens_x1, base.x});
+        float bx0 = std::min({nb.Min.x, lens_x0, base.x});
+        float bx1 = std::max({nb.Max.x, lens_x1, base.x});
+        const ImRect without{{bx0 - 3, sy - r - 4}, {bx1 + 3, sy + r + 4}};
+        if (!state.track.empty()) { // as its indicator has it, green digits on a dark plate
+            const Sized f = pick(sans_bold_sizes(), std::max(11.0f, r * 2.1f) * arial);
+            const float w = text_box(f, {0.0f, 0.0f}, "lt", state.track).GetWidth() + 6.0f, half = r + 2.5f;
+            const float x0 = d > 0 ? bx1 + 3.0f : bx0 - 3.0f - w;
+            list->AddRectFilled({x0, sy - half}, {x0 + w, sy + half}, rgb(14, 17, 20), 2.0f);
+            list->AddRect({x0, sy - half}, {x0 + w, sy + half}, rgb(70, 78, 86), 2.0f);
+            text(list, f, {x0 + w / 2, sy + 0.5f}, "mm", rgb(70, 230, 110), state.track);
+            bx0 = std::min(bx0, x0);
+            bx1 = std::max(bx1, x0 + w);
+        }
         const ImRect box{{bx0 - 3, sy - r - 4}, {bx1 + 3, sy + r + 4}};
         backing({{std::min(bx0, base.x - 1.0f), std::min(nb.Min.y, sy - r)}, {std::max(bx1, base.x + 1.0f), std::max(nb.Max.y, sy + r)}});
         if (state.blocked) {
@@ -1250,7 +1261,7 @@ Geometry draw(ImDrawList* list, const ImRect& rect, const Layout& layout, const 
             dashed(list, {box.Min, {box.Max.x, box.Min.y}, box.Max, {box.Min.x, box.Max.y}, box.Min}, named("candidate"), 2.0f, 5.0f,
                    3.5f);
         g.signal_boxes[s.name] = box;
-        ImRect steady = box; // as wide as with a flashing lens' ring: a button's name does not jump with the aspect
+        ImRect steady = without; // as wide as with a flashing lens' ring: a button's name does not jump with the aspect
         if (flashing.empty()) (d > 0 ? steady.Max.x : steady.Min.x) += 4.0f * d;
         taken.push_back(steady);
     }

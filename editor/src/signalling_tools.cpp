@@ -274,6 +274,14 @@ std::string SignallingTools::set_function(const ObjectKey& signal, const std::op
     return data_.set(edits, functions ? tr("Set a signal's purpose") : tr("Take a signal's found purpose"));
 }
 
+std::string SignallingTools::set_group(const ObjectKey& signal, const std::optional<sg::AuthorEdits::Group>& group) {
+    const auto key = data_.key_of(signal.id);
+    if (!key) return tr("The game does not have this signal yet.");
+    auto edits = data_.edits();
+    sg::set_group(edits, *key, group);
+    return data_.set(edits, tr("Set a group signal"));
+}
+
 std::string SignallingTools::set_block(const sg::StretchId stretch, const std::optional<sg::BlockType> block) {
     const auto held = build_.shared();
     if (!held || !held->line || stretch == sg::StretchId::none || ix(stretch) >= held->line->infra->stretches.size()) return tr("Build the signalling first.");
@@ -689,6 +697,42 @@ void SignallingTools::signal_ui(const ObjectKey& signal) {
         ImGui::PopID();
     };
     if (by_hand || function) origin("purpose", by_hand, true, found, [this, signal] { last_ = set_function(signal, std::nullopt); });
+    // One mast for several tracks with no signal of their own that way: the dispatcher picks the track a train leaves.
+    const auto own = edits.groups.find(*key);
+    const bool group_by_hand = own != edits.groups.end();
+    if (group_by_hand || nature->group_found.size() > 1) {
+        bool on = group_by_hand ? own->second.on : !nature->group.empty();
+        look::form_row(tr("Group signal"), group_by_hand);
+        if (ImGui::Checkbox("##group", &on)) later_ = [this, signal, on] { last_ = set_group(signal, sg::AuthorEdits::Group{.on = on, .tracks = {}}); };
+        if (on) {
+            const auto picked = !group_by_hand ? nature->group : own->second.tracks.empty() ? nature->group_found : own->second.tracks;
+            auto tracks = nature->group_found; // and those of the edit the map has no more
+            for (const auto& t : picked)
+                if (std::find(tracks.begin(), tracks.end(), t) == tracks.end()) tracks.push_back(t);
+            if (!tracks.empty()) look::form_row(tr("Its trains leave tracks"), group_by_hand && !own->second.tracks.empty());
+            for (std::size_t i = 0; i < tracks.size(); ++i) {
+                const auto& track = tracks[i];
+                if (i > 0) ui::same_line_if_fits(ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize(track.c_str()).x);
+                bool of = std::find(picked.begin(), picked.end(), track) != picked.end();
+                ImGui::PushID(static_cast<int>(i));
+                if (ImGui::Checkbox(track.c_str(), &of)) {
+                    std::vector<std::string> now;
+                    for (const auto& t : tracks)
+                        if (t == track ? of : std::find(picked.begin(), picked.end(), t) != picked.end()) now.push_back(t);
+                    if (now == nature->group_found) now.clear(); // all of them: whatever the rule finds
+                    if (of || !now.empty()) later_ = [this, signal, now] { last_ = set_group(signal, sg::AuthorEdits::Group{.on = true, .tracks = now}); };
+                }
+                ImGui::PopID();
+            }
+        }
+        if (group_by_hand) {
+            look::form_row("");
+            look::hint(tr("set by hand"));
+            ImGui::PushID("group");
+            if (ui::wrapped_button(tr("Take the found values"))) later_ = [this, signal] { last_ = set_group(signal, std::nullopt); };
+            ImGui::PopID();
+        }
+    }
     if (nature->stretch != sg::StretchId::none && ix(nature->stretch) < held->line->report.stretch_natures.size()) {
         const auto& n = held->line->report.stretch_natures[ix(nature->stretch)];
         const auto& name = held->line->infra->at(nature->stretch).name;
@@ -1204,12 +1248,13 @@ void SignallingTools::add_tools(mcp::Endpoint& endpoint) {
                        "(none: it is not in the signalling; found: back to what openRTS finds), letter its letter on the map. Of a stretch (its "
                        "name, or a signal's of it): block, how its trains are kept apart (ab3, ab4: automatic block of three or four aspects; "
                        "also: by the cab signal alone; pab: semi-automatic; found); one_way: each of its tracks is for one way (yes, no, "
-                       "found). A step of the undo each, written into the project's signalling.json5 with the next save (a letter: into "
+                       "found). group: is the signal one mast for several tracks (yes, no, found, or the tracks: 28, 30). A step of the undo each, written into the project's signalling.json5 with the next save (a letter: into "
                        "the track scene). Answers what it is after that.",
         .input_schema = object_schema({{"id", typed_schema("integer", "The signal's id in the track scene.")},
                                        {"stretch", typed_schema("string", "A stretch's name (signalling_build).")},
                                        {"purpose", enum_schema(functions, "What the signal is for.")},
                                        {"letter", typed_schema("string", "The signal's letter (empty: none).")},
+                                       {"group", typed_schema("string", "A group signal: yes, no, found, or its tracks by commas.")},
                                        {"block", enum_schema(block_types, "The stretch's block.")},
                                        {"one_way", enum_schema({"yes", "no", "found"}, "Each track of the stretch for one way.")}}),
         .changes = true,
@@ -1217,7 +1262,7 @@ void SignallingTools::add_tools(mcp::Endpoint& endpoint) {
             [=, this](const json5::Value& args, const mcp::Reply& reply) {
                 if (!ready(reply)) return;
                 const auto id = static_cast<scene::ObjectId>(std::max(0.0, number_of(args.find("id"), 0.0)));
-                const auto stretch = text_of(args.find("stretch")), purpose = text_of(args.find("purpose")), block = text_of(args.find("block")), one_way = text_of(args.find("one_way"));
+                const auto stretch = text_of(args.find("stretch")), purpose = text_of(args.find("purpose")), block = text_of(args.find("block")), one_way = text_of(args.find("one_way")), group = text_of(args.find("group"));
                 const auto letter = args.find("letter") ? std::optional(text_of(args.find("letter"))) : std::nullopt;
                 // Set over the signalling as it is, answered by the one built after it.
                 const auto say = [=, this](const SignallingResult& r) {
@@ -1231,6 +1276,13 @@ void SignallingTools::add_tools(mcp::Endpoint& endpoint) {
                         members.emplace_back("found", mcp::string_value(function_word(nature->derived)));
                         members.emplace_back("by_hand", mcp::boolean_value(nature->by_hand));
                         members.emplace_back("conflict", mcp::boolean_value(nature->conflict));
+                        const auto list = [](const std::vector<std::string>& tracks) {
+                            std::vector<json5::Value> out;
+                            for (const auto& t : tracks) out.push_back(mcp::string_value(t));
+                            return mcp::array_value(std::move(out));
+                        };
+                        members.emplace_back("group", list(nature->group));
+                        members.emplace_back("group_found", list(nature->group_found));
                     }
                     for (std::size_t i = 0; i < r.line->infra->stretches.size(); ++i)
                         if (!stretch.empty() && r.line->infra->stretches[i].name == stretch) of = static_cast<sg::StretchId>(i);
@@ -1261,6 +1313,18 @@ void SignallingTools::add_tools(mcp::Endpoint& endpoint) {
                             for (std::size_t i = 0; i < std::size(kinds); ++i)
                                 if (purpose == kind_words[i]) functions = std::vector{kinds[i]};
                             if (auto error = set_function({SceneKey::track_scene(), id}, functions); !error.empty()) return error;
+                        }
+                        if (!group.empty()) {
+                            if (!id) return "group: of a signal (id)";
+                            std::optional<sg::AuthorEdits::Group> of;
+                            if (group != "found") of.emplace().on = group != "no";
+                            for (std::size_t at = 0; of && of->on && group != "yes" && at < group.size();) {
+                                const auto end = std::min(group.find(',', at), group.size());
+                                const auto first = group.find_first_not_of(' ', at), last = group.find_last_not_of(' ', end - 1);
+                                if (first < end && last != std::string::npos && last >= first) of->tracks.push_back(group.substr(first, last - first + 1));
+                                at = end + 1;
+                            }
+                            if (auto error = set_group({SceneKey::track_scene(), id}, of); !error.empty()) return error;
                         }
                         if (letter) {
                             if (!id) return "letter: of a signal (id)";

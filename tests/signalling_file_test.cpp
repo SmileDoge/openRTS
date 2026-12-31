@@ -93,6 +93,29 @@ void reading() {
     check(more && more->edits.signals.size() == 1 && more->edits.signals.at({-4539, 14592, 10957}).set == std::vector{sg::SignalKind::exit, sg::SignalKind::shunt} &&
               more->edits.stretches.at("А — Б").block->set == sg::BlockType::ab3 && more->edits.hidden_doubts.size() == 1,
           "the author's edits");
+    // A group signal, by itself or beside the purpose; written, changed and taken back.
+    using Group = sg::AuthorEdits::Group;
+    const auto grouped = sg::parse_signalling_file(file("", R"(  signals: { "1,2#3": { group: true }, "1,2#4": { functions: { set: ["shunting"], was: null }, group: ["28", "30"] }, "1,2#5": { group: false } },
+)"), errors);
+    check(grouped && errors.empty() && grouped->notes.empty() && grouped->edits.signals.size() == 1 && grouped->edits.groups.size() == 3 && grouped->edits.groups.at({1, 2, 3}) == Group{} &&
+              grouped->edits.groups.at({1, 2, 4}) == Group{true, {"28", "30"}} && !grouped->edits.groups.at({1, 2, 5}).on,
+          "the group signals" + joined(errors));
+    if (grouped) {
+        auto edits = grouped->edits;
+        const auto written = [&](const std::string& from) {
+            const auto text = sg::write_author_edits(from, edits);
+            const auto back = text ? sg::parse_signalling_file(*text, errors) : std::nullopt;
+            check(back && errors.empty() && back->edits == edits, "written and read again" + joined(errors));
+            return text.value_or("");
+        };
+        auto text = written(file(""));
+        edits.groups.erase({1, 2, 4});
+        edits.groups[{1, 2, 3}] = {true, {"5"}};
+        text = written(text);
+        check(text.find("28") == std::string::npos && text.find("functions") != std::string::npos, "one taken back, the purpose beside it stays: " + text);
+        edits = {};
+        check(written(text).find("signals") == std::string::npos, "all of them taken back");
+    }
     const auto least = sg::parse_signalling_file("{ format: \"openrts.signalling\", version: 1, profile: \"cis\" }", errors);
     check(least && errors.empty() && least->zones.empty() && sg::base_differences(least->base, one->base).empty(), "a map's own file needs neither the map's hashes nor zones" + joined(errors));
     const auto unknown = sg::parse_signalling_file(file(R"({ name: "Х", stations: ["А"], colour: 1 })", "  weather: 1,\n"), errors);
@@ -125,6 +148,9 @@ void mistakes() {
         {file("{ name: \"Х\", stations: [\"А\"] }, { name: \"Х\", stations: [\"Б\"] }"), "another zone"},
         {file("", "  profile: \"cis\",\n"), "written twice"},
         {file("", "  signals: { \"10957\": { } },\n"), "signals «10957»"},
+        {file("", "  signals: { \"1,2#3\": { group: 5 } },\n"), "group: true, false"},
+        {file("", "  signals: { \"1,2#3\": { group: [] } },\n"), "group: true, false"},
+        {file("", "  signals: { \"1,2#3\": { group: [28] } },\n"), "signals «1,2#3».group"},
         {file("", "  signals: { \"1,2#3\": { functions: { set: [\"exit\"] } } },\n"), "«was» is missing"},
         {file("", "  signals: { \"1,2#3\": { functions: { set: [\"depot\"], was: [] } } },\n"), "one of these"},
         {file("", "  routes: { \"А:Н-3П\": { speed: { set: 1000, was: null } } },\n"), "from 5 to 400"},

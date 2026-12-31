@@ -42,6 +42,10 @@ struct SetRoute {
     // empty: the interlocking picks the best way with nothing against it.
     bool compound = false;
     std::vector<RouteId> chain;
+    // From a group signal (Infrastructure::groups): the track the train leaves. The switches between it and the signal
+    // are then set, checked and locked with the route (RouteInstance::from). None: as from any signal, those switches
+    // are nobody's; the automation and an older console ask so.
+    SectionId from = SectionId::none;
 };
 struct CancelRoute {
     RouteInstanceId instance = RouteInstanceId::none;

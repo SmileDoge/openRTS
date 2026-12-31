@@ -1,6 +1,7 @@
 // The codes in the rails, section by section (include/openrts/signalling/coding.hpp).
 
 #include <openrts/signalling/coding.hpp>
+#include <openrts/signalling/group_signals.hpp>
 
 #include <openrts/ui/text.hpp>
 
@@ -23,6 +24,14 @@ SectionCode none(const CodeWhy why, const int dir = 0) {
     out.why = why;
     out.dir = static_cast<std::int8_t>(dir);
     return out;
+}
+
+// The way the train of a route from a group signal's track runs over a section before that signal; 0: it is none of those.
+int before_group(const Infrastructure& in, const RouteInstance& inst, const SectionId section) {
+    if (const auto* lead = inst.from != SectionId::none ? lead_of(in, inst) : nullptr)
+        for (std::size_t i = 0; i < lead->path.size(); ++i)
+            if (in.edges[lead->path[i]].section == section) return dir_over(in, *lead, i);
+    return 0;
 }
 
 // A station's track by its number: the section's own, or of the track it is a part of («IIП(2)»). Empty: no such track.
@@ -170,6 +179,22 @@ SectionCode Coding::code(const State& state, const SectionId section, const int 
     if (inst) {
         const auto& r = in_.at(inst->route);
         if (r.kind == RouteKind::shunting) return none(CodeWhy::shunting, dir);
+        // White from the signal on, whatever piece has a switch and which has none; the track it leads to, and the
+        // stretch, are coded as ever, and so is a way that turns off over gentle switches alone.
+        const auto sharp = [&](const SwitchSetting& w) { return !w.flank && in_.diverges(w.sw, w.minus) && !in_.at(w.sw).gentle; };
+        // Between the picked track and its group signal: that signal's code, as on the track.
+        if (const int before = before_group(in_, *inst, section); before != 0) {
+            if (dir != 0 && before != dir) return none(CodeWhy::against, before);
+            const auto& lead = *lead_of(in_, *inst);
+            SectionCode out{.why = CodeWhy::route, .dir = static_cast<std::int8_t>(before), .route = inst->id};
+            if (!settings.diverging && std::any_of(lead.switches.begin(), lead.switches.end(), sharp)) {
+                out.why = CodeWhy::diverging;
+                return out;
+            }
+            by_ahead(out, state, r.start);
+            taken(out, std::vector<SectionId>(std::find(lead.sections.begin(), lead.sections.end(), section) + 1, lead.sections.end()));
+            return out;
+        }
         const auto here = std::find(r.sections.begin(), r.sections.end(), section);
         int way = r.end_dir();
         for (std::size_t i = 0; i < r.path.size(); ++i)
@@ -190,9 +215,6 @@ SectionCode Coding::code(const State& state, const SectionId section, const int 
         // tell the cab of a signal passed closed.
         if (r.cls == RouteClass::reception && r.destination != SectionId::none && !track_number(in_.at(r.destination)).empty() && !coded_track(r.destination))
             return no(CodeWhy::side_track);
-        // White from the signal on, whatever piece has a switch and which has none; the track it leads to, and the
-        // stretch, are coded as ever, and so is a way that turns off over gentle switches alone.
-        const auto sharp = [&](const SwitchSetting& w) { return !w.flank && in_.diverges(w.sw, w.minus) && !in_.at(w.sw).gentle; };
         if (r.diverging && !settings.diverging && of_[ix(section)].stretch == StretchId::none && track_number(sec).empty() &&
             std::any_of(r.switches.begin(), r.switches.end(), sharp))
             return no(CodeWhy::diverging);
@@ -220,6 +242,7 @@ int Coding::way(const State& state, const SectionId section) const {
         return now.changing_until != 0 ? 0 : now.dir;
     }
     if (inst) {
+        if (const int before = before_group(in_, *inst, section); before != 0) return before;
         const auto& r = in_.at(inst->route);
         for (std::size_t i = 0; i < r.path.size(); ++i)
             if (in_.edges[r.path[i]].section == section) return r.dir_at(i);

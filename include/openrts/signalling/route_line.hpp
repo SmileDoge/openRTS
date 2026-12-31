@@ -65,6 +65,7 @@ struct AuthorReport {
     };
     std::vector<Signal> signals;           // by RouteTrack::signals; empty where nobody asked (LineExtras)
     std::vector<SignalKey> signals_gone;   // the author's that stand on the track no more
+    std::vector<SignalKey> groups_gone;    // ... and those he calls group signals that no two such tracks lead to
     std::vector<AuthorProblem> problems;   // of his routes, tracks and bans (author_rules.hpp); the rest is Infrastructure::author
 };
 

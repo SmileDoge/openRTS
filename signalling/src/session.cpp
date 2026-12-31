@@ -107,6 +107,9 @@ static void unhumped(Reason& r) {
 static void unhumped(RouteInstance& r) {
     unhumped(r.why);
     r.by.role = for_level(13, r.by.role);
+    // The way from a group signal's track (level 14 too): its sections are locked by the route, no more is said.
+    r.from = SectionId::none;
+    r.lead.clear();
 }
 
 Role for_level(const int level, const Role role) noexcept {
