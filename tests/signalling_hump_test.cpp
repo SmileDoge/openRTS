@@ -19,6 +19,7 @@
 #include <openrts/ui/text.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <deque>
 #include <functional>
@@ -705,6 +706,269 @@ void aims() {
     check(sg::hump_aim(h, p.control.view(), 1).empty(), "a train with its locomotive");
 }
 
+// Cuts rolling down a made slope past three retarders one after another, a track's way (brakes 0, 1, 3 of the yard's):
+// what the control does to them. Its own reckoning of what the retarders take, not hump_ground.hpp's.
+struct Slope {
+    static constexpr double full = 10.0, reach = 20.0, car = 14.0; // m
+    struct Point {
+        std::uint16_t brake;
+        double at;    // m down the way
+        double force; // N on a car
+    };
+    struct Cut {
+        std::uint64_t lead = 0;
+        int cars = 1;
+        double tonnes = 24.0; // a car's
+        double head = 0.0;    // m
+        double speed = 0.0;   // m/s
+        bool engine = false;
+        std::map<std::size_t, double> left; // the speed it left each at, km/h
+        double least = 1e9;                 // the slowest it has been, km/h
+        [[nodiscard]] double centre(const int i) const { return head - car * (i + 0.5); }
+    };
+    std::vector<Point> points{{0, 100.0, 100e3}, {1, 250.0, 70e3}, {3, 400.0, 50e3}};
+    std::vector<std::pair<double, double>> falls{{0.0, 0.020}, {120.0, 0.008}, {260.0, 0.003}, {380.0, 0.001}}; // from there on, m/m
+    Yard y; // its line and its switches; they lie to track 1
+    sg::HumpControl control;
+    std::vector<Cut> cuts;
+    std::vector<std::string> alarms;
+    std::map<std::size_t, int> raised; // times
+    std::vector<std::int32_t> forces;
+
+    explicit Slope(const sg::HumpFile& file, const bool automatic = true) : y(file), control(*y.infra, 0), forces(y.in().humps.front().brakes.size(), 0) {
+        if (automatic) control.ask({.what = sg::HumpAsk::What::automatic, .track = {}, .on = true, .cuts = {}}, 0);
+    }
+    [[nodiscard]] double fall_at(const double x) const {
+        double f = falls.front().second;
+        for (const auto& [from, i] : falls)
+            if (x >= from) f = i;
+        return f;
+    }
+    [[nodiscard]] static double share(const double off) { return std::abs(off) <= full ? 1.0 : std::abs(off) >= reach ? 0.0 : (reach - std::abs(off)) / (reach - full); }
+    void ask(const sg::HumpAsk::What what, const std::size_t brake, const bool on) { control.ask({.what = what, .track = {}, .brake = static_cast<std::int32_t>(brake), .on = on, .cuts = {}}, y.st().tick); }
+    void run(const double seconds, const std::function<void()>& each = {}) {
+        for (int i = 0; i < static_cast<int>(seconds * 10.0 + 0.5); ++i) {
+            y.run(1);
+            sg::HumpCars seen;
+            for (const auto& c : cuts) {
+                sg::HumpCars::Body b{.lead = c.lead, .sections = {}, .standing = c.speed <= 0.0, .engine = c.engine, .cars = c.cars, .speed_kmh = static_cast<int>(c.speed * 3.6)};
+                b.speed = c.speed;
+                b.mass_t = static_cast<std::int32_t>(c.cars * c.tonnes);
+                for (const auto& p : points) {
+                    const double left = p.at + reach - c.centre(c.cars - 1);
+                    if (left <= 0.0) continue;
+                    sg::HumpCars::Reach r{.brake = p.brake, .to = static_cast<std::int32_t>((p.at - reach - c.centre(0)) * 1000.0), .left = static_cast<std::int32_t>(left * 1000.0)};
+                    double fall = 0.0, work = 0.0;
+                    for (int k = 0; k < c.cars; ++k) {
+                        r.force += static_cast<float>(p.force * share(c.centre(k) - p.at));
+                        for (double x = 0.0; x < left; x += 0.5) {
+                            work += p.force * share(c.centre(k) + x + 0.25 - p.at) * 0.5;
+                            fall += 9.81 * fall_at(c.centre(k) + x + 0.25) * 0.5 / c.cars;
+                        }
+                    }
+                    r.work = static_cast<float>(work);
+                    r.fall = static_cast<float>(fall);
+                    b.reaches.push_back(r);
+                }
+                seen.bodies.push_back(std::move(b));
+            }
+            const auto step = control.step(y.st(), seen);
+            for (const auto& n : step.notes)
+                if (n.alarm) alarms.push_back(n.text);
+            for (std::size_t k = 0; k < forces.size(); ++k) {
+                const auto now = control.force(k);
+                if (now > 0 && forces[k] == 0) ++raised[k];
+                forces[k] = now;
+            }
+            for (int s = 0; s < 10; ++s)
+                for (auto& c : cuts) {
+                    if (c.speed <= 0.0) continue;
+                    double pull = 0.0;
+                    for (int k = 0; k < c.cars; ++k) {
+                        pull += c.tonnes * 1000.0 * (9.81 * fall_at(c.centre(k)) - 0.015);
+                        for (const auto& p : points) pull -= p.force * forces[p.brake] / 100.0 * share(c.centre(k) - p.at);
+                    }
+                    const double was = c.centre(c.cars - 1);
+                    c.speed = std::max(0.0, c.speed + pull / (c.cars * c.tonnes * 1000.0) * 0.01);
+                    c.head += c.speed * 0.01;
+                    c.least = std::min(c.least, c.speed * 3.6);
+                    for (const auto& p : points)
+                        if (was < p.at + reach && c.centre(c.cars - 1) >= p.at + reach) c.left[p.brake] = c.speed * 3.6;
+                }
+            if (each) each();
+        }
+    }
+    [[nodiscard]] static std::string one(const double v) {
+        const auto tenths = static_cast<int>(std::lround(std::min(v, 1000.0) * 10.0));
+        return std::to_string(tenths / 10) + "." + std::to_string(tenths % 10);
+    }
+    [[nodiscard]] std::string told() const {
+        std::string text;
+        for (const auto& a : alarms) text += "[" + a + "]";
+        for (const auto& c : cuts) {
+            text += " " + std::to_string(c.lead) + ":";
+            for (const auto& [b, v] : c.left) text += " " + std::to_string(b) + "=" + one(v);
+            text += " least " + one(c.least);
+        }
+        for (const auto& [b, n] : raised) text += " " + std::to_string(b) + "x" + std::to_string(n);
+        return text;
+    }
+};
+
+sg::HumpFile exits(const std::map<int, std::int32_t>& by) {
+    sg::HumpFile file;
+    file.exit = by;
+    return file;
+}
+
+// «Торможение: автоматически».
+void automatic() {
+    const auto usual = exits({{1, 250}, {2, 120}, {3, 50}});
+    // By hand the server raises nothing, and the message has no word of any of it.
+    {
+        Slope s(usual, false);
+        s.cuts = {{.lead = 1, .cars = 3, .head = 60.0, .speed = 6.0}};
+        s.run(20.0);
+        check(s.raised.empty() && s.alarms.empty(), "by hand nothing is raised:" + s.told());
+        const auto text = sg::hump_view_text(s.control.view(), s.y.in(), true);
+        check(text.find("automatic") == std::string::npos && text.find("exits") == std::string::npos, "... and the consoles hear nothing new: " + text);
+        s.ask(sg::HumpAsk::What::lower, 0, true);
+        s.run(0.2);
+        check(s.control.view().brakes[0] == 0, "by hand there is nothing to take from the automation");
+    }
+    // Of every length and weight: at the most what the data says, never to a stop, no alarm.
+    for (const int cars : {1, 3, 10})
+        for (const double tonnes : {24.0, 92.0}) {
+            Slope s(usual);
+            s.cuts = {{.lead = 1, .cars = cars, .tonnes = tonnes, .head = 60.0, .speed = 5.0}};
+            const std::string what = std::to_string(cars) + " cars of " + std::to_string(static_cast<int>(tonnes)) + " t:";
+            for (int i = 0; i < 300 && s.cuts[0].left.size() < 3; ++i) s.run(1.0);
+            const auto& c = s.cuts[0];
+            check(c.left.size() == 3, what + " it gets past all three:" + s.told());
+            if (c.left.size() < 3) continue;
+            check(c.left.at(0) <= 25.0 && c.left.at(1) <= 12.0 && c.left.at(3) <= 5.0, what + " at the most:" + s.told());
+            check(c.left.at(1) >= 7.0 && c.left.at(3) >= 2.5 && c.least >= 2.5, what + " no slower than need be:" + s.told());
+            check(s.alarms.empty(), what + " nothing to tell of:" + s.told());
+            check(s.forces == std::vector<std::int32_t>(s.forces.size(), 0), what + " nothing is left raised");
+            for (const auto& [b, n] : s.raised) check(n <= 12, what + " not raised over and over:" + s.told());
+        }
+    // Not before the cut is over it, and let go before the speed is there.
+    {
+        Slope s(usual);
+        s.cuts = {{.lead = 1, .cars = 1, .head = 200.0, .speed = 6.0}}; // 21.6 km/h
+        double first = -1.0, let_go = -1.0;
+        s.run(12.0, [&] {
+            if (s.forces[1] > 0 && first < 0.0) first = s.cuts[0].centre(0);
+            if (s.forces[1] == 0 && first >= 0.0 && let_go < 0.0) let_go = s.cuts[0].speed * 3.6;
+        });
+        check(first >= 230.0 && first < 265.0, "raised with the car over it: " + std::to_string(first));
+        check(let_go > 7.5 && let_go < 13.0 && s.cuts[0].left[1] <= 12.0, "let go in time: " + std::to_string(let_go) + s.told());
+    }
+    // By hand against it.
+    {
+        Slope s(usual);
+        s.cuts = {{.lead = 1, .cars = 3, .head = 200.0, .speed = 6.0}, {.lead = 2, .cars = 3, .head = 60.0, .speed = 5.0}};
+        for (int i = 0; i < 200 && s.forces[1] == 0; ++i) s.run(0.1);
+        check((s.control.view().brakes[1] & ~sg::HumpView::next) == (sg::HumpView::raised | sg::HumpView::under | sg::HumpView::works), "the console sees who has raised it: " + std::to_string(s.control.view().brakes[1]));
+        s.ask(sg::HumpAsk::What::lower, 1, true);
+        s.run(0.1);
+        check(s.forces[1] == 0 && (s.control.view().brakes[1] & sg::HumpView::lowered) != 0, "lowered by hand");
+        s.run(60.0);
+        check(s.cuts[0].left[1] > 14.0, "... it lies till this cut has left:" + s.told());
+        check(s.cuts[1].left[1] <= 12.0 && (s.control.view().brakes[1] & sg::HumpView::lowered) == 0, "the next one is braked again:" + s.told());
+        check(std::none_of(s.alarms.begin(), s.alarms.end(), [&](const std::string& a) { return a.find(ui::trf("RP %d (a retarder position)", 2)) == 0; }), "what the hand has done is not told of:" + s.told());
+        Slope back(usual);
+        back.cuts = {{.lead = 1, .cars = 10, .head = 235.0, .speed = 6.0}};
+        for (int i = 0; i < 300 && back.forces[1] == 0; ++i) back.run(0.1);
+        check(back.forces[1] == 100, "a long cut is braked by its last cars:" + back.told());
+        back.ask(sg::HumpAsk::What::lower, 1, true);
+        back.run(1.0);
+        check(back.forces[1] == 0, "lowered");
+        back.ask(sg::HumpAsk::What::lower, 1, false);
+        back.run(0.2);
+        check(back.forces[1] == 100, "given back it brakes again");
+        // Held and left raised: against its word, whatever the speed; then it is the automation's.
+        Slope held(usual);
+        held.cuts = {{.lead = 1, .cars = 3, .head = 245.0, .speed = 2.0}};
+        held.run(0.5);
+        check(held.forces[1] == 0, "a slow one is not braked");
+        for (int i = 0; i < 12; ++i) {
+            held.ask(sg::HumpAsk::What::brake, 1, true);
+            held.run(0.5);
+        }
+        check(held.forces[1] == 100 && held.cuts[0].speed == 0.0, "held, it stops the cut");
+        held.ask(sg::HumpAsk::What::brake, 1, false);
+        held.run(0.1);
+        check(held.forces[1] == 0 && held.alarms.empty(), "let go it is the automation's");
+        held.ask(sg::HumpAsk::What::latch, 1, true);
+        held.run(5.0);
+        check(held.forces[1] == 100, "left raised it stays so");
+        held.ask(sg::HumpAsk::What::automatic, 0, false);
+        held.run(0.1);
+        check(held.forces[1] == 100 && !held.control.view().automatic && held.control.view().exits.empty(), "back to hand braking; what was left raised stays");
+    }
+    // Too little air for a heavy fast one: told of, by the position, the cut and the speed.
+    {
+        auto file = usual;
+        file.air.full = 5100;
+        Slope s(file);
+        s.points[1].force = 20e3;
+        s.cuts = {{.lead = 1, .cars = 10, .tonnes = 92.0, .head = 235.0, .speed = 7.5}};
+        s.run(60.0);
+        const auto text = ui::trf("%s: %s has left it at %d km/h, it may at %d at the most", (ui::trf("RP %d (a retarder position)", 2) + " (1–2)").c_str(), ui::tr("a cut (over a retarder)"), static_cast<int>(std::lround(s.cuts[0].left[1])), 12);
+        check(s.cuts[0].left[1] > 13.0 && std::count(s.alarms.begin(), s.alarms.end(), text) == 1, "too fast, told of once: " + text + s.told());
+    }
+    // Two over one: the one ahead is not slowed under its own least, both leave as they may.
+    {
+        Slope s(usual);
+        s.cuts = {{.lead = 1, .cars = 1, .head = 245.0, .speed = 4.5}, {.lead = 2, .cars = 1, .head = 215.0, .speed = 5.0}};
+        s.run(25.0);
+        check(s.cuts[0].left[1] <= 12.0 && s.cuts[0].left[1] >= 7.0 && s.cuts[0].least >= 2.5, "the one ahead:" + s.told());
+        check(s.cuts[1].left[1] <= 12.5 && s.cuts[1].left[1] >= 7.0, "the one behind:" + s.told());
+    }
+    // A position with no number brakes what the next one could not; the last one with none does not.
+    {
+        Slope s(exits({{2, 120}}));
+        check(s.control.view().exits.size() == 7 && s.control.view().exits[0] == sg::hump_exit_by_next && s.control.view().exits[1] == 120 && s.control.view().exits[3] == 0, "what each goes by");
+        s.cuts = {{.lead = 1, .cars = 1, .tonnes = 24.0, .head = 60.0, .speed = 5.0}};
+        s.run(60.0);
+        check(s.raised[0] == 0 && s.cuts[0].left[1] <= 12.0 && s.raised[3] == 0, "a light one is for the second:" + s.told());
+        Slope heavy(exits({{2, 120}}));
+        heavy.points[1].force = 30e3;
+        heavy.cuts = {{.lead = 1, .cars = 1, .tonnes = 92.0, .head = 60.0, .speed = 5.0}};
+        heavy.run(60.0);
+        check(heavy.raised[0] > 0 && heavy.cuts[0].left[1] <= 12.0 && heavy.alarms.empty(), "a heavy one is slowed before it:" + heavy.told());
+        Slope none(exits({}));
+        check(none.control.view().exits == std::vector<std::int32_t>(7, 0), "no numbers at all");
+        none.cuts = {{.lead = 1, .cars = 3, .head = 60.0, .speed = 6.0}};
+        none.run(60.0);
+        check(none.raised.empty() && none.alarms.empty(), "... nothing is braked:" + none.told());
+    }
+    // What a locomotive pushes, and what goes up.
+    {
+        Slope s(usual);
+        s.cuts = {{.lead = 1, .cars = 5, .head = 130.0, .speed = 9.0, .engine = true}};
+        s.run(10.0);
+        check(s.raised.empty() && s.alarms.empty(), "a train with its locomotive is not braked:" + s.told());
+    }
+    // The words of it both ways.
+    {
+        sg::HumpAsk a{.what = sg::HumpAsk::What::lower, .track = {}, .brake = 4, .on = true, .cuts = {}}, b;
+        check(sg::hump_ask_from(sg::hump_ask_text(a), b).empty() && b.what == a.what && b.brake == 4 && b.on, "a console's word");
+        Slope s(usual);
+        s.run(0.1);
+        sg::HumpView v;
+        check(sg::hump_view_from(sg::hump_view_text(s.control.view(), s.y.in(), false), s.y.in(), v).empty() && v.automatic && v.exits == std::vector<std::int32_t>{250, 120, 120, 50, 50, 50, 50}, "the hump's word");
+        std::string error;
+        const auto read = sg::parse_route_corrections(R"({ humps: { "Горка": { exit: { "1": 25, "3": 4.5 } } } })", &error);
+        check(read && read->humps.at("Горка").exit == std::map<int, std::int32_t>{{1, 250}, {3, 45}}, "the file reads: " + error);
+        for (const char* text : {R"({ humps: { "Горка": { exit: 5 } } })", R"({ humps: { "Горка": { exit: { "2": 0 } } } })", R"({ humps: { "Горка": { exit: { "a": 5 } } } })"})
+            check(!sg::parse_route_corrections(text, &error) && error.find("exit") != std::string::npos, std::string("wrong: ") + text + ": " + error);
+        // The server's own: the line is the same line with it.
+        check(yard(usual)->hash == yard()->hash, "the line's text does not change by it");
+    }
+}
+
 // The approach tracks: the consent, «Подтягивание».
 void consent() {
     Yard y;
@@ -861,7 +1125,7 @@ int main(int argc, char** argv) {
     ui::set_ui_language(ui::UiLanguage::russian);
     // One of them alone, by its number.
     const int only = argc > 1 ? std::atoi(argv[1]) : 0;
-    void (*const tests[])() = {data, signal, switch_returns, program, replace, catch_up, list, brakes, aims, consent, levels, room};
+    void (*const tests[])() = {data, signal, switch_returns, program, replace, catch_up, list, brakes, aims, automatic, consent, levels, room};
     for (std::size_t i = 0; i < std::size(tests); ++i)
         if (only == 0 || only == static_cast<int>(i) + 1) tests[i]();
     if (failures == 0) std::printf("the hump: every check has passed\n");

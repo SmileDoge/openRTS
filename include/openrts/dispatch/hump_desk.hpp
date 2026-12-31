@@ -111,6 +111,9 @@ struct HumpHotkey {
 };
 [[nodiscard]] std::vector<HumpHotkey> hump_hotkeys(const signalling::Hump& hump);
 [[nodiscard]] std::string hotkey_name(ImGuiKey key); // as a button has it: "F9", "Num *", "←"
+// A click on a retarder: none: it is held raised while the mouse is. Under the automation one that it has raised is
+// lowered till the cut over it has left (true, HumpAsk::What::lower), one lowered so is given back (false).
+[[nodiscard]] std::optional<bool> hump_pressed(const signalling::HumpView& view, std::size_t brake);
 // This frame's keys of the table are the console's alone: ImGui moves no list and no choice by them. Once a frame.
 void own_hotkeys(const std::vector<HumpHotkey>& keys);
 
@@ -123,7 +126,8 @@ public:
     // Desk::perform's, and the hump's own: "hump.key:<digit>", "hump.enter", "hump.erase", "hump.replace:1|0",
     // "hump.mode:1|0", "hump.clear", "hump.light:<signal>:slow|normal|fast|back|stop", "hump.consent:<track>:1|0",
     // "hump.pull:<track>:1|0", "hump.stop" (every hump signal that is open), "hump.brake:<number from 1>:1|0",
-    // "hump.position:<position>:1|0" (the retarder there a cut is over or comes to), "hump.latch:<number>:1|0", "hump.uncouple:1|0",
+    // "hump.position:<position>:1|0" (the retarder there a cut is over or comes to), "hump.latch:<number>:1|0",
+    // "hump.automatic:1|0" (who works the retarders), "hump.press:<number>" (the mouse on one), "hump.uncouple:1|0",
     // "hump.list:take|turn|add|clear|program", "hump.list:track:<row>:<track>", "hump.list:cars:<row>:<cars>",
     // "hump.list:mark:<row>:<text>", "hump.list:roll|marks|note:<car from 1>:<text>", "hump.list:by:cuts|cars",
     // "hump.sheet:cuts|cars|pdf|close", "hump.view:blocks|diagram".
@@ -143,6 +147,7 @@ private:
     [[nodiscard]] std::string brake_name(std::size_t brake) const;
     [[nodiscard]] bool raised(std::size_t brake) const;
     [[nodiscard]] bool latched(std::size_t brake) const;
+    [[nodiscard]] bool lowered(std::size_t brake) const; // by hand, against the automation
     [[nodiscard]] int throwing() const; // the hump's switches on their way now
     void find_aims();
     void stop(); // the hump signals that are open
@@ -154,6 +159,8 @@ private:
     void enter();
     void replace(bool down);
     void latch(std::size_t brake);
+    void grab(std::size_t brake); // the mouse on a retarder (hump_pressed)
+    void braking_part(); // who works the retarders, and what a cut leaves them at
     void light(const signalling::Hump::Approach& approach, signalling::Aspect aspect);
     void hold_brakes();
     void send_list();
@@ -217,7 +224,7 @@ private:
     std::map<std::uint8_t, std::vector<std::size_t>> aims_; // the retarders the key of each position works now,
     std::vector<std::string> aimed_;                        // ... and that key's name by retarder, empty at the others
     std::vector<double> beat_;    // when each was last said to be held
-    std::optional<std::size_t> pressed_; // by the mouse on the diagram
+    std::optional<std::size_t> pressed_; // held by the mouse
 
     SortingList list_;
     std::uint64_t list_train_ = 0;

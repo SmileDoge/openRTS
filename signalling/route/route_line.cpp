@@ -655,7 +655,14 @@ std::vector<RetarderPlace> retarder_places(const simulation::TrackNetwork& netwo
             if (p.offset < s.from || p.offset > s.to) continue;
             const double share = s.to > s.from ? (p.offset - s.from) / (s.to - s.from) : 0.0;
             const auto length = static_cast<double>(in.edges[s.edge].length_mm);
-            places.push_back({p.retarder, s.edge, static_cast<std::int32_t>(std::lround((s.forward ? share : 1.0 - share) * length)), static_cast<std::int32_t>(std::lround(p.reach * 1000.0f))});
+            const auto* own = retarders->retarder(p.retarder);
+            const auto mm = [](const double m) { return static_cast<std::int32_t>(std::lround(m * 1000.0)); };
+            places.push_back({.id = p.retarder,
+                              .edge = s.edge,
+                              .at_mm = static_cast<std::int32_t>(std::lround((s.forward ? share : 1.0 - share) * length)),
+                              .reach_mm = mm(p.reach),
+                              .full_mm = mm(std::clamp(p.radius, 0.0f, p.reach)),
+                              .force = own ? std::max(0.0f, own->max_force) : 0.0f});
             break;
         }
     }

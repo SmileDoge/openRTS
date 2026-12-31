@@ -24,16 +24,17 @@ public:
         std::uint32_t edge = no_edge;
         std::int32_t low = 0, high = 0;
     };
-    // For cars coupled together that lie on `under`, the piece farthest down the slope first; `first` and `last`: from
-    // the ends of them to the centres of the first and the last car, mm.
-    [[nodiscard]] std::vector<HumpCars::Reach> reaches(std::span<const Lie> under, std::int32_t first, std::int32_t last) const;
+    // For `cars` coupled together that lie on `under`, the piece farthest down the slope first; `first` and `last`: from
+    // the ends of them to the centres of the first and the last one, mm. Those between are taken for evenly spaced.
+    [[nodiscard]] std::vector<HumpCars::Reach> reaches(std::span<const Lie> under, std::int32_t first, std::int32_t last, std::int32_t cars = 1) const;
 
 private:
     struct Point {
         std::uint16_t brake = 0;
         std::uint32_t edge = no_edge;
-        std::int32_t at = 0;    // down the slope along it
-        std::int32_t reach = 0;
+        std::int32_t at = 0; // down the slope along it
+        std::int32_t reach = 0, full = 0;
+        float force = 0.0f;
         std::unordered_map<std::uint32_t, std::int64_t> above; // the edges up the slope: from their lower end to the point
     };
     const Infrastructure& in_;

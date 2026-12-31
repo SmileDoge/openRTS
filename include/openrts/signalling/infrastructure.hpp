@@ -449,6 +449,9 @@ struct Hump {
         std::vector<std::uint16_t> tracks;   // of `tracks`: the ones a cut goes over it to
         std::int32_t force = 100;            // of the retarders' own greatest, %
         bool held = true;                    // raised while its button is held; false: by a press, till the next one
+        // «Торможение: автоматически»: the most a cut may leave it at, tenths of km/h; 0: not said. The server's own:
+        // it is not in the line's text, a console is told by HumpView::exits.
+        std::int32_t exit = 0;
         friend bool operator==(const Brake&, const Brake&) = default;
     };
     // The air of the retarders, one main for the hump (a hump's dispatcher, 2026-12-31): in thousandths of kg/cm².

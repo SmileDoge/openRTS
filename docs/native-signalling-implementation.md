@@ -1455,6 +1455,7 @@ humps: {
     pull_up: { "10": "НМПГ1" },      // the signal before the hump, by the approach track
     force: 80,                       // % of the retarders' own; or { "1": 80, "2": 100 } by position
     held: true,                      // raised while the button is held; false: by a press
+    exit: { "1": 25, "2": 12, "3": 5 }, // km/h a cut leaves a position at, at the most (the automatic braking)
     air: { starts: 6.5, full: 7.5, closes: 5.0, lift: 0.06, refill: 0.02 }, // kg/cm²
   },
 }
@@ -1492,6 +1493,40 @@ told; so is one that has stopped on the switches or gone with no track.
 button. A raised one brakes with the position's `force`. A held button is
 repeated every 0.3 s and lets go a second after the last (a lost connection
 lets the cars go); one can be left raised.
+
+**Automatic braking** («Торможение: вручную / автоматически», one switch a
+hump, by hand at the start; every console of the hump sees it, and it stays as
+set when the ДСПГ leaves). The server then
+raises and lets go the retarders itself (`HumpControl::automation`), by the
+cuts' speeds and places in its own world:
+- *The most* a cut may leave a position at is the position's `exit`. With no
+  number it is the speed the next position can still bring down to its own, with
+  the cut's mass, the slope between them and the pressure there is now, a third
+  of the force kept in hand. A number gives way to that one where it is less.
+  The last position with no number does not brake; the console says so.
+- A position is raised when a cut is over it and would leave it faster, as late
+  as half its force allows. It is let go before the speed is there: what the
+  slope adds until the cut is off and the time to let go are counted, and half a
+  km/h under the most is aimed at (8% of a greater one). Then again, if the slope
+  drives the cut on. So a long cut runs over it and is braked by its last cars.
+- A cut is not brought to a stop: it is let go at two thirds of the most
+  whatever is said (4 km/h under it for the fast ones). With two cuts over one
+  position that holds for each of them, so the one behind may leave faster than
+  it should.
+- *Told of*, in the journal and on the console: a cut that has left faster than
+  the position's most (the air is low, the cut heavy or too fast), one the
+  automation has braked that has stopped on a retarder. The position, the cut and
+  the speed. On Uspensk's hump that is what 5.0 kg/cm² means for one to three
+  loaded cars: raised all the way, the 2nd position lets them go at 16 to 19
+  km/h and the 3rd at 10 to 14. At 6.5 cuts of 1 to 10 cars, empty and loaded,
+  left them at 12.3 and 4.8 at the most.
+- *The hand comes first.* A held button, an arrow or a key raises, as ever. A
+  click on one the automation has raised lowers it until that cut has left; a
+  click on that gives it back. One left raised stays so. The lever has «рук» on
+  it meanwhile.
+- What a locomotive pushes is not braked, nor cars that stand on their track.
+- The cuts' intervals are nobody's: the 1st position lets each go at its number,
+  however near the one ahead is.
 
 **The air**: one main, 6.5 to 7.5 kg/cm² by the compressor. Each retarder
 raised takes its share, all of them at once about 1 kg/cm². Under 6.5 they
@@ -1594,7 +1629,9 @@ Checks: `openrts.signalling_hump` (a made-up yard), `openrts.dispatch_hump`
 (its diagram, the list), `openrts.dispatch_hump_sheets` (both sheets with
 made-up cars, the PDF, the printer's way on a picture), and with a game folder
 `openrts.content.signalling_hump`: a train of 31 cars rolled over a real hump,
-every cut on its own track.
+every cut on its own track, then one braked by the automation (with `table` in
+the end the test prints what each position does to empty and loaded cuts at 6.5
+and 5.0 kg/cm²).
 
 ### The diagram
 

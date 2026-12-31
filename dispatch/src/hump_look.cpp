@@ -87,7 +87,7 @@ bool key(const char* label, const bool lit, const ImU32 colour, const ImVec2 siz
     return pressed;
 }
 
-void lever(const char* id, const char* name, const char* key, const char* arrow, const bool up, const bool stays, const ImVec2 size, ImFont* bold) {
+void lever(const char* id, const char* name, const char* key, const char* arrow, const char* note, const bool up, const bool stays, const ImVec2 size, ImFont* bold) {
     (void)ImGui::InvisibleButton(id, size);
     const bool down = ImGui::IsItemActive(), over = ImGui::IsItemHovered();
     const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
@@ -117,7 +117,10 @@ void lever(const char* id, const char* name, const char* key, const char* arrow,
     list->AddCircleFilled(tip, 4.3f, seen(IM_COL32(24, 24, 25, 255)), 16);
     list->AddCircleFilled({tip.x - 1.2f, tip.y - 1.4f}, 1.5f, seen(IM_COL32(150, 150, 150, 255)), 8);
     if (stays) diagram::draw_icon(list, "lock", {x, up ? y + r + 8.0f : y - r - 8.0f}, 11.0f, seen(ink), seen(tile));
-    if (*arrow != 0) {
+    if (*note != 0) {
+        list->AddRectFilled({a.x + 0.5f, b.y - under - letters * 0.52f}, {b.x - 0.5f, b.y - under + letters * 0.52f}, seen(IM_COL32(190, 40, 32, 255)), 3.0f);
+        (void)text(note, b.y - under, letters - 2.0f, IM_COL32_WHITE);
+    } else if (*arrow != 0) {
         const float half = std::min(size.x / 2 - 1.0f, letters * 0.62f);
         list->AddRectFilled({x - half, b.y - under - letters * 0.52f}, {x + half, b.y - under + letters * 0.52f}, seen(chosen), 3.0f);
         caps(list, font, letters, {x, b.y - under}, seen(IM_COL32_WHITE), arrow);

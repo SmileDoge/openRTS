@@ -520,7 +520,10 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
                     const auto half = [](const simulation::CarState& car) { return static_cast<std::int32_t>(std::lround(car.definition ? car.definition->length * 500.0f : 0.0f)); };
                     const auto& first = body->cars().front();
                     const auto& last = body->cars().back();
-                    b.reaches = grounds[h].reaches(under, half(ahead != rear_first ? first : last), half(ahead != rear_first ? last : first));
+                    b.reaches = grounds[h].reaches(under, half(ahead != rear_first ? first : last), half(ahead != rear_first ? last : first), b.cars);
+                    b.mass_t = row->mass_t;
+                    if (const auto it = train_speeds.find(static_cast<std::uint32_t>(e.train)); it != train_speeds.end()) b.speed = ahead ? it->second : -it->second;
+                    if (const auto* control = room->hump(h); control && control->view().automatic && !e.standing && !b.reaches.empty()) fall_of(*body, ahead != rear_first, b);
                 }
                 double covered = 0.0;
                 std::vector<std::pair<std::size_t, double>> here;
@@ -555,6 +558,29 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
             for (const auto n : on_track) cars.on_track.push_back(static_cast<std::int32_t>(std::lround(n)));
             for (const auto n : metres) cars.metres.push_back(static_cast<std::int32_t>(std::lround(n)));
             room->set_hump_cars(h, std::move(cars));
+        }
+    }
+
+    // What the slope gives the cars till each retarder is behind them: how much lower their middle is then, along the
+    // way the switches lie now. `front_first`: the train's front is down the slope.
+    static void fall_of(const simulation::Train& body, const bool front_first, sg::HumpCars::Body& to) {
+        const auto centres = body.car_centres();
+        if (centres.empty()) return;
+        std::vector<std::size_t> order(to.reaches.size()); // the nearest first
+        for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
+        std::sort(order.begin(), order.end(), [&](const std::size_t a, const std::size_t b) { return to.reaches[a].left < to.reaches[b].left; });
+        const std::size_t picked = std::min<std::size_t>(centres.size(), 12);
+        for (std::size_t i = 0; i < picked; ++i) {
+            auto at = centres[picked == 1 ? 0 : i * (centres.size() - 1) / (picked - 1)];
+            if (!front_first) at.reverse();
+            const double from = at.pose().y;
+            double lower = 0.0, gone = 0.0; // m
+            for (const auto k : order) {
+                auto& r = to.reaches[k];
+                if (at.move(r.left / 1000.0 - gone).ok()) lower = from - at.pose().y; // past the end of the track it stays as low
+                gone = r.left / 1000.0;
+                r.fall += static_cast<float>(9.81 * lower / static_cast<double>(picked));
+            }
         }
     }
 

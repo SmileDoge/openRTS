@@ -144,6 +144,13 @@ bool parse_humps(const Value& value, std::map<std::string, HumpFile>& out, std::
             } else if (key == "held") {
                 if (!v.is_boolean()) return bad("true or false");
                 f.held = v.boolean;
+            } else if (key == "exit") {
+                if (!v.is_object()) return bad("km/h by the position's number");
+                for (const auto& [position, n] : v.members) {
+                    const auto [at, _] = number_order(position);
+                    if (at < 1 || at > 9 || !n.is_number() || n.number < 1.0 || n.number > 60.0) return bad("1 to 60 km/h by the position's number");
+                    f.exit[at] = static_cast<std::int32_t>(std::lround(n.number * 10.0));
+                }
             } else if (key == "air") {
                 if (!v.is_object()) return bad("an object");
                 for (const auto& [name, n] : v.members) {
@@ -154,7 +161,7 @@ bool parse_humps(const Value& value, std::map<std::string, HumpFile>& out, std::
                 }
                 if (f.air.starts > f.air.full || f.air.closes > f.air.starts) return bad("closes, starts, full: each no more than the next");
             } else {
-                return fail(what + ": \"" + key + "\" (" + v.where() + ") is not known (signals, head, gate, tracks, pull_up, force, held, air)");
+                return fail(what + ": \"" + key + "\" (" + v.where() + ") is not known (signals, head, gate, tracks, pull_up, force, held, exit, air)");
             }
         }
         out[station] = std::move(f);
@@ -469,6 +476,7 @@ std::vector<Hump> derive_humps(const std::map<std::string, HumpFile>& files, con
             b.force = file.force.value_or(100);
             if (const auto it = file.force_at.find(f.position); it != file.force_at.end()) b.force = it->second;
             b.held = file.held.value_or(true);
+            if (const auto it = file.exit.find(f.position); it != file.exit.end()) b.exit = it->second;
             hump.brakes.push_back(std::move(b));
         }
         if (hump.air.lift == 0) {

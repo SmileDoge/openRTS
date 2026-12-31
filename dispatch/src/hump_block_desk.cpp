@@ -478,7 +478,7 @@ bool HumpDesk::over_blocks(const diagram::Geometry& g, const ImRect& rect, const
         if (here) {
             taken = true;
             ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-            if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) pressed_ = b;
+            if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) grab(b);
             if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)) latch(b);
         }
         const bool up = raised(b);
@@ -488,14 +488,10 @@ bool HumpDesk::over_blocks(const diagram::Geometry& g, const ImRect& rect, const
             const ImVec2 p{c.x - half, std::round(std::min(edge, far))}, q{c.x + half, std::round(std::max(edge, far))};
             if (up) list->AddRectFilled({p.x - 2.5f, p.y - 2.5f}, {q.x + 2.5f, q.y + 2.5f}, faint(look::amber, 80), 3.0f);
             list->AddRectFilled(p, q, up ? look::amber : look::steel, 1.0f);
-            list->AddRect(p, q, up ? IM_COL32(140, 84, 0, 255) : IM_COL32(52, 56, 58, 255), 1.0f);
+            list->AddRect(p, q, up ? IM_COL32(140, 84, 0, 255) : lowered(b) ? look::red : IM_COL32(52, 56, 58, 255), 1.0f, 0, lowered(b) ? 2.0f : 1.0f);
         }
         if (latched(b)) diagram::draw_icon(list, "lock", {c.x, c.y}, std::clamp(uh * 0.5f, 11.0f, 18.0f), look::amber, look::slot);
         if (here || pressed_ == b) list->AddRect({box.Min.x + 1, box.Min.y + 1}, box.Max, look::chosen, 2.0f, 0, 2.0f);
-    }
-    if (pressed_) {
-        if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) wanted_[*pressed_] = true;
-        else pressed_.reset();
     }
 
     // The cuts on their way: the track each goes to and its cars, in lit digits.
@@ -570,7 +566,7 @@ void HumpDesk::shelf_window(const Fonts& fonts) {
         cut_part();
         look::end_plate();
         ImGui::SameLine();
-        look::begin_plate((std::string(tr("Retarders: LMB holds, RMB leaves raised")) + "##brakes").c_str(), {brakes + std::floor(spare * 0.4f), height}, fonts.bold);
+        look::begin_plate((std::string(seen().automatic ? tr("Retarders: LMB holds or lowers, RMB leaves raised") : tr("Retarders: LMB holds, RMB leaves raised")) + "###brakes").c_str(), {brakes + std::floor(spare * 0.4f), height}, fonts.bold);
         lever_part(fonts);
         look::end_plate();
         ImGui::SameLine();
@@ -626,17 +622,19 @@ void HumpDesk::lever_part(const Fonts& fonts) {
             const std::string name = tracks.empty() ? brake_name(b) : tracks.size() == 1 ? number(tracks.front()) : number(tracks.front()) + "–" + number(tracks.back());
             ImGui::SetCursorPos({x, at.y + words + line});
             ImGui::PushID(static_cast<int>(b));
-            look::lever("##lever", name.c_str(), key_of("hump.brake:" + std::to_string(b + 1)).c_str(), aimed_[b].c_str(), raised(b), latched(b), {w, 5.4f * words}, fonts.bold);
-            if (ImGui::IsItemActive()) wanted_[b] = true;
+            look::lever("##lever", name.c_str(), key_of("hump.brake:" + std::to_string(b + 1)).c_str(), aimed_[b].c_str(), seen().automatic && (lowered(b) || latched(b)) ? tr("by hand (on a retarder's lever)") : "", raised(b), latched(b),
+                        {w, 5.4f * words}, fonts.bold);
+            if (ImGui::IsItemActivated() && b < seen().brakes.size()) grab(b);
             if (ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) latch(b);
             ImGui::PopID();
             x += w;
         }
         at.x = x + apart;
     }
-    ImGui::SetCursorPos({from.x, at.y + tall + 4.0f});
+    ImGui::SetCursorPos({from.x, at.y + tall});
     ImGui::Dummy({1.0f, 1.0f});
     ImGui::EndDisabled();
+    braking_part();
 }
 
 // «Маршрут» on the shelf: the displays and the lamps, the keys beside them.

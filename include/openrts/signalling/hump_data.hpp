@@ -39,6 +39,7 @@ struct HumpFile {
     std::optional<std::int32_t> force;          // of every position, % of the retarders' greatest
     std::map<int, std::int32_t> force_at;       // ... of one position
     std::optional<bool> held;                   // Hump::Brake::held
+    std::map<int, std::int32_t> exit;           // Hump::Brake::exit by position
     Hump::Air air;
 };
 
@@ -50,7 +51,9 @@ struct RetarderPlace {
     std::uint32_t id = 0; // simulation::Retarders'
     std::uint32_t edge = no_edge;
     std::int32_t at_mm = 0;    // along the edge, from its a
-    std::int32_t reach_mm = 0; // a car's centre so near it is braked
+    std::int32_t reach_mm = 0; // a car's centre so near it is braked, ...
+    std::int32_t full_mm = 0;  // ... so near with all its force
+    float force = 0.0f;        // its greatest, N
 };
 
 // The hump yards on the line; what the file names and the line has not is said in `notes`, one line each.

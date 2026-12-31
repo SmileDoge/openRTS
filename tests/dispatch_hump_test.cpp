@@ -240,6 +240,17 @@ void hotkeys() {
     check(names["hump.position:1"] == "←" && names["hump.position:2"] == "↓" && names["hump.position:3"] == "→", "the positions by the arrows, down the slope");
 }
 
+// A click on a retarder: by hand it is held; under the automation it is taken from it and given back.
+void presses() {
+    using V = sg::HumpView;
+    V v;
+    v.brakes = {0, V::raised | V::under, V::raised | V::under | V::works, V::under | V::lowered, V::raised | V::stays | V::works};
+    for (std::size_t b = 0; b < v.brakes.size(); ++b) check(!dispatch::hump_pressed(v, b), "by hand every one is held");
+    v.automatic = true;
+    check(!dispatch::hump_pressed(v, 0) && !dispatch::hump_pressed(v, 1) && !dispatch::hump_pressed(v, 4) && !dispatch::hump_pressed(v, 9), "one that lies, one held or left raised by hand is held");
+    check(dispatch::hump_pressed(v, 2) == true && dispatch::hump_pressed(v, 3) == false, "one the automation has raised is lowered, one lowered so is given back");
+}
+
 // An arrow held to brake moves no choice of ImGui's; without the console's hold on the keys it does.
 void arrows() {
     ImGui::CreateContext();
@@ -386,6 +397,7 @@ int main(int argc, char** argv) {
     blocks_of(true);
     hotkeys();
     arrows();
+    presses();
     list();
     marks();
     if (failures == 0) std::printf("the hump's console: every check has passed\n");

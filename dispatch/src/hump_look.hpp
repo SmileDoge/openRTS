@@ -40,8 +40,8 @@ public:
 // smaller where it does not fit.
 bool key(const char* label, bool lit, ImU32 colour, ImVec2 size);
 // A lever for a retarder, up while it is raised: what it works over it, its key under it, there too the arrow that
-// would work it now. An ImGui item as key().
-void lever(const char* id, const char* name, const char* key, const char* arrow, bool up, bool stays, ImVec2 size, ImFont* bold);
+// would work it now, or a word on it (`note`). An ImGui item as key().
+void lever(const char* id, const char* name, const char* key, const char* arrow, const char* note, bool up, bool stays, ImVec2 size, ImFont* bold);
 // Red digits on dark glass.
 void display(ImDrawList* list, ImVec2 at, ImVec2 size, const char* text, bool lit, ImFont* font);
 // A plate of the shelf: a child window of that size with its name on a sticker. end_plate() after it always.

@@ -3,6 +3,7 @@
 #include <openrts/signalling/hump_ground.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <optional>
 
@@ -23,6 +24,8 @@ HumpGround::HumpGround(const Infrastructure& in, const Hump& hump, const std::sp
             p.edge = place.edge;
             p.at = dir_ > 0 ? place.at_mm : in.edges[place.edge].length_mm - place.at_mm;
             p.reach = place.reach_mm;
+            p.full = std::min(place.full_mm, place.reach_mm);
+            p.force = place.force;
             struct Next {
                 std::uint32_t node, came;
                 int dir;
@@ -43,7 +46,25 @@ HumpGround::HumpGround(const Infrastructure& in, const Hump& hump, const std::sp
         }
 }
 
-std::vector<HumpCars::Reach> HumpGround::reaches(const std::span<const Lie> under, const std::int32_t first, const std::int32_t last) const {
+namespace {
+
+// The force on a car's centre so far from a point, and what it takes from the car from there to where it ends, by the
+// share of the greatest force: all of it within `full`, less and less from there to `reach` (simulation/retarders.hpp).
+[[nodiscard]] double share_at(const double off, const double full, const double reach) {
+    const double d = std::abs(off);
+    return d > reach ? 0.0 : d <= full || reach <= full ? 1.0 : (reach - d) / (reach - full);
+}
+[[nodiscard]] double metres_left(const double ahead, const double full, const double reach) {
+    const double slope = reach - full; // of the force, on each side
+    const double x = std::clamp(ahead, -reach, reach);
+    if (x <= -full) return slope > 0.0 ? (x + reach) * (x + reach) / (2.0 * slope) : 0.0;
+    if (x <= full) return slope / 2.0 + full + x;
+    return slope / 2.0 + 2.0 * full + (slope > 0.0 ? slope / 2.0 - (reach - x) * (reach - x) / (2.0 * slope) : 0.0);
+}
+
+} // namespace
+
+std::vector<HumpCars::Reach> HumpGround::reaches(const std::span<const Lie> under, const std::int32_t first, const std::int32_t last, const std::int32_t cars) const {
     std::vector<HumpCars::Reach> out;
     if (under.empty()) return out;
     // A place on an edge as so far down it from its upper end; the lower end of what lies on it.
@@ -53,6 +74,7 @@ std::vector<HumpCars::Reach> HumpGround::reaches(const std::span<const Lie> unde
     for (std::size_t i = 0; i < points_.size();) {
         std::int64_t to = std::numeric_limits<std::int64_t>::max(), left = std::numeric_limits<std::int64_t>::min();
         const auto brake = points_[i].brake;
+        double force = 0.0, work = 0.0;
         for (; i < points_.size() && points_[i].brake == brake; ++i) {
             const auto& p = points_[i];
             // From the cars' lower end to the point: below zero, it is past it.
@@ -67,10 +89,16 @@ std::vector<HumpCars::Reach> HumpGround::reaches(const std::span<const Lie> unde
             if (!ahead) continue;
             to = std::min(to, *ahead + first - p.reach);
             left = std::max(left, *ahead + whole - last + p.reach);
+            const double apart = cars > 1 ? static_cast<double>(whole - first - last) / (cars - 1) : 0.0;
+            for (std::int32_t c = 0; c < cars; ++c) {
+                const double off = (static_cast<double>(*ahead + first) + apart * c) / 1000.0, full = p.full / 1000.0, reach = p.reach / 1000.0;
+                force += p.force * share_at(off, full, reach);
+                work += p.force * metres_left(off, full, reach);
+            }
         }
         if (left <= 0) continue;
         const auto mm = [](const std::int64_t v) { return static_cast<std::int32_t>(std::clamp<std::int64_t>(v, std::numeric_limits<std::int32_t>::min() / 2, std::numeric_limits<std::int32_t>::max() / 2)); };
-        out.push_back({.brake = brake, .to = mm(to), .left = mm(left)});
+        out.push_back({.brake = brake, .to = mm(to), .left = mm(left), .force = static_cast<float>(force), .work = static_cast<float>(work)});
     }
     return out;
 }
