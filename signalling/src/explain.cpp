@@ -437,7 +437,11 @@ void Work::next_line() {
     const auto& n = in.at(next);
     const std::string own = n.name.empty() ? std::string(tr("no name")) : n.name;
     const auto name = n.station != StationId::none ? trf("%s (%s)", own.c_str(), in.at(n.station).name.c_str()) : own;
-    line(Verdict::note, WhyPart::next, name + ": " + aspect_text(st.signals[ix(next)].shown), ref(next));
+    std::string shown = aspect_text(st.signals[ix(next)].shown);
+    // Past the border of a zone the map lights it: of the two words the stricter counts (State::seen).
+    for (const auto& [signal, seen] : st.seen)
+        if (signal == next) shown += trf(" · by the lamps the map lights: %s", words_of(seen));
+    line(Verdict::note, WhyPart::next, name + ": " + shown, ref(next));
 }
 
 // A rule's own conditions in the interface's words, as the situation meets them.
@@ -654,6 +658,10 @@ const char* game_aspect_text(const std::uint8_t aspect) {
 GameExplanation explain(const GameSignal& g) {
     GameExplanation e;
     const auto line = [&](const Verdict verdict, const WhyPart part, std::string text) { e.lines.push_back({verdict, part, std::move(text), {}}); };
+    if ((g.mode & 16) != 0) {
+        e.summary = tr("The route's script does not run: openRTS lights this signal (a zone of the map)");
+        return e;
+    }
     const bool held = (g.mode & 4) != 0, pinned = (g.mode & 8) != 0;
     if (held || pinned) line(Verdict::note, WhyPart::route, pinned ? tr("its aspect is the dispatcher's own") : tr("its aspect is held: its script does not run"));
     else if ((g.mode & 3) == 0) line(Verdict::unmet, WhyPart::route, tr("manual: a route or the command opens it"));

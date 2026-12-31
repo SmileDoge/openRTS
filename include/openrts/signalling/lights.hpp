@@ -36,6 +36,10 @@ enum class MastPermit : std::uint8_t { closed, shunting, invitation, train };
 [[nodiscard]] MastPermit permit_of(const MastLights& lights) noexcept;
 [[nodiscard]] int yellows(const MastLights& lights) noexcept;
 
+// What a train takes from a picture of the signal ahead of it: closed for it, open at a reduced speed past it, open.
+[[nodiscard]] Seen seen_from(const MastLights& lights) noexcept;
+[[nodiscard]] const char* words_of(Seen seen); // in the interface's language
+
 // How far apart two pictures are, the worst first at the end.
 enum class Difference : std::uint8_t {
     none,

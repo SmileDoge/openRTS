@@ -28,6 +28,19 @@ MastPermit permit_of(const MastLights& l) noexcept {
 }
 int yellows(const MastLights& l) noexcept { return l.yellow + l.yellow_flashing; }
 
+Seen seen_from(const MastLights& l) noexcept {
+    if (permit_of(l) != MastPermit::train) return Seen::closed;
+    return yellows(l) > 1 ? Seen::reduced : Seen::open;
+}
+const char* words_of(const Seen seen) {
+    switch (seen) {
+    case Seen::closed: return tr("closed (a signal seen)");
+    case Seen::reduced: return tr("open, a reduced speed past it (a signal seen)");
+    case Seen::open: return tr("open (a signal seen)");
+    }
+    return "?";
+}
+
 MastLights lights_of(const Aspect aspect) {
     using A = Aspect;
     switch (aspect) {

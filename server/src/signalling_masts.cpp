@@ -184,7 +184,7 @@ void RouteMasts::bind(const sg::RouteBinding& binding) {
                 l.yellow_flashing = l.green_flashing = l.white_flashing = 0;
                 w.has = joined(w.has, l);
             }
-            w.heads.push_back({h, p});
+            w.heads.push_back({.head = h, .pictures = p, .indicator = indicator});
         }
         if (!s.lenses.empty()) {
             const auto letters = [&](const std::string_view letter) {
@@ -245,7 +245,7 @@ sg::GameSignal game_signal(const simulation::SignalSystem& signals, const std::s
     g.next = next ? static_cast<std::uint8_t>(signals.unit_aspect(*next)) : sg::GameSignal::no_next;
     const auto mode = signals.unit_mode(unit);
     g.mode = static_cast<std::uint8_t>((mode == simulation::UnitMode::manual ? 0 : mode == simulation::UnitMode::open ? 1 : 2) + (signals.unit_held(unit) ? 4 : 0) +
-                                       (signals.unit_pinned(unit) ? 8 : 0));
+                                       (signals.unit_pinned(unit) ? 8 : 0) + (signals.unit_lit(unit) ? 16 : 0));
     if (!inputs) return g;
     const auto head = leading_head(signals, units);
     g.route_set = head ? 1 : 0;

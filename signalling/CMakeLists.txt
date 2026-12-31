@@ -29,6 +29,7 @@ add_library(openrts_signalling STATIC
     src/graph_marks.cpp
     src/schedule.cpp
     src/profile.cpp
+    src/signalling_file.cpp
     rules/aspect_table.cpp
     rules/situation.cpp)
 openrts_configure_target(openrts_signalling)

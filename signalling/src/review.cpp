@@ -186,6 +186,7 @@ ReviewList review(HistoryPlayer& player, const std::function<bool()>& stop) {
     };
     look();
     compare();
+    auto faults = record.base.field.faults;
     for (std::size_t steps = 0;; ++steps) {
         if (stop && steps % 64 == 0 && stop()) return list;
         const auto before = player.tick();
@@ -208,8 +209,15 @@ ReviewList review(HistoryPlayer& player, const std::function<bool()>& stop) {
                 e.station = s->station;
                 if (s->sw != SwitchId::none) e.sections.push_back(in.at(s->sw).section);
             } else if (const auto* f = std::get_if<HistoryFaults>(&what)) {
-                (void)f;
-                put(Kind::setting, before + 1, tr("the field's faults have changed"));
+                if (f->no_control != faults.no_control || f->run_through != faults.run_through || f->lamps != faults.lamps)
+                    put(Kind::setting, before + 1, tr("the field's faults have changed"));
+                for (const auto& one : f->seen) {
+                    if (std::find(faults.seen.begin(), faults.seen.end(), one) != faults.seen.end()) continue;
+                    auto& e = put(Kind::setting, before + 1, trf("%s, a signal the map lights, is seen: %s", signal_full_name(in, one.first).c_str(), words_of(one.second)));
+                    e.signal = one.first;
+                    e.station = in.at(one.first).station;
+                }
+                faults = *f;
             } else if (const auto* p = std::get_if<HistoryThrown>(&what)) {
                 for (const auto& [sw, minus] : p->points) {
                     auto& e = put(Kind::setting, before + 1, trf("switch %s lies in the field in %s", in.at(sw).number.c_str(), minus ? tr("minus") : tr("plus")));

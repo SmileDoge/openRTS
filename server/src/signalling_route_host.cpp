@@ -4,6 +4,7 @@
 
 #include "signalling_cases.hpp"
 #include "signalling_history.hpp"
+#include "signalling_lights.hpp"
 
 #include <openrts/server/signalling_compare.hpp>
 #include <openrts/core/core.hpp>
@@ -33,6 +34,7 @@
 #include <openrts/ui/text.hpp>
 
 #include <algorithm>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <ctime>
@@ -99,6 +101,8 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
     std::string corrections_hash; // of the route's file of corrections
     // The route's signals beside the interlocking's; null: not compared. After the room: it looks at its World.
     std::unique_ptr<SignallingCompare> comparison;
+    // The zones the map's signalling file names: their signals lit by the interlocking (null: no file, no zone).
+    std::unique_ptr<SignallingLights> lights;
     std::unique_ptr<sg::OccupancyBuilder> occupancy;
     sg::Field field;
     std::vector<sim::LineTrain> trains;
@@ -486,6 +490,8 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
                                                 in.switches[i].number.c_str(), static_cast<unsigned>(p.junction)));
         }
         if (!signals) return;
+        // The lamps first: a route indicator beside them runs its script as its unit opens, and looks at them.
+        if (lights) lights->light();
         close_along();
         // A pick released while the route still has its signal open: the unit opens now.
         for (std::size_t i = 0; i < lamps.size(); ++i)
@@ -1128,6 +1134,7 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
         follow_clock();
         if (pending_s >= tick_s) {
             read_field();
+            if (lights) lights->see(field.seen);
             look_at_crossings((std::min)(std::floor(pending_s / tick_s), static_cast<double>(ticks_a_step)) * tick_s);
             look_at_sheets((std::min)(std::floor(pending_s / tick_s), static_cast<double>(ticks_a_step)) * tick_s);
             for (int n = 0; n < ticks_a_step && pending_s >= tick_s; ++n) {
@@ -1147,6 +1154,7 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
         } else if (room->step_wanted()) {
             // A seat taken or left while the game stands takes its tick.
             read_field();
+            if (lights) lights->see(field.seen);
             room->simulator().set_field(field);
             room->step();
             ++ticks;
@@ -1643,13 +1651,35 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
             if (const auto script = script_why(*signals, items[ix(id)].front())) text += "\n" + sg::explain_text(*script);
         return text;
     }
+
+    // «Огни: сигнализация карты / openRTS»: of one zone (its number from 1), or of all.
+    [[nodiscard]] std::string light_zones(const bool ours, const std::optional<std::size_t> one) {
+        if (!lights) return tr("the map has no zones of openRTS's signals (ROUTES/<route>/signalling.json5): its own signalling lights all of them");
+        std::string answer;
+        for (std::size_t i = 0; i < lights->zones().size(); ++i) {
+            if (one && *one != i + 1) continue;
+            const auto& z = lights->zones()[i];
+            const auto line = [&](const std::string& text) { answer += (answer.empty() ? "" : "\n") + text; };
+            const auto who = ours ? "openRTS" : tr("the map's signalling");
+            if (z.on == ours) {
+                line(trf("zone «%s»: its lights are lit by: %s, as before", z.zone.name.c_str(), who));
+            } else if (const auto why = lights->busy(i); !why.empty()) {
+                line(trf("zone «%s»: the lights do not go over now: %s", z.zone.name.c_str(), why.c_str()));
+            } else {
+                lights->set(i, ours);
+                line(trf("zone «%s»: its lights are lit by: %s", z.zone.name.c_str(), who));
+            }
+        }
+        return answer.empty() ? trf("there is no zone %zu; there are %zu", one.value_or(0), lights->zones().size()) : answer;
+    }
+
     [[nodiscard]] std::string command(const std::vector<std::string>& words) {
         const auto& in = infra();
         const auto& st = state();
         const auto word = words.size() > 1 ? core::fold_case(words[1]) : std::string();
         const auto help = [] {
             return std::string(tr("signalling [stations | trains | routes <station> [<signal>] | route <station> <signal> <end> [shunt] [В1 …] | cancel <station> "
-                                  "<signal> | switch <station> <number> plus|minus | seats | free <name> | auto <station>|all on|off | far <station>|all on|off | snapshot | history [check] | why <station> <signal> | case <station> <signal> [words] | cases | compare [on|off|report]]: "
+                                  "<signal> | switch <station> <number> plus|minus | seats | free <name> | auto <station>|all on|off | far <station>|all on|off | snapshot | history [check] | why <station> <signal> | case <station> <signal> [words] | cases | compare [on|off|report] | lights [map|openrts [<zone>] | check] | base]: "
                                   "the interlocking on the route; a station by its name, its beginning or its number in `signalling stations`"));
         };
         if (word.empty()) return status();
@@ -1660,6 +1690,26 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
             if (what == "report") return comparison ? comparison->report() : std::string(tr("the two signallings are not compared"));
             if (!what.empty()) return help();
             return comparison ? comparison->status() : std::string(tr("the two signallings are not compared"));
+        }
+        if (word == "lights") {
+            const auto what = words.size() > 2 ? core::fold_case(words[2]) : std::string();
+            if (what == "map" || what == "openrts") {
+                std::optional<std::size_t> one;
+                if (words.size() > 3) {
+                    std::size_t n = 0;
+                    const auto& w = words[3];
+                    if (const auto r = std::from_chars(w.data(), w.data() + w.size(), n); r.ec != std::errc{} || r.ptr != w.data() + w.size()) return help();
+                    one = n;
+                }
+                return light_zones(what == "openrts", one);
+            }
+            if (!what.empty() && what != "check") return help();
+            if (!lights) return light_zones(true, {});
+            if (what.empty()) return lights->status();
+            const auto list = lights->unreachable();
+            auto answer = trf("lights the zones' masts cannot show: %zu", list.size());
+            for (const auto& one : list) answer += "\n  " + one;
+            return answer;
         }
         if (word == "history") {
             if (!history) return tr("the line's history is not kept");
@@ -2108,6 +2158,32 @@ void SignallingRouteHost::step(const double real_seconds) {
 
 std::string SignallingRouteHost::command(const std::vector<std::string>& words) {
     return impl_->command(words);
+}
+
+void SignallingRouteHost::set_zones(const sg::SignallingFile& file, const bool ours, std::vector<std::string>& lines) {
+    auto& impl = *impl_;
+    impl.lights.reset();
+    std::vector<std::string> notes;
+    auto zones = sg::resolve_zones(file, impl.infra(), notes);
+    for (const auto& note : notes) lines.push_back(trf("signalling.json5: %s", note.c_str()));
+    if (zones.empty()) return;
+    if (!impl.signals || !impl.signals->dispatched()) {
+        lines.push_back(tr("signalling.json5: the route's signals are not the server's to run, the zones are left to the map"));
+        return;
+    }
+    impl.lights = std::make_unique<SignallingLights>(impl.world(), impl.line->binding, *impl.signals, std::move(zones),
+                                                     [&impl](const std::string& text) { impl.game.log_line(trf("signalling: %s", text.c_str())); });
+    if (ours)
+        for (std::size_t i = 0; i < impl.lights->zones().size(); ++i) impl.lights->set(i, true);
+    lines.push_back(impl.lights->status());
+}
+
+std::string SignallingRouteHost::light_zones(const bool ours, const std::optional<std::size_t> zone) {
+    return impl_->light_zones(ours, zone);
+}
+
+const SignallingLights* SignallingRouteHost::lights() const noexcept {
+    return impl_->lights.get();
 }
 
 const signalling::RouteLine& SignallingRouteHost::line() const noexcept {

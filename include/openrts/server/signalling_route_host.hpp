@@ -63,6 +63,7 @@ struct Explanation;
 struct GameExplanation;
 class History;
 struct RouteCorrections;
+struct SignallingFile;
 class World;
 struct RouteLine;
 namespace sim {
@@ -74,6 +75,7 @@ namespace openrts::server {
 
 class GameServer;
 class SignallingCompare;
+class SignallingLights;
 
 // Why a signal lit by the route's own script shows that (signalling/explain.hpp), with the interlocking or without it:
 // what is known of it, by its item of the track database. Nothing: no signal of it runs here.
@@ -98,6 +100,15 @@ public:
     ~SignallingRouteHost();
     SignallingRouteHost(const SignallingRouteHost&) = delete;
     SignallingRouteHost& operator=(const SignallingRouteHost&) = delete;
+
+    // The map's signalling file (signalling/signalling_file.hpp): its zones' signals are lit by the interlocking and
+    // not by the map's scripts (server/src/signalling_lights.hpp). `ours`: from now on, else the map lights them until
+    // light_zones. What is said of it goes to `lines`. Without a call everything is as it was.
+    void set_zones(const signalling::SignallingFile& file, bool ours, std::vector<std::string>& lines);
+    // Who lights them, of one zone (its number from 1) or of all: openRTS or the map. A zone with a train on it or a
+    // route set stays as it is, and the answer says why.
+    [[nodiscard]] std::string light_zones(bool ours, std::optional<std::size_t> zone);
+    [[nodiscard]] const SignallingLights* lights() const noexcept; // null: no zones
 
     // After the game's tick.
     void step(double real_seconds);

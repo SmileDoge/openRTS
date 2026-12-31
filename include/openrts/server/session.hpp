@@ -116,6 +116,9 @@ struct SessionSettings {
     // With it: the route's own signals compared with the interlocking's, the differences in a journal
     // (signalling_compare.hpp; --signalling-compare). It changes nothing of either.
     bool signalling_compare = false;
+    // With it, and with a map that has zones in its signalling file (signalling/signalling_file.hpp): who lights their
+    // signals, openRTS or the map (--signalling-lights openrts|map). A map without the file is lit by its scripts.
+    bool signalling_lights = true;
 };
 
 class ServerSession {

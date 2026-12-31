@@ -61,6 +61,7 @@ struct HistoryTrain {
 struct HistoryFaults {
     std::vector<SwitchId> no_control, run_through;
     std::vector<std::pair<SignalId, LampFault>> lamps;
+    std::vector<std::pair<SignalId, Seen>> seen;
     friend bool operator==(const HistoryFaults&, const HistoryFaults&) = default;
 };
 struct HistoryThrown { // points moved in the field in this tick
@@ -79,7 +80,7 @@ struct GameSignal {
     MastLights lights;
     std::uint8_t aspect = 0;      // its state in the route's own words (0 stop … 7 clear)
     std::uint8_t next = 0;        // the next signal's; no_next: none
-    std::uint8_t mode = 0;        // 0 manual, 1 open, 2 automatic; +4 held, +8 at the dispatcher's own pick
+    std::uint8_t mode = 0;        // 0 manual, 1 open, 2 automatic; +4 held, +8 at the dispatcher's own pick, +16 lit by the interlocking (a zone)
     std::int8_t route_set = -1;   // the way leads on by the switches; -1: not written
     std::int8_t block_state = -1; // 0 free, 1 taken, 2 a joint taken; -1: not written
     static constexpr std::uint8_t no_next = 255;

@@ -68,6 +68,8 @@ struct TextPair {
 [[nodiscard]] std::span<const TextPair> catenary_texts();
 // The map editor's signals: their letters and RTS values (text_signal_values.cpp).
 [[nodiscard]] std::span<const TextPair> signal_values_texts();
+// A map's signalling file, the zones openRTS lights (text_signalling_file.cpp).
+[[nodiscard]] std::span<const TextPair> signalling_file_texts();
 // The cases of wrong signals: the server's history, the console's windows (text_signal_cases.cpp).
 [[nodiscard]] std::span<const TextPair> signal_case_texts();
 

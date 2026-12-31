@@ -84,7 +84,8 @@ std::size_t bytes_of(const HistoryTrain& t) {
     return sizeof(HistoryInput) + (t.head.capacity() + t.tail.capacity()) * sizeof(std::uint32_t) + t.covers.capacity() * sizeof(HistoryTrain::Cover);
 }
 std::size_t bytes_of(const HistoryFaults& f) {
-    return sizeof(HistoryInput) + (f.no_control.capacity() + f.run_through.capacity()) * sizeof(SwitchId) + f.lamps.capacity() * sizeof(f.lamps[0]);
+    return sizeof(HistoryInput) + (f.no_control.capacity() + f.run_through.capacity()) * sizeof(SwitchId) + f.lamps.capacity() * sizeof(f.lamps[0]) +
+           f.seen.capacity() * sizeof(f.seen[0]);
 }
 std::size_t bytes_of(const Command& c) {
     std::size_t bytes = sizeof(HistoryInput) + c.reason.capacity() + c.actor.districts.capacity() * sizeof(c.actor.districts[0]);
@@ -233,8 +234,9 @@ void History::on_tick(const Field& field, const std::vector<Command>& commands) 
         apply(in, field_, gone);
         put(HistoryInput{now, std::move(gone)}, sizeof(HistoryInput));
     }
-    if (field.no_control != field_.faults.no_control || field.run_through != field_.faults.run_through || field.lamp_faults != field_.faults.lamps) {
-        field_.faults = {field.no_control, field.run_through, field.lamp_faults};
+    if (field.no_control != field_.faults.no_control || field.run_through != field_.faults.run_through || field.lamp_faults != field_.faults.lamps ||
+        field.seen != field_.faults.seen) {
+        field_.faults = {field.no_control, field.run_through, field.lamp_faults, field.seen};
         put(HistoryInput{now, field_.faults}, bytes_of(field_.faults));
     }
     if (!field.thrown.empty()) put(HistoryInput{now, HistoryThrown{field.thrown}}, sizeof(HistoryInput) + field.thrown.size() * sizeof(field.thrown[0]));
@@ -388,6 +390,7 @@ struct HistoryPlayer::Impl {
         given.no_control = field.faults.no_control;
         given.run_through = field.faults.run_through;
         given.lamp_faults = field.faults.lamps;
+        given.seen = field.faults.seen;
         world.tick(given, out);
         see();
         if (places_every != 0 && (world.state().tick - record.base.tick()) % places_every == 0) keep();

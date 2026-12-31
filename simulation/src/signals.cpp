@@ -1,5 +1,7 @@
 #include <openrts/simulation/signals.hpp>
 
+#include "signal_machine.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <map>
@@ -127,6 +129,8 @@ struct SignalSystem::Impl {
     std::vector<char> written;
     std::vector<std::vector<std::uint32_t>> dep_nodes, dep_junctions;
     std::vector<char> dirty, in_chain, was_in_chain, always, stale;
+    std::vector<char> lit; // by head: lit from outside (light_head), its script not run
+    std::size_t lit_count = 0;
     std::function<std::optional<ReservedWay>(const Train&)> authority;
     std::function<bool(const Train&)> player;
     std::map<std::uint32_t, SignalOverride> overrides;            // by head
@@ -455,6 +459,8 @@ static bool run_head(SignalSystem::Impl& impl, std::vector<SignalHead>& heads, c
                      std::vector<ChainNode>* chain, const std::size_t self, const formats::SignalConfig& config,
                      const Walker& walker_template) {
     auto& head = heads[index];
+    // Another answers for it: what it shows stays as it was given (light_head).
+    if (impl.lit_count != 0 && impl.lit[index]) return false;
     if (!head.script || !head.script->ok() || !head.type) return false;
     head.speed = -1.0f;
     // In a chain the mode comes from the chain (0x499948): an object's first
@@ -511,8 +517,6 @@ static bool run_head(SignalSystem::Impl& impl, std::vector<SignalHead>& heads, c
     float registers[16]{};
     float arguments[8]{};
     std::size_t argument_count = 0;
-    float immediate_a{};
-    float immediate_b{};
     const auto operand = [&](const formats::SignalOperand& o, float& immediate) -> float& {
         switch (o.kind) {
         case SignalOperandKind::local:
@@ -649,69 +653,7 @@ static bool run_head(SignalSystem::Impl& impl, std::vector<SignalHead>& heads, c
         }
     };
 
-    const auto& code = head.script->code;
-    for (std::size_t pc = 0, guard = 0; pc < code.size() && guard < 100000; ++guard) {
-        const SignalInstruction& in = code[pc];
-        switch (in.op) {
-        case SignalOp::mov:
-            read(in.b);
-            write(in.a);
-            break;
-        case SignalOp::call:
-            write(in.a);
-            break;
-        case SignalOp::jmp:
-        case SignalOp::jz:
-        case SignalOp::ret:
-            break;
-        default:
-            read(in.a);
-            read(in.b);
-            write(in.a);
-            break;
-        }
-        auto& a = operand(in.a, immediate_a);
-        const auto truncated = [](float v) { return static_cast<std::int64_t>(v); };
-        switch (in.op) {
-        case SignalOp::mov: a = operand(in.b, immediate_b); break;
-        case SignalOp::call: a = call(in.builtin); argument_count = 0; break;
-        case SignalOp::push:
-            if (argument_count < 8) arguments[argument_count++] = a;
-            break;
-        case SignalOp::jmp: pc = in.target; continue;
-        case SignalOp::jz:
-            if (registers[0] == 0.0f) {
-                pc = in.target;
-                continue;
-            }
-            break;
-        case SignalOp::cmpe: a = truncated(a) == truncated(operand(in.b, immediate_b)) ? 1.0f : 0.0f; break;
-        case SignalOp::cmpne: a = truncated(a) == truncated(operand(in.b, immediate_b)) ? 0.0f : 1.0f; break;
-        case SignalOp::cmpg: a = truncated(a) <= truncated(operand(in.b, immediate_b)) ? 0.0f : 1.0f; break;
-        case SignalOp::cmpge: a = truncated(a) < truncated(operand(in.b, immediate_b)) ? 0.0f : 1.0f; break;
-        case SignalOp::cmpl: a = truncated(a) >= truncated(operand(in.b, immediate_b)) ? 0.0f : 1.0f; break;
-        case SignalOp::cmple: a = truncated(a) > truncated(operand(in.b, immediate_b)) ? 0.0f : 1.0f; break;
-        case SignalOp::cmpef: a = a == operand(in.b, immediate_b) ? 1.0f : 0.0f; break;
-        case SignalOp::cmpnef: a = a == operand(in.b, immediate_b) ? 0.0f : 1.0f; break;
-        case SignalOp::cmpgf: a = a <= operand(in.b, immediate_b) ? 0.0f : 1.0f; break;
-        case SignalOp::cmpgef: a = a < operand(in.b, immediate_b) ? 0.0f : 1.0f; break;
-        case SignalOp::cmplf: a = a >= operand(in.b, immediate_b) ? 0.0f : 1.0f; break;
-        case SignalOp::cmplef: a = a > operand(in.b, immediate_b) ? 0.0f : 1.0f; break;
-        case SignalOp::op_and: a = (a == 0.0f || operand(in.b, immediate_b) == 0.0f) ? 0.0f : 1.0f; break;
-        case SignalOp::op_or: a = (a == 0.0f && operand(in.b, immediate_b) == 0.0f) ? 0.0f : 1.0f; break;
-        case SignalOp::op_xor: a = truncated(operand(in.b, immediate_b)) != truncated(a) ? 1.0f : 0.0f; break;
-        case SignalOp::op_not: a = a == 0.0f ? 1.0f : 0.0f; break;
-        case SignalOp::neg: a = -a; break;
-        case SignalOp::round:
-            if (a != 0.0f) {
-                const auto whole = truncated(a);
-                a = static_cast<float>(a - static_cast<float>(whole) < 0.5f ? whole : whole + 1);
-            }
-            break;
-        case SignalOp::ret: pc = code.size(); continue;
-        }
-        ++pc;
-    }
+    run_signal_code(head.script->code, registers, arguments, argument_count, operand, call, read, write);
     // Listed with what it looked at this time and not the last.
     const auto list = [&](const std::vector<std::uint32_t>& now, const std::vector<std::uint32_t>& had) {
         if (now == had) return;
@@ -1644,12 +1586,13 @@ void SignalSystem::run_unit(const std::uint32_t unit, const bool step) {
         impl.stale[h] = run_head(impl, heads_, h, &chain, 0, *config_, walker);
         impl.dirty[h] = 0;
         ++stats_.free_runs;
+        const bool lit = impl.lit_count != 0 && impl.lit[h];
         // A closed shunting signal shows its closing aspect, never the white: the scripts of the white and
         // blue ones (T_Small_WBW and its like) do not read `enabled`, they turn white wherever the switches
         // lead to a signal at red, set by nobody (testers 2026-12-26: Kuban's Староминская-Тимашевская,
         // М10 and М6 white after a cancel, М8 with the switches thrown). rts_server.exe keeps what the one
         // run gave.
-        if (closed && head.type && static_cast<int>(static_cast<std::int64_t>(head.state)) == white_aspect) {
+        if (closed && !lit && head.type && static_cast<int>(static_cast<std::int64_t>(head.state)) == white_aspect) {
             for (const auto aspect : {formats::SignalAspect::stop_and_proceed, formats::SignalAspect::stop}) {
                 if (!type_has(*head.type, static_cast<int>(aspect))) continue;
                 const auto [draw, speed] = aspect_entry(*head.type, static_cast<int>(aspect));
@@ -2147,6 +2090,13 @@ void SignalSystem::hold_aspect(const std::uint32_t unit, const formats::SignalAs
     d.pinned[unit] = pinned ? 1 : 0;
     d.held[unit] = 1;
     d.changed[unit] = 1;
+    // Lit from outside: those heads stay as they were given, the others (an indicator) go dark as the ones not
+    // chosen do below.
+    if (unit_lit(unit)) {
+        for (const auto h : d.heads[unit])
+            if (!impl_->lit[h]) heads_[h].draw_state = -1.0f;
+        return;
+    }
     // The head of the unit's lowest function whose type has it, on the way
     // the junctions are set: a signal of several heads (one per way out, by
     // their links) lights the one for the way taken, as its heads' scripts
@@ -2225,6 +2175,58 @@ void SignalSystem::hold_aspect(const std::uint32_t unit, const formats::SignalAs
             break;
         }
     }
+}
+
+void SignalSystem::light_head(const std::uint32_t head, const formats::SignalAspect aspect, const int draw_state, const float speed) {
+    auto& impl = *impl_;
+    if (head >= heads_.size() || !heads_[head].type) return;
+    auto& h = heads_[head];
+    if (impl.lit.size() != heads_.size()) impl.lit.assign(heads_.size(), char{0});
+    if (!impl.lit[head]) {
+        impl.lit[head] = 1;
+        ++impl.lit_count;
+    }
+    const auto state = static_cast<float>(static_cast<int>(aspect));
+    const auto draw = static_cast<float>(draw_state);
+    const bool other = h.state != state;
+    if (!other && h.draw_state == draw && h.speed == speed) return;
+    h.state = state;
+    h.draw_state = draw;
+    h.speed = speed;
+    if (dispatched_ && other) unit_told(head);
+}
+
+void SignalSystem::release_head(const std::uint32_t head) {
+    auto& impl = *impl_;
+    if (!head_lit(head)) return;
+    impl.lit[head] = 0;
+    --impl.lit_count;
+    impl.dirty[head] = 1;
+    if (dispatched_ && head < impl.dispatch.unit_of_head.size() && impl.dispatch.unit_of_head[head] != no_index) impl.dispatch.rerun[impl.dispatch.unit_of_head[head]] = 1;
+}
+
+bool SignalSystem::head_lit(const std::uint32_t head) const noexcept {
+    return impl_->lit_count != 0 && head < impl_->lit.size() && impl_->lit[head] != 0;
+}
+
+bool SignalSystem::unit_lit(const std::uint32_t unit) const {
+    if (impl_->lit_count == 0) return false;
+    const auto& list = unit_heads(unit);
+    return std::any_of(list.begin(), list.end(), [&](const std::uint32_t h) { return head_lit(h); });
+}
+
+// The head's state is another: its unit's aspect again, the units that look at it run at the next step (a script asks
+// the strongest or the weakest of its heads, so any of them counts), and so do the unit's own heads that have scripts.
+void SignalSystem::unit_told(const std::uint32_t head) {
+    auto& d = impl_->dispatch;
+    if (head >= d.unit_of_head.size() || d.unit_of_head[head] == no_index) return;
+    const auto unit = d.unit_of_head[head];
+    int best = 0;
+    for (const auto h : d.heads[unit])
+        if (heads_[h].type && static_cast<int>(heads_[h].type->function) == d.lowest[unit]) best = (std::max)(best, static_cast<int>(static_cast<std::int64_t>(heads_[h].state)));
+    d.aspect[unit] = best;
+    d.changed[unit] = 1;
+    d.rerun[unit] = 1;
 }
 
 void SignalSystem::set_defaults(const std::uint32_t unit, const UnitDefaults& defaults) {

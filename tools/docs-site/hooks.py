@@ -71,7 +71,7 @@ TOPICS = [
       "brakes-dll-replacement", "train-dll", "dll-vs-real", "train-displays", "savpe", "tape"]),
     ("Track, signals, traffic", "Путь, сигналы, движение",
      ["track", "paths", "signals", "signals-rts-vs-openrts", "native-signalling",
-      "native-signalling-implementation", "signalling-recordings", "traffic", "activities",
+      "native-signalling-implementation", "signalling-file", "signalling-recordings", "traffic", "activities",
       "electrification", "cargo", "passengers"]),
     ("World and graphics", "Мир и графика",
      ["world-objects", "grass", "vegetation", "animation", "weather", "sound", "shaders", "experimental-effects",

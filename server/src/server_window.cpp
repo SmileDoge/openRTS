@@ -354,6 +354,7 @@ struct StartForm {
     bool release_delay = true;       // ServerOptions::release_delay (--no-release-delay: off)
     bool signalling_route = false;   // SessionSettings::signalling_route (experimental)
     bool signalling_compare = false; // SessionSettings::signalling_compare
+    bool signalling_lights = true;   // SessionSettings::signalling_lights
     bool udp_positions = false; // ServerOptions::udp_positions (experimental)
     bool voice = true; // ServerOptions::voice
     bool record_voice = false; // SessionSettings::record_voice
@@ -416,6 +417,7 @@ struct StartForm {
                 else if (key == "release_delay") release_delay = value != "0";
                 else if (key == "signalling_route") signalling_route = value == "1";
                 else if (key == "signalling_compare") signalling_compare = value == "1";
+                else if (key == "signalling_lights") signalling_lights = value != "0";
                 else if (key == "udp_positions") udp_positions = value == "1";
                 else if (key == "voice") voice = value == "1";
                 else if (key == "record_voice") record_voice = value == "1";
@@ -439,7 +441,7 @@ struct StartForm {
             << "\nold_versions=" << (old_versions ? 1 : 0)
             << "\ndispatcher_password=" << password << "\nplaces=" << places << "\ndiscord_join=" << (discord ? 1 : 0) << "\npublic_address=" << address
             << "\nweather_dynamic=" << (weather_dynamic ? 1 : 0) << "\nfast_positions=" << (fast_positions ? 1 : 0) 
-            << "\nphysical_air=" << (physical_air ? 1 : 0) << "\nderailment=" << (derailment ? 1 : 0) << "\nrelease_delay=" << (release_delay ? 1 : 0) << "\nsignalling_route=" << (signalling_route ? 1 : 0) << "\nsignalling_compare=" << (signalling_compare ? 1 : 0)
+            << "\nphysical_air=" << (physical_air ? 1 : 0) << "\nderailment=" << (derailment ? 1 : 0) << "\nrelease_delay=" << (release_delay ? 1 : 0) << "\nsignalling_route=" << (signalling_route ? 1 : 0) << "\nsignalling_compare=" << (signalling_compare ? 1 : 0) << "\nsignalling_lights=" << (signalling_lights ? 1 : 0)
             << "\nudp_positions=" << (udp_positions ? 1 : 0) << "\nvoice=" << (voice ? 1 : 0)
             << "\nrecord_voice=" << (record_voice ? 1 : 0) << "\ntapes=" << (tapes ? 1 : 0) << "\npacket_dump=" << (packet_dump ? 1 : 0) << "\nprotocol=" << (protocol2 ? 2 : 1)
             << "\nmods=" << mods << "\nmods_watch=" << (mods_watch ? 1 : 0) << "\nnative_modules=" << (native_modules ? 1 : 0)
@@ -4518,6 +4520,15 @@ bool draw_form(StartForm& form) {
     // As --signalling-compare: it only looks at both, whichever runs the signals.
     ImGui::BeginDisabled(!form.signalling_route);
     ui::wrapped_checkbox(tr("Compare the route's signals with openRTS's and keep a journal (for testers)"), &form.signalling_compare);
+    // As --signalling-lights: who lights the signals of the zones the map's signalling.json5 names.
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(tr("The lights in the map's zones"));
+    ImGui::SameLine();
+    int lights = form.signalling_lights ? 1 : 0;
+    const char* const who[] = {tr("the map's signalling"), "openRTS"};
+    ImGui::SetNextItemWidth(std::min(ImGui::GetContentRegionAvail().x, ImGui::GetFontSize() * 14.0f));
+    if (ImGui::Combo("##signalling_lights", &lights, who, 2)) form.signalling_lights = lights == 1;
+    ImGui::TextWrapped("%s", tr("The zones are in the map's signalling.json5; without it the map lights every signal."));
     ImGui::EndDisabled();
     ImGui::TextUnformatted(tr("Script mods (their ids, by spaces)"));
     ImGui::SetNextItemWidth(-1.0f);
@@ -4632,6 +4643,7 @@ int run_server_window(SessionSettings settings, const std::vector<std::string>& 
         form.release_delay = settings.release_delay;
         form.signalling_route = form.signalling_route || settings.signalling_route;
         form.signalling_compare = form.signalling_compare || settings.signalling_compare;
+        form.signalling_lights = form.signalling_lights && settings.signalling_lights;
         form.udp_positions = settings.udp_positions;
         form.voice = settings.voice;
         form.record_voice = settings.record_voice;
@@ -4793,6 +4805,7 @@ int run_server_window(SessionSettings settings, const std::vector<std::string>& 
                 chosen.release_delay = form.release_delay;
                 chosen.signalling_route = form.signalling_route;
                 chosen.signalling_compare = form.signalling_route && form.signalling_compare;
+                chosen.signalling_lights = form.signalling_lights;
                 chosen.udp_positions = form.udp_positions;
                 chosen.voice = form.voice;
                 chosen.record_voice = form.voice && form.record_voice;

@@ -182,10 +182,11 @@ a link from `openrts_simulation`, `openrts_trainplugin` or `openrts_net` to
 
 ### Files
 
-- **`signalling.json5`**, in the route's mod (authored): the mode
-  (`rts` or `openrts`), the national profile (`cis`), the rules' variant, the sources' prints
+- **`signalling.json5`**, in the route's mod (authored): the zones whose
+  signals openRTS lights (built 2026-12-31, signalling-file.md; the plan had one mode, `rts` or
+  `openrts`, for the whole route), the national profile (`cis`), the rules' variant, the sources' prints
   (`base`: sha1 of the TDB, the world files, sigcfg), and **only the
-  author's edits**, each with `was` (the derived value it replaced). The
+  author's edits** (read and checked, of no effect yet), each with `was` (the derived value it replaced). The
   diagram's edits, the districts, the parks, the stations' names and
   numbers live here too.
 - **`signalling.derived.json5`**, written by the derivation into the user's
@@ -4412,8 +4413,8 @@ hash stay as they were on every route.
   `{object: "switch:48", kind: "column", amount: 2}` puts 48, НМI and
   ЧМIС in the columns of 50, НМII and ЧМ2С (checked with
   `openrts-signalling --edits`). But the server builds the diagrams with
-  no edits: `signalling.json5` is not read from a route's mod yet, so such
-  an edit reaches only the tool.
+  no edits: of a route's `signalling.json5` only the zones have an effect
+  yet (signalling-file.md), so such an edit reaches only the tool.
 - *Server.* The server builds the consoles' layouts
   (`signalling/route/route_line.cpp`) and sends them; a console draws what
   it gets. The new drawings and the platforms reach the consoles once the
@@ -6692,8 +6693,26 @@ stretches turned (seed 28): of the pictures that stood 2 s the same were
 rest are the route's block signals lit against the stretch's direction.
 Neither side counts as the right one.
 
-**Builds.** A route in native mode (the whole route: `signalling.json5`
-with `mode: openrts`), signals opened only by the interlocking, AB-3, AB-4,
+**Built 2026-12-31, the second step: zones.** A map's `signalling.json5`
+names stations and tracks of stretches, and the server lights their signals
+by the interlocking's aspects; the rest of the map keeps its scripts
+(signalling-file.md: the file, the borders, the switching). In place of one
+mode for a whole route: a zone may be tried on two stations, and an old map
+stays as it is.
+- *Lamps.* `server/src/signalling_lights.cpp` picks a draw state for every
+  head of a mast. The aspects and speeds for the neighbours' scripts and the
+  cabs are those the mast's own script has with the same lamps
+  (`simulation/src/signal_outcomes.cpp`).
+- *Tried on* Kuban, Novokuznetsk, Kievskij hod and Pavlovsk with the whole
+  map a zone, ten minutes of game time with trains, shunting and cancels: no
+  lamp other than the interlocking's.
+- *Not built:* single player. It has no `GameServer`, which the
+  interlocking on a route takes its trains, switches and journal from
+  (`SignallingRouteHost::start`), and the viewer does not link the server. The
+  way there: an interface of those three in place of `GameServer`, then a host
+  of it in the viewer, then the lights.
+
+**Builds** (the plan of the whole stage). A route in native mode, signals opened only by the interlocking, AB-3, AB-4,
 ALSO, stretches with directions, ALS codes by section, invitation (route and
 command), auto working, artificial release, blocks and service commands,
 the full route life without flags. Single player first (the same server

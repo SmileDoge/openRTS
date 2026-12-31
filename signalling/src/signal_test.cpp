@@ -398,6 +398,8 @@ public:
             if (const auto there = moved(to.switches, sw); there != SwitchId::none) field_.thrown.emplace_back(there, minus);
         for (const auto& [signal, fault] : field.lamp_faults)
             if (const auto there = moved(to.signals, signal); there != SignalId::none) field_.lamp_faults.emplace_back(there, fault);
+        for (const auto& [signal, seen] : field.seen)
+            if (const auto there = moved(to.signals, signal); there != SignalId::none) field_.seen.emplace_back(there, seen);
         given_.clear();
         for (std::size_t i = 0; i < commands.size(); ++i)
             if (auto there = command(commands[i])) {

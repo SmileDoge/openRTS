@@ -64,6 +64,13 @@ bool lets_past(const Infrastructure& in, const State& st, const SignalId id, con
     return inst && inst->signal_open && in.at(inst->route).kind == RouteKind::train;
 }
 
+// The next signal's by its lamps, where others light it (State::seen); open: they do not, or it says no less than ours.
+Seen seen_of(const State& st, const SignalId id) {
+    for (const auto& [signal, seen] : st.seen)
+        if (signal == id) return seen;
+    return Seen::open;
+}
+
 } // namespace
 
 // A signal's facts now.
@@ -83,6 +90,7 @@ struct SignalNow {
     [[nodiscard]] bool next_reduced() const {
         const auto n = next();
         if (n == SignalId::none) return false;
+        if (!st.seen.empty() && seen_of(st, n) == Seen::reduced) return true;
         if (!round) return table.reduces(SignalNow{table, in, st, n});
         const auto from = round->start_[ix(n)].reducing;
         // Most of the next signals are block ones, whose lights ask for no speed: nothing to look at.
@@ -122,7 +130,8 @@ struct SignalNow {
         }
         case Fact::next: {
             const auto n = next();
-            return n == SignalId::none ? 0 : lets_past(in, st, n, set_from(n)) ? 2 : 1;
+            if (n == SignalId::none) return 0;
+            return lets_past(in, st, n, set_from(n)) && (st.seen.empty() || seen_of(st, n) != Seen::closed) ? 2 : 1;
         }
         case Fact::next_reduced: return yes(next_reduced());
         case Fact::next_red_out: {

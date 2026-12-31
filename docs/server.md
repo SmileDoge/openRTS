@@ -63,6 +63,7 @@ openrts-server --route Kuban_RTS --root D:\Games\MDDRTS --port 800 --season summ
 | `--signalling-no-trainer` | the line's faults, trains and time are the server's alone (by default every console may use them) |
 | `--signalling-route` | the native interlocking on the route itself (2026-12-18, experimental, off by default): its stations' routes, switches and signals kept by the server over the game's trains ("The interlocking on the route" below; console: `signalling`) |
 | `--signalling-compare` | with `--signalling-route`: the route's own signals compared with the interlocking's, the differences in a journal (2026-12-28, off by default; "The two signallings compared" below; console: `signalling compare`) |
+| `--signalling-lights openrts\|map` | with `--signalling-route`, on a map with zones in its `signalling.json5`: who lights their signals, openRTS (the default) or the map's scripts (2026-12-31; "Zones lit by openRTS" below; console: `signalling lights`). The form's "Огни в зонах карты" the same, remembered |
 | `--command "<line>"` | a console line run at the start (repeatable) |
 | `--run <s>` | stop after so many seconds (tests); runs at the console |
 | `--no-window` | run at the console, without the window (`--route` needed) |
@@ -2015,6 +2016,21 @@ signal shows what it shows".
 Code: `signalling/src/explain.cpp`, `signalling/src/conditions.hpp`,
 `dispatch/src/why_block.cpp`, `server/src/signalling_masts.cpp`
 (`script_why`).
+
+### Zones lit by openRTS (2026-12-31)
+
+A map's `signalling.json5`, the map's own or a mod's, may name zones,
+stations and tracks of stretches, where the signals are lit by the
+interlocking and not by the map's scripts (signalling-file.md: the file, the
+borders, what the masts cannot show). Without the file nothing changes.
+Players and consoles need nothing for it: they get the lights as before.
+
+Who lights them is chosen in the start form («Огни в зонах карты»), by
+`--signalling-lights openrts|map`, or while the server runs by `signalling
+lights map|openrts [<zone>]`: only with the zone's tracks free and no route
+set there, else the answer says what is in the way.
+
+Code: `server/src/signalling_lights.cpp`.
 
 ### A wrong signal reported
 

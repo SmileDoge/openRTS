@@ -43,6 +43,7 @@ public:
         std::uint32_t head = 0;
         const Pictures* pictures = nullptr;
         float draw = -1.0f, draw_was = -1.0f; // its draw state and the one before: a script may leave it as it was
+        bool indicator = false; // a route indicator beside the mast's lenses: its letters are no lights of the mast
     };
     struct Mast {
         signalling::SignalId id = signalling::SignalId::none;
@@ -69,6 +70,8 @@ public:
     // The draw states now, the ones before them kept.
     void follow(Mast& mast) const;
     [[nodiscard]] MastLights picture(const Mast& mast) const;
+    [[nodiscard]] const signalling::World& of_world() const noexcept { return world; }
+    [[nodiscard]] signalling::CabCode code(signalling::Aspect aspect) const { return world.aspects().code(aspect); }
     // The interlocking's aspect as the mast's lamps, or as the code of a border that has none (`code`).
     [[nodiscard]] MastLights native_lights(signalling::Aspect aspect, bool code) const;
     // For the history; `inputs`: with what its script goes by (it looks along the track for it).

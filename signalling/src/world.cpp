@@ -198,6 +198,7 @@ void World::Impl::say(JournalKind kind, StationId station, std::string text, con
 }
 
 void World::Impl::field(const Field& f) {
+    st.seen = f.seen;
     place_riders(f);
     std::vector<Occupancy> occupancy(in.sections.size(), Occupancy::free);
     std::vector<TrainMark> marks;

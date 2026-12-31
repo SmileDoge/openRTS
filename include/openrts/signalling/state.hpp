@@ -89,6 +89,11 @@ inline constexpr std::size_t aspect_count = static_cast<std::size_t>(Aspect::thr
 
 enum class LampFault : std::uint8_t { none, permissive, red };
 
+// What a signal that others light shows a train that comes to it, read by its lamps: where the interlocking lights the
+// signals of a part of the line alone (signalling_file.hpp), the map's scripts light the next one past its border. The
+// interlocking has its own word of it all the same; of the two the stricter counts, and the first here is the strictest.
+enum class Seen : std::uint8_t { closed, reduced, open };
+
 struct SignalState {
     std::uint32_t rev = 0;
     Aspect shown = Aspect::red;
@@ -226,6 +231,9 @@ struct State {
     std::vector<TrainMark> trains;     // by train id
     std::map<std::pair<std::uint16_t, std::uint8_t>, std::uint32_t> responsible;
     std::vector<RoadCrossingState> road_crossings; // empty: the line has none, or whose state it is has no words for them
+    // The field's at every tick (Field::seen), by signal: not written, not in the hash and not sent; what comes of it,
+    // the lights of the signals before those, is.
+    std::vector<std::pair<SignalId, Seen>> seen;
 
     [[nodiscard]] const RouteInstance* instance(RouteInstanceId id) const;
     [[nodiscard]] RouteInstance* instance(RouteInstanceId id);

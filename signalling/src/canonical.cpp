@@ -106,6 +106,7 @@ constexpr Names<15> aspect_names{"red",   "yellow",     "two_yellow", "two_yello
                                  "invitation", "off", "yellow_flashing", "yellow_white", "green_white", "two_yellow_white", "two_yellow_flashing_white",
                                  "three_yellow"};
 constexpr Names<3> lamp_names{"none", "permissive", "red"};
+constexpr Names<3> seen_names{"closed", "reduced", "open"};
 constexpr Names<3> control_names{"nobody", "dc", "dsp"};
 constexpr Names<12> phase_names{"requested", "waiting", "locked_preliminary", "locked_full", "throwing", "open",
                                 "closed_by_train", "releasing", "cancelling", "ended", "refused", "beyond"};
@@ -122,6 +123,7 @@ constexpr const Names<3>& names_of(Occupancy) { return occupancy_names; }
 constexpr const Names<4>& names_of(Position) { return position_names; }
 constexpr const Names<15>& names_of(Aspect) { return aspect_names; }
 constexpr const Names<3>& names_of(LampFault) { return lamp_names; }
+constexpr const Names<3>& names_of(Seen) { return seen_names; }
 constexpr const Names<3>& names_of(Control) { return control_names; }
 constexpr const Names<12>& names_of(Phase) { return phase_names; }
 constexpr const Names<5>& names_of(Role) { return role_names; }
@@ -1195,10 +1197,15 @@ HistoryTrain train_from(const Value& v, HistoryPeople& people) {
 void put_faults(Ctx& c, Value& v, const HistoryFaults& f) {
     if (!f.no_control.empty()) canon::put(v, "no_control", enc(c, f.no_control));
     if (!f.run_through.empty()) canon::put(v, "run_through", enc(c, f.run_through));
-    if (f.lamps.empty()) return;
-    Value lamps = canon::object();
-    for (const auto& [signal, fault] : f.lamps) canon::put(lamps, c.in.at(signal).key, enc(c, fault));
-    canon::put(v, "lamps", std::move(lamps));
+    if (!f.lamps.empty()) {
+        Value lamps = canon::object();
+        for (const auto& [signal, fault] : f.lamps) canon::put(lamps, c.in.at(signal).key, enc(c, fault));
+        canon::put(v, "lamps", std::move(lamps));
+    }
+    if (f.seen.empty()) return;
+    Value seen = canon::object();
+    for (const auto& [signal, what] : f.seen) canon::put(seen, c.in.at(signal).key, enc(c, what));
+    canon::put(v, "seen", std::move(seen));
 }
 HistoryFaults faults_from(Ctx& c, const Value& v) {
     HistoryFaults f;
@@ -1212,6 +1219,15 @@ HistoryFaults faults_from(Ctx& c, const Value& v) {
                 continue;
             }
             dec(c, fault, f.lamps.emplace_back(signal, LampFault::none).second);
+        }
+    if (const Value* m = v.find("seen"); m && m->is_object())
+        for (const auto& [key, what] : m->members) {
+            const auto signal = c.in.signal(key);
+            if (signal == SignalId::none) {
+                c.fail(trf("«%s» is not on this line (%s)", key.c_str(), what.where().c_str()));
+                continue;
+            }
+            dec(c, what, f.seen.emplace_back(signal, Seen::closed).second);
         }
     return f;
 }

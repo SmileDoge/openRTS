@@ -61,7 +61,7 @@ constexpr const char* usage =
     "                      [--silence-limit <seconds>] [--packet-dump-keep <n>] [--proxy-protocol <address>[,<address>...]]\n"
     "                      [--native-modules] [--native-module <sha256>]...\n"
     "                      [--signalling-line <file>] [--signalling-no-trainer] [--signalling-route]\n"
-    "                      [--signalling-compare]\n"
+    "                      [--signalling-compare] [--signalling-lights openrts|map]\n"
     "  without --no-window (or --run) the server's window opens: its start form, then its map console;\n"
     "  --no-window runs it at the console (--route needed)\n"
     "  --data      where the server keeps its files (openRTS's user data folder by default)\n"
@@ -113,6 +113,8 @@ constexpr const char* usage =
     "              signals kept by the server over the game's trains (docs/server.md; console: signalling)\n"
     "  --signalling-compare  with --signalling-route: what the route's own signals show beside what the interlocking shows, the\n"
     "              differences in a journal in <data>/signalling (it changes nothing; console: signalling compare)\n"
+    "  --signalling-lights  with --signalling-route, on a map with zones in its signalling.json5 (docs/signalling-file.md): who lights\n"
+    "              their signals, openRTS (the default) or the map's scripts (console: signalling lights)\n"
     "  --autosave  every train saved as the placement autosave so often (2 minutes by default, 0 never)\n"
     "              and at the stop; the last run's kept as autosave-previous\n"
     "  --run      stop after so many seconds (tests); --command runs a console line at start\n"
@@ -265,6 +267,7 @@ int main(int argc, char** argv) {
     bool signalling_trainer = true; // --signalling-no-trainer: off
     bool signalling_route = false;  // --signalling-route
     bool signalling_compare = false; // --signalling-compare
+    bool signalling_lights = true;   // --signalling-lights openrts|map
     for (std::size_t i = 0; i < args.size(); ++i) {
         const auto& a = args[i];
         const bool has_value = i + 1 < args.size();
@@ -399,6 +402,8 @@ int main(int argc, char** argv) {
             signalling_route = true;
         } else if (a == "--signalling-compare") {
             signalling_compare = true;
+        } else if (a == "--signalling-lights" && has_value && (args[i + 1] == "map" || args[i + 1] == "openrts")) {
+            signalling_lights = args[++i] == "openrts";
         } else {
             std::cerr << usage;
             return 2;
@@ -417,6 +422,7 @@ int main(int argc, char** argv) {
                                      .signalling_line = signalling_line, .signalling_trainer = signalling_trainer,
                                      .signalling_route = signalling_route, .signalling_compare = signalling_compare};
     settings.proxy_protocol = proxy_protocol;
+    settings.signalling_lights = signalling_lights;
     // The journal from the first line on, and the crash report into it
     // (server_log.hpp): testers 2026-12-12, the server fell with many players
     // and left no trace.

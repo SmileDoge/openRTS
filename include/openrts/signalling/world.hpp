@@ -86,6 +86,9 @@ struct Field {
     // (the server's adapter).
     std::vector<std::pair<SwitchId, bool>> thrown;            // the switch, in minus
     std::vector<std::pair<SignalId, LampFault>> lamp_faults;  // every signal with a failed lamp
+    // The signals others light, as they are seen (state.hpp, Seen): those a signal of the interlocking's own looks at.
+    // None, as a rule: it lights them all, or none and only opens and closes the map's.
+    std::vector<std::pair<SignalId, Seen>> seen;
 };
 
 enum class JournalKind : std::uint8_t { event, command, refusal, alarm, responsible, bell };

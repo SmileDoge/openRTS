@@ -33,6 +33,7 @@ add_library(openrts_simulation STATIC
     src/physical_air.cpp
     src/pneumatic_devices.cpp
     src/signals.cpp
+    src/signal_outcomes.cpp
     src/crossings.cpp
     src/train_route.cpp
     src/dispatcher.cpp

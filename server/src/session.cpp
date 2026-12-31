@@ -3,6 +3,7 @@
 #include <openrts/server/signalling_host.hpp>
 #include <openrts/server/signalling_route_host.hpp>
 #include <openrts/signalling/route_corrections.hpp>
+#include <openrts/signalling/signalling_file.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -271,7 +272,20 @@ std::unique_ptr<ServerSession> ServerSession::start(SessionSettings settings, st
             const auto corrections = signalling::load_route_corrections(route.vfs(), settings.route, &lines);
             s.signalling_route_ = SignallingRouteHost::start(game, route.network(), route.signals(), route.route_database(), settings.route, settings.data, why, lines, &route.line(), &route.level_crossings(), route.speed_limit(), &corrections);
             if (!s.signalling_route_) lines.push_back(std::string(tr("error: ")) + why + tr("; the server runs without the interlocking"));
-            else if (settings.signalling_compare) lines.push_back(s.signalling_route_->compare(true));
+            else {
+                // The map's own file: whose lights the signals of its zones have.
+                std::vector<std::string> wrong;
+                if (const auto file = signalling::load_signalling_file(route.vfs(), route.route_path(), wrong)) {
+                    for (const auto& note : file->notes) lines.push_back(trf("signalling.json5: %s", note.c_str()));
+                    for (const auto& what : signalling::base_differences(file->base, signalling::signalling_base(route.vfs(), route.route_path())))
+                        lines.push_back(trf("signalling.json5: %s", what.c_str()));
+                    s.signalling_route_->set_zones(*file, settings.signalling_lights, lines);
+                } else if (!wrong.empty()) {
+                    lines.push_back(std::string(tr("error: ")) + tr("signalling.json5 is not taken, the map's signalling lights every signal:"));
+                    for (const auto& what : wrong) lines.push_back("  " + what);
+                }
+                if (settings.signalling_compare) lines.push_back(s.signalling_route_->compare(true));
+            }
         }
 #else
         lines.push_back(std::string(tr("error: ")) + tr("this build of the server has no interlocking on the route (--signalling-route)"));
@@ -958,7 +972,14 @@ std::string ServerSession::command(const std::string_view line, bool& quit) {
     }
 #ifdef OPENRTS_SERVER_SIGNALLING
     if (first == "signalling" && signalling_) return signalling_->command(words);
-    if (first == "signalling" && signalling_route_) return signalling_route_->command(words);
+    if (first == "signalling" && signalling_route_) {
+        // What a signalling file says of the map it is made for.
+        if (words.size() == 2 && core::fold_case(words[1]) == "base") {
+            const auto base = signalling::signalling_base(route_->vfs(), route_->route_path());
+            return trf("for the map's signalling.json5: base: { tdb: \"%s\", world: \"%s\", sigcfg: \"%s\" },", base.tdb.c_str(), base.world.c_str(), base.sigcfg.c_str());
+        }
+        return signalling_route_->command(words);
+    }
 #endif
     if (first == "signalling") return std::string(tr("no consoles' line on this server (--signalling-line)"));
     auto answer = run_command(*game_, *route_, line, quit);

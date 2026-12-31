@@ -8731,6 +8731,14 @@ bool GameServer::junction_locked(const std::uint32_t node) const {
     return impl_->locked.contains(node);
 }
 
+// A zone's signals show what the interlocking has (signalling_lights.hpp): an aspect picked by hand would be another
+// thing than what it goes by.
+static bool lit_by_zone(const simulation::SignalSystem& signals, const std::uint32_t unit, std::string& error) {
+    if (!signals.unit_lit(unit)) return false;
+    error = tr("this signal is lit by openRTS's signalling (a zone of the map): it opens with its route");
+    return true;
+}
+
 bool GameServer::set_signal(const std::uint32_t item, const std::optional<formats::SignalAspect> aspect, std::string& error) {
     auto& impl = *impl_;
     if (!impl.signals) {
@@ -8743,6 +8751,7 @@ bool GameServer::set_signal(const std::uint32_t item, const std::optional<format
             error = trf("no signal on item %u", static_cast<unsigned>(item));
             return false;
         }
+        if (lit_by_zone(*impl.signals, *unit, error)) return false;
         if (aspect) {
             impl.signals->hold_aspect(*unit, *aspect, true);
         } else {
@@ -8802,6 +8811,7 @@ bool GameServer::control_signal(const std::uint32_t item, const SignalAction act
         error = trf("no signal on item %u", static_cast<unsigned>(item));
         return false;
     }
+    if (lit_by_zone(*signals, *unit, error)) return false;
     switch (action) {
     case SignalAction::open: signals->set_unit_mode(*unit, simulation::UnitMode::open); break;
     case SignalAction::automatic: signals->set_unit_mode(*unit, simulation::UnitMode::automatic); break;
@@ -8834,8 +8844,12 @@ bool GameServer::set_signal_type_mode(const std::string_view type, const simulat
         error = trf("no signal of type %s", std::string(type).c_str());
         return false;
     }
-    for (const auto unit : units) signals->set_unit_mode(unit, mode);
-    count = units.size();
+    count = 0;
+    for (const auto unit : units) {
+        if (signals->unit_lit(unit)) continue; // a zone's (lit_by_zone)
+        signals->set_unit_mode(unit, mode);
+        ++count;
+    }
     return true;
 }
 
@@ -8881,6 +8895,7 @@ bool GameServer::control_signal_unit(const net::SignalControl& control, std::str
         error = trf("no signal unit %u", static_cast<unsigned>(control.unit));
         return false;
     }
+    if (lit_by_zone(*signals, control.unit, error)) return false;
     const auto mode = static_cast<int>(control.mode);
     if (mode == 1 || mode == 2) {
         signals->set_unit_mode(control.unit, mode == 1 ? simulation::UnitMode::open : simulation::UnitMode::automatic);
@@ -8899,7 +8914,8 @@ bool GameServer::restore_signal_defaults(std::string& error) {
         error = signals ? std::string(tr("the signals are not run as rts_server.exe runs them")) : std::string(tr("the route's signals did not load"));
         return false;
     }
-    for (std::uint32_t unit = 0; unit < signals->unit_count(); ++unit) signals->restore_defaults(unit);
+    for (std::uint32_t unit = 0; unit < signals->unit_count(); ++unit)
+        if (!signals->unit_lit(unit)) signals->restore_defaults(unit);
     return true;
 }
 

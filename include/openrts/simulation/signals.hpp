@@ -332,6 +332,15 @@ public:
     // dispatcher picked it. Held till its next mode (set_unit_mode,
     // restore_defaults): no script of it runs meanwhile.
     void hold_aspect(std::uint32_t unit, formats::SignalAspect aspect, bool pinned);
+    // Another answers for a head than its script (openRTS's own signalling in a zone of the route,
+    // docs/signalling-file.md): its script is not run, it shows what it is given till it is given back. Its
+    // place, its unit and all that reads it stay: the scripts of the signals before it, the trains, the cab
+    // signal, the players take its aspect, speed (m/s, -1 none) and draw state as any other
+    // head's. Its unit's mode still counts for the unit's heads that keep their scripts (a route indicator).
+    void light_head(std::uint32_t head, formats::SignalAspect aspect, int draw_state, float speed);
+    void release_head(std::uint32_t head); // back to its script, which runs at the next step
+    [[nodiscard]] bool head_lit(std::uint32_t head) const noexcept;
+    [[nodiscard]] bool unit_lit(std::uint32_t unit) const; // any head of it
     void set_defaults(std::uint32_t unit, const UnitDefaults& defaults);
     [[nodiscard]] std::optional<UnitDefaults> defaults(std::uint32_t unit) const;
     // Back to its defaults (0x41F39C); a unit without any keeps its state.
@@ -356,6 +365,7 @@ public:
 private:
     void dispatch_step(std::span<const Train* const> trains, double dt);
     void run_unit(std::uint32_t unit, bool step = false);
+    void unit_told(std::uint32_t head);
     void build_units();
     void build_chains();
     bool dispatched_ = false;

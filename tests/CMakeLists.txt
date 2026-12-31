@@ -853,6 +853,12 @@ if(TARGET openrts_signalling_sim)
     target_link_libraries(openrts_signalling_replay PRIVATE openrts_signalling_sim openrts_text)
     target_compile_definitions(openrts_signalling_replay PRIVATE OPENRTS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
     add_test(NAME openrts.signalling_replay COMMAND openrts_signalling_replay)
+    # A map's signalling file (signalling/signalling_file.hpp).
+    add_executable(openrts_signalling_file_test signalling_file_test.cpp)
+    openrts_configure_target(openrts_signalling_file_test)
+    target_link_libraries(openrts_signalling_file_test PRIVATE openrts_signalling_sim openrts_core openrts_text)
+    target_compile_definitions(openrts_signalling_file_test PRIVATE OPENRTS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+    add_test(NAME openrts.signalling_file COMMAND openrts_signalling_file_test)
     # A server's line and its consoles over a wire, in one process: the
     # seats, the mirrors against the server's state, the wire's faults.
     add_executable(openrts_signalling_net_test signalling_net_test.cpp)
@@ -989,6 +995,13 @@ if(TARGET openrts_signalling_route AND TARGET openrts_server)
     add_test(NAME openrts.signalling_compare COMMAND openrts_signalling_compare_test)
     if(OPENRTS_TEST_ROOT)
         add_test(NAME openrts.content.signalling_compare COMMAND openrts_signalling_compare_test "${OPENRTS_TEST_ROOT}")
+    endif()
+    # A zone's signals lit by the interlocking (server/src/signalling_lights.cpp), on Kuban.
+    add_executable(openrts_signalling_zone_test signalling_zone_test.cpp)
+    openrts_configure_target(openrts_signalling_zone_test)
+    target_link_libraries(openrts_signalling_zone_test PRIVATE openrts_server openrts_signalling_route openrts_signalling_sim openrts_simulation openrts_formats openrts_core openrts_text)
+    if(OPENRTS_TEST_ROOT)
+        add_test(NAME openrts.content.signalling_zone COMMAND openrts_signalling_zone_test "${OPENRTS_TEST_ROOT}")
     endif()
 endif()
 
