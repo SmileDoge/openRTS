@@ -79,6 +79,8 @@ add_library(openrts_editor STATIC
     src/scatter.cpp
     src/fill_row.cpp
     src/track_aids.cpp
+    src/track_move.cpp
+    src/track_parts.cpp
     src/fill_tools.cpp)
 openrts_configure_target(openrts_editor)
 target_link_libraries(openrts_editor PUBLIC openrts_ui openrts_mcp openrts_project openrts_route_convert openrts_track openrts_trackmap openrts_simulation openrts_assets openrts_scene openrts_platform openrts_core)

@@ -265,6 +265,10 @@ public:
     // Another part of the step (the ground a brush changed): done already,
     // its undo and redo run with the objects' (cancel() runs its undo).
     void add_to_step(std::function<void()> undo, std::function<void()> redo, std::size_t bytes);
+    // An object on the track given a new place on it in the open step
+    // together with its items (track/parts.hpp: carry_on_track): the end of
+    // the step does not move them again after it.
+    void carried(const ObjectKey& key);
     // The step ends: on the undo stack when anything changed (false: not).
     // One that puts a prefab inside itself, or past the limits of
     // scene/prefab.hpp, is undone instead: take_refusal().

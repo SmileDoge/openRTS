@@ -21,6 +21,7 @@
 #include <openrts/track/formula.hpp>
 #include <openrts/track/items.hpp>
 #include <openrts/track/network.hpp>
+#include <openrts/track/parts.hpp>
 #include <openrts/track/placements.hpp>
 #include <openrts/track/road.hpp>
 #include <openrts/track/train_paths.hpp>
@@ -733,6 +734,19 @@ namespace {
     return length;
 }
 
+// Its one part, when a track is no more than that.
+[[nodiscard]] std::optional<track::CurvePart> lone_part(const scene::Object& object) {
+    const auto* alignment = object.get<track::TrackAlignment>();
+    if (!alignment || alignment->points.size() < 3 || alignment->points.size() > 4 || object.get<track::TrackBundle>()) return std::nullopt;
+    static std::unordered_map<scene::ObjectId, std::pair<std::vector<track::AlignmentPoint>, std::optional<track::CurvePart>>> kept;
+    if (const auto it = kept.find(object.id()); it != kept.end() && it->second.first == alignment->points) return it->second.second;
+    if (kept.size() > 20000) kept.clear();
+    const auto parts = track::alignment_parts(track::plan_alignment(alignment->points));
+    const auto one = parts.size() == 1 ? std::optional(parts.front()) : std::nullopt;
+    kept[object.id()] = {alignment->points, one};
+    return one;
+}
+
 } // namespace
 
 std::string World::own_name(const scene::Object& object) {
@@ -767,7 +781,14 @@ std::string block_label(const scene::BlockShape& block) {
 
 std::string World::label(const scene::Object& object) {
     if (auto name = own_name(object); !name.empty()) return name;
-    if (drawn_track(object)) return trf("Track, %.0f m", drawn_length(object));
+    if (drawn_track(object)) {
+        // One laid in parts: a transition and an arc by their names.
+        if (const auto part = lone_part(object)) {
+            if (part->kind == track::CurvePartKind::transition) return trf("Transition, %.0f m", part->length());
+            if (part->kind == track::CurvePartKind::arc) return trf("Arc R %.0f, %.0f m", part->radius, part->length());
+        }
+        return trf("Track, %.0f m", drawn_length(object));
+    }
     if (plain_group(object)) return trf("Group, objects: %zu", object.children().size());
     if (const auto* model = object.get<scene::Model>(); model && !model->file.path.empty()) {
         const auto& path = model->file.path;
@@ -1197,6 +1218,12 @@ void World::touch(const ObjectKey& key) {
     if (const auto* a = object && key.scene.track ? object->get<track::TrackAttachment>() : nullptr)
         impl.attached_before.emplace(key,
                                      AttachedBefore{object->transform().position, object->transform().rotation, attachment_text(*a), track::spot_of(*a)});
+}
+
+void World::carried(const ObjectKey& key) {
+    const auto it = impl_->attached_before.find(key);
+    const auto* object = it != impl_->attached_before.end() ? find(key) : nullptr;
+    if (const auto* a = object ? object->get<track::TrackAttachment>() : nullptr) it->second.spot = track::spot_of(*a);
 }
 
 void World::touch_tree(const ObjectKey& key) {

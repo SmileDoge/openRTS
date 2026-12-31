@@ -309,7 +309,7 @@ void in_world() {
             check(left.ok() && std::abs(left.length - (base + 5.3 * turn)) < 0.01 && std::abs(left.sharpest - 305.3) < 0.01 && !left.fitted,
                   "one on the outside is longer: " + std::to_string(left.length) + " " + left.error);
             if (left.ok()) spaced(left, 5.3, 0.005, "outside");
-            // From the middle of the arc: no straight to start a corner from, fitted with arcs.
+            // From the middle of the arc: its rest is a corner too, not fitted.
             {
                 const auto* curved = world.find({track_key, a2});
                 const track::AlignmentShape shape(*curved->get<track::TrackAlignment>());
@@ -317,8 +317,8 @@ void in_world() {
                 check(arc.element.kind == track::ElementKind::arc, "A2's third element is its arc");
                 const auto middle = track::alignment_pose(shape, curved->transform(), arc.chainage + arc.element.length * 0.5).position;
                 const auto part = aids.beside(middle, {300.0, 100.0, 800.0}, {.gap = 4.1, .left = false});
-                check(part.ok() && part.fitted && part.deviation < 0.001 && plan_distance(part.made.origin, middle) > 4.09 && plan_distance(part.made.origin, middle) < 4.11,
-                      "from the middle of the arc: fitted, " + std::to_string(part.made.points.size()) + " points, off by " + std::to_string(part.deviation) + " "
+                check(part.ok() && !part.fitted && part.made.points.size() == 3 && part.deviation < 0.001 && plan_distance(part.made.origin, middle) > 4.09 && plan_distance(part.made.origin, middle) < 4.11,
+                      "from the middle of the arc: " + std::to_string(part.made.points.size()) + " points, off by " + std::to_string(part.deviation) + " "
                           + part.error);
                 if (part.ok()) spaced(part, 4.1, 0.002, "from the arc");
             }

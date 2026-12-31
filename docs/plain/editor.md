@@ -37,6 +37,14 @@ RTS route.
   formulas, lines of 2–4 tracks with a set spacing, a "Problems" window
   with the track's errors. The track is built into a route that trains
   run on.
+- **A curve between straights:** click two straights, set the radius, the
+  transitions and the outer rail's cant; a second track is laid beside at
+  once if you want it. The Inspector shows a curve in parts: straight,
+  transition, arc. Each can be edited apart, and the curve taken apart and
+  put together again.
+- **Move and Rotate** take track too: a joint with a neighbour parts (an
+  orange ring), and by another free end the magnet joins them again (a
+  green one).
 - **Prefabs:** several objects made one (a platform with its lamps and
   benches), placed anywhere by dragging it from "Assets". Change it once,
   and every copy changes; one copy can have changes of its own.

@@ -4861,7 +4861,8 @@ Still planned:
 **Built 2026-12-25, part 3 (the Track tool's aids: a ruler, a track
 beside, a curve between straights; players' suggestion, 2026-12-22):**
 
-- **Where:** three buttons in the Track window under its modes:
+- **Where:** three buttons in the Track window right under its modes,
+  above the library (below it until 2026-12-31, where they were not found):
   "Ruler", "Track beside", "Curve between straights". One is taken up at
   a time (a second press, another mode or Esc puts it down; Esc first
   drops what was begun). While one is, the clicks in the Edit picture
@@ -4917,7 +4918,8 @@ beside, a curve between straights; players' suggestion, 2026-12-22):**
   posts and crossings are kept by their metres from the start). The new track is one alignment from the one end to the other,
   joined to both; its heights run from the first's end to the second's,
   their grades kept at the ends (vertical curves of the Track window's
-  radius, less where there is little room); its cant is 0. Refused with
+  radius, less where there is little room); its outer rail's cant is the
+  window's, 0 unless set ("A curve in parts" below). Refused with
   the reason in the window: parallel straights, a place on a curve, one
   straight twice, a radius or transitions too long for the turn or for
   the straights, an end that is joined already. Shown before it is laid
@@ -4927,7 +4929,7 @@ beside, a curve between straights; players' suggestion, 2026-12-22):**
 - **MCP:** `track_measure` (from, to, snap; `show`: the ruler taken up
   with the two points), `track_beside` (from, to, gap, side, preview),
   `track_curve_between` (first, second, radius, transition,
-  transition_out, preview). A preview lays nothing; with the Track tool
+  transition_out, cant, in_parts, beside, beside_gap, preview). A preview lays nothing; with the Track tool
   chosen it is shown in the picture as after the clicks (Enter there
   lays it).
 - **Files:** `editor/src/track_aids.*`; `TrackTools::more_ui` (what the
@@ -4949,6 +4951,61 @@ beside, a curve between straights; players' suggestion, 2026-12-22):**
   at R 600 with transitions of 80 m between two straights 77 m and 127 m
   short of it (joined to both), then 1.94 km of second track 4.1 m
   beside (R 595.9, three points, 0.5 mm off).
+
+**Built 2026-12-31 (a curve in parts, its cant, a second track, moving
+track; players' suggestion):**
+
+- **Cant in "Curve between straights":** the field "Cant, mm". The outer
+  rail rises along the transitions and holds round the arc; the run-out
+  (mm a metre) is written beside it. The rules are the project's own for
+  alignments (`track_limits`): the greatest cant and the steepest
+  run-out; with no transitions there is nowhere for it to rise, said
+  before it is laid.
+- **The second track at once:** below, "Second track": none, left or
+  right, and the spacing in the curve. Only the sides are given where
+  both straights have free straights of a second track beside them; the
+  second arc is about the first one's centre, its radius and transitions
+  fitted to its own straights and shown. A line of several tracks
+  (`TrackBundle`) works as one straight: a curve is laid for each of its
+  tracks. All of it is one step of the undo. Once laid the window has "A
+  track beside this curve": "Track beside" with this curve taken whole.
+  The same button is on any curve's card.
+- **What a curve is made of:** the Inspector shows a drawn track's plan
+  as a strip and rows: straight, transition, arc, with their lengths,
+  radii and cant. A row (or a second click on the chosen curve in the
+  picture) chooses a part: it is lit, and its length, radius and cant are
+  edited apart. The part's start stays; the curve's end, if it moves,
+  parts from its neighbour, which is said.
+- **Taking apart and putting together:** "Take apart" makes several of
+  one alignment: straights, transitions and arcs, each an object of its
+  own joined to its neighbours. "Put together" makes one alignment of the
+  parts chosen in a row (or of the whole curve). Place, heading,
+  curvature, cant and height at the joints are the same: 0.1 mm in plan
+  and 0.05 mm of cant, else it is not done. Track objects, posts and
+  signals go to the part they stand on, their place in the world the
+  same. "Lay it in parts" in the curve's window does it as it is laid,
+  and is remembered. Old projects do not change: in the file these are
+  the same `TrackAlignment`.
+- **Move and Rotate:** the tools work with track and with the objects on
+  it as with ordinary objects (they had no arrows before). The arrows
+  stand on the track itself where it is seen. The turn is about the
+  vertical. Chosen track moves with what stands on it. A joint with a
+  neighbour not chosen parts: an orange ring at each and "Joints parted:
+  N" while dragging, and a line after; with a chosen neighbour it stays.
+  A free end that comes to another free end lands on it by the magnet (a
+  green ring, "Joints made: N"), its place and a small turn fitted; no
+  magnet with Ctrl. An object on the track moved by hand stays on the
+  track (within 10 m) with its offset. One movement is one step of the
+  undo, the joints with it.
+- **Scale** is not for track: there is one gauge. The tool's line says so.
+- **MCP:** `track_parts`, `track_part_edit`, `track_take_apart`,
+  `track_put_together`, `track_move` (objects, east, up, north, turn,
+  about, magnet).
+- **Files:** `track/parts.*` (an alignment's parts, put together and
+  taken apart without the editor), `editor/src/track_parts.*`,
+  `editor/src/track_move.*`, `editor/src/track_aids.*`.
+- **Checks:** `openrts.track_parts`, `openrts.editor_track_parts`,
+  `openrts.editor_track_aids`.
 
 **Built 2026-12-26, part 4 (roads):**
 
@@ -5441,7 +5498,9 @@ by stage 3 (when the tools edit):
 - stage 8: a brush's stroke, a row of objects, the track's aids. Built
   (2026-12-25): `scatter_state`, `scatter_stroke`, `scatter_preview`
   (part 1); `row_place` (part 2); `track_measure`, `track_beside`,
-  `track_curve_between` (part 3); `road_draw`, `road_finish`, `road_set`,
+  `track_curve_between` (part 3); `track_parts`, `track_part_edit`,
+  `track_take_apart`, `track_put_together`, `track_move` (2026-12-31, a
+  curve in parts and moving track); `road_draw`, `road_finish`, `road_set`,
   `road_list` (2026-12-26, part 4); `platform_list`, `platform_place`,
   `platform_finish`, `platform_set` (2026-12-26, part 5); `fence_list`,
   `fence_draw`, `fence_finish`, `fence_set` (2026-12-26, part 6);

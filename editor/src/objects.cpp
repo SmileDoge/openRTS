@@ -1,5 +1,8 @@
 #include "objects.hpp"
 
+#include "track_move.hpp"
+#include "track_object_common.hpp"
+
 #include "field_ui.hpp"
 #include "picture_aside.hpp"
 
@@ -86,6 +89,11 @@ std::string component_title(const std::string_view name) {
         {"Route", "Route"},
         {"RouteAnchor", "Place on the globe"},
         {"MstsWorldFile", "The .w file's other blocks"},
+        {"TrackAlignment", "Drawn track"},
+        {"TrackFormula", "Track by formulas"},
+        {"TrackBundle", "Line of several tracks"},
+        {"TrackPiece", "Track piece"},
+        {"TrackAttachment", "Its place on the track"},
     };
     for (const auto& [key, title] : titles)
         if (key == name) return tr(title);
@@ -217,6 +225,7 @@ struct ObjectsEditor::Gesture {
     std::vector<std::pair<ObjectKey, glm::mat4>> start;
     std::map<ObjectKey, scene::BlockShape> blocks; // the Scale tool's: the figures among them
     glm::mat4 pivot{1.0f};
+    bool track = false;  // the track scene's among them (TrackMove has those)
     glm::mat4 now{1.0f}; // the pivot as dragged so far (a turn comes in each frame's part)
     std::vector<ObjectKey> copied; // Shift: what was chosen, its copies are dragged
     ImGuizmo::OPERATION operation = ImGuizmo::TRANSLATE;
@@ -368,15 +377,27 @@ std::vector<ObjectKey> ObjectsEditor::movable() {
     std::vector<ObjectKey> out;
     const auto& choice = world_.choice();
     for (const auto& key : choice) {
-        if (key.scene.route || !world_.why_fixed(key).empty()) continue;
+        // (Track has no size of its own to scale.)
+        if ((key.scene.route && !(key.scene.track && track_move_ && frame_.tool != Tool::scale)) || !world_.why_fixed(key).empty()) continue;
         auto* object = world_.find(key);
-        if (!object) continue;
+        if (!object || (key.scene.track && !TrackMove::takes(*object))) continue;
         bool under = false;
         for (const scene::Object* up = object->parent(); up; up = up->parent())
             if (world_.chosen({key.scene, up->id()})) under = true;
         if (!under) out.push_back(key);
     }
-    return out;
+    return track_move_ ? TrackMove::moved_of(world_, out) : out;
+}
+
+// Where the gizmo stands for one: a track where it is seen, along it.
+std::optional<glm::mat4> ObjectsEditor::gizmo_place(const ObjectKey& key) {
+    if (key.scene.track && track_move_)
+        if (const auto at = track_move_->handle(world_, key, frame_.frame->edit_camera, frame_.snap->pivot == PivotMode::centre)) {
+            auto m = glm::mat4_cast(glm::angleAxis(static_cast<float>(at->heading), glm::vec3{0.0f, 1.0f, 0.0f}));
+            m[3] = glm::vec4{glm::vec3{at->position - objects_common::route_metres(frame_.frame->edit_camera.origin)}, 1.0f};
+            return m;
+        }
+    return scene_matrix(key);
 }
 
 // The Edit picture
@@ -540,7 +561,7 @@ void ObjectsEditor::draw_gizmo(const ImVec2 pos, const ImVec2 size, const ImGuiI
         glm::mat4 pivot{1.0f};
         const auto active = world_.active_choice();
         const ObjectKey lead = active && std::find(keys.begin(), keys.end(), *active) != keys.end() ? *active : keys.back();
-        const auto lead_matrix = scene_matrix(lead);
+        const auto lead_matrix = gizmo_place(lead);
         if (!lead_matrix) return;
         // Without its scale: the gizmo's handles keep their size.
         for (int k = 0; k < 3; ++k) pivot[k] = glm::vec4{glm::normalize(glm::vec3{(*lead_matrix)[k]}), 0.0f};
@@ -548,7 +569,7 @@ void ObjectsEditor::draw_gizmo(const ImVec2 pos, const ImVec2 size, const ImGuiI
         if (snap.pivot == PivotMode::centre && keys.size() > 1) {
             glm::vec3 centre{0.0f};
             for (const auto& key : keys)
-                if (const auto m = scene_matrix(key)) centre += glm::vec3{(*m)[3]};
+                if (const auto m = gizmo_place(key)) centre += glm::vec3{(*m)[3]};
             pivot[3] = glm::vec4{centre / static_cast<float>(keys.size()), 1.0f};
         }
         if (snap.space == Space::world && operation != ImGuizmo::SCALE) {
@@ -556,6 +577,9 @@ void ObjectsEditor::draw_gizmo(const ImVec2 pos, const ImVec2 size, const ImGuiI
             pivot = glm::mat4{1.0f};
             pivot[3] = at;
         }
+        // Track turns about the vertical alone.
+        if (frame_.tool == Tool::rotate && std::any_of(keys.begin(), keys.end(), [](const ObjectKey& key) { return key.scene.track; }))
+            operation = ImGuizmo::ROTATE_Y;
         gesture_ = std::make_unique<Gesture>();
         gesture_->pivot = gesture_->now = pivot;
         gesture_->operation = operation;
@@ -592,11 +616,16 @@ void ObjectsEditor::draw_gizmo(const ImVec2 pos, const ImVec2 size, const ImGuiI
     ImGuizmo::PopID();
     if (!using_now) {
         if (was_using && !gizmo_cancelled_) {
+            if (track_move_ && track_move_->going())
+                if (const auto ends = track_move_->finish(world_); ends.parted + ends.joined > 0)
+                    ui::look::toast(ends.parted > 0 ? ui::look::Icon::warning : ui::look::Icon::check, TrackMove::words(ends),
+                                    ends.parted > 0 ? ui::look::Tone::warn : ui::look::Tone::good, 4.0f, "track_joints");
             world_.commit(!gesture_->copied.empty() ? tr("Duplicate") : operation == ImGuizmo::TRANSLATE ? tr("Move") : operation == ImGuizmo::SCALE ? tr("Scale") : tr("Turn"));
             scroll_to_ = world_.active_choice();
         }
         gizmo_cancelled_ = false;
         gesture_.reset();
+        if (track_move_) track_move_->drop();
         return;
     }
     if (gizmo_cancelled_) return;
@@ -606,10 +635,12 @@ void ObjectsEditor::draw_gizmo(const ImVec2 pos, const ImVec2 size, const ImGuiI
             const std::vector<ObjectKey> chosen(world_.choice().begin(), world_.choice().end());
             if (!world_.duplicate(movable(), false).empty()) gesture_->copied = chosen;
         }
-        for (const auto& key : movable()) {
+        const auto keys = movable();
+        gesture_->track = track_move_ && track_move_->begin(world_, keys);
+        for (const auto& key : keys) {
             const auto m = scene_matrix(key);
             if (!m) continue;
-            world_.touch_tree(key);
+            if (!key.scene.track) world_.touch_tree(key);
             gesture_->start.emplace_back(key, *m);
             if (const auto* block = operation == ImGuizmo::SCALE ? world_.find(key)->get<scene::Block>() : nullptr) gesture_->blocks.emplace(key, *block);
         }
@@ -619,8 +650,23 @@ void ObjectsEditor::draw_gizmo(const ImVec2 pos, const ImVec2 size, const ImGuiI
         }
     }
     // The whole change since the start, applied to each from its start.
-    const glm::mat4 change = place * glm::inverse(gesture_->pivot);
+    glm::mat4 change = place * glm::inverse(gesture_->pivot);
+    // Track in the route's metres, exactly; the others then as it went.
+    if (gesture_->track) {
+        const glm::dvec3 origin = objects_common::route_metres(camera.origin);
+        const glm::dvec3 from{gesture_->pivot[3]}, to{place[3]};
+        const glm::dvec3 way = glm::dvec3{glm::vec3{change * glm::vec4{0.0f, 0.0f, 1.0f, 0.0f}}};
+        // (To a tenth of a millimetre: the gizmo's floats are not the numbers meant.)
+        const TrackMove::Motion wanted{from + origin, glm::round((to - from) * 1e4) / 1e4, operation == ImGuizmo::TRANSLATE ? 0.0 : std::atan2(way.x, way.z)};
+        const double near = glm::length(glm::dvec3{to} - glm::dvec3{camera.eye}) * 2.0 * std::tan(camera.fov * 0.5) / size.y;
+        const auto done = track_move_->put(world_, wanted, io.KeyCtrl ? std::nullopt : std::optional(near));
+        change = glm::mat4_cast(glm::angleAxis(static_cast<float>(done.turn), glm::vec3{0.0f, 1.0f, 0.0f}));
+        const glm::vec3 about{from};
+        change[3] = glm::vec4{about + glm::vec3{done.by} - glm::vec3{change * glm::vec4{about, 0.0f}}, 1.0f};
+        track_move_->draw(camera, pos, size);
+    }
     for (const auto& [key, start] : gesture_->start) {
+        if (key.scene.track) continue;
         glm::mat4 m = change * start;
         if (operation == ImGuizmo::SCALE && snap.space == Space::local) {
             // Scaled in its own axes: the pivot's scale on each.
@@ -1145,6 +1191,7 @@ void ObjectsEditor::inspector() {
                 options.changed = [&](const reflect::Member& member) { return own_change(type->name, member.name) != nullptr; };
                 options.take_back = [&](const reflect::Member& member) { take_back = *own_change(type->name, member.name); };
             }
+            if (type->name == "TrackAlignment" && track_ui_ && !any_fixed && keys.front().scene.track) track_ui_();
             if (type->name == "TrackSignal" && signal_ui_ && objects.size() == 1 && !any_fixed && keys.front().scene.track) signal_ui_(keys.front());
             if (type->name == "Block" && figures_.fields) {
                 // (What this copy has of its own: its size and its faces together.)

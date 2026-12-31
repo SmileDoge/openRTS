@@ -1980,6 +1980,11 @@ if(TARGET openrts_editor)
     target_link_libraries(openrts_editor_track_aids_test PRIVATE openrts_editor openrts_track openrts_project openrts_assets openrts_formats openrts_scene openrts_core)
     target_include_directories(openrts_editor_track_aids_test PRIVATE ${PROJECT_SOURCE_DIR}/editor/src)
     add_test(NAME openrts.editor_track_aids COMMAND openrts_editor_track_aids_test)
+    add_executable(openrts_editor_track_parts_test editor_track_parts_test.cpp)
+    openrts_configure_target(openrts_editor_track_parts_test)
+    target_link_libraries(openrts_editor_track_parts_test PRIVATE openrts_editor openrts_track openrts_project openrts_assets openrts_formats openrts_scene openrts_core)
+    target_include_directories(openrts_editor_track_parts_test PRIVATE ${PROJECT_SOURCE_DIR}/editor/src)
+    add_test(NAME openrts.editor_track_parts COMMAND openrts_editor_track_parts_test)
 endif()
 
 add_executable(openrts_moving_cars_test moving_cars_test.cpp)
@@ -2033,6 +2038,11 @@ endif()
 
 # The track's model (docs/editor.md stage 4): clothoids, alignments,
 # pieces, the components' files; the installed routes' track as the scene.
+add_executable(openrts_track_parts_test track_parts_test.cpp)
+openrts_configure_target(openrts_track_parts_test)
+target_link_libraries(openrts_track_parts_test PRIVATE openrts_track openrts_scene openrts_core)
+add_test(NAME openrts.track_parts COMMAND openrts_track_parts_test)
+
 add_executable(openrts_track_model_test track_model_test.cpp)
 openrts_configure_target(openrts_track_model_test)
 target_link_libraries(openrts_track_model_test PRIVATE openrts_track openrts_text)

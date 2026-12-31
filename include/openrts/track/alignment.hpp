@@ -48,6 +48,7 @@ struct AlignmentElement {
     PlanPose start;
     double cant_start = 0.0;
     double cant_end = 0.0;
+    std::size_t point = 0; // of the points given: the one whose curve it is, a straight's the one it runs to
 };
 
 struct AlignmentPlan {

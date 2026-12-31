@@ -21,6 +21,8 @@
 #include "track_object_tools.hpp"
 #include "track_tools.hpp"
 #include "track_aids.hpp"
+#include "track_move.hpp"
+#include "track_parts.hpp"
 #include "project_work.hpp"
 #include "start_screen.hpp"
 
@@ -371,6 +373,8 @@ struct Host::Impl {
     TrackTools track;
     // Its aids: the ruler, a track beside, a curve between straights.
     TrackAids track_aids{track};
+    TrackParts track_parts;
+    TrackMove track_move;
     // Objects on the track (stage 5): signals.
     TrackObjectTools track_objects{track};
     // Filling the map (stage 8): the scatter brush, rows of objects.
@@ -1173,6 +1177,8 @@ struct Host::Impl {
         terrain.add_tools(*endpoint);
         track.add_tools(*endpoint);
         track_aids.add_tools(*endpoint);
+        track_parts.add_tools(*endpoint);
+        track_move.add_tools(*endpoint, objects.world());
         track_objects.add_tools(*endpoint);
         fill.add_tools(*endpoint);
         track_ground.add_tools(*endpoint);
@@ -2455,6 +2461,7 @@ struct Host::Impl {
             terrain.draw_in_picture(at, size, game_hovered);
             track.draw_in_picture(at, size, game_hovered && !track_aids.armed());
             track_aids.draw_in_picture(at, size, game_hovered);
+            if (!track_aids.armed()) track_parts.draw_in_picture(at, size);
             track_objects.draw_in_picture(at, size, game_hovered);
             fill.draw_in_picture(at, size, game_hovered);
             track_ground.draw_in_picture(at, size);
@@ -2548,12 +2555,13 @@ struct Host::Impl {
         // Not in a strip of a picture (a large window docked under it).
         if (index >= std::size(tool_names) || size.y < look::px(64.0f)) return at.y + size.y;
         std::string words;
-        if (tool == Tool::track) words = track.status();
+        if (tool == Tool::track) words = track_aids.armed() ? track_aids.status() : track.status();
         else if (tool == Tool::track_objects) words = track_objects.status();
         else if (tool == Tool::terrain) words = terrain.tool_line();
         else if (tool == Tool::fill) words = fill.tool_line();
         else if (blocks.placing()) words = blocks.status();
         else if (tool == Tool::block) words = block_edit.tool_line();
+        else if (const auto of_track = track_move.tool_line(objects.world(), tool); !of_track.empty()) words = of_track;
         else if ((tool == Tool::select || tool == Tool::scale) && blocks.has_handles()) words = tr("Drag a small square: its size; one more click chooses a face");
         else if (tool == Tool::select && signalling.checking()) words = tr("Click a signal, then the track: on the map or on the diagram.");
         if (words.empty() && index < std::size(tool_hints)) words = tr(tool_hints[index]);
@@ -3302,6 +3310,19 @@ Host::Host(Options options) : impl_(std::make_unique<Impl>()) {
         else impl->project.build();
     });
     impl_->track.ground_ui = [impl = impl_.get()] { impl->track_ground.draw_ui(); };
+    impl_->track.parts_ui = [impl = impl_.get()] {
+        if (!impl->track_parts.has_ui()) return;
+        ImGui::Separator();
+        if (ImGui::CollapsingHeader(tr("Straights and curves"), ImGuiTreeNodeFlags_DefaultOpen)) impl->track_parts.ui();
+    };
+    impl_->track_parts.beside = [impl = impl_.get()](const ObjectKey& key) {
+        impl->choose_tool(Tool::track);
+        impl->track.open_window();
+        impl->track_aids.beside_of({key});
+    };
+    impl_->track_move.set_magnet(&impl_->track.magnet);
+    impl_->objects.set_track_move(&impl_->track_move);
+    impl_->objects.set_track_ui([impl = impl_.get()] { impl->track_parts.ui(); });
     impl_->materials.set_onto_figure([impl = impl_.get()](const ObjectKey& key, const float x, const float y, const bool whole, const std::string& material, const bool drop) {
         return impl->blocks.material_over(key, x, y, whole, material, drop);
     });
@@ -3328,7 +3349,11 @@ Host::Host(Options options) : impl_(std::make_unique<Impl>()) {
                 if (impl->tab != Tab::edit) impl->wanted_tab = Tab::edit;
                 return true;
             },
-        .clicked_again = [impl = impl_.get()](const ObjectKey& key, const float x, const float y) { impl->blocks.clicked_again(key, x, y); },
+        .clicked_again =
+            [impl = impl_.get()](const ObjectKey& key, const float x, const float y) {
+                impl->blocks.clicked_again(key, x, y);
+                impl->track_parts.clicked_again(key, x, y);
+            },
         .has_handles = [impl = impl_.get()] { return impl->blocks.has_handles(); },
     });
     impl_->objects.set_signal_ui([impl = impl_.get()](const ObjectKey& signal) { impl->signalling.inspector_ui(signal); });
@@ -3443,6 +3468,7 @@ void Host::begin_frame(const FrameState& state) {
                        .ground_height = [&impl](const double x, const double z) { return impl.terrain.tiles().height({x, z}); },
                        .installation = impl.project.installation(),
                        .output = impl.project.project() ? impl.project.output() : std::filesystem::path()});
+    impl.track_parts.update({.frame = &impl.frame, .world = &impl.objects.world(), .tab = impl.tab, .tool = impl.tool});
     impl.track_aids.update({.frame = &impl.frame, .bridge = &impl.bridge, .world = &impl.objects.world(), .tab = impl.tab, .tool = impl.tool, .terrain = &impl.terrain});
     impl.track_objects.update({.frame = &impl.frame,
                                .bridge = &impl.bridge,

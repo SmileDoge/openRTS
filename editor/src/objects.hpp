@@ -45,6 +45,8 @@ struct ObjectsFrame {
 // A component type's name as the Inspector shows it.
 [[nodiscard]] std::string component_title(std::string_view name);
 
+class TrackMove;
+
 class ObjectsEditor {
 public:
     ObjectsEditor();
@@ -102,6 +104,10 @@ public:
     bool save(std::string& error);
     // A signal's own rows over its component's fields (the host's: its letter, its purpose in the signalling).
     void set_signal_ui(std::function<void(const ObjectKey&)> draw) { signal_ui_ = std::move(draw); }
+    // A drawn track's own rows over its component's fields (track_parts.hpp), one or several chosen.
+    void set_track_ui(std::function<void()> draw) { track_ui_ = std::move(draw); }
+    // The track scene's objects under the gizmo (track_move.hpp).
+    void set_track_move(TrackMove* move) noexcept { track_move_ = move; }
     // The figures' part of it (the host's: block_tools.hpp): their fields in
     // place of the component's own (the edit's name for the undo, "" none);
     // their menu, true when one was taken; a click on one chosen already,
@@ -151,6 +157,8 @@ private:
     bool has_mouse_ = false;
     std::function<void()> saved_;
     std::function<void(const ObjectKey&)> signal_ui_;
+    std::function<void()> track_ui_;
+    TrackMove* track_move_ = nullptr;
     Figures figures_;
     std::string edited_; // the fields' step's name, by who drew them ("": the usual one)
     std::function<bool(std::string&)> also_save_;
@@ -198,6 +206,7 @@ private:
 
     [[nodiscard]] std::vector<ObjectKey> movable() ;
     [[nodiscard]] std::optional<glm::mat4> scene_matrix(const ObjectKey& key);
+    [[nodiscard]] std::optional<glm::mat4> gizmo_place(const ObjectKey& key);
     [[nodiscard]] std::optional<RoutePose> pose_from_scene(const glm::mat4& m) const;
     [[nodiscard]] glm::vec3 to_scene(const RoutePose& pose) const;
     [[nodiscard]] std::optional<RoutePose> under_cursor() const;
