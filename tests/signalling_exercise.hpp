@@ -58,6 +58,8 @@ struct Result {
     server::SignallingCompare::Totals totals;
     std::size_t trains = 0, set = 0, shunting = 0, cancelled = 0, turned = 0, turns = 0, used = 0;
     double step_ms = 0.0, step_ms_max = 0.0, seconds = 0.0;
+    double run_km = 0.0;                          // the trains' together
+    std::vector<std::pair<std::uint32_t, double>> stand; // by train: how long it has stood at the end, s; those that stand
 };
 
 // The exercise: freight trains the server runs along the stretches, the automation letting them on,
@@ -152,6 +154,7 @@ inline Result exercise(const std::filesystem::path& root, const std::string& rou
     double now = 0.0, next_work = 5.0, next_mark = 5.0;
     const sg::Actor server_actor{0, 0, sg::Role::server, {}};
     const auto table = in.table_routes();
+    std::map<std::uint32_t, double> stands; // since when
     while (now < until) {
         now += 0.05;
         game.tick(now);
@@ -209,6 +212,11 @@ inline Result exercise(const std::filesystem::path& root, const std::string& rou
         }
         if (now >= next_mark) {
             next_mark += 5.0;
+            for (const auto& train : game.train_places()) {
+                result.run_km += train.speed * 5.0 / 1000.0;
+                if (train.speed > 0.1) stands.erase(train.number);
+                else stands.try_emplace(train.number, now);
+            }
             std::uint64_t h = 0;
             for (const auto& head : signals.heads()) {
                 h = mix(h, static_cast<std::uint64_t>(static_cast<std::int64_t>(head.state)));
@@ -219,6 +227,7 @@ inline Result exercise(const std::filesystem::path& root, const std::string& rou
         }
     }
     result.used = used.size();
+    for (const auto& [train, since] : stands) result.stand.emplace_back(train, now - since);
     result.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
     std::tie(result.step_ms, result.step_ms_max) = host->step_ms();
     if (const auto* c = host->comparison()) {
@@ -236,6 +245,9 @@ inline void print(const Result& r, const std::string& name) {
     std::cout << "signalling exercise: " << name << ": trains " << r.trains << ", train routes asked " << r.set << ", shunting " << r.shunting << ", cancels "
               << r.cancelled << ", stretches asked to turn " << r.turned << "; routes trains ran over " << r.used << ", stretches turned " << r.turns << "; ran in " << r.seconds << " s; the host's step " << r.step_ms << " ms, the longest "
               << r.step_ms_max << " ms\n";
+    std::cout << "the trains ran " << r.run_km << " km together; standing at the end:";
+    for (const auto& [number, seconds] : r.stand) std::cout << ' ' << number << " (" << static_cast<int>(seconds) << " s)";
+    std::cout << '\n';
     // One number for every signal head and the interlocking's state all the way: two programs' runs of one seed are told apart by it.
     std::uint64_t h = 1469598103934665603ull;
     for (const auto& mark : r.marks)

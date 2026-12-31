@@ -8,7 +8,9 @@
 //   { trap_switches: { "<station>": ["<tile x>,<tile z>,<uid>"] },
 //     ordinary_switches: { "<station>": ["<tile x>,<tile z>,<uid>"] },
 //     semi_automatic_block: ["<station> — <station>"],
-//     automatic_block: ["<station> — <station>"] }
+//     automatic_block: ["<station> — <station>"],
+//     four_aspect_block: ["<station> — <station>"],
+//     three_aspect_block: ["<station> — <station>"] }
 //
 // A trap switch («сбрасывающая стрелка», «улавливающий тупик»): its normal
 // position leads into a short dead end, away from the main tracks. The map has
@@ -20,7 +22,8 @@
 //
 // A stretch's block, automatic or semi-automatic, is found by the masts between
 // the stations (route_infrastructure.cpp, semi_automatic); the file has the last
-// word on one the masts do not tell.
+// word on one the masts do not tell. So is a block of four aspects told from one of
+// three (four_aspects there; RouteBuildOptions::four_aspects turns such blocks on).
 
 #include <openrts/signalling/derive_stations.hpp>
 
@@ -47,9 +50,11 @@ struct RouteCorrections {
     std::map<std::string, std::vector<Place>> ordinary_switches; // not trap ones, whatever the rule says
     std::vector<std::string> semi_automatic_block; // the stretches, "Сосновка — Берёзово"
     std::vector<std::string> automatic_block;
+    std::vector<std::string> four_aspect_block, three_aspect_block;
     std::string hash; // of the file's text; empty: no file
     [[nodiscard]] bool empty() const noexcept {
-        return trap_switches.empty() && ordinary_switches.empty() && semi_automatic_block.empty() && automatic_block.empty();
+        return trap_switches.empty() && ordinary_switches.empty() && semi_automatic_block.empty() && automatic_block.empty() &&
+               four_aspect_block.empty() && three_aspect_block.empty();
     }
 };
 

@@ -1359,7 +1359,8 @@ void test_old_console(const std::shared_ptr<const sim::Line>& line) {
           "the nearest aspects an older console knows");
     for (int a = 0; a <= static_cast<int>(Aspect::off); ++a)
         check(for_level(1, static_cast<Aspect>(a)) == static_cast<Aspect>(a), "an aspect it knows stays");
-    for (int a = 0; a <= static_cast<int>(Aspect::three_yellow); ++a) {
+    check(for_level(11, Aspect::yellow_green) == Aspect::green, "a console before rules 28 is shown the green two free blocks were");
+    for (int a = 0; a < static_cast<int>(aspect_count); ++a) {
         check(for_level(console_level, static_cast<Aspect>(a)) == static_cast<Aspect>(a), "this program's console gets every aspect as it is");
         check(for_level(1, static_cast<Aspect>(a)) <= Aspect::off, "an older console gets one of its nine");
         check(train_aspect(static_cast<Aspect>(a)) == train_aspect(for_level(1, static_cast<Aspect>(a))), "open stays open, closed stays closed");
@@ -1386,8 +1387,8 @@ void test_old_console(const std::shared_ptr<const sim::Line>& line) {
         for_level(5, sends);
         check(sends[0].code == ReasonCode::not_your_station && sends[0].subject == ref(StationId{2}), "and «not your station» for a direction asked by the station that sends");
         for_level(console_level, today);
-        check(today[0].code == ReasonCode::invitation_no_light && console_level == 11, "this program's console gets it as it is");
-        check(wire::join_level(wire::join_text(2)) == 2 && wire::join_level(wire::join_text()) == console_level && state_level == 11,
+        check(today[0].code == ReasonCode::invitation_no_light && console_level == 12, "this program's console gets it as it is");
+        check(wire::join_level(wire::join_text(2)) == 2 && wire::join_level(wire::join_text()) == console_level && state_level == 12,
               "a console says its level; the state's words are whole from level 7");
         // Level 5 has no compound routes: neither the reason nor the route a reason is about.
         std::vector<Reason> compound{Reason{ReasonCode::compound_off, ref(StationId{0}), {}, -1, false}, Reason{ReasonCode::section_occupied, ref(SectionId{1}), {}, -1, true, RouteId{3}}};

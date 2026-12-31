@@ -330,7 +330,9 @@ public:
 //   10 rules 25: when a trap switch goes back by itself (SwitchState::return_at);
 //   11 rules 27: the semi-automatic block's state (StretchTrackState::block), its
 //      signals (SendBlockSignal) and reasons; the cases (case_file.hpp), asked for by
-//      the console: an older one never asks, nothing of the state is of them.
+//      the console: an older one never asks, nothing of the state is of them;
+//   12 rules 28: the reasons of the flank switches and of the joints that do not
+//      clear. An older console has the same said of a switch or a section.
 // To a console of an older level the server writes the nearest of what that
 // console knows, in the state, in its changes and in the hash it checks its
 // copy against: such a console works as it did, without the new words. (A
@@ -338,13 +340,13 @@ public:
 // again without end.) A new word of the wire raises the level. A server says
 // its own in its answer to a seat (Hello::level): of an older one a console
 // asks nothing it has no words for.
-inline constexpr int console_level = 11;
+inline constexpr int console_level = 12;
 // The level the state's words are all known from (the aspects of levels 2 and
 // 7, a route's source of level 4, the compound routes of level 6, the level
 // crossings of level 9, the trap switches' time of level 10, the semi-automatic
-// block of level 11): a console of it or above gets the state, its changes and
+// block of level 11, a waiting route's reason of level 12): a console of it or above gets the state, its changes and
 // its hash as they are.
-inline constexpr int state_level = 11;
+inline constexpr int state_level = 12;
 [[nodiscard]] Aspect for_level(int level, Aspect aspect) noexcept;
 void for_level(int level, State& state);
 void for_level(int level, Changes& changes);

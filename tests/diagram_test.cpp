@@ -308,6 +308,10 @@ int main() {
         aspect_lenses(Aspect::three_yellow, "ЖЖКЖ", lit, flashing);
         check(lit == std::set<int>{0, 1, 3} && flashing.empty(), "three yellows light the three yellow lenses, steady");
         lit.clear();
+        check(aspect_from("YG") == Aspect::yellow_green, "a scene names the yellow and the green «YG»");
+        aspect_lenses(Aspect::yellow_green, "ЖКЗБ", lit, flashing);
+        check(lit == std::set<int>{0, 2} && flashing.empty(), "a yellow and a green light their two lenses, steady");
+        lit.clear();
         aspect_lenses(Aspect::two_yellow, "ЖЖКЖ", lit, flashing);
         check(lit.size() == 2 && !lit.contains(2), "two yellows light two of them");
         lit.clear();

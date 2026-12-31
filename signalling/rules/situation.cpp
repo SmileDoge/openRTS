@@ -97,6 +97,12 @@ struct SignalNow {
         return ((from & AspectTable::Tree::leaf) != 0 ? from & ~AspectTable::Tree::leaf : table.reducing_.answer(SignalNow{table, in, st, n, round}, from)) == 2;
     }
 
+    // Of a four-aspect block's masts alone, so by all the questions there are.
+    [[nodiscard]] bool next_last() const {
+        const auto n = next();
+        return n != SignalId::none && table.last(SignalNow{table, in, st, n, round});
+    }
+
     [[nodiscard]] const Route* route() const { return inst && inst->signal_open ? &in.at(inst->route) : nullptr; }
     [[nodiscard]] SignalId next() const {
         if (s.kind == SignalKind::block) return s.block_next;
@@ -138,6 +144,8 @@ struct SignalNow {
             const auto n = next();
             return yes(n != SignalId::none && in.at(n).kind == SignalKind::block && !in.at(n).als_only && st.signals[ix(n)].fault == LampFault::red);
         }
+        case Fact::four_aspect: return yes(s.four_aspect);
+        case Fact::next_last: return yes(next_last());
         default: return mast_fact(s, f);
         }
     }

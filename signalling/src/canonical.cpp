@@ -102,9 +102,9 @@ namespace {
 template <std::size_t N> using Names = std::array<std::string_view, N>;
 constexpr Names<3> occupancy_names{"free", "occupied", "unknown"};
 constexpr Names<4> position_names{"plus", "minus", "moving", "lost"};
-constexpr Names<15> aspect_names{"red",   "yellow",     "two_yellow", "two_yellow_flashing", "green",        "white",       "blue",
+constexpr Names<aspect_count> aspect_names{"red",   "yellow",     "two_yellow", "two_yellow_flashing", "green",        "white",       "blue",
                                  "invitation", "off", "yellow_flashing", "yellow_white", "green_white", "two_yellow_white", "two_yellow_flashing_white",
-                                 "three_yellow"};
+                                 "three_yellow", "yellow_green"};
 constexpr Names<3> lamp_names{"none", "permissive", "red"};
 constexpr Names<3> seen_names{"closed", "reduced", "open"};
 constexpr Names<3> control_names{"nobody", "dc", "dsp"};
@@ -121,7 +121,7 @@ constexpr const Names<5>& names_of(LineBlock) { return line_block_names; }
 constexpr const Names<5>& names_of(BlockSignal) { return block_signal_names; }
 constexpr const Names<3>& names_of(Occupancy) { return occupancy_names; }
 constexpr const Names<4>& names_of(Position) { return position_names; }
-constexpr const Names<15>& names_of(Aspect) { return aspect_names; }
+constexpr const Names<aspect_count>& names_of(Aspect) { return aspect_names; }
 constexpr const Names<3>& names_of(LampFault) { return lamp_names; }
 constexpr const Names<3>& names_of(Seen) { return seen_names; }
 constexpr const Names<3>& names_of(Control) { return control_names; }

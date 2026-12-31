@@ -592,7 +592,7 @@ void test_aspects(const std::shared_ptr<const sim::Line>& line) {
     {
         // The names of the new aspects are written and read.
         for (const auto a : {Aspect::yellow_flashing, Aspect::yellow_white, Aspect::green_white, Aspect::two_yellow_white, Aspect::two_yellow_flashing_white,
-                             Aspect::three_yellow}) {
+                             Aspect::three_yellow, Aspect::yellow_green}) {
             check(train_aspect(a), "a train goes by aspect " + name(a));
         }
         check(!train_aspect(Aspect::invitation) && !train_aspect(Aspect::white), "the invitation and the shunting white are no train aspects");
@@ -4195,7 +4195,7 @@ void test_three_yellows(const std::shared_ptr<const sim::Line>& plain) {
         check(rig.shown("Н") == Aspect::two_yellow, "onto a track the mark does not name: two yellows, a route signal at its end or not");
     }
     // The consoles by their level: before level 7 two yellows, every digest right.
-    check(state_level == 11 && for_level(6, Aspect::three_yellow) == Aspect::two_yellow && for_level(1, Aspect::three_yellow) == Aspect::two_yellow &&
+    check(state_level == 12 && for_level(6, Aspect::three_yellow) == Aspect::two_yellow && for_level(1, Aspect::three_yellow) == Aspect::two_yellow &&
               for_level(7, Aspect::three_yellow) == Aspect::three_yellow,
           "the three yellows are words of level 7");
     for (const int level : {1, 5, 6, console_level}) {

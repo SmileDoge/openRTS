@@ -90,7 +90,7 @@ struct LineStretchTrack {
     int normal_dir = +1;                // its usual one; set the other way, the arrow is amber
     std::set<int> occupied;             // block sections occupied with no train known, from the left, 0…
     std::vector<LineBlockTrain> trains; // the trains on it; each occupies its block section
-    // The block signals' lights at the joints 1…blocks-1 from the left: "green", "yellow", "red", "off".
+    // The block signals' lights at the joints 1…blocks-1 from the left: "green", "yellow", "yellow_green", "red", "off".
     // Empty: worked out from the occupancy as a three-aspect automatic block.
     std::vector<std::string> lamps;
     std::string change;  // a change of direction asked for, in words (written under the stretch); empty: none

@@ -229,6 +229,12 @@ std::string Work::said(const Condition& c) const {
         if (const auto* train = st.train_in(static_cast<SectionId>(r.subject.id))) return trf("the first block section %s is occupied (train %s)", name(r.subject).c_str(), train->number.c_str());
     if (r.code == ReasonCode::release_running && st.sections[r.subject.id].release_at != 0)
         return trf("section %s is being released artificially, %s left", name(r.subject).c_str(), left(st.sections[r.subject.id].release_at).c_str());
+    if (r.code == ReasonCode::flank_no_control && st.switches[r.subject.id].position != Position::lost) {
+        const auto& w = st.switches[r.subject.id];
+        const auto& number = in.switches[r.subject.id].number;
+        if (w.position == Position::moving) return w.minus ? trf("flank switch %s is going to minus", number.c_str()) : trf("flank switch %s is going to plus", number.c_str());
+        return w.minus ? trf("flank switch %s lies in minus, the route needs plus", number.c_str()) : trf("flank switch %s lies in plus, the route needs minus", number.c_str());
+    }
     if (r.code == ReasonCode::switch_no_control) {
         const auto& w = st.switches[r.subject.id];
         const auto& number = in.switches[r.subject.id].number;
@@ -287,7 +293,12 @@ void Work::condition_lines(const std::vector<Condition>& list, const RouteInstan
         case ReasonCode::switch_blocked:
         case ReasonCode::switch_local:
         case ReasonCode::switch_no_control:
-        case ReasonCode::switch_occupied: return WhyPart::switches;
+        case ReasonCode::switch_occupied:
+        case ReasonCode::flank_locked:
+        case ReasonCode::flank_occupied:
+        case ReasonCode::flank_held:
+        case ReasonCode::flank_no_control:
+        case ReasonCode::flank_of: return WhyPart::switches;
         case ReasonCode::conflicting_route: return WhyPart::conflicts;
         case ReasonCode::stretch_direction:
         case ReasonCode::stretch_changing:
@@ -301,7 +312,7 @@ void Work::condition_lines(const std::vector<Condition>& list, const RouteInstan
         }
     };
     for (const auto part : {WhyPart::switches, WhyPart::sections, WhyPart::conflicts, WhyPart::stretch, WhyPart::block, WhyPart::crossings, WhyPart::bans}) {
-        std::vector<std::string> sections, occupancy_not_asked;
+        std::vector<std::string> sections, occupancy_not_asked, beside, flank;
         bool nothing_against = false, crossing_free = false, any = false, bad = false;
         for (const auto& c : list) {
             if (c.matter != Matter::reason || part_of(c) != part || c.reason.code == ReasonCode::no_route_from) continue; // (the route's line says it)
@@ -313,6 +324,10 @@ void Work::condition_lines(const std::vector<Condition>& list, const RouteInstan
             }
             const auto& what = c.reason.subject;
             if (what.kind == ObjectRef::none) (part == WhyPart::conflicts ? nothing_against : crossing_free) = true;
+            else if (c.reason.code == ReasonCode::tight_occupied) {
+                if (const auto& name = in.sections[what.id].name; std::find(beside.begin(), beside.end(), name) == beside.end()) beside.push_back(name);
+            } else if (c.reason.code == ReasonCode::flank_no_control)
+                flank.push_back(switch_text(in, {static_cast<SwitchId>(what.id), st.switches[what.id].minus}));
             else if (what.kind == ObjectRef::section) {
                 // Met by all it is asked: a section with another condition not met is said there.
                 const auto same = [&](const Condition& o) { return o.reason.subject == what && o.verdict == Verdict::unmet && part_of(o) == part; };
@@ -332,6 +347,7 @@ void Work::condition_lines(const std::vector<Condition>& list, const RouteInstan
                     for (const auto& w : r->switches)
                         if (ref(w.sw) == c.reason.subject) lie.push_back(switch_text(in, w));
             if (!lie.empty()) line(Verdict::met, part, trf("they lie by the route, with control: %s", joined(lie).c_str()));
+            if (!flank.empty()) line(Verdict::met, part, trf("the flank ones lead away from the route: %s", joined(flank).c_str()));
             break;
         }
         case WhyPart::sections: {
@@ -345,6 +361,7 @@ void Work::condition_lines(const std::vector<Condition>& list, const RouteInstan
             if (!sections.empty()) line(Verdict::met, part, trf("locked in the route and free: %s", joined(sections).c_str()));
             if (!occupancy_not_asked.empty()) line(Verdict::met, part, trf("locked in the route: %s", joined(occupancy_not_asked).c_str()));
             if (!track.empty()) line(Verdict::met, part, trf("the track of the reception, %s, is free", track.c_str()), ref(r->destination));
+            if (!beside.empty()) line(Verdict::met, part, trf("beside the way, not clearing it, and free: %s", joined(beside).c_str()));
             if (crossing_free) line(Verdict::met, part, tr("the other track of the crossing of tracks on the way is free"));
             break;
         }
@@ -473,10 +490,12 @@ std::string Work::facts_text(const std::uint32_t mask, const Situation& now) con
     say(Fact::side_track, {tr("from a main track"), tr("from a side track")});
     say(Fact::lamp_out, {"", tr("a permissive lamp has burnt out"), tr("the red lamp has burnt out")});
     if (asks(Fact::next)) {
+        const bool last = asks(Fact::next_last) && now[Fact::next_last] != 0;
         const bool reduced = asks(Fact::next_reduced) && now[Fact::next_reduced] != 0, out_red = asks(Fact::next_red_out) && now[Fact::next_red_out] != 0;
         list.push_back(now[Fact::next] == 0 ? tr("there is no next signal")
                        : out_red            ? tr("the next signal's red lamp has burnt out")
                        : reduced            ? tr("the next signal is open with a reduced speed")
+                       : last               ? tr("two blocks are free, the third signal is closed")
                        : now[Fact::next] == 1 ? tr("the next signal is closed")
                                               : tr("the next signal is open"));
     }

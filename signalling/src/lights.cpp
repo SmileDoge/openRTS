@@ -59,6 +59,7 @@ MastLights lights_of(const Aspect aspect) {
     case A::two_yellow_white: return {.yellow = 2, .white = 1};
     case A::two_yellow_flashing_white: return {.yellow = 1, .white = 1, .yellow_flashing = 1};
     case A::three_yellow: return {.yellow = 3};
+    case A::yellow_green: return {.yellow = 1, .green = 1};
     }
     return {};
 }

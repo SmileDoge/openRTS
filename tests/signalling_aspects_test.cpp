@@ -77,6 +77,7 @@ sg::CabCode code_before(const sg::Aspect aspect) {
     case A::three_yellow: return sg::CabCode::yellow;
     case A::yellow_flashing:
     case A::green:
+    case A::yellow_green: // rules 28, as its green is
     case A::green_white: return sg::CabCode::green;
     default: return sg::CabCode::red_yellow;
     }
@@ -88,7 +89,7 @@ const std::set<std::string>& lasting_names() {
     static const auto names = [] {
         std::set<std::string> out;
         for (const char* name : {"no_stretch", "no_border", "direction_changes", "against_direction", "occupied", "unknown", "lamp_out", "next_red_out", "next_closed", "next_reduced", "next_open",
-                                 "line_end"})
+                                 "line_end", "four_aspect.next_last"})
             out.insert(std::string("block.") + name);
         for (const char* name : {"depot.open", "depot.closed", "shunt.open", "shunt.closed", "exit.shunting", "route.shunting"}) out.insert(name);
         for (const char* signal : {"entry.", "exit.", "route."}) {
@@ -123,7 +124,7 @@ struct Small {
     explicit Small(const sg::Situation& s) {
         using sg::Fact;
         in.sections.resize(4); // before the signal, its block, the next one's block, nothing's
-        in.signals.resize(3);  // ... and a block signal the other way of the wrong track
+        in.signals.resize(4);  // ... and a block signal the other way of the wrong track, a closed one past the next
         in.stretches.resize(3); // the signal's, the departure's, the next one's
         in.stretches[0].tracks.resize(1);
         in.stretches[2].tracks.resize(1);
@@ -158,6 +159,9 @@ struct Small {
         in.routes[0].start = static_cast<sg::SignalId>(0);
         in.routes[1].start = static_cast<sg::SignalId>(1);
         in.routes[1].diverging = s[Fact::next_reduced] != 0;
+        own.four_aspect = s[Fact::four_aspect] != 0;
+        if (s[Fact::next_last]) next.block_next = in.routes[1].block_signal = static_cast<sg::SignalId>(3);
+        else if (s[Fact::four_aspect]) in.routes[1].cls = sg::RouteClass::departure; // out of the line: nothing closed past it
         in.routes[2].kind = sg::RouteKind::shunting;
         in.routes[2].start = static_cast<sg::SignalId>(2);
         in.routes[2].next_signal = static_cast<sg::SignalId>(0);
@@ -227,7 +231,12 @@ void situations() {
             return;
         }
         const before::Signals old{line.in, line.st};
-        const auto was = old.aspect(static_cast<sg::SignalId>(0));
+        auto was = old.aspect(static_cast<sg::SignalId>(0));
+        // Rules 28's four-aspect block, which no mast is of unless it is turned on: two free blocks there were a green.
+        if (s[sg::Fact::next_last] && table().rule(i) == "block.four_aspect.next_last") {
+            check(was == sg::Aspect::green, "two free blocks were a green: " + text);
+            was = sg::Aspect::yellow_green;
+        }
         check(was == i.aspect, "a situation shows what it did: " + text + ": rule " + std::string(table().rule(i)) + ", mast " + std::string(table().mast(i)) + ", aspect " +
                                    std::to_string(static_cast<int>(i.aspect)) + ", before " + std::to_string(static_cast<int>(was)));
         check(old.reduced(static_cast<sg::SignalId>(0)) == i.reduced, "a situation asks for the speed it did: " + text);
@@ -324,6 +333,12 @@ void wrong_tables() {
     refused("a speed that hangs on the next one's", replaced(good, diverging, R"({ name: "{signal}.diverging.next_reduced", means: "full_next_reduced",
       when: { signal: ["entry", "exit", "route"], route: "train", diverging: true, next: "open", next_reduced: true } },
     )" + diverging), {"next_reduced"});
+    const std::string line_end = R"({ name: "block.line_end", when: { signal: "block", next: "none" }, means: "full_next_open" },)";
+    const std::string next_last = R"(when: { signal: "block", next: "open", four_aspect: true, next_last: true }, means: "full_two_free" },)";
+    refused("the word of a closed signal that hangs on the next one's", replaced(good, next_last, R"(when: { signal: "block", next: "open", four_aspect: true, next_last: true }, means: "full_next_closed" },)"),
+            {"next_last"});
+    refused("a four-aspect block of a station's signal", replaced(good, line_end, line_end + R"(
+    { name: "entry.fog", when: { signal: "entry", four_aspect: true }, means: "stop" },)"), {"entry.fog", "«four_aspect»"});
 }
 
 // Every signal of a running interlocking shows what the code before the table would.

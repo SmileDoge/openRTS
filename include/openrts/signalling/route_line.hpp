@@ -113,9 +113,13 @@ void add_white_lenses(RouteTrack& track, const formats::TrackDatabase& tdb, cons
 // dark head for the cab signal against the traffic is, with a name or without (T_Head_YGR_Back). A type that
 // sigcfg does not have stays unknown and counts as one.
 void mark_block_ends(RouteTrack& track, const formats::TrackDatabase& tdb, const formats::SignalConfig& config);
+// Which signals can say that two blocks are free: a head whose type has a picture of one yellow and one green, neither
+// flashing, and no other light (RouteTrack::Signal::yellow_green). Every type of the installed maps that has it uses
+// it, by its script or by its aspects (2026-12-31), so the script itself is not read.
+void mark_yellow_green(RouteTrack& track, const formats::TrackDatabase& tdb, const formats::SignalConfig& config);
 // `lamps`: the route's sigcfg, where the caller has it: the track's signals get their white lenses by it
 // (add_white_lenses) and the stretches' blocks end where the game's do (mark_block_ends). Without it the
-// letters are the names' alone and a block ends at every joint. `wire`: the route's electrification
+// letters are the names' alone, a block ends at every joint and no stretch is found to have a four-aspect block. `wire`: the route's electrification
 // (its files' part of it is read: where there is no wire); without it the diagrams say nothing of the wire.
 // `world`: the world's LevelCr objects (route_crossings.hpp); without them the diagrams have no level crossings and the
 // interlocking knows of none. `route_limit`: the route's own speed limit (its .trk), m/s: how far before a crossing a

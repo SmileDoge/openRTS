@@ -36,6 +36,9 @@
     { name: "block.next_closed", when: { signal: "block", next: "closed" }, means: "full_next_closed" },
     // Before an entry signal open onto a side track (p. 13).
     { name: "block.next_reduced", when: { signal: "block", next: "open", next_reduced: true }, means: "full_next_reduced" },
+    // A four-aspect block (АБ-4): two blocks are free and no more. No mast is of one unless
+    // RouteBuildOptions::four_aspects is on (off: every such signal comes to the next rule).
+    { name: "block.four_aspect.next_last", when: { signal: "block", next: "open", four_aspect: true, next_last: true }, means: "full_two_free" },
     { name: "block.next_open", when: { signal: "block", next: "open" }, means: "full_next_open" },
     { name: "block.line_end", when: { signal: "block", next: "none" }, means: "full_next_open" },
 
@@ -125,6 +128,7 @@
     full_next_closed: { permit: "train", speed: "full", next: "closed", aspect: "yellow", code: "yellow" },
     full_next_reduced: { permit: "train", speed: "full", next: "reduced", aspect: "yellow_flashing", code: "green" },
     full_next_open: { permit: "train", speed: "full", next: "open", aspect: "green", code: "green" },
+    full_two_free: { permit: "train", speed: "full", next: "open", aspect: "yellow_green", code: "green" },
     reduced_next_closed: { permit: "train", speed: "reduced", next: "closed", aspect: "two_yellow", code: "yellow" },
     reduced_next_open: { permit: "train", speed: "reduced", next: "open", aspect: "two_yellow_flashing", code: "yellow" },
     part_next_closed: { permit: "train", speed: "reduced", next: "closed", aspect: "three_yellow", code: "yellow" },

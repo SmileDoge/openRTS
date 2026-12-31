@@ -232,6 +232,34 @@ void LineDesk::update() {
     }
 }
 
+std::vector<std::string> block_lights(const sg::Infrastructure& in, const sg::State& st, const sg::StretchId stretch, const std::uint8_t track, const int blocks) {
+    const auto& t = in.at(stretch).tracks[track];
+    const int dir = st.stretches[ix(stretch)][track].dir;
+    const int own = static_cast<int>(t.sections.size());
+    std::vector<std::pair<int, sg::SignalId>> standing; // by the track's own joint, 1…own-1
+    for (const auto id : t.signals) {
+        const auto& s = in.at(id);
+        if (s.kind != sg::SignalKind::block || s.dir != dir || s.through) continue;
+        const auto at = std::find(t.sections.begin(), t.sections.end(), dir > 0 ? s.ahead : s.behind);
+        if (at != t.sections.end() && at != t.sections.begin()) standing.emplace_back(static_cast<int>(at - t.sections.begin()), id);
+    }
+    if (standing.empty() || blocks < 2) return {};
+    // Of two as near, the one a train comes to first: its block holds the joint.
+    std::sort(standing.begin(), standing.end(), [&](const auto& a, const auto& b) { return dir > 0 ? a.first < b.first : a.first > b.first; });
+    std::vector<std::string> lights;
+    for (int joint = 1; joint < blocks; ++joint) {
+        const double place = static_cast<double>(joint) * own / blocks;
+        const auto nearest = std::min_element(standing.begin(), standing.end(), [&](const auto& a, const auto& b) { return std::abs(a.first - place) < std::abs(b.first - place); });
+        const auto shown = st.signals[ix(nearest->second)].shown;
+        lights.emplace_back(shown == sg::Aspect::off                                         ? "off"
+                            : shown == sg::Aspect::green || shown == sg::Aspect::green_white ? "green"
+                            : shown == sg::Aspect::yellow_green                              ? "yellow_green"
+                            : sg::train_aspect(shown)                                        ? "yellow"
+                                                                                             : "red");
+    }
+    return lights;
+}
+
 void LineDesk::build() {
     const auto& in = client_.infra();
     const auto& st = client_.state();
@@ -343,6 +371,8 @@ void LineDesk::build() {
             else if (t.asked != 0) row.change = trf("track %s: a change of direction is asked", track.name.c_str());
             v.tracks.push_back(std::move(row));
         }
+        for (std::size_t k = 0; k < v.tracks.size() && client_.link; ++k)
+            v.tracks[k].lamps = block_lights(in, st, id, static_cast<std::uint8_t>(stretch.tracks.size() - 1 - k), v.blocks);
         view_.stretches.push_back(std::move(v));
     }
     status.push_back({trf("Stations: central %d · DSP %d · nobody %d", dc, dsp, nobody), Tone::info, false});

@@ -130,6 +130,8 @@ struct Signal {
     SignalId next = SignalId::none;     // a block signal's: the next train signal the same way
     // No block ends at it (Infrastructure::through): it stands dark, the block runs on past it.
     bool through = false;
+    // A mast of a four-aspect block (Infrastructure::four_aspect).
+    bool four_aspect = false;
     // It lets a move onto a depot's or a park's tracks and is no exit signal: a mast of a green and a red with
     // no way on for a train past it (Pavlovsk's П1 to П11 of Околицы, Д3 to Д12 of the depot at Сеченово). No
     // train route starts from it or comes to it; a shunting route onto the track past it opens it, with its
@@ -340,6 +342,34 @@ struct OpenTrack {
     std::int8_t dir = +1; // the trains' way
 };
 
+// A switch off a route's way that keeps other moves from it (охранная стрелка): it lies so while the route's section
+// it protects is locked (flanks.hpp). The other switch of a crossover is not here, it is one of Route::switches.
+struct RouteGuard {
+    SwitchId sw = SwitchId::none;
+    bool minus = false;
+    std::uint32_t section = 0; // of Route::sections: the last one with a switch it protects
+};
+
+// A joint that does not clear (негабаритный стык): on one way of a switch a signal stands nearer to it than the two
+// ways are 4.1 m apart, so what stands past the joint fouls the switch's other way. A route by that other way needs
+// the section past the joint free, and locks nothing of it (rules 28).
+struct TightJoint {
+    SwitchId sw = SwitchId::none;
+    bool minus = false;                  // the way of it the joint is on
+    SectionId section = SectionId::none; // past the joint
+    std::uint32_t edge = no_edge;        // ... its first edge
+    std::int8_t dir = +1;                // the way from the switch out over it
+};
+// Such a section beside a route's way. With a switch of its own, reached from the joint by one of its two ways, it is
+// looked at only while that switch lies to the joint: what runs over the other way does not come near.
+struct RouteBeside {
+    SectionId section = SectionId::none;
+    SwitchId at = SwitchId::none;     // the route's switch it fouls
+    std::uint32_t place = 0;          // of Route::sections: that switch's
+    SwitchId toward = SwitchId::none; // none: always
+    bool toward_minus = false;
+};
+
 struct Infrastructure {
     std::vector<Node> nodes;
     std::vector<Edge> edges;
@@ -364,6 +394,12 @@ struct Infrastructure {
     // The level crossings, in the order the consoles' diagrams number them (diagram::LevelCrossing::id). Not in
     // the hash: a console before rules 22 does not read them, it is told their states another way.
     std::vector<RoadCrossing> road_crossings;
+    // The joints that do not clear. Not in the hash: a console before rules 28 does not read them.
+    std::vector<TightJoint> tight;
+    // The masts of the four-aspect blocks (четырёхзначная автоблокировка, АБ-4): each says with one yellow and one green
+    // that two blocks past it are free and no more. Only the lights hang on it, so it is not in the hash. A real route's:
+    // only with RouteBuildOptions::four_aspects, else none.
+    std::vector<SignalId> four_aspect;
     std::vector<VariantPoint> variants; // by station, each station's from В1; from the routes, not in the hash
 
     [[nodiscard]] const Section& at(SectionId id) const { return sections[ix(id)]; }
@@ -422,6 +458,13 @@ struct Infrastructure {
     [[nodiscard]] std::span<const CrossingPass> crossings_of(RouteId id) const;
     // The level crossings it runs over, in the train's order (the same).
     [[nodiscard]] std::span<const RoadPass> roads_of(RouteId id) const;
+    // The switches off its way that keep other moves from it: the trap switches of the tracks that join it (finish()
+    // finds them on the graph; not written, not in the hash).
+    [[nodiscard]] std::span<const RouteGuard> guards_of(RouteId id) const;
+    // Is a switch a flank one of any route.
+    [[nodiscard]] bool guard(const SwitchId id) const { return ix(id) < guard_.size() && guard_[ix(id)]; }
+    // The sections beside its way that are to be free for it (Infrastructure::tight).
+    [[nodiscard]] std::span<const RouteBeside> beside_of(RouteId id) const;
     // Does a train turn off at a switch set so: over its minus, but for a trap switch whose minus is the straight way.
     [[nodiscard]] bool diverges(const SwitchId id, const bool minus) const { return minus != switches[ix(id)].straight_minus; }
     // How many switches of its path a route turns off at.
@@ -435,6 +478,8 @@ struct Infrastructure {
 private:
     void find_blocks(); // Signal::through, block and block_next, Route::block and block_signal
     void find_roads();
+    void find_guards(); // flanks.cpp
+    void find_beside();
     std::map<std::string, std::uint32_t, std::less<>> section_keys_, switch_keys_, signal_keys_, route_keys_, station_keys_,
         stretch_keys_;
     std::map<std::uint64_t, SignalId> signals_at_;
@@ -442,6 +487,9 @@ private:
     std::vector<RouteId> routes_by_start_;
     std::vector<std::vector<CrossingPass>> crossings_of_; // by route
     std::vector<std::vector<RoadPass>> roads_of_;         // by route; empty: the line has no level crossings
+    std::vector<std::vector<RouteGuard>> guards_of_;      // by route; empty: the line has no trap switches
+    std::vector<bool> guard_;                             // by switch
+    std::vector<std::vector<RouteBeside>> beside_of_;     // by route; empty: every joint clears
 };
 
 // The route's signal shows two yellows for it (the upper one flashing with the next signal open): a

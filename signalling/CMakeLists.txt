@@ -15,6 +15,7 @@ add_library(openrts_signalling STATIC
     src/line_block.cpp
     src/road_crossings.cpp
     src/chain.cpp
+    src/flanks.cpp
     src/reasons.cpp
     src/explain.cpp
     src/canonical.cpp

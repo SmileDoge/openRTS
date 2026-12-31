@@ -1657,6 +1657,61 @@ void variant_names_on(const std::filesystem::path& root, const std::string& rout
 }
 #endif
 
+// The overview's block signals by what the state says they show (line_desk.hpp, block_lights).
+void block_signal_lights() {
+    namespace sg = openrts::signalling;
+    using A = sg::Aspect;
+    // A stretch of five blocks with a signal at each joint, both ways.
+    sg::Infrastructure in;
+    in.sections.resize(5);
+    in.stretches.resize(1);
+    in.stretches[0].tracks.resize(1);
+    auto& track = in.stretches[0].tracks[0];
+    for (std::uint32_t i = 0; i < 5; ++i) track.sections.push_back(static_cast<sg::SectionId>(i));
+    for (const int dir : {+1, -1})
+        for (std::uint32_t joint = 1; joint < 5; ++joint) {
+            sg::Signal s;
+            s.kind = sg::SignalKind::block;
+            s.dir = static_cast<std::int8_t>(dir);
+            s.stretch = static_cast<sg::StretchId>(0);
+            s.ahead = static_cast<sg::SectionId>(dir > 0 ? joint : joint - 1);
+            s.behind = static_cast<sg::SectionId>(dir > 0 ? joint - 1 : joint);
+            track.signals.push_back(static_cast<sg::SignalId>(in.signals.size()));
+            in.signals.push_back(std::move(s));
+        }
+    // The order they are listed in is not the order they stand in.
+    std::swap(track.signals[0], track.signals[2]);
+    auto st = sg::initial_state(in);
+    const auto show = [&](const std::initializer_list<A> odd, const std::initializer_list<A> even) {
+        std::size_t i = 0;
+        for (const auto a : odd) st.signals[i++].shown = a;
+        for (const auto a : even) st.signals[i++].shown = a;
+    };
+    const auto lights = [&](const int blocks) {
+        std::string text;
+        for (const auto& l : block_lights(in, st, static_cast<sg::StretchId>(0), 0, blocks)) text += (text.empty() ? "" : " ") + l;
+        return text;
+    };
+    show({A::green, A::yellow_green, A::yellow, A::red}, {A::off, A::off, A::off, A::off});
+    st.stretches[0][0].dir = +1;
+    check(lights(5) == "green yellow_green yellow red", "each joint has its own signal's light: " + lights(5));
+    // The even way: the lights of that way, left to right; a burnt-out red is dark, not red.
+    show({A::off, A::off, A::off, A::off}, {A::off, A::red, A::yellow_flashing, A::green});
+    st.stretches[0][0].dir = -1;
+    check(lights(5) == "off red yellow green", "the even way's lights: " + lights(5));
+    // Another number of blocks on the picture: the nearest signal's, of two as near the one a train comes to first.
+    show({A::green, A::yellow, A::red, A::green}, {});
+    st.stretches[0][0].dir = +1;
+    check(lights(3) == "yellow red", "three blocks for five: " + lights(3));
+    check(lights(2) == "yellow", "two blocks for five, the joint between the second and the third: " + lights(2));
+    check(lights(1).empty(), "one block has no joint inside");
+    // A place where no block ends has no light of its own.
+    in.signals[1].through = true;
+    check(lights(5) == "green green red green", "the light of the signal whose block runs past it: " + lights(5));
+    for (auto& s : in.signals) s.through = true;
+    check(lights(5).empty(), "no signal, no light: by the occupancy as before");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -1689,6 +1744,8 @@ int main(int argc, char** argv) {
         check(numbers == std::vector<std::string>{"0035", "35", "998", "2001", "2402", "2402а", "6651", "", "хоз."}, "the trains' numbers in order");
         check(!train_number_before("2402", "2402") && !train_number_before("", ""), "a number is not before itself");
     }
+
+    block_signal_lights();
 
     // 27 stations, «все станции по окну», in a window of a laptop's height: they do not all fit at
     // the least gap, so the graph scrolls (and says so) rather than squeezing them.

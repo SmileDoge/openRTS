@@ -507,7 +507,7 @@ std::uint32_t Infrastructure::diverging_of(const Route& route) const {
 
 void Infrastructure::find_blocks() {
     for (auto& s : signals) {
-        s.through = false;
+        s.through = s.four_aspect = false;
         s.block.clear();
         s.block_next = SignalId::none;
         if (s.kind != SignalKind::block) continue;
@@ -519,6 +519,7 @@ void Infrastructure::find_blocks() {
         if (r.cls == RouteClass::departure && r.beyond != SectionId::none) r.block.push_back(r.beyond);
         r.block_signal = r.next_signal;
     }
+    for (const auto id : four_aspect) signals[ix(id)].four_aspect = true;
     if (through.empty()) return;
     std::set<std::pair<StretchId, std::uint8_t>> longer; // the stretches' tracks with such a signal
     for (const auto id : through) {
@@ -609,6 +610,52 @@ void Infrastructure::find_roads() {
                 for (const auto road : it->second)
                     if (std::none_of(passes.begin(), passes.end(), [&](const RoadPass& x) { return x.road == road; })) passes.push_back({road, k});
             }
+    }
+}
+
+std::span<const RouteBeside> Infrastructure::beside_of(const RouteId id) const {
+    return ix(id) < beside_of_.size() ? std::span<const RouteBeside>(beside_of_[ix(id)]) : std::span<const RouteBeside>();
+}
+
+// The sections past the joints that do not clear, by the routes over the other way of their switch.
+void Infrastructure::find_beside() {
+    beside_of_.clear();
+    if (tight.empty()) return;
+    std::map<std::pair<SwitchId, bool>, std::vector<RouteBeside>> by_way; // the way of the switch a route takes
+    for (const auto& j : tight) {
+        RouteBeside b{.section = j.section, .at = j.sw};
+        // The section's own switch the joint's track comes to.
+        int dir = j.dir;
+        auto edge = j.edge;
+        for (std::size_t step = 0; step < edges.size() && edge != no_edge && edges[edge].section == j.section; ++step) {
+            const auto node = far_node(edge, dir);
+            if (const auto sw = nodes[node].sw; sw != SwitchId::none) {
+                const auto& w = switches[ix(sw)];
+                if (edge != w.stem && w.section == j.section) {
+                    b.toward = sw;
+                    b.toward_minus = edge == w.minus;
+                }
+                break;
+            }
+            edge = ways(node, dir, edge)[0];
+        }
+        by_way[{j.sw, !j.minus}].push_back(b);
+    }
+    beside_of_.assign(routes.size(), {});
+    for (std::size_t i = 0; i < routes.size(); ++i) {
+        const auto& r = routes[i];
+        for (const auto& w : r.switches) {
+            const auto it = w.flank ? by_way.end() : by_way.find({w.sw, w.minus});
+            if (it == by_way.end()) continue;
+            const auto place = std::find(r.sections.begin(), r.sections.end(), switches[ix(w.sw)].section);
+            if (place == r.sections.end()) continue;
+            for (auto b : it->second) {
+                // A section of the route itself is looked at as one.
+                if (std::find(r.sections.begin(), r.sections.end(), b.section) != r.sections.end() || r.destination == b.section) continue;
+                b.place = static_cast<std::uint32_t>(place - r.sections.begin());
+                beside_of_[i].push_back(b);
+            }
+        }
     }
 }
 
@@ -733,7 +780,9 @@ void Infrastructure::finish() {
                 }
         }
     }
-    find_roads(); // not in the hash
+    find_roads(); // not in the hash, as the two below
+    find_guards();
+    find_beside();
     const auto digest = h.digest();
     char text[40];
     std::snprintf(text, sizeof text, "%016llx%016llx", static_cast<unsigned long long>(digest[1]), static_cast<unsigned long long>(digest[0]));

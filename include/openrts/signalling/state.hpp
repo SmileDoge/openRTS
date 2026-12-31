@@ -67,8 +67,10 @@ enum class Aspect : std::uint8_t {
     two_yellow_flashing_white, // ... the same, two or more blocks free
     // Rules 18:
     three_yellow, // a reception onto a part of a track, up to the closed signal that divides it (Route::three_yellows)
+    // Rules 28:
+    yellow_green, // a four-aspect block (Infrastructure::four_aspect): two blocks are free
 };
-inline constexpr std::size_t aspect_count = static_cast<std::size_t>(Aspect::three_yellow) + 1;
+inline constexpr std::size_t aspect_count = static_cast<std::size_t>(Aspect::yellow_green) + 1;
 
 // Open for a train: any of the aspects a train route's signal shows (not the invitation, not a shunting white).
 [[nodiscard]] constexpr bool train_aspect(const Aspect a) noexcept {
@@ -82,7 +84,8 @@ inline constexpr std::size_t aspect_count = static_cast<std::size_t>(Aspect::thr
     case Aspect::green_white:
     case Aspect::two_yellow_white:
     case Aspect::two_yellow_flashing_white:
-    case Aspect::three_yellow: return true;
+    case Aspect::three_yellow:
+    case Aspect::yellow_green: return true;
     default: return false;
     }
 }

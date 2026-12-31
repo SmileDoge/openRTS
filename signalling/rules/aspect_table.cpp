@@ -64,6 +64,8 @@ constexpr std::array<FactWords, fact_count> facts{{
     {"next", next_words},
     {"next_reduced", yes_words},
     {"next_red_out", yes_words},
+    {"four_aspect", yes_words},
+    {"next_last", yes_words},
     {"yellow", lens_words},
     {"green", yes_words},
     {"blue", yes_words},
@@ -74,7 +76,8 @@ constexpr std::string_view speed_words[]{"none", "full", "reduced"};
 constexpr std::string_view next_said_words[]{"none", "closed", "reduced", "open"};
 constexpr std::string_view code_words[]{"none", "red_yellow", "yellow", "green"};
 constexpr std::string_view aspect_words[]{"red",  "yellow", "two_yellow", "two_yellow_flashing", "green", "white", "blue", "invitation",
-                                          "off", "yellow_flashing", "yellow_white", "green_white", "two_yellow_white", "two_yellow_flashing_white", "three_yellow"};
+                                          "off", "yellow_flashing", "yellow_white", "green_white", "two_yellow_white", "two_yellow_flashing_white", "three_yellow",
+                                          "yellow_green"};
 static_assert(std::size(aspect_words) == aspect_count);
 
 constexpr std::size_t of(const Fact f) { return static_cast<std::size_t>(f); }
@@ -93,7 +96,9 @@ bool concerns(const Fact f, const SignalPart part) {
     switch (f) {
     case Fact::border:
     case Fact::direction:
-    case Fact::block: return part == SignalPart::block;
+    case Fact::block:
+    case Fact::four_aspect:
+    case Fact::next_last: return part == SignalPart::block;
     case Fact::invitation:
     case Fact::way:
     case Fact::part:
@@ -155,6 +160,8 @@ std::uint8_t possible_words(const Situation& s, const Fact f) {
     case Fact::next: return train || part == SignalPart::block ? all_words(f) : bit(0);
     case Fact::next_reduced: return s[Fact::next] == 2 ? all_words(f) : bit(0);
     case Fact::next_red_out: return s[Fact::next] != 0 && s[Fact::next_reduced] == 0 ? all_words(f) : bit(0); // a block signal asks for no speed
+    case Fact::four_aspect: return s[Fact::border] == 0 && s[Fact::next] == 2 && s[Fact::next_reduced] == 0 ? all_words(f) : bit(0);
+    case Fact::next_last: return s[Fact::four_aspect] != 0 ? all_words(f) : bit(0);
     default: return all_words(f);
     }
 }
@@ -424,7 +431,7 @@ struct AspectTableReader {
         std::uint32_t known = 0, asked = 0; // a bit for each fact; asked: it could have been another
         [[nodiscard]] bool is(const Fact f, const std::uint8_t word) const { return (known & (1u << of(f))) != 0 && s[f] == word; }
     };
-    std::map<std::pair<Fact, Numbers>, std::uint16_t> nodes, reducing_nodes;
+    std::map<std::pair<Fact, Numbers>, std::uint16_t> nodes;
     std::map<std::pair<std::uint16_t, std::uint16_t>, std::uint16_t> answers; // a rule and a mast
     std::vector<std::string> gaps;
     std::size_t gap_count = 0;
@@ -567,17 +574,27 @@ struct AspectTableReader {
     }
 
     // The same tree with only one thing to tell; what the questions no longer change is not asked.
-    std::map<std::uint16_t, std::uint16_t> as_reducing;
-    std::uint16_t reducing(const std::uint16_t at) {
-        if (at == cannot_be) return at;
-        if ((at & AspectTable::Tree::leaf) != 0) return static_cast<std::uint16_t>(AspectTable::Tree::leaf | (table->answers_[at & ~AspectTable::Tree::leaf].reduced ? 2u : 1u));
-        if (const auto it = as_reducing.find(at); it != as_reducing.end()) return it->second;
-        const auto from = table->tree_.nodes[at];
-        Numbers to;
-        for (std::size_t w = 0; w < facts[of(from.fact)].words.size(); ++w) to.push_back(reducing(table->tree_.to[from.first + w]));
-        const auto made = node(table->reducing_, reducing_nodes, from.fact, to);
-        as_reducing.emplace(at, made);
-        return made;
+    template <class Tells> struct Shorter {
+        const AspectTable& table;
+        AspectTable::Tree& tree;
+        Tells tells; // of an answer: is it so
+        std::map<std::pair<Fact, Numbers>, std::uint16_t> nodes;
+        std::map<std::uint16_t, std::uint16_t> made;
+        std::uint16_t grow(const std::uint16_t at) {
+            if (at == cannot_be) return at;
+            if ((at & AspectTable::Tree::leaf) != 0) return static_cast<std::uint16_t>(AspectTable::Tree::leaf | (tells(table.answers_[at & ~AspectTable::Tree::leaf]) ? 2u : 1u));
+            if (const auto it = made.find(at); it != made.end()) return it->second;
+            const auto from = table.tree_.nodes[at];
+            Numbers to;
+            for (std::size_t w = 0; w < facts[of(from.fact)].words.size(); ++w) to.push_back(grow(table.tree_.to[from.first + w]));
+            const auto one = node(tree, nodes, from.fact, to);
+            made.emplace(at, one);
+            return one;
+        }
+    };
+    template <class Tells> void shorten(AspectTable::Tree& tree, Tells tells) {
+        Shorter<Tells> shorter{*table, tree, std::move(tells), {}, {}};
+        tree.root = shorter.grow(table->tree_.root);
     }
 
     void complete() {
@@ -605,10 +622,16 @@ struct AspectTableReader {
             if (std::none_of(rows.begin(), rows.end(), [&](const Row& r) { return r.meaning == m; }))
                 fail(trf("meaning «%s» (line %d): no rule has it", table->meanings_[m].name.c_str(), meaning_lines[m]));
         if (gap_count > 0) return;
-        table->reducing_.root = reducing(table->tree_.root);
+        shorten(table->reducing_, [](const Indication& i) { return i.reduced; });
+        shorten(table->last_, [&](const Indication& i) {
+            const auto& m = table->meanings_[i.meaning];
+            return m.permit == Permit::train && m.next == NextWord::closed && !i.reduced;
+        });
         // The answer of a signal would hang on the next one's, that one's on the one after it, round a ring for ever.
-        if (std::any_of(table->reducing_.nodes.begin(), table->reducing_.nodes.end(), [](const auto& n) { return n.fact == Fact::next_reduced; }))
-            fail(tr("the aspect table: lights for a reduced speed may not hang on «next_reduced», the next signal's own"));
+        const auto asks = [](const AspectTable::Tree& tree, const Fact f) { return std::any_of(tree.nodes.begin(), tree.nodes.end(), [&](const auto& n) { return n.fact == f; }); };
+        if (asks(table->reducing_, Fact::next_reduced)) fail(tr("the aspect table: lights for a reduced speed may not hang on «next_reduced», the next signal's own"));
+        if (asks(table->reducing_, Fact::next_last) || asks(table->last_, Fact::next_last))
+            fail(tr("the aspect table: neither a reduced speed nor «the next signal is closed» may hang on «next_last», the next signal's own"));
     }
 
     void read(const std::string_view text) {

@@ -929,6 +929,7 @@ the same line as the lamps.
 | a station's signal | `invitation`; `route`: closed, shunting, train (its signal opened by the interlocking); `move` (a depot's) |
 | its train route | `way`: reception, departure; `part` (up to the signal that divides a track); `cab` (onto the wrong track by the cab signal); `diverging`; `side_track` |
 | the next signal | `next`: none, closed, open; `next_reduced` (its lights ask for a reduced speed); `next_red_out` |
+| a four-aspect block's signal | `four_aspect` (its mast is one, "The four-aspect block" below); `next_last` (the next one says that the one after it is closed) |
 | the mast (`masts` alone) | `yellow`: none, one, more; `green`, `blue`, `white` |
 
 Whether a signal may open (`to_open`) is the interlocking's, and comes to the
@@ -970,7 +971,8 @@ without a word. The table's identity in them comes first (stage 7).
 
 **Compared with the code before it.** `openrts.signalling_aspects` keeps that
 code word for word (`tests/signalling_aspects_before.hpp`) and puts the two
-side by side: on all 41 040 situations, on a small line made for each; on the
+side by side: on all 43 632 situations (two free blocks of a four-aspect block
+were a green there), on a small line made for each; on the
 eight recordings, every signal at every tick; under routes, cancels, trains,
 burnt-out lamps and turned stretches given by a seed. With the game's folder
 (`openrts.content.signalling_aspects`) on every installed route: every route
@@ -1636,16 +1638,18 @@ command `crossing` and the reasons `crossing_…`. Level 10 (rules 25): when a
 trap switch goes back by itself (`return_at`). Level 11: the cases of
 wrong signals (`signalling/case_file.hpp`), asked and answered inside the
 message 79 by a `what` that begins with `case_`; nothing in the state has
-changed. The
+changed. Level 12 (rules 28): the reasons `flank_…` and `tight_occupied` and
+the aspect `yellow_green`. The
 server says its own level in `sig_seated` (`level`; a
 server that does not say it is of level 4), and a console offers its
 dispatcher nothing an older server has no words for.
-The state's words are of level 10 at most (`state_level`), so a console
+The state's words are of level 12 at most (`state_level`), so a console
 of an older level gets the state as it is but for the words above its
 level: the routes without their source (2, 3), the stations and routes
 without the compound routes' words (2 to 5), two yellows for three (2 to
 6), no crossings and no reason why a signal waits for one (2 to 8), no
-trap switch's time (2 to 9). To a console
+trap switch's time (2 to 9), a guard's reason as the one of any other switch
+(2 to 11). To a console
 of an older level the server writes the nearest of what that console
 knows (`for_level`): one yellow and the lunar white as one yellow, the
 green and the lunar white as the green, two yellows and the white as two
@@ -6276,6 +6280,81 @@ and the login are what remains of this stage.
   A console below level 11 sees the block as neutral and gets `not_built` for
   its reasons. Checks: `test_semi_automatic` in `tests/signalling_test.cpp`,
   `test_semi_automatic_block` in `tests/signalling_route_test.cpp`.
+- **Flank switches** (охранные стрелки, rules 28, 2026-12-31). What keeps
+  another move off a route, where a track from outside joins it.
+  *How it is looked for* (`flank_walk`, `signalling/flanks.hpp`): from every
+  switch a route runs over, out along its way the route does not take, over
+  the stems of the switches met, up to the first of a signal facing the route,
+  a dead end, the station's border, a switch that can be put away.
+  *What is locked*, always and on every map: the crossover's other switch (as
+  before, `SwitchSetting::flank`) and a **trap switch**, in its normal
+  position, into its dead end. It is thrown there with the route, with the
+  switch paired to it, waited for, and held while the section with the route's
+  switch it guards is locked (`Infrastructure::guards_of`, `Scene::by_guards`).
+  A route that needs it over the track waits or is refused, and says which
+  switch: «охранная стрелка 13 — другой маршрут». The directive and the switch's
+  menu refuse to throw it («охранная маршрута …»), its card names the route.
+  With its section occupied, blocked or without control where it does not lie
+  right, the route is not set. For the routes of trains and of shunting alike.
+  The guards are worked out from the graph (`Infrastructure::find_guards`) and
+  are neither in the hash nor in the text.
+  *What is only offered.* Any other switch that would guard a route is not
+  locked: it would take away routes that stand together now. `openrts-signalling
+  --root … --route "*" --flanks [--list]` lists them, and for each how many
+  pairs of routes it would part; the editor will ask the route's author.
+  *What the maps have.* 1 559 routes with a trap switch for a guard:
+  Novokuznetsk 1 126, Uspensk 232, Chernyshevsk 118, Kievskij hod 53, Kuban 16,
+  Pavlovsk 14, DZHD and Stepy Priazovya none. Of 7 794 275 pairs of routes of
+  one station that stand together (eleven maps, `--together`) 146 do no more,
+  every one by a trap switch named in its reason: Novokuznetsk 132
+  (Междуреченск 13, Мыски 10, Новокузнецк-Восточный 96, Чульжан 26 and 28/32),
+  Chernyshevsk 14 (Тимасовская 18/22 and 159/165). Offered: 3 769 places with
+  nothing lost by them, 567 that would part pairs.
+- **Joints that do not clear** (негабаритные участки, rules 28, 2026-12-31).
+  Where a joint with a signal stands nearer to a switch than its two ways are
+  4.1 m apart (`simulation/diamonds.hpp`), a car just past it is in the way of
+  a route over the switch's other way (`Infrastructure::tight`). Such a route
+  needs the section past the joint **free** to be set and for its signal to
+  open: «негабаритный участок … занят». It is not locked, an open signal is not
+  closed by it, and a switch of that section lying away from the joint frees
+  the route of it. A shunting route looks at it only beside its first sections;
+  an invitation does not.
+  *Which joints.* Only those with the author's signal: where the maps have
+  none, the joint is openRTS's own guess (50 m from the switch) and says nothing
+  of the real one. A station's track past such a joint is only told of, not
+  looked at: a train that waits at its exit signal would shut the track beside
+  for as long as it stands (`RouteBuildOptions::tight_tracks`).
+  `--clearance [--list]`: 233 such joints, 61 looked at (Kievskij hod 39,
+  Novokuznetsk 10, Chernyshevsk 6, Stepy Priazovya 3, Pavlovsk 2, DZHD 1), 168
+  of the others are stations' tracks.
+  Checks of both: `openrts.signalling_flanks` (a station for each case).
+  A console below level 12 gets the nearest older reasons.
+- **The four-aspect block** (АБ-4, 2026-12-31; built, **off**). A passing signal
+  shows one yellow and one green while two blocks past it are free and no more
+  (`Aspect::yellow_green`, the rule `block.four_aspect.next_last`).
+  *Which tracks have it*, on every map by one rule (`Builder::four_aspects`): a
+  stretch's track on which half the passing signals with a red lens or more have
+  a picture of a yellow and a green lit together in sigcfg
+  (`mark_yellow_green`); each such mast shows it, one that has it not shows its
+  green. A passing signal looks at the next one's word, the entry signal's too.
+  Only the Kiev line has such blocks: 25 stretches of its 52 with an automatic
+  block, 52 tracks, 171 masts, from Moscow to Зикеево and at
+  Брянск-Орловский. Where the rule is wrong, the file of the trap switches says:
+
+  ```json5
+  {
+    four_aspect_block: ["Нара — Бекасово"],
+    three_aspect_block: ["Коляды — Усть-Богородск"],
+  }
+  ```
+
+  *Turned on* by one switch, `RouteBuildOptions::four_aspects`: off, those
+  signals show a green there, as they always did, and only
+  `openrts-signalling --root … --route "*" --four-aspects [--list]` tells of
+  them. To decide first: the aspect itself, the code of the rails (a green now),
+  the station's own signals (they show their old aspects). Turned on, it is a
+  new version of the rules. A console below level 12 is shown a green.
+  Check: `test_four_aspect_block` in `tests/signalling_route_test.cpp`.
 - **Cars past the fouling point hold no switch** (2026-12-28; testers,
   Kievskij hod's Сухиничи-Главные: no shunting route over switches 56 and
   36, "occupied" by two cars that stand on neither). Between those two

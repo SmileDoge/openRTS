@@ -196,7 +196,12 @@ namespace openrts::signalling {
 // to 26: a stretch like one with an automatic block, its direction changed by a consent). A line with none, the made-up
 // one among them, ends as before.
 inline constexpr int format_version = 3;
-inline constexpr int rules_version = 27;
+// Rules 28 (2026-12-31): a trap switch of a track that joins a route's way is the route's flank one: thrown into its
+// dead end with it, kept there while the route's section it protects is locked, and a route or a directive that needs it
+// otherwise is refused (flanks.hpp; rules 27: only the other switch of a crossover was). And past a joint with a signal
+// that stands nearer to a switch than its two ways are clear of one another (Infrastructure::tight) nothing may stand
+// when a route is set by the switch's other way. A line with neither, the made-up one among them, ends as before.
+inline constexpr int rules_version = 28;
 
 [[nodiscard]] core::json5::Value state_value(const State& state, const Infrastructure& infra);
 // Empty on success, else what is wrong.

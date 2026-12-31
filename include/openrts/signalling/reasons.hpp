@@ -125,6 +125,13 @@ enum class ReasonCode : std::uint8_t {
     no_train_arrived,  // %s: no train has gone by the departure: only the artificial arrival frees it
     semi_automatic,    // %s has a semi-automatic block: its direction is not changed, the consent is asked
     will_arrive,       // %s will be freed with no train arrived
+    // Rules 28: the flank switches (flanks.hpp) and the joints that do not clear (Infrastructure::tight).
+    flank_locked,     // flank switch %s is locked the other way in route %s
+    flank_occupied,   // flank switch %s cannot be thrown: section %s is occupied
+    flank_held,       // flank switch %s is blocked in the other position, or under local control
+    flank_no_control, // flank switch %s has no control of its position
+    flank_of,         // switch %s is a flank one of route %s: it is kept where it lies
+    tight_occupied,   // section %s does not clear switch %s and is occupied
 };
 
 struct Reason {

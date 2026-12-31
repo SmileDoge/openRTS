@@ -2,6 +2,7 @@
 
 #include <openrts/signalling/chain.hpp>
 
+#include <openrts/signalling/flanks.hpp>
 #include <openrts/signalling/variants.hpp>
 
 #include <openrts/ui/text.hpp>
@@ -62,22 +63,9 @@ SignalId goes_on(const Infrastructure& in, const Route& r) {
     return s.station == r.station && (s.kind == SignalKind::exit || s.kind == SignalKind::route) ? r.next_signal : SignalId::none;
 }
 
-// May `id` stand together with the routes before it: no section of theirs, no switch the other way, no
-// other side of a diamond crossing?
+// May `id` stand together with the routes before it?
 bool fits(const Infrastructure& in, const std::span<const RouteId> before, const RouteId id) {
-    const auto& r = in.at(id);
-    for (const auto other : before) {
-        const auto& o = in.at(other);
-        for (const auto sec : r.sections)
-            if (std::find(o.sections.begin(), o.sections.end(), sec) != o.sections.end()) return false;
-        for (const auto& w : r.switches)
-            for (const auto& v : o.switches)
-                if (v.sw == w.sw && v.minus != w.minus) return false;
-        for (const auto& p : in.crossings_of(id))
-            for (const auto& q : in.crossings_of(other))
-                if (p.crossing == q.crossing && p.side != q.side) return false;
-    }
-    return true;
+    return std::all_of(before.begin(), before.end(), [&](const RouteId other) { return stand_together(in, id, other); });
 }
 
 } // namespace

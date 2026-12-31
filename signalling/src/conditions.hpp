@@ -10,6 +10,7 @@
 #include "model.hpp"
 
 #include <openrts/signalling/chain.hpp>
+#include <openrts/signalling/flanks.hpp>
 
 #include <span>
 #include <vector>
@@ -110,6 +111,35 @@ template <class Sink> bool by_crossing_train(const Scene& c, const RouteId id, S
     return sink(sec == SectionId::none, ReasonCode::section_occupied, sec == SectionId::none ? ObjectRef{} : ref(sec), ObjectRef{}, true);
 }
 
+// The flank switches off the route's way (Infrastructure::guards_of): each lies as it is to, or can be thrown so.
+template <class Sink> bool by_guards(const Scene& c, const RouteId id, const bool invitation, const RouteInstanceId self, Sink& sink) {
+    for (const auto& g : c.in.guards_of(id)) {
+        const auto& s = c.st.switches[ix(g.sw)];
+        const auto section = c.in.at(g.sw).section;
+        if (s.position == Position::lost) {
+            if (!sink(false, ReasonCode::flank_no_control, ref(g.sw))) return false;
+        } else if (s.minus == g.minus) { // it is there, or going there
+            if (!sink(true, ReasonCode::flank_no_control, ref(g.sw))) return false;
+        } else if (s.locked_by != RouteInstanceId::none && s.locked_by != self) {
+            if (!sink(false, ReasonCode::flank_locked, ref(g.sw), c.route_of(s.locked_by), true)) return false;
+        } else if (s.blocked || s.local) {
+            if (!sink(false, ReasonCode::flank_held, ref(g.sw))) return false;
+        } else if (!sink(!c.occupied(section), ReasonCode::flank_occupied, ref(g.sw), ref(section), !invitation)) return false;
+    }
+    return true;
+}
+
+// The sections beside the way of its first `places` sections that do not clear it (Infrastructure::beside_of).
+template <class Sink> bool by_beside(const Scene& c, const RouteId id, const std::size_t places, Sink& sink) {
+    for (const auto& b : c.in.beside_of(id)) {
+        if (b.place >= places) continue;
+        // Its own switch leads what is on it elsewhere.
+        if (b.toward != SwitchId::none && c.st.switches[ix(b.toward)].position == (b.toward_minus ? Position::plus : Position::minus)) continue;
+        if (!sink(!c.occupied(b.section), ReasonCode::tight_occupied, ref(b.section), ref(b.at), true)) return false;
+    }
+    return true;
+}
+
 // The level crossings the signal of a set route waits for: with a train before it, those of the station that are not
 // closed yet, on the route and between the train and the signal. An open signal waits for none.
 template <class Sink> bool by_roads(const Scene& c, const RouteInstance& inst, Sink& sink) {
@@ -192,6 +222,10 @@ template <class Sink> bool to_lock(const Scene& c, const Route& r, const bool in
             continue;
         }
         if (s.minus != w.minus) { // else it is there, or going there
+            if (const auto* other = flank_holder(in, st, w.sw, self)) {
+                if (!sink(false, ReasonCode::flank_of, ref(w.sw), ref(other->route), true)) return false;
+                continue;
+            }
             // The crossover's other switch locked the other way holds this one too.
             if (def.pair != SwitchId::none) {
                 const auto& p = st.switches[ix(def.pair)];
@@ -211,10 +245,17 @@ template <class Sink> bool to_lock(const Scene& c, const Route& r, const bool in
         }
         if (!sink(true, ReasonCode::switch_locked, ref(w.sw))) return false;
     }
+    // (`r` is one of the table's: a way of none has no flank switches.)
+    const bool of_table = &r >= in.routes.data() && &r < in.routes.data() + in.routes.size();
+    if (of_table) {
+        const auto id = static_cast<RouteId>(&r - in.routes.data());
+        if (!by_guards(c, id, invitation, self, sink)) return false;
+        if (!invitation && !by_beside(c, id, r.kind == RouteKind::train ? r.sections.size() : c.first_sections(r), sink)) return false;
+    }
     // A diamond crossing is one route's at a time: a route over its other side that still locks its section there is
     // a conflicting one, as one onto the same track from the other end is; a train on the other side holds it as a
     // train on a section of the route would.
-    if (&r >= in.routes.data() && &r < in.routes.data() + in.routes.size()) {
+    if (of_table) {
         const auto id = static_cast<RouteId>(&r - in.routes.data());
         const auto mine = in.crossings_of(id);
         if (!mine.empty())
@@ -265,6 +306,9 @@ template <class Sink> bool to_open(const Scene& c, const RouteInstance& inst, Si
     if (!sink(start.fault != LampFault::permissive, ReasonCode::signal_fault, ref(r.start))) return false;
     for (const auto& w : r.switches)
         if (!sink(st.switches[ix(w.sw)].position == (w.minus ? Position::minus : Position::plus), ReasonCode::switch_no_control, ref(w.sw))) return false;
+    for (const auto& g : in.guards_of(inst.route))
+        if (g.section >= inst.progress.size() || inst.progress[g.section] < 2)
+            if (!sink(st.switches[ix(g.sw)].position == (g.minus ? Position::minus : Position::plus), ReasonCode::flank_no_control, ref(g.sw))) return false;
     // The whole way before the train is locked by this route: a section the artificial release has taken out
     // of it, or is taking out, closes the signal (rules 15). Behind a shunting move the sections go by themselves.
     bool passed = r.kind == RouteKind::shunting;
@@ -290,6 +334,10 @@ template <class Sink> bool to_open(const Scene& c, const RouteInstance& inst, Si
         for (std::size_t k = 0; k < c.first_sections(r); ++k)
             if (!sink(!c.occupied(r.sections[k]), ReasonCode::section_occupied, ref(r.sections[k]), ObjectRef{}, true)) return false;
     }
+    // Beside the way, where a joint does not clear: asked for the signal to open, an open one stays so (what comes
+    // there comes by a route of its own, and would stop this one's train).
+    if (!inst.signal_open && (r.kind == RouteKind::train || !in_use) &&
+        !by_beside(c, inst.route, r.kind == RouteKind::train ? r.sections.size() : c.first_sections(r), sink)) return false;
     // A train come onto the other track of a diamond crossing on the way.
     if ((r.kind == RouteKind::train || !in_use) && !by_crossing_train(c, inst.route, sink)) return false;
     if (r.cls == RouteClass::departure && r.stretch != StretchId::none) {

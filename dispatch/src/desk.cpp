@@ -7,6 +7,7 @@
 #include <openrts/dispatch/sounds.hpp>
 #include <openrts/dispatch/why_block.hpp>
 
+#include <openrts/signalling/flanks.hpp>
 #include <openrts/signalling/reasons.hpp>
 #include <openrts/signalling/variants.hpp>
 #include <openrts/ui/layout.hpp>
@@ -60,6 +61,7 @@ diagram::Aspect aspect_of(const sg::Aspect a) {
     case sg::Aspect::two_yellow_white: return diagram::Aspect::two_yellow_white;
     case sg::Aspect::two_yellow_flashing_white: return diagram::Aspect::yellow_flashing_yellow_white;
     case sg::Aspect::three_yellow: return diagram::Aspect::three_yellow;
+    case sg::Aspect::yellow_green: return diagram::Aspect::yellow_green;
     }
     return diagram::Aspect::red;
 }
@@ -81,6 +83,7 @@ const char* aspect_text(const sg::Aspect a) {
     case sg::Aspect::two_yellow_white: return tr("two yellows and the lunar white");
     case sg::Aspect::two_yellow_flashing_white: return tr("two yellows, the upper one flashing, and the lunar white");
     case sg::Aspect::three_yellow: return tr("three yellows");
+    case sg::Aspect::yellow_green: return tr("one yellow and one green");
     }
     return "";
 }
@@ -1167,7 +1170,9 @@ std::vector<Desk::Act> Desk::acts(const diagram::Pick& pick) const {
         const auto& w = st.switches[ix(id)];
         const auto& section = st.sections[ix(in.at(id).section)];
         std::string why;
+        const auto* flank_of = sg::flank_holder(in, st, id);
         if (w.locked_by != sg::RouteInstanceId::none) why = tr("locked in a route");
+        else if (flank_of) why = trf("a flank one of route %s", in.at(flank_of->route).name.c_str());
         else if (w.blocked) why = tr("blocked");
         else if (w.run_through) why = tr("run through: it needs a repair");
         else if (section.occupancy != sg::Occupancy::free) why = tr("its section is occupied: only the auxiliary throw");
@@ -1176,7 +1181,7 @@ std::vector<Desk::Act> Desk::acts(const diagram::Pick& pick) const {
         add(w.minus ? (trap ? trf("Throw switch %s to plus (into the dead end)", name) : trf("Throw switch %s to plus", name))
                     : (trap ? trf("Throw switch %s to minus (to the track)", name) : trf("Throw switch %s to minus", name)),
             "desk.throw:" + k, !why.empty(), why);
-        const bool aux = w.locked_by == sg::RouteInstanceId::none && !w.blocked && !w.run_through;
+        const bool aux = w.locked_by == sg::RouteInstanceId::none && !flank_of && !w.blocked && !w.run_through;
         add(tr("Auxiliary throw (responsible)"), "desk.aux:" + k, !aux, aux ? "" : why, true);
         line();
         add(w.blocked ? tr("Unblock the switch") : tr("Block the switch"), "desk.block:switch:" + k);
@@ -2032,6 +2037,7 @@ void Desk::build_object() {
             const auto* inst = st.instance(s.locked_by);
             prop(tr("Locking"), inst ? trf("in route %s", in.at(inst->route).name.c_str()) : std::string(tr("in a route")), Tone::route);
         }
+        if (const auto* inst = sg::flank_holder(in, st, id)) prop(tr("Flank switch"), trf("in route %s", in.at(inst->route).name.c_str()), Tone::route);
         if (s.blocked) prop(tr("Blocking"), tr("blocked: it is not thrown"), Tone::blocked);
         if (s.run_through) prop(tr("Fault"), tr("trailed against its position: it has no control until it is repaired"), Tone::error);
         break;

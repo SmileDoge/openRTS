@@ -229,6 +229,8 @@ Value infrastructure_value(const Infrastructure& in, const RouteSearch& search) 
         for (const auto id : in.through) list.items.push_back(id_value(id));
         canon::put(root, "through", std::move(list));
     }
+    // The masts of the four-aspect blocks. A program before rules 28 passes the word over.
+    if (!in.four_aspect.empty()) canon::put(root, "four_aspect", ids_value(in.four_aspect));
     // The tracks trains come to the end of by the database's word alone: the section, the way.
     if (!in.open_tracks.empty()) {
         Value list = canon::array();
@@ -260,6 +262,17 @@ Value infrastructure_value(const Infrastructure& in, const RouteSearch& search) 
             list.items.push_back(std::move(r));
         }
         canon::put(root, "traps", std::move(list));
+    }
+    // The joints that do not clear: the switch, is it on its minus way, the section past the joint, its first edge, the
+    // way out over that. A program before rules 28 passes the word over.
+    if (!in.tight.empty()) {
+        Value list = canon::array();
+        for (const auto& j : in.tight) {
+            Value r = canon::array();
+            r.items = {id_value(j.sw), canon::number(j.minus ? 1 : 0), id_value(j.section), edge_value(j.edge), canon::number(j.dir)};
+            list.items.push_back(std::move(r));
+        }
+        canon::put(root, "tight", std::move(list));
     }
     // The level crossings: the name, the station, how far before it a train is told of, then an edge and where along
     // it, a pair a track. A program before rules 22 passes the word over.
@@ -483,6 +496,14 @@ namespace {
             ++i;
         }
     i = 0;
+    if (const auto* list = root.find("four_aspect"); list && list->is_array())
+        for (const auto& item : list->items) {
+            const bool ok = item.is_number() && item.number >= 0 && item.number < static_cast<double>(n_signals) && std::floor(item.number) == item.number;
+            if (!ok) return bad("mast of a four-aspect block", i);
+            in.four_aspect.push_back(static_cast<SignalId>(static_cast<std::uint32_t>(item.number)));
+            ++i;
+        }
+    i = 0;
     if (const auto* list = root.find("open_tracks"); list && list->is_array())
         for (const auto& item : list->items) {
             Row r(item);
@@ -512,6 +533,20 @@ namespace {
             if (!r.ok || id == SwitchId::none) return bad("trap switch", i);
             in.switches[ix(id)].trap = true;
             in.switches[ix(id)].straight_minus = straight_minus;
+            ++i;
+        }
+    i = 0;
+    if (const auto* list = root.find("tight"); list && list->is_array())
+        for (const auto& item : list->items) {
+            Row r(item);
+            TightJoint j;
+            j.sw = r.id<SwitchId>(n_switches);
+            j.minus = r.whole() != 0;
+            j.section = r.id<SectionId>(n_sections);
+            j.edge = r.edge(n_edges);
+            j.dir = r.whole() < 0 ? std::int8_t{-1} : std::int8_t{+1};
+            if (!r.ok || j.sw == SwitchId::none || j.section == SectionId::none || j.edge == no_edge) return bad("joint that does not clear", i);
+            in.tight.push_back(j);
             ++i;
         }
     i = 0;

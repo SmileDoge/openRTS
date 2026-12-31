@@ -1388,6 +1388,108 @@ struct Builder {
         }
     }
 
+    // ---------------------------------------------------------------- joints that do not clear
+
+    // The joints that stand nearer to a switch than its two ways are clear of one another (Infrastructure::tight).
+    // Only those with a signal: a train stops there. A joint of the builder's own is an assumption already of where
+    // the ways clear (fouling_m), and in the middle of a short piece.
+    void tight() {
+        constexpr double reach = 150.0;
+        using Point = std::array<double, 2>;
+        std::map<std::uint32_t, std::string> masts; // by node
+        for (const auto& g : in.signals)
+            if (!g.als_only) masts[g.node] += (masts.contains(g.node) ? "/" : "") + g.name;
+        // The ways on from a leg of a switch, from its far end.
+        const auto onward = [&](const Leg& leg) {
+            std::vector<Leg> on;
+            const auto& piece = t.pieces[leg.piece];
+            const auto v = leg.end == 0 ? piece.b : piece.a;
+            if (!is_switch[v]) return on;
+            const auto& own = legs[v];
+            if (own[0].piece == leg.piece && own[0].end != leg.end) on = {own[1], own[2]};
+            else on = {own[0]};
+            return on;
+        };
+        struct Step {
+            Leg leg;
+            double from = 0.0;             // its beginning, from the switch
+            std::vector<std::size_t> open; // the joints passed on the way to it, in the report
+        };
+        for (std::size_t w = 0; w < in.switches.size(); ++w) {
+            const auto v = node_track[in.switches[w].node];
+            if (v == none32 || legs[v][1].piece == legs[v][2].piece) continue;
+            for (const int k : {1, 2}) {
+                // The other way, and all it runs on to.
+                std::vector<std::pair<Point, Point>> lines;
+                std::vector<Step> steps{{legs[v][3 - k], 0.0, {}}};
+                std::set<std::pair<std::uint32_t, int>> seen;
+                while (!steps.empty()) {
+                    const auto [leg, from, _] = steps.back();
+                    steps.pop_back();
+                    if (leg.piece == legs[v][k].piece || !seen.insert({leg.piece, leg.end}).second) continue;
+                    const auto& piece = t.pieces[leg.piece];
+                    for (std::size_t i = 1; i < piece.line.size() && i < piece.offsets.size(); ++i)
+                        if (from + (leg.end == 0 ? piece.offsets[i - 1] : piece.length - piece.offsets[i]) <= reach) lines.emplace_back(piece.line[i - 1], piece.line[i]);
+                    if (from + piece.length <= reach)
+                        for (const auto& on : onward(leg)) steps.push_back({on, from + piece.length, {}});
+                }
+                const auto fouls = [&](const Point& q) {
+                    return std::any_of(lines.begin(), lines.end(), [&](const auto& l) {
+                        const double ux = l.second[0] - l.first[0], uz = l.second[1] - l.first[1], qx = q[0] - l.first[0], qz = q[1] - l.first[1];
+                        const double whole = ux * ux + uz * uz;
+                        const double s = whole > 0.0 ? std::clamp((qx * ux + qz * uz) / whole, 0.0, 1.0) : 0.0;
+                        return std::hypot(qx - s * ux, qz - s * uz) < opt.spacing_m;
+                    });
+                };
+                // This way, metre by metre, to where it clears.
+                steps = {{legs[v][k], 0.0, {}}};
+                seen.clear();
+                while (!steps.empty()) {
+                    auto [leg, from, open] = std::move(steps.back());
+                    steps.pop_back();
+                    if (!seen.insert({leg.piece, leg.end}).second) continue;
+                    const auto& piece = t.pieces[leg.piece];
+                    const auto spans = binding.pieces.find(piece.tdb);
+                    if (piece.line.size() < 2 || spans == binding.pieces.end() || spans->second.empty()) continue;
+                    bool clear = false;
+                    const std::size_t n = spans->second.size();
+                    for (std::size_t i = 0; i < n && !clear; ++i) {
+                        const auto& span = spans->second[leg.end == 0 ? i : n - 1 - i];
+                        const double begin = leg.end == 0 ? span.from : piece.length - span.to, end = leg.end == 0 ? span.to : piece.length - span.from;
+                        const auto& e = in.edges[span.edge];
+                        const int dir = (leg.end == 0) == span.forward ? +1 : -1;
+                        const auto section = e.section;
+                        const auto mast = masts.find(dir > 0 ? e.a : e.b);
+                        bool past = false; // the joint before this edge is one of them, once something of the edge fouls
+                        for (double d = begin; d < end && from + d < reach; d += 1.0) {
+                            if (!fouls(t.point(leg.piece, leg.end == 0 ? d : piece.length - d))) {
+                                clear = true;
+                                for (const auto j : open) report.tight_joints[j].clear_m = from + d;
+                                break;
+                            }
+                            if (past || d == begin || mast == masts.end() || section == in.switches[w].section) continue;
+                            past = true;
+                            RouteReport::TightJoint j;
+                            j.sw = static_cast<SwitchId>(w);
+                            j.minus = k == 2;
+                            j.section = section;
+                            j.joint_m = from + begin;
+                            j.clear_m = reach;
+                            j.signals = mast->second;
+                            j.taken = opt.tight && (opt.tight_tracks || in.sections[ix(section)].kind == SectionKind::switch_area);
+                            open.push_back(report.tight_joints.size());
+                            if (j.taken) in.tight.push_back({j.sw, j.minus, section, span.edge, static_cast<std::int8_t>(dir)});
+                            report.tight_joints.push_back(std::move(j));
+                        }
+                        clear = clear || from + end >= reach;
+                    }
+                    if (clear) continue;
+                    for (const auto& on : onward(leg)) steps.push_back({on, from + piece.length, open});
+                }
+            }
+        }
+    }
+
     // ---------------------------------------------------------------- sections
 
     std::vector<SectionId> section_of_proto;
@@ -1542,6 +1644,7 @@ struct Builder {
     };
 
     std::map<std::uint64_t, SignalId> signal_by_place;
+    std::set<SignalId> yellow_green; // the masts that light both (RouteTrack::Signal::yellow_green)
 
     void signals() {
         std::vector<Standing> standing;
@@ -1595,6 +1698,7 @@ struct Builder {
                 if (renamed) ++report.renamed_signals;
             }
             signal_by_place.emplace(place_of(st), static_cast<SignalId>(in.signals.size()));
+            if (src.yellow_green) yellow_green.insert(static_cast<SignalId>(in.signals.size()));
             in.signals.push_back(std::move(s));
             binding.signal_items.push_back(src.items);
         }
@@ -2085,11 +2189,13 @@ struct Builder {
     // pass by the cab signal alone. With a semi-automatic one there are none of either: all that stands there is the
     // distant signals before the entry ones, a yellow and a green (Боровицкая — Новоданилово — Данилово on Pavlovsk;
     // testers 2026-12-30). A stretch with no mast at all says nothing of its block and stays as it was.
+    [[nodiscard]] bool named_stretch(const std::vector<std::string>& list, const Stretch& s) const {
+        const auto name = [&](const StationId a, const StationId b) { return in.stations[ix(a)].name + " — " + in.stations[ix(b)].name; };
+        return std::find(list.begin(), list.end(), name(s.a, s.b)) != list.end() || std::find(list.begin(), list.end(), name(s.b, s.a)) != list.end();
+    }
+
     void semi_automatic() {
-        const auto named = [&](const std::vector<std::string>& list, const Stretch& s) {
-            const auto name = [&](const StationId a, const StationId b) { return in.stations[ix(a)].name + " — " + in.stations[ix(b)].name; };
-            return std::find(list.begin(), list.end(), name(s.a, s.b)) != list.end() || std::find(list.begin(), list.end(), name(s.b, s.a)) != list.end();
-        };
+        const auto named = [&](const std::vector<std::string>& list, const Stretch& s) { return named_stretch(list, s); };
         std::set<std::string> found;
         for (auto& st : in.stretches) {
             if (st.a == StationId::none || st.b == StationId::none) continue;
@@ -2106,15 +2212,46 @@ struct Builder {
                 track.semi_automatic = !automatic && (semi || (distant && !stops));
                 if (track.semi_automatic) ++report.semi_automatic;
             }
-            for (const auto* list : {&opt.semi_automatic, &opt.automatic})
+            for (const auto* list : {&opt.semi_automatic, &opt.automatic, &opt.four_aspect, &opt.three_aspect})
                 if (named(*list, st)) {
                     found.insert(in.stations[ix(st.a)].name + " — " + in.stations[ix(st.b)].name);
                     found.insert(in.stations[ix(st.b)].name + " — " + in.stations[ix(st.a)].name);
                 }
         }
-        for (const auto* list : {&opt.semi_automatic, &opt.automatic})
+        for (const auto* list : {&opt.semi_automatic, &opt.automatic, &opt.four_aspect, &opt.three_aspect})
             for (const auto& name : *list)
                 if (!found.contains(name)) report.unknown_stretches.push_back("the block of stretch \"" + name + "\": the route has no such stretch");
+    }
+
+    // ---------------------------------------------------------------- the four-aspect block
+
+    // A four-aspect block: half the passing signals on a stretch's track or more (masts with a red lens that end a block)
+    // light a yellow and a green together. On the Kiev line 47 tracks out of Moscow have them all; on five more the one
+    // before the entry signal, or one other, is a mast without it (2026-12-31). Such a mast shows its green
+    // there: the lights are the mast's own to give, on the consoles too.
+    void four_aspects() {
+        for (std::size_t i = 0; i < in.stretches.size(); ++i) {
+            const auto& st = in.stretches[i];
+            const bool known = st.a != StationId::none && st.b != StationId::none;
+            const bool four = known && named_stretch(opt.four_aspect, st), three = known && named_stretch(opt.three_aspect, st);
+            for (std::size_t k = 0; k < st.tracks.size(); ++k) {
+                if (st.tracks[k].semi_automatic) continue;
+                RouteReport::BlockMasts row{.stretch = static_cast<StretchId>(i), .track = static_cast<std::uint8_t>(k)};
+                std::vector<SignalId> both;
+                for (const auto id : st.tracks[k].signals) {
+                    const auto& s = in.signals[ix(id)];
+                    if (s.kind != SignalKind::block || s.als_only || s.lenses.find("К") == std::string::npos || std::binary_search(in.through.begin(), in.through.end(), id)) continue;
+                    ++row.masts;
+                    if (yellow_green.contains(id)) both.push_back(id);
+                }
+                row.yellow_green = both.size();
+                row.four_aspect = !three && !both.empty() && (four || 2 * both.size() >= row.masts);
+                if (row.four_aspect) ++report.four_aspect;
+                if (row.masts != 0) report.block_masts.push_back(row);
+                if (row.four_aspect && opt.four_aspects) in.four_aspect.insert(in.four_aspect.end(), both.begin(), both.end());
+            }
+        }
+        std::sort(in.four_aspect.begin(), in.four_aspect.end());
     }
 
     // ---------------------------------------------------------------- three yellows
@@ -2188,6 +2325,8 @@ RouteBuildResult build_route(const RouteTrack& track, const RouteStations& stati
     b.three_yellows();
     b.through_signals();
     b.semi_automatic();
+    b.four_aspects();
+    b.tight();
     infra->finish();
     auto& r = result.report;
     r.nodes = infra->nodes.size();

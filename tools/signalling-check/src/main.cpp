@@ -102,13 +102,28 @@
 //       the level crossings on the stations' consoles (signalling/route_crossings.hpp): the
 //       route's, those over a station's tracks and the tracks they cross there; --list: each
 //       with its places on the track and where its signs stand on the diagram
+//   openrts-signalling --root <game> --route "*" --together [out.txt] [--against before.txt] [--list]
+//       which routes of each station can stand at once: every one set in a World, every other one of its
+//       station asked after it; the matrices are added to out.txt; --against: such a file of another
+//       program's, the pairs lost and gained with the reason, --list: every pair
+//   openrts-signalling --root <game> --route "*" --flanks [--list]
+//       what keeps other moves off the routes where another track joins them (signalling/flanks.hpp), and the
+//       switches that could: not locked, for the route's author to say; --list: each of those
+//   openrts-signalling --root <game> --route "*" --clearance [--list]
+//       the joints with a signal nearer to a switch than its two ways are clear of one another
+//       (Infrastructure::tight); --list: each
+//   openrts-signalling --root <game> --route "*" --four-aspects [--list]
+//       the stretches whose passing signals light a yellow and a green together: a four-aspect block
+//       (RouteBuildOptions::four_aspects turns it on); --list: each stretch's track with its masts
 //
 // A tool for checking: its output is English.
 
 #include "aspects.hpp"
+#include "flanks.hpp"
 #include "hand_switches.hpp"
 #include "journal.hpp"
 #include "raster.hpp"
+#include "together.hpp"
 
 #include <openrts/assets/route_content.hpp>
 #include <openrts/core/core.hpp>
@@ -183,6 +198,11 @@ struct Options {
     bool blocks = false;
     bool signals = false;    // the named signals: on which console each is
     bool by_hand = false;    // the switches thrown on foot
+    bool together = false;   // the pairs of routes that can stand at once
+    bool flanks = false;     // the flank switches of the routes
+    bool clearance = false;  // the joints that do not clear
+    bool four_aspects = false; // the stretches with a four-aspect block
+    std::string together_out, together_against;
     std::optional<std::uint32_t> max_variants, slack; // with --variants: the search's limits, to compare
     std::string from, to;      // with --variants: the ways between two ends
     bool wire = false;         // the stations' tracks with no overhead wire
@@ -223,7 +243,11 @@ void usage() {
                "openrts-signalling --root <game> --route <name or \"*\"> --wire [--list]\n"
                "  the stations' tracks with no overhead wire, as their consoles hatch them; --list: each track\n"
                "openrts-signalling --root <game> --route <name or \"*\"> --crossings [--list]\n"
-               "  the level crossings on the stations' consoles; --list: each with its places\n",
+               "  the level crossings on the stations' consoles; --list: each with its places\n"
+               "openrts-signalling --root <game> --route <name or \"*\"> --together [out.txt] [--against before.txt] [--list]\n"
+               "  which routes of each station can stand at once; --against: what differs from another program's file\n"
+               "openrts-signalling --root <game> --route <name or \"*\"> --flanks | --clearance | --four-aspects [--list]\n"
+               "  the flank switches of the routes and those that could be; the joints that do not clear; the four-aspect blocks\n",
                stderr);
 }
 
@@ -1881,6 +1905,14 @@ int main(int argc, char** argv) {
         else if (a == "--blocks") o.blocks = true;
         else if (a == "--signals") o.signals = true;
         else if (a == "--by-hand") o.by_hand = true;
+        else if (a == "--together") {
+            o.together = true;
+            if (more && std::string_view(argv[i + 1]).substr(0, 2) != "--") o.together_out = argv[++i];
+        }
+        else if (a == "--against" && more) o.together_against = argv[++i];
+        else if (a == "--flanks") o.flanks = true;
+        else if (a == "--clearance") o.clearance = true;
+        else if (a == "--four-aspects") o.four_aspects = true;
         else if (a == "--missed") o.missed = true;
         else if (a == "--max-variants" && more) o.max_variants = static_cast<std::uint32_t>(std::atoi(argv[++i]));
         else if (a == "--slack" && more) o.slack = static_cast<std::uint32_t>(std::atoi(argv[++i]));
@@ -1922,7 +1954,7 @@ int main(int argc, char** argv) {
             return 0;
         }
     }
-    if (o.route.empty() || (!o.aspects && o.journal.empty() && !o.stations && !o.all && !o.diamonds && !o.stretches && !o.platforms && !o.spacing && !o.invitation && !o.variants && !o.lamps && !o.split && !o.idle && !o.blocks && !o.signals && !o.by_hand && !o.wire && !o.crossings && o.near.empty() && o.station.empty())) {
+    if (o.route.empty() || (!o.aspects && o.journal.empty() && !o.stations && !o.all && !o.diamonds && !o.stretches && !o.platforms && !o.spacing && !o.invitation && !o.variants && !o.lamps && !o.split && !o.idle && !o.blocks && !o.signals && !o.by_hand && !o.together && !o.flanks && !o.clearance && !o.four_aspects && !o.wire && !o.crossings && o.near.empty() && o.station.empty())) {
         usage();
         return 2;
     }
@@ -1930,6 +1962,45 @@ int main(int argc, char** argv) {
     core::Vfs vfs;
     core::mount_installation(vfs, o.root, core::load_installation_config(o.root));
     vfs.build_index();
+    if (o.together || o.flanks || o.clearance || o.four_aspects) {
+        std::set<std::string> routes;
+        std::error_code ec;
+        if (o.route != "*") routes.insert(o.route);
+        else
+            for (const auto& entry : std::filesystem::directory_iterator(o.root / "ROUTES", ec))
+                if (entry.is_directory(ec)) routes.insert(core::path_text(entry.path().filename()));
+        int failed = 0;
+        tools::Together all;
+        for (const auto& name : routes) {
+            const auto route = core::VirtualPath::parse("ROUTES/" + name);
+            std::string error;
+            const auto network = route ? simulation::TrackNetwork::load(vfs, *route, &error) : nullptr;
+            const auto lamps = route ? formats::load_signal_config(vfs, *route) : formats::SignalConfig{};
+            const signalling::RouteBuildOptions build{.four_aspects = o.four_aspects}; // turned on to be looked at
+            const auto built = network ? line_of(vfs, *route, *network, formats::load_route_database(vfs, *route), {}, build, lamps.ok() ? &lamps : nullptr) : signalling::RouteLineResult{.line = {}, .error = error};
+            if (!built.ok()) {
+                std::printf("%s: %s\n", name.c_str(), built.error.c_str());
+                ++failed;
+                continue;
+            }
+            const auto& in = *built.line->infra;
+            if (o.flanks) tools::flanks_report(in, name, o.list);
+            if (o.clearance) tools::clearance_report(in, built.line->report, name, o.list);
+            if (o.four_aspects) tools::four_aspects_report(built.line->infra, built.line->report, name, o.list);
+            if (!o.together) continue;
+            const auto one = tools::together_report(in, name, o.together_out, o.together_against, o.list);
+            all.routes += one.routes;
+            all.never += one.never;
+            all.pairs += one.pairs;
+            all.together += one.together;
+            all.lost += one.lost;
+            all.gained += one.gained;
+        }
+        if (o.together && routes.size() > 1)
+            std::printf("every route: routes %zu (never set %zu), pairs of one station %zu, together %zu; lost %zu, gained %zu\n", all.routes, all.never, all.pairs, all.together, all.lost,
+                        all.gained);
+        return failed ? 1 : 0;
+    }
     if (o.aspects) {
         tools::AspectUse use;
         std::set<std::string> routes;

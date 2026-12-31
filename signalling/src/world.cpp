@@ -462,6 +462,8 @@ bool World::Impl::step_instance(RouteInstance& inst) {
         bool ready = true;
         for (const auto& w : r.switches)
             if (st.switches[ix(w.sw)].position != (w.minus ? Position::minus : Position::plus)) ready = false;
+        for (const auto& g : in.guards_of(inst.route))
+            if (st.switches[ix(g.sw)].position != (g.minus ? Position::minus : Position::plus)) ready = false;
         if (ready) {
             inst.phase = Phase::locked_full;
             changed = true;
@@ -647,6 +649,7 @@ static std::size_t yellows(const Aspect a) {
     switch (a) {
     case Aspect::yellow:
     case Aspect::yellow_flashing:
+    case Aspect::yellow_green:
     case Aspect::yellow_white: return 1;
     case Aspect::two_yellow:
     case Aspect::two_yellow_flashing:
@@ -706,6 +709,7 @@ static const char* aspect_words(Aspect a) {
     case Aspect::green: return tr("green (a signal's light)");
     case Aspect::white: return tr("lunar white");
     case Aspect::yellow_flashing: return tr("one yellow flashing");
+    case Aspect::yellow_green: return tr("one yellow and one green");
     case Aspect::yellow_white: return tr("one yellow and the lunar white");
     case Aspect::green_white: return tr("green and the lunar white");
     case Aspect::two_yellow_white: return tr("two yellows and the lunar white");

@@ -941,6 +941,15 @@ if(TARGET openrts_dispatch)
     endif()
 endif()
 
+# The flank switches of routes and the joints that do not clear (signalling/flanks.hpp, Infrastructure::tight; rules
+# 28): a small station for each case, its routes set, refused and explained.
+if(TARGET openrts_signalling_derive)
+    add_executable(openrts_signalling_flanks_test signalling_flanks_test.cpp)
+    openrts_configure_target(openrts_signalling_flanks_test)
+    target_link_libraries(openrts_signalling_flanks_test PRIVATE openrts_signalling_derive openrts_signalling openrts_core openrts_text)
+    add_test(NAME openrts.signalling_flanks COMMAND openrts_signalling_flanks_test)
+endif()
+
 # The interlocking's infrastructure of a real route (stage 1): a station and a
 # stretch written as the derivation gives them, built, its routes found, a
 # route set and used; with a game folder, Kuban whole. `--report <game>`

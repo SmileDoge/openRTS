@@ -240,6 +240,7 @@ float held_in(const float centre, const float w, const float left, const float r
 
 ImU32 lamp_of(const std::string& name) {
     if (name == "off" || name.empty()) return diagram::colour("lamp_off");
+    if (name == "yellow_green") return diagram::colour("lamp_yellow"); // its other half: block_light
     return diagram::colour("lamp_" + name);
 }
 
@@ -251,6 +252,14 @@ ImU32 block_lamp(const int joint, const int blocks, const std::set<int>& occupie
     if (occupied.contains(ahead)) return diagram::colour("lamp_red");
     if (next >= 0 && next < blocks && occupied.contains(next)) return diagram::colour("lamp_yellow");
     return diagram::colour("lamp_green");
+}
+
+// A block signal's light; of a yellow and a green together a half each, the yellow above.
+void block_light(ImDrawList* list, const ImVec2 at, const float r, const ImU32 col, const bool yellow_green) {
+    list->AddCircleFilled(at, r, col, 12);
+    if (!yellow_green) return;
+    list->PathArcTo(at, r, 0.0f, 3.14159265f, 8);
+    list->PathFillConvex(diagram::colour("lamp_green"));
 }
 
 // Something on the line the mouse can point at.
@@ -401,7 +410,7 @@ void paint(const LineView& view, Context& context, const Metrics& m, const ImVec
                 if (!view.block_signals) continue;
                 const auto lamp = static_cast<std::size_t>(b - 1);
                 const ImU32 col = lamp < t.lamps.size() ? lamp_of(t.lamps[lamp]) : t.nodata ? nodata : block_lamp(b, blocks, busy, t.dir);
-                list->AddCircleFilled({xx - d * 5.0f, yy + side * 9.0f}, 3.6f, col, 12);
+                block_light(list, {xx - d * 5.0f, yy + side * 9.0f}, 3.6f, col, lamp < t.lamps.size() && t.lamps[lamp] == "yellow_green");
             }
             const ImU32 arrow = t.dir == t.normal_dir && t.change.empty() ? arrow_colour : diagram::colour("warn");
             direction_mark(list, (d > 0 ? xb + 5.0f : xa - 5.0f) - d * 1.5f, yy, t.dir, 9.0f, 6.0f, arrow);

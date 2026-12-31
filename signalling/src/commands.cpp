@@ -455,6 +455,13 @@ void World::Impl::lock(RouteInstance& inst) {
             thrown += in.at(w.sw).number;
         }
     }
+    // The flank ones off the way: not locked by it alone, several routes may keep the same one (flank_holder).
+    for (const auto& g : in.guards_of(inst.route)) {
+        if (st.switches[ix(g.sw)].minus == g.minus) continue;
+        start_throw(g.sw, g.minus);
+        if (!thrown.empty()) thrown += ", ";
+        thrown += in.at(g.sw).number;
+    }
     inst.phase = Phase::throwing;
     inst.why = {};
     touch(inst);
@@ -691,7 +698,8 @@ void World::Impl::conditions(const Command& command, std::vector<Reason>& reason
                     if (s.locked_by != RouteInstanceId::none) {
                         const auto* inst = st.instance(s.locked_by);
                         reasons.push_back(reason(ReasonCode::switch_locked, ref(id), inst ? ref(inst->route) : ObjectRef{}));
-                    } else if (s.position == Position::lost) reasons.push_back(reason(ReasonCode::switch_no_control, ref(id)));
+                    } else if (const auto* other = flank_holder(in, st, id)) reasons.push_back(reason(ReasonCode::flank_of, ref(id), ref(other->route)));
+                    else if (s.position == Position::lost) reasons.push_back(reason(ReasonCode::switch_no_control, ref(id)));
                     else if (s.blocked) reasons.push_back(reason(ReasonCode::switch_blocked, ref(id)));
                     else if (s.local) reasons.push_back(reason(ReasonCode::switch_local, ref(id)));
                     else if (st.sections[ix(def.section)].locked_by != RouteInstanceId::none) {

@@ -92,6 +92,9 @@ struct RouteTrack {
         // route's sigcfg; route_line.hpp)? Named or not.
         enum class BlockEnd : std::uint8_t { unknown, yes, no };
         BlockEnd block_end = BlockEnd::unknown;
+        // A head of it lights one yellow and one green together (mark_yellow_green, by the route's sigcfg): a mast of a
+        // four-aspect block.
+        bool yellow_green = false;
     };
     // A siding's or a platform's stretch of track: its text, its pieces.
     struct Span {

@@ -535,6 +535,14 @@ keep their files. The rules' own checks are `test_semi_automatic` in
 `tests/signalling_test.cpp` and `test_semi_automatic_block` in
 `tests/signalling_route_test.cpp`.
 
+### Rules 28 and these recordings
+
+Rules 28 add the flank switches that are trap ones and the joints that do not
+clear (`native-signalling-implementation.md`). The made-up line has neither, so
+the recordings end in their states of rules 27 and keep their files. The rules'
+own checks are in `tests/signalling_flanks_test.cpp`. The four-aspect block came
+with them and is off: turned on, it will be another version of the rules.
+
 ## Pictures of a moment
 
 For the documents and for a bug report a still picture of a recording's

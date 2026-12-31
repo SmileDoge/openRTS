@@ -208,6 +208,7 @@ std::optional<Aspect> aspect_from(const std::string_view key) noexcept {
         {"INV", Aspect::invitation}, {"OFF", Aspect::off},            {"?", Aspect::unknown},
         {"YW", Aspect::yellow_white}, {"GW", Aspect::green_white},    {"YYW", Aspect::two_yellow_white},
         {"YfYW", Aspect::yellow_flashing_yellow_white}, {"YYY", Aspect::three_yellow},
+        {"YG", Aspect::yellow_green},
     };
     for (const auto& [k, a] : keys)
         if (k == key) return a;
@@ -255,6 +256,7 @@ void aspect_lenses(const Aspect aspect, const std::string_view lenses, std::set<
     case Aspect::two_yellow_white: lamps = {{"Ж", 0, false}, {"Ж", 1, false}, {"Б", 0, false}}; break;
     case Aspect::yellow_flashing_yellow_white: lamps = {{"Ж", 0, true}, {"Ж", 1, false}, {"Б", 0, false}}; break;
     case Aspect::three_yellow: lamps = {{"Ж", 0, false}, {"Ж", 1, false}, {"Ж", 2, false}}; break;
+    case Aspect::yellow_green: lamps = {{"Ж", 0, false}, {"З", 0, false}}; break;
     case Aspect::off:
     case Aspect::unknown: break;
     }

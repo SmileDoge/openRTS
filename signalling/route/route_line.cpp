@@ -148,6 +148,30 @@ void mark_block_ends(RouteTrack& track, const formats::TrackDatabase& tdb, const
     }
 }
 
+void mark_yellow_green(RouteTrack& track, const formats::TrackDatabase& tdb, const formats::SignalConfig& config) {
+    std::map<const formats::SignalType*, bool> known;
+    const auto lights = [&](const formats::SignalType& type) {
+        const auto [it, fresh] = known.try_emplace(&type, false);
+        if (!fresh) return it->second;
+        for (const auto& state : type.draw_states) {
+            simulation::SignalHead head;
+            head.type = &type;
+            head.draw_state = static_cast<float>(state.index);
+            const auto lit = simulation::head_lights(head, config);
+            const auto one = [&](const simulation::LightColour colour) {
+                return std::count_if(lit.begin(), lit.end(), [&](const auto& l) { return l.colour == colour && !l.flashing && !l.stripe; }) == 1;
+            };
+            it->second = it->second || (lit.size() == 2 && one(simulation::LightColour::yellow) && one(simulation::LightColour::green));
+        }
+        return it->second;
+    };
+    for (auto& s : track.signals)
+        s.yellow_green = std::any_of(s.items.begin(), s.items.end(), [&](const std::uint32_t item) {
+            const auto* type = item < tdb.items.size() ? config.find_type(tdb.items[item].name) : nullptr;
+            return type && lights(*type);
+        });
+}
+
 RouteNames route_names(const RouteStations& stations, const std::vector<RouteLine::Diagram>& diagrams, const std::span<const diagram::Edit> edits) {
     RouteNames names;
     for (std::size_t i = 0; i < stations.stations.size() && i < diagrams.size(); ++i) {
@@ -491,6 +515,7 @@ RouteLineResult build_route_line(const simulation::TrackNetwork& network, const 
     if (lamps && lamps->ok()) {
         add_white_lenses(line->track, network.database(), *lamps);
         mark_block_ends(line->track, network.database(), *lamps);
+        mark_yellow_green(line->track, network.database(), *lamps);
     }
     line->stations = derive_stations(line->track, network, database);
     for (auto& note : find_trap_switches(line->track, line->stations, corrections)) line->correction_notes.push_back(std::move(note));
@@ -534,6 +559,8 @@ RouteLineResult build_route_line(const simulation::TrackNetwork& network, const 
     auto ways = options;
     ways.semi_automatic = corrections.semi_automatic_block;
     ways.automatic = corrections.automatic_block;
+    ways.four_aspect = corrections.four_aspect_block;
+    ways.three_aspect = corrections.three_aspect_block;
     auto built = build_route(line->track, line->stations, line->names, ways);
     line->build_ms = since(t0);
     line->report = std::move(built.report);

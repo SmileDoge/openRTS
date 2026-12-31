@@ -256,7 +256,7 @@ std::string case_words(const std::string_view words) {
 }
 
 const std::vector<Aspect>& case_aspects() {
-    static const std::vector<Aspect> list{Aspect::red,          Aspect::yellow,     Aspect::yellow_flashing, Aspect::green,       Aspect::two_yellow, Aspect::two_yellow_flashing,
+    static const std::vector<Aspect> list{Aspect::red,          Aspect::yellow,     Aspect::yellow_flashing, Aspect::yellow_green, Aspect::green,     Aspect::two_yellow, Aspect::two_yellow_flashing,
                                           Aspect::three_yellow, Aspect::green_white, Aspect::yellow_white,    Aspect::two_yellow_white, Aspect::two_yellow_flashing_white,
                                           Aspect::white,        Aspect::blue,       Aspect::invitation,      Aspect::off};
     return list;

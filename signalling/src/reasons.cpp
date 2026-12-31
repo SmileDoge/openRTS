@@ -169,6 +169,12 @@ static std::string words(const Reason& r, const Infrastructure& in, const State*
     case ReasonCode::consent_stands: return trf("the consent of station %s stands (%s)", b.c_str(), s.c_str());
     case ReasonCode::no_train_arrived: return trf("no train has arrived: only the artificial arrival frees the stretch (%s)", s.c_str());
     case ReasonCode::semi_automatic: return trf("the block is semi-automatic: ask the neighbouring station's consent (%s)", s.c_str());
+    case ReasonCode::flank_locked: return trf("flank switch %s is locked the other way in route %s", s.c_str(), b.c_str());
+    case ReasonCode::flank_occupied: return trf("flank switch %s cannot be thrown: section %s is occupied", s.c_str(), b.c_str());
+    case ReasonCode::flank_held: return trf("flank switch %s is blocked in the other position or under local control", s.c_str());
+    case ReasonCode::flank_no_control: return trf("flank switch %s has no control of its position", s.c_str());
+    case ReasonCode::flank_of: return trf("switch %s is a flank one of route %s: it cannot be thrown", s.c_str(), b.c_str());
+    case ReasonCode::tight_occupied: return trf("section %s is occupied: it does not clear the way at switch %s", s.c_str(), b.c_str());
     case ReasonCode::will_arrive: return trf("the stretch will be freed with no train arrived; make sure that it is free (%s)", s.c_str());
     }
     return {};

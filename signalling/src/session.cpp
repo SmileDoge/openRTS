@@ -32,6 +32,7 @@ Changes make_changes(const State& state, const ChangeLog& log, Tick prev) {
 
 Aspect for_level(const int level, const Aspect aspect) noexcept {
     if (aspect == Aspect::three_yellow) return level >= 7 ? aspect : Aspect::two_yellow; // the same speed past it
+    if (aspect == Aspect::yellow_green) return level >= 12 ? aspect : Aspect::green;     // what rules 1 to 27 showed there
     if (level >= 2) return aspect;
     switch (aspect) {
     case Aspect::yellow_flashing: return Aspect::green; // what rules 1 to 6 showed there
@@ -59,8 +60,26 @@ static void unblocked(RouteInstance& r) {
     if (r.why.code >= ReasonCode::no_consent && r.why.code <= ReasonCode::will_arrive) r.why = {};
 }
 
+// A reason of the flank switches and the joints that do not clear (level 12) in the nearest older words.
+static void unflanked(Reason& r) {
+    switch (r.code) {
+    case ReasonCode::flank_locked:
+    case ReasonCode::flank_of: r.code = ReasonCode::switch_locked; break;
+    case ReasonCode::flank_occupied: r.code = ReasonCode::switch_occupied; break;
+    case ReasonCode::flank_held: r.code = ReasonCode::switch_blocked; break;
+    case ReasonCode::flank_no_control: r.code = ReasonCode::switch_no_control; break;
+    case ReasonCode::tight_occupied:
+        r.code = ReasonCode::section_occupied;
+        r.by = {};
+        break;
+    default: break;
+    }
+}
+
 void for_level(const int level, State& state) {
     if (level >= state_level) return;
+    for (auto& r : state.routes) unflanked(r.why);
+    if (level >= 11) return;
     for (auto& stretch : state.stretches)
         for (auto& s : stretch) s.block = LineBlock::neutral;
     for (auto& r : state.routes) unblocked(r);
@@ -79,6 +98,8 @@ void for_level(const int level, State& state) {
 
 void for_level(const int level, Changes& changes) {
     if (level >= state_level) return;
+    for (auto& r : changes.routes) unflanked(r.why);
+    if (level >= 11) return;
     for (auto& [id, s] : changes.stretches) s.block = LineBlock::neutral;
     for (auto& r : changes.routes) unblocked(r);
     if (level >= 10) return;
@@ -95,6 +116,8 @@ void for_level(const int level, Changes& changes) {
 }
 
 void for_level(const int level, std::vector<Reason>& reasons) {
+    if (level < 12)
+        for (auto& r : reasons) unflanked(r);
     if (level < 11)
         for (auto& r : reasons)
             if (r.code >= ReasonCode::no_consent && r.code <= ReasonCode::will_arrive) r = Reason{ReasonCode::not_built, {}, {}, -1, false};

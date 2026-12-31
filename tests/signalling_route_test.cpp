@@ -15,6 +15,8 @@
 //       the numbers of a route: per station, the variants, the times, the
 //       snapshot's size; with a station, its sections, signals and routes.
 
+#include "signalling_track_maker.hpp"
+
 #include <openrts/assets/route_content.hpp>
 #include <openrts/core/core.hpp>
 #include <openrts/core/installation.hpp>
@@ -81,73 +83,7 @@ double since(const std::chrono::steady_clock::time_point from) {
     return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count();
 }
 
-// A route's track written by hand: nodes at metres, straight pieces.
-struct Maker {
-    sg::RouteTrack t;
-    sg::RouteStations rs;
-    std::uint32_t next_tdb = 1;
-
-    std::uint32_t node(const bool junction, const double x, const double z) {
-        sg::RouteTrack::Node n;
-        n.tdb = next_tdb++;
-        n.junction = junction;
-        n.x = x;
-        n.z = z;
-        n.count = junction ? 3 : 1;
-        t.nodes.push_back(n);
-        return static_cast<std::uint32_t>(t.nodes.size() - 1);
-    }
-    std::uint32_t sw(const double x, const double z = 0.0) { return node(true, x, z); }
-    std::uint32_t end(const double x, const double z = 0.0) { return node(false, x, z); }
-
-    // A piece from a (by its way there: 0 the stem, 1 the plus, 2 the minus; an end's: 0) to b.
-    std::uint32_t piece(const std::uint32_t a, const int pa, const std::uint32_t b, const int pb, const double length = 0.0) {
-        sg::RouteTrack::Piece p;
-        p.tdb = next_tdb++;
-        p.a = a;
-        p.b = b;
-        p.length = length > 0.0 ? length : std::hypot(t.nodes[b].x - t.nodes[a].x, t.nodes[b].z - t.nodes[a].z);
-        p.line = {{t.nodes[a].x, t.nodes[a].z}, {t.nodes[b].x, t.nodes[b].z}};
-        p.offsets = {0.0, p.length};
-        t.pieces.push_back(p);
-        const auto id = static_cast<std::uint32_t>(t.pieces.size() - 1);
-        t.nodes[a].pieces[pa] = id;
-        t.nodes[b].pieces[pb] = id;
-        return id;
-    }
-
-    void signal(const std::uint32_t piece, const double offset, const int dir, const std::string& name, const sg::SignalFunction function,
-                const bool wrong_track = false) {
-        sg::RouteTrack::Signal s;
-        s.piece = piece;
-        s.offset = offset;
-        s.dir = dir;
-        s.name = name;
-        s.function = function;
-        s.wrong_track = wrong_track;
-        s.lenses = function == sg::SignalFunction::shunt ? "БС" : "ЖЗК";
-        s.items = {next_tdb++};
-        t.signals.push_back(s);
-    }
-
-    std::size_t station(const std::string& name) {
-        sg::DerivedStation s;
-        s.name = name;
-        s.key = name;
-        rs.stations.push_back(s);
-        return rs.stations.size() - 1;
-    }
-    void area(const std::size_t station, const std::uint32_t piece, const double from, const double to) {
-        rs.stations[station].area.push_back({piece, from, to});
-    }
-    void whole(const std::size_t station, const std::uint32_t piece) { area(station, piece, 0.0, t.pieces[piece].length); }
-    void track(const std::size_t station, const std::string& number, const std::uint32_t piece, const double from, const double to) {
-        sg::StationTrack tr;
-        tr.number = number;
-        tr.spans.push_back({piece, from, to});
-        rs.stations[station].tracks.push_back(tr);
-    }
-};
+using Maker = openrts::tests::TrackMaker;
 
 const sg::Section* section(const sg::Infrastructure& in, const std::string& key) {
     const auto id = in.section(key);
@@ -1365,6 +1301,113 @@ void test_semi_automatic_block() {
     check(file && file->semi_automatic_block == std::vector<std::string>{"А — Б"} && file->automatic_block == std::vector<std::string>{"Б — В"},
           "semi-automatic: the corrections file reads: " + error);
     check(!sg::parse_route_corrections("{ semi_automatic_block: \"А — Б\" }", &error) && !error.empty(), "semi-automatic: a list is wanted");
+}
+
+// The four-aspect block (rules 28): the stretch from А to Б with six blocks on track I, a train on the fifth. Its passing
+// signals light a yellow and a green together, all but 7, so it is found to have one; the lights change only where the
+// block is turned on, and never on the mast that cannot give them.
+void test_four_aspect_block() {
+    using A = sg::Aspect;
+    auto l = double_track(false);
+    double x = 1300; // 3 stands here, Б's Н at 3300
+    for (const char* name : {"5", "7", "9", "11"}) l.m.signal(l.p_out, x += 400, +1, name, sg::SignalFunction::block);
+    for (auto& s : l.m.t.signals) {
+        s.block_end = sg::RouteTrack::Signal::BlockEnd::yes;
+        s.yellow_green = s.piece == l.p_out && s.dir > 0 && s.function == sg::SignalFunction::block && s.name != "7";
+    }
+    struct Seen {
+        std::string lights, rows;
+        std::size_t masts = 0;
+        std::vector<std::string> unknown;
+        std::string hash;
+    };
+    // The lights of 3 to 11 and of Б's Н; the train's head at `head` on the piece, none: no train.
+    const auto look = [&](const sg::RouteBuildOptions& options, const double head, const bool entry_open = false) {
+        Seen out;
+        const auto built = sg::build_route(l.m.t, l.m.rs, {}, options);
+        check(built.ok(), "four aspects: the line builds: " + built.error);
+        if (!built.ok()) return out;
+        const auto& in = *built.infra;
+        same_graph(in, options.search, "four aspects: the text");
+        std::shared_ptr<sg::Infrastructure> back;
+        if (const auto parsed = core::json5::parse(core::json5::write(sg::infrastructure_value(in, options.search))); parsed.ok()) (void)sg::infrastructure_from(*parsed.value, back);
+        check(back && back->four_aspect == in.four_aspect && std::equal(in.signals.begin(), in.signals.end(), back->signals.begin(), back->signals.end(),
+                                                                        [](const auto& a, const auto& b) { return a.four_aspect == b.four_aspect; }),
+              "four aspects: the masts are in the text");
+        for (const auto& row : built.report.block_masts)
+            out.rows += (out.rows.empty() ? "" : ", ") + in.at(row.stretch).tracks[row.track].name + " " + std::to_string(row.yellow_green) + "/" + std::to_string(row.masts) + (row.four_aspect ? "*" : "");
+        out.masts = in.four_aspect.size();
+        out.unknown = built.report.unknown_stretches;
+        out.hash = in.hash;
+        sg::World world(built.infra, sg::game_settings(), 3);
+        sg::Field field;
+        if (head > 0.0) field.extents = {extent(built, l.m.t, {l.p_out}, head, 200.0)};
+        sg::TickOutput ticked;
+        const auto entry = in.signal("Б:Н");
+        if (entry_open) {
+            world.set_control(in.station("Б"), sg::Control::dsp, 1);
+            world.tick(field, ticked);
+            for (const auto id : in.routes_from(entry)) {
+                const auto& r = in.at(id);
+                if (r.kind != sg::RouteKind::train || r.diverging) continue;
+                sg::SetRoute ask;
+                ask.start = entry;
+                ask.kind = sg::RouteKind::train;
+                ask.route = id;
+                sg::Command command;
+                command.id = 1;
+                command.actor = sg::Actor{1, 1, sg::Role::dsp};
+                command.body = ask;
+                world.submit(command);
+                break;
+            }
+        }
+        for (int i = 0; i < 300; ++i) world.tick(field, ticked);
+        for (const char* name : {"3", "5", "7", "9", "11", "Н"}) {
+            auto at = std::string(name) == "Н" ? entry : sg::SignalId::none;
+            for (std::size_t i = 0; i < in.signals.size() && at == sg::SignalId::none; ++i)
+                if (in.signals[i].name == name && in.signals[i].dir > 0 && in.signals[i].kind == sg::SignalKind::block) at = static_cast<sg::SignalId>(i);
+            check(at != sg::SignalId::none, std::string("four aspects: signal ") + name + " is there");
+            if (at == sg::SignalId::none) continue;
+            const auto shown = world.state().signals[ix(at)].shown;
+            out.lights += (out.lights.empty() ? "" : " ") +
+                          std::string(shown == A::red ? "R" : shown == A::yellow ? "Y" : shown == A::green ? "G" : shown == A::yellow_green ? "YG" : shown == A::two_yellow ? "YY" : "?");
+        }
+        return out;
+    };
+    const double past_9 = 2800, past_11 = 3200; // the train's head
+    const auto off = look({}, past_11);
+    check(off.rows.find("I 4/5*") != std::string::npos && std::count(off.rows.begin(), off.rows.end(), '*') == 1, "four aspects: track I has them by its masts: " + off.rows);
+    check(off.masts == 0 && off.lights == "G G G Y R R", "four aspects: turned off, the lights are as before: " + off.lights);
+    sg::RouteBuildOptions on;
+    on.four_aspects = true;
+    const auto lit = look(on, past_11);
+    check(lit.masts == 4 && lit.lights == "G G G Y R R", "four aspects: 7 is no such mast, two blocks before the train a green: " + lit.lights);
+    check(lit.hash == off.hash, "four aspects: not in the hash, an older console takes the line");
+    // On the block past 9: 7 is yellow, 5 has two free blocks, 3 three.
+    check(look(on, past_9).lights == "G YG Y R Y R", "four aspects: two blocks are free at 5: " + look(on, past_9).lights);
+    check(look({}, past_9).lights == "G G Y R Y R", "four aspects: off, a green there: " + look({}, past_9).lights);
+    // No train: before Б's closed Н, and before it open with one yellow.
+    check(look(on, 0).lights == "G G G YG Y R", "four aspects: two free blocks before a closed entry signal: " + look(on, 0).lights);
+    const auto open = look(on, 0, true).lights;
+    check(open == "G G G G YG Y", "four aspects: the last one looks at the entry signal's own word: " + open);
+    // The corrections have the last word.
+    auto options = on;
+    options.three_aspect = {"Б — А", "А — В"};
+    const auto three = look(options, past_9);
+    check(three.masts == 0 && three.lights == "G G Y R Y R", "four aspects: none where the file says three: " + three.lights);
+    check(three.unknown.size() == 1 && three.unknown.front().find("А — В") != std::string::npos, "four aspects: a stretch the route has not is said");
+    for (auto& s : l.m.t.signals)
+        if (s.name != "5") s.yellow_green = false;
+    check(look(on, past_9).masts == 0, "four aspects: one such mast of five is not enough");
+    options = on;
+    options.four_aspect = {"А — Б"};
+    const auto named = look(options, past_9);
+    check(named.masts == 1 && named.lights == "G YG Y R Y R", "four aspects: by the file, on the mast that can: " + named.lights);
+    std::string error;
+    const auto file = sg::parse_route_corrections("{ four_aspect_block: [\"А — Б\"], three_aspect_block: [\"Б — В\"] }", &error);
+    check(file && file->four_aspect_block == std::vector<std::string>{"А — Б"} && file->three_aspect_block == std::vector<std::string>{"Б — В"} && !file->empty(),
+          "four aspects: the corrections file reads: " + error);
 }
 
 void test_plain_sections() {
@@ -5232,6 +5275,7 @@ int main(int argc, char** argv) {
     test_text();
     test_blocks();
     test_semi_automatic_block();
+    test_four_aspect_block();
     test_white_lenses();
     test_wire();
     test_shunting_on_automatic();

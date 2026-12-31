@@ -54,6 +54,8 @@ enum class Fact : std::uint8_t {
     next,         // the next signal: 0 none, 1 closed for a train, 2 open
     next_reduced, // ... open with lights that ask for a reduced speed past it
     next_red_out, // ... a block signal whose red lamp is out: its red is shown here
+    four_aspect,  // a mast of a four-aspect block (Signal::four_aspect), the next signal open at full speed
+    next_last,    // ... the next one says that the one after it is closed: two blocks are free here and no more
     // The mast's lenses.
     yellow, // 0 none, 1 one, 2 more
     green,
@@ -163,6 +165,8 @@ public:
     // Do the lights ask for a reduced speed past the signal? As Indication::reduced, by fewer questions: the
     // signal before asks this of the next one.
     template <class Ask> [[nodiscard]] bool reduces(Ask&& ask) const { return reducing_.answer(ask, reducing_.root) == 2; }
+    // Does it say that the next signal is closed, at full speed past itself (one block is free)? The same way.
+    template <class Ask> [[nodiscard]] bool last(Ask&& ask) const { return last_.answer(ask, last_.root) == 2; }
     [[nodiscard]] const Indication& indicate(const Situation& s) const {
         return indicate([&](const Fact f) { return s[f]; });
     }
@@ -187,7 +191,7 @@ private:
     std::vector<std::uint32_t> rule_facts_, mast_facts_; // by rule, by mast
     std::array<CabCode, aspect_count> codes_{};
     std::vector<Indication> answers_; // the first: closed, for what cannot be
-    Tree tree_, reducing_;            // the second's answers: 1 no, 2 yes
+    Tree tree_, reducing_, last_;     // the second's and the third's answers: 1 no, 2 yes
 };
 
 // --- On a line (situation.cpp)
