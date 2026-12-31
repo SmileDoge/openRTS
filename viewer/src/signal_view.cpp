@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <iostream>
 
 #include <glm/geometric.hpp>
@@ -273,6 +274,8 @@ void SignalView::update(const float elapsed, const simulation::Train* train,
             const auto& placement = system_->objects()[i].placement;
             by_world_object[{placement.position.tile_x, placement.position.tile_z, placement.uid}] = i;
         }
+        object_lamps_.clear();
+        filaments_.settle();
         status_ = trf("signals: %zu objects, %zu heads, %zu scripts", system_->objects().size(), system_->heads().size(),
                       loaded_->scripts->scripts.size());
         std::cout << status_ << '\n';
@@ -289,6 +292,8 @@ void SignalView::update(const float elapsed, const simulation::Train* train,
             light_texture_widths_[name] = image.width;
         }
     }
+    filaments_.begin(elapsed, gradual_lamps_);
+    take_test_turns(elapsed);
     accumulator_ += (std::min)(elapsed, 0.25f * game_pace_limit); // a hitch is cut by the caller
     const auto placed = placed_trains(trains);
     while (accumulator_ >= simulation::train_step) {
@@ -309,6 +314,24 @@ void SignalView::update(const float elapsed, const simulation::Train* train,
             }
         }
     }
+}
+
+void SignalView::take_test_turns(const float elapsed) {
+    static const double turn = [] {
+        // NOLINTNEXTLINE(concurrency-mt-unsafe): read once
+        const char* text = std::getenv("OPENRTS_TEST_SIGNAL_TURNS");
+        return text ? std::atof(text) : 0.0;
+    }();
+    if (turn <= 0.0) return;
+    test_turns_ += elapsed;
+    const bool dark = std::fmod(test_turns_, 2.0 * turn) >= turn;
+    if (dark == test_dark_) return;
+    test_dark_ = dark;
+    for (std::uint32_t h = 0; h < system_->heads().size(); ++h) {
+        if (dark) system_->set_override(h, {.draw_state = -1});
+        else system_->clear_override(h);
+    }
+    std::cout << "[test] signals " << (dark ? "dark" : "as they are") << std::endl;
 }
 
 std::span<const renderer::NodeAdjustment> SignalView::hidden_parts(const renderer::StreamedInstance& instance,
@@ -367,6 +390,23 @@ void SignalView::visit_lit(const std::span<const renderer::StreamedInstance> ins
     if (!system_) return;
     const bool keep_names = SceneLists::enabled();
     if (keep_names && found_names_.size() != system_->objects().size()) found_names_.assign(system_->objects().size(), {});
+    // The lamps' filaments (signal_filament.hpp); not while they follow at
+    // once: each lens that burns is visited as it is found, none else.
+    const bool gradual = filaments_.gradual();
+    if (gradual && object_lamps_.size() != system_->objects().size()) object_lamps_.assign(system_->objects().size(), {});
+    const auto colour_of = [&](const formats::SignalConfig& config, const formats::SignalLight& light) {
+        const formats::SignalLightColour* colour = nullptr;
+        if (keep_names) {
+            const auto kept = light_colours_.try_emplace(&light, nullptr);
+            if (kept.second) kept.first->second = config.find_colour(light.colour);
+            colour = kept.first->second;
+        } else {
+            colour = config.find_colour(light.colour);
+        }
+        // One that lights nothing ("No Light", "Black Light"): none.
+        if (!colour || colour->argb[0] == 0 || (colour->argb[1] | colour->argb[2] | colour->argb[3]) == 0) colour = nullptr;
+        return colour;
+    };
     // RTS 0x4491E8: the light's Position plus the translation (not the
     // rotation) of the head sub-object's matrix (below).
     const auto head_offset = [](const assets::Model* rig, const formats::SignalShape* shape, const std::uint32_t sub_object) {
@@ -426,24 +466,90 @@ void SignalView::visit_lit(const std::span<const renderer::StreamedInstance> ins
             names->found = true;
         }
         const auto* shape = names ? names->shape : config.find_shape(core::path_text(object.placement.shape_file.filename()));
-        for (std::size_t head_at = 0; head_at < object.heads.size(); ++head_at) {
+        // RTS 0x4491E8: the light's Position plus the translation (not
+        // the rotation) of the head sub-object's matrix. Position is
+        // turned 180 degrees about the vertical against the shape (X and
+        // Z flipped), so in shape space a light is at (tx - x, ty + y,
+        // tz - z). Checked: TestRoute_RTS lenses face -Z (z flip); Kuban
+        // T_Small_YGW_Rx-new has its red lens column at shape x +0.28
+        // for Position x -0.28 (x flip).
+        const auto place_of = [&](const std::size_t head_at, const formats::SignalLight& light) {
+            const glm::vec3 offset = names ? names->head_offsets[head_at] : head_offset(rig, shape, heads[object.heads[head_at]].sub_object);
+            return glm::vec3{offset.x - light.position[0], light.position[1] + offset.y, offset.z - light.position[2]};
+        };
+        const glm::mat4& frame = instance.transform;
+        const auto lens_of = [&](const std::size_t head_at, const formats::SignalLight& light, const formats::SignalLightColour& colour) {
             const auto h = object.heads[head_at];
-            const auto& head = heads[h];
+            const auto& type = *heads[h].type;
+            // RTS 0x449818: a quad of half size Radius in the signal's
+            // own XY plane (identity light rotation), so it lies on the
+            // lens: seen from the side it is edge-on, from behind the
+            // housing hides it. openRTS puts it 1 cm in front of the
+            // lens's glass (lens_place).
+            const glm::vec3 at = place_of(head_at, light);
+            LensPlace place;
+            if (names) {
+                // By its shape's and its type's names: once an object's light.
+                auto kept = std::find_if(names->fronts.begin(), names->fronts.end(), [&](const auto& each) { return each.first == &light; });
+                if (kept == names->fronts.end())
+                    kept = names->fronts.insert(kept, {&light, lens_place(instance.source_path, type.name, light.index, at)});
+                place = kept->second;
+            } else {
+                place = lens_place(instance.source_path, type.name, light.index, at);
+            }
+            // Every lens faces -Z of its shape (collect_lights).
+            return LitLens{.object = index,
+                           .head = h,
+                           .config = &config,
+                           .type = &type,
+                           .radius = light.radius,
+                           .argb = colour.argb,
+                           .at = glm::vec3{frame * glm::vec4{at.x, at.y, place.front, 1.0f}},
+                           .hood_radius = place.hood_radius,
+                           .axis_x = glm::normalize(glm::vec3{frame[0]}),
+                           .axis_y = glm::normalize(glm::vec3{frame[1]}),
+                           .facing = -glm::normalize(glm::vec3{frame[2]})};
+        };
+        // (The editor's «Check the lights» shows another system's: at once.)
+        ObjectLamps* lamps = gradual && system == system_.get() ? &object_lamps_[index] : nullptr;
+        if (lamps && (!lamps->found || lamps->rig != rig)) {
+            // The object's lamps: each place on the mast (3 cm) and colour one.
+            *lamps = {.rig = rig, .found = true};
+            std::vector<std::pair<glm::vec3, std::array<std::uint8_t, 4>>> places;
+            for (std::size_t head_at = 0; head_at < object.heads.size(); ++head_at) {
+                lamps->first.push_back(static_cast<std::uint32_t>(lamps->lamp_of.size()));
+                const auto* type = heads[object.heads[head_at]].type;
+                if (!type) continue;
+                for (const auto& light : type->lights) {
+                    const auto* colour = colour_of(config, light);
+                    if (!colour) {
+                        lamps->lamp_of.push_back(ObjectLamps::no_lamp);
+                        continue;
+                    }
+                    const glm::vec3 at = place_of(head_at, light);
+                    std::uint32_t lamp = 0;
+                    while (lamp < places.size() && (places[lamp].second != colour->argb || glm::distance(places[lamp].first, at) > 0.03f)) ++lamp;
+                    if (lamp == places.size()) {
+                        places.emplace_back(at, colour->argb);
+                        lamps->lights.emplace_back(static_cast<std::uint32_t>(head_at), &light);
+                    }
+                    lamps->lamp_of.push_back(lamp);
+                }
+            }
+            lamps->mast.lamps.resize(places.size());
+        }
+        if (lamps) {
+            for (auto& lamp : lamps->mast.lamps) lamp.burns = false;
+            lit_now_.clear();
+        }
+        for (std::size_t head_at = 0; head_at < object.heads.size(); ++head_at) {
+            const auto& head = heads[object.heads[head_at]];
             if (!head.type) continue;
             const auto& type = *head.type;
             // A negative draw state lights nothing (RTS: a FAILED head with no
             // override, 0x499948).
             const auto* state = simulation::head_picture(head);
             if (!state) continue;
-            // RTS 0x4491E8: the light's Position plus the translation (not
-            // the rotation) of the head sub-object's matrix. Position is
-            // turned 180 degrees about the vertical against the shape (X and
-            // Z flipped), so in shape space a light is at (tx - x, ty + y,
-            // tz - z). Checked: TestRoute_RTS lenses face -Z (z flip); Kuban
-            // T_Small_YGW_Rx-new has its red lens column at shape x +0.28
-            // for Position x -0.28 (x flip).
-            const glm::vec3 offset = names ? names->head_offsets[head_at] : head_offset(rig, shape, head.sub_object);
-            const glm::mat4& frame = instance.transform;
             for (const auto& lit : state->lights) {
                 if (!simulation::lamp_burns(head, lit.flashing)) continue;
                 const formats::SignalLight* light = nullptr;
@@ -451,48 +557,33 @@ void SignalView::visit_lit(const std::span<const renderer::StreamedInstance> ins
                     if (candidate.index == lit.light) light = &candidate;
                 }
                 if (!light) continue;
-                const formats::SignalLightColour* colour = nullptr;
-                if (keep_names) {
-                    const auto kept = light_colours_.try_emplace(light, nullptr);
-                    if (kept.second) kept.first->second = config.find_colour(light->colour);
-                    colour = kept.first->second;
-                } else {
-                    colour = config.find_colour(light->colour);
+                const auto* colour = colour_of(config, *light);
+                if (!colour) continue;
+                if (!lamps) {
+                    visit(lens_of(head_at, *light, *colour));
+                    continue;
                 }
-                if (!colour || colour->argb[0] == 0 || (colour->argb[1] | colour->argb[2] | colour->argb[3]) == 0) continue;
-                // RTS 0x449818: a quad of half size Radius in the signal's
-                // own XY plane (identity light rotation), so it lies on the
-                // lens: seen from the side it is edge-on, from behind the
-                // housing hides it. openRTS puts it 1 cm in front of the
-                // lens's glass (lens_front).
-                const float z = offset.z - light->position[2];
-                const glm::vec3 at{offset.x - light->position[0], light->position[1] + offset.y, z};
-                float front = 0.0f;
-                if (names) {
-                    // By its shape's and its type's names: once an object's light.
-                    auto kept = std::find_if(names->fronts.begin(), names->fronts.end(), [&](const auto& each) { return each.first == light; });
-                    if (kept == names->fronts.end())
-                        kept = names->fronts.insert(kept, {light, lens_front(instance.source_path, type.name, light->index, at)});
-                    front = kept->second;
-                } else {
-                    front = lens_front(instance.source_path, type.name, light->index, at);
-                }
-                const auto world = glm::vec3{frame * glm::vec4{at.x, at.y, front, 1.0f}};
-                const auto axis_x = glm::normalize(glm::vec3{frame[0]});
-                const auto axis_y = glm::normalize(glm::vec3{frame[1]});
-                // Every lens faces -Z of its shape (collect_lights).
-                const auto facing = -glm::normalize(glm::vec3{frame[2]});
-                visit(LitLens{.object = index,
-                              .head = h,
-                              .config = &config,
-                              .type = &type,
-                              .radius = light->radius,
-                              .argb = colour->argb,
-                              .at = world,
-                              .axis_x = axis_x,
-                              .axis_y = axis_y,
-                              .facing = facing});
+                const auto lamp = lamps->lamp_of[lamps->first[head_at] + static_cast<std::size_t>(light - type.lights.data())];
+                lamps->mast.lamps[lamp].burns = true;
+                lit_now_.emplace_back(lens_of(head_at, *light, *colour), lamp);
             }
+        }
+        if (!lamps) continue;
+        filaments_.step(lamps->mast);
+        for (auto& [lens, lamp] : lit_now_) {
+            const float heat = lamps->mast.lamps[lamp].heat;
+            if (renderer::filament_dark(heat)) continue; // the current just on
+            lens.light = renderer::filament_light(heat);
+            visit(lens);
+        }
+        // Those going out.
+        for (std::size_t i = 0; i < lamps->mast.lamps.size(); ++i) {
+            const auto& lamp = lamps->mast.lamps[i];
+            if (lamp.burns || renderer::filament_dark(lamp.heat)) continue;
+            const auto& [head_at, light] = lamps->lights[i];
+            auto lens = lens_of(head_at, *light, *colour_of(config, *light));
+            lens.light = renderer::filament_light(lamp.heat);
+            visit(lens);
         }
     }
 }
@@ -579,9 +670,17 @@ void SignalView::collect_lights(const std::span<const renderer::StreamedInstance
             const float t = (std::max)(off - 8.0f, 0.0f) / 25.0f;
             glow = 0.04f + 0.96f * std::exp(-t * t);
         }
+        // A filament warming up or cooling down: its light in its alpha, its
+        // hue in its colour, both as a display shows them (the shader decodes).
+        glm::vec3 hue{1.0f};
+        if (lit.light != glm::vec3{1.0f}) {
+            const float top = (std::max)({lit.light.r, lit.light.g, lit.light.b});
+            hue = glm::pow(lit.light / top, glm::vec3{1.0f / 2.2f});
+            glow *= std::pow(top, 1.0f / 2.2f);
+        }
+        const auto shade = [&](const int i) { return static_cast<std::uint32_t>(std::lround(static_cast<float>(lit.argb[static_cast<std::size_t>(i) + 1]) * hue[i])); };
         const auto alpha = static_cast<std::uint32_t>(std::lround(static_cast<float>(lit.argb[0]) * glow));
-        const auto packed = static_cast<std::uint32_t>(lit.argb[1]) | (static_cast<std::uint32_t>(lit.argb[2]) << 8)
-            | (static_cast<std::uint32_t>(lit.argb[3]) << 16) | (alpha << 24);
+        const auto packed = shade(0) | (shade(1) << 8) | (shade(2) << 16) | (alpha << 24);
         // openRTS: the light texture's bright core is about a fifth of
         // the quad, right for a lens (Radius 0.49: a core of some
         // 20 cm), not for a route indicator's dots (Kuban's
@@ -605,30 +704,37 @@ void SignalView::collect_lights(const std::span<const renderer::StreamedInstance
 
 void SignalView::collect_lamps(const std::span<const renderer::StreamedInstance> instances,
                                const std::span<const SceneLists::Entry> entries, renderer::ModelLibrary& library,
-                               const glm::vec3& eye, std::vector<renderer::SignalLens>& lenses) {
+                               const glm::vec3& eye, const float distance, std::vector<renderer::SignalLens>& lenses,
+                               std::vector<renderer::SignalLens>& hoods) {
     lenses.clear();
+    hoods.clear();
     std::uint32_t last_head = ~std::uint32_t{0};
-    std::size_t first_of_head = 0;
-    visit_lit(instances, entries, library, eye, renderer::signal_lamp_far, [&](const LitLens& lit) {
+    std::size_t first_of_head = 0, first_hood = 0;
+    visit_lit(instances, entries, library, eye, distance, [&](const LitLens& lit) {
         if (lit.head != last_head) {
             last_head = lit.head;
             first_of_head = lenses.size();
+            first_hood = hoods.size();
         }
-        renderer::add_signal_lens(lenses, first_of_head,
-                                  {.at = lit.at,
-                                   .facing = lit.facing,
-                                   .up = lit.axis_y,
-                                   .colour = {static_cast<float>(lit.argb[1]) / 255.0f, static_cast<float>(lit.argb[2]) / 255.0f,
-                                              static_cast<float>(lit.argb[3]) / 255.0f},
-                                   .area = renderer::signal_lens_area(lit.radius) * static_cast<float>(lit.argb[0]) / 255.0f});
+        renderer::SignalLens lens{.at = lit.at,
+                                  .facing = lit.facing,
+                                  .up = lit.axis_y,
+                                  .colour = {static_cast<float>(lit.argb[1]) / 255.0f, static_cast<float>(lit.argb[2]) / 255.0f,
+                                             static_cast<float>(lit.argb[3]) / 255.0f},
+                                  .area = renderer::signal_lens_area(lit.radius) * static_cast<float>(lit.argb[0]) / 255.0f,
+                                  .hood_radius = lit.hood_radius};
+        renderer::dim_signal_lens(lens, lit.light);
+        renderer::add_signal_lens(lenses, first_of_head, lens);
+        renderer::add_signal_hood(hoods, first_hood, lens, lit.radius);
     });
 }
 
-float SignalView::lens_front(const core::VirtualPath& shape, const std::string& type, const std::uint32_t light, const glm::vec3& at) {
+SignalView::LensPlace SignalView::lens_place(const core::VirtualPath& shape, const std::string& type, const std::uint32_t light,
+                                             const glm::vec3& at) {
     // Every lens faces -Z (RTS's one-sided quad, see above).
     constexpr float toward = -1.0f;
     const auto key = std::tuple{shape.key(), type, light};
-    if (const auto it = lens_fronts_.find(key); it != lens_fronts_.end()) return it->second;
+    if (const auto it = lens_places_.find(key); it != lens_places_.end()) return it->second;
 
     auto [geometry, inserted] = lens_shapes_.try_emplace(shape.key());
     if (inserted && vfs_) {
@@ -685,9 +791,10 @@ float SignalView::lens_front(const core::VirtualPath& shape, const std::string& 
                          std::string(shape.filename()).c_str(), std::lround(std::fabs(front - at.z) * 1000.0f))
                   << std::endl;
     }
-    front += 0.01f * toward;
-    lens_fronts_.emplace(key, front);
-    return front;
+    LensPlace place{.front = front + 0.01f * toward};
+    place.hood_radius = renderer::lens_hood(triangles, {at.x, at.y, place.front}).radius;
+    lens_places_.emplace(key, place);
+    return place;
 }
 
 void SignalView::draw_lights(const WGPURenderPassEncoder pass, const FrameView& frame, const float viewport_height,

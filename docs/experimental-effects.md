@@ -728,6 +728,44 @@ shadows, and fade out between 200 and 300 m from the eye. A route
 indicator's dots are one light. As the sky lights up they go out on the
 ground (`signal_lamps_at_dawn`): by day a lens lights nothing.
 
+Its own hood (2026-12-31): within 80 m of the eye, from 50 m on ever less, a
+third light, a small ball before the glass. The spill widens from the glass
+and leaves the hood's root dark, where a lens lights most. The hood is
+measured in the signal's shape (`lens_hood`: the nearest surface over the
+lens, once a light), and the ball ends just past it: the hoods of the dark
+lenses next to it stay dark; a lens without a hood and a route indicator's
+dots get none. It has no white in it, else the glints on a red lens's rim
+are white. Towards the day it goes with the square root of the light
+(`signal_hoods_by_day`): seen at dusk, hardly in the sun.
+
+### The lamps warm up and cool down
+
+What a signal shows changes at once in the signalling, and in the picture
+too with RTS's renderer. With the new one the picture follows as a filament
+does (`renderer/signal_filament.hpp`): the current warms it, it cools by what
+it radiates, `dx/dt = (current x^-1.2 - x^5) / 0.2 s`, x its temperature over
+the burning one's (2600 K). The light in red, green and blue by Wien's law,
+so a lamp going out turns yellow and red by itself. Lit, it is first seen
+after some 45 ms and is nine tenths there after 160; put out, a tenth of its
+red is left after 75 ms, a hundredth after 210, a thousandth after 430. The
+0.2 s is the heat a filament holds over the power it takes, worked out for
+the 12 V 15 and 25 W lamps of signals (0.17 and 0.23 s); no measured curve of
+theirs was found. A car's stop lamp, near in power, is seen after some 50 ms
+and nine tenths there after some 250
+([arXiv 2010.10584](https://arxiv.org/abs/2010.10584)).
+
+The lens, its far glint, its light on the track, in the mist and on its hood
+all take the same number. A flashing lamp keeps its signal's phase and turns
+both ways to the end in half a second.
+
+A lamp is a place on the mast and a colour, not a light's number in
+`sigcfg.dat`: one lens that two lights burn in turn does not blink. A mast
+that was not there a frame before (a tile just loaded, the camera moved
+elsewhere) shows its lamps as they burn; so do all of them for a second of
+the game after a save or a server's state is loaded. Paused, they stand
+still. A route has no word for a lamp of light diodes: all are taken for
+filaments.
+
 ### The lamps' light in the air
 
 What the damp, the rain, the snow and the mist scatter of the lamps' and the
@@ -933,12 +971,15 @@ remembered in `viewer_state.ini` (`effect_shadows`, `effect_clusters`,
 `headlight_reach`), the ground bounce (`ground_bounce`, see below) and the light in the cab by day (`indoor_light`, below).
 `--effects shadows,clusters,ao,aerial,shafts | none` sets them for one run; `show-ao` shows the occlusion itself as the colour.
 
-The signals, the lamps and the mist: «Светофоры светят на путь»
-(`signal_lamps`), «Свет фонарей в воздухе» (`lamp_air`, off;
+The signals, the lamps and the mist: «Светофоры светят на путь и на свои
+козырьки» (`signal_lamps`), «Плавные огни светофоров» (`gradual_signals`),
+«Свет фонарей в воздухе» (`lamp_air`, off;
 `lamp_air_strength` 0..4), «Дымка» (`mist`, 0..3, 1; 0: none), «Утренний
 туман и роса» (`ground_mist`). For one run `--effects` words: `lampair` turns
-the light in the air on, `nosignals`, `nomist` and `nolowmist` turn the rest
-off.
+the light in the air on, `nosignals`, `atonce` (the signals' lamps),
+`nomist` and `nolowmist` turn the rest off. `OPENRTS_TEST_SIGNAL_TURNS=<s>`
+(automated captures): every signal dark and as it is in turn, so many seconds
+of the game each.
 
 The wet: «Мокрые поверхности» (`wet_surfaces`) and «Лужи» (`puddles`); words
 `nowet`, `nopuddles`. `OPENRTS_TEST_WET=<0..1>` (automated checks): so much of

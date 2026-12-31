@@ -1327,6 +1327,7 @@ public:
         if (signals_) {
             const auto trains = train_ ? train_->trains() : std::vector<const simulation::Train*>{};
             OPENRTS_ZONE("signals");
+            signals_->set_gradual_lamps(experimental_ && input.gradual_signals);
             signals_->update((std::min)(clock.elapsed, 0.25f) + static_cast<float>(time_ahead_), train_ ? train_->train() : nullptr, trains, camera.eye());
             if (train_ && !train_->hand_switches().sought()) train_->hand_switches().seek(track_->network(), signals_->database());
             if (train_)
@@ -1395,6 +1396,7 @@ public:
             if (snapshot_signals_ && signals_->system() && content_.snapshot()) {
                 snapshot_signals_ = false;
                 const auto heads = net::apply_signals(*signals_->system(), *content_.snapshot());
+                signals_->settle_lamps();
                 report_snapshot(trf("snapshot: %zu signal heads set", heads.applied), heads);
             }
         }
@@ -2918,6 +2920,7 @@ public:
                                   .season = std::atoi(header["season"].c_str()),
                                   .weather = std::atoi(header["weather"].c_str()),
                                   .storm = header["storm"] == "1"};
+        if (signals_) signals_->settle_lamps();
         std::cout << trf("saved game: %s put back (%zu junctions thrown)", core::path_text(file).c_str(), thrown) << std::endl;
         return {};
     }
@@ -4923,22 +4926,25 @@ private:
     }
     std::size_t scenery_lamps_lit_ = 0;
     // The new renderer: the signals' lenses burning in view light the track
-    // too (signal_lamp.hpp). In full daylight none: a lens does nothing to a
-    // sunlit track, and the day costs nothing.
+    // too, and near the eye their own hoods (signal_lamp.hpp). In full
+    // daylight the hoods alone: a lens does nothing to a sunlit track.
     void collect_signal_lamps(const glm::vec3& eye, const float light_on_ground) {
         const float strength = renderer::signal_lamps_at_dawn(light_on_ground);
-        if (!signals_ || !streamer_ || !library_ || strength <= 0.0f) return;
-        signals_->collect_lamps(streamer_->visible_instances(), scene_lists_.signals(), *library_, eye, signal_lenses_);
+        const float hoods = renderer::signal_hoods_by_day(light_on_ground);
+        if (!signals_ || !streamer_ || !library_) return;
+        const float distance = strength > 0.0f ? renderer::signal_lamp_far : renderer::signal_hood_far;
+        signals_->collect_lamps(streamer_->visible_instances(), scene_lists_.signals(), *library_, eye, distance, signal_lenses_, signal_hoods_);
         const auto frustum = renderer::Frustum::from_view_projection(last_view_projection_);
-        for (const auto& lens : signal_lenses_) {
-            for (const auto& light : renderer::signal_lamps(lens, eye, strength)) {
-                if (light.photometric.w < 0.5f) continue;
-                const float reach = renderer::light_bounding_sphere(light).second;
-                if (frustum.intersects_sphere(lens.at, reach)) light_rings_.add_clustered(light, lens.at, reach);
-            }
-        }
+        const auto add = [&](const renderer::SignalLens& lens, const renderer::ModelExtraLight& light) {
+            if (light.photometric.w < 0.5f) return;
+            const float reach = renderer::light_bounding_sphere(light).second + lens.hood_radius; // (a hood's starts a little ahead)
+            if (frustum.intersects_sphere(lens.at, reach)) light_rings_.add_clustered(light, lens.at, reach);
+        };
+        for (const auto& lens : signal_lenses_)
+            for (const auto& light : renderer::signal_lamps(lens, eye, strength)) add(lens, light);
+        for (const auto& lens : signal_hoods_) add(lens, renderer::signal_hood(lens, eye, hoods));
     }
-    std::vector<renderer::SignalLens> signal_lenses_;
+    std::vector<renderer::SignalLens> signal_lenses_, signal_hoods_;
     // submit(): the visible instances as they are drawn, and this frame's in view.
     StillObjects still_;
     std::vector<renderer::SeenSphere> seen_;

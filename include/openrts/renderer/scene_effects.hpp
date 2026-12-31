@@ -148,9 +148,12 @@ struct SceneEffectSettings {
     // their power, where they shine and how far they reach, so a floodlight
     // does not light the cab through its roof.
     std::uint32_t lamp_shadows = 3;
-    // The signals' burning lenses light the track (signal_lamp.hpp; the
-    // clustered lights). openRTS's own.
+    // The signals' burning lenses light the track and their own hoods
+    // (signal_lamp.hpp; the clustered lights). openRTS's own.
     bool signal_lamps = true;
+    // The signals' lamps warm up and cool down as filaments do
+    // (signal_filament.hpp); off: on and off at once, as in RTS.
+    bool gradual_signals = true;
     // Bloom (BloomRenderer, the HDR frame): the light of the lamps, signals
     // and headlights and of what is over 1 (the sun) spread round them;
     // strength 0..3, 1 as made; bloom_textures: at night the textures'

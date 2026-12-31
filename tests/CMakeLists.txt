@@ -35,6 +35,13 @@ openrts_copy_wgpu_runtime(openrts_mist_test)
 target_link_libraries(openrts_mist_test PRIVATE openrts_renderer)
 add_test(NAME openrts.mist COMMAND openrts_mist_test)
 
+# The signals' lamps warming up and cooling down, the light in their hoods.
+add_executable(openrts_signal_filament_test signal_filament_test.cpp)
+openrts_configure_target(openrts_signal_filament_test)
+openrts_copy_wgpu_runtime(openrts_signal_filament_test)
+target_link_libraries(openrts_signal_filament_test PRIVATE openrts_renderer)
+add_test(NAME openrts.signal_filament COMMAND openrts_signal_filament_test)
+
 # Raindrops and snow on a cab's glass, not on labels laid over its walls
 # (renderer::lies_on_surface, formats::shows_through).
 add_executable(openrts_glass_labels_test glass_labels_test.cpp)

@@ -2573,8 +2573,10 @@ void Launcher::State::draw_graphics(const float height) {
                 viewer::slider_with_input("##light_range", &g.light_range, 0.0f, 3000.0f, g.light_range < 1.0f ? tr("as RTS") : tr("%.0f m"), "%.0f");
                 row_note(tr("Only the lamps of objects this near the camera light the scene; each lamp keeps its own reach and its own Distance. 0: as RTS's MaxLightDistance."));
             }
-            group_row(tr("Signals light the track (experimental renderer)"), Load::none, Load::negligible);
+            group_row(tr("Signals light the track and their hoods (experimental renderer)"), Load::none, Load::negligible);
             ImGui::Checkbox("##signal_lamps", &e.signal_lamps);
+            group_row(tr("Signal lamps light up and go out gradually (experimental renderer)"), Load::none, Load::none);
+            ImGui::Checkbox("##gradual_signals", &e.gradual_signals);
             group_row(tr("Lamps' light in the air (experimental renderer)"), Load::none, Load::above_medium);
             ImGui::Checkbox("##lamp_air", &e.lamp_air);
             ImGui::BeginDisabled(!e.lamp_air);

@@ -90,6 +90,7 @@ using Lookup = std::function<std::optional<std::string>(std::string_view)>;
         {"bloom_textures", text(e.bloom_textures)},
         {"effect_shafts", text(e.light_shafts)},
         {"signal_lamps", text(e.signal_lamps)},
+        {"gradual_signals", text(e.gradual_signals)},
         {"mist", text(e.mist)},
         {"ground_mist", text(e.ground_mist)},
         {"wet_surfaces", text(e.wet_surfaces)},
@@ -198,6 +199,7 @@ void read_settings(GraphicsSettings& s, const Lookup& value_of) {
     e.thin_wires = flag_not_zero(value_of, "thin_wires", e.thin_wires);
     e.light_shafts_strength = number(value_of, "shafts_strength", e.light_shafts_strength, 0.0f, 4.0f);
     e.signal_lamps = flag_one(value_of, "signal_lamps", e.signal_lamps);
+    e.gradual_signals = flag_one(value_of, "gradual_signals", e.gradual_signals);
     e.mist = number(value_of, "mist", e.mist, 0.0f, 3.0f);
     e.ground_mist = flag_one(value_of, "ground_mist", e.ground_mist);
     e.wet_surfaces = flag_one(value_of, "wet_surfaces", e.wet_surfaces);

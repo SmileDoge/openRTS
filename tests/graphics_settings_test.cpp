@@ -81,7 +81,8 @@ int main() {
     check(matching_graphics_preset(strong) == GraphicsPreset::low, "and it is Low");
     // The mist and the signals' light: none in Low, back in the others, as
     // thick as chosen; the lamps' light in the air off till asked for.
-    check(defaults.effects.mist == 1.0f && defaults.effects.signal_lamps && !defaults.effects.lamp_air, "a new player's: the mist, the signals' light");
+    check(defaults.effects.mist == 1.0f && defaults.effects.signal_lamps && defaults.effects.gradual_signals && !defaults.effects.lamp_air,
+          "a new player's: the mist, the signals' light and its warming up");
     check(low.effects.mist == 0.0f && !low.effects.signal_lamps && !low.effects.lamp_air, "Low: none of them");
     auto thick = defaults;
     thick.effects.mist = 1.7f;
@@ -101,6 +102,7 @@ int main() {
     changed.cloud_cover = 70.0f;
     changed.effects.mist = 0.5f;
     changed.effects.signal_lamps = false;
+    changed.effects.gradual_signals = false;
     changed.effects.lamp_air = true;
     changed.effects.lamp_air_strength = 2.0f;
     changed.effects.ground_mist = false;

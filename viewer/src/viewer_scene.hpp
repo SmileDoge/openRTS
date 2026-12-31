@@ -167,6 +167,9 @@ struct SceneInput {
     // on it (SceneEffectStats::light): by day they light nothing.
     bool signal_lamps = false;
     float light_on_ground = 0.0f;
+    // The new renderer: the signals' lamps warm up and cool down
+    // (SceneEffectSettings::gradual_signals).
+    bool gradual_signals = false;
     bool step_up = false;        // Up arrow held (shape scenes: animation frames)
     bool step_down = false;      // Down arrow held
     bool toggle_follow = false;  // V

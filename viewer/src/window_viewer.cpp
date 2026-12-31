@@ -2472,9 +2472,11 @@ private:
                 }
             }
             if (panel.effects.clustered_lights) {
-                if (ImGui::Checkbox(tr("Signals light the track (experimental renderer)"), &panel.effects.signal_lamps))
+                if (ImGui::Checkbox(tr("Signals light the track and their hoods (experimental renderer)"), &panel.effects.signal_lamps))
                     remember("signal_lamps", panel.effects.signal_lamps ? "1" : "0");
             }
+            if (ImGui::Checkbox(tr("Signal lamps light up and go out gradually (experimental renderer)"), &panel.effects.gradual_signals))
+                remember("gradual_signals", panel.effects.gradual_signals ? "1" : "0");
             if (ImGui::Checkbox(tr("Lamps' light in the air (experimental renderer)"), &panel.effects.lamp_air))
                 remember("lamp_air", panel.effects.lamp_air ? "1" : "0");
             if (panel.effects.lamp_air) {
@@ -5340,6 +5342,8 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         panel.effects.wet_surfaces = !has("nowet");
         panel.effects.puddles = !has("nopuddles");
         panel.effects.signal_lamps = !has("nosignals");
+        // atonce: the signals' lamps on and off at once.
+        panel.effects.gradual_signals = !has("atonce");
         panel.effects.temporal_aa = has("taa");
         // nowires: thin wires as they are (not widened to a pixel).
         panel.effects.thin_wires = !has("nowires");
@@ -7015,6 +7019,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         frame_input.lamp_strength = effects.stats().lamp_strength;
         frame_input.signal_lamps = panel.effects.signal_lamps && panel.effects.clustered_lights;
         frame_input.light_on_ground = effects.stats().light;
+        frame_input.gradual_signals = panel.effects.gradual_signals;
         update_parts().clear();
         update_parts().start();
         scene.update(renderer, camera, scene_clock, frame_input);
