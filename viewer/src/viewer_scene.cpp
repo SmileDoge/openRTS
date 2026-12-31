@@ -1954,6 +1954,128 @@ public:
         if (precipitation_) precipitation_->draw_cover(encoder, draw);
     }
 
+    // Not drawn as the renderer keeps it: still_'s special ones.
+    [[nodiscard]] bool moves_or_hides(const renderer::StreamedInstance& instance) const {
+        using Kind = formats::WorldObjectKind;
+        return instance.kind == Kind::signal || instance.kind == Kind::level_crossing || (instance.static_flags & renderer::rts::static_flag_animate) != 0
+               || (track_ && track_->is_switch(instance));
+    }
+
+    // A world object that moves, is posed or has parts hidden (still_'s
+    // special ones; every one while the cranes work).
+    void submit_special(ModelRenderer& renderer, const std::size_t k, renderer::RenderModel* const model) {
+        const auto& instance = streamer_->visible_instances()[k];
+        // Switch shapes follow their junction; other shapes stay at rest.
+        // Switch blades and crossing gates move: the sun's shadow cache
+        // draws them every frame.
+        if (const auto blade = track_ ? track_->switch_frame(instance) : std::nullopt) {
+            renderer.set_moving(true);
+            renderer.submit(*model, instance.transform, *blade);
+            renderer.set_moving(false);
+        } else if (const auto gates = crossings_ ? crossings_->adjustments(instance, *library_) : std::nullopt) {
+            renderer.set_moving(true);
+            renderer.submit(*model, instance.transform, *gates);
+            renderer.set_moving(false);
+        } else if (const auto crane = cargo_ ? cargo_->adjustments(instance, *library_) : std::nullopt) {
+            renderer.set_moving(true);
+            renderer.submit(*model, instance.transform, *crane);
+            renderer.set_moving(false);
+        } else if (const auto hidden = signals_ ? signals_->hidden_parts(instance, *model)
+                                                : std::span<const renderer::NodeAdjustment>{};
+                   !hidden.empty()) {
+            renderer.submit(*model, instance.transform, hidden);
+        } else if (const auto looped = (instance.static_flags & renderer::rts::static_flag_animate) != 0 ? model->animation()
+                                                                                                     : renderer::ModelAnimationInfo{};
+                   looped.frame_count > 0) {
+            // The Animate flag: its animation looped by the game's clock
+            // (stopped with it), at its frame rate. The crossings' lights
+            // stood dark (testers 2026-12-03). One of a single frame
+            // stands at it: Pavlovsk's gates (a Static rm_vorota2_2.s)
+            // swung by themselves in front of a standing train (testers
+            // 2026-12-27).
+            const float at = renderer::rts::looped_frame(looped.frame_count, looped.frame_rate, last_clock_.time_of_day_exact);
+            renderer.set_moving(looped.frame_count > 1);
+            renderer.submit(*model, instance.transform, at);
+            renderer.set_moving(false);
+        } else {
+            renderer.submit_still(k);
+            return;
+        }
+        renderer.set_world_object(instance.static_flags, instance.kind == formats::WorldObjectKind::transfer);
+        // Its tag, as the still objects' (ModelRenderer::set_still).
+        renderer.set_owner(k + 1);
+        if (instance.kind == formats::WorldObjectKind::forest) renderer.set_forest(true);
+    }
+
+    void show_side_mirrors(const bool on) override {
+        if (train_) train_->show_side_mirrors(on);
+    }
+
+    [[nodiscard]] std::vector<renderer::MirrorGlass> side_mirrors(const glm::vec3& eye, const float distance) override {
+        return train_ && library_ ? train_->side_mirrors(*library_, eye, distance) : std::vector<renderer::MirrorGlass>{};
+    }
+
+    // What stands in the world, the people on the platforms, the trains and
+    // the road traffic. Not the mods' objects nor the other players' figures:
+    // theirs is stepped by being drawn.
+    void submit_mirror(ModelRenderer& renderer, const FrameView& frame, const std::uint64_t id, const float draw_distance) override {
+        OPENRTS_ZONE("scene: submit a side mirror");
+        if (terrain_) terrain_->set_shading_path(renderer.shading_path());
+        const auto frustum = renderer::Frustum::from_view_projection(frame.projection * frame.view);
+        const float distance = (std::min)(draw_distance, draw_distance_now());
+        renderer.set_cover(false);
+        still_.refresh(*streamer_, origin_, *library_, renderer, [this](const renderer::StreamedInstance& instance) { return moves_or_hides(instance); });
+        const auto& spheres = still_.spheres();
+        renderer::cull_spheres(spheres, frustum, frame.eye, distance, 0.0f, mirror_seen_);
+        // How far one of a metre's radius is four pixels of the image.
+        const float small = 0.25f * std::fabs(frame.projection[1][1]) * frame.viewport_height;
+        const bool cranes = cargo_ && cargo_->cranes_work();
+        for (const auto [k, in_view] : mirror_seen_) {
+            auto* model = in_view ? still_.model(k) : nullptr;
+            if (!model || glm::distance(glm::vec3{spheres.x[k], spheres.y[k], spheres.z[k]}, frame.eye) > small * spheres.radius[k]) continue;
+            if (still_.special(k) || cranes) submit_special(renderer, k, model);
+            else renderer.submit_still(k);
+        }
+        if (platform_people_) platform_people_->submit(last_clock_.season, origin_, renderer, *library_, &frustum, frame.eye, frame.pool, false);
+        if (train_) {
+            renderer.set_train(true);
+            train_->submit(renderer, *library_, {.frustum = &frustum, .eye = frame.eye, .draw_distance = draw_distance_now(), .mirror = id});
+            renderer.set_train(false);
+        }
+        if (roads_ && effects_.traffic) roads_->submit(renderer, *library_, &frustum, frame.eye, distance);
+    }
+
+    // The main pass's order (draw_background .. draw_after_translucent),
+    // without what a mirror does not need: the lines, the grass, the smoke,
+    // the rain, the probes.
+    void draw_mirror(const WGPURenderPassEncoder pass, ModelRenderer& renderer, const FrameView& frame) override {
+        const bool experimental = renderer.shading_path() == renderer::ShadingPath::experimental;
+        const bool own_sky = native_sky_on();
+        if (sky_renderer_ && sky_state_) {
+            if (own_sky) sky_renderer_->render_satellites(pass, frame.projection, frame.view, *sky_state_, 0);
+            else sky_renderer_->render(pass, frame.projection, frame.view, *sky_state_);
+        }
+        const auto ground = [&] {
+            if (!terrain_) return;
+            terrain_->set_sky_probe(sky_renderer_ ? sky_renderer_->reflection_probe() : nullptr);
+            terrain_->render(pass, frame.projection * frame.view, environment().lighting, frame.effects, false);
+        };
+        const bool after = experimental && renderer::ground_after_models();
+        if (!after) ground();
+        renderer.render(
+            pass,
+            [&] {
+                if (own_sky) native_sky_->render_second(pass, frame.projection, frame.view);
+                if (terrain_) terrain_->render_water(pass);
+            },
+            [&] {
+                const auto blend = experimental ? renderer::GlowBlend::added : renderer::GlowBlend::over;
+                if (signals_) signals_->draw_lights(pass, frame, frame.viewport_height, blend);
+                draw_train_glows(pass, frame, blend);
+            },
+            after ? std::function<void()>(ground) : std::function<void()>{});
+    }
+
     void submit(ModelRenderer& renderer, const FrameView& frame) override {
         OPENRTS_ZONE("scene: submit");
         // The terrain draws by the models' path, in this frame's main pass already.
@@ -1977,11 +2099,7 @@ public:
 
         drawn_instances_ = 0;
         const auto& visible = streamer_->visible_instances();
-        still_.refresh(*streamer_, origin_, *library_, renderer, [this](const renderer::StreamedInstance& instance) {
-            using Kind = formats::WorldObjectKind;
-            return instance.kind == Kind::signal || instance.kind == Kind::level_crossing
-                   || (instance.static_flags & renderer::rts::static_flag_animate) != 0 || (track_ && track_->is_switch(instance));
-        });
+        still_.refresh(*streamer_, origin_, *library_, renderer, [this](const renderer::StreamedInstance& instance) { return moves_or_hides(instance); });
         update_grass_blockers(frame.eye);
         // Those in view, and with `caster_range` those out of it but near:
         // they may still cast a shadow into it.
@@ -2005,47 +2123,7 @@ public:
                 renderer.submit_still(k);
                 continue;
             }
-            const auto& instance = visible[k];
-            // Switch shapes follow their junction; other shapes stay at rest.
-            // Switch blades and crossing gates move: the sun's shadow cache
-            // draws them every frame.
-            if (const auto blade = track_ ? track_->switch_frame(instance) : std::nullopt) {
-                renderer.set_moving(true);
-                renderer.submit(*model, instance.transform, *blade);
-                renderer.set_moving(false);
-            } else if (const auto gates = crossings_ ? crossings_->adjustments(instance, *library_) : std::nullopt) {
-                renderer.set_moving(true);
-                renderer.submit(*model, instance.transform, *gates);
-                renderer.set_moving(false);
-            } else if (const auto crane = cargo_ ? cargo_->adjustments(instance, *library_) : std::nullopt) {
-                renderer.set_moving(true);
-                renderer.submit(*model, instance.transform, *crane);
-                renderer.set_moving(false);
-            } else if (const auto hidden = signals_ ? signals_->hidden_parts(instance, *model)
-                                                    : std::span<const renderer::NodeAdjustment>{};
-                       !hidden.empty()) {
-                renderer.submit(*model, instance.transform, hidden);
-            } else if (const auto looped = (instance.static_flags & renderer::rts::static_flag_animate) != 0 ? model->animation()
-                                                                                                         : renderer::ModelAnimationInfo{};
-                       looped.frame_count > 0) {
-                // The Animate flag: its animation looped by the game's clock
-                // (stopped with it), at its frame rate. The crossings' lights
-                // stood dark (testers 2026-12-03). One of a single frame
-                // stands at it: Pavlovsk's gates (a Static rm_vorota2_2.s)
-                // swung by themselves in front of a standing train (testers
-                // 2026-12-27).
-                const float at = renderer::rts::looped_frame(looped.frame_count, looped.frame_rate, last_clock_.time_of_day_exact);
-                renderer.set_moving(looped.frame_count > 1);
-                renderer.submit(*model, instance.transform, at);
-                renderer.set_moving(false);
-            } else {
-                renderer.submit_still(k);
-                continue;
-            }
-            renderer.set_world_object(instance.static_flags, instance.kind == formats::WorldObjectKind::transfer);
-            // Its tag, as the still objects' (ModelRenderer::set_still).
-            renderer.set_owner(k + 1);
-            if (instance.kind == formats::WorldObjectKind::forest) renderer.set_forest(true);
+            submit_special(renderer, k, model);
         }
         if (platform_people_)
             platform_people_->submit(last_clock_.season, origin_, renderer, *library_, culling_ ? &frustum : nullptr, frame.eye, frame.pool);
@@ -2133,16 +2211,19 @@ public:
         }
         const auto blend = experimental_ ? renderer::GlowBlend::added : renderer::GlowBlend::over;
         if (signals_) signals_->draw_lights(pass, frame, frame.viewport_height, blend);
-        if (train_glows_ && train_ && !train_->light_glows().empty()) {
-            std::vector<renderer::GlowSprite> sprites;
-            for (const auto& glow : train_->light_glows()) {
-                auto sprite = glow.sprite;
-                sprite.texture = glow.texture.empty() ? 0u : glow_texture(glow.texture);
-                sprites.push_back(sprite);
-            }
-            train_glows_->set_sprites(std::move(sprites));
-            train_glows_->render(pass, frame.projection, frame.view, frame.viewport_height, blend);
+        draw_train_glows(pass, frame, blend);
+    }
+
+    void draw_train_glows(const WGPURenderPassEncoder pass, const FrameView& frame, const renderer::GlowBlend blend) {
+        if (!train_glows_ || !train_ || train_->light_glows().empty()) return;
+        std::vector<renderer::GlowSprite> sprites;
+        for (const auto& glow : train_->light_glows()) {
+            auto sprite = glow.sprite;
+            sprite.texture = glow.texture.empty() ? 0u : glow_texture(glow.texture);
+            sprites.push_back(sprite);
         }
+        train_glows_->set_sprites(std::move(sprites));
+        train_glows_->render(pass, frame.projection, frame.view, frame.viewport_height, blend);
     }
 
     // The bloom's lights: the signals' and the train's glows as drawn (a
@@ -5021,6 +5102,7 @@ private:
     // submit(): the visible instances as they are drawn, and this frame's in view.
     StillObjects still_;
     std::vector<renderer::SeenSphere> seen_;
+    std::vector<renderer::SeenSphere> mirror_seen_; // submit_mirror's
     // The world's models no loaded tile around has placed for half a minute
     // leave the library (and the card), unless a train or the road traffic
     // uses them: they stayed for the whole run, so the memory grew all along

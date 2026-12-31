@@ -72,6 +72,7 @@ int main() {
     check(quality_level(ultra, QualityRow::shadows) == 3, "Ultra: shadows High (500 m)");
     check(quality_level(burning, QualityRow::shadows) == 4, "Burning watts: shadows Ultra (1000 m)");
     check(quality_level(low, QualityRow::occlusion) == 0, "Low: no ambient occlusion");
+    check(quality_level(low, QualityRow::mirrors) == 0 && quality_level(ultra, QualityRow::mirrors) == 1 && quality_level(burning, QualityRow::mirrors) == 2, "the side mirrors: off, ordinary, detailed");
     check(quality_level(burning, QualityRow::rays) == 3, "Burning watts: every ray");
     check(quality_level(low, QualityRow::draw_distance) == 0 && quality_level(burning, QualityRow::draw_distance) == 4, "draw distance's ends");
     check(quality_level(low, QualityRow::grass) == 1 && quality_level(burning, QualityRow::grass) == 5, "grass's levels");

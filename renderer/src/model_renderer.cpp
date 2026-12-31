@@ -1520,6 +1520,7 @@ struct RenderModel::Impl {
     // RenderModel::wheel: per node (formats::shape_wheels).
     std::vector<formats::ShapeWheel> wheels;
     assets::TailDiscPlaces tail_discs;
+    std::vector<assets::MirrorFace> mirrors;
     std::shared_ptr<const GpuGeometry> geometry;
     // By the model's draw: 1 its vertices' colours carry thin wires (renderer/thin_wires.hpp;
     // its MaterialUniform's layer_data w bit 16). Empty without any.
@@ -1664,6 +1665,10 @@ const assets::Model* RenderModel::rig() const noexcept {
 
 std::shared_ptr<const anim::Rig> RenderModel::skeleton() const noexcept {
     return impl_ && impl_->rig ? impl_->rig->rig : nullptr;
+}
+
+std::span<const assets::MirrorFace> RenderModel::mirrors() const noexcept {
+    return impl_ ? std::span<const assets::MirrorFace>{impl_->mirrors} : std::span<const assets::MirrorFace>{};
 }
 
 assets::TailDiscPlaces RenderModel::tail_discs() const noexcept {
@@ -3902,6 +3907,7 @@ RenderModel ModelRenderer::create_model(StreamedModelAsset&& asset) {
         // The WHEELS* nodes' drawn wheels (RenderModel::wheel).
         gpu->wheels = model.wheels;
         gpu->tail_discs = asset.tail_discs;
+        gpu->mirrors = asset.mirrors;
     }
 
     // Thin wires (renderer/thin_wires.hpp, testers 2026-12-20: wires rippled
@@ -5019,7 +5025,7 @@ void ModelRenderer::prepare() {
     }
     if (queue) wgpuQueueRelease(queue);
     part.close(nullptr);
-    build_ray_scene();
+    if (!impl_->frame.second_view) build_ray_scene();
 }
 
 // The ray scene (ray_scene.hpp): every queued instance's opaque primitives

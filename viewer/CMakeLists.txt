@@ -4,6 +4,7 @@ add_library(openrts_viewer_core STATIC
     src/camera.cpp
     src/debug_view.cpp
     src/viewer_scene.cpp
+    src/side_mirror_views.cpp
     src/net_session.cpp
     src/chat_window.cpp
     src/sound_mixer.cpp

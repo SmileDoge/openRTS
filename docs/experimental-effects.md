@@ -962,6 +962,80 @@ once in 3 s. In dry weather nothing runs. Measured in separate runs
 the figures say little: the main pass alone differs by up to 0.65 from one
 start to the next, with the wet and without.
 
+## Side mirrors (2026-12-31)
+
+A train's side mirror reflects what a real one does: the train behind, the
+track, the ground, the objects beside it, a train going by, the sky, the
+lamps by night. From the cab, where they are for, and from outside. Which
+faces are mirrors is found in the model, or said by hand
+([car-editor.md](car-editor.md), "Side mirrors").
+
+**The view.** The eye is mirrored in the glass's plane; its picture is a
+window as large as the glass, and the nearest depth is the glass itself, so
+nothing behind the mirror gets into it (`renderer/side_mirrors.hpp`,
+`mirror_view`). The window is narrow: few objects are in it. The driver's own
+mirrors are turned for the chair they sit in, on foot for the place by it, 35
+degrees at most: many models have them straight, and from the seat such a one
+shows the cab's own wall. From there the train runs off to a point a third of
+the glass from its inner edge. The model's glass stays where it is, only what
+it reflects by is turned.
+Every other mirror reflects by its own glass.
+
+**Before the frame.** Each mirror is drawn into its own image and submitted
+before anything of the frame is (`viewer/side_mirror_views`), with the
+frame's own pipelines: the frame then writes all its numbers after them. So
+the temporal AA, DLSS, the motion vectors, the exposure, the light in the
+air and the rays never see that view. In it there is no ambient occlusion,
+no shadow cascade of its own, no light by rays, no wet or fogged glass, no
+grass, smoke or rain; the shadows are the last frame's where they reach, the
+lamps are RTS's own rings. Then the image is laid on the glass in the main
+pass, after what is solid, and marked for the temporal AA as the rain is:
+what is in a mirror has no motion of its own.
+
+**In the cab** the car's outside is not drawn; its mirrors with their arms
+now are. A mirror whose glass is one part with half of the car's body gives
+its glass alone.
+
+**Which.** Those near, seen from their front, in view and large enough on the
+screen; at most two are drawn in a frame, up to four take turns, the others
+keep the material of the model. One behind the body of its own car is not
+drawn. Towards the limits the reflection fades into that material. Objects
+smaller than four pixels of the image are left out.
+
+| | Ordinary | Detailed |
+|---|---|---|
+| how near | 25 m | 45 m |
+| the glass on the screen, at least | 14 pixels | 10 pixels |
+| the image, for a pixel of the screen | 1.25 | 2 |
+| its side, at most | 512 | 1024 |
+| the world's objects in it | 600 m | 1500 m |
+
+"Side mirrors" in the graphics settings (`side_mirrors` in
+`viewer_state.ini`: -1 as the renderer has it, 0 off, 1 ordinary, 2
+detailed); ordinary by default in openRTS's renderer, off in RTS's, which
+draws them as well when they are switched on. For one run the `--effects`
+words `mirrors0`, `mirrors1`, `mirrors2`. `OPENRTS_TEST_MIRROR_TURNS=<s>`
+(timings): the mirrors on and off in turn within one run, so many seconds
+each, the frame's times written at each turn's end.
+
+What it does not do: a mirror in a mirror; other players' figures and the
+mods' objects are not in it; the ground behind the eye has the shadows of the
+last frame's cascades only where they reach.
+
+**What it costs** (2026-12-31; RTX 4070 Ti SUPER, Ryzen 7 9800X3D, 2560x1440,
+MSAA 4x, openRTS's renderer, one mirror in view from the driver's seat, on and
+off in turn every 3 s; two runs, the second on a busier computer):
+
+| | CPU | GPU, its pass | the whole frame longer by |
+|---|---|---|---|
+| ordinary, a curve on the line | 0.34-0.36 ms | 0.30-0.33 ms | 0.30-0.31 ms |
+| ordinary, a station with people | 0.50-0.51 ms | 0.35-0.39 ms | 0.33-0.37 ms |
+| detailed, the same station | 0.60-0.62 ms | 0.45-0.50 ms | 0.41-0.45 ms |
+
+Switched on with no mirror in view: 0.006 ms of the CPU, no pass. Half of the
+CPU's time is wgpu's, closing and submitting the pass, for each mirror: two in
+a frame are to cost about twice as much (not measured).
+
 ## Settings
 
 The viewer panel (experimental renderer): «Тени от солнца», «Все источники
@@ -1013,6 +1087,7 @@ its own: off, 2x, 4x, 8x; 2x and 8x where the video card takes them, else
 | the sky's light by rays | off | off | off | off | 2 rays a pixel, 100 m |
 | the light thrown back by rays | off | off | off | off | on |
 | its light kept in the world (off the screen, hidden) | on | on | on | on | on |
+| side mirrors | off | the default | the default | the default | detailed |
 
 "Watt-burning" (2026-12-02, its name bold and red in the menu and the
 panel): everything at its most, for the strongest video cards; the rays

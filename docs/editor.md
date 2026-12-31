@@ -5549,7 +5549,7 @@ by stage 3 (when the tools edit):
   `signalling_edits`.
 - cars (`car-editor.md`). Built (2026-12-25): `car_data`,
   `car_data_set`, `car_data_reset`, `car_data_save`; `car_open`,
-  `car_tree`, `car_view`, `car_place`, `car_attach`.
+  `car_tree`, `car_view`, `car_place`, `car_attach`, `car_mirror`.
 
 **Resources:** the editor's documents, a tile's scene, the log. Built
 (2026-12-09): `openrts://editor/state`, `openrts://editor/log`,

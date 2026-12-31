@@ -29,6 +29,11 @@ namespace openrts::viewer {
     return setting < 0 ? (new_renderer ? 1 : 0) : setting > 2 ? 2 : setting;
 }
 
+// GraphicsSettings::side_mirrors as it is shown.
+[[nodiscard]] constexpr int side_mirrors_shown(const int setting, const bool new_renderer) noexcept {
+    return setting < 0 ? (new_renderer ? 1 : 0) : setting > 2 ? 2 : setting;
+}
+
 struct GraphicsSettings {
     // The start: the menu passes them on the game's command line.
     // msaa_samples (until 2026-11-14 launcher_msaa: 0 off, 1 4x): 4 by default,
@@ -93,6 +98,10 @@ struct GraphicsSettings {
     // platform_people): 0 none, 1 few, 2 many; -1 as the renderer has it
     // (platform_people_shown): few in the new one, none in RTS's.
     int platform_people = -1;
+    // The trains' side mirrors (renderer/side_mirrors.hpp; key side_mirrors):
+    // 0 off, 1 ordinary, 2 detailed; -1 as the renderer has it
+    // (side_mirrors_shown): ordinary in the new one, off in RTS's.
+    int side_mirrors = -1;
     bool signal_lights_real_size = true;
     // The models' night textures (TEXTURES\NIGHT, ESD_Alternative_Texture)
     // at night, as RTS; off: the day's, lit by the lamps (night_textures).

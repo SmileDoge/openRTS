@@ -328,6 +328,12 @@ public:
     [[nodiscard]] std::vector<WGPUCommandBuffer> finish_parallel(TaskPool& pool);
     // Group 2 of the experimental pipelines (valid also when every effect is off).
     [[nodiscard]] WGPUBindGroup bind_group() const noexcept;
+    // The same for another view of the scene drawn before begin_frame() (a
+    // side mirror's): the last frame's light, shadow maps and haze, without
+    // what goes by the frame's own pixels (the occlusion, the rays, the wet
+    // places, the lamps' clusters: the lamps as the models' own rings have
+    // them). nullptr before the first frame.
+    [[nodiscard]] WGPUBindGroup second_view();
     // Whether this frame is shown as players see it: no debug view (the
     // material's, the occlusion's). The models' short shader has none
     // (plain_shaders).

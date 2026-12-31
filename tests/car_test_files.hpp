@@ -55,6 +55,19 @@ inline std::string shape(const std::vector<ShapeNode>& nodes) {
            + ")\n) ) ) ) ) )\n)\n";
 }
 
+// A wagon's body with two plates of 0.2 by 0.3 m across the car, by the
+// windows of its front end: MIRROR_L on the left, BOX07 (of another name) on
+// the right; each looks back.
+inline std::string mirrored_shape() {
+    auto text = shape({{"MAIN", -1, 0, 0, 0}, {"MIRROR_L", 0, -1.6f, 3, 7}, {"BOX07", 0, 1.8f, 3, 7}});
+    for (const std::string name : {"MIRROR_L", "BOX07"}) {
+        const std::string was = "matrix " + name + " ( 1 0 0 0 1 0 0 0 1 ";
+        text.replace(text.find(was), was.size(), "matrix " + name + " ( 0 0 1 0 0.3 0 -0.2 0 0 ");
+    }
+    return text;
+}
+inline const char* const mirrored = "Wagon ( mirrored Type ( Freight ) WagonShape ( mirrored.s ) Size ( 3m 4m 16m ) Mass ( 22t ) WheelRadius ( 0.475m ) NumWheels ( 4 ) TripleValveRatio ( 2.5 ) )";
+
 inline const char* const loco = R"(Wagon ( loco Type ( Engine ) WagonShape ( loco.s ) Size ( 3m 4m 16m ) Mass ( 92t ) WheelRadius ( 0.625m ) NumWheels ( 4 ) TripleValveRatio ( 2.5 )
 	MaxBrakeForce ( 200kN )
 	Coupling ( Type ( Automatic ) Spring ( Break ( 2500kN 2500kN ) ) )

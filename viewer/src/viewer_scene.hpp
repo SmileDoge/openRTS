@@ -36,6 +36,7 @@
 #include <openrts/renderer/lamp_air.hpp>
 #include <openrts/renderer/light_shafts.hpp>
 #include <openrts/renderer/scene_effects.hpp>
+#include <openrts/renderer/side_mirrors.hpp>
 
 #include "key_repeat.hpp"
 
@@ -356,6 +357,16 @@ public:
     // what writes none (ModelRenderer::render, `after_solids`): the ground.
     virtual void draw_after_solids(WGPURenderPassEncoder, const FrameView&) {}
     virtual void submit(renderer::ModelRenderer& renderer, const FrameView& frame) = 0;
+    // The trains' side mirrors (renderer/side_mirrors.hpp): shown as mirrors
+    // or not (the setting); those within `distance` of the eye, where they
+    // are this frame. submit_mirror() gives the models seen in mirror `id`,
+    // draw_mirror() draws the scene into its image: both before the frame's
+    // own submit(), in a submission of their own, and nothing the frame keeps
+    // or steps is touched by them.
+    virtual void show_side_mirrors(bool) {}
+    [[nodiscard]] virtual std::vector<renderer::MirrorGlass> side_mirrors(const glm::vec3& /*eye*/, float /*distance*/) { return {}; }
+    virtual void submit_mirror(renderer::ModelRenderer&, const FrameView&, std::uint64_t /*id*/, float /*draw_distance*/) {}
+    virtual void draw_mirror(WGPURenderPassEncoder, renderer::ModelRenderer&, const FrameView&) {}
     // Draws after the models (debug overlays such as the track network).
     virtual void draw_foreground(WGPURenderPassEncoder, const FrameView&) {}
     // In the main pass after the opaque models, before the translucent ones

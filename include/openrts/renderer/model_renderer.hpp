@@ -314,6 +314,9 @@ struct ModelFrameContext {
     glm::vec3 camera_position{};
     ModelLighting lighting{};
     bool cull_ranges = false;
+    // A second view of the same frame (a side mirror's): the ray scene, the
+    // frame's one, is left to the frame's own.
+    bool second_view = false;
 };
 
 using ModelTransform = glm::mat4;
@@ -470,6 +473,9 @@ public:
     [[nodiscard]] std::shared_ptr<const anim::Rig> skeleton() const noexcept;
     // Where a car's shape would carry the shared tail disc (assets/tail_disc.hpp).
     [[nodiscard]] assets::TailDiscPlaces tail_discs() const noexcept;
+    // A car's side mirrors, as its shape shows them (assets/mirror_faces.hpp);
+    // what its companion says of them is not in it.
+    [[nodiscard]] std::span<const assets::MirrorFace> mirrors() const noexcept;
     // Choosing it by its mesh: where a ray (in the shape's space; `direction`
     // need not be of length 1, the answer is in its steps) first meets a
     // triangle of the nearest distance level at rest, either face; nullopt

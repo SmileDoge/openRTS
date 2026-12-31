@@ -8,6 +8,8 @@ add_library(openrts_renderer STATIC
     src/weather_particles.cpp
     src/snow_air.cpp
     src/screen_quads.cpp
+    src/side_mirrors.cpp
+    src/side_mirror_view.cpp
     src/tone_map.cpp
     src/hdr_output.cpp
     src/temporal_aa.cpp

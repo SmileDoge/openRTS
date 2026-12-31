@@ -51,6 +51,7 @@
 #include <openrts/renderer/model_renderer.hpp>
 #include <openrts/renderer/screen_quads.hpp>
 #include <openrts/renderer/glow_sprites.hpp>
+#include <openrts/renderer/side_mirrors.hpp>
 #include <openrts/renderer/route_streamer.hpp>
 #include <openrts/renderer/light_shafts.hpp>
 #include <openrts/renderer/scene_effects.hpp>
@@ -190,8 +191,18 @@ public:
         glm::vec3 eye{};
         float draw_distance = 0.0f;  // <= 0: no limit
         float shadow_range = 0.0f;
+        // A side mirror's view, drawn before the frame's own: the cars'
+        // outsides alone, the one with this mirror (side_mirrors()) without
+        // its mirrors; nothing of the frame's is stepped or kept.
+        std::optional<std::uint64_t> mirror;
     };
     void submit(renderer::ModelRenderer& renderer, renderer::ModelLibrary& library, const SubmitView& view = {});
+    // The side mirrors drawn as mirrors (the setting): from inside the cab,
+    // where the car's outside is not drawn, their parts are then.
+    void show_side_mirrors(bool on) noexcept { side_mirrors_on_ = on; }
+    // The mirrors of the cars drawn last frame within `distance` of `eye`,
+    // where they are now; those of the driver's own cab turned for the seat.
+    [[nodiscard]] std::vector<renderer::MirrorGlass> side_mirrors(renderer::ModelLibrary& library, const glm::vec3& eye, float distance);
     // The engineer into the driving cab's seat (--capture-cab); with
     // OPENRTS_CAB_LOOK_ADD=<yaw>,<pitch> (radians) his head turned so much.
     void enter_cab();
@@ -2105,6 +2116,22 @@ private:
     std::uint32_t savpe_display_car_ = 0;
     std::optional<std::uint32_t> savpe_display_;
     std::vector<renderer::MovingCar> drawn_cars_; // this frame's cars as drawn (drawn_cars())
+    // The cars' side mirrors, by the shape and what the car's companion says
+    // of them (its marks are found in the shape read again, on a worker).
+    struct CarMirrors {
+        std::vector<assets::MirrorFace> faces;
+        std::vector<std::int32_t> others; // the nodes drawn that are no mirror's own part
+        std::future<std::vector<assets::MirrorFace>> marked;
+    };
+    [[nodiscard]] const CarMirrors* mirrors_of(const formats::WagonDefinition* definition, const core::VirtualPath& shape,
+                                               const renderer::RenderModel& model);
+    std::unordered_map<std::string, CarMirrors> car_mirrors_;
+    bool side_mirrors_on_ = false;
+    struct MirrorCar {
+        std::size_t unit{}, car{};
+        std::uint32_t key{};
+    };
+    std::vector<MirrorCar> mirror_cars_; // the cars with mirrors in the last submitted frame
     // The cab shape's placement in the last submitted frame: the mouse ray and
     // the captions use it with that frame's camera, so they keep still on the move.
     std::optional<glm::mat4> cab_to_scene_;

@@ -511,6 +511,12 @@ void gpu_work() {
     check(again.draws == 0 && again.textures == 0 && !again.loading(), "taken once");
 }
 
+// The runs have no side mirrors, which the presets tell (benchmark.cpp).
+[[nodiscard]] GraphicsSettings with_mirrors(GraphicsSettings settings) {
+    settings.side_mirrors = GraphicsSettings{}.side_mirrors;
+    return settings;
+}
+
 // The full benchmark's settings: the game's defaults and the part's preset,
 // the player's texture loading; the player's file untouched while frozen.
 void settings_kept(const fs::path& folder) {
@@ -527,7 +533,7 @@ void settings_kept(const fs::path& folder) {
     const auto ultra = full_benchmark_settings(plan[4], player);
     check(ultra.experimental && ultra.msaa == 4 && ultra.hdr && !ultra.hdr_output && !ultra.effects.temporal_aa, "the same rule for every computer");
     check(ultra.texture_size == 1024 && ultra.compress_textures == 0 && ultra.smooth_train_textures, "the player's texture loading");
-    check(matching_graphics_preset(ultra) == GraphicsPreset::ultra, "the part's preset");
+    check(ultra.side_mirrors == 0 && matching_graphics_preset(with_mirrors(ultra)) == GraphicsPreset::ultra, "the part's preset, but the side mirrors off");
     const auto rts = full_benchmark_settings(plan[0], player);
     check(!rts.experimental && rts.msaa == 4 && rts.hdr, "the RTS part");
     check(player.msaa == kept.msaa && player.effects.temporal_aa && player.texture_size == 1024, "the player's settings object untouched");
@@ -666,7 +672,8 @@ void ab_course(const fs::path& folder) {
     player.grass = false;
     const auto kept = player;
     const auto base = ab_benchmark_settings(plan.front(), player);
-    check(base.experimental && base.msaa == 4 && base.hdr && !base.effects.temporal_aa && matching_graphics_preset(base) == GraphicsPreset::high,
+    check(base.experimental && base.msaa == 4 && base.hdr && !base.effects.temporal_aa && base.side_mirrors == 0
+              && matching_graphics_preset(with_mirrors(base)) == GraphicsPreset::high,
           "the baseline: High, MSAA 4x, HDR, no TAA");
     check(base.texture_size == 2048, "the player's texture loading");
     for (const auto& part : plan) {

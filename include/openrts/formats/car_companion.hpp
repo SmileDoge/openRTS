@@ -137,6 +137,11 @@ public:
     void reset_attach(const CarSource& source, std::string_view name);
     void reset_attached(const CarSource& source);
 
+    // What the companion says of a mirror (CarMirror): this one's words in
+    // place of those about the same node and point; nothing about it here.
+    void put_mirror(const CarMirror& mirror);
+    void drop_mirror(const CarMirror& mirror);
+
     // The same words, whatever blank text parts them, an empty Wagon ( ) and
     // the like left out: nothing differs for the game. A comment, or a note
     // between two blocks, may stand elsewhere among them.

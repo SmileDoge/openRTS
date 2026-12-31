@@ -1585,6 +1585,7 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"mist over the frame", "туман у земли поверх кадра"},
         {"the rain's shelters", "укрытия от дождя"},
         {"wet surfaces", "мокрые поверхности"},
+        {"side mirrors", "боковые зеркала"},
         {"exposure without the mist", "экспозиция без дымки"},
         {"NVIDIA DLSS: off", "NVIDIA DLSS: выкл."},
         {"NVIDIA DLSS: DLAA (full resolution)", "NVIDIA DLSS: DLAA (полное разрешение)"},

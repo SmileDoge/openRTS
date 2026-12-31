@@ -9,6 +9,7 @@
 #include <vector>
 
 #include <openrts/assets/model.hpp>
+#include <openrts/assets/mirror_faces.hpp>
 #include <openrts/assets/tail_disc.hpp>
 #include <openrts/core/vfs.hpp>
 #include <openrts/formats/ace_file.hpp>
@@ -136,6 +137,8 @@ struct StreamedModelAsset {
     // Rolling stock (a shape in TRAINS/ with WHEELS* nodes): where it would
     // carry the shared tail disc (assets/tail_disc.hpp).
     assets::TailDiscPlaces tail_discs;
+    // Its side mirrors, as found (assets/mirror_faces.hpp).
+    std::vector<assets::MirrorFace> mirrors;
     // The light material each primitive state has in the shape itself,
     // before its `<shape>.openrts` (the inspector's override) changed some.
     std::vector<std::int32_t> original_light;

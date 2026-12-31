@@ -479,6 +479,7 @@ struct SceneEffects::Impl {
     WGPUComputePipeline cluster = nullptr;
 
     WGPUBuffer uniform = nullptr;
+    WGPUBuffer second_uniform = nullptr; // second_view()
     WGPUBuffer moving_boxes = nullptr; // MovingBoxesHead and the trains' cars' boxes (set_moving_cars)
     WGPUBuffer lights = nullptr;
     WGPUBuffer spheres = nullptr;
@@ -519,6 +520,7 @@ struct SceneEffects::Impl {
     bool ao_half = false;    // ao_raw at half the size: the low quality's pipelines
 
     WGPUBindGroup main_group = nullptr;
+    WGPUBindGroup second_group = nullptr;
     WGPUBindGroup gtao_group = nullptr;
     WGPUBindGroup blur_group = nullptr;
     WGPUBindGroup cluster_group = nullptr;
@@ -1082,7 +1084,7 @@ struct SceneEffects::Impl {
         sky_cube_stand_in.release();
         sky_brdf_stand_in.release();
         if (sky_sampler) wgpuSamplerRelease(sky_sampler);
-        for (const auto buffer : {uniform, moving_boxes, lights, spheres, counts, indices, sky_buffer_stand_in}) {
+        for (const auto buffer : {uniform, second_uniform, moving_boxes, lights, spheres, counts, indices, sky_buffer_stand_in}) {
             if (buffer) wgpuBufferRelease(buffer);
         }
         if (compare_sampler) wgpuSamplerRelease(compare_sampler);
@@ -1095,7 +1097,7 @@ struct SceneEffects::Impl {
     }
 
     void release_groups() {
-        for (auto* group : {&main_group, &gtao_group, &blur_group, &cluster_group, &prefilter_group, &ray_group, &ray_blur_group, &sky_group,
+        for (auto* group : {&main_group, &second_group, &gtao_group, &blur_group, &cluster_group, &prefilter_group, &ray_group, &ray_blur_group, &sky_group,
                             &sky_blur_group, &sky_keep_groups[0], &sky_keep_groups[1], &sky_denoise_first[0], &sky_denoise_first[1],
                             &sky_denoise_there, &sky_denoise_back, &sky_denoise_last, &cache_group, &reflect_group, &reflect_keep_groups[0],
                             &reflect_keep_groups[1], &reflect_denoise_first[0], &reflect_denoise_first[1], &reflect_denoise_there,
@@ -1454,6 +1456,9 @@ struct SceneEffects::Impl {
             entries[6] = {.binding = 6, .buffer = indices, .size = sizeof(std::uint32_t) * cluster_count * cluster_capacity};
             const WGPUBindGroupDescriptor descriptor{.layout = main_layout, .entryCount = entry_count, .entries = entries.data()};
             main_group = wgpuDeviceCreateBindGroup(device, &descriptor);
+            // The same with the second view's numbers (second_view()).
+            entries[0].buffer = second_uniform;
+            second_group = second_uniform ? wgpuDeviceCreateBindGroup(device, &descriptor) : nullptr;
         }
         if (ao_is_real && depth.view && view_depth.view && view_level_count == view_depth_levels && ao_raw.view && ao.view) {
             {
@@ -2074,6 +2079,7 @@ SceneEffects::SceneEffects(const WGPUDevice device) : impl_(std::make_unique<Imp
     }
 
     impl.uniform = make_buffer(device, WGPUBufferUsage_Uniform, sizeof(EffectsUniform));
+    impl.second_uniform = make_buffer(device, WGPUBufferUsage_Uniform, sizeof(EffectsUniform));
     impl.moving_boxes = make_buffer(device, WGPUBufferUsage_Storage, MovingCars::buffer_size);
     if (impl.moving_boxes) {
         const MovingBoxesHead none{};
@@ -3428,6 +3434,28 @@ std::vector<WGPUCommandBuffer> SceneEffects::finish_parallel(TaskPool& pool) {
 
 WGPUBindGroup SceneEffects::bind_group() const noexcept {
     return impl_->main_group;
+}
+
+WGPUBindGroup SceneEffects::second_view() {
+    auto& impl = *impl_;
+    if (impl.frames_begun == 0) return nullptr;
+    impl.ensure_groups();
+    if (!impl.second_group) return nullptr;
+    auto frame = impl.frame;
+    frame.flags[0] = 0u;
+    frame.flags[1] = 0u;
+    // The cab's own shadow map goes by the cab, which has moved since; the
+    // cab is not in this view.
+    frame.focus_params.x = 0.0f;
+    frame.views = glm::vec4{0.0f};
+    frame.rays = glm::vec4{0.0f};
+    frame.light = glm::vec4{0.0f};
+    frame.reflect = glm::vec4{0.0f};
+    frame.wet = glm::vec4{0.0f};
+    const auto queue = wgpuDeviceGetQueue(impl.device);
+    wgpuQueueWriteBuffer(queue, impl.second_uniform, 0, &frame, sizeof(frame));
+    wgpuQueueRelease(queue);
+    return impl.second_group;
 }
 
 bool SceneEffects::ordinary() const noexcept {

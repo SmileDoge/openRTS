@@ -44,8 +44,9 @@ public:
     [[nodiscard]] bool ready() const noexcept { return !platforms_.empty() && !people_.empty(); }
     // Each frame: the platforms that came near are worked out, those left far let go.
     void update(const formats::RoutePosition& eye, PeopleAmount amount);
+    // `shadows`: those near but out of view too, whose shadows may fall into it.
     void submit(renderer::rts::Season season, const formats::RoutePosition& origin, renderer::ModelRenderer& renderer, renderer::ModelLibrary& library,
-                const renderer::Frustum* frustum, const glm::vec3& eye, renderer::TaskPool* pool);
+                const renderer::Frustum* frustum, const glm::vec3& eye, renderer::TaskPool* pool, bool shadows = true);
     [[nodiscard]] std::size_t drawn() const noexcept { return drawn_; }
     // The platforms near and their people, for the log.
     [[nodiscard]] std::string report() const;

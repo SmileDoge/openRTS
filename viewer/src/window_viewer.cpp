@@ -73,6 +73,7 @@
 #include "game_menu.hpp"
 #include "graphics_presets_ui.hpp"
 #include "atmosphere_ui.hpp"
+#include "side_mirror_views.hpp"
 #include "sound_extras_ui.hpp"
 #include "sound_mixer.hpp"
 #include "sound_watch.hpp"
@@ -877,12 +878,13 @@ private:
 };
 
 // CPU stages of one frame, in loop order.
-enum class FrameStage { update, panel, wait, begin, background, cull, prepare, effects, models, foreground, end, post, encode, join, submit, count };
+enum class FrameStage { update, panel, wait, mirrors, begin, background, cull, prepare, effects, models, foreground, end, post, encode, join, submit, count };
 constexpr std::size_t frame_stage_count = static_cast<std::size_t>(FrameStage::count);
 constexpr std::array<const char*, frame_stage_count> frame_stage_names{
     "update",  // input, camera, scene update (streaming, track, later simulation)
     "panel",   // ImGui panel
     "wait",    // waiting for the swap chain image (vsync and GPU back-pressure)
+    "mirrors", // the scene in the trains' side mirrors: its models, its recording, its submit
     "begin",   // frame view, encoder and main pass
     "backgr",  // sky and terrain
     "cull",    // scene culling and model submission
@@ -1099,6 +1101,7 @@ struct PanelState {
     float grass_reach = 120.0f;
     float world_draw_distance = 1800.0f;
     int platform_people = -1;
+    int side_mirrors = -1; // the trains' side mirrors (GraphicsSettings::side_mirrors)
     int hdr_calibration = 0; // the HDR calibration's step shown (0: closed)
     bool native_water = true; // the openRTS water instead of the environment's layers
     bool native_sky = true;   // openRTS's own sky (atmosphere, volumetric clouds) instead of RTS's dome
@@ -1195,6 +1198,7 @@ void set_panel_graphics(PanelState& panel, const GraphicsSettings& g) {
     panel.grass_reach = g.grass_reach;
     panel.world_draw_distance = g.world_draw_distance;
     panel.platform_people = g.platform_people;
+    panel.side_mirrors = g.side_mirrors;
     panel.signal_lights_real_size = g.signal_lights_real_size;
     panel.night_textures = g.night_textures;
     panel.night_over_day = g.night_over_day;
@@ -1236,6 +1240,7 @@ void set_panel_graphics(PanelState& panel, const GraphicsSettings& g) {
     g.grass_reach = panel.grass_reach;
     g.world_draw_distance = panel.world_draw_distance;
     g.platform_people = panel.platform_people;
+    g.side_mirrors = panel.side_mirrors;
     g.signal_lights_real_size = panel.signal_lights_real_size;
     g.night_textures = panel.night_textures;
     g.night_over_day = panel.night_over_day;
@@ -4987,6 +4992,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
     std::cout << trf("graphics: the models' shaders ready in %.2f s", seconds_since(shaders_started)) << std::endl;
     std::unique_ptr<renderer::ToneMapper> tone;
     std::unique_ptr<renderer::TemporalAA> temporal_aa;
+    SideMirrorViews side_mirrors(device, surface.scene_format()); // the trains' side mirrors
     std::unique_ptr<renderer::MotionVectors> motion_vectors; // the jitter and the screen's motion (TAA, the upscalers)
     renderer::MovingCars moving_cars;                        // the trains' cars' moves frame to frame (motion, the rays' light kept)
     std::unique_ptr<DlssUpscaler> dlss;                    // made when DLSS is first chosen
@@ -5354,6 +5360,9 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         panel.effects.temporal_aa = has("taa");
         // nowires: thin wires as they are (not widened to a pixel).
         panel.effects.thin_wires = !has("nowires");
+        // mirrors0 .. mirrors2: the trains' side mirrors off, ordinary, detailed.
+        if (const auto at = list.find("mirrors"); at != std::string::npos && at + 7 < list.size() && list[at + 7] >= '0' && list[at + 7] <= '2')
+            panel.side_mirrors = list[at + 7] - '0';
         panel.effects.ray_shadows = has("rays");
         // gi: the light thrown back by the sky's rays.
         panel.effects.ray_bounce = has("gi");
@@ -5488,6 +5497,10 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
     const char* const wet_turns_asked = std::getenv("OPENRTS_TEST_WET_TURNS");
     const double wet_turns = wet_turns_asked ? (std::max)(std::atof(wet_turns_asked), 0.0) : 0.0;
     double wet_turn_said = 0.0;
+    // OPENRTS_TEST_MIRROR_TURNS=<s> (timings): the side mirrors in the same way.
+    const char* const mirror_turns_asked = std::getenv("OPENRTS_TEST_MIRROR_TURNS");
+    const double mirror_turns = mirror_turns_asked ? (std::max)(std::atof(mirror_turns_asked), 0.0) : 0.0;
+    double mirror_turn_said = 0.0;
     // After the rays' textures are made again (a setting, the frame's size),
     // the GPU's passes every second for 15 s: what the switch costs.
     std::uint32_t ray_textures_seen = 0;
@@ -7395,6 +7408,30 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
             if (temporal_aa) temporal_aa->reset();
             if (motion_vectors) motion_vectors->reset();
         }
+        // The trains' side mirrors, before anything of the frame is written.
+        stage_clock.mark(FrameStage::begin, stages);
+        {
+            const bool experimental = renderer.shading_path() == renderer::ShadingPath::experimental;
+            const bool wires = panel.effects.thin_wires && !vr_frame;
+            const bool turned_off = mirror_turns > 0.0 && std::fmod(now, 2.0 * mirror_turns) >= mirror_turns;
+            side_mirrors.draw({.scene = scene,
+                               .renderer = renderer,
+                               .effects = effects,
+                               .environment = environment,
+                               .quality = editor_view != 0 || turned_off
+                                              ? renderer::SideMirrorQuality::off
+                                              : static_cast<renderer::SideMirrorQuality>(side_mirrors_shown(panel.side_mirrors, experimental)),
+                               .view = view_matrix,
+                               .projection = steady_projection,
+                               .eye = view_eye,
+                               .far_plane = camera.far_plane(),
+                               .height = static_cast<float>(height),
+                               .cull_ranges = !experimental_supported,
+                               .thin_wires = wires,
+                               .both_eyes = view_count > 1,
+                               .pool = &recording_pool});
+        }
+        stage_clock.mark(FrameStage::mirrors, stages);
         // Without MSAA the alpha test's edge by noise, which the temporal AA
         // blends into a soft edge (alpha to coverage under MSAA). DLSS: not
         // the trains', whose depth for the motion vectors keeps the test at
@@ -7608,7 +7645,11 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         // RTS's own order (its path draws the ground first) is left as it is.
         std::function<void()> after_solids;
         if (renderer.shading_path() == renderer::ShadingPath::experimental) after_solids = [&] { scene.draw_after_solids(pass, frame); };
-        renderer.render(pass, [&] { scene.draw_before_translucent(pass, frame); },
+        renderer.render(pass,
+                        [&] {
+                            scene.draw_before_translucent(pass, frame);
+                            side_mirrors.lay_on(pass, frame.projection * frame.view, frame.eye);
+                        },
                         [&] { scene.draw_after_translucent(pass, frame); }, after_solids);
         stage_clock.mark(FrameStage::models, stages);
         scene.draw_foreground(pass, frame);
@@ -7710,6 +7751,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                                                                    .depthStencilAttachment = &mask_depth};
                     const auto mask_pass = wgpuCommandEncoderBeginRenderPass(encoder, &mask_descriptor);
                     reactive = scene.draw_reactive_mask(mask_pass);
+                    if (side_mirrors.mask(mask_pass)) reactive = true;
                     wgpuRenderPassEncoderEnd(mask_pass);
                     wgpuRenderPassEncoderRelease(mask_pass);
                 }
@@ -8419,6 +8461,12 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
             wet_turn_said = now;
             std::cout << "wet turns: " << (std::fmod(now, 2.0 * wet_turns) >= wet_turns ? "dry " : "wet ") << panel.stats.average_ms() << " ms, gpu frame "
                       << panel.stats.gpu_frame_ms() << " ms: " << panel.stats.gpu_report() << std::endl;
+        }
+        if (mirror_turns > 0.0 && std::fmod(now, mirror_turns) > mirror_turns - 0.2 && now > mirror_turn_said + 0.5 * mirror_turns) {
+            mirror_turn_said = now;
+            std::cout << "mirror turns: " << (std::fmod(now, 2.0 * mirror_turns) >= mirror_turns ? "off " : "on ") << panel.stats.average_ms()
+                      << " ms, gpu frame " << panel.stats.gpu_frame_ms() << " ms, their CPU "
+                      << panel.stats.stage_ms()[static_cast<std::size_t>(FrameStage::mirrors)] << " ms: " << panel.stats.gpu_report() << std::endl;
         }
         if (!capture && !options.menu && now >= perf_at) {
             perf_at = now + 10.0;

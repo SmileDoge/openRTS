@@ -2206,7 +2206,8 @@ void TerrainRenderer::render_depth(const WGPURenderPassEncoder pass, const std::
 void TerrainRenderer::render(const WGPURenderPassEncoder pass,
                              const glm::mat4& view_projection,
                              const ModelLighting& lighting,
-                             WGPUBindGroup effects) {
+                             WGPUBindGroup effects,
+                             const bool grass) {
     OPENRTS_ZONE("terrain: main pass");
     if (!ready() || impl_->tiles.empty()) return;
     auto& impl = *impl_;
@@ -2228,7 +2229,7 @@ void TerrainRenderer::render(const WGPURenderPassEncoder pass,
         water_tiles += tile.water_vertices > 0 ? 1 : 0;
         surface_tiles += tile.surface_index_count > 0 ? 1 : 0;
     }
-    const bool grass_on = impl.shading == ShadingPath::experimental && impl.grass_pipeline && impl.grass_buffer && impl.grass_count > 0;
+    const bool grass_on = grass && impl.shading == ShadingPath::experimental && impl.grass_pipeline && impl.grass_buffer && impl.grass_count > 0;
     const auto& grass_groups = impl.grass.groups();
     const std::size_t draws = impl.tiles.size() + (native ? surface_tiles : water_tiles * impl.water_layers.size())
         + (grass_on ? grass_groups.size() : 0);

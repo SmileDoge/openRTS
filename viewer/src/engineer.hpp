@@ -167,6 +167,9 @@ public:
     // measure from); out of it (the free camera), as seated at the desk he
     // was at when last in it.
     [[nodiscard]] glm::vec3 eye_in(const CabView& cab) const;
+    // The eye of who sits upright in that chair(); of who is on foot in the
+    // cab, by the chair where they start: what a side mirror is turned for.
+    [[nodiscard]] glm::vec3 chair_eye(const CabView& cab) const;
     // Another cab to drive from, he is not in it: its desk by chair `chair`.
     void take_chair(std::size_t chair) noexcept;
     void forget_place() noexcept { last_eye_.reset(); }

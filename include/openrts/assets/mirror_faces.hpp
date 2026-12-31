@@ -1,0 +1,52 @@
+#pragma once
+
+// The side mirrors of a car's model: which flat faces of it are their glass
+// (docs/car-editor.md, "Side mirrors"). A content's shape has no word for them;
+// what they are is found by the name of the part and by its form, the same
+// for every train. What that gets wrong a car's companion says by hand
+// (formats::CarMirror).
+
+#include <array>
+#include <cstdint>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include <openrts/assets/model.hpp>
+#include <openrts/formats/rolling_stock.hpp>
+
+namespace openrts::assets {
+
+// A mirror's glass. It moves with its node: the points are in the node's own
+// space, the rest in the model's, at rest.
+struct MirrorFace {
+    std::int32_t node = -1; // Model::nodes, -1 the model itself
+    std::string name;       // that node's
+    std::vector<std::array<float, 3>> points; // triangles, three points each
+    std::array<float, 3> centre{}, normal{};  // the way it looks, unit
+    float area{};           // m2
+    // The rest of its part (its housing and arm) is no bigger than a mirror
+    // is: from inside the cab, where the car's outside is not drawn, the
+    // node is drawn for it. False: the glass alone.
+    bool own_node = true;
+};
+
+// A part called a mirror: "mirror", "zerkalo" and the like, in any letters'
+// case, after whatever a tool put before it.
+[[nodiscard]] bool mirror_name(std::string_view node);
+
+// The mirrors of `model`'s nearest level: the flat pieces of the nodes called
+// so (or of the nodes under them) of a mirror's size that look back along the
+// car from its side, near its end, at a cab window's height; where two lie
+// one over the other, the outer one. Whole halves of a body called a mirror
+// for being mirrored are left out by their size. Then the marks: what a
+// companion says is one, or is not.
+[[nodiscard]] std::vector<MirrorFace> mirror_faces(const Model& model, std::span<const formats::CarMirror> marks = {});
+
+// The flat face of `node` nearest to `at` (the model's space, at rest), any
+// size and way: what the car editor marks at a click. Empty points: none
+// within half a metre.
+[[nodiscard]] MirrorFace flat_face(const Model& model, std::int32_t node, const std::array<float, 3>& at);
+
+} // namespace openrts::assets

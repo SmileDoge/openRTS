@@ -295,10 +295,44 @@ int installation(const fs::path& root, const bool whole) {
 
 } // namespace
 
+// Its side mirrors among its parts: the model's, then as marked by hand.
+void mirrors() {
+    const auto root = openrts::tests::test_temp_folder("openrts_car_tree_mirrors_test");
+    std::error_code error;
+    fs::remove_all(root, error);
+    const auto set = root / "TRAINS" / "TRAINSET" / "Loco";
+    write(set / "mirrored.wag", openrts::tests::mirrored);
+    write(set / "mirrored.s", openrts::tests::mirrored_shape());
+    openrts::core::Vfs vfs;
+    vfs.mount_directory(root);
+    vfs.build_index();
+    const editor::StockItem item{.folder = "Loco", .name = "mirrored"};
+    auto car = formats::load_wagon(vfs, "Loco", "mirrored", false);
+    auto tree = editor::read_car_tree(vfs, item, car);
+    check(tree.ok() && sound(tree, "mirrored"), "the wagon with a mirror has a tree: " + tree.error);
+    const auto mirror = tree.find("mirror:1");
+    check(mirror >= 0 && tree.find("mirror:2") < 0 && tree.find("node:0:2") >= 0, "the one called a mirror is one, the other plate a node");
+    if (mirror < 0) return;
+    const auto& part = tree.parts[static_cast<std::size_t>(mirror)];
+    check(part.kind == editor::CarPartKind::mirror && part.name == "Left mirror" && part.note == "MIRROR_L" && part.nodes == std::vector<std::int32_t>{1}, "on its side, of its node: " + part.name);
+    check(part.glass && std::abs((*part.glass)[0] + 1.7f) < 1e-3f && std::abs((*part.glass)[1] - 3.15f) < 1e-3f && std::abs((*part.glass)[2] - 7.0f) < 1e-3f, "the middle of its glass");
+    check(tree.part_of(0, 1) == mirror, "a click on it chooses the mirror");
+    const auto centre = editor::face_centre(tree.models.front(), 2, {1.62f, 3.05f, 7.0f});
+    check(centre && std::abs((*centre)[0] - 1.7f) < 1e-3f && std::abs((*centre)[1] - 3.15f) < 1e-3f, "the face under a point of the other");
+    check(!editor::face_centre(tree.models.front(), 2, {-1.7f, 3.0f, 7.0f}) && !editor::face_centre(tree.models.front(), 9, {}), "no face there, no such node");
+
+    car.mirrors = {{.node = "mirror_l", .mirror = false}, {.node = "box07", .at = centre}};
+    tree = editor::read_car_tree(vfs, item, car);
+    const auto other = tree.find("mirror:2");
+    check(tree.find("mirror:1") < 0 && tree.find("node:0:1") >= 0 && other >= 0, "marked by hand: the other is the mirror");
+    if (other >= 0) check(tree.parts[static_cast<std::size_t>(other)].name == "Right mirror" && tree.parts[static_cast<std::size_t>(other)].facts.front().second == "marked by hand", "and said to be by hand");
+}
+
 int main(int argc, char** argv) {
     openrts::ui::set_ui_language(openrts::ui::UiLanguage::english);
     if (argc >= 2) return installation(openrts::core::utf8_path(argv[1]), argc >= 3 && std::string_view(argv[2]) == "all");
     own_files();
+    mirrors();
     if (failures == 0) std::cout << "a car's tree: all as meant\n";
     return failures == 0 ? 0 : 1;
 }

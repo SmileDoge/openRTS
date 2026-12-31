@@ -551,6 +551,50 @@ void points(Ui& ui, const editor::StockItem& loco) {
     ui.step(2);
 }
 
+// A plate chosen by a click and said to be a mirror, a mirror said to be
+// none, each a step of the undo.
+void mirrors(Ui& ui) {
+    const editor::StockItem item{.folder = "Loco", .name = "mirrored"};
+    ui.view.open(item);
+    check(ui.read(), "the wagon with mirrors is read");
+    ui.view.show(Shown::outside);
+    openrts::mcp::Endpoint endpoint({.name = "openrts-editor", .title = "test", .version = "0", .instructions = "test"}, "t", 1);
+    ui.view.add_tools(endpoint, [](const editor::StockItem&) {});
+    const auto has = [&](const char* key) { return ui.view.tree()->find(key) >= 0; };
+    const auto steps = ui.undo.size();
+    bool failed = false;
+    auto said = call_tool(endpoint, "car_mirror", "{}", failed);
+    check(!failed && said.find("MIRROR_L") != std::string::npos && said.find("BOX07") == std::string::npos, "the mirrors it has: " + said);
+
+    // The other plate, seen from before the car: a click on it, then the word.
+    (void)ui.view.choose("node:0:2");
+    ui.view.look_at_chosen();
+    ui.step(3);
+    ui.click(ui.seen({1.65f, 3.05f, 7.0f}));
+    check(ui.view.chosen() == "body", "the click chooses the body the plate is of: " + ui.view.chosen());
+    said = call_tool(endpoint, "car_mirror", R"({"mirror":true})", failed);
+    check(!failed && ui.undo.size() == steps + 1 && ui.data.car(item).mirrors.size() == 1, "one step of the undo: " + said);
+    if (const auto& marks = ui.data.car(item).mirrors; !marks.empty())
+        check(marks[0].mirror && marks[0].at && std::abs((*marks[0].at)[0] - 1.7f) < 2e-3f && std::abs((*marks[0].at)[1] - 3.15f) < 2e-3f, "the face clicked, by its middle");
+    check(ui.until([&] { return has("mirror:2"); }) && ui.view.chosen() == "mirror:2", "it is a mirror now, still chosen: " + ui.view.chosen());
+    check(ui.data.unsaved(item), "in the project, not saved yet");
+
+    // The model's own said to be none.
+    check(ui.view.choose("mirror:1"), "the model's own mirror");
+    said = call_tool(endpoint, "car_mirror", R"({"mirror":false})", failed);
+    check(!failed && ui.until([&] { return !has("mirror:1"); }) && ui.view.chosen() == "node:0:1", "it is none now, its node chosen: " + ui.view.chosen() + "; " + said);
+    ui.step(3); // its card with the way back
+    said = call_tool(endpoint, "car_mirror", R"({"found":true})", failed);
+    check(!failed && ui.until([&] { return has("mirror:1"); }) && ui.data.car(item).mirrors.size() == 1, "as found again: " + said);
+    ui.undo.undo(), ui.undo.undo(), ui.undo.undo();
+    check(ui.until([&] { return !has("mirror:2") && has("mirror:1"); }) && ui.data.car(item).mirrors.empty(), "undone, all as the files have it");
+    // What cannot be one.
+    (void)ui.view.choose("");
+    (void)call_tool(endpoint, "car_mirror", R"({"mirror":true})", failed);
+    check(failed && ui.undo.size() == steps, "the whole car is no mirror");
+    ui.view.close();
+}
+
 void assets(const std::shared_ptr<openrts::core::Vfs>& vfs) {
     editor::AssetsBrowser browser;
     std::vector<std::string> opened;
@@ -630,6 +674,8 @@ int main() {
     fs::remove_all(root, error);
     openrts::tests::write_loco(root / "game" / "TRAINS" / "TRAINSET" / "Loco");
     openrts::tests::write(root / "game" / "TRAINS" / "TRAINSET" / "Loco" / "bad.wag", "Wagon ( ");
+    openrts::tests::write(root / "game" / "TRAINS" / "TRAINSET" / "Loco" / "mirrored.wag", openrts::tests::mirrored);
+    openrts::tests::write(root / "game" / "TRAINS" / "TRAINSET" / "Loco" / "mirrored.s", openrts::tests::mirrored_shape());
     openrts::tests::write(root / "game" / "TRAINS" / "TRAINSET" / "Loco" / "carrier.wag",
                           "Wagon ( carrier Type ( Freight ) WagonShape ( CAB/cab.s ) Size ( 3m 4m 14m ) Mass ( 22t ) WheelRadius ( 0.475m ) NumWheels ( 4 ) TripleValveRatio ( 2.5 ) FreightAnim ( loco.s 1 1 ) )");
     openrts::tests::write(root / "game" / "ROUTES" / "z9" / "Models" / "post.s", openrts::tests::shape({{"MAIN", -1, 0, 0, 0}}));
@@ -775,6 +821,7 @@ int main() {
         check(ui.data.companions().empty(), "all undone before the next");
         places(ui, loco);
         points(ui, loco);
+        mirrors(ui);
 
         // Another car: one that is not read says so and shows nothing else.
         ui.view.open({.folder = "Loco", .name = "bad", .engine = false});

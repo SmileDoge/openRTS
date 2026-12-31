@@ -146,6 +146,17 @@ openrts_copy_wgpu_runtime(openrts_thin_wires_test)
 target_link_libraries(openrts_thin_wires_test PRIVATE openrts_renderer)
 add_test(NAME openrts.renderer_thin_wires COMMAND openrts_thin_wires_test)
 
+add_executable(openrts_mirror_faces_test mirror_faces_test.cpp)
+openrts_configure_target(openrts_mirror_faces_test)
+target_link_libraries(openrts_mirror_faces_test PRIVATE openrts_assets openrts_formats)
+add_test(NAME openrts.car_mirror_faces COMMAND openrts_mirror_faces_test)
+
+add_executable(openrts_side_mirror_view_test side_mirror_view_test.cpp)
+openrts_configure_target(openrts_side_mirror_view_test)
+openrts_copy_wgpu_runtime(openrts_side_mirror_view_test)
+target_link_libraries(openrts_side_mirror_view_test PRIVATE openrts_renderer)
+add_test(NAME openrts.renderer_side_mirror_view COMMAND openrts_side_mirror_view_test)
+
 add_executable(openrts_bc7_test bc7_test.cpp)
 openrts_configure_target(openrts_bc7_test)
 openrts_copy_wgpu_runtime(openrts_bc7_test)

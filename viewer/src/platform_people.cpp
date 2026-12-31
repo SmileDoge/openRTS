@@ -298,7 +298,8 @@ void PlatformPeopleView::update(const formats::RoutePosition& eye, const PeopleA
 }
 
 void PlatformPeopleView::submit(const renderer::rts::Season season, const formats::RoutePosition& origin, renderer::ModelRenderer& renderer,
-                                renderer::ModelLibrary& library, const renderer::Frustum* frustum, const glm::vec3& eye, renderer::TaskPool* pool) {
+                                renderer::ModelLibrary& library, const renderer::Frustum* frustum, const glm::vec3& eye, renderer::TaskPool* pool,
+                                const bool shadows) {
     drawn_ = 0;
     if (near_.empty()) return;
     const auto& dressed = of_season_[static_cast<std::size_t>(season) % 4];
@@ -319,7 +320,7 @@ void PlatformPeopleView::submit(const renderer::rts::Season season, const format
             if (far > static_cast<float>(seen_from)) continue;
             const bool in_view = !frustum || frustum->intersects_sphere(at + glm::vec3{0.0f, 0.9f, 0.0f}, 1.1f);
             // Its shadow may still fall into view.
-            if (!in_view && far >= 40.0f) continue;
+            if (!in_view && (!shadows || far >= 40.0f)) continue;
             const auto& figure = people_[dressed[person.looks % dressed.size()]];
             const auto colours = static_cast<std::uint32_t>((person.looks >> 32) % (std::max)(figure.colours, 1u));
             const auto* who = &models_.ask(figure.figure, colours);

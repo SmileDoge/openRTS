@@ -153,6 +153,7 @@ using Lookup = std::function<std::optional<std::string>(std::string_view)>;
         {"grass_reach", text(s.grass_reach)},
         {"world_draw_distance", text(s.world_draw_distance)},
         {"platform_people", text(s.platform_people)},
+        {"side_mirrors", text(s.side_mirrors)},
         {"signal_lights_real_size", text(s.signal_lights_real_size)},
         {"night_textures", text(s.night_textures)},
         {"night_over_day", text(s.night_over_day)},
@@ -270,6 +271,7 @@ void read_settings(GraphicsSettings& s, const Lookup& value_of) {
     s.grass_reach = number(value_of, "grass_reach", s.grass_reach, 20.0f, 200.0f);
     s.world_draw_distance = number(value_of, "world_draw_distance", s.world_draw_distance, 500.0f, 4000.0f);
     s.platform_people = whole(value_of, "platform_people", s.platform_people, -1, 2);
+    s.side_mirrors = whole(value_of, "side_mirrors", s.side_mirrors, -1, 2);
     s.signal_lights_real_size = flag_not_zero(value_of, "signal_lights_real_size", s.signal_lights_real_size);
     s.night_textures = flag_not_zero(value_of, "night_textures", s.night_textures);
     s.night_over_day = flag_one(value_of, "night_over_day", s.night_over_day);
@@ -521,6 +523,9 @@ void apply_graphics_preset(GraphicsSettings& s, const GraphicsPreset preset) {
     if (preset == GraphicsPreset::low || preset == GraphicsPreset::medium) e.lamp_air = false;
     e.ground_mist = preset != GraphicsPreset::low && preset != GraphicsPreset::medium;
     e.wet_surfaces = e.puddles = e.ground_mist;
+    // The trains' side mirrors: none in Low, detailed in the last, else as
+    // the renderer has them.
+    s.side_mirrors = preset == GraphicsPreset::low ? 0 : preset == GraphicsPreset::watt_burning ? 2 : -1;
     switch (preset) {
     case GraphicsPreset::low:
         e.shadow_distance = 150.0f;

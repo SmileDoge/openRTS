@@ -80,6 +80,12 @@ const RowText rows[quality_row_count] = {
      {"No people", "Few", "Many"},
      {"Empty platforms.", "A few people waiting at each platform.", "Crowded platforms."},
      3},
+    {"Side mirrors",
+     false,
+     {"Off", "Ordinary", "Detailed"},
+     {"The trains' mirrors reflect nothing.", "The mirrors near you reflect the train and the track.",
+      "Sharper, farther to see, and from farther off."},
+     3},
     {"Ray tracing",
      true,
      {"Off", "Shadows", "Shadows and light", "Everything"},
@@ -143,6 +149,7 @@ int quality_level(const GraphicsSettings& s, const QualityRow row) noexcept {
     case QualityRow::draw_distance: return nearest(s.world_draw_distance, draw_distances);
     case QualityRow::grass: return s.grass ? 1 + nearest(s.grass_reach, grass_reaches) : 0;
     case QualityRow::people: return platform_people_shown(s.platform_people, s.experimental);
+    case QualityRow::mirrors: return side_mirrors_shown(s.side_mirrors, s.experimental);
     case QualityRow::rays:
         if (e.ray_reflections) return 3;
         if (e.ray_sky > 0 || e.ray_bounce) return 2;
@@ -209,6 +216,7 @@ void set_quality_level(GraphicsSettings& s, const QualityRow row, int level) {
         // The renderer's own choice stays a default, and goes with the renderer.
         s.platform_people = level == platform_people_shown(-1, s.experimental) ? -1 : level;
         break;
+    case QualityRow::mirrors: s.side_mirrors = level == side_mirrors_shown(-1, s.experimental) ? -1 : level; break;
     case QualityRow::rays:
         e.ray_shadows = level >= 1;
         e.ray_sky = level >= 2 ? 2u : 0u;

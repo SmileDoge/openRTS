@@ -522,6 +522,12 @@ glm::vec3 Engineer::eye_in(const CabView& cab) const {
     return seat + glm::vec3{0.0f, seated_eye_, 0.0f};
 }
 
+glm::vec3 Engineer::chair_eye(const CabView& cab) const {
+    const auto& chairs = cab.description().chairs;
+    if (mode_ == Mode::standing && chair_ < chairs.size()) return stand_at(cab, vec(chairs[chair_].window)) + glm::vec3{0.0f, rise(cab), 0.0f};
+    return (chair_ < chairs.size() ? vec(chairs[chair_].seated) : cab.eye()) + glm::vec3{0.0f, seated_eye_, 0.0f};
+}
+
 void Engineer::take_chair(const std::size_t chair) noexcept {
     chair_ = chair;
     last_eye_.reset();

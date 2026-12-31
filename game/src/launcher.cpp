@@ -2690,6 +2690,11 @@ void Launcher::State::draw_graphics(const float height) {
                 ImGui::SetNextItemWidth(-1.0f);
                 if (ImGui::Combo("##platform_people", &level, names, 3)) viewer::set_quality_level(g, viewer::QualityRow::people, level);
             }
+            {
+                const int level = viewer::quality_level(g, viewer::QualityRow::mirrors);
+                group_row(tr("Side mirrors"), level == 0 ? Load::none : Load::negligible, level == 0 ? Load::none : Load::negligible);
+                quality_list("##side_mirrors", viewer::QualityRow::mirrors);
+            }
             group_row(tr("Keep trees off tracks and roads (not as in RTS)"), Load::negligible, Load::none);
             ImGui::Checkbox("##forest_clearance", &g.forest_clearance);
             ImGui::BeginDisabled(!g.forest_clearance);
