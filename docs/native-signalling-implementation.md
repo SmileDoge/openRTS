@@ -1330,6 +1330,26 @@ no window is here (`signalling/author.hpp`, `signal_trial.hpp`,
 - **A signal tried out** (`SignalTrial`): a world of the line, a route set in
   it as a console sets it, a train N free blocks past its end; what the
   signals show and why is the engine's own.
+- **The author's rules** (`author_rules.hpp`, `Infrastructure::author`): a route
+  switched off or slower, its flank switches, whom a track is for, the bans.
+  They are put on the line once it is derived, by the names of routes, tracks
+  and switches; what they name and the map has not is left out and said
+  (`AuthorReport::problems`). They travel to the consoles with the line, as a
+  member of its text that is there only when there are any, so a line without
+  the file is the same to the byte, its hash with it.
+  - A route switched off keeps its number in the table, no picker offers it,
+    and a command for it is refused: `route_off`.
+  - A flank switch of the author's is one more guard of the route, or one
+    guard less; the way it is asked for and released is the guards' own.
+  - A speed only lowers what the cab is told past the open signal in a zone
+    of the lights; the aspects are not another thing.
+  - **A ban** is one more condition of the walk that opens a signal
+    (`conditions.hpp`), beside the interlocking's own and never instead of
+    one: while all of its `when` is so the signal does not open, with
+    `banned` and the author's words as the reason. It is not asked of an open
+    signal, of the invitation, of a block signal. `openrts.signalling_own_rules`
+    walks two worlds, with the bans and without, 4000 random steps: no signal
+    is open in the first that is closed in the second.
 
 ### The diagram
 
@@ -1758,11 +1778,13 @@ trap switch goes back by itself (`return_at`). Level 11: the cases of
 wrong signals (`signalling/case_file.hpp`), asked and answered inside the
 message 79 by a `what` that begins with `case_`; nothing in the state has
 changed. Level 12 (rules 28): the reasons `flank_…` and `tight_occupied` and
-the aspect `yellow_green`. The
+the aspect `yellow_green`. Level 13 (the rules stay 28): the reasons of the
+map's author, `route_off` and `banned` (an older console has the first as
+«здесь это невозможно», the second as a signal blocked). The
 server says its own level in `sig_seated` (`level`; a
 server that does not say it is of level 4), and a console offers its
 dispatcher nothing an older server has no words for.
-The state's words are of level 12 at most (`state_level`), so a console
+The state's words are of level 13 at most (`state_level`), so a console
 of an older level gets the state as it is but for the words above its
 level: the routes without their source (2, 3), the stations and routes
 without the compound routes' words (2 to 5), two yellows for three (2 to
@@ -7099,8 +7121,10 @@ protocol v2 steps 1–3.
 editor, its questions with their answers, the edits in `signalling.json5`, a
 signal's purpose and a stretch's block in the Inspector, "Check the lights"
 with the diagram and the map's masts, the MCP tools: "The map's author" above
-and `editor.md`, "Signalling: the author's level". The rest below (routes,
-flanks, sections, speeds, lenses, the layout's edits) is the expert's level.
+and `editor.md`, "Signalling: the author's level". Of the rest below the routes, flanks,
+speeds, the tracks' use and codes and the author's bans are built too, in the
+same window (`editor.md`, "Signalling: in detail"); the topology editor (joints,
+the layout's edits) is not.
 
 **Builds.** In Track control and then in the editor: the signal editor
 (38–40), the topology editor (41–45), the author's check (34), edits with

@@ -5,6 +5,7 @@
 #include <openrts/project/files.hpp>
 #include <openrts/project/project.hpp>
 #include <openrts/scene/scene.hpp>
+#include <openrts/signalling/author.hpp>
 #include <openrts/track/items.hpp>
 #include <openrts/ui/text.hpp>
 
@@ -47,6 +48,9 @@ void SignallingData::read() {
     saved_.clear();
     saved_edits_ = {};
     problem_.clear();
+    side_tracks_ = sg::side_tracks_coded(nullptr);
+    aspects_.clear();
+    aspect_notes_.clear();
     stamp_ = {};
     if (root_.empty()) return;
     std::error_code error;
@@ -62,6 +66,12 @@ void SignallingData::read() {
     }
     edits_ = held(read->edits);
     saved_edits_ = read->edits;
+    side_tracks_ = sg::side_tracks_coded(&*read);
+    aspects_ = read->aspects;
+    if (aspects_.empty()) return;
+    const auto table = root_ / core::utf8_path(aspects_);
+    if (std::filesystem::exists(table, error)) aspect_notes_ = sg::aspect_notes(bytes_of(table));
+    else aspect_notes_ = {trf("aspects: there is no file %s", aspects_.c_str())};
 }
 
 std::optional<sg::SignalKey> SignallingData::key_of(const scene::ObjectId signal) {
@@ -86,13 +96,13 @@ SignallingData::Edits SignallingData::held(const sg::AuthorEdits& edits) {
         if (const auto id = signal_at(key)) out.signals[*id] = {key, functions};
         else out.gone[key] = functions;
     }
-    out.stretches = edits.stretches;
-    out.hidden_doubts = edits.hidden_doubts;
+    out.rest = edits;
+    out.rest.signals.clear();
     return out;
 }
 
 sg::AuthorEdits SignallingData::edits() {
-    sg::AuthorEdits out;
+    auto out = edits_.rest;
     for (auto& [id, signal] : edits_.signals) {
         if (const auto now = key_of(id)) signal.at = *now;
         out.signals[signal.at] = signal.functions;
@@ -105,8 +115,6 @@ sg::AuthorEdits SignallingData::edits() {
             it = edits_.gone.erase(it);
         } else ++it;
     }
-    out.stretches = edits_.stretches;
-    out.hidden_doubts = edits_.hidden_doubts;
     return out;
 }
 
@@ -121,8 +129,8 @@ std::string SignallingData::set(const sg::AuthorEdits& next, const std::string& 
     const auto both = std::make_shared<Both>(Both{edits_, held(next)});
     edits_ = both->after;
     ++revision_;
-    const std::size_t bytes = 512 + 256 * (both->before.signals.size() + both->after.signals.size() + both->before.stretches.size() + both->after.stretches.size()) +
-                              64 * (both->before.hidden_doubts.size() + both->after.hidden_doubts.size());
+    const auto weight = [](const Edits& e) { return 256 * (e.signals.size() + sg::edits_count(e.rest)) + 64 * e.rest.hidden_doubts.size(); };
+    const std::size_t bytes = 512 + weight(both->before) + weight(both->after);
     // (Of another project's file by then: the undo's steps go with their project.)
     world_->undo().push({.name = name,
                          .undo =

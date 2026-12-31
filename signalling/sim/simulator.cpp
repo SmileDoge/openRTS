@@ -1630,7 +1630,7 @@ struct Simulator::Impl {
         if (station != StationId::none)
             for (const auto id : in.at(station).routes) {
                 const auto& r = in.at(id);
-                if (r.start != sig || r.kind != RouteKind::train) continue;
+                if (r.start != sig || r.kind != RouteKind::train || in.switched_off(id)) continue;
                 if (r.cls == RouteClass::departure || (depth > 0 && r.next_signal != sig && leads_out(r.next_signal, depth - 1))) {
                     out = true;
                     break;
@@ -1683,7 +1683,7 @@ struct Simulator::Impl {
             for (int pass = 0; pass < 4 && !done; ++pass)
                 for (const auto rid : station.routes) {
                     const auto& r = in.at(rid);
-                    if (done || r.start != sig || r.kind != RouteKind::train || r.wrong_track) continue;
+                    if (done || r.start != sig || r.kind != RouteKind::train || r.wrong_track || in.switched_off(rid)) continue;
                     const bool leads = r.cls == RouteClass::departure || leads_out(r.next_signal);
                     if (leads != (pass < 2) || r.diverging != (pass % 2 == 1)) continue;
                     if (straight_only && r.diverging) continue;
@@ -1692,7 +1692,7 @@ struct Simulator::Impl {
             if (done || straight_only) return;
             for (const auto rid : station.routes) {
                 const auto& r = in.at(rid);
-                if (r.start != sig || r.kind != RouteKind::train || r.cls != RouteClass::departure || r.stretch == StretchId::none) continue;
+                if (r.start != sig || r.kind != RouteKind::train || r.cls != RouteClass::departure || r.stretch == StretchId::none || in.switched_off(rid)) continue;
                 if (!shared(r.stretch, r.stretch_track)) continue;
                 const auto& t = st.stretches[ix(r.stretch)][r.stretch_track];
                 const bool semi = in.at(r.stretch).tracks[r.stretch_track].semi_automatic;
@@ -1723,7 +1723,7 @@ struct Simulator::Impl {
                 std::vector<const Route*> straight, others;
                 for (const auto rid : station.routes) {
                     const auto& r = in.at(rid);
-                    if (r.start != sig || r.kind != RouteKind::train || r.cls == RouteClass::departure || r.wrong_track) continue;
+                    if (r.start != sig || r.kind != RouteKind::train || r.cls == RouteClass::departure || r.wrong_track || in.switched_off(rid)) continue;
                     if (!r.diverging) straight.push_back(&r);
                     else if (r.destination != SectionId::none && leads_out(r.next_signal)) others.push_back(&r);
                 }
@@ -1800,7 +1800,7 @@ struct Simulator::Impl {
                     if (!t || t->dir != g.dir || t->kind == shunting_kind) continue;
                     for (const auto rid : in.stations[i].routes) {
                         const auto& r = in.at(rid);
-                        if (r.start == sig && sendable(r)) now_waiting.insert({static_cast<std::uint16_t>(r.stretch), r.stretch_track, static_cast<std::int8_t>(r.end_dir())});
+                        if (r.start == sig && !in.switched_off(rid) && sendable(r)) now_waiting.insert({static_cast<std::uint16_t>(r.stretch), r.stretch_track, static_cast<std::int8_t>(r.end_dir())});
                     }
                 }
             }
@@ -1914,7 +1914,7 @@ struct Simulator::Impl {
             std::vector<SignalId> through_exits;
             for (const auto id : station.routes) {
                 const auto& r = in.at(id);
-                if (r.cls != RouteClass::reception || r.diverging) continue;
+                if (r.cls != RouteClass::reception || r.diverging || in.switched_off(id)) continue;
                 const auto& entry = in.at(r.start);
                 if (entry.kind == SignalKind::entry && !entry.wrong_track && r.next_signal != SignalId::none) through_exits.push_back(r.next_signal);
             }
@@ -1949,7 +1949,7 @@ struct Simulator::Impl {
                         for (const auto id : station.routes) {
                             const auto& r = in.at(id);
                             const bool semi = r.cls == RouteClass::departure && r.stretch != StretchId::none && in.at(r.stretch).tracks[r.stretch_track].semi_automatic;
-                            if (done || r.start != sig || r.kind != RouteKind::train || (r.wrong_track && !semi) || r.diverging == straight) continue;
+                            if (done || r.start != sig || r.kind != RouteKind::train || (r.wrong_track && !semi) || r.diverging == straight || in.switched_off(id)) continue;
                             if (through && !straight) continue;
                             done = try_route(actor, r, through);
                         }

@@ -68,6 +68,7 @@ struct Work {
     void condition_lines(const std::vector<Condition>& list, const RouteInstance* of);
     void queue_lines();
     void line_block_lines();
+    void ban_lines();
     void lamp_line();
     void next_line();
     void rule_line();
@@ -194,6 +195,11 @@ void Work::what_is_unseen(const RouteInstance& i, const std::size_t from) {
     return in.at(w.sw).number + " " + (w.minus ? tr("minus") : tr("plus"));
 }
 
+[[nodiscard]] ObjectRef object_of(const AuthorRules::When& w) {
+    using What = AuthorRules::When::What;
+    return w.what == What::occupied ? ref(w.section) : w.what == What::position ? ref(w.sw) : w.what == What::route_set ? ref(w.route) : ref(w.stretch, w.track);
+}
+
 std::string Work::said(const Condition& c) const {
     const auto& r = c.reason;
     const auto name = [&](const ObjectRef& object) { return name_of(object, in, &st); };
@@ -218,6 +224,13 @@ std::string Work::said(const Condition& c) const {
     case Matter::table: return tr("the aspect table keeps it closed");
     default: break;
     }
+    if (r.code == ReasonCode::banned && r.by.kind == ObjectRef::ban) {
+        // In the author's words, and what of the line is so.
+        std::vector<std::string> so;
+        for (const auto& w : in.at(static_cast<BanId>(r.by.id)).when) so.push_back(condition_text(w, in));
+        return so.empty() ? name(r.by) : trf("%s (%s)", name(r.by).c_str(), joined(so).c_str());
+    }
+    if (c.verdict == Verdict::unseen && r.code == ReasonCode::banned) return tr("a ban of the map's author that this program does not know");
     if (c.verdict == Verdict::unseen)
         return r.code == ReasonCode::crossing_closing ? trf("level crossing %s: whether it is waited for is not seen from here", in.at(static_cast<RoadId>(r.subject.id)).name.c_str())
                                                       : trf("the crossing of tracks on the way: section %s is occupied, whether the train is on the crossing itself is not seen from here", name(r.subject).c_str());
@@ -287,6 +300,7 @@ void Work::condition_lines(const std::vector<Condition>& list, const RouteInstan
         switch (c.reason.code) {
         case ReasonCode::signal_blocked:
         case ReasonCode::section_blocked:
+        case ReasonCode::banned:
         case ReasonCode::track_closed: return WhyPart::bans;
         case ReasonCode::signal_fault: return WhyPart::lamps;
         case ReasonCode::switch_locked:
@@ -319,7 +333,9 @@ void Work::condition_lines(const std::vector<Condition>& list, const RouteInstan
             any = true;
             if (c.verdict != Verdict::met) {
                 bad = true;
-                line(c.verdict, part, said(c), c.reason.subject.kind == ObjectRef::none ? c.reason.by : c.reason.subject);
+                // (Of a ban: what of the line it is about, not the signal itself.)
+                const auto* ban = c.reason.code == ReasonCode::banned && c.reason.by.kind == ObjectRef::ban ? &in.at(static_cast<BanId>(c.reason.by.id)) : nullptr;
+                line(c.verdict, part, said(c), ban && !ban->when.empty() ? object_of(ban->when.front()) : c.reason.subject.kind == ObjectRef::none ? c.reason.by : c.reason.subject);
                 continue;
             }
             const auto& what = c.reason.subject;
@@ -433,6 +449,17 @@ void Work::line_block_lines() {
         for (const auto& c : found)
             line(Verdict::note, WhyPart::stretch,
                  c.verdict == Verdict::met ? trf("%s: the consent of station %s is given", stretch_text(in, track).c_str(), name_of(c.reason.by, in, &st).c_str()) : said(c), track);
+    }
+}
+
+// No route yet: the author's bans that would keep the signal closed now, of all its routes. They close nothing by themselves.
+void Work::ban_lines() {
+    if (inst || waiting || led || s.kind == SignalKind::block) return;
+    for (std::size_t i = 0; i < in.author.bans.size(); ++i) {
+        const auto& ban = in.author.bans[i];
+        if (ban.signal != id || ban.when.empty() || !scene.holds(ban)) continue;
+        const auto text = said({Verdict::unmet, Matter::reason, Reason{ReasonCode::banned, ref(id), ref(static_cast<BanId>(i))}});
+        line(Verdict::note, WhyPart::bans, ban.route == RouteId::none ? text : trf("route %s: ", in.at(ban.route).name.c_str()) + text, object_of(ban.when.front()));
     }
 }
 
@@ -580,6 +607,7 @@ void Work::words() {
     }
     queue_lines();
     line_block_lines();
+    ban_lines();
     for (const auto& c : out.conditions)
         if (c.matter == Matter::depot) {
             if (c.verdict == Verdict::unmet && !inst) out.lines.clear(), line(Verdict::unmet, WhyPart::route, said(c));

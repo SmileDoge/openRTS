@@ -1,5 +1,5 @@
-// A map's signalling file (signalling/signalling_file.hpp, docs/signalling-file.md): what is read, what is wrong with
-// one and what of it has no effect yet; its zones on the training line; a signal others light, seen past a zone's
+// A map's signalling file (signalling/signalling_file.hpp, docs/signalling-file.md): what is read and what is wrong with
+// one; an aspect table of the map's own, checked and not used; its zones on the training line; a signal others light, seen past a zone's
 // border (signalling::Seen), on that line's block signals and routes.
 //
 //   openrts_signalling_file_test
@@ -7,6 +7,7 @@
 #include <openrts/core/sha1.hpp>
 #include <openrts/core/vfs.hpp>
 #include <openrts/core/virtual_path.hpp>
+#include <openrts/signalling/aspect_table.hpp>
 #include <openrts/signalling/canonical.hpp>
 #include <openrts/signalling/signalling_file.hpp>
 #include <openrts/signalling/sim/line.hpp>
@@ -65,16 +66,30 @@ void reading() {
     check(one && errors.empty() && one->zones.size() == 1 && one->zones[0].stations.size() == 2 && one->zones[0].tracks == std::vector<std::string>{"А — Б:I"} && one->zones[0].line == 5,
           "a zone" + joined(errors));
 
-    // The author's edits, and the sections of the later stages: their form is checked, and each says that it does nothing yet.
+    // The author's edits, of every kind.
     const std::string later = R"(
-  stations: { "А": { esr: "524001", tracks: { "3": { coded: true, use: ["freight"] } } } },
+  stations: { "А": { esr: "524001", tracks: { "3": { coded: true, use: ["freight", "shunting"] }, "4": { coded: { set: false, was: true } } } } },
   signals: { "-4539,14592#10957": { functions: { set: ["exit", "shunting"], was: ["exit"] } } },
-  routes: { "А:Н-3П": { speed: { set: 40, was: null }, flank: { add: [{ switch: "7", at: "plus" }] } } },
+  routes: { "А:Н-3П": { speed: { set: 40, was: null }, flank: { add: [{ switch: "7", at: "plus" }] } }, "А:Ч-I": { way: "1+ 3-", enabled: { set: false, was: true } } },
   stretches: { "А — Б": { block: "ab3", one_way: false } },
+  bans: [
+    { signal: "А:Н", if: [ { section: "А:3П" }, { switch: "А:7", at: "minus" } ], text: "На 3 пути грузят" },
+    { route: "А:Ч-I", if: [ { route: "А:Н-3П" }, { stretch: "А — Б:I", toward: "Б" } ], text: "Ждём" },
+  ],
   hidden_doubts: ["А:Ч5:no-white-lens"],
 )";
     const auto more = sg::parse_signalling_file(file("", later), errors);
-    check(more && errors.empty() && more->notes.size() == 2, "the sections with no effect yet are read, each has its note" + joined(errors) + (more ? joined(more->notes) : ""));
+    check(more && errors.empty() && more->notes.empty(), "the author's sections are read" + joined(errors) + (more ? joined(more->notes) : ""));
+    using Flank = sg::AuthorEdits::FlankSwitch;
+    using What = sg::AuthorRules::When::What;
+    if (more) {
+        const auto& e = more->edits;
+        check(e.routes.size() == 2 && e.routes.at("А:Н-3П").speed->set == 40 && !e.routes.at("А:Н-3П").speed->was && e.routes.at("А:Н-3П").add == std::vector{Flank{"7", false}} && e.routes.at("А:Ч-I").way == "1+ 3-" && !e.routes.at("А:Ч-I").enabled->set, "the routes");
+        check(more->esr.at("А") == "524001" && e.tracks.at("А").size() == 2 && e.tracks.at("А").at("3").coded->set && !e.tracks.at("А").at("3").coded->was && e.tracks.at("А").at("4").coded->was == true &&
+                  e.tracks.at("А").at("3").use == (sg::AuthorRules::freight | sg::AuthorRules::shunting), "the stations' tracks");
+        check(e.bans.size() == 2 && e.bans[0].signal == "А:Н" && e.bans[0].when.size() == 2 && e.bans[0].when[1].what == What::position && e.bans[0].when[1].minus && e.bans[1].route == "А:Ч-I" &&
+                  e.bans[1].when[0].what == What::route_set && e.bans[1].when[1].toward == "Б" && e.bans[0].text == "На 3 пути грузят", "the bans");
+    }
     check(more && more->edits.signals.size() == 1 && more->edits.signals.at({-4539, 14592, 10957}).set == std::vector{sg::SignalKind::exit, sg::SignalKind::shunt} &&
               more->edits.stretches.at("А — Б").block->set == sg::BlockType::ab3 && more->edits.hidden_doubts.size() == 1,
           "the author's edits");
@@ -118,6 +133,19 @@ void mistakes() {
         {file("", "  stretches: { \"А — Б\": { block: { set: null, was: \"ab3\" } } },\n"), "one of these"},
         {file("", "  stretches: { \"А — Б\": { block: { set: \"pab\" } } },\n"), "«was» is missing"},
         {file("", "  stations: { \"А\": { tracks: { \"3\": { use: [\"cargo\"] } } } },\n"), "one of these"},
+        {file("", "  stations: { \"А\": { tracks: { \"3\": { coded: { set: true } } } } },\n"), "«was» is missing"},
+        {file("", "  routes: { \"А:Н-3П\": { speed: { set: null, was: 40 } } },\n"), "a value is expected"},
+        {file("", "  routes: { \"А:Н-3П\": { enabled: 0 } },\n"), "true or false"},
+        {file("", "  routes: { \"А:Н-3П\": { flank: { add: [{ switch: \"7\", at: \"plus\" }], remove: [{ switch: \"7\", at: \"plus\" }] } } },\n"), "written twice"},
+        {file("", "  bans: [ { signal: \"А:Н\", if: [ { section: \"А:3П\" } ] } ],\n"), "«text» is missing"},
+        {file("", "  bans: [ { signal: \"А:Н\", if: [], text: \"т\" } ],\n"), "from 1 to 8"},
+        {file("", "  bans: [ { signal: \"А:Н\", route: \"А:Н-3П\", if: [ { section: \"А:3П\" } ], text: \"т\" } ],\n"), "either «signal» or «route»"},
+        {file("", "  bans: [ { signal: \"А:Н\", if: [ { time: \"12:00\" } ], text: \"т\" } ],\n"), "one of these"},
+        {file("", "  bans: [ { signal: \"А:Н\", if: [ { section: \"А:3П\", switch: \"А:7\" } ], text: \"т\" } ],\n"), "one of these"},
+        {file("", "  bans: [ { signal: \"А:Н\", if: [ { switch: \"А:7\" } ], text: \"т\" } ],\n"), "«at» is missing"},
+        {file("", "  bans: [ { signal: \"А:Н\", if: [ { stretch: \"А — Б:I\" } ], text: \"т\" } ],\n"), "«toward» is missing"},
+        {file("", "  bans: [ { signal: \"А:Н\", if: [ { section: \"А:3П\" } ], text: \"" + std::string(201, 'x') + "\" } ],\n"), "one line of 200"},
+        {file("", "  aspects: 5,\n"), "a text in quotes"},
     };
     for (const auto& c : cases) {
         std::vector<std::string> errors;
@@ -164,6 +192,36 @@ void on_the_map() {
     vfs.build_index();
     const auto after = sg::signalling_base(vfs, route);
     check(after.world != base.world && after.tdb == base.tdb, "a WORLD file changed is another WORLD");
+}
+
+// An aspect table of the map's own: read, checked, told of, and nothing more.
+void own_aspects() {
+    const auto folder = openrts::tests::test_temp_folder("openrts_signalling_file_test_aspects");
+    const auto write = [&](const char* path, const std::string& text) {
+        std::filesystem::create_directories((folder / path).parent_path());
+        std::ofstream(folder / path, std::ios::binary) << text;
+    };
+    const auto notes = [&](const std::string& table) {
+        write("map/ROUTES/Line/signalling.json5", file("", "  aspects: \"own-aspects.json5\",\n"));
+        if (!table.empty()) write("map/ROUTES/Line/own-aspects.json5", table);
+        core::Vfs vfs;
+        vfs.mount_directory(folder / "map");
+        vfs.build_index();
+        std::vector<std::string> errors;
+        const auto read = sg::load_signalling_file(vfs, *core::VirtualPath::parse("ROUTES/Line"), errors);
+        check(read && errors.empty() && read->aspects == "own-aspects.json5", "a file that names a table is read, whatever the table is" + joined(errors));
+        return read ? read->notes : std::vector<std::string>{};
+    };
+    const auto says = [&](const std::string& table, const std::string& what) {
+        const auto list = notes(table);
+        check(std::any_of(list.begin(), list.end(), [&](const std::string& n) { return n.find(what) != std::string::npos; }), "of the table it says «" + what + "»:" + joined(list));
+    };
+    says("", "there is no file own-aspects.json5");
+    std::string table(sg::AspectTable::built_in_text());
+    says(table, "other lights than openRTS's in 0 situations");
+    says("{ }", "own-aspects.json5: ");
+    std::error_code e;
+    std::filesystem::remove_all(folder, e);
 }
 
 std::shared_ptr<const sg::sim::Line> learning_line() {
@@ -255,6 +313,7 @@ int main() {
     reading();
     mistakes();
     on_the_map();
+    own_aspects();
     zones();
     seen();
     if (failures == 0) std::cout << "signalling file: all checks passed\n";

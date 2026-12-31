@@ -419,6 +419,14 @@ void SignallingLights::light() {
     } else totals_.ms_max = (std::max)(totals_.ms_max, ms);
 }
 
+std::int32_t SignallingLights::limit_of(const sg::SignalId signal) const {
+    if (in().author.routes.empty() || in().at(signal).kind == sg::SignalKind::block) return 0;
+    const auto* set = world_.state().from_signal(in(), signal);
+    if (!set || !set->signal_open || in().at(set->route).kind != sg::RouteKind::train) return 0;
+    const auto* own = in().author_of(set->route);
+    return own ? own->speed_kmh : 0;
+}
+
 void SignallingLights::show_all() {
     const auto& st = world_.state();
     // The game's junctions are set after the interlocking's step (the host's write_game): what goes by them is looked at
@@ -434,7 +442,8 @@ void SignallingLights::show_all() {
     for (auto& lit : lit_) {
         const auto& mast = masts_.masts()[lit.mast];
         const auto aspect = st.signals[ix(mast.id)].shown;
-        const bool other = lit.shown != aspect;
+        const auto limit = limit_of(mast.id);
+        const bool other = lit.shown != aspect || lit.limit != limit;
         if (!other) {
             // Closed ones alone: past an open one the points are locked.
             const auto& s = in().at(mast.id);
@@ -442,12 +451,15 @@ void SignallingLights::show_all() {
                 std::find(again.begin(), again.end(), s.station) == again.end())
                 continue;
         }
+        if (lit.shown != aspect) ++totals_.shown;
         lit.shown = aspect;
-        if (other) ++totals_.shown;
+        lit.limit = limit;
         const auto show = choice_.show(mast, aspect);
         for (const auto& h : show.heads) {
             signals_.set_answerer(h.head, simulation::SignalAnswerer::openrts);
-            signals_.answer(h.head, {.aspect = h.aspect, .draw_state = h.draw_state, .speed = h.speed});
+            // The author's speed only lowers what the lights let a train do.
+            const float speed = limit > 0 && h.aspect != formats::SignalAspect::stop ? static_cast<float>(limit) / 3.6f : -1.0f;
+            signals_.answer(h.head, {.aspect = h.aspect, .draw_state = h.draw_state, .speed = speed > 0.0f && (h.speed < 0.0f || h.speed > speed) ? speed : h.speed});
         }
         if (show.match == MastShow::Match::same || show.match == MastShow::Match::closed) continue;
         const auto key = masts_.full_name(mast.id) + '|' + std::string(sg::aspect_key(aspect));

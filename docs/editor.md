@@ -3883,8 +3883,8 @@ The interlocking works from the track and the signals alone
 sees what it made of the map, is asked what it could not tell, and tries
 the lights out. It is one window, "Signalling" (menu "Route" > "Build the
 signalling", `show_window` `signalling`), docked beside the Log. Sections,
-flank switches, route tables, speeds: not here (stage 9 of
-`native-signalling-implementation.md`). For map authors in plain words:
+flank switches, route tables, speeds, bans open in the same window on their
+wish: "Signalling: in detail" below. For map authors in plain words:
 `plain/map-signalling.md`.
 
 **"Build the signalling".**
@@ -3974,7 +3974,7 @@ hand", there with "Take the found one: …".
 - the console's simulator on the unsaved map ("sit at the console"): build
   the route and run `openrts-arm --sim --route <id>`;
 - a stretch's "no wire" is not hatched on the check's diagram;
-- the stations' names and borders, route tables, sections by hand;
+- the stations' names and borders, the sections' joints by hand;
 - signals left in the tiles, not in the track scene, cannot have edits;
 - a question set aside about a signal is asked again once the signal is
   moved into another tile.
@@ -3984,6 +3984,50 @@ editor's commands, its routes, the questions, twelve pictures of lamps on
 the masts, saved and opened again, a signal moved, a switch deleted, the
 conflict), `signalling_author` (with a game folder: each route's line from
 the diagrams of before is the one made from nothing), `signalling_file`.
+
+## Signalling: in detail (built 2026-12-31)
+
+What the interlocking made of a station, and the author's own values over
+it. The first screen stays as it was: a station chosen has one more button,
+"In detail" (`editor/src/signalling_details.cpp`). Esc goes back.
+
+| Page | What is on it |
+| --- | --- |
+| Routes | the table: on, from and to and through what, kind, switches, speed, automatic working; a search ("Н → 3", "9-", "shunting") and the kinds. Of the one chosen: its sections, length, what cannot be set together with it and why; "On the map", "Check the lights" |
+| Tracks and sections | what each is, switches, length, whom a track is for |
+
+"Everything" adds:
+
+| Page | What is on it |
+| --- | --- |
+| Routes | flank switches (found, by hand, offered and how many routes an offered one would keep out), what has to be free beside, the approach |
+| Tracks and sections | the codes in the rails |
+| What signals show | each signal's aspects with the next one closed, asking for less speed, open; the lamps the masts have not; the note on the map's own table of aspects |
+| Bans | "do not open, if…": the conditions from lists, the reason in the author's words |
+
+- **The author's edits**, one step of the undo each: a route on or off, its speed, a
+  flank switch added or taken off; whom a track is for, its codes; a ban. All
+  go into `signalling.json5` with `was` (`signalling-file.md`), and building
+  again never takes them off. What is by hand is blue, with "Take the found
+  values" by it.
+- **"Changed by hand: N"** under the questions, once there is one: the list of
+  all of them on the map, the way to each and back to the found value. An edit
+  the map has changed under is yellow there and a question.
+- **Layers** (the map and the diagram): the sections in their colours, those
+  occupied in "Check the lights", what the chosen route hangs on (its track, the
+  flank switches, what is beside, the approach). They are off in the plain
+  check until the details have been opened.
+- The station's diagram is in the window where there is room, else by its
+  button; a click on a section or a signal chooses it in the tables.
+- **A table of aspects of the map's own** (`aspects` in the file) is read,
+  checked and compared with openRTS's; it is not used: programs of a network
+  game with another table would show other lights.
+
+MCP: `signalling_station` (the pages; `go_to` takes the camera there), `signalling_rule` (a route's, a
+track's values, a ban), `signalling_edits` (all that is by hand; take one
+back). Tests: `editor_signalling` (every kind of edit made, undone, saved,
+opened again, a signal moved, a track renumbered, taken back),
+`signalling_own_rules`, `signalling_author`.
 
 ## Before stage 6: a small acceptance run (plan, 2026-12-20)
 
@@ -5327,7 +5371,8 @@ by stage 3 (when the tools edit):
   `fence_draw`, `fence_finish`, `fence_set` (2026-12-26, part 6).
 - signalling. Built (2026-12-31): `signalling_build`,
   `signalling_questions`, `signalling_answer`, `signalling_edit`,
-  `signalling_check`.
+  `signalling_check`, `signalling_station`, `signalling_rule`,
+  `signalling_edits`.
 - cars (`car-editor.md`). Built (2026-12-25): `car_data`,
   `car_data_set`, `car_data_reset`, `car_data_save`; `car_open`,
   `car_tree`, `car_view`, `car_place`, `car_attach`.

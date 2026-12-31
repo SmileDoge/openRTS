@@ -70,6 +70,28 @@ agree, the editor asks which is right.
 Above the diagram it says what the signal shows and why. When the signal's
 model has no such lamps, it says that too. Esc leaves.
 
+## In detail, when you want it
+
+Nothing here is needed: without it openRTS decides by itself. Choose a station
+and press **"In detail"**. You get the table of its routes and of its tracks,
+and on the right what is chosen. Esc goes back.
+
+- **A route.** Its speed can be lowered, or the route switched off: nobody can
+  set it then.
+- **A track.** Say whom it is for: freight, passenger, suburban trains,
+  shunting.
+- **"Everything"** adds the flank switches (openRTS offers them itself), the
+  codes in the rails, what each signal shows, and bans.
+- **A ban**: "do not open the signal while…" Choose the condition from the list
+  (a section is occupied, a switch lies so, a route is set, a stretch runs one
+  way) and write why. The dispatcher reads your words. A ban can only keep a
+  signal closed; it can open nothing.
+- **"Layers"** draws the sections and what a route hangs on over the map.
+
+What you have changed is blue, with **"Take the found values"** beside it. All
+of it is in one list, "Changed by hand", under the questions. Building again
+does not take it off.
+
 ## Where it is kept
 
 The letters and the tracks' numbers are in the map itself. The rest is in the
@@ -78,7 +100,7 @@ the map works as before.
 
 ## What there is not yet
 
-- Route tables, flank switches, speeds and sections by hand.
+- The joints between sections and the diagram's look by hand.
 - A "sit at the console" button in the editor: build the map and run the
   console's simulator.
 - In single player the signals work by the map's scripts; lights by openRTS's

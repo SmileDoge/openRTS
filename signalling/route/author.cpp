@@ -2,12 +2,18 @@
 
 #include <openrts/signalling/author.hpp>
 
+#include <openrts/signalling/aspect_table.hpp>
+#include <openrts/signalling/coding.hpp>
+#include <openrts/signalling/flanks.hpp>
+
 #include <openrts/ui/text.hpp>
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <map>
 #include <set>
+#include <tuple>
 #include <utility>
 
 namespace openrts::signalling {
@@ -42,6 +48,23 @@ bool has(const std::string& lenses, const std::string_view lens) { return lenses
 // signal against the traffic are nobody's question.
 bool stops(const std::string& lenses) { return has(lenses, "К") || has(lenses, "С"); }
 bool for_trains(const std::string& lenses) { return has(lenses, "Ж") || has(lenses, "З"); }
+
+// Where the line's things are on the track: a TDB vector node and metres along it.
+struct Places {
+    const Infrastructure& in;
+    std::map<std::uint32_t, std::pair<std::uint32_t, double>> middle; // by edge
+    explicit Places(const RouteLine& line) : in(*line.infra) {
+        for (const auto& [tdb, list] : line.binding.pieces)
+            for (const auto& span : list) middle.emplace(span.edge, std::pair{tdb, (span.from + span.to) / 2.0});
+    }
+    [[nodiscard]] std::pair<std::uint32_t, double> of(const std::vector<std::uint32_t>& edges, const std::size_t first) const {
+        for (std::size_t i = first; i < edges.size(); ++i)
+            if (const auto it = middle.find(edges[i]); it != middle.end()) return it->second;
+        return {0u, 0.0};
+    }
+    [[nodiscard]] std::pair<std::uint32_t, double> of(const RouteId id) const { return of(in.at(id).path, 0); }
+    [[nodiscard]] std::pair<std::uint32_t, double> of(const SectionId id) const { return of(in.at(id).edges, in.at(id).edges.size() / 2); }
+};
 
 struct Asker {
     const RouteLine& line;
@@ -308,6 +331,30 @@ struct Asker {
         }
     }
 
+    // ---------------------------------------------------------------- the author's routes, tracks and bans
+
+    void own_rules() {
+        const Places places(line);
+        for (std::size_t i = 0; i < line.author.problems.size(); ++i) {
+            const auto& p = line.author.problems[i];
+            using P = AuthorProblem::Kind;
+            using Q = Question::Kind;
+            using A = Answer::Kind;
+            Question q;
+            q.kind = p.kind == P::route_gone ? Q::route_gone : p.kind == P::route_changed ? Q::route_conflict : p.kind == P::track_gone ? Q::track_gone : p.kind == P::track_changed ? Q::track_conflict : Q::ban_gone;
+            q.key = p.name + ":" + question_word(q.kind);
+            place(q, p.station, StretchId::none);
+            if (q.place.empty()) q.place = tr("Off the stations");
+            q.name = p.name;
+            if (p.ban < 0) q.name = q.name.substr(q.name.find(':') + 1);
+            q.problem = static_cast<std::int32_t>(i);
+            std::tie(q.node, q.offset) = p.route != RouteId::none ? places.of(p.route) : p.section != SectionId::none ? places.of(p.section) : std::pair{0u, 0.0};
+            if (p.kind == P::route_changed || p.kind == P::track_changed || p.route != RouteId::none) q.answers.push_back({.kind = A::keep_edit});
+            q.answers.push_back({.kind = A::drop_edit});
+            found.push_back(std::move(q));
+        }
+    }
+
     // ---------------------------------------------------------------- the stretches
 
     void stretches() {
@@ -361,6 +408,11 @@ const char* question_word(const Question::Kind kind) {
     case K::block_conflict: return "block_conflict";
     case K::one_way_conflict: return "one_way_conflict";
     case K::stretch_gone: return "stretch_gone";
+    case K::route_gone: return "route_gone";
+    case K::route_conflict: return "route_conflict";
+    case K::track_gone: return "track_gone";
+    case K::track_conflict: return "track_conflict";
+    case K::ban_gone: return "ban_gone";
     case K::station_no_tracks: return "no_tracks";
     case K::signal_unnamed: return "no_letter";
     case K::signal_unknown: return "no_function";
@@ -415,6 +467,7 @@ std::string question_text(const Question& q, const RouteLine* line) {
     using K = Question::Kind;
     const auto nature = [&]() -> const StretchNature& { return line->report.stretch_natures[ix(q.stretch)]; };
     const auto name = q.name.empty() ? std::string(tr("no letter")) : q.name;
+    const auto now = [&] { return line->author.problems[static_cast<std::size_t>(q.problem)].text; };
     switch (q.kind) {
     case K::function_conflict:
         return trf("%s: you set «%s», the map now says «%s»", name.c_str(), function_text(q.set).c_str(), function_text(q.now).c_str());
@@ -422,6 +475,11 @@ std::string question_text(const Question& q, const RouteLine* line) {
     case K::block_conflict: return trf("You set «%s», the masts now say «%s»", block_text(nature().block_edit->set).c_str(), block_text(nature().block).c_str());
     case K::one_way_conflict: return tr("The trains' ways set by hand are not the map's any more");
     case K::stretch_gone: return tr("There is no such stretch any more");
+    case K::route_gone:
+    case K::route_conflict: return trf("Route %s, set by hand: %s", name.c_str(), now().c_str());
+    case K::track_gone:
+    case K::track_conflict: return trf("Track %s, set by hand: %s", name.c_str(), now().c_str());
+    case K::ban_gone: return trf("The ban «%s»: %s", name.c_str(), now().c_str());
     case K::station_no_tracks: return tr("Not in the signalling yet: its tracks have no numbers");
     case K::signal_unnamed: return tr("A signal with no letter");
     case K::signal_unknown: return trf("%s: what is it for?", name.c_str());
@@ -474,6 +532,7 @@ std::vector<Question> questions(const RouteLine& line, const AuthorEdits& edits,
     asker.signals();
     asker.stations();
     asker.stretches();
+    asker.own_rules();
     auto& list = asker.found;
     // Two alike (two tracks past one end of a station with no signal): each its own key.
     std::map<std::string, int> alike;
@@ -538,6 +597,337 @@ void set_one_way(AuthorEdits& edits, const RouteLine& line, const StretchId stre
     if (!s.block && !s.one_way) edits.stretches.erase(name);
 }
 
+namespace {
+
+// The name he has the route under: by it and by its way (AuthorEdits::Route::way).
+std::map<std::string, AuthorEdits::Route>::iterator edit_of(AuthorEdits& edits, const Infrastructure& in, const RouteId route) {
+    const auto& key = in.at(route).key;
+    if (const auto it = edits.routes.find(key); it != edits.routes.end() && named_route(in, key, it->second.way) == route) return it;
+    return std::find_if(edits.routes.begin(), edits.routes.end(), [&](const auto& e) { return !e.second.way.empty() && named_route(in, e.first, e.second.way) == route; });
+}
+
+void change_route(AuthorEdits& edits, const Infrastructure& in, const RouteId route, const auto& change) {
+    AuthorEdits::Route e;
+    if (const auto it = edit_of(edits, in, route); it != edits.routes.end()) {
+        e = it->second;
+        edits.routes.erase(it);
+    }
+    change(e);
+    if (e.empty()) return;
+    e.way = way_needed(in, route);
+    edits.routes.insert_or_assign(in.at(route).key, std::move(e));
+}
+
+void change_track(AuthorEdits& edits, const Infrastructure& in, const SectionId track, const auto& change) {
+    const auto& s = in.at(track);
+    if (s.track.empty() || s.station == StationId::none) return;
+    const auto& station = in.at(s.station).name;
+    auto& of = edits.tracks[station];
+    auto& t = of[s.track];
+    change(t);
+    if (t.empty()) of.erase(s.track);
+    if (of.empty()) edits.tracks.erase(station);
+}
+
+std::string switch_name(const Infrastructure& in, const RouteId route, const SwitchId sw) { return in.at(sw).station == in.at(route).station ? in.at(sw).number : in.at(sw).key; }
+
+} // namespace
+
+void set_enabled(AuthorEdits& edits, const Infrastructure& in, const RouteId route, const bool on) {
+    change_route(edits, in, route, [&](AuthorEdits::Route& e) { on ? e.enabled.reset() : void(e.enabled = AuthorEdits::OneWay{false, true}); });
+}
+
+void set_speed(AuthorEdits& edits, const Infrastructure& in, const RouteId route, const std::optional<int> speed) {
+    const auto derived = derived_speed(in, route);
+    change_route(edits, in, route, [&](AuthorEdits::Route& e) { !speed || speed == derived ? e.speed.reset() : void(e.speed = AuthorEdits::Speed{*speed, derived}); });
+}
+
+void set_flank(AuthorEdits& edits, const Infrastructure& in, const RouteId route, const SwitchId sw, const FlankEdit to) {
+    const auto name = switch_name(in, route, sw);
+    const auto guards = in.guards_found(route);
+    const auto there = std::find_if(guards.begin(), guards.end(), [&](const RouteGuard& g) { return g.sw == sw; });
+    change_route(edits, in, route, [&](AuthorEdits::Route& e) {
+        // (A crossover's two switches are one word: the other one's goes too.)
+        for (auto* list : {&e.add, &e.remove})
+            std::erase_if(*list, [&](const AuthorEdits::FlankSwitch& w) { return w.sw == name || (in.at(sw).pair != SwitchId::none && w.sw == switch_name(in, route, in.at(sw).pair)); });
+        if (to == FlankEdit::remove && there != guards.end()) e.remove.push_back({name, there->minus});
+        if ((to == FlankEdit::add_plus || to == FlankEdit::add_minus) && there == guards.end()) e.add.push_back({name, to == FlankEdit::add_minus});
+    });
+}
+
+void clear_route(AuthorEdits& edits, const Infrastructure& in, const RouteId route) {
+    if (const auto it = edit_of(edits, in, route); it != edits.routes.end()) edits.routes.erase(it);
+}
+
+void set_coded(AuthorEdits& edits, const Infrastructure& in, const SectionId track, const std::optional<bool> coded, const bool side_tracks) {
+    const bool derived = side_tracks || Coding(in, *AspectTable::built_in()).main_track(track);
+    change_track(edits, in, track, [&](AuthorEdits::Track& t) { !coded || *coded == derived ? t.coded.reset() : void(t.coded = AuthorEdits::OneWay{*coded, derived}); });
+}
+
+void set_use(AuthorEdits& edits, const Infrastructure& in, const SectionId track, const std::uint8_t use) {
+    change_track(edits, in, track, [&](AuthorEdits::Track& t) { use == 0 ? t.use.reset() : void(t.use = use); });
+}
+
+const AuthorEdits::Route* route_edit(const AuthorEdits& edits, const Infrastructure& in, const RouteId route) {
+    auto& all = const_cast<AuthorEdits&>(edits); // (looked at only)
+    const auto it = edit_of(all, in, route);
+    return it == all.routes.end() ? nullptr : &it->second;
+}
+
+const AuthorEdits::Track* track_edit(const AuthorEdits& edits, const Infrastructure& in, const SectionId track) {
+    const auto& s = in.at(track);
+    if (s.station == StationId::none) return nullptr;
+    const auto of = edits.tracks.find(in.at(s.station).name);
+    if (of == edits.tracks.end()) return nullptr;
+    const auto t = of->second.find(s.track);
+    return t == of->second.end() ? nullptr : &t->second;
+}
+
+std::string apart_text(const Infrastructure& in, const RouteId route, const RouteId other) {
+    if (stand_together(in, route, other)) return {};
+    const auto& r = in.at(route);
+    const auto& o = in.at(other);
+    if (r.start == o.start) return tr("from the same signal");
+    // A switch each needs otherwise: one on the way of both, before one that is another's flank.
+    struct Needed {
+        SwitchId sw;
+        bool minus, flank;
+    };
+    const auto needed = [&](const RouteId id) {
+        std::vector<Needed> out;
+        for (const auto& w : in.at(id).switches) out.push_back({w.sw, w.minus, w.flank});
+        for (const auto& g : in.guards_of(id)) out.push_back({g.sw, g.minus, true});
+        return out;
+    };
+    const auto theirs = needed(other);
+    const Needed* flank = nullptr;
+    const auto ours = needed(route);
+    for (const auto& a : ours)
+        for (const auto& b : theirs) {
+            if (a.sw != b.sw || a.minus == b.minus) continue;
+            if (!a.flank && !b.flank) return trf("switch %s lies the other way", in.at(a.sw).number.c_str());
+            if (!flank) flank = &a;
+        }
+    for (const auto s : r.sections)
+        if (std::find(o.sections.begin(), o.sections.end(), s) != o.sections.end()) return trf("both go over %s", in.at(s).name.c_str());
+    if (flank) return trf("switch %s is the flank one of one of them", in.at(flank->sw).number.c_str());
+    return tr("their tracks cross");
+}
+
+std::vector<FlankOffer> flank_offers(const Infrastructure& in, const RouteId route) {
+    std::vector<FlankOffer> out;
+    const auto& r = in.at(route);
+    const auto guards = in.guards_of(route);
+    for (const auto& w : r.switches) {
+        if (w.flank) continue;
+        for (const auto& end : flank_walk(in, w.sw, !w.minus)) {
+            if (end.kind != FlankKind::other || std::any_of(out.begin(), out.end(), [&](const auto& o) { return o.sw == end.sw; }) ||
+                std::any_of(guards.begin(), guards.end(), [&](const auto& g) { return g.sw == end.sw; }) || std::any_of(r.switches.begin(), r.switches.end(), [&](const auto& s) { return s.sw == end.sw; }))
+                continue;
+            FlankOffer offer{end.sw, end.minus, 0};
+            for (const auto id : in.at(r.station).routes)
+                if (id != route && std::any_of(in.at(id).switches.begin(), in.at(id).switches.end(), [&](const auto& s) { return s.sw == end.sw && s.minus != end.minus; }) && stand_together(in, route, id)) ++offer.lost;
+            out.push_back(offer);
+        }
+    }
+    return out;
+}
+
+AuthorEdits::Ban ban_edit(const Infrastructure& in, const AuthorRules::Ban& ban) {
+    using What = AuthorRules::When::What;
+    AuthorEdits::Ban out;
+    out.text = ban.text;
+    if (ban.route != RouteId::none) out.route = in.at(ban.route).key, out.way = way_needed(in, ban.route);
+    else out.signal = in.at(ban.signal).key;
+    for (const auto& w : ban.when) {
+        AuthorEdits::When to;
+        to.what = w.what;
+        switch (w.what) {
+        case What::occupied: to.object = in.at(w.section).key; break;
+        case What::position: to.object = in.at(w.sw).key, to.minus = w.minus; break;
+        case What::route_set: to.object = in.at(w.route).key, to.way = way_needed(in, w.route); break;
+        case What::direction: {
+            const auto& s = in.at(w.stretch);
+            constexpr std::string_view dash = " — ";
+            const auto at = s.name.find(dash);
+            to.object = s.name + ":" + s.tracks[w.track].name;
+            to.toward = at == std::string::npos ? s.name : w.dir > 0 ? s.name.substr(at + dash.size()) : s.name.substr(0, at);
+            break;
+        }
+        }
+        out.when.push_back(std::move(to));
+    }
+    return out;
+}
+
+std::string use_text(const std::uint8_t use) {
+    std::string out;
+    for (const auto& [bit, words] : {std::pair{AuthorRules::freight, tr("freight (trains)")}, std::pair{AuthorRules::passenger, tr("passenger (trains)")}, std::pair{AuthorRules::suburban, tr("suburban (trains)")},
+                                     std::pair{AuthorRules::shunting, tr("shunting (moves)")}})
+        if ((use & bit) != 0) out += (out.empty() ? "" : ", ") + std::string(words);
+    return out;
+}
+
+std::size_t edits_count(const AuthorEdits& edits) {
+    std::size_t n = edits.signals.size() + edits.stretches.size() + edits.routes.size() + edits.bans.size();
+    for (const auto& [station, tracks] : edits.tracks) n += tracks.size();
+    return n;
+}
+
+std::vector<HandEdit> hand_edits(const RouteLine* line, const AuthorEdits& edits) {
+    std::vector<HandEdit> out;
+    const auto* in = line && line->infra ? line->infra.get() : nullptr;
+    const auto places = in ? std::optional<Places>(*line) : std::nullopt;
+    const auto listed = [](std::string& text, const std::string& one) { text += (text.empty() ? "" : ", ") + one; };
+    const auto part = [](const std::string& key, const bool first) {
+        const auto at = key.find(':');
+        return first ? key.substr(0, at) : at == std::string::npos ? std::string() : key.substr(at + 1);
+    };
+    const auto station_of = [&](const std::string& name) { return in ? in->station(name) : StationId::none; };
+    const auto problem = [&](const std::string& name, const std::int32_t ban) {
+        return line && std::any_of(line->author.problems.begin(), line->author.problems.end(), [&](const AuthorProblem& p) { return p.name == name && p.ban == ban; });
+    };
+    for (const auto& [key, f] : edits.signals) {
+        HandEdit e{.kind = HandEdit::Kind::signal, .key = key.text()};
+        e.text = function_text(main_function(f.set));
+        if (const auto n = in ? signal_nature(*line, key) : std::nullopt) {
+            const auto& s = line->track.signals[static_cast<std::size_t>(n->signal)];
+            e.name = n->letter;
+            e.station = n->station;
+            e.place = n->station != StationId::none ? in->at(n->station).name : n->stretch != StretchId::none ? in->at(n->stretch).name : std::string();
+            e.node = line->track.pieces[s.piece].tdb;
+            e.offset = s.offset;
+            e.taken = !n->conflict;
+        } else e.taken = false;
+        if (e.place.empty()) e.place = tr("Off the stations");
+        out.push_back(std::move(e));
+    }
+    for (const auto& [name, s] : edits.stretches) {
+        HandEdit e{.kind = HandEdit::Kind::stretch, .key = name, .place = name};
+        if (s.block) listed(e.text, block_text(s.block->set));
+        if (s.one_way) listed(e.text, s.one_way->set ? tr("One way") : tr("Both ways"));
+        e.taken = false;
+        if (in)
+            for (const auto& n : line->report.stretch_natures)
+                if (n.author_name == name) e.taken = !n.block_conflict && !n.one_way_conflict;
+        out.push_back(std::move(e));
+    }
+    for (const auto& [key, r] : edits.routes) {
+        HandEdit e{.kind = HandEdit::Kind::route, .key = key, .place = part(key, true), .name = part(key, false), .station = station_of(part(key, true))};
+        if (r.enabled) listed(e.text, r.enabled->set ? tr("on (a route)") : tr("off (a route)"));
+        if (r.speed) listed(e.text, trf("%d km/h", r.speed->set));
+        for (const auto& w : r.add) listed(e.text, w.minus ? trf("flank %s minus", w.sw.c_str()) : trf("flank %s plus", w.sw.c_str()));
+        for (const auto& w : r.remove) listed(e.text, trf("%s is no flank one", w.sw.c_str()));
+        e.route = in ? named_route(*in, key, r.way) : RouteId::none;
+        if (e.route != RouteId::none) e.name = in->at(e.route).name, std::tie(e.node, e.offset) = places->of(e.route);
+        e.taken = e.route != RouteId::none && !problem(key, -1);
+        out.push_back(std::move(e));
+    }
+    for (const auto& [station, tracks] : edits.tracks)
+        for (const auto& [number, t] : tracks) {
+            HandEdit e{.kind = HandEdit::Kind::track, .key = station + ":" + number, .place = station, .name = number, .station = station_of(station)};
+            if (t.coded) listed(e.text, t.coded->set ? tr("coded") : tr("not coded"));
+            if (t.use) listed(e.text, use_text(*t.use));
+            if (e.station != StationId::none)
+                for (const auto s : in->at(e.station).sections)
+                    if (e.section == SectionId::none && in->at(s).track == number) e.section = s, std::tie(e.node, e.offset) = places->of(s);
+            e.taken = e.section != SectionId::none && !problem(e.key, -1);
+            out.push_back(std::move(e));
+        }
+    for (std::size_t i = 0; i < edits.bans.size(); ++i) {
+        const auto& b = edits.bans[i];
+        const auto& of = b.route.empty() ? b.signal : b.route;
+        HandEdit e{.kind = HandEdit::Kind::ban, .key = std::to_string(i), .place = part(of, true), .name = part(of, false), .text = b.text, .station = station_of(part(of, true))};
+        if (in && !b.route.empty()) e.route = named_route(*in, b.route, b.way);
+        if (e.route != RouteId::none) std::tie(e.node, e.offset) = places->of(e.route);
+        else if (const auto s = in ? in->signal(of) : SignalId::none; s != SignalId::none && in->at(s).behind != SectionId::none) std::tie(e.node, e.offset) = places->of(in->at(s).behind);
+        e.taken = in && !problem(b.text, static_cast<std::int32_t>(i));
+        out.push_back(std::move(e));
+    }
+    return out;
+}
+
+bool drop_edit(AuthorEdits& edits, const HandEdit& e) {
+    using K = HandEdit::Kind;
+    switch (e.kind) {
+    case K::signal: {
+        const auto key = parse_signal_key(e.key);
+        return key && edits.signals.erase(*key) > 0;
+    }
+    case K::stretch: return edits.stretches.erase(e.key) > 0;
+    case K::route: return edits.routes.erase(e.key) > 0;
+    case K::track: {
+        const auto at = e.key.find(':');
+        const auto of = edits.tracks.find(e.key.substr(0, at));
+        if (at == std::string::npos || of == edits.tracks.end() || of->second.erase(e.key.substr(at + 1)) == 0) return false;
+        if (of->second.empty()) edits.tracks.erase(of);
+        return true;
+    }
+    case K::ban: {
+        const auto i = static_cast<std::size_t>(std::strtoul(e.key.c_str(), nullptr, 10));
+        if (i >= edits.bans.size() || edits.bans[i].text != e.text) return false; // (another list since)
+        edits.bans.erase(edits.bans.begin() + static_cast<std::ptrdiff_t>(i));
+        return true;
+    }
+    }
+    return false;
+}
+
+namespace {
+
+// The answer to what the map has changed under a route, a track, a ban of his (Asker::own_rules).
+bool take_rule(AuthorEdits& edits, const AuthorProblem& p, const bool keep, const RouteLine& line) {
+    using P = AuthorProblem::Kind;
+    const auto& in = *line.infra;
+    if (p.kind == P::ban_gone) return !keep && drop_edit(edits, {.kind = HandEdit::Kind::ban, .key = std::to_string(p.ban), .text = p.name});
+    if (p.kind == P::track_gone || p.kind == P::track_changed) {
+        if (!keep) {
+            // What of the track stands goes on.
+            const auto colon = p.name.find(':');
+            const auto of = edits.tracks.find(p.name.substr(0, colon));
+            const auto t = of == edits.tracks.end() ? std::map<std::string, AuthorEdits::Track>::iterator{} : of->second.find(p.name.substr(colon + 1));
+            if (of == edits.tracks.end() || t == of->second.end()) return false;
+            if (p.kind == P::track_changed && t->second.use) t->second.coded.reset();
+            else of->second.erase(t);
+            if (of->second.empty()) edits.tracks.erase(of);
+            return true;
+        }
+        if (p.section == SectionId::none) return false;
+        change_track(edits, in, p.section, [](AuthorEdits::Track& t) {
+            if (t.coded && t.coded->was) t.coded->was = !*t.coded->was;
+        });
+        return true;
+    }
+    const auto it = edits.routes.find(p.name);
+    if (it == edits.routes.end()) return false;
+    if (!keep) {
+        edits.routes.erase(it);
+        return true;
+    }
+    if (p.route == RouteId::none) return false;
+    // The same edit, over what is derived now; of the flank switches those that can still be.
+    auto e = it->second;
+    edits.routes.erase(it);
+    if (e.speed) e.speed->was = derived_speed(in, p.route);
+    const auto guards = in.guards_found(p.route);
+    const auto of = [&](const AuthorEdits::FlankSwitch& w) {
+        const auto own = in.sw(in.at(in.at(p.route).station).name + ":" + w.sw);
+        return own != SwitchId::none ? own : in.sw(w.sw);
+    };
+    const auto guard = [&](const SwitchId sw) { return std::find_if(guards.begin(), guards.end(), [&](const RouteGuard& g) { return g.sw == sw; }); };
+    std::erase_if(e.add, [&](const auto& w) {
+        const auto sw = of(w);
+        const auto& own = in.at(p.route).switches;
+        return sw == SwitchId::none || guard(sw) != guards.end() || std::any_of(own.begin(), own.end(), [&](const SwitchSetting& s) { return s.sw == sw; });
+    });
+    std::erase_if(e.remove, [&](const auto& w) { return of(w) == SwitchId::none || guard(of(w)) == guards.end(); });
+    e.way = way_needed(in, p.route);
+    if (!e.empty()) edits.routes.insert_or_assign(in.at(p.route).key, std::move(e));
+    return true;
+}
+
+} // namespace
+
 bool take_answer(AuthorEdits& edits, const Question& q, const Answer& a, const RouteLine& line) {
     using K = Question::Kind;
     using A = Answer::Kind;
@@ -556,6 +946,7 @@ bool take_answer(AuthorEdits& edits, const Question& q, const Answer& a, const R
         return true;
     case A::keep_edit:
         // The same edit, over what is derived now.
+        if (q.problem >= 0) return take_rule(edits, line.author.problems[static_cast<std::size_t>(q.problem)], true, line);
         if (q.kind == K::function_conflict && q.object) {
             const auto it = edits.signals.find(*q.object);
             if (it == edits.signals.end()) return false;
@@ -568,6 +959,7 @@ bool take_answer(AuthorEdits& edits, const Question& q, const Answer& a, const R
         else return false;
         return true;
     case A::drop_edit:
+        if (q.problem >= 0) return take_rule(edits, line.author.problems[static_cast<std::size_t>(q.problem)], false, line);
         if (q.kind == K::function_conflict || q.kind == K::signal_gone) return q.object && edits.signals.erase(*q.object) > 0;
         if (q.kind == K::stretch_gone) return edits.stretches.erase(q.place) > 0;
         if (q.kind == K::block_conflict) set_block(edits, line, q.stretch, std::nullopt);
@@ -590,6 +982,11 @@ std::vector<std::string> author_notes(const RouteLine& line) {
     for (const auto& n : line.report.stretch_natures)
         if (n.block_conflict || n.one_way_conflict) passed("stretches." + n.author_name);
     for (const auto& name : line.report.author_stretches_gone) passed("stretches." + name);
+    for (const auto& p : line.author.problems) {
+        using P = AuthorProblem::Kind;
+        const char* section = p.kind == P::ban_gone ? "bans" : p.kind == P::track_gone || p.kind == P::track_changed ? "stations" : "routes";
+        out.push_back(trf("%s «%s»: %s; this edit is not taken", section, p.name.c_str(), p.text.c_str()));
+    }
     return out;
 }
 

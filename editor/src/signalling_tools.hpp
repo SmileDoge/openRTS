@@ -9,6 +9,7 @@
 #include "signalling_build.hpp"
 #include "signalling_check.hpp"
 #include "signalling_data.hpp"
+#include "signalling_details.hpp"
 #include "track_tools.hpp"
 
 #include <openrts/mcp/endpoint.hpp>
@@ -33,7 +34,7 @@ class SignallingTools {
 public:
     static constexpr const char* window = "###editor_signalling";
 
-    SignallingTools(TrackTools& track, TrackObjectTools& objects) : track_(track), objects_(objects) {}
+    SignallingTools(TrackTools& track, TrackObjectTools& objects);
 
     // Each frame, before the windows.
     void update(const TrackFrame& frame);
@@ -41,7 +42,7 @@ public:
     void open_window() { open_ = true; }
     [[nodiscard]] bool window_open() const noexcept { return open_; }
     // In the Edit panel after the picture (a station's lights checked: its clicks are not the objects').
-    void draw_in_picture(ImVec2 pos, ImVec2 size, bool hovered) { check_.draw_in_picture(pos, size, hovered); }
+    void draw_in_picture(ImVec2 pos, ImVec2 size, bool hovered);
     [[nodiscard]] bool checking() const noexcept { return check_.on(); } // a click in the picture is a signal's or a track's
     [[nodiscard]] bool has_mouse() const noexcept { return check_.has_mouse(); }
     // Esc: the check left (true: it took the key).
@@ -58,6 +59,7 @@ public:
     [[nodiscard]] SignallingData& data() noexcept { return data_; }
     [[nodiscard]] const SignallingBuild& built() const noexcept { return build_; }
     [[nodiscard]] SignallingCheck& check() noexcept { return check_; }
+    [[nodiscard]] SignallingDetails& details() noexcept { return details_; }
 
     // The work itself (the window, MCP, the tests). "" done, else why not.
     std::string build();
@@ -74,6 +76,11 @@ public:
     std::string set_one_way(signalling::StretchId stretch, std::optional<bool> one_way);
     // A station's lights to try out: "" the check ends.
     std::string check_station(const std::string& name);
+    // A station in detail: "" back to the questions.
+    std::string open_details(const std::string& name);
+    // All the author has set by hand, in the window.
+    void show_hand_edits(const bool on) { by_hand_ = on; }
+    std::string drop_edit(const signalling::HandEdit& edit);
 
 private:
     using Seen = std::tuple<std::uint64_t, std::uint64_t, std::string>; // the track, the edits, the station checked
@@ -81,6 +88,8 @@ private:
     void header();
     void nothing_built(const SignallingResult& result);
     void list();
+    void hand_rows();
+    [[nodiscard]] std::string key_named(const std::string& station) const;
     void question_rows(const std::vector<const signalling::Question*>& questions, bool with_place);
     [[nodiscard]] std::optional<glm::dvec3> place_of(std::uint32_t node, double offset) const;
     [[nodiscard]] std::string key_of(signalling::StationId station) const;
@@ -92,6 +101,10 @@ private:
     SignallingData data_;
     SignallingBuild build_;
     SignallingCheck check_;
+    SignallingDetails details_{data_};
+    bool by_hand_ = false;       // the list of the edits is shown
+    std::pair<std::uint64_t, std::uint64_t> hand_of_{~0ull, ~0ull}; // the edits, the result
+    std::vector<signalling::HandEdit> hand_;
     std::filesystem::path root_; // the project it is of
     bool open_ = false;
     bool on_ = false;            // built once: it follows the track

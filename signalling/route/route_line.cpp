@@ -652,6 +652,7 @@ RouteLineResult build_route_line(const simulation::TrackNetwork& network, const 
     if (cancelled()) return result;
     // The stations' diagrams are independent of one another: laid out on several threads
     // (a big route's consoles took seconds one after another).
+    const auto named = extras.author ? stations_named(*extras.author) : std::vector<std::string>{};
     const auto lay_out = [&](const std::size_t i) {
         if (extras.drawn && edits.empty())
             if (const auto was = extras.drawn->find(line->stations.stations[i].key); was != extras.drawn->end() && was->second && was->second->made) {
@@ -662,7 +663,7 @@ RouteLineResult build_route_line(const simulation::TrackNetwork& network, const 
                     return;
                 }
             }
-        if (extras.draw) line->diagrams[i] = draw_station(*line, i, edits, extras.cancel);
+        if (extras.draw || std::find(named.begin(), named.end(), line->stations.stations[i].name) != named.end()) line->diagrams[i] = draw_station(*line, i, edits, extras.cancel);
     };
     {
         const std::size_t count = line->diagrams.size();
@@ -702,6 +703,11 @@ RouteLineResult build_route_line(const simulation::TrackNetwork& network, const 
     }
     if (world && !line->crossings.empty())
         built.infra->set_road_crossings(road_crossings(network, line->crossings, *world, *built.infra, built.binding, route_limit));
+    if (extras.author) {
+        auto own = author_rules(*extras.author, *built.infra, extras.side_tracks);
+        line->author.problems = std::move(own.problems);
+        if (!own.rules.empty()) built.infra->set_author(std::move(own.rules));
+    }
     line->infra = std::move(built.infra);
     line->binding = std::move(built.binding);
     result.line = std::move(line);

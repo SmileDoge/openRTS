@@ -115,7 +115,7 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
     std::vector<std::uint32_t> tail_first;        // those that run with their first car behind
     std::map<std::uint32_t, std::vector<sim::TrainWork>> works; // by train: where its cars go
     TrainSheets sheets; // the trains' cars and locomotives, for the consoles' cards
-    std::map<std::string, std::string> station_codes; // the ЕСР codes on the platforms' markers, by sg::station_key
+    std::map<std::string, std::string> station_codes; // the ЕСР codes on the platforms' markers and of the map's author, by sg::station_key
     std::map<std::uint32_t, std::size_t> sheet_cars; // by train: how many cars it had when `sheets` looked at it last
     double sheets_at = -1.0; // when they all were, seconds after the session's start
     double clock = 0.0, people_at = 0.0; // real seconds
@@ -2259,6 +2259,8 @@ void SignallingRouteHost::set_zones(const sg::SignallingFile& file, const bool o
     impl.lights.reset();
     impl.coding.reset();
     impl.find_coded_sections();
+    // His codes of the stations, over those of the platforms' markers.
+    for (const auto& [station, code] : file.esr) impl.station_codes.insert_or_assign(sg::station_key(station), formats::station_code_figures(code));
     std::vector<std::string> notes;
     auto zones = sg::resolve_zones(file, impl.infra(), notes);
     auto coded = sg::coding_settings(file, impl.infra(), sg::CodingTable::built_in()->settings(), notes);

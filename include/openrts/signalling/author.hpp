@@ -45,7 +45,7 @@ struct Answer {
 struct Question {
     enum class Kind : std::uint8_t {
         // The map has changed under an edit of the author's.
-        function_conflict, signal_gone, block_conflict, one_way_conflict, stretch_gone,
+        function_conflict, signal_gone, block_conflict, one_way_conflict, stretch_gone, route_gone, route_conflict, track_gone, track_conflict, ban_gone,
         station_no_tracks, // a station by its platforms, none of whose tracks has a number: it is not interlocked
         signal_unnamed,   // a mast with no letter
         signal_unknown,   // a letter openRTS cannot read a purpose from
@@ -70,8 +70,9 @@ struct Question {
     double length = 0.0;             // a track's
     std::size_t count = 0;           // the routes left out
     std::optional<SignalKind> set, was, now; // a conflict's: what the author set, over what, what openRTS derives now
+    std::int32_t problem = -1;       // of a route, a track, a ban: AuthorReport::problems
     std::vector<Answer> answers;     // the first is the one proposed
-    [[nodiscard]] bool conflict() const noexcept { return kind <= Kind::stretch_gone; }
+    [[nodiscard]] bool conflict() const noexcept { return kind <= Kind::ban_gone; }
 };
 [[nodiscard]] const char* question_word(Question::Kind kind); // "signal_unnamed", for the keys and the MCP
 // `line`: null where none could be built (RouteLineResult::questions).
@@ -118,5 +119,53 @@ struct SignalNature {
 void set_function(AuthorEdits& edits, const SignalKey& key, std::optional<SignalKind> derived, const std::optional<std::vector<SignalKind>>& functions);
 void set_block(AuthorEdits& edits, const RouteLine& line, StretchId stretch, std::optional<BlockType> block);
 void set_one_way(AuthorEdits& edits, const RouteLine& line, StretchId stretch, std::optional<bool> one_way);
+// ... of a route and of a station's track. A speed, a yes and no that are what openRTS derives are no edit.
+void set_enabled(AuthorEdits& edits, const Infrastructure& in, RouteId route, bool on);
+void set_speed(AuthorEdits& edits, const Infrastructure& in, RouteId route, std::optional<int> speed);
+// A flank switch of his own, or one found that is none.
+enum class FlankEdit : std::uint8_t { add_plus, add_minus, remove, as_found };
+void set_flank(AuthorEdits& edits, const Infrastructure& in, RouteId route, SwitchId sw, FlankEdit to);
+void set_coded(AuthorEdits& edits, const Infrastructure& in, SectionId track, std::optional<bool> coded, bool side_tracks = false);
+void set_use(AuthorEdits& edits, const Infrastructure& in, SectionId track, std::uint8_t use); // bits of AuthorRules::Use; 0: he does not say
+// All of the route's, of the track's, taken off.
+void clear_route(AuthorEdits& edits, const Infrastructure& in, RouteId route);
+// His edit of the route, whatever name it has in the file; null: none.
+[[nodiscard]] const AuthorEdits::Route* route_edit(const AuthorEdits& edits, const Infrastructure& in, RouteId route);
+[[nodiscard]] const AuthorEdits::Track* track_edit(const AuthorEdits& edits, const Infrastructure& in, SectionId track);
+// A ban of his made of what the line has.
+[[nodiscard]] AuthorEdits::Ban ban_edit(const Infrastructure& in, const AuthorRules::Ban& ban);
+
+// Why the two routes cannot be set at once by the track alone (stand_together), the first reason: "both go over 9СП",
+// "switch 11 lies the other way". Empty: they can.
+[[nodiscard]] std::string apart_text(const Infrastructure& in, RouteId route, RouteId other);
+// The flank switches openRTS does not take by itself and offers for a route (flanks.hpp).
+struct FlankOffer {
+    SwitchId sw = SwitchId::none;
+    bool minus = false;
+    std::size_t lost = 0; // the station's routes that can be set together with it now, and could not
+};
+[[nodiscard]] std::vector<FlankOffer> flank_offers(const Infrastructure& in, RouteId route);
+
+// All he has set by hand, a line each: a signal, a stretch, a route, a track, a ban.
+struct HandEdit {
+    enum class Kind : std::uint8_t { signal, stretch, route, track, ban };
+    Kind kind = Kind::signal;
+    std::string key;   // in AuthorEdits: "-4539,14592#10957", "А — Б", "А:Н-3П", "А:3"; a ban's: its number
+    std::string place; // the station, the stretch
+    std::string name;  // "Н", "Н → 3П", "3"; a stretch's: none
+    std::string text;  // "off", "25 km/h", …
+    StationId station = StationId::none;
+    RouteId route = RouteId::none;
+    SectionId section = SectionId::none;
+    std::uint32_t node = 0; // where: as Question has it
+    double offset = 0.0;
+    bool taken = true; // false: the map has changed under it, a question asks of it
+};
+[[nodiscard]] std::size_t edits_count(const AuthorEdits& edits);
+// By their kinds, then along the line. `line`: null while there is none.
+[[nodiscard]] std::vector<HandEdit> hand_edits(const RouteLine* line, const AuthorEdits& edits);
+bool drop_edit(AuthorEdits& edits, const HandEdit& edit);
+// "freight, passenger"
+[[nodiscard]] std::string use_text(std::uint8_t use);
 
 } // namespace openrts::signalling

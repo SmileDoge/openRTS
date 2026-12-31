@@ -586,6 +586,53 @@ void Infrastructure::set_road_crossings(std::vector<RoadCrossing> crossings_give
     find_roads();
 }
 
+void Infrastructure::set_author(AuthorRules rules) {
+    author = std::move(rules);
+    std::sort(author.routes.begin(), author.routes.end(), [](const auto& a, const auto& b) { return a.route < b.route; });
+    std::sort(author.tracks.begin(), author.tracks.end(), [](const auto& a, const auto& b) { return a.section < b.section; });
+    index_routes();
+    find_guards();
+    find_bans();
+}
+
+const AuthorRules::OfRoute* Infrastructure::author_of(const RouteId id) const {
+    const auto it = std::lower_bound(author.routes.begin(), author.routes.end(), id, [](const AuthorRules::OfRoute& r, const RouteId route) { return r.route < route; });
+    return it != author.routes.end() && it->route == id ? &*it : nullptr;
+}
+
+RouteId Infrastructure::switched_off_between(const SignalId start, const SignalId end_signal, const SectionId end_section, const RouteKind kind) const {
+    for (const auto& of : author.routes)
+        if (const auto& r = routes[ix(of.route)]; of.off && r.start == start && r.kind == kind && r.ends_at(end_signal, end_section)) return of.route;
+    return RouteId::none;
+}
+
+std::span<const BanId> Infrastructure::bans_of(const RouteId id) const {
+    return ix(id) < bans_of_.size() ? std::span<const BanId>(bans_of_[ix(id)]) : std::span<const BanId>();
+}
+
+void Infrastructure::find_bans() {
+    bans_of_.clear();
+    if (author.bans.empty()) return;
+    bans_of_.assign(routes.size(), {});
+    for (std::size_t b = 0; b < author.bans.size(); ++b)
+        for (std::size_t i = 0; i < routes.size(); ++i)
+            if (routes[i].start == author.bans[b].signal && (author.bans[b].route == RouteId::none || author.bans[b].route == static_cast<RouteId>(i)))
+                bans_of_[i].push_back(static_cast<BanId>(b));
+}
+
+// The routes by their start signal, in the table's order; those its author has switched off are not found.
+void Infrastructure::index_routes() {
+    const auto counts = [&](const std::size_t i) { return ix(routes[i].start) < signals.size() && !routes[i].beyond_entry && !switched_off(static_cast<RouteId>(i)); };
+    routes_from_.assign(signals.size() + 1, 0);
+    for (std::size_t i = 0; i < routes.size(); ++i)
+        if (counts(i)) ++routes_from_[ix(routes[i].start) + 1];
+    for (std::size_t i = 1; i < routes_from_.size(); ++i) routes_from_[i] += routes_from_[i - 1];
+    routes_by_start_.assign(routes.size(), RouteId::none);
+    auto next = routes_from_;
+    for (std::size_t i = 0; i < routes.size(); ++i)
+        if (counts(i)) routes_by_start_[next[ix(routes[i].start)]++] = static_cast<RouteId>(i);
+}
+
 std::span<const RoadPass> Infrastructure::roads_of(const RouteId id) const {
     return ix(id) < roads_of_.size() ? std::span<const RoadPass>(roads_of_[ix(id)]) : std::span<const RoadPass>();
 }
@@ -716,17 +763,7 @@ void Infrastructure::finish() {
     for (std::size_t i = 0; i < stretches.size(); ++i)
         for (std::size_t t = 0; t < stretches[i].tracks.size(); ++t)
             if (stretches[i].tracks[t].semi_automatic) h.add(static_cast<std::uint64_t>(0x73656d695f617500ull + i * 16 + t));
-    // The routes by their start signal, in the table's order.
-    routes_from_.assign(signals.size() + 1, 0);
-    for (const auto& r : routes)
-        if (ix(r.start) < signals.size() && !r.beyond_entry) ++routes_from_[ix(r.start) + 1];
-    for (std::size_t i = 1; i < routes_from_.size(); ++i) routes_from_[i] += routes_from_[i - 1];
-    routes_by_start_.assign(routes.size(), RouteId::none);
-    {
-        auto next = routes_from_;
-        for (std::size_t i = 0; i < routes.size(); ++i)
-            if (ix(routes[i].start) < signals.size() && !routes[i].beyond_entry) routes_by_start_[next[ix(routes[i].start)]++] = static_cast<RouteId>(i);
-    }
+    index_routes();
     // The receptions with three yellows: every way between the two ends. Not in the hash (infrastructure.hpp).
     for (auto& r : routes) r.three_yellows = false;
     for (const auto& d : three_yellows)
@@ -783,6 +820,7 @@ void Infrastructure::finish() {
     find_roads(); // not in the hash, as the two below
     find_guards();
     find_beside();
+    find_bans();
     const auto digest = h.digest();
     char text[40];
     std::snprintf(text, sizeof text, "%016llx%016llx", static_cast<unsigned long long>(digest[1]), static_cast<unsigned long long>(digest[0]));

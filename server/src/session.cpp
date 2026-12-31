@@ -278,7 +278,8 @@ std::unique_ptr<ServerSession> ServerSession::start(SessionSettings settings, st
             const auto file = signalling::load_signalling_file(route.vfs(), route.route_path(), wrong);
             const auto edits = file ? file->edits : signalling::AuthorEdits{};
             const auto places = signalling::signal_places(assets::signal_objects(route.vfs(), route.route_path(), signalling::signal_tiles(edits)));
-            s.signalling_route_ = SignallingRouteHost::start(game, route.network(), route.signals(), route.route_database(), settings.route, settings.data, why, lines, &route.line(), &route.level_crossings(), route.speed_limit(), &corrections, {.author = &edits, .places = &places});
+            s.signalling_route_ = SignallingRouteHost::start(game, route.network(), route.signals(), route.route_database(), settings.route, settings.data, why, lines, &route.line(), &route.level_crossings(), route.speed_limit(), &corrections,
+                                                               {.author = &edits, .places = &places, .side_tracks = signalling::side_tracks_coded(file ? &*file : nullptr)});
             if (!s.signalling_route_) lines.push_back(std::string(tr("error: ")) + why + tr("; the server runs without the interlocking"));
             else {
                 if (file) {

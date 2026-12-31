@@ -249,6 +249,7 @@ Value enc(Ctx& c, const ObjectRef& r) {
     case ObjectRef::train: return canon::text("train:" + std::to_string(r.id));
     case ObjectRef::instance: return canon::text("instance:" + std::to_string(r.id));
     case ObjectRef::road: return canon::text(r.id < c.in.road_crossings.size() ? "road:" + std::to_string(r.id) : std::string());
+    case ObjectRef::ban: return canon::text(r.id < c.in.author.bans.size() ? "ban:" + std::to_string(r.id) : std::string());
     default: return canon::text({});
     }
 }
@@ -371,6 +372,10 @@ void dec(Ctx& c, const Value& v, ObjectRef& out) {
         const auto id = road_of(key, c.in);
         found = id != RoadId::none;
         if (found) out = ref(id);
+    } else if (kind == "ban") {
+        const auto n = !key.empty() && key.size() < 9 && key.find_first_not_of("0123456789") == std::string::npos ? std::strtoul(key.c_str(), nullptr, 10) : c.in.author.bans.size();
+        found = n < c.in.author.bans.size();
+        if (found) out = ref(static_cast<BanId>(n));
     } else if (kind == "train" || kind == "instance") {
         out.kind = kind == "train" ? ObjectRef::train : ObjectRef::instance;
         out.id = std::strtoull(key.c_str(), nullptr, 10);

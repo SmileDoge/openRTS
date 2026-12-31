@@ -773,6 +773,11 @@ void Desk::click(const diagram::Pick& pick) {
             } else if (lead(end)) {
                 return;
             }
+            // Its author has switched it off (Infrastructure::author).
+            if (const auto off = in.switched_off_between(pending_.start, end.signal, end.section, kind); off != sg::RouteId::none) {
+                notice_ = Notice{tr("No such route:"), describe(sg::Reason{sg::ReasonCode::route_off, sg::ref(off)}, in, &client_.state()), Tone::warn, {}, time_ + 5.0};
+                return;
+            }
             // That end has a way, but not over the button pressed.
             if (!pending_.through.empty() && (find_route(in, pending_.start, end, kind) || (compound() && !sg::find_chains(in, pending_.start, end.signal, end.section, 1).empty()))) {
                 notice_ = Notice{tr("No such route:"), trf("no route from %s to %s", start_name().c_str(), pick.key.c_str()), Tone::warn, {}, time_ + 5.0};

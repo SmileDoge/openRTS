@@ -228,9 +228,17 @@ const Route* World::Impl::find_route(SignalId start, const RouteEnd& end, RouteK
 
 const Route* World::Impl::find_route(const SetRoute& c) const {
     if (c.route == RouteId::none) return find_route(c.start, c.end, c.kind);
-    if (ix(c.route) >= in.table_routes()) return nullptr;
+    if (ix(c.route) >= in.table_routes() || in.switched_off(c.route)) return nullptr;
     const auto& r = in.at(c.route);
     return r.start == c.start && r.kind == c.kind ? &r : nullptr;
+}
+
+Reason World::Impl::not_found(const SignalId start, const RouteEnd& end, const RouteKind kind, const RouteId route) const {
+    const auto off = route == RouteId::none ? in.switched_off_between(start, end.signal, end.section, kind) : in.switched_off(route) ? route : RouteId::none;
+    if (off != RouteId::none) return reason(ReasonCode::route_off, ref(off));
+    // (A request that names nothing, off a wire, gets a reason about no object.)
+    return reason(ReasonCode::no_path, start == SignalId::none ? ObjectRef{} : ref(start),
+                  end.signal != SignalId::none ? ref(end.signal) : end.section != SectionId::none ? ref(end.section) : ObjectRef{});
 }
 
 void World::Impl::check_chain(const std::span<const RouteId> chain, const std::span<const RouteInstanceId> selves,
@@ -634,9 +642,7 @@ void World::Impl::conditions(const Command& command, std::vector<Reason>& reason
                 }
                 const auto* r = find_route(c);
                 if (!r) {
-                    reasons.push_back(reason(ReasonCode::no_path, c.start == SignalId::none ? ObjectRef{} : ref(c.start),
-                                             c.end.signal != SignalId::none ? ref(c.end.signal)
-                                             : c.end.section != SectionId::none ? ref(c.end.section) : ObjectRef{}));
+                    reasons.push_back(not_found(c.start, c.end, c.kind, c.route));
                     return;
                 }
                 // The same route asked again while its instance waits in the queue (rules 3; the testers,
@@ -742,9 +748,7 @@ void World::Impl::conditions(const Command& command, std::vector<Reason>& reason
                 }
                 const auto* r = find_route(c.signal, c.end, RouteKind::train);
                 if (!r) {
-                    reasons.push_back(reason(ReasonCode::no_path, c.signal == SignalId::none ? ObjectRef{} : ref(c.signal),
-                                             c.end.signal != SignalId::none ? ref(c.end.signal)
-                                             : c.end.section != SectionId::none ? ref(c.end.section) : ObjectRef{}));
+                    reasons.push_back(not_found(c.signal, c.end, RouteKind::train));
                     return;
                 }
                 // Rules 16: a mast with no lunar-white lens has nothing to show the invitation by (an

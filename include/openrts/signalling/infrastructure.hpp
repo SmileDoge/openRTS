@@ -33,6 +33,7 @@ enum class SignalId : std::uint32_t { none = 0xFFFFFFFFu };
 enum class RouteId : std::uint32_t { none = 0xFFFFFFFFu };
 enum class VariantId : std::uint32_t { none = 0xFFFFFFFFu };
 enum class RoadId : std::uint32_t { none = 0xFFFFFFFFu };
+enum class BanId : std::uint32_t { none = 0xFFFFFFFFu };
 enum class StationId : std::uint16_t { none = 0xFFFFu };
 enum class StretchId : std::uint16_t { none = 0xFFFFu };
 enum class TrainId : std::uint64_t { none = 0 };
@@ -371,6 +372,49 @@ struct RouteBeside {
     bool toward_minus = false;
 };
 
+// What the map's author set over what is derived of it (signalling_file.hpp, AuthorEdits; author_rules.hpp puts it here):
+// of single routes and tracks, and his bans. Nothing of it changes the line: the routes, their numbers and the hash are
+// those of the line without it.
+struct AuthorRules {
+    struct OfRoute {
+        RouteId route = RouteId::none;
+        bool off = false;           // nobody can set it: it stands in the table for its number alone
+        std::int32_t speed_kmh = 0; // not faster past its signal, whatever the lights allow; 0: he does not say
+        std::vector<SwitchSetting> add; // flank switches of his own (RouteGuard)
+        std::vector<SwitchId> remove;   // ... and those found that are none
+    };
+    // For whom a station's track is.
+    enum Use : std::uint8_t { freight = 1, passenger = 2, suburban = 4, shunting = 8 };
+    struct OfTrack {
+        SectionId section = SectionId::none;
+        std::uint8_t use = 0; // of Use
+    };
+    // «Do not open, if …»: a signal of a station does not open while all of it is so. It can only forbid: the
+    // interlocking asks it beside its own conditions (conditions.hpp, to_open), never in place of one; an open signal
+    // is not closed by it, and nothing is let go by it.
+    struct When {
+        enum class What : std::uint8_t { occupied, position, route_set, direction };
+        What what = What::occupied;
+        SectionId section = SectionId::none; // `occupied`: it is not known to be free
+        SwitchId sw = SwitchId::none;        // `position`: it lies so, or it is not known how it lies
+        bool minus = false;
+        RouteId route = RouteId::none;         // `route_set`: from the moment its switches go to its release
+        StretchId stretch = StretchId::none; // `direction`: that track is set the way `dir`, or is being turned
+        std::uint8_t track = 0;
+        std::int8_t dir = +1;
+    };
+    struct Ban {
+        SignalId signal = SignalId::none;
+        RouteId route = RouteId::none; // by this route alone; none: by any from the signal
+        std::vector<When> when;
+        std::string text; // why, in the author's words: the reason everybody is told
+    };
+    std::vector<OfRoute> routes; // by the route
+    std::vector<OfTrack> tracks; // by the section
+    std::vector<Ban> bans;
+    [[nodiscard]] bool empty() const noexcept { return routes.empty() && tracks.empty() && bans.empty(); }
+};
+
 struct Infrastructure {
     std::vector<Node> nodes;
     std::vector<Edge> edges;
@@ -401,6 +445,9 @@ struct Infrastructure {
     // that two blocks past it are free and no more. Only the lights hang on it, so it is not in the hash. A real route's:
     // only with RouteBuildOptions::four_aspects, else none.
     std::vector<SignalId> four_aspect;
+    // Its author's own: not in the hash either, a program before level 13 (session.hpp) does not read it and is told of
+    // the refusals in older words.
+    AuthorRules author;
     std::vector<VariantPoint> variants; // by station, each station's from В1; from the routes, not in the hash
 
     [[nodiscard]] const Section& at(SectionId id) const { return sections[ix(id)]; }
@@ -443,7 +490,7 @@ struct Infrastructure {
     void find_turns();
 
     // The routes that start at a signal, in the table's order (the main way between two ends
-    // before its variants).
+    // before its variants). One its author has switched off is not among them, nor is it found by find_route().
     [[nodiscard]] std::span<const RouteId> routes_from(SignalId start) const;
     // The route a dispatcher means by a start and an end (a signal or a section; the other none):
     // of several ways the main one, with the fewest switches on the minus. Null when there is none.
@@ -472,6 +519,21 @@ struct Infrastructure {
     [[nodiscard]] std::uint32_t diverging_of(const Route& route) const;
     // Sets road_crossings on an infrastructure finished already: they change neither its routes nor its hash.
     void set_road_crossings(std::vector<RoadCrossing> crossings);
+    // ... and its author's rules, which change what is found by the routes (routes_from, guards_of) but not them.
+    void set_author(AuthorRules rules);
+    // What its author said of a route; null: nothing.
+    [[nodiscard]] const AuthorRules::OfRoute* author_of(RouteId id) const;
+    [[nodiscard]] bool switched_off(const RouteId id) const {
+        const auto* of = author_of(id);
+        return of && of->off;
+    }
+    // The route between two ends where find_route() finds none for its author has switched it off; none: there is no such.
+    [[nodiscard]] RouteId switched_off_between(SignalId start, SignalId end_signal, SectionId end_section, RouteKind kind) const;
+    // The flank switches found for a route by the track alone, whatever its author has added and taken off.
+    [[nodiscard]] std::span<const RouteGuard> guards_found(RouteId id) const;
+    // His bans on the signal's opening by this route, in the order of AuthorRules::bans.
+    [[nodiscard]] std::span<const BanId> bans_of(RouteId id) const;
+    [[nodiscard]] const AuthorRules::Ban& at(const BanId id) const { return author.bans[ix(id)]; }
 
     // Fills the lookups and the hash; the builder calls it last.
     void finish();
@@ -481,6 +543,8 @@ private:
     void find_roads();
     void find_guards(); // flanks.cpp
     void find_beside();
+    void index_routes(); // routes_from_, routes_by_start_
+    void find_bans();
     std::map<std::string, std::uint32_t, std::less<>> section_keys_, switch_keys_, signal_keys_, route_keys_, station_keys_,
         stretch_keys_;
     std::map<std::uint64_t, SignalId> signals_at_;
@@ -491,6 +555,8 @@ private:
     std::vector<std::vector<RouteGuard>> guards_of_;      // by route; empty: the line has no trap switches
     std::vector<bool> guard_;                             // by switch
     std::vector<std::vector<RouteBeside>> beside_of_;     // by route; empty: every joint clears
+    std::map<RouteId, std::vector<RouteGuard>> guards_found_; // of the routes whose author has a word on them
+    std::vector<std::vector<BanId>> bans_of_;             // by route; empty: there are none
 };
 
 // The route's signal shows two yellows for it (the upper one flashing with the next signal open): a

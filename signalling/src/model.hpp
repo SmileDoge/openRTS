@@ -114,6 +114,8 @@ struct World::Impl {
     void check(const Route& route, bool invitation, RouteInstanceId self, std::vector<Reason>& reasons) const;
     [[nodiscard]] const Route* find_route(SignalId start, const RouteEnd& end, RouteKind kind) const;
     [[nodiscard]] const Route* find_route(const SetRoute& request) const; // by its way's own number when it names one
+    // Why it finds none: there is no such way, or the map's author has switched it off.
+    [[nodiscard]] Reason not_found(SignalId start, const RouteEnd& end, RouteKind kind, RouteId route = RouteId::none) const;
     // The routes of a compound one: those it names, else the best way with nothing against it (or the best
     // one, when each has something); `reasons`: what is against it, each with its route. Empty: there is none.
     [[nodiscard]] RouteChain find_chain(const SetRoute& request, std::vector<Reason>& reasons) const;

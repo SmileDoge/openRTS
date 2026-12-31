@@ -859,12 +859,7 @@ World::Preview World::preview(const SetRoute& request) const {
     }
     const auto* route = impl_->find_route(request);
     if (!route) {
-        // A request that names nothing (off a wire) gets a reason about no object.
-        p.reasons.push_back(Reason{ReasonCode::no_path, request.start != SignalId::none ? ref(request.start) : ObjectRef{},
-                                   request.end.signal != SignalId::none    ? ref(request.end.signal)
-                                   : request.end.section != SectionId::none ? ref(request.end.section)
-                                                                            : ObjectRef{},
-                                   -1, false});
+        p.reasons.push_back(impl_->not_found(request.start, request.end, request.kind, request.route));
         return p;
     }
     p.route = static_cast<RouteId>(route - impl_->in.routes.data());

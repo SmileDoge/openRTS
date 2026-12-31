@@ -13,6 +13,7 @@
 // and the diagrams' builder, which openrts_signalling itself does not.
 
 #include <openrts/diagram/builder.hpp>
+#include <openrts/signalling/author_rules.hpp>
 #include <openrts/signalling/derive_stations.hpp>
 #include <openrts/signalling/route_corrections.hpp>
 #include <openrts/signalling/route_crossings.hpp>
@@ -61,6 +62,7 @@ struct AuthorReport {
     };
     std::vector<Signal> signals;           // by RouteTrack::signals; empty where nobody asked (LineExtras)
     std::vector<SignalKey> signals_gone;   // the author's that stand on the track no more
+    std::vector<AuthorProblem> problems;   // of his routes, tracks and bans (author_rules.hpp); the rest is Infrastructure::author
 };
 
 struct RouteLine {
@@ -98,11 +100,12 @@ struct RouteLineResult {
 struct LineExtras {
     const AuthorEdits* author = nullptr;   // his file's edits
     const SignalPlaces* places = nullptr;  // where the signals of `author` are found by; without them no signal of his is
+    bool side_tracks = false;              // the file's `coding.side_tracks`
     // The stations' diagrams drawn before, by the station's key (DerivedStation::key): one that is still the same station is
     // taken from there. Drawing is nine tenths of the whole work, up to 20 s for one big station.
     const std::map<std::string, std::shared_ptr<const RouteLine::Diagram>>* drawn = nullptr;
     // Off: no other diagram is drawn (draw_station does it when one is looked at). Their switches have their TDB numbers
-    // meanwhile; the routes are the same.
+    // meanwhile; the routes are the same. Those whose switches `author` names are drawn all the same.
     bool draw = true;
     const std::atomic<bool>* cancel = nullptr; // set: the work ends at the next step (RouteLineResult::cancelled)
 };

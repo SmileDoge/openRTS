@@ -82,7 +82,7 @@ std::vector<RouteChain> find_chains(const Infrastructure& in, const SignalId sta
         std::vector<SignalId> reached;
         for (const auto id : table) {
             const auto& r = in.at(id);
-            if (r.kind != RouteKind::train || left.contains(r.start)) continue;
+            if (r.kind != RouteKind::train || left.contains(r.start) || in.switched_off(id)) continue;
             const auto at = n == 1 ? left.end() : left.find(goes_on(in, r));
             if (n == 1 ? r.ends_at(end_signal, end_section) : at != left.end() && at->second == n - 1) reached.push_back(r.start);
         }
@@ -123,7 +123,7 @@ bool is_chain(const Infrastructure& in, const std::span<const RouteId> chain, co
     if (chain.size() < 2 || chain.size() > chain_limit) return false;
     auto from = start;
     for (std::size_t i = 0; i < chain.size(); ++i) {
-        if (chain[i] == RouteId::none || ix(chain[i]) >= in.table_routes()) return false;
+        if (chain[i] == RouteId::none || ix(chain[i]) >= in.table_routes() || in.switched_off(chain[i])) return false;
         const auto& r = in.at(chain[i]);
         if (r.kind != RouteKind::train || from == SignalId::none || r.start != from || !fits(in, chain.first(i), chain[i])) return false;
         from = goes_on(in, r);

@@ -78,6 +78,7 @@ std::string SignallingBuild::start(const TrackFrame& frame, TrackBuilt& track, S
         project::SceneSignalUnits units;
         std::shared_ptr<const project::RouteSignalUnits> original;
         sg::AuthorEdits edits;
+        bool side_tracks = false;
         std::vector<formats::WorldObjectPlacement> signals, crossings;
         std::vector<scene::ObjectId> who; // by `signals`
         std::set<std::uint32_t> back;     // the items of heads for the trains the other way
@@ -93,6 +94,7 @@ std::string SignallingBuild::start(const TrackFrame& frame, TrackBuilt& track, S
                                       .units = project::scene_signal_units(*scene, *built),
                                       .original = track.signal_units(frame),
                                       .edits = data.edits(),
+                                      .side_tracks = data.side_tracks(),
                                       .config = std::move(config),
                                       .scripts = {},
                                       .vfs = frame.bridge && frame.bridge->vfs ? frame.bridge->vfs() : nullptr,
@@ -161,11 +163,14 @@ std::string SignallingBuild::start(const TrackFrame& frame, TrackBuilt& track, S
             const auto* lamps = in->config && in->config->ok() ? in->config.get() : nullptr;
             const auto line = [&] {
                 auto made = sg::build_route_line(*r.network, database, {}, {}, lamps, nullptr, &in->crossings, 0.0f, corrections,
-                                                 {.author = &in->edits, .places = &places, .drawn = &out.drawn, .draw = false, .cancel = &told->cancel});
+                                                 {.author = &in->edits, .places = &places, .side_tracks = in->side_tracks, .drawn = &out.drawn, .draw = false, .cancel = &told->cancel});
                 r.line = made.line;
                 r.error = made.error;
                 if (made.questions) r.questions = *made.questions;
                 r.cancelled = made.cancelled;
+                // Those drawn on the way (a station whose switches an edit names) are kept too.
+                for (std::size_t i = 0; made.ok() && i < r.line->diagrams.size(); ++i)
+                    if (r.line->diagrams[i].made && !r.line->reused[i]) out.drawn[r.line->stations.stations[i].key] = std::make_shared<const sg::RouteLine::Diagram>(r.line->diagrams[i]);
                 return made.ok();
             };
             if (!line()) return out;
@@ -173,7 +178,7 @@ std::string SignallingBuild::start(const TrackFrame& frame, TrackBuilt& track, S
             const auto& stations = r.line->stations.stations;
             const auto at = static_cast<std::size_t>(std::find_if(stations.begin(), stations.end(), [&](const auto& s) { return s.key == in->station; }) - stations.begin());
             if (!in->station.empty() && at < stations.size()) {
-                if (!r.line->reused[at]) {
+                if (!r.line->reused[at] && !r.line->diagrams[at].made) {
                     told->step = 2;
                     auto drawn = std::make_shared<const sg::RouteLine::Diagram>(sg::draw_station(*r.line, at, {}, &told->cancel));
                     if (stopped()) return out;

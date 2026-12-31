@@ -73,8 +73,11 @@ std::vector<FlankEnd> flank_walk(const Infrastructure& in, const SwitchId at, co
 
 void Infrastructure::find_guards() {
     guards_of_.clear();
+    guards_found_.clear();
     guard_.clear();
-    if (std::none_of(switches.begin(), switches.end(), [](const Switch& w) { return w.trap; })) return;
+    // The author's own (AuthorRules::OfRoute) after those found.
+    const bool said = std::any_of(author.routes.begin(), author.routes.end(), [](const auto& r) { return !r.add.empty() || !r.remove.empty(); });
+    if (!said && std::none_of(switches.begin(), switches.end(), [](const Switch& w) { return w.trap; })) return;
     guards_of_.assign(routes.size(), {});
     guard_.assign(switches.size(), false);
     // By a switch and the way of it another track joins by: the trap switches that track is come onto through.
@@ -83,7 +86,7 @@ void Infrastructure::find_guards() {
         for (const bool minus : {false, true})
             for (const auto& end : flank_walk(*this, static_cast<SwitchId>(i), minus))
                 if (end.kind == FlankKind::trap) traps[{static_cast<SwitchId>(i), minus}].push_back(end.sw);
-    if (traps.empty()) return;
+    if (traps.empty() && !said) return;
     for (std::size_t i = 0; i < routes.size(); ++i) {
         const auto& r = routes[i];
         const auto on_way = [&](const SwitchId sw) { return std::any_of(r.switches.begin(), r.switches.end(), [&](const SwitchSetting& w) { return w.sw == sw; }); };
@@ -105,6 +108,41 @@ void Infrastructure::find_guards() {
                 }
         }
     }
+    if (!said) return;
+    for (const auto& of : author.routes) {
+        if (ix(of.route) >= routes.size() || (of.add.empty() && of.remove.empty())) continue;
+        const auto& r = routes[ix(of.route)];
+        auto& list = guards_of_[ix(of.route)];
+        guards_found_[of.route] = list;
+        const auto both = [&](const SwitchId sw, const auto& each) { // a crossover's two are thrown as one
+            each(sw);
+            if (switches[ix(sw)].pair != SwitchId::none) each(switches[ix(sw)].pair);
+        };
+        for (const auto one : of.remove) both(one, [&](const SwitchId sw) { std::erase_if(list, [&](const RouteGuard& g) { return g.sw == sw; }); });
+        for (const auto& one : of.add)
+            both(one.sw, [&](const SwitchId sw) {
+                if (std::any_of(r.switches.begin(), r.switches.end(), [&](const SwitchSetting& w) { return w.sw == sw; })) return; // the route's own
+                std::erase_if(list, [&](const RouteGuard& g) { return g.sw == sw; });
+                // Held till the last switch of the way it keeps others from is let go; one that keeps nobody from any, to the route's end.
+                std::uint32_t k = static_cast<std::uint32_t>(r.sections.empty() ? 0 : r.sections.size() - 1), found = 0;
+                bool any = false;
+                for (const auto& w : r.switches) {
+                    const auto place = std::find(r.sections.begin(), r.sections.end(), switches[ix(w.sw)].section);
+                    if (w.flank || place == r.sections.end()) continue;
+                    for (const auto& end : flank_walk(*this, w.sw, !w.minus))
+                        if (end.sw == sw) found = std::max(found, static_cast<std::uint32_t>(place - r.sections.begin())), any = true;
+                }
+                list.push_back({sw, one.minus, any ? found : k});
+            });
+    }
+    for (std::size_t i = 0; i < guard_.size(); ++i) guard_[i] = false;
+    for (const auto& list : guards_of_)
+        for (const auto& g : list) guard_[ix(g.sw)] = true;
+}
+
+std::span<const RouteGuard> Infrastructure::guards_found(const RouteId id) const {
+    const auto it = guards_found_.find(id);
+    return it != guards_found_.end() ? std::span<const RouteGuard>(it->second) : guards_of(id);
 }
 
 std::span<const RouteGuard> Infrastructure::guards_of(const RouteId id) const {

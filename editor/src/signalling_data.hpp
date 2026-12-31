@@ -33,6 +33,11 @@ public:
     [[nodiscard]] const std::string& problem() const noexcept { return problem_; }
     [[nodiscard]] bool active() const noexcept { return world_ != nullptr && !root_.empty(); }
 
+    // The file's own, not edited here: `coding.side_tracks` (what a track is coded by without an edit), `aspects`.
+    [[nodiscard]] bool side_tracks() const noexcept { return side_tracks_; }
+    [[nodiscard]] const std::string& aspects() const noexcept { return aspects_; }
+    // What is said of that table (signalling_file.hpp, aspect_notes); empty: the file names none.
+    [[nodiscard]] const std::vector<std::string>& aspect_notes() const noexcept { return aspect_notes_; }
     // As the file has them, the signals by where they stand now.
     [[nodiscard]] signalling::AuthorEdits edits();
     // One step of the undo ("": done, else why not); nothing when nothing changes.
@@ -60,8 +65,7 @@ private:
         };
         std::map<scene::ObjectId, Signal> signals;
         std::map<signalling::SignalKey, signalling::AuthorEdits::Functions> gone; // no object of the scene stands there
-        std::map<std::string, signalling::AuthorEdits::Stretch> stretches;
-        std::vector<std::string> hidden_doubts;
+        signalling::AuthorEdits rest; // the others hold to names: no signals here
     };
     void read();
     [[nodiscard]] Edits held(const signalling::AuthorEdits& edits);
@@ -74,6 +78,9 @@ private:
     std::string saved_; // the file's text ("" none)
     signalling::AuthorEdits saved_edits_;
     std::string problem_;
+    bool side_tracks_ = false;
+    std::string aspects_;
+    std::vector<std::string> aspect_notes_;
     Edits edits_;
     std::uint64_t revision_ = 0;
     // unsaved()'s answer, for these revisions.

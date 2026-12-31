@@ -106,6 +106,7 @@ private:
         std::vector<std::uint32_t> heads;
         std::vector<std::pair<std::uint32_t, simulation::UnitMode>> modes; // its units' before, given back with it
         std::optional<signalling::Aspect> shown;
+        std::int32_t limit = 0; // the cab's, km/h, of the map's author: past an open signal by the route set (AuthorRules); 0 none
     };
     struct Border {
         signalling::SignalId id = signalling::SignalId::none;
@@ -117,6 +118,8 @@ private:
     [[nodiscard]] const signalling::Infrastructure& in() const { return world_.infrastructure(); }
     void rebuild();
     void show_all();
+    // The author's speed of the train route open from a signal now; 0: he has none.
+    [[nodiscard]] std::int32_t limit_of(signalling::SignalId signal) const;
 
     const signalling::World& world_;
     simulation::SignalSystem& signals_;

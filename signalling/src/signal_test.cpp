@@ -35,7 +35,7 @@ constexpr std::uint32_t gone = 0xFFFFFFFFu;
 
 // By an object's number in the whole line: its number in the piece, or gone.
 struct Places {
-    std::vector<std::uint32_t> nodes, edges, sections, switches, signals, routes, stations, stretches, roads;
+    std::vector<std::uint32_t> nodes, edges, sections, switches, signals, routes, stations, stretches, roads, bans;
 };
 
 template <class Id> [[nodiscard]] Id moved(const std::vector<std::uint32_t>& to, const Id id) {
@@ -279,8 +279,46 @@ struct Piece {
         if (const DividedReception there{moved(to.signals, d.signal), moved(to.sections, d.part)}; there.signal != SignalId::none && there.part != SectionId::none)
             out.three_yellows.push_back(there);
     out.through = moved_all(to.signals, in.through);
+    out.four_aspect = moved_all(to.signals, in.four_aspect);
+    for (auto j : in.tight) {
+        j.sw = moved(to.switches, j.sw);
+        j.section = moved(to.sections, j.section);
+        j.edge = moved_number(to.edges, j.edge);
+        if (j.sw != SwitchId::none && j.section != SectionId::none && j.edge != no_edge) out.tight.push_back(j);
+    }
     for (const auto& t : in.open_tracks)
         if (const auto id = moved(to.sections, t.track); id != SectionId::none) out.open_tracks.push_back({id, t.dir});
+    // The author's rules of what is there; a ban goes with any object of its own that does not.
+    const auto when_there = [&](AuthorRules::When& w) {
+        using What = AuthorRules::When::What;
+        w.section = moved(to.sections, w.section);
+        w.sw = moved(to.switches, w.sw);
+        w.route = moved(to.routes, w.route);
+        w.stretch = moved(to.stretches, w.stretch);
+        return w.what == What::occupied ? w.section != SectionId::none : w.what == What::position ? w.sw != SwitchId::none : w.what == What::route_set ? w.route != RouteId::none : w.stretch != StretchId::none;
+    };
+    AuthorRules rules;
+    for (auto of : in.author.routes) {
+        if ((of.route = moved(to.routes, of.route)) == RouteId::none) continue;
+        std::vector<SwitchSetting> add;
+        for (auto w : of.add)
+            if ((w.sw = moved(to.switches, w.sw)) != SwitchId::none) add.push_back(w);
+        of.add = std::move(add);
+        of.remove = moved_all(to.switches, of.remove);
+        rules.routes.push_back(std::move(of));
+    }
+    for (auto of : in.author.tracks)
+        if ((of.section = moved(to.sections, of.section)) != SectionId::none) rules.tracks.push_back(of);
+    to.bans.assign(in.author.bans.size(), gone);
+    for (std::size_t i = 0; i < in.author.bans.size(); ++i) {
+        auto ban = in.author.bans[i];
+        const bool of_one = ban.route != RouteId::none;
+        ban.signal = moved(to.signals, ban.signal);
+        ban.route = moved(to.routes, ban.route);
+        if (ban.signal == SignalId::none || (of_one && ban.route == RouteId::none) || !std::all_of(ban.when.begin(), ban.when.end(), when_there)) continue;
+        to.bans[i] = static_cast<std::uint32_t>(rules.bans.size());
+        rules.bans.push_back(std::move(ban));
+    }
     out.road_crossings = only(in.road_crossings, to.roads);
     for (auto& road : out.road_crossings) {
         road.station = moved(to.stations, road.station);
@@ -290,6 +328,7 @@ struct Piece {
         road.places = std::move(places);
     }
     out.finish();
+    if (!rules.empty()) out.set_author(std::move(rules));
     return piece;
 }
 
@@ -308,6 +347,7 @@ struct Piece {
     case ObjectRef::station: by(to.stations); break;
     case ObjectRef::stretch: by(to.stretches); break;
     case ObjectRef::road: by(to.roads); break;
+    case ObjectRef::ban: by(to.bans); break;
     default: break;
     }
     return r;

@@ -4,7 +4,8 @@ Built 2026-12-31. A map, or a mod over it, may carry a file that says what
 openRTS cannot derive of the map's signalling by itself. It does two things:
 
 - the **author's edits**: what a signal is for, how the trains of a stretch
-  are kept apart, whether its tracks are one way. The map editor writes them
+  are kept apart, whether its tracks are one way; a route's speed and flank
+  switches, whom a track is for, bans of their own. The map editor writes them
   (`docs/editor.md`, "Signalling"); nobody has to write them by hand;
 - the **zones** where the signals' lights are lit by openRTS's interlocking
   and not by the map's scripts.
@@ -60,6 +61,17 @@ A map without the file works as before, to the bit.
     stretches: {
         "Берёзово — Сосновка": { block: { set: "pab", was: null }, one_way: true },
     },
+    routes: {
+        "Берёзово:Н-3П": { speed: { set: 25, was: 40 }, flank: { add: [{ switch: "7", at: "plus" }] } },
+        "Берёзово:Ч-1П": { way: "1+ 3-", enabled: { set: false, was: true } },
+    },
+    stations: {
+        "Берёзово": { esr: "524001", tracks: { "3": { coded: { set: true, was: false }, use: ["freight", "shunting"] } } },
+    },
+    bans: [
+        { signal: "Берёзово:Н", if: [{ section: "Берёзово:3П" }, { switch: "Берёзово:7", at: "minus" }],
+          text: "На 3 пути грузят вагоны" },
+    ],
     hidden_doubts: ["0,-1#23:nowhere"],
 ```
 
@@ -67,15 +79,43 @@ A map without the file works as before, to the bit.
 | --- | --- |
 | `signals` | by the signal's place in the map's files, `<tile x>,<tile z>#<UiD>`. `functions`: what it is for (`entry`, `route`, `exit`, `block`, `shunting`; the first in this order counts); an empty list: it is not in the signalling |
 | `stretches` | by the stretch's name. `block`: `ab3`, `ab4` automatic block of three and four aspects, `also` by the cab signal alone, `pab` semi-automatic; `one_way`: each track is for one way |
+| `routes` | by the route's key, `<station>:<signal>-<end>`; `way` (its switches as they lie) only where several routes lead between the same ends. `enabled: false`: nobody can set it. `speed`, 5 to 400 km/h: in a zone the cab is told no more than that past the open signal; the lights are not changed. `flank`: `add` flank switches with their position, `remove` those openRTS found |
+| `stations`: `<name>`: `tracks`: `<number>` | `use`: whom the track is for (`freight`, `passenger`, `suburban`, `shunting`), shown and nothing more; `coded`: the codes in its rails, below |
+| `stations`: `<name>`: `esr` | the station's code, for the train papers of the server |
+| `bans` | "do not open, if…", below |
+| `aspects` | a file with a table of aspects beside this one: read and checked, **not used**: every program of a network game has to have the same one |
 | `hidden_doubts` | the questions of the editor its author set aside |
 
 - `was` is what openRTS derived when the edit was made. The map has changed
   since and it derives something else: the edit **is not taken**, the
   server's journal names it, the editor asks which of the two is right. A
   plain value (`one_way: true`) has no `was` and is always taken.
-- `routes`, and `esr` and `use` in `stations`, are read, checked by their form
-  and **have no effect yet**; the server's journal says so.
+- An edit whose route, track or switch the map has no more is not taken
+  either, stays in the file and is a question of the editor.
 - `ab4` and `also` run as an automatic block of three aspects for now.
+
+### Bans
+
+A ban keeps a signal closed while **all** of its `if` is so. The dispatcher is
+told why in the author's words, `text` (one line, up to 200 letters).
+
+| Condition | It is so while |
+| --- | --- |
+| `{ section: "<station>:<section>" }` | the section is occupied |
+| `{ switch: "<station>:<number>", at: "plus" }` (`minus`) | the switch lies so |
+| `{ route: "<route's key>" }` (with `way`) | that route is set |
+| `{ stretch: "<stretch>:<track>", toward: "<station>" }` | the stretch's track runs that way |
+
+- `signal`: by any route of that signal; `route`: by that one alone.
+- **A ban only forbids.** It is asked when a closed signal is to open, beside
+  all the interlocking's own conditions. It opens nothing, unlocks nothing and
+  does not close a signal that is open. The route is set and locked; the signal
+  waits and opens by itself once the ban lets go.
+- The invitation signal is not affected: it is the dispatcher's own
+  responsibility.
+- A ban one of whose conditions names what the map has not is left out whole,
+  as is one that could never let go (the route from the very signal it holds):
+  the journal says so, the editor asks.
 
 ### Which rails have codes
 
@@ -176,7 +216,12 @@ or a stretch is being turned; the answer names what is in the way.
   comments and other sections kept), read, taken, in conflict; the
   questions. `openrts.content.signalling_author`: the same on the installed
   maps.
-- `openrts.signalling_file`: the reading, 25 wrong files, a mod's file over
+- `openrts.signalling_own_rules`: the author's routes, tracks and bans at work:
+  a ban holds, says why and lets go; in 4000 random steps no signal is open
+  with bans that would be closed without them; a route switched off, its speed,
+  its flank switches; the consoles' text. `openrts.content.signalling_own_rules`:
+  edits of every kind on the installed Kuban, the line built again.
+- `openrts.signalling_file`: the reading, 38 wrong files, a mod's file over
   the map's, the zones on the training line.
 - `openrts.content.signalling_zone` (the installed Kuban, by a file made on
   the spot): the borders both ways, the switching and its refusals, a change

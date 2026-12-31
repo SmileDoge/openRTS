@@ -27,6 +27,7 @@
 
 #include <openrts/core/core.hpp>
 #include <openrts/core/json5.hpp>
+#include <openrts/signalling/author.hpp>
 #include <openrts/signalling/review.hpp>
 #include <openrts/signalling/signalling_file.hpp>
 
@@ -274,6 +275,66 @@ void border(const std::filesystem::path& root, const std::filesystem::path& data
     const auto item = in.at(entry).station == sg::StationId::none ? 0u : g.host->line().binding.signal_items[ix(entry)].front();
     error.clear();
     check(!g.game->set_signal(item, formats::SignalAspect::clear_2, error) && !error.empty() && look.key(entry) == "R", "an aspect picked by hand is refused: " + error);
+}
+
+// The map's author: a route slower than its lights let a train go, one switched off, a ban of his own.
+void author(const std::filesystem::path& root, const std::filesystem::path& data) {
+    const std::string reason = "Wagons are loaded there";
+    sg::AuthorEdits edits;
+    std::string slow_key, off_key, track_key;
+    // An exit signal of Титаровка with a track before it: what the ban asks about.
+    const auto exit_of = [](const Ground& g) {
+        for (const auto id : g.in().at(g.in().station("Титаровка")).signals)
+            if (const auto& s = g.in().at(id); s.kind == sg::SignalKind::exit && s.behind != sg::SectionId::none) return id;
+        return sg::SignalId::none;
+    };
+    {
+        Ground g(root, kuban, data / "found");
+        if (!g.ok()) return check(false, "Kuban's interlocking: " + g.error);
+        const auto entry = signal(g, "Ведмидивка:Ч");
+        const auto straight = route(g, entry, [](const sg::Route& r) { return r.kind == sg::RouteKind::train && !r.diverging; });
+        const auto aside = route(g, entry, [](const sg::Route& r) { return r.kind == sg::RouteKind::train && r.diverging; });
+        if (!straight || !aside) return check(false, "it has a route straight on and one aside");
+        sg::set_speed(edits, g.in(), *straight, 15);
+        sg::set_enabled(edits, g.in(), *aside, false);
+        const auto exit = exit_of(g);
+        if (exit == sg::SignalId::none) return check(false, "Титаровка has an exit signal with a track before it");
+        track_key = g.in().at(g.in().at(exit).behind).key;
+        slow_key = g.in().at(*straight).key;
+        off_key = g.in().at(*aside).key;
+        edits.bans.push_back(sg::ban_edit(g.in(), {.signal = entry, .when = {{.what = sg::AuthorRules::When::What::occupied, .section = g.in().section(track_key)}}, .text = reason}));
+    }
+    Ground g(root, kuban, data / "author", edits);
+    if (!g.ok()) return check(false, "Kuban's interlocking: " + g.error);
+    (void)light(g, two_stations, two_tracks);
+    const Look look(g);
+    g.step(3.0);
+    const auto entry = signal(g, "Ведмидивка:Ч");
+    const auto slow = g.in().route(slow_key), off = g.in().route(off_key);
+    if (slow == sg::RouteId::none || off == sg::RouteId::none) return check(false, "his routes are there");
+    const auto speed = [&] {
+        float least = -1.0f;
+        for (const auto item : g.host->line().binding.signal_items[ix(entry)])
+            for (const auto& h : g.signals().heads())
+                if (h.placed && h.track_item == item && h.speed > 0.0f && (least < 0.0f || h.speed < least)) least = h.speed;
+        return least * 3.6f;
+    };
+    check(open(g, slow).has_value() && look.key(entry) == "Y", "his route opens, its light is what it was (" + look.key(entry) + ")");
+    check(speed() > 0.0f && speed() < 15.5f, "past it no faster than he lets: " + std::to_string(speed()));
+    cancel(g);
+    check(look.key(entry) == "R", "cancelled: closed");
+    check(!open(g, off, 5.0).has_value(), "the one switched off does not open");
+    cancel(g);
+    // His ban: the route is set and waits, says why, and opens by itself once it lets go.
+    const auto banned = g.in().section(track_key);
+    const auto train = stand(g, exit_of(g), -60.0, 2011);
+    g.step(1.0);
+    check(train && g.st().sections[ix(banned)].occupancy == sg::Occupancy::occupied, "a train on the track of the ban");
+    check(!open(g, slow, 6.0).has_value() && look.key(entry) == "R" && !g.st().routes.empty(), "his ban holds the signal, the route waits (" + look.key(entry) + ")");
+    std::string error;
+    if (train) check(g.game->remove_train(*train, error), error);
+    g.step(8.0);
+    check(look.key(entry) == "Y", "it lets go: the signal opens (" + look.key(entry) + ")");
 }
 
 // Our block signals before the map's entry signals: a zone of one stretch's tracks and no station; the direction
@@ -790,6 +851,7 @@ int main(int argc, char** argv) {
         }
     }
     border(root, data);
+    author(root, data);
     middle(root, data);
     lamps(root, data);
     every_route(root, data);

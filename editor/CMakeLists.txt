@@ -59,6 +59,8 @@ add_library(openrts_editor STATIC
     src/signalling_data.cpp
     src/signalling_build.cpp
     src/signalling_check.cpp
+    src/signalling_layers.cpp
+    src/signalling_details.cpp
     src/signalling_tools.cpp
     src/track_map_window.cpp
     src/overlays.cpp

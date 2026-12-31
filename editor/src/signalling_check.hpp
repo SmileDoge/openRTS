@@ -6,6 +6,7 @@
 // (server/src/signalling_lights.hpp), the station's diagram is the dispatcher's (diagram/draw.hpp).
 
 #include "signalling_build.hpp"
+#include "signalling_layers.hpp"
 
 #include <openrts/diagram/draw.hpp>
 #include <openrts/editor/host.hpp>
@@ -18,6 +19,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -41,6 +43,8 @@ public:
     // The station tried out (its key, "" none); its stage comes with the next result.
     void choose(const std::string& station);
     void stop() { choose({}); }
+    // The layers drawn over the map and the diagram too; null: none (the plain check).
+    void set_layers(const SignallingLayers* layers) { layers_ = layers; }
     [[nodiscard]] const std::string& station() const noexcept { return station_; }
     [[nodiscard]] bool on() const noexcept { return !station_.empty(); }
     // The line of this station is there: it can be clicked.
@@ -96,7 +100,9 @@ private:
     diagram::Layout layout_;
     diagram::LiveState live_;
     std::map<std::uint32_t, std::vector<diagram::Point>> shapes_; // by the graph's edge
-    diagram::Interaction interaction_;
+    const SignallingLayers* layers_ = nullptr;
+    SignallingGround ground_;
+    std::set<signalling::SectionId> occupied_;
     // The set route on the ground, the station's signals' places.
     std::vector<std::vector<glm::dvec3>> way_;
     struct Mast {

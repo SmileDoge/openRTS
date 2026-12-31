@@ -77,7 +77,7 @@ sim::LineResult open_route(const fs::path& root, const std::string& route, std::
     const auto edits = file ? file->edits : sg::AuthorEdits{};
     const auto places = sg::signal_places(assets::signal_objects(vfs, *path, sg::signal_tiles(edits)));
     auto built = sg::build_route_line(*network, database, {}, {}, lamps.ok() ? &lamps : nullptr, electrification.get(), &crossings,
-                                      definition.ok() ? definition.speed_limit : 0.0f, sg::load_route_corrections(vfs, route), {.author = &edits, .places = &places});
+                                      definition.ok() ? definition.speed_limit : 0.0f, sg::load_route_corrections(vfs, route), {.author = &edits, .places = &places, .side_tracks = sg::side_tracks_coded(file ? &*file : nullptr)});
     if (!built.ok()) {
         out.error = trf("the interlocking on the route: %s", built.error.c_str());
         return out;

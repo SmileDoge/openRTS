@@ -556,7 +556,9 @@ struct Host::Impl {
                 "(raise, lower, smooth, flatten, set_height, noise, ramp, paint a layer, holes), terrain_import lays a heightmap "
                 "(preview, apply, cancel); each one step of the undo, saved with objects_history save. The signalling of the track laid "
                 "(signalling_build, then signalling_questions, signalling_answer, signalling_edit): the stations, the routes and the blocks "
-                "as the server makes them, what openRTS cannot tell by itself; signalling_check sets a route and lights the masts.",
+                "as the server makes them, what openRTS cannot tell by itself; signalling_check sets a route and lights the masts. "
+                "signalling_station shows a station in detail, signalling_rule sets a route's or a track's own values and the author's bans, "
+                "signalling_edits lists all that is set by hand.",
         };
         endpoint = std::make_unique<mcp::Endpoint>(info, mcp.token, mcp.port);
         endpoint->set_post([this](std::function<void()> job) { post(std::move(job)); });

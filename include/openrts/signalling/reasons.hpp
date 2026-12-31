@@ -33,7 +33,7 @@ struct Actor {
 };
 
 struct ObjectRef {
-    enum Kind : std::uint8_t { none, section, sw, signal, route, station, stretch, train, instance, road } kind = none;
+    enum Kind : std::uint8_t { none, section, sw, signal, route, station, stretch, train, instance, road, ban } kind = none;
     std::uint64_t id = 0;
     std::uint8_t track = 0; // a stretch's track
     friend bool operator==(const ObjectRef&, const ObjectRef&) = default;
@@ -44,6 +44,7 @@ struct ObjectRef {
 [[nodiscard]] inline ObjectRef ref(RouteId id) { return {ObjectRef::route, ix(id), 0}; }
 [[nodiscard]] inline ObjectRef ref(StationId id) { return {ObjectRef::station, ix(id), 0}; }
 [[nodiscard]] inline ObjectRef ref(RoadId id) { return {ObjectRef::road, ix(id), 0}; }
+[[nodiscard]] inline ObjectRef ref(BanId id) { return {ObjectRef::ban, ix(id), 0}; }
 [[nodiscard]] inline ObjectRef ref(StretchId id, std::uint8_t track) { return {ObjectRef::stretch, ix(id), track}; }
 
 enum class ReasonCode : std::uint8_t {
@@ -132,6 +133,9 @@ enum class ReasonCode : std::uint8_t {
     flank_no_control, // flank switch %s has no control of its position
     flank_of,         // switch %s is a flank one of route %s: it is kept where it lies
     tight_occupied,   // section %s does not clear switch %s and is occupied
+    // Level 13: what the map's author has said (Infrastructure::author).
+    route_off, // route %s is switched off by the map's author
+    banned,    // signal %s is kept closed by his ban %s: in his words
 };
 
 struct Reason {
@@ -150,6 +154,8 @@ struct State;
 // The reason in the interface's language.
 [[nodiscard]] std::string describe(const Reason& reason, const Infrastructure& infra, const State* state = nullptr);
 [[nodiscard]] std::string describe(const std::vector<Reason>& reasons, const Infrastructure& infra, const State* state = nullptr);
+// A condition of an author's ban: "section 3П is occupied", "switch 7 lies in minus".
+[[nodiscard]] std::string condition_text(const AuthorRules::When& when, const Infrastructure& infra);
 // A span of game time in words: "3 мин", "4 с", "1 мин 30 с".
 [[nodiscard]] std::string span_text(std::int64_t ticks);
 // A game moment as a clock: "12:42:07" (start_s: the game's clock at tick 0).

@@ -490,6 +490,109 @@ int main(int argc, char** argv) {
         shot(h, "6_inspektor", {{1280.0f, 720.0f}, {1920.0f, 1080.0f}, {2560.0f, 1440.0f}});
     }
 
+    // The station in detail: its routes, tracks, what its signals show; the edits of each kind, one step of the undo each.
+    const auto detail = [&](const std::string& more) { return h.make("signalling_station", R"({"station":"Берёзово")" + (more.empty() ? "" : "," + more) + "}"); };
+    const auto rule = [&](const std::string& what) { return h.make("signalling_rule", R"({"station":"Берёзово",)" + what + "}"); };
+    const std::string to_side = "Н → 2П", to_main = "Н → 1П";
+    auto detailed = detail("");
+    check(detailed.number("count") >= 8.0 && detailed.list("routes").size() == static_cast<std::size_t>(detailed.number("count")), "its routes: " + detailed.text);
+    check(detail(R"("find":"Н → 2")").number("count") == 1.0 && detail(R"("find":"ничего такого")").number("count") == 0.0, "found by the words");
+    check(detail(R"("limit":2,"offset":1)").list("routes").size() == 2, "a page of them");
+    shot(h, "8_podrobno", {{1280.0f, 720.0f}, {1920.0f, 1080.0f}, {2560.0f, 1440.0f}});
+    auto route = detail(R"("route":")" + to_side + "\"");
+    const auto speed_found = route.number("speed_found");
+    camera.reset();
+    detail(R"("go_to":true,"route":")" + to_side + "\"");
+    check(camera.has_value(), "the camera is taken to a route");
+    check(route.string("name") == to_side && !route.list("sections").empty() && !route.list("not_together").empty() && !route.find_true("by_hand"), "one in full: " + route.text);
+    shot(h, "8_marshrut", {{1280.0f, 720.0f}, {1920.0f, 1080.0f}, {2560.0f, 1440.0f}});
+    detail(R"("page":"tracks")");
+    shot(h, "8_puti", {{1280.0f, 720.0f}, {1920.0f, 1080.0f}, {2560.0f, 1440.0f}});
+    auto shows = detail(R"("page":"aspects")");
+    check(!shows.list("signals").empty() && shows.list("lamps_missing").size() == 1, "what its signals show: " + shows.text);
+    shot(h, "8_pokazaniya", {{1280.0f, 720.0f}, {1920.0f, 1080.0f}, {2560.0f, 1440.0f}});
+    detail(R"("page":"bans")");
+    shot(h, "8_zapretov_net", {{1280.0f, 720.0f}, {1920.0f, 1080.0f}});
+
+    route = rule(R"("route":")" + to_side + R"(","speed":25)");
+    check(route.number("speed") == 25.0 && route.number("speed_found") == speed_found && route.find_true("by_hand"), "its speed by hand: " + route.text);
+    history("undo");
+    check(!detail(R"("route":")" + to_side + "\"").find_true("by_hand"), "undone");
+    history("redo");
+    route = rule(R"("route":")" + to_main + R"(","enabled":false)");
+    check(!route.find_true("enabled"), "switched off: " + route.text);
+    check(h.ask("signalling_rule", R"({"station":"Берёзово","route":"Н → 9П","enabled":false})").error, "no such route: refused");
+    {
+        // A flank switch of its own: the other end's points, in minus.
+        std::string other, why;
+        const auto areas = detail(R"("page":"tracks")");
+        for (const auto& s : areas.list("sections"))
+            if (const auto* list = s.find("switches"))
+                for (const auto& w : list->items) {
+                    const auto said = h.ask("signalling_rule", R"({"station":"Берёзово","route":")" + to_side + R"(","flank":")" + w.string + R"(","at":"minus"})");
+                    if (!said.error) other = w.string, route = said;
+                    else why += said.text + "; ";
+                }
+        check(!other.empty() && route.list("flank").size() == 1 && route.list("flank")[0].string == other + "-", "a flank switch by hand: " + why + route.text);
+    }
+    auto track = rule(R"("track":"2","use":["freight","shunting"],"coded":"yes")");
+    check(track.list("use").size() == 2 && track.find_true("coded") && track.find_true("by_hand"), "whom the track is for, its codes: " + track.text);
+    check(h.ask("signalling_rule", R"({"station":"Берёзово","ban":{"signal":"Берёзово:Н","if":[{"section":"Берёзово:НЕТ"}],"text":"Причина"}})").error, "a ban of what there is not is refused");
+    check(h.ask("signalling_rule", R"({"station":"Берёзово","ban":{"signal":"Берёзово:Н","if":[{"section":"Берёзово:2П"}]}})").error, "a ban with no reason is refused");
+    const std::string reason = "На втором пути стоят вагоны";
+    auto bans = rule(R"("ban":{"signal":"Берёзово:Н","if":[{"section":"Берёзово:2П"}],"text":")" + reason + "\"}");
+    check(bans.list("bans").size() == 1 && string_in(bans.list("bans")[0], "text") == reason && !bans.list("bans")[0].find("problem"), "a ban: " + bans.text);
+    bans = rule(R"("ban_number":0,"ban":{"route":"Берёзово:Н-2П","if":[{"route":"Берёзово:Ч-1П"},{"section":"Берёзово:1П"}],"text":")" + reason + "\"}");
+    if (bans.list("bans").empty() || bans.list("bans")[0].find("problem")) std::cout << bans.text << "\n";
+    history("undo");
+    detail(R"("page":"bans")");
+    shot(h, "9_zaprety", {{1280.0f, 720.0f}, {1920.0f, 1080.0f}, {2560.0f, 1440.0f}});
+    if (!pictures.empty()) {
+        detail(R"("ban_form":0)");
+        shot(h, "9_zapret_forma", {{1280.0f, 720.0f}, {1920.0f, 1080.0f}, {2560.0f, 1440.0f}});
+        // The window by itself, as large as a second screen gives it: the diagram and its layers.
+        h.make("signalling_station", R"({"close":true})");
+        ImGui::DockContextQueueUndockWindow(ImGui::GetCurrentContext(), window());
+        h.e->step(2);
+        const auto large = [&](const std::string& what, const std::string& name) {
+            detail(what);
+            for (const auto size : {ImVec2{1920.0f, 1080.0f}, ImVec2{2560.0f, 1440.0f}}) {
+                h.e->display = size;
+                h.e->step(2);
+                ImGui::SetWindowPos(window(), {size.x * 0.08f, size.y * 0.1f});
+                ImGui::SetWindowSize(window(), {size.x * 0.8f, size.y * 0.8f});
+                shot(h, name, {size});
+            }
+        };
+        large(R"("sections":true,"route":")" + to_side + "\"", "10_bolshoe_marshrut");
+        large(R"("sections":true,"page":"tracks","track":"2П")", "10_bolshoe_put");
+        large(R"("ban_form":-1)", "10_bolshoe_zapret");
+        large(R"("page":"aspects")", "10_bolshoe_pokazaniya");
+        ImGui::DockBuilderDockWindow("###editor_signalling", ImGui::FindWindowByName("###editor_assets")->DockId);
+        h.e->step(3);
+    }
+    detail(R"("sections":true)");
+    detail(R"("route":")" + to_side + "\"");
+    shot(h, "9_marshrut_vruchnuyu", {{1280.0f, 720.0f}, {1920.0f, 1080.0f}, {2560.0f, 1440.0f}});
+    detail(R"("sections":false,"page":"tracks","track":"2П")");
+    shot(h, "9_put_vruchnuyu", {{1280.0f, 720.0f}, {1920.0f, 1080.0f}, {2560.0f, 1440.0f}});
+    auto by_hand = h.make("signalling_edits", R"({"show":true})");
+    // The stretch, «Н2», two routes, the track, the ban.
+    check(by_hand.number("count") == 6.0, "all that is by hand: " + by_hand.text);
+    std::cout << by_hand.text << "\n";
+    shot(h, "9_vruchnuyu", {{1280.0f, 720.0f}, {1920.0f, 1080.0f}, {2560.0f, 1440.0f}});
+    h.make("signalling_edits", R"({"show":false})");
+    h.make("signalling_station", R"({"close":true})");
+    shot(h, "9_spisok_s_pravkami", {{1280.0f, 720.0f}, {1920.0f, 1080.0f}});
+    // The lights: a route off is refused; the ban says its author's words while the track is taken, and lets go.
+    lights = h.make("signalling_check", R"({"station":"Берёзово","signal":"Н","to":"2П","ahead":2})");
+    check(!lights.string("why").empty() && lights.string("why").find(reason) == std::string::npos, "the ban does not hold with the track free: " + lights.text);
+    {
+        const auto off = h.ask("signalling_check", R"({"station":"Берёзово","signal":"Н","to":"1П"})");
+        check(off.error || off.string("why").find(ui::tr("The route is switched off by the map's author.")) != std::string::npos || off.list("ends").size() < 2, "a route switched off cannot be tried: " + off.text);
+    }
+    h.make("signalling_check", R"({"stop":true})");
+
     // Saved: the project's file; opened again: all of it is there, and the server makes the same line of the built route.
     const auto file = root / "Content" / "signalling.json5";
     check(!fs::exists(file), "nothing is written before a save");
@@ -523,6 +626,15 @@ int main(int argc, char** argv) {
                 check(routes == static_cast<std::size_t>(before.number("routes")), "as many routes as the editor said: " + std::to_string(routes) + ", " + before.text);
                 const auto n2 = in.signal("Берёзово:Н2");
                 check(n2 != signalling::SignalId::none && in.at(n2).kind == signalling::SignalKind::route, "the edit counts there");
+                const auto side = in.route("Берёзово:" + to_side), direct = in.route("Берёзово:" + to_main);
+                const auto find = [&](const std::string& name) {
+                    for (std::size_t i = 0; i < in.routes.size(); ++i)
+                        if (!in.routes[i].beyond_entry && in.routes[i].name == name && in.at(in.routes[i].station).name == "Берёзово") return static_cast<signalling::RouteId>(i);
+                    return signalling::RouteId::none;
+                };
+                const auto side_route = side != signalling::RouteId::none ? side : find(to_side), direct_route = direct != signalling::RouteId::none ? direct : find(to_main);
+                check(side_route != signalling::RouteId::none && direct_route != signalling::RouteId::none && in.switched_off(direct_route) && !in.switched_off(side_route), "the route switched off is so there");
+                check(in.author.bans.size() == 1 && in.author.bans[0].text == reason, "and the ban");
                 check(!made.line->report.stretch_natures.empty() && std::any_of(made.line->report.stretch_natures.begin(), made.line->report.stretch_natures.end(), [](const auto& n) { return n.block_now() == signalling::BlockType::ab4; }), "the stretch's too");
             }
         }
@@ -531,10 +643,60 @@ int main(int argc, char** argv) {
     check(built.number("routes") == before.number("routes") && built.number("questions") == 0.0 && built.number("set_aside") == 1.0, "opened again: the same signalling: " + built.text + " / " + before.text);
     check(edit(masts["Берёзово Н2"]).string("purpose") == "route" && edit(masts["1"]).string("block") == "ab4", "with the edits");
 
+    const auto all_there = [&](const std::string& when) {
+        const auto one = detail(R"("route":")" + to_side + "\""), two = detail(R"("route":")" + to_main + "\"");
+        const auto tracks = detail(R"("page":"tracks")");
+        const auto theirs_now = detail(R"("page":"bans")");
+        h.make("signalling_station", R"({"close":true})");
+        const auto list = tracks.list("sections");
+        const auto second = std::find_if(list.begin(), list.end(), [](const json5::Value& s) { return string_in(s, "track") == "2"; });
+        check(one.number("speed") == 25.0 && one.list("flank").size() == 1 && !two.find_true("enabled"), when + ": the routes' edits: " + one.text + two.text);
+        check(second != list.end() && second->find("use")->items.size() == 2 && second->find("coded")->boolean, when + ": the track's: " + tracks.text);
+        check(theirs_now.list("bans").size() == 1 && !theirs_now.list("bans")[0].find("problem"), when + ": the ban: " + theirs_now.text);
+    };
+    all_there("opened again");
+
     // The signal moved, into another tile too: the edit goes with it.
     h.make("track_object_attach", R"({"id":)" + masts["Берёзово Н2"] + R"(,"along":-250})");
     exit2 = edit(masts["Берёзово Н2"]);
     check(exit2.string("purpose") == "route" && exit2.find_true("by_hand"), "moved: the edit is still its: " + exit2.text);
+    h.make("track_object_attach", R"({"id":)" + masts["Берёзово Н"] + R"(,"place":)" + place(2.0, -3380.0) + "}");
+    all_there("the entry signal moved");
+    // The main track gets another number: the edit of the route to it has no route, which is said; the rest stay, and with
+    // the number back all of it is there again.
+    const auto tree = h.make("objects_tree", R"({"track":true,"limit":500})");
+    std::string label;
+    for (const auto& o : tree.list("objects"))
+        if (string_in(o, "name") == "Берёзово п.1" || string_in(o, "label") == "Берёзово п.1") label = std::to_string(static_cast<std::uint64_t>(number_in(o, "id")));
+    check(!label.empty(), "the track's label: " + tree.text.substr(0, 600));
+    h.make("track_platform", R"({"id":)" + label + R"(,"name":"Берёзово п.5"})");
+    asked = ask();
+    check(asked.number("count") == 1.0 && !asked.list("questions").empty() && string_in(asked.list("questions")[0], "kind") == "route_gone", "a route's edit with no route is a question: " + asked.text);
+    check(detail(R"("route":"Н → 5П")").find_true("enabled") && detail(R"("route":")" + to_side + "\"").number("speed") == 25.0, "the others' edits stay");
+    h.make("signalling_station", R"({"close":true})");
+    shot(h, "9_marshruta_net", {{1280.0f, 720.0f}, {1920.0f, 1080.0f}});
+    history("undo");
+    check(ask().number("count") == 0.0, "the number back: nothing to ask");
+    all_there("the number back");
+    // Taken back, one by one, from the list of what is by hand: what openRTS finds counts again.
+    {
+        auto list = h.make("signalling_edits", "{}");
+        const auto all = list.number("count");
+        for (int left = static_cast<int>(all); left > 0; --left) {
+            std::string which;
+            for (const auto& e : list.list("edits"))
+                if (string_in(e, "kind") != "signal" && string_in(e, "kind") != "stretch") which = std::to_string(static_cast<int>(number_in(e, "number")));
+            if (which.empty()) break;
+            list = h.make("signalling_edits", R"({"take_back":)" + which + "}");
+        }
+        check(list.number("count") == 2.0, "the stretch and the signal are left: " + list.text);
+        const auto one = detail(R"("route":")" + to_side + "\""), two = detail(R"("route":")" + to_main + "\"");
+        check(!one.find_true("by_hand") && one.number("speed") == speed_found && one.list("flank").empty() && two.find_true("enabled") && !two.find_true("by_hand"), "the found values are back: " + one.text + two.text);
+        check(detail(R"("page":"bans")").list("bans").empty(), "no ban is left");
+        h.make("signalling_station", R"({"close":true})");
+        for (int i = static_cast<int>(all) - 2; i > 0; --i) history("undo");
+        all_there("undone, step by step");
+    }
     // Points taken away: the station is less, the edits stay and say so.
     h.make("objects_edit", R"({"action":"delete","keys":[{"track":true,"id":)" + a.north + "}]}");
     built = build();

@@ -15,10 +15,13 @@
 //                tracks: ["Титаровка — Ведмидивка:I", "Титаровка — Ведмидивка:II"] } ],
 //     signals: { "-4539,14592#10957": { functions: { set: ["shunting"], was: ["exit"] } } },
 //     stretches: { "Титаровка — Ведмидивка": { block: { set: "pab", was: "ab3" } } },
+//     routes: { "Титаровка:Н-3П": { speed: { set: 25, was: 40 }, flank: { add: [ { switch: "7", at: "plus" } ] } } },
+//     stations: { "Титаровка": { tracks: { "3": { coded: { set: true, was: false } } } } },
+//     bans: [ { signal: "Титаровка:Н", if: [ { section: "Титаровка:3П" } ], text: "На 3 пути грузят уголь" } ],
 //     hidden_doubts: ["-4539,14592#10957:nowhere"],
 //   }
 //
-// The map editor writes the last three; a map's own author needs neither `base` nor `zones` in it.
+// The map editor writes the last six; a map's own author needs neither `base` nor `zones` in it.
 //
 // openRTS's own corrections of the installed maps (route_corrections.hpp, packs/signalling) are another thing: what
 // openRTS says of maps it does not own. They lie in GLOBAL/OPENRTS/SIGNALLING and stay as they are.
@@ -89,10 +92,54 @@ struct AuthorEdits {
         std::optional<OneWay> one_way;
         friend bool operator==(const Stretch&, const Stretch&) = default;
     };
+    struct Speed {
+        int set = 0; // km/h
+        std::optional<int> was;
+        friend bool operator==(const Speed&, const Speed&) = default;
+    };
+    struct FlankSwitch {
+        std::string sw; // "7", of the route's own station; another's with its name before it: "Титаровка:7"
+        bool minus = false;
+        friend bool operator==(const FlankSwitch&, const FlankSwitch&) = default;
+    };
+    struct Route {
+        // Its switches ("7+ 9-") where more routes than one lead between its ends: those are told apart by a number
+        // (« в2»), and a change of the track may number them anew. Empty: the name is enough.
+        std::string way;
+        std::optional<OneWay> enabled;
+        std::optional<Speed> speed;
+        std::vector<FlankSwitch> add, remove;
+        [[nodiscard]] bool empty() const noexcept { return !enabled && !speed && add.empty() && remove.empty(); }
+        friend bool operator==(const Route&, const Route&) = default;
+    };
+    struct Track {
+        std::optional<OneWay> coded;
+        std::optional<std::uint8_t> use; // bits of AuthorRules::Use
+        [[nodiscard]] bool empty() const noexcept { return !coded && !use; }
+        friend bool operator==(const Track&, const Track&) = default;
+    };
+    struct When {
+        AuthorRules::When::What what = AuthorRules::When::What::occupied;
+        std::string object; // "Титаровка:3П", "Титаровка:7", "Титаровка:Н-3П", "Титаровка — Ведмидивка:I"
+        std::string way;    // a route's (Route::way)
+        bool minus = false; // a switch's
+        std::string toward; // a stretch's track: the station
+        friend bool operator==(const When&, const When&) = default;
+    };
+    struct Ban {
+        std::string signal; // "Титаровка:Н"; empty: `route` says it
+        std::string route, way;
+        std::vector<When> when;
+        std::string text;
+        friend bool operator==(const Ban&, const Ban&) = default;
+    };
     std::map<SignalKey, Functions> signals;
     std::map<std::string, Stretch> stretches; // "Титаровка — Ведмидивка", either end first
+    std::map<std::string, Route> routes;      // by the route's key: "Титаровка:Н-3П"
+    std::map<std::string, std::map<std::string, Track>> tracks; // by the station's name and the track's number
+    std::vector<Ban> bans;
     std::vector<std::string> hidden_doubts;   // the questions he does not care about (author.hpp, Question::key)
-    [[nodiscard]] bool empty() const noexcept { return signals.empty() && stretches.empty() && hidden_doubts.empty(); }
+    [[nodiscard]] bool empty() const noexcept { return signals.empty() && stretches.empty() && routes.empty() && tracks.empty() && bans.empty() && hidden_doubts.empty(); }
     friend bool operator==(const AuthorEdits&, const AuthorEdits&) = default;
 };
 
@@ -117,8 +164,9 @@ struct SignallingFile {
         friend bool operator==(const Coding&, const Coding&) = default;
     };
     Coding coding;
-    // `stations`: the tracks whose `coded` is written, by the station's name and the track's number.
-    std::map<std::string, std::map<std::string, bool>> coded;
+    std::map<std::string, std::string> esr; // `stations`: their ЕСР codes, by the station's name
+    // `aspects`: a table of the map's own beside it (aspect_table.hpp). It is read and checked, and nothing is lit by it.
+    std::string aspects;
     // What it has besides: said in the journal (a section with no effect yet, a word not known), in the interface's
     // language.
     std::vector<std::string> notes;
@@ -134,6 +182,11 @@ struct SignallingFile {
 [[nodiscard]] std::string signalling_file_path(std::string_view route);
 // Route `route`'s file; none without one, or with a wrong one (`errors`).
 [[nodiscard]] std::optional<SignallingFile> load_signalling_file(const core::Vfs& vfs, const core::VirtualPath& route, std::vector<std::string>& errors);
+
+// What is wrong with an aspect table of a map's own, or how far it is from openRTS's: a line each.
+[[nodiscard]] std::vector<std::string> aspect_notes(std::string_view table);
+// Are the side tracks coded: by the file, and where it does not say (or there is none, null) by openRTS's own table of codes.
+[[nodiscard]] bool side_tracks_coded(const SignallingFile* file);
 
 // The installed map's own.
 [[nodiscard]] SignallingBase signalling_base(const core::Vfs& vfs, const core::VirtualPath& route);
@@ -151,7 +204,8 @@ struct SignallingZone {
 // A station whole, or one track of a stretch. A zone that names anything this map has not is left out, and `notes`
 // says what: a zone cut short would have other borders than its author meant.
 [[nodiscard]] std::vector<SignallingZone> resolve_zones(const SignallingFile& file, const Infrastructure& in, std::vector<std::string>& notes);
-// What is coded by the file, the rest as `settings` has it. A station or a track this map has not is said in `notes`.
+// What is coded by the file, the rest as `settings` has it. A station or a track this map has not is said in `notes`; an
+// edit the map has changed under is left out (author_rules.hpp tells of it).
 [[nodiscard]] CodingSettings coding_settings(const SignallingFile& file, const Infrastructure& in, CodingSettings settings, std::vector<std::string>& notes);
 
 } // namespace openrts::signalling

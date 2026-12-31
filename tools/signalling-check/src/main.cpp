@@ -515,7 +515,7 @@ signalling::RouteLineResult line_of(const core::Vfs& vfs, const core::VirtualPat
     const auto file = signalling::load_signalling_file(vfs, route, wrong);
     const auto author = file ? file->edits : signalling::AuthorEdits{};
     const auto places = signalling::signal_places(assets::signal_objects(vfs, route, signalling::signal_tiles(author)));
-    auto built = signalling::build_route_line(network, database, edits, options, lamps, wire, world, 0.0f, corrections, {.author = &author, .places = &places});
+    auto built = signalling::build_route_line(network, database, edits, options, lamps, wire, world, 0.0f, corrections, {.author = &author, .places = &places, .side_tracks = signalling::side_tracks_coded(file ? &*file : nullptr)});
     if (built.ok()) notes.insert(notes.end(), built.line->correction_notes.begin(), built.line->correction_notes.end());
     for (const auto& note : notes) std::printf("  corrections: %s\n", note.c_str());
     if (built.ok())

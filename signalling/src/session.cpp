@@ -76,8 +76,18 @@ static void unflanked(Reason& r) {
     }
 }
 
+// A ban of the map's author (level 13): the signal is blocked, an older console says.
+static void unbanned(Reason& r) {
+    if (r.code == ReasonCode::banned) {
+        r.code = ReasonCode::signal_blocked;
+        r.by = {};
+    } else if (r.code == ReasonCode::route_off) r = Reason{ReasonCode::not_built, {}, {}, -1, false, r.route};
+}
+
 void for_level(const int level, State& state) {
     if (level >= state_level) return;
+    for (auto& r : state.routes) unbanned(r.why);
+    if (level >= 12) return;
     for (auto& r : state.routes) unflanked(r.why);
     if (level >= 11) return;
     for (auto& stretch : state.stretches)
@@ -98,6 +108,8 @@ void for_level(const int level, State& state) {
 
 void for_level(const int level, Changes& changes) {
     if (level >= state_level) return;
+    for (auto& r : changes.routes) unbanned(r.why);
+    if (level >= 12) return;
     for (auto& r : changes.routes) unflanked(r.why);
     if (level >= 11) return;
     for (auto& [id, s] : changes.stretches) s.block = LineBlock::neutral;
@@ -116,6 +128,8 @@ void for_level(const int level, Changes& changes) {
 }
 
 void for_level(const int level, std::vector<Reason>& reasons) {
+    if (level < 13)
+        for (auto& r : reasons) unbanned(r);
     if (level < 12)
         for (auto& r : reasons) unflanked(r);
     if (level < 11)

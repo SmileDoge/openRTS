@@ -296,6 +296,52 @@ Value infrastructure_value(const Infrastructure& in, const RouteSearch& search) 
         }
         canon::put(root, "road_crossings", std::move(list));
     }
+    // The map's author's rules (AuthorRules), each list only where he has some: the routes by their number in the table,
+    // which is found again where this is read. A program before level 13 passes the word over.
+    if (!in.author.empty()) {
+        Value author = canon::object();
+        if (!in.author.routes.empty()) {
+            Value list = canon::array();
+            for (const auto& of : in.author.routes) {
+                Value add = canon::array();
+                for (const auto& w : of.add) {
+                    add.items.push_back(id_value(w.sw));
+                    add.items.push_back(canon::number(w.minus ? 1 : 0));
+                }
+                Value r = canon::array();
+                r.items = {id_value(of.route), canon::number(of.off ? 1 : 0), canon::number(of.speed_kmh), std::move(add), ids_value(of.remove)};
+                list.items.push_back(std::move(r));
+            }
+            canon::put(author, "routes", std::move(list));
+        }
+        if (!in.author.tracks.empty()) {
+            Value list = canon::array();
+            for (const auto& of : in.author.tracks) {
+                Value r = canon::array();
+                r.items = {id_value(of.section), canon::number(of.use)};
+                list.items.push_back(std::move(r));
+            }
+            canon::put(author, "tracks", std::move(list));
+        }
+        if (!in.author.bans.empty()) {
+            Value list = canon::array();
+            for (const auto& ban : in.author.bans) {
+                Value when = canon::array(); // four cells a condition: what, its object, and two numbers of it
+                for (const auto& w : ban.when) {
+                    using What = AuthorRules::When::What;
+                    when.items.push_back(canon::number(static_cast<double>(w.what)));
+                    when.items.push_back(w.what == What::occupied ? id_value(w.section) : w.what == What::position ? id_value(w.sw) : w.what == What::route_set ? id_value(w.route) : id_value(w.stretch));
+                    when.items.push_back(canon::number(w.what == What::position ? (w.minus ? 1 : 0) : w.what == What::direction ? w.track : 0));
+                    when.items.push_back(canon::number(w.what == What::direction ? w.dir : 0));
+                }
+                Value r = canon::array();
+                r.items = {id_value(ban.signal), id_value(ban.route), canon::text(ban.text), std::move(when)};
+                list.items.push_back(std::move(r));
+            }
+            canon::put(author, "bans", std::move(list));
+        }
+        canon::put(root, "author", std::move(author));
+    }
     return root;
 }
 
@@ -590,6 +636,93 @@ namespace {
     return {};
 }
 
+// The author's rules, once the routes are there.
+[[nodiscard]] std::string read_author(const Value& root, Infrastructure& in) {
+    const auto* author = root.find("author");
+    if (!author || !author->is_object()) return {};
+    AuthorRules rules;
+    const auto rows = [&](const char* key, const auto& read) {
+        std::size_t i = 0;
+        if (const auto* list = author->find(key); list && list->is_array())
+            for (const auto& item : list->items) {
+                Row r(item);
+                if (!read(r) || !r.ok) return i;
+                ++i;
+            }
+        return static_cast<std::size_t>(-1);
+    };
+    constexpr auto fine = static_cast<std::size_t>(-1);
+    const auto a = rows("routes", [&](Row& r) {
+        AuthorRules::OfRoute of;
+        of.route = r.id<RouteId>(in.routes.size());
+        of.off = r.whole() != 0;
+        of.speed_kmh = static_cast<std::int32_t>(std::clamp<std::int64_t>(r.whole(), 0, 1000));
+        if (const auto* list = r.next(); list && list->is_array() && list->items.size() % 2 == 0) {
+            Row w(*list);
+            while (w.ok && w.at < list->items.size()) {
+                SwitchSetting set{w.id<SwitchId>(in.switches.size()), w.whole() != 0, true};
+                if (set.sw == SwitchId::none) w.ok = false;
+                of.add.push_back(set);
+            }
+            r.ok = r.ok && w.ok;
+        } else {
+            r.ok = false;
+        }
+        of.remove = r.ids<SwitchId>(in.switches.size());
+        const bool in_order = rules.routes.empty() || rules.routes.back().route < of.route;
+        rules.routes.push_back(std::move(of));
+        return in_order && rules.routes.back().route != RouteId::none;
+    });
+    if (a != fine) return bad("route of the author's", a);
+    const auto b = rows("tracks", [&](Row& r) {
+        AuthorRules::OfTrack of;
+        of.section = r.id<SectionId>(in.sections.size());
+        of.use = static_cast<std::uint8_t>(r.whole() & 0xFF);
+        rules.tracks.push_back(of);
+        return of.section != SectionId::none;
+    });
+    if (b != fine) return bad("track of the author's", b);
+    const auto c = rows("bans", [&](Row& r) {
+        AuthorRules::Ban ban;
+        ban.signal = r.id<SignalId>(in.signals.size());
+        ban.route = r.id<RouteId>(in.routes.size());
+        ban.text = r.text();
+        const auto* list = r.next();
+        if (!list || !list->is_array() || list->items.empty() || list->items.size() % 4 != 0) return false;
+        Row w(*list);
+        while (w.ok && w.at < list->items.size()) {
+            using What = AuthorRules::When::What;
+            AuthorRules::When when;
+            const auto what = w.whole();
+            if (what < 0) return false;
+            if (what > static_cast<int>(What::direction)) { // a condition of a later program: its words are all that is known of the ban here
+                ban.when.clear();
+                break;
+            }
+            when.what = static_cast<What>(what);
+            if (when.what == What::occupied) when.section = w.id<SectionId>(in.sections.size());
+            else if (when.what == What::position) when.sw = w.id<SwitchId>(in.switches.size());
+            else if (when.what == What::route_set) when.route = w.id<RouteId>(in.routes.size());
+            else when.stretch = w.id<StretchId>(in.stretches.size());
+            const auto first = w.whole(), second = w.whole();
+            if (when.what == What::position) when.minus = first != 0;
+            if (when.what == What::direction) {
+                when.track = static_cast<std::uint8_t>(first);
+                when.dir = second < 0 ? std::int8_t{-1} : std::int8_t{+1};
+                if (when.stretch == StretchId::none || first < 0 || static_cast<std::size_t>(first) >= in.at(when.stretch).tracks.size()) return false;
+            }
+            if (when.section == SectionId::none && when.sw == SwitchId::none && when.route == RouteId::none && when.stretch == StretchId::none) return false;
+            ban.when.push_back(when);
+        }
+        r.ok = r.ok && w.ok;
+        rules.bans.push_back(std::move(ban));
+        return rules.bans.back().signal != SignalId::none;
+    });
+    if (c != fine) return bad("ban of the author's", c);
+    in.set_author(std::move(rules));
+    return {};
+}
+
 // A route's yes and no, one number in its row.
 enum RouteBits : std::uint32_t { track_end = 1, diverging = 2, wrong_track = 4, dead_end = 8, behind_signal = 16, beyond_entry = 32 };
 
@@ -601,6 +734,7 @@ std::string infrastructure_from(const Value& root, std::shared_ptr<Infrastructur
     if (auto error = read_track(root, *infra, search); !error.empty()) return error;
     if (auto error = find_routes(*infra, search); !error.empty()) return error;
     infra->finish();
+    if (auto error = read_author(root, *infra); !error.empty()) return error;
     out = std::move(infra);
     return {};
 }
@@ -707,6 +841,7 @@ std::string infrastructure_whole_from(const Value& root, std::shared_ptr<Infrast
         in.routes.push_back(std::move(route));
     }
     in.finish();
+    if (auto error = read_author(root, in); !error.empty()) return error;
     out = std::move(infra);
     return {};
 }

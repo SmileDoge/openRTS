@@ -40,6 +40,8 @@ std::string name_of(const ObjectRef& object, const Infrastructure& in, const Sta
         return std::to_string(object.id);
     case ObjectRef::road:
         return object.id < in.road_crossings.size() ? trf("level crossing %s", in.road_crossings[object.id].name.c_str()) : std::string("?");
+    case ObjectRef::ban:
+        return object.id < in.author.bans.size() ? in.author.bans[object.id].text : std::string("?");
     default:
         return {};
     }
@@ -69,6 +71,22 @@ std::string controller(const ObjectRef& station, const State* state) {
 }
 
 } // namespace
+
+std::string condition_text(const AuthorRules::When& w, const Infrastructure& in) {
+    using What = AuthorRules::When::What;
+    const auto name = [&](const ObjectRef& object) { return bare(object, in, nullptr); };
+    switch (w.what) {
+    case What::occupied: return trf("section %s is occupied", name(ref(w.section)).c_str());
+    case What::position: return w.minus ? trf("switch %s lies in minus", name(ref(w.sw)).c_str()) : trf("switch %s lies in plus", name(ref(w.sw)).c_str());
+    case What::route_set: return trf("route %s is set", name(ref(w.route)).c_str());
+    case What::direction: {
+        const auto to = ix(w.stretch) < in.stretches.size() ? (w.dir > 0 ? in.at(w.stretch).b : in.at(w.stretch).a) : StationId::none;
+        const auto where = name(ref(w.stretch, w.track));
+        return to == StationId::none ? trf("%s runs out of the line", where.c_str()) : trf("%s runs toward %s", where.c_str(), in.at(to).name.c_str());
+    }
+    }
+    return {};
+}
 
 std::string span_text(std::int64_t ticks) {
     const auto seconds = (ticks + ticks_per_second - 1) / ticks_per_second;
@@ -175,6 +193,8 @@ static std::string words(const Reason& r, const Infrastructure& in, const State*
     case ReasonCode::flank_no_control: return trf("flank switch %s has no control of its position", s.c_str());
     case ReasonCode::flank_of: return trf("switch %s is a flank one of route %s: it cannot be thrown", s.c_str(), b.c_str());
     case ReasonCode::tight_occupied: return trf("section %s is occupied: it does not clear the way at switch %s", s.c_str(), b.c_str());
+    case ReasonCode::route_off: return trf("route %s is switched off by the map's author", s.c_str());
+    case ReasonCode::banned: return trf("a ban of the map's author: %s", b.c_str());
     case ReasonCode::will_arrive: return trf("the stretch will be freed with no train arrived; make sure that it is free (%s)", s.c_str());
     }
     return {};

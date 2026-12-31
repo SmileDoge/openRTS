@@ -2,6 +2,8 @@
 
 #include <openrts/signalling/signalling_file.hpp>
 
+#include <openrts/signalling/aspect_table.hpp>
+#include <openrts/signalling/author_rules.hpp>
 #include <openrts/signalling/canonical.hpp>
 
 #include <openrts/core/core.hpp>
@@ -31,6 +33,10 @@ namespace {
 constexpr std::string_view format_name = "openrts.signalling";
 constexpr int format_number = 1;
 constexpr std::string_view track_dash = " — ";
+constexpr int slowest = 5, fastest = 400;       // a route's speed
+constexpr std::size_t most_conditions = 8;      // of one ban
+constexpr std::size_t longest_text = 200;       // a ban's, in letters
+constexpr std::pair<std::string_view, std::uint8_t> uses[] = {{"freight", AuthorRules::freight}, {"passenger", AuthorRules::passenger}, {"suburban", AuthorRules::suburban}, {"shunting", AuthorRules::shunting}};
 
 std::string listed(const std::initializer_list<std::string_view> words) {
     std::string text;
@@ -222,26 +228,50 @@ struct Reader {
         }
     }
 
-    // --- The codes in the rails (`coding`, and a track's own `coded`), and what of `stations` has no effect yet.
+    // A value that has to be there: null would say nothing.
+    void not_null(const Value& v, const std::string& where) {
+        if (!v.is_object()) return;
+        if (const auto* set = v.find("set"); set && set->is_null()) wrong(*set, trf("%s: a value is expected", (where + ".set").c_str()));
+    }
+    [[nodiscard]] AuthorEdits::OneWay yes_or_no(const Value& v, const std::string& where) {
+        AuthorEdits::OneWay out;
+        stretch_value(v, where, [&](const Value& one, const std::string& here, const bool set) {
+            if (flag(one, here)) set ? void(out.set = one.boolean) : void(out.was = one.boolean);
+        });
+        not_null(v, where);
+        return out;
+    }
 
-    // Coded: a track by itself. The rest has no effect yet.
-    bool more_of_stations = false;
+    // --- The stations: their codes, and what of a track the author says.
+
     void stations(const Value& v) {
         if (!object(v, "stations")) return;
         for (const auto& [name, s] : v.members) {
             const auto where = trf("stations «%s»", name.c_str());
             if (!object(s, where)) continue;
             only(s, where, {"esr", "tracks"});
-            if (const auto* m = s.find("esr")) more_of_stations = text(*m, where + ".esr") || more_of_stations;
+            if (const auto* m = s.find("esr"); m && text(*m, where + ".esr")) file.esr[name] = m->string;
             const auto* tracks = s.find("tracks");
             if (!tracks || !object(*tracks, where + ".tracks")) continue;
             for (const auto& [number, t] : tracks->members) {
                 const auto here = where + ".tracks «" + number + "»";
                 if (!object(t, here)) continue;
                 only(t, here, {"coded", "use"});
-                if (const auto* m = t.find("coded"); m && flag(*m, here + ".coded")) file.coded[name][number] = m->boolean;
-                if (const auto* m = t.find("use"); m && (more_of_stations = true) && array(*m, here + ".use"))
-                    for (const auto& u : m->items) (void)word(u, here + ".use", {"freight", "passenger", "suburban", "shunting"});
+                AuthorEdits::Track track;
+                if (const auto* m = t.find("coded")) track.coded = yes_or_no(*m, here + ".coded");
+                if (const auto* m = t.find("use")) {
+                    std::uint8_t use = 0;
+                    stretch_value(*m, here + ".use", [&](const Value& one, const std::string& at, const bool set) {
+                        if (!array(one, at)) return;
+                        for (const auto& u : one.items)
+                            if (word(u, at, {"freight", "passenger", "suburban", "shunting"}) && set)
+                                for (const auto& [w, bit] : uses)
+                                    if (u.string == w) use |= bit;
+                    });
+                    not_null(*m, here + ".use");
+                    if (use != 0) track.use = use;
+                }
+                if (!track.empty()) file.edits.tracks[name][number] = track;
             }
         }
     }
@@ -253,7 +283,7 @@ struct Reader {
             if (const auto* m = v.find(key); m && flag(*m, std::string("coding.") + key)) *to = m->boolean;
     }
 
-    // --- The section with no effect yet: its form alone.
+    // --- The routes and the bans.
 
     void routes(const Value& v) {
         if (!object(v, "routes")) return;
@@ -261,24 +291,98 @@ struct Reader {
             const auto where = trf("routes «%s»", key.c_str());
             if (key.find(':') == std::string::npos) wrong(r, trf("%s: a route is written «<station>:<route>»", where.c_str()));
             if (!object(r, where)) continue;
-            only(r, where, {"speed", "flank"});
-            if (const auto* m = r.find("speed")) edit(*m, where + ".speed", [&](const Value& n, const std::string& here) { (void)whole(n, here, 5, 400); });
-            const auto* flank = r.find("flank");
-            if (!flank || !object(*flank, where + ".flank")) continue;
-            only(*flank, where + ".flank", {"add", "remove"});
-            for (const char* list : {"add", "remove"}) {
-                const auto* m = flank->find(list);
-                const auto here = where + ".flank." + list;
-                if (!m || !array(*m, here)) continue;
-                for (const auto& one : m->items) {
-                    if (!object(one, here)) continue;
-                    only(one, here, {"switch", "at"});
-                    if (const auto* s = one.find("switch")) (void)text(*s, here + ".switch");
-                    else wrong(one, trf("%s: «%s» is missing", here.c_str(), "switch"));
-                    if (const auto* s = one.find("at")) (void)word(*s, here + ".at", {"plus", "minus"});
-                    else wrong(one, trf("%s: «%s» is missing", here.c_str(), "at"));
+            only(r, where, {"way", "enabled", "speed", "flank"});
+            AuthorEdits::Route route;
+            if (const auto* m = r.find("way"); m && text(*m, where + ".way")) route.way = m->string;
+            if (const auto* m = r.find("enabled")) route.enabled = yes_or_no(*m, where + ".enabled");
+            if (const auto* m = r.find("speed")) {
+                AuthorEdits::Speed speed;
+                stretch_value(*m, where + ".speed", [&](const Value& n, const std::string& here, const bool set) {
+                    if (whole(n, here, slowest, fastest)) set ? void(speed.set = static_cast<int>(n.number)) : void(speed.was = static_cast<int>(n.number));
+                });
+                not_null(*m, where + ".speed");
+                route.speed = speed;
+            }
+            if (const auto* flank = r.find("flank"); flank && object(*flank, where + ".flank")) {
+                only(*flank, where + ".flank", {"add", "remove"});
+                for (const auto& [list, into] : {std::pair{"add", &route.add}, std::pair{"remove", &route.remove}}) {
+                    const auto* m = flank->find(list);
+                    const auto here = where + ".flank." + list;
+                    if (!m || !array(*m, here)) continue;
+                    for (const auto& one : m->items) {
+                        if (!object(one, here)) continue;
+                        only(one, here, {"switch", "at"});
+                        const auto* s = member(one, "switch", here);
+                        const auto* at = member(one, "at", here);
+                        if (s && at && text(*s, here + ".switch") && word(*at, here + ".at", {"plus", "minus"})) {
+                            if (std::any_of(route.add.begin(), route.add.end(), [&](const auto& w) { return w.sw == s->string; }) ||
+                                std::any_of(route.remove.begin(), route.remove.end(), [&](const auto& w) { return w.sw == s->string; }))
+                                wrong(*s, trf("%s: «%s» is written twice", here.c_str(), s->string.c_str()));
+                            into->push_back({s->string, at->string == "minus"});
+                        }
+                    }
                 }
             }
+            if (!route.empty()) file.edits.routes.insert_or_assign(key, std::move(route));
+        }
+    }
+    const Value* member(const Value& v, const char* key, const std::string& where) {
+        const auto* m = v.find(key);
+        if (!m) wrong(v, trf("%s: «%s» is missing", where.c_str(), key));
+        return m;
+    }
+    // «Do not open, if …»: the conditions are of these four kinds and no other.
+    void bans(const Value& v) {
+        if (!array(v, "bans")) return;
+        using What = AuthorRules::When::What;
+        std::size_t n = 0;
+        for (const auto& b : v.items) {
+            const auto where = trf("bans, %d", static_cast<int>(++n));
+            if (!object(b, where)) continue;
+            only(b, where, {"signal", "route", "way", "if", "text"});
+            AuthorEdits::Ban ban;
+            const auto *signal = b.find("signal"), *route = b.find("route");
+            if ((signal != nullptr) == (route != nullptr)) wrong(b, trf("%s: either «signal» or «route» is expected", where.c_str()));
+            if (signal && text(*signal, where + ".signal")) ban.signal = signal->string;
+            if (route && text(*route, where + ".route")) ban.route = route->string;
+            if (const auto* m = b.find("way"); m && text(*m, where + ".way")) ban.way = m->string;
+            if (const auto* m = member(b, "text", where); m && text(*m, where + ".text")) {
+                ban.text = m->string;
+                const auto letters = static_cast<std::size_t>(std::count_if(ban.text.begin(), ban.text.end(), [](const char c) { return (static_cast<unsigned char>(c) & 0xC0) != 0x80; }));
+                if (letters > longest_text || std::any_of(ban.text.begin(), ban.text.end(), [](const char c) { return static_cast<unsigned char>(c) < 0x20; }))
+                    wrong(*m, trf("%s: one line of %d letters at most is expected", (where + ".text").c_str(), static_cast<int>(longest_text)));
+            }
+            const auto* list = member(b, "if", where);
+            const auto here = where + ".if";
+            if (list && array(*list, here)) {
+                if (list->items.empty() || list->items.size() > most_conditions) wrong(*list, trf("%s: from 1 to %d conditions are expected", here.c_str(), static_cast<int>(most_conditions)));
+                for (const auto& one : list->items) {
+                    if (!object(one, here)) continue;
+                    AuthorEdits::When w;
+                    const Value* of = nullptr;
+                    std::size_t kinds = 0;
+                    for (const auto& [key, what] : {std::pair{"section", What::occupied}, std::pair{"switch", What::position}, std::pair{"route", What::route_set}, std::pair{"stretch", What::direction}})
+                        if (const auto* m = one.find(key)) of = m, w.what = what, ++kinds;
+                    if (kinds != 1) {
+                        wrong(one, trf("%s: one of these is expected: %s", here.c_str(), "section, switch, route, stretch"));
+                        continue;
+                    }
+                    if (text(*of, here)) w.object = of->string;
+                    if (w.what == What::occupied) only(one, here, {"section"});
+                    else if (w.what == What::position) {
+                        only(one, here, {"switch", "at"});
+                        if (const auto* m = member(one, "at", here); m && word(*m, here + ".at", {"plus", "minus"})) w.minus = m->string == "minus";
+                    } else if (w.what == What::route_set) {
+                        only(one, here, {"route", "way"});
+                        if (const auto* m = one.find("way"); m && text(*m, here + ".way")) w.way = m->string;
+                    } else {
+                        only(one, here, {"stretch", "toward"});
+                        if (const auto* m = member(one, "toward", here); m && text(*m, here + ".toward")) w.toward = m->string;
+                    }
+                    ban.when.push_back(std::move(w));
+                }
+            }
+            file.edits.bans.push_back(std::move(ban));
         }
     }
     void read(const Value& root) {
@@ -297,7 +401,7 @@ struct Reader {
             wrong(version ? *version : root, trf("version: this openRTS reads version %d", format_number));
             return;
         }
-        only(root, tr("the file"), {"format", "version", "profile", "base", "zones", "coding", "stations", "signals", "routes", "stretches", "hidden_doubts"});
+        only(root, tr("the file"), {"format", "version", "profile", "base", "zones", "coding", "stations", "signals", "routes", "stretches", "bans", "aspects", "hidden_doubts"});
         if (const auto* m = needed(root, "profile"); m && word(*m, "profile", {"cis"})) file.profile = m->string;
         if (const auto* m = root.find("base"); m && object(*m, "base")) {
             only(*m, "base", {"tdb", "world", "sigcfg"});
@@ -307,18 +411,11 @@ struct Reader {
         if (const auto* m = root.find("signals")) signals(*m);
         if (const auto* m = root.find("stretches")) stretches(*m);
         if (const auto* m = root.find("hidden_doubts")) file.edits.hidden_doubts = texts(*m, "hidden_doubts");
-        const auto later = [&](const char* key, const auto& check) {
-            const auto* m = root.find(key);
-            if (!m) return;
-            check(*m);
-            if (!m->items.empty() || !m->members.empty()) note(*m, trf("«%s» is read and has no effect yet", key));
-        };
         if (const auto* m = root.find("coding")) coding(*m);
-        if (const auto* m = root.find("stations")) {
-            stations(*m);
-            if (more_of_stations) note(*m, tr("«stations»: «esr» and «use» are read and have no effect yet"));
-        }
-        later("routes", [&](const Value& v) { routes(v); });
+        if (const auto* m = root.find("stations")) stations(*m);
+        if (const auto* m = root.find("routes")) routes(*m);
+        if (const auto* m = root.find("bans")) bans(*m);
+        if (const auto* m = root.find("aspects"); m && text(*m, "aspects")) file.aspects = m->string;
     }
 };
 
@@ -405,30 +502,31 @@ std::optional<std::string> write_author_edits(const std::string_view before, con
         ok = next.has_value();
         if (next) text = std::move(*next);
     };
-    // A member of a section with these of its own members changed, the others left; the member and the section go with the
-    // last of them.
-    struct Change {
-        std::string section, name;
-        std::vector<std::pair<std::string, std::optional<std::string>>> values;
-    };
-    const auto change = [&](const Change& c) {
+    // An object by its way from the root with these of its members changed, the others left; those on the way are made as
+    // they are needed and go when their last member does.
+    using Values = std::vector<std::pair<std::string, std::optional<std::string>>>;
+    const auto change = [&](const std::vector<std::string>& way, const Values& values) {
         enum class There { no, empty, yes };
-        const auto at = [&](const std::initializer_list<std::string_view> path) {
+        const auto at = [&](const std::size_t deep) {
             const auto root = core::json5::parse(text).value;
             const Value* v = root ? &*root : nullptr;
-            for (const auto step : path) v = v ? v->find(step) : nullptr;
+            for (std::size_t i = 0; i < deep; ++i) v = v ? v->find(way[i]) : nullptr;
             return !v ? There::no : v->members.empty() ? There::empty : There::yes;
         };
-        const bool any = std::any_of(c.values.begin(), c.values.end(), [](const auto& v) { return v.second.has_value(); });
-        if (any && at({c.section}) == There::no) set({}, c.section, "{\n  }");
-        if (any && at({c.section, c.name}) == There::no) set({c.section}, c.name, "{ }");
-        if (at({c.section, c.name}) == There::no) return;
-        for (const auto& [name, value] : c.values)
-            if (value) set({c.section, c.name}, name, *value);
-            else remove({c.section, c.name}, name);
-        if (at({c.section, c.name}) == There::empty) remove({c.section}, c.name);
-        if (at({c.section}) == There::empty) remove({}, c.section);
+        const auto to = [&](const std::size_t deep) { return Path(way.begin(), way.begin() + static_cast<std::ptrdiff_t>(deep)); };
+        const bool any = std::any_of(values.begin(), values.end(), [](const auto& v) { return v.second.has_value(); });
+        for (std::size_t i = 0; any && i < way.size(); ++i)
+            if (at(i + 1) == There::no) set(to(i), way[i], i == 0 ? "{\n  }" : "{ }");
+        if (at(way.size()) == There::no) return;
+        for (const auto& [name, value] : values)
+            if (value) set(to(way.size()), name, *value);
+            else remove(to(way.size()), name);
+        for (std::size_t i = way.size(); i > 0; --i)
+            if (at(i) == There::empty) remove(to(i - 1), way[i - 1]);
     };
+    const auto edit = [](const std::string& value, const std::string& was) { return "{ set: " + value + ", was: " + was + " }"; };
+    const auto flag = [](const bool on) { return std::string(on ? "true" : "false"); };
+    const auto yes_or_no = [&](const std::optional<AuthorEdits::OneWay>& f) { return f ? std::optional(edit(flag(f->set), f->was ? flag(*f->was) : "null")) : std::nullopt; };
     const auto kinds = [](const std::vector<SignalKind>& list) {
         std::string out;
         for (const auto k : list) out += (out.empty() ? "" : ", ") + core::json5::quote(function_word(k));
@@ -438,22 +536,69 @@ std::optional<std::string> write_author_edits(const std::string_view before, con
         return "{ set: " + kinds(f.set) + ", was: " + (f.was.empty() ? std::string("null") : kinds(f.was)) + " }";
     };
     for (const auto& [key, was] : now->edits.signals)
-        if (!edits.signals.contains(key)) change({"signals", key.text(), {{"functions", std::nullopt}}});
+        if (!edits.signals.contains(key)) change({"signals", key.text()}, {{"functions", std::nullopt}});
     for (const auto& [key, f] : edits.signals)
-        if (const auto it = now->edits.signals.find(key); it == now->edits.signals.end() || !(it->second == f)) change({"signals", key.text(), {{"functions", functions(f)}}});
+        if (const auto it = now->edits.signals.find(key); it == now->edits.signals.end() || !(it->second == f)) change({"signals", key.text()}, {{"functions", functions(f)}});
     const auto stretch = [&](const std::string& name, const AuthorEdits::Stretch& s) {
-        Change c{"stretches", name, {}};
-        const auto edit = [](const std::string& value, const std::string& was) { return "{ set: " + value + ", was: " + was + " }"; };
         const auto word = [](const BlockType t) { return core::json5::quote(block_word(t)); };
-        const auto flag = [](const bool on) { return std::string(on ? "true" : "false"); };
-        c.values.emplace_back("block", s.block ? std::optional(edit(word(s.block->set), s.block->was ? word(*s.block->was) : "null")) : std::nullopt);
-        c.values.emplace_back("one_way", s.one_way ? std::optional(edit(flag(s.one_way->set), s.one_way->was ? flag(*s.one_way->was) : "null")) : std::nullopt);
-        change(c);
+        change({"stretches", name}, {{"block", s.block ? std::optional(edit(word(s.block->set), s.block->was ? word(*s.block->was) : "null")) : std::nullopt}, {"one_way", yes_or_no(s.one_way)}});
     };
     for (const auto& [name, was] : now->edits.stretches)
         if (!edits.stretches.contains(name)) stretch(name, {});
     for (const auto& [name, s] : edits.stretches)
         if (const auto it = now->edits.stretches.find(name); it == now->edits.stretches.end() || !(it->second == s)) stretch(name, s);
+    const auto quoted = [](const std::string& s) { return core::json5::quote(s); };
+    const auto lies = [&](const bool minus) { return quoted(minus ? "minus" : "plus"); };
+    const auto route = [&](const std::string& key, const AuthorEdits::Route& r) {
+        const auto list = [&](const std::vector<AuthorEdits::FlankSwitch>& of) {
+            std::string out;
+            for (const auto& w : of) out += (out.empty() ? "" : ", ") + ("{ switch: " + quoted(w.sw) + ", at: " + lies(w.minus) + " }");
+            return "[" + out + "]";
+        };
+        std::string flank;
+        if (!r.add.empty()) flank += "add: " + list(r.add);
+        if (!r.remove.empty()) flank += (flank.empty() ? "" : ", ") + ("remove: " + list(r.remove));
+        change({"routes", key}, {{"way", r.way.empty() ? std::nullopt : std::optional(quoted(r.way))}, {"enabled", yes_or_no(r.enabled)},
+                                 {"speed", r.speed ? std::optional(edit(std::to_string(r.speed->set), r.speed->was ? std::to_string(*r.speed->was) : "null")) : std::nullopt},
+                                 {"flank", flank.empty() ? std::nullopt : std::optional("{ " + flank + " }")}});
+    };
+    for (const auto& [key, was] : now->edits.routes)
+        if (!edits.routes.contains(key)) route(key, {});
+    for (const auto& [key, r] : edits.routes)
+        if (const auto it = now->edits.routes.find(key); it == now->edits.routes.end() || !(it->second == r)) route(key, r);
+    const auto track = [&](const std::string& station, const std::string& number, const AuthorEdits::Track& t) {
+        std::string words;
+        for (const auto& [w, bit] : uses)
+            if (t.use && (*t.use & bit) != 0) words += (words.empty() ? "" : ", ") + quoted(std::string(w));
+        change({"stations", station, "tracks", number}, {{"coded", yes_or_no(t.coded)}, {"use", t.use ? std::optional(edit("[" + words + "]", "null")) : std::nullopt}});
+    };
+    const auto track_in = [](const AuthorEdits& of, const std::string& station, const std::string& number) {
+        const auto s = of.tracks.find(station);
+        if (s == of.tracks.end()) return AuthorEdits::Track{};
+        const auto t = s->second.find(number);
+        return t == s->second.end() ? AuthorEdits::Track{} : t->second;
+    };
+    std::set<std::pair<std::string, std::string>> tracks;
+    for (const auto* of : {&now->edits, &edits})
+        for (const auto& [station, list] : of->tracks)
+            for (const auto& [number, t] : list) tracks.emplace(station, number);
+    for (const auto& [station, number] : tracks)
+        if (const auto want = track_in(edits, station, number); !(want == track_in(now->edits, station, number))) track(station, number, want);
+    if (edits.bans != now->edits.bans) {
+        using What = AuthorRules::When::What;
+        std::string list;
+        for (const auto& b : edits.bans) {
+            std::string when;
+            for (const auto& w : b.when) {
+                const auto name = quoted(w.object);
+                when += (when.empty() ? "{ " : ", { ") + (w.what == What::occupied ? "section: " + name : w.what == What::position ? "switch: " + name + ", at: " + lies(w.minus)
+                                                          : w.what == What::route_set ? "route: " + name + (w.way.empty() ? std::string() : ", way: " + quoted(w.way)) : "stretch: " + name + ", toward: " + quoted(w.toward)) + " }";
+            }
+            list += "\n    { " + (b.route.empty() ? "signal: " + quoted(b.signal) : "route: " + quoted(b.route)) + (b.way.empty() ? std::string() : ", way: " + quoted(b.way)) + ", if: [" + when + "], text: " + quoted(b.text) + " },";
+        }
+        if (edits.bans.empty()) remove({}, "bans");
+        else set({}, "bans", "[" + list + "\n  ]");
+    }
     if (edits.hidden_doubts != now->edits.hidden_doubts) {
         if (edits.hidden_doubts.empty()) remove({}, "hidden_doubts");
         else {
@@ -480,7 +625,37 @@ std::optional<SignallingFile> load_signalling_file(const core::Vfs& vfs, const c
         errors.push_back(error);
         return std::nullopt;
     }
-    return parse_signalling_file(*text, errors);
+    auto file = parse_signalling_file(*text, errors);
+    if (file && !file->aspects.empty()) {
+        // Not the file's own fault to fail on: nothing is lit by it.
+        const auto beside = route.resolve(file->aspects);
+        const auto table = beside && vfs.exists(*beside) ? vfs.read(*beside) : std::nullopt;
+        if (!table) file->notes.push_back(trf("aspects: there is no file %s", file->aspects.c_str()));
+        else
+            for (const auto& what : aspect_notes(*table)) file->notes.push_back(trf("aspects, %s: %s", file->aspects.c_str(), what.c_str()));
+    }
+    return file;
+}
+
+bool side_tracks_coded(const SignallingFile* file) {
+    const bool own = CodingTable::built_in()->settings().side_tracks;
+    return file ? file->coding.side_tracks.value_or(own) : own;
+}
+
+std::vector<std::string> aspect_notes(const std::string_view text) {
+    std::vector<std::string> out;
+    const auto table = AspectTable::read(text, out);
+    if (!table) return out;
+    const auto& own = *AspectTable::built_in();
+    std::size_t all = 0, other = 0;
+    every_situation([&](const Situation& s) {
+        ++all;
+        const auto a = own.indicate(s), b = table->indicate(s);
+        other += a.aspect != b.aspect || a.code != b.code || a.reduced != b.reduced ? 1 : 0;
+    });
+    out.push_back(trf("the table is right; other lights than openRTS's in %d situations of %d. It is not used: every program of a network game has to have the same one", static_cast<int>(other),
+                      static_cast<int>(all)));
+    return out;
 }
 
 SignallingBase signalling_base(const core::Vfs& vfs, const core::VirtualPath& route) {
@@ -576,17 +751,23 @@ CodingSettings coding_settings(const SignallingFile& file, const Infrastructure&
     settings.diverging = file.coding.diverging.value_or(settings.diverging);
     settings.invitation = file.coding.invitation.value_or(settings.invitation);
     settings.semi_automatic = file.coding.semi_automatic.value_or(settings.semi_automatic);
-    for (const auto& [name, tracks] : file.coded) {
+    if (std::none_of(file.edits.tracks.begin(), file.edits.tracks.end(), [](const auto& s) { return std::any_of(s.second.begin(), s.second.end(), [](const auto& t) { return t.second.coded.has_value(); }); })) return settings;
+    const Coding own(in, *AspectTable::built_in());
+    for (const auto& [name, tracks] : file.edits.tracks) {
         const auto id = in.station(name);
         if (id == StationId::none) {
             notes.push_back(trf("stations: there is no station «%s» on this map", name.c_str()));
             continue;
         }
-        for (const auto& [number, coded] : tracks) {
+        for (const auto& [number, track] : tracks) {
+            if (!track.coded) continue;
             bool found = false;
             // A track of several sections (a signal divides it): every one of them.
             for (const auto s : in.at(id).sections)
-                if (in.at(s).track == number) settings.tracks[s] = coded, found = true;
+                if (in.at(s).track == number) {
+                    found = true;
+                    if (!changed_under(track.coded, settings.side_tracks || own.main_track(s))) settings.tracks[s] = track.coded->set;
+                }
             if (!found) notes.push_back(trf("stations: station «%s» has no track «%s»", name.c_str(), number.c_str()));
         }
     }

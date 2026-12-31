@@ -6,6 +6,7 @@
 
 #include <openrts/core/json5.hpp>
 #include <openrts/scene/scene.hpp>
+#include <openrts/signalling/author_rules.hpp>
 #include <openrts/signalling/case_file.hpp>
 #include <openrts/track/items.hpp>
 #include <openrts/ui/game_view.hpp>
@@ -62,7 +63,21 @@ const char* function_word(const std::optional<sg::SignalKind> function) {
 
 // --- The work ---------------------------------------------------------------
 
-SignallingTools::Seen SignallingTools::now() const { return {frame_.world ? frame_.world->track_revision() : 0, data_.revision(), check_.station()}; }
+SignallingTools::SignallingTools(TrackTools& track, TrackObjectTools& objects) : track_(track), objects_(objects) {
+    details_.go_to = [this](const glm::dvec3& place, const double distance) { last_ = camera_to(frame_.bridge, frame_.frame, place, distance); };
+    details_.try_out = [this](const sg::RouteId route) {
+        const auto held = build_.shared();
+        if (!held || !held->line) return;
+        check_.choose(details_.station());
+        check_.update(frame_, held);
+        if (!check_.ready()) return;
+        check_.look(held->line->infra->at(route).start);
+        (void)check_.set(route);
+    };
+}
+
+// (The station looked at has its diagram in the result.)
+SignallingTools::Seen SignallingTools::now() const { return {frame_.world ? frame_.world->track_revision() : 0, data_.revision(), check_.on() ? check_.station() : details_.station()}; }
 
 bool SignallingTools::fresh() const { return build_.result() && !build_.running() && asked_ == now(); }
 
@@ -77,6 +92,9 @@ void SignallingTools::update(const TrackFrame& frame) {
         root_ = root;
         build_.reset();
         check_.stop();
+        details_.forget();
+        by_hand_ = false;
+        hand_of_ = {~0ull, ~0ull};
         on_ = false;
         error_.clear();
         last_.clear();
@@ -102,7 +120,9 @@ void SignallingTools::update(const TrackFrame& frame) {
             else (void)build();
         }
     }
+    check_.set_layers(details_.used() ? &details_.layers() : nullptr);
     check_.update(frame, build_.shared());
+    details_.update(frame, build_.shared());
     std::erase_if(replies_, [](const auto& reply) { return reply(); });
     for (const auto& next : std::exchange(replies_after_, {})) next();
 }
@@ -113,7 +133,7 @@ std::string SignallingTools::build() {
     asked_ = now();
     on_ = true;
     began_ = std::chrono::steady_clock::now();
-    error_ = build_.start(frame_, track_.built(), data_, objects_.signal_config(), check_.station());
+    error_ = build_.start(frame_, track_.built(), data_, objects_.signal_config(), check_.on() ? check_.station() : details_.station());
     if (!error_.empty()) on_ = false;
     return error_;
 }
@@ -132,6 +152,13 @@ std::string SignallingTools::key_of(const sg::StationId station) const {
     return {};
 }
 
+std::string SignallingTools::key_named(const std::string& station) const {
+    if (const auto* result = build_.result(); result && result->line)
+        for (const auto& s : result->stations)
+            if (s.name == station) return key_of(s.id);
+    return {};
+}
+
 std::string SignallingTools::check_station(const std::string& name) {
     if (name.empty()) {
         check_.stop();
@@ -139,17 +166,46 @@ std::string SignallingTools::check_station(const std::string& name) {
     }
     const auto* result = build_.result();
     if (!result || !result->line) return tr("Build the signalling first.");
-    for (const auto& s : result->stations)
-        if (s.name == name)
-            if (const auto key = key_of(s.id); !key.empty()) {
-                check_.choose(key);
-                on_ = true;
-                return {};
-            }
-    return trf("No such station: %s", name.c_str());
+    const auto key = key_named(name);
+    if (key.empty()) return trf("No such station: %s", name.c_str());
+    check_.choose(key);
+    on_ = true;
+    return {};
+}
+
+std::string SignallingTools::open_details(const std::string& name) {
+    check_.stop();
+    if (name.empty()) {
+        details_.choose({});
+        return {};
+    }
+    const auto* result = build_.result();
+    if (!result || !result->line) return tr("Build the signalling first.");
+    const auto key = key_named(name);
+    if (key.empty()) return trf("No such station: %s", name.c_str());
+    by_hand_ = false;
+    details_.choose(key);
+    on_ = true;
+    return {};
+}
+
+std::string SignallingTools::drop_edit(const sg::HandEdit& edit) {
+    auto edits = data_.edits();
+    if (!sg::drop_edit(edits, edit)) return tr("This edit is not there any more.");
+    return data_.set(edits, tr("Take the found values"));
+}
+
+void SignallingTools::draw_in_picture(const ImVec2 pos, const ImVec2 size, const bool hovered) {
+    if (check_.on()) check_.draw_in_picture(pos, size, hovered);
+    else {
+        check_.draw_in_picture(pos, size, false); // (it has no mouse)
+        if (open_) details_.draw_in_picture(pos, size);
+    }
 }
 
 bool SignallingTools::escape() {
+    if (!check_.on() && open_ && by_hand_) return by_hand_ = false, true;
+    if (!check_.on() && open_ && details_.on()) return details_.close_ban() || (details_.choose({}), true);
     if (!check_.on()) return false;
     if (const auto* trial = check_.trial(); trial && trial->start() != sg::SignalId::none) check_.look(sg::SignalId::none);
     else check_.stop();
@@ -254,7 +310,7 @@ void SignallingTools::draw_window() {
             std::string name;
             for (const auto& s : result->stations)
                 if (key_of(s.id) == check_.station()) name = s.name;
-            if (look::button(Icon::close, tr("Back to the questions"), {.key = "Esc"})) check_.stop();
+            if (look::button(Icon::close, details_.on() ? tr("Back") : tr("Back to the questions"), {.key = "Esc"})) check_.stop();
             else {
                 ImGui::SameLine();
                 ImGui::AlignTextToFramePadding();
@@ -263,7 +319,29 @@ void SignallingTools::draw_window() {
                     ImGui::TextUnformatted(name.c_str());
                 }
                 if (!data_.problem().empty()) look::note(Icon::error, data_.problem().c_str(), look::Tone::bad);
+                if (details_.used()) {
+                    ui::same_line_if_fits(look::button_width(Icon::layers, tr("Layers"), {.menu = true}));
+                    details_.layers_button();
+                }
                 check_.draw();
+            }
+        } else if (by_hand_ && build_.result() && build_.result()->line) {
+            hand_rows();
+        } else if (details_.on() && build_.result() && build_.result()->line) {
+            std::string name;
+            for (const auto& s : build_.result()->stations)
+                if (key_of(s.id) == details_.station()) name = s.name;
+            if (look::button(Icon::close, tr("Back to the questions"), {.key = "Esc"})) details_.choose({});
+            else {
+                ImGui::SameLine();
+                ImGui::AlignTextToFramePadding();
+                {
+                    const look::FontScope bold(look::Font::bold);
+                    ImGui::TextUnformatted(name.c_str());
+                }
+                if (!data_.problem().empty()) look::note(Icon::error, data_.problem().c_str(), look::Tone::bad);
+                if (!error_.empty()) look::note(Icon::error, error_.c_str(), look::Tone::bad);
+                details_.draw();
             }
         } else {
             header();
@@ -400,6 +478,8 @@ void SignallingTools::list() {
             // «Station Beryozovo: 24 routes, 3 questions», and its lights.
             const auto text = trf("Station %s: %s", chosen->name.c_str(), note_of(*chosen).c_str());
             if (look::button(Icon::light, tr("Check the lights"))) last_ = check_station(chosen->name);
+            ui::same_line_for(tr("In detail"));
+            if (look::button(Icon::sliders, tr("In detail"))) last_ = open_details(chosen->name);
             ui::same_line_if_fits(ImGui::CalcTextSize(text.c_str()).x + look::px(12.0f));
             ImGui::AlignTextToFramePadding();
             const look::FontScope bold(look::Font::bold);
@@ -417,8 +497,78 @@ void SignallingTools::list() {
             ui::same_line_for(tr("Ask again"));
             if (look::button(Icon::none, tr("Ask again"), {.quiet = true})) last_ = ask_again();
         }
+        if (const auto count = sg::edits_count(result.edits); !chosen && count > 0) {
+            ImGui::Spacing();
+            ImGui::AlignTextToFramePadding();
+            look::hint(trf("Changed by hand: %zu", count).c_str());
+            ui::same_line_for(tr("Show them"));
+            if (look::button(Icon::none, tr("Show them"), {.quiet = true})) by_hand_ = true;
+        }
     }
     ImGui::EndChild();
+}
+
+// Every edit of the author's, a row each: where, what, and the way back to what openRTS finds.
+void SignallingTools::hand_rows() {
+    if (look::button(Icon::close, tr("Back to the questions"), {.key = "Esc"})) {
+        by_hand_ = false;
+        return;
+    }
+    if (const std::pair seen{data_.revision(), build_.generation()}; hand_of_ != seen) {
+        hand_of_ = seen;
+        hand_ = sg::hand_edits(build_.result()->line.get(), data_.edits());
+    }
+    ImGui::SameLine();
+    ImGui::AlignTextToFramePadding();
+    {
+        const look::FontScope bold(look::Font::bold);
+        ImGui::TextUnformatted(trf("Changed by hand: %zu", hand_.size()).c_str());
+    }
+    if (!data_.problem().empty()) look::note(Icon::error, data_.problem().c_str(), look::Tone::bad);
+    if (!last_.empty()) look::note(Icon::warning, last_.c_str());
+    if (hand_.empty()) return look::empty_state(Icon::check, tr("Nothing is changed by hand"), tr("Everything is as openRTS finds it."));
+    std::function<void()> act;
+    const auto* const back = tr("Take the found values");
+    const float wide = look::button_width(Icon::undo, back);
+    const auto flags = ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_PadOuterX | ImGuiTableFlags_ScrollY;
+    const auto room = ImGui::GetContentRegionAvail();
+    const bool in_line = room.x - wide >= look::px(260.0f);
+    if (!ImGui::BeginTable("##by_hand", in_line ? 2 : 1, flags, {std::min(room.x, look::px(900.0f) + wide), room.y})) return;
+    ImGui::TableSetupColumn("##what", ImGuiTableColumnFlags_WidthStretch);
+    if (in_line) ImGui::TableSetupColumn("##back", ImGuiTableColumnFlags_WidthFixed, wide);
+    for (const auto& edit : hand_) {
+        ImGui::PushID(static_cast<int>(edit.kind));
+        ImGui::PushID(edit.key.c_str());
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
+        const auto name = edit.kind == sg::HandEdit::Kind::track ? trf("track %s", edit.name.c_str()) : edit.kind == sg::HandEdit::Kind::ban ? trf("%s, a ban", edit.name.c_str()) : edit.name;
+        const auto text = edit.place + (name.empty() ? "" : ", " + name) + ": " + edit.text + (edit.taken ? "" : std::string(" (") + tr("not taken: the map has changed") + ")");
+        const auto at = ImGui::GetCursorScreenPos();
+        const float words = ImGui::GetContentRegionAvail().x;
+        const auto size = ImGui::CalcTextSize(text.c_str(), nullptr, false, words);
+        const float high = std::max(size.y, in_line ? ImGui::GetFrameHeight() : 0.0f);
+        if (ImGui::Selectable("##go", false, ImGuiSelectableFlags_None, {0.0f, high}))
+            act = [this, edit] {
+                last_.clear();
+                if (const auto place = place_of(edit.node, edit.offset)) last_ = camera_to(frame_.bridge, frame_.frame, *place, 90.0);
+                // A route, a track: where they are set.
+                if (edit.kind != sg::HandEdit::Kind::route && edit.kind != sg::HandEdit::Kind::track && edit.kind != sg::HandEdit::Kind::ban) return;
+                if (edit.station == sg::StationId::none) return;
+                const auto name = build_.result()->line->infra->at(edit.station).name;
+                if (!open_details(name).empty()) return;
+                details_.open(edit.kind == sg::HandEdit::Kind::route ? SignallingDetails::Page::routes : edit.kind == sg::HandEdit::Kind::track ? SignallingDetails::Page::tracks : SignallingDetails::Page::bans,
+                              details_.everything() || edit.kind == sg::HandEdit::Kind::ban);
+                if (edit.route != sg::RouteId::none) details_.look(edit.route);
+                else if (edit.section != sg::SectionId::none) details_.look(edit.section);
+            };
+        ImGui::GetWindowDrawList()->AddText(ImGui::GetFont(), ImGui::GetFontSize(), {at.x, at.y + (high - size.y) / 2.0f}, edit.taken ? ImGui::GetColorU32(ImGuiCol_Text) : look::u32(look::colour::warn), text.c_str(), nullptr, words);
+        if (in_line) ImGui::TableNextColumn();
+        if (look::button(Icon::undo, back)) act = [this, edit] { last_ = drop_edit(edit); };
+        ImGui::PopID();
+        ImGui::PopID();
+    }
+    ImGui::EndTable();
+    if (act) act();
 }
 
 void SignallingTools::question_rows(const std::vector<const sg::Question*>& questions, const bool with_place) {
@@ -747,6 +897,300 @@ void SignallingTools::add_tools(mcp::Endpoint& endpoint) {
                     const auto& a = it->answers[static_cast<std::size_t>(number)];
                     const auto why = did([&] { return answer(*it, a); });
                     reply(mcp::text_result(why.empty() ? sg::answer_text(a) : why, !why.empty()));
+                }, true);
+            },
+    });
+    // A station in detail, its diagram drawn (its switches have their numbers then), and `then` with it in the window.
+    const auto when_open = [=, this](const mcp::Reply& reply, const std::string& station, std::function<void(const SignallingResult&)> then) {
+        when_built(reply, [=, this](const SignallingResult& r) {
+            if (station.empty() && !details_.on()) return reply(mcp::text_result("station: one of signalling_build's", true));
+            if (!station.empty())
+                if (const auto why = open_details(station); !why.empty()) return reply(mcp::text_result(why, true));
+            check_.stop();
+            open_ = true;
+            const auto say = [=, this](const SignallingResult& now) {
+                if (!details_.ready()) details_.update(frame_, build_.shared());
+                if (!details_.ready()) return reply(mcp::text_result("the station has no diagram", true));
+                then(now);
+            };
+            if (fresh()) return say(r);
+            replies_after_.push_back([=] { when_built(reply, say); });
+        });
+    };
+    const auto route_named = [this](const sg::Infrastructure& in, const std::string& name) {
+        const auto station = in.station([&] {
+            for (const auto& s : build_.result()->stations)
+                if (key_of(s.id) == details_.station()) return s.name;
+            return std::string();
+        }());
+        if (const auto whole = in.route(name); whole != sg::RouteId::none) return whole;
+        if (station != sg::StationId::none)
+            for (const auto id : in.at(station).routes)
+                if (!in.at(id).beyond_entry && (in.at(id).name == name || in.at(id).key == in.at(station).name + ":" + name)) return id;
+        return sg::RouteId::none;
+    };
+    const auto station_now = [this](const SignallingResult& r) {
+        for (const auto& s : r.stations)
+            if (key_of(s.id) == details_.station()) return s.id;
+        return sg::StationId::none;
+    };
+    endpoint.add_tool({
+        .name = "signalling_station",
+        .title = "A station of the signalling in detail",
+        .description = "What the Signalling window shows of a station «In detail» (it is opened there). page: routes (name, kind, switches as they "
+                       "lie, enabled, speed, by_hand), tracks (its tracks and sections: length, use, coded), aspects (what each signal shows for "
+                       "its routes with the next signal closed, open at less speed, open; the lamps its masts have not), bans (the author's "
+                       "own «do not open, if…»). find: routes alone, \"N -> 3\", \"9-\", \"shunting\"; offset, limit (up to 500, default 100). "
+                       "ban_form: a ban's number (-1: a new one): its form is opened in the window. route: a name or a key: all of it: sections, flank switches and those offered, what is to be free beside it, the "
+                       "approach, the routes not together with it and why; it is chosen in the window. sections, diagram: the layer of the "
+                       "sections, the diagram on and off. close: back to the questions.",
+        .input_schema = object_schema({{"station", typed_schema("string", "The station's name (none: the one open).")},
+                                       {"page", enum_schema({"routes", "tracks", "aspects", "bans"}, "What of it (routes default).")},
+                                       {"find", typed_schema("string", "The routes that match.")},
+                                       {"offset", typed_schema("integer", "The first (0 default).")},
+                                       {"limit", typed_schema("integer", "How many (1..500, default 100).")},
+                                       {"route", typed_schema("string", "One route in full.")},
+                                       {"track", typed_schema("string", "A section to choose, by its name.")},
+                                       {"ban_form", typed_schema("integer", "The form of a ban in the window, by its number; -1: a new one's.")},
+                                       {"sections", typed_schema("boolean", "The sections drawn in their colours.")},
+                                       {"diagram", typed_schema("boolean", "The station's diagram in the window.")},
+                                       {"go_to", typed_schema("boolean", "The camera to the route, to the section named.")},
+                                       {"close", typed_schema("boolean", "Back to the questions.")}}),
+        .call =
+            [=, this](const json5::Value& args, const mcp::Reply& reply) {
+                if (!ready(reply)) return;
+                if (bool_of(args.find("close"), false)) {
+                    (void)open_details({});
+                    return reply(mcp::text_result("closed"));
+                }
+                const auto page = text_of(args.find("page")), find = text_of(args.find("find")), route = text_of(args.find("route")), track = text_of(args.find("track"));
+                const auto offset = static_cast<std::size_t>(std::max(0.0, number_of(args.find("offset"), 0.0)));
+                const auto limit = static_cast<std::size_t>(std::clamp(number_of(args.find("limit"), 100.0), 1.0, 500.0));
+                const auto sections = args.find("sections") ? std::optional(bool_of(args.find("sections"), false)) : std::nullopt;
+                const auto form = args.find("ban_form") ? std::optional(number_of(args.find("ban_form"), -1.0)) : std::nullopt;
+                const bool visit = bool_of(args.find("go_to"), false);
+                const auto diagram = args.find("diagram") ? std::optional(bool_of(args.find("diagram"), false)) : std::nullopt;
+                when_open(reply, text_of(args.find("station")), [=, this](const SignallingResult& r) {
+                    const auto& in = *r.line->infra;
+                    const auto station = station_now(r);
+                    if (station == sg::StationId::none) return reply(mcp::text_result("the station is gone", true));
+                    using Page = SignallingDetails::Page;
+                    const auto which = form ? Page::bans : page == "tracks" ? Page::tracks : page == "aspects" ? Page::aspects : page == "bans" ? Page::bans : Page::routes;
+                    details_.open(which, details_.everything() || which == Page::aspects || which == Page::bans || !route.empty());
+                    if (sections) {
+                        auto layers = details_.layers();
+                        layers.sections = *sections;
+                        details_.set_layers(layers);
+                    }
+                    if (diagram) details_.set_diagram(*diagram);
+                    if (form) details_.open_ban(*form >= 0.0 ? std::optional(static_cast<std::size_t>(*form)) : std::nullopt);
+                    if (!route.empty()) {
+                        const auto id = route_named(in, route);
+                        if (id == sg::RouteId::none || in.at(id).station != station) return reply(mcp::text_result("no such route: " + route, true));
+                        details_.look(id);
+                        if (visit) details_.visit(id);
+                        return reply(written(details_.route_value(in, id, true)));
+                    }
+                    std::vector<json5::Value> list;
+                    std::size_t count = 0;
+                    const auto add = [&](const std::function<json5::Value()>& value) {
+                        if (count++ >= offset && list.size() < limit) list.push_back(value());
+                    };
+                    std::vector<std::pair<std::string, json5::Value>> members{{"station", mcp::string_value(in.at(station).name)}};
+                    if (which == Page::routes) {
+                        details_.find(find);
+                        for (const auto id : details_.rows()) add([&] { return details_.route_value(in, id, false); });
+                    } else if (which == Page::tracks) {
+                        for (const bool tracks : {true, false})
+                            for (const auto id : in.at(station).sections) {
+                                if ((in.at(id).kind == sg::SectionKind::track) != tracks) continue;
+                                if (!track.empty() && in.at(id).name == track) {
+                                    details_.look(id);
+                                    if (visit) details_.visit(id);
+                                }
+                                add([&] { return details_.section_value(in, id); });
+                            }
+                    } else if (which == Page::aspects) {
+                        for (const auto& s : SignallingDetails::shown_at(in, station)) add([&] {
+                            std::vector<json5::Value> routes;
+                            for (const auto id : s.routes) routes.push_back(mcp::string_value(in.at(id).name));
+                            return mcp::object_value({{"signal", mcp::string_value(in.at(s.signal).name)}, {"next_closed", mcp::string_value(sg::aspect_text(s.closed))}, {"next_reduced", mcp::string_value(sg::aspect_text(s.reduced))},
+                                                      {"next_open", mcp::string_value(sg::aspect_text(s.open))}, {"routes", mcp::array_value(std::move(routes))}});
+                        });
+                        std::vector<json5::Value> missing;
+                        for (const auto& what : details_.lamps_missing()) missing.push_back(mcp::string_value(what));
+                        members.emplace_back("lamps_missing", mcp::array_value(std::move(missing)));
+                    } else {
+                        const auto bans = data_.edits().bans;
+                        for (std::size_t i = 0; i < bans.size(); ++i) {
+                            const auto& key = bans[i].signal.empty() ? bans[i].route : bans[i].signal;
+                            if (in.station(key.substr(0, key.find(':'))) == station) add([&] { return details_.ban_value(in, i); });
+                        }
+                    }
+                    members.emplace_back("count", mcp::number_value(static_cast<double>(count)));
+                    members.emplace_back(which == Page::routes ? "routes" : which == Page::tracks ? "sections" : which == Page::aspects ? "signals" : "bans", mcp::array_value(std::move(list)));
+                    reply(written(mcp::object_value(std::move(members))));
+                });
+            },
+    });
+    endpoint.add_tool({
+        .name = "signalling_rule",
+        .title = "A route's, a track's own values, a ban",
+        .description = "The author's edits of a station's routes and tracks, each a step of the undo, written into the project's signalling.json5 with "
+                       "the next save. route: enabled (false: nobody can set it), speed (km/h; 0: what the lights ask for), flank with at (a switch's "
+                       "number: plus, minus: the route's flank switch so; off: one found is none; found), found: true: all of the route's as "
+                       "openRTS finds it. track (its number): use (any of freight, passenger, suburban, shunting; an empty list: for any), coded "
+                       "(yes, no, found). ban: {signal or route: a key, if: [{section}, {switch, at}, {route}, {stretch, toward}], text: why}, as "
+                       "signalling.json5 has it (docs/signalling-file.md): it keeps the signal closed while all of `if` is so, and can open "
+                       "nothing; ban_number: that one is changed, without `ban` it is taken off. Answers what the route, the track, the bans are "
+                       "after that.",
+        .input_schema = object_schema({{"station", typed_schema("string", "The station's name (none: the one open).")},
+                                       {"route", typed_schema("string", "A route's name or key.")},
+                                       {"enabled", typed_schema("boolean", "It can be set.")},
+                                       {"speed", typed_schema("integer", "km/h past its signal, at most; 0: by the lights.")},
+                                       {"flank", typed_schema("string", "A switch's number.")},
+                                       {"at", enum_schema({"plus", "minus", "off", "found"}, "Of `flank`.")},
+                                       {"found", typed_schema("boolean", "The route's edits taken back.")},
+                                       {"track", typed_schema("string", "A track's number.")},
+                                       {"use", typed_schema("array", "For whom the track is: freight, passenger, suburban, shunting.")},
+                                       {"coded", enum_schema({"yes", "no", "found"}, "Codes in the track's rails.")},
+                                       {"ban", typed_schema("object", "A ban as signalling.json5 has it.")},
+                                       {"ban_number", typed_schema("integer", "One there is already (signalling_station, bans).")}}),
+        .changes = true,
+        .call =
+            [=, this](const json5::Value& args, const mcp::Reply& reply) {
+                if (!ready(reply)) return;
+                when_open(reply, text_of(args.find("station")), [=, this](const SignallingResult& r) {
+                    const auto& in = *r.line->infra;
+                    const auto station = station_now(r);
+                    if (station == sg::StationId::none) return reply(mcp::text_result("the station is gone", true));
+                    using Page = SignallingDetails::Page;
+                    const auto route = text_of(args.find("route")), track = text_of(args.find("track")), at = text_of(args.find("at"));
+                    std::string key; // of what is told after it
+                    if (!route.empty()) {
+                        const auto id = route_named(in, route);
+                        if (id == sg::RouteId::none || in.at(id).station != station) return reply(mcp::text_result("no such route: " + route, true));
+                        const auto flank = text_of(args.find("flank"));
+                        const auto speed = number_of(args.find("speed"), -1.0);
+                        if (speed > 0.0 && (speed < 5.0 || speed > 250.0)) return reply(mcp::text_result("speed: 5..250, 0: by the lights", true));
+                        auto sw = sg::SwitchId::none;
+                        if (!flank.empty()) {
+                            if (at.empty()) return reply(mcp::text_result("at: plus, minus, off or found", true));
+                            sw = in.sw(flank);
+                            for (const auto w : in.at(station).switches)
+                                if (in.at(w).number == flank) sw = w;
+                            if (sw == sg::SwitchId::none) return reply(mcp::text_result("no such switch: " + flank, true));
+                            if (std::any_of(in.at(id).switches.begin(), in.at(id).switches.end(), [&](const auto& s) { return s.sw == sw; })) return reply(mcp::text_result("switch " + flank + " is the route's own", true));
+                        }
+                        const auto why = did([&]() -> std::string {
+                            if (bool_of(args.find("found"), false))
+                                if (auto error = details_.clear_route(id); !error.empty()) return error;
+                            if (args.find("enabled"))
+                                if (auto error = details_.set_enabled(id, bool_of(args.find("enabled"), true)); !error.empty()) return error;
+                            if (speed >= 0.0)
+                                if (auto error = details_.set_speed(id, speed > 0.0 ? std::optional(static_cast<int>(speed)) : std::nullopt); !error.empty()) return error;
+                            if (sw != sg::SwitchId::none) return details_.set_flank(id, sw, at == "plus" ? sg::FlankEdit::add_plus : at == "minus" ? sg::FlankEdit::add_minus : at == "off" ? sg::FlankEdit::remove : sg::FlankEdit::as_found);
+                            return {};
+                        });
+                        if (!why.empty()) return reply(mcp::text_result(why, true));
+                        details_.open(Page::routes, details_.everything());
+                        details_.look(id);
+                        key = in.at(id).key;
+                        replies_after_.push_back([=, this] {
+                            when_built(reply, [=, this](const SignallingResult& now) {
+                                const auto again = now.line->infra->route(key);
+                                if (again == sg::RouteId::none) return reply(mcp::text_result("the route is gone", true));
+                                reply(written(details_.route_value(*now.line->infra, again, true)));
+                            });
+                        });
+                        return;
+                    }
+                    if (!track.empty()) {
+                        auto id = sg::SectionId::none;
+                        for (const auto& t : in.at(station).tracks)
+                            if (t.number == track) id = t.section;
+                        if (id == sg::SectionId::none) return reply(mcp::text_result("no such track: " + track, true));
+                        std::uint8_t use = 0;
+                        const auto* list = args.find("use");
+                        if (list && list->is_array())
+                            for (const auto& word : list->items) {
+                                const auto text = text_of(&word);
+                                use |= text == "freight" ? sg::AuthorRules::freight : text == "passenger" ? sg::AuthorRules::passenger : text == "suburban" ? sg::AuthorRules::suburban : text == "shunting" ? sg::AuthorRules::shunting : 0;
+                            }
+                        const auto coded = text_of(args.find("coded"));
+                        const auto why = did([&]() -> std::string {
+                            if (list)
+                                if (auto error = details_.set_use(id, use); !error.empty()) return error;
+                            if (!coded.empty()) return details_.set_coded(id, coded == "found" ? std::nullopt : std::optional(coded == "yes"));
+                            return {};
+                        });
+                        if (!why.empty()) return reply(mcp::text_result(why, true));
+                        details_.open(Page::tracks, details_.everything());
+                        details_.look(id);
+                        return reply(written(details_.section_value(in, id)));
+                    }
+                    const auto* ban = args.find("ban");
+                    const auto* number = args.find("ban_number");
+                    if (!ban && !number) return reply(mcp::text_result("route, track or ban: what is set", true));
+                    const auto edits = data_.edits();
+                    const auto place = number ? std::optional(static_cast<std::size_t>(std::max(0.0, number_of(number, 0.0)))) : std::nullopt;
+                    if (place && *place >= edits.bans.size()) return reply(mcp::text_result("no such ban", true));
+                    sg::AuthorEdits::Ban edit;
+                    if (ban) {
+                        // Read as the file's are: the same words, the same mistakes told.
+                        std::vector<std::string> wrong;
+                        const auto file = sg::parse_signalling_file("{ format: \"openrts.signalling\", version: 1, profile: \"cis\", bans: [ " + json5::write(*ban, {.strict = true}) + " ] }", wrong);
+                        if (!file || file->edits.bans.size() != 1) return reply(mcp::text_result(wrong.empty() ? "ban: an object" : wrong.front(), true));
+                        edit = file->edits.bans.front();
+                        sg::AuthorEdits alone;
+                        alone.bans = {edit};
+                        if (const auto taken = sg::author_rules(alone, in); !taken.problems.empty()) return reply(mcp::text_result(taken.problems.front().text, true));
+                    }
+                    const auto why = did([&] {
+                        if (!ban) return details_.drop_ban(*place);
+                        auto next = edits;
+                        if (place) next.bans[*place] = edit;
+                        else next.bans.push_back(edit);
+                        return data_.set(next, place ? tr("Change a ban") : tr("Add a ban"));
+                    });
+                    if (!why.empty()) return reply(mcp::text_result(why, true));
+                    details_.open(Page::bans, true);
+                    std::vector<json5::Value> list;
+                    for (std::size_t i = 0; i < data_.edits().bans.size(); ++i) list.push_back(details_.ban_value(in, i));
+                    reply(written(mcp::object_value({{"bans", mcp::array_value(std::move(list))}})));
+                });
+            },
+    });
+    endpoint.add_tool({
+        .name = "signalling_edits",
+        .title = "What is set by hand in the signalling",
+        .description = "Every edit of the author's in signalling.json5, a line each: number, kind (signal, stretch, route, track, ban), place, name, "
+                       "text; taken: false: the map has changed under it and it is not used (signalling_questions asks of it). take_back: a "
+                       "number: that edit goes, what openRTS finds counts again (a step of the undo). show: true: the list in the window.",
+        .input_schema = object_schema({{"take_back", typed_schema("integer", "An edit's number.")}, {"show", typed_schema("boolean", "The list in the Signalling window.")}}),
+        .changes = true,
+        .call =
+            [=, this](const json5::Value& args, const mcp::Reply& reply) {
+                if (!ready(reply)) return;
+                const double number = number_of(args.find("take_back"), -1.0);
+                const auto show = args.find("show") ? std::optional(bool_of(args.find("show"), false)) : std::nullopt;
+                when_built(reply, [=, this](const SignallingResult& r) {
+                    auto list = sg::hand_edits(r.line.get(), data_.edits());
+                    if (number >= 0.0) {
+                        if (number >= static_cast<double>(list.size())) return reply(mcp::text_result("no such edit", true));
+                        if (const auto why = did([&] { return drop_edit(list[static_cast<std::size_t>(number)]); }); !why.empty()) return reply(mcp::text_result(why, true));
+                        list = sg::hand_edits(r.line.get(), data_.edits());
+                    }
+                    if (show) {
+                        by_hand_ = *show;
+                        open_ = open_ || *show;
+                    }
+                    static constexpr const char* words[] = {"signal", "stretch", "route", "track", "ban"};
+                    std::vector<json5::Value> out;
+                    for (std::size_t i = 0; i < list.size(); ++i)
+                        out.push_back(mcp::object_value({{"number", mcp::number_value(static_cast<double>(i))}, {"kind", mcp::string_value(words[static_cast<std::size_t>(list[i].kind)])}, {"place", mcp::string_value(list[i].place)},
+                                                         {"name", mcp::string_value(list[i].name)}, {"text", mcp::string_value(list[i].text)}, {"taken", mcp::boolean_value(list[i].taken)}}));
+                    reply(written(mcp::object_value({{"count", mcp::number_value(static_cast<double>(list.size()))}, {"edits", mcp::array_value(std::move(out))}})));
                 }, true);
             },
     });

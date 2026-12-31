@@ -15,6 +15,7 @@
 #include <openrts/signalling/route_infrastructure.hpp>
 #include <openrts/signalling/variants.hpp>
 #include <openrts/signalling/session.hpp>
+#include <openrts/signalling/signal_test.hpp>
 #include <openrts/signalling/world.hpp>
 #include <openrts/ui/text.hpp>
 
@@ -500,6 +501,10 @@ void test_tight() {
         auto sent = sg::infrastructure_value(in, sg::RouteBuildOptions{}.search);
         const auto error = sg::infrastructure_from(sent, back);
         check(error.empty() && back && back->hash == in.hash && back->tight.size() == 1 && back->beside_of(far_id).size() == 1, what + "a console has it too: " + error);
+        const auto piece = sg::piece_of(in, in.at(far_id).start, 1);
+        std::size_t beside_there = 0;
+        for (std::size_t i = 0; i < piece->routes.size(); ++i) beside_there += piece->beside_of(static_cast<sg::RouteId>(i)).size();
+        check(piece->tight.size() == 1 && beside_there >= 1, what + "a test cut out of the line has it too");
     }
     // The far section's own switch: reached by one of its ways, what runs over the other way does not come near.
     {

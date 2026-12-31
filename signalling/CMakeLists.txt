@@ -31,6 +31,7 @@ add_library(openrts_signalling STATIC
     src/schedule.cpp
     src/profile.cpp
     src/signalling_file.cpp
+    src/author_rules.cpp
     rules/aspect_table.cpp
     rules/situation.cpp
     coding/coding.cpp

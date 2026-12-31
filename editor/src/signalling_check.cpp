@@ -127,6 +127,7 @@ void SignallingCheck::update(const TrackFrame& frame, const std::shared_ptr<cons
         trial_ = std::make_unique<sg::SignalTrial>(result->line);
         layout_ = sg::console_layout(line, at);
         shapes_ = sg::console_shapes(line, at);
+        ground_.build(*result, id_);
         // A signal that can show two yellows is drawn with two yellow lenses, as on a console.
         for (auto& g : layout_.signals)
             if (const auto drawn = line.infra->signal(line.infra->at(id_).name + ":" + g.name); drawn != sg::SignalId::none) g.lenses = sg::lenses_shown(*line.infra, drawn);
@@ -283,6 +284,7 @@ void SignallingCheck::refresh() {
     const auto& in = *line.infra;
     light();
     live_ = {};
+    occupied_.clear();
     way_.clear();
     const auto* world = trial_->world();
     if (!world) return;
@@ -297,7 +299,10 @@ void SignallingCheck::refresh() {
         const auto& s = in.sections[i];
         if (state.sections[i].occupancy != sg::Occupancy::occupied) continue;
         const bool beside = s.stretch != sg::StretchId::none && (s.stretch == station.left || s.stretch == station.right);
-        if (s.station == id_ || beside) live_.occupied.insert(s.name);
+        if (s.station == id_ || beside) {
+            live_.occupied.insert(s.name);
+            occupied_.insert(static_cast<sg::SectionId>(i));
+        }
     }
     for (const auto& [id, side] : {std::pair{station.left, "left"}, std::pair{station.right, "right"}})
         if (id != sg::StretchId::none)
@@ -309,25 +314,13 @@ void SignallingCheck::refresh() {
             for (const auto& span : spans) on_track.emplace(span.edge, std::pair{node, span});
     for (const auto& set : state.routes) {
         const auto& r = in.at(set.route);
-        diagram::RouteState band{.shunting = r.kind == sg::RouteKind::shunting, .path = {}};
-        const auto end_band = [&] {
-            if (band.path.size() > 1) live_.routes.push_back(band);
-            band.path.clear();
-        };
+        for (auto& band : route_bands(in, shapes_, set.route)) live_.routes.push_back(std::move(band));
+        if (r.start != trial_->start()) continue;
         std::vector<glm::dvec3> ground;
         for (std::size_t i = 0; i < r.path.size(); ++i) {
             const auto e = r.path[i];
             const bool back = r.dir_at(i) < 0;
-            if (const auto it = shapes_.find(e); it == shapes_.end()) end_band();
-            else {
-                auto points = it->second;
-                if (back) std::reverse(points.begin(), points.end());
-                const auto apart = [](const diagram::Point& p, const diagram::Point& q) { return std::abs(p.x - q.x) > 0.05 || std::abs(p.y - q.y) > 0.05; };
-                if (!band.path.empty() && !points.empty() && apart(band.path.back(), points.front())) end_band();
-                for (const auto& p : points)
-                    if (band.path.empty() || apart(band.path.back(), p)) band.path.push_back(p);
-            }
-            if (const auto it = on_track.find(e); it != on_track.end() && r.start == trial_->start()) {
+            if (const auto it = on_track.find(e); it != on_track.end()) {
                 const auto& [node, span] = it->second;
                 const bool against = back == span.forward;
                 const int steps = std::max(1, static_cast<int>(std::ceil((span.to - span.from) / 20.0)));
@@ -337,7 +330,6 @@ void SignallingCheck::refresh() {
                 }
             }
         }
-        end_band();
         if (ground.size() > 1) way_.push_back(std::move(ground));
     }
     if (trial_->start() != sg::SignalId::none) {
@@ -356,12 +348,14 @@ void SignallingCheck::draw_in_picture(const ImVec2 pos, const ImVec2 size, const
     list->PushClipRect(pos, {pos.x + size.x, pos.y + size.y}, true);
     const auto& in = *trial_->line().infra;
     const bool shunting = trial_->route() != sg::RouteId::none && in.at(trial_->route()).kind == sg::RouteKind::shunting;
+    if (layers_) ground_.draw(list, picture, {.layers = *layers_, .route = trial_->route()});
     for (const auto& run : way_)
         for (std::size_t i = 0; i + 1 < run.size(); ++i) {
             if (glm::distance(run[i], picture.eye) > way_drawn_within) continue;
             const auto a = picture.at(run[i]), b = picture.at(run[i + 1]);
             if (a && b) list->AddLine(*a, *b, shunting ? way_shunting : way_colour, look::px(4.0f));
         }
+    if (layers_ && layers_->occupied) ground_.draw_occupied(list, picture, occupied_);
     // The station's signals can be clicked: a ring round the one meant, the letters of all near.
     const auto mouse = ImGui::GetIO().MousePos;
     const Mast* under = nullptr;
@@ -456,37 +450,14 @@ void SignallingCheck::draw() {
     const auto put_back = [&] {
         if (beside > 0.0f) ImGui::Unindent(beside);
     };
-    const auto room = ImGui::GetContentRegionAvail();
-    if (layout_.pieces.empty() || room.y < look::px(60.0f)) return put_back();
-    const float xscale = layout_.xscale > 0.0 ? static_cast<float>(layout_.xscale) : 1.0f, yscale = layout_.yscale > 0.0 ? static_cast<float>(layout_.yscale) : 1.0f;
-    const float w = std::max(1.0f, static_cast<float>(layout_.view[2] - layout_.view[0]) * xscale), h = std::max(1.0f, static_cast<float>(layout_.view[3] - layout_.view[1]) * yscale);
-    float unit = std::min(room.x / w, room.y / h);
-    if (layout_.unit > 0.0) {
-        const float usual = static_cast<float>(layout_.unit) * 0.9f;
-        if (unit < usual * 0.75f) unit = usual;
+    const auto clicked = draw_station_diagram("##diagram", layout_, live_, ImGui::GetContentRegionAvail(), [&](ImDrawList* list, const diagram::Geometry& geometry) {
+        if (layers_) ground_.draw_on(list, geometry, shapes_, {.layers = *layers_, .occupied = &occupied_, .route = trial_->route()});
+    });
+    if (clicked && clicked->kind == diagram::PickKind::signal) look(signal(clicked->key));
+    else if (clicked && clicked->kind == diagram::PickKind::section) {
+        const auto section = in.section(in.at(id_).name + ":" + clicked->key);
+        if (section != sg::SectionId::none && !in.at(section).edges.empty()) (void)set_to(in.at(section).edges.front());
     }
-    const ImVec2 canvas{std::max(room.x, w * unit), std::max(room.y - (w * unit > room.x + 1.0f ? ImGui::GetStyle().ScrollbarSize : 0.0f), h * unit)};
-    ImGui::SetNextWindowContentSize(canvas);
-    if (ImGui::BeginChild("##diagram", room, ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar)) {
-        if (ImGui::IsWindowAppearing() && canvas.x > room.x) ImGui::SetScrollX((canvas.x - room.x) / 2.0f);
-        const auto at = ImGui::GetCursorScreenPos();
-        ImGui::InvisibleButton("##canvas", canvas);
-        diagram::DrawOptions options;
-        options.xscale = xscale;
-        options.yscale = yscale;
-        options.time = ImGui::GetTime();
-        options.background = ImGui::GetColorU32(ImGuiCol_WindowBg);
-        interaction_ = {};
-        (void)diagram::draw(ImGui::GetWindowDrawList(), ImRect(at, {at.x + canvas.x, at.y + canvas.y}), layout_, live_, options, &interaction_);
-        if (const auto picked = interaction_.clicked) {
-            if (picked->kind == diagram::PickKind::signal) look(signal(picked->key));
-            else if (picked->kind == diagram::PickKind::section) {
-                const auto section = in.section(in.at(id_).name + ":" + picked->key);
-                if (section != sg::SectionId::none && !in.at(section).edges.empty()) (void)set_to(in.at(section).edges.front());
-            }
-        }
-    }
-    ImGui::EndChild();
     put_back();
 }
 

@@ -62,6 +62,13 @@ void edits_in_the_file() {
     edits.signals[other] = {{}, {}};
     edits.stretches["А — Б"] = {sg::AuthorEdits::Block{sg::BlockType::pab, sg::BlockType::ab3}, sg::AuthorEdits::OneWay{true, false}};
     edits.hidden_doubts = {"А:no_entry_signal"};
+    using What = sg::AuthorRules::When::What;
+    edits.routes["А:Н-3П"] = {.speed = sg::AuthorEdits::Speed{25, 40}, .add = {{"7", false}, {"Б:9", true}}, .remove = {{"11", false}}};
+    edits.routes["А:Ч-IП в2"] = {.way = "1+ 3-", .enabled = sg::AuthorEdits::OneWay{false, true}, .speed = sg::AuthorEdits::Speed{60, std::nullopt}};
+    edits.tracks["А"]["3"] = {.coded = sg::AuthorEdits::OneWay{true, false}, .use = std::uint8_t{sg::AuthorRules::freight | sg::AuthorRules::suburban}};
+    edits.tracks["Б"]["II"] = {.use = std::uint8_t{sg::AuthorRules::passenger}};
+    edits.bans = {{.signal = "А:Н", .when = {{.what = What::occupied, .object = "А:3П"}, {.what = What::position, .object = "А:7", .minus = true}}, .text = "На 3 пути «грузят»"},
+                  {.route = "А:Ч-IП в2", .way = "1+ 3-", .when = {{.what = What::route_set, .object = "А:Н-3П"}, {.what = What::direction, .object = "А — Б:I", .toward = "Б"}}, .text = "\"Ждём\""}};
     const auto fresh = sg::write_author_edits("", edits);
     std::vector<std::string> errors;
     const auto read = fresh ? sg::parse_signalling_file(*fresh, errors) : std::nullopt;
@@ -70,17 +77,21 @@ void edits_in_the_file() {
     // A file with other things in it, a comment, the sections of later: they stay, letter for letter.
     const std::string before = "// mine\n{\n  format: \"openrts.signalling\", version: 1, profile: \"cis\",\n"
                                "  zones: [{ name: \"З\", stations: [\"А\"] }], // the trial\n"
-                               "  routes: { \"А:Н-3П\": { speed: { set: 40, was: null } } },\n"
+                               "  coding: { side_tracks: true }, // the yard\n"
+                               "  routes: { \"А:Н-3П\": { speed: { set: 40, was: null } }, \"А:Н-IП\": { enabled: false } },\n"
+                               "  stations: { \"А\": { esr: \"524001\", tracks: { \"3\": { coded: true }, \"5\": { coded: false } } } },\n"
+                               "  bans: [ { signal: \"А:Ч\", if: [ { section: \"А:3П\" } ], text: \"old\" } ],\n"
                                "  signals: {\n    // by the depot\n    \"-4539,14592#10957\": { functions: { set: [\"exit\", \"shunting\"], was: [\"exit\"] } },\n    \"5,6#7\": { functions: { set: [\"block\"], was: null } },\n  },\n"
                                "  stretches: { \"Б — В\": { block: \"pab\" } },\n}\n";
     const auto now = sg::write_author_edits(before, edits);
     const auto again = now ? sg::parse_signalling_file(*now, errors) : std::nullopt;
     check(again && again->edits == edits && again->zones.size() == 1, "the edits written over others' are the file's" + (now ? "\n" + *now : ""));
-    for (const auto* kept : {"// mine", "// the trial", "// by the depot", "speed: { set: 40, was: null }"}) check(now && now->find(kept) != std::string::npos, std::string("kept: ") + kept);
-    check(now && now->find("5,6#7") == std::string::npos && now->find("Б — В") == std::string::npos, "an edit that is no more is not in the file");
+    for (const auto* kept : {"// mine", "// the trial", "// by the depot", "// the yard", "esr: \"524001\""}) check(now && now->find(kept) != std::string::npos, std::string("kept: ") + kept);
+    check(now && now->find("5,6#7") == std::string::npos && now->find("Б — В") == std::string::npos && now->find("А:Н-IП") == std::string::npos && now->find("old") == std::string::npos && now->find("\"5\":") == std::string::npos, "an edit that is no more is not in the file");
     check(now && sg::write_author_edits(*now, edits) == *now, "written again, nothing changes");
     const auto none = now ? sg::write_author_edits(*now, {}) : std::nullopt;
-    check(none && none->find("signals") == std::string::npos && none->find("stretches") == std::string::npos && none->find("hidden_doubts") == std::string::npos && none->find("// the trial") != std::string::npos,
+    check(none && none->find("signals") == std::string::npos && none->find("stretches") == std::string::npos && none->find("hidden_doubts") == std::string::npos && none->find("routes") == std::string::npos && none->find("bans") == std::string::npos && none->find("tracks: {") == std::string::npos &&
+              none->find("esr: \"524001\"") != std::string::npos && none->find("// the trial") != std::string::npos,
           "with no edits their sections go");
     check(!sg::write_author_edits("{ format: \"other\" }", edits), "another program's file is not written over");
     // A plain value of a stretch, as the plan's example has it.

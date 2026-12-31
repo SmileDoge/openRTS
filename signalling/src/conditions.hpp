@@ -48,6 +48,29 @@ struct Scene {
         }
         return nullptr;
     }
+    // Is a condition of an author's ban so now? What is not known counts as so: a section with no data, a switch that
+    // is being thrown or has no control, a direction that is changing.
+    [[nodiscard]] bool holds(const AuthorRules::When& w) const {
+        using What = AuthorRules::When::What;
+        switch (w.what) {
+        case What::occupied: return occupied(w.section);
+        case What::position: {
+            const auto position = st.switches[ix(w.sw)].position;
+            return position == (w.minus ? Position::minus : Position::plus) || position == Position::lost || position == Position::moving;
+        }
+        case What::route_set:
+            return std::any_of(st.routes.begin(), st.routes.end(), [&](const RouteInstance& i) { return i.route == w.route && i.phase != Phase::waiting; });
+        case What::direction: {
+            const auto& t = st.stretches[ix(w.stretch)][w.track];
+            if (semi_automatic(w.stretch, w.track)) return t.dir == w.dir && t.block != LineBlock::neutral;
+            return t.dir == w.dir || t.changing_until != 0;
+        }
+        }
+        return true;
+    }
+    [[nodiscard]] bool holds(const AuthorRules::Ban& ban) const {
+        return std::all_of(ban.when.begin(), ban.when.end(), [&](const AuthorRules::When& w) { return holds(w); });
+    }
     // How many of a shunting route's sections are to be free for it, from its signal: the first one, and where
     // that is a throat's part with no switch (Section::plain) the switch's section it was cut off.
     [[nodiscard]] std::size_t first_sections(const Route& r) const {
@@ -164,6 +187,17 @@ template <class Sink> bool by_roads(const Scene& c, const RouteInstance& inst, S
                 if (!sink.unseen(ReasonCode::crossing_closing, ref(id))) return false;
             } else if (!sink(!c.field->road_approached(c.in.road_crossings[i], p, start.dir), ReasonCode::crossing_closing, ref(id), ObjectRef{}, true)) return false;
         }
+    }
+    return true;
+}
+
+// The bans of the map's author (AuthorRules::Ban), after the interlocking's own conditions and beside them. An open
+// signal is asked of none: a ban keeps a signal closed, it closes no signal before a train.
+template <class Sink> bool by_bans(const Scene& c, const RouteInstance& inst, Sink& sink) {
+    if (inst.signal_open) return true;
+    for (const auto id : c.in.bans_of(inst.route)) {
+        const auto& ban = c.in.at(id);
+        if (!(ban.when.empty() ? sink.unseen(ReasonCode::banned, ref(ban.signal)) : sink(!c.holds(ban), ReasonCode::banned, ref(ban.signal), ref(id), true))) return false;
     }
     return true;
 }
@@ -350,6 +384,7 @@ template <class Sink> bool to_open(const Scene& c, const RouteInstance& inst, Si
         for (const auto sec : r.block)
             if (!sink(!c.occupied(sec), ReasonCode::block_occupied, ref(sec), ObjectRef{}, true)) return false;
     }
+    if (!by_bans(c, inst, sink)) return false;
     return by_roads(c, inst, sink);
 }
 
