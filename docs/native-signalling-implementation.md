@@ -1446,12 +1446,42 @@ the tab «Сортировочный лист». The list is made from the train
 button: a cut for each run of cars to one place. A car whose tare the server
 does not know has no weight, and its cut «—».
 
+**The list on paper** (`dispatch/hump_sheets.hpp`): two buttons on the list's
+tab, the «сортировочный листок» (a row a cut) and the «натурно-сортировочный
+лист» (a row a car), upright A4, the sums of the tracks at the end.
+- The cars of the list and its train (`HumpCar`, `HumpTrain`, `HumpPaper` of
+  `signalling/hump.hpp`) lie at the server with the cuts, so every console of
+  the hump sees the same and what one corrects. A list made by hand has no
+  cars; its sheet has blank cells in their place.
+- *What is not known is left blank*, to be written in by hand: the day, the
+  train's index, the park, the mark of a group consignment, a weight, the
+  consignee where what is written is not a code. The station's and the
+  destinations' ЕСР codes are the map author's. A destination that does not go
+  into its column gives way to its code, else its name is cut off.
+- *The marks* (`car_marks`) are only those the car's kind and its cargo's
+  ЕТСНГ code leave no doubt of: ПАС, СЖ, МЕТ, ЛВ, ЖИВ, КТС, and ОП where the
+  game or a dispatcher calls it dangerous and no more is known. The letters of
+  the column of the humping follow from them (`humping_letters`). The ДСПГ
+  corrects the marks, the letters and the note of each car («По вагонам») and
+  the mark of a cut («По отцепам»); what is written by hand goes with a cut
+  into another when they are merged.
+- *The layout* is a list of lines and texts in millimetres, with no ImGui and
+  no Windows in it. The widths are of one system font (Arial, else another
+  with Russian letters), the same file for the preview, the PDF and the
+  printer. A cut is not parted between two pages where one has the room, the
+  table's head is on every page, the sums are whole on one.
+- *Out*: a button of the tab opens the sheet as it will be; there are
+  «Напечатать...» (Windows: its printing window, the pages drawn with GDI, in a
+  thread of their own) and «Сохранить PDF» (any system, into `sheets` of the
+  user's openRTS folder).
+
 **The wire**: the lights and the consents are the interlocking's commands. The
 program, the retarders and the list go inside the message 79 (`HumpAsk`,
 `HumpView`), to the hump's console only. Level 14.
 
 Checks: `openrts.signalling_hump` (a made-up yard), `openrts.dispatch_hump`
-(its diagram, the list), and with a game folder
+(its diagram, the list), `openrts.dispatch_hump_sheets` (both sheets with
+made-up cars, the PDF, the printer's way on a picture), and with a game folder
 `openrts.content.signalling_hump`: a train of 31 cars rolled over a real hump,
 every cut on its own track.
 

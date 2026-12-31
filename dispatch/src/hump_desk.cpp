@@ -271,6 +271,8 @@ void HumpDesk::perform(const std::string& action) {
         const auto what = word(1);
         if (what == "take") {
             take_wanted_ = true;
+        } else if (what == "by") {
+            by_cars_ = word(2) == "cars";
         } else if (what == "program") {
             const auto cuts = list_.cuts().size();
             if (cuts == 0) return;
@@ -286,10 +288,17 @@ void HumpDesk::perform(const std::string& action) {
             else if (what == "clear") list_.clear();
             else if (what == "track" && number(2) >= 1) list_.set_track(number(2) - 1, word(3));
             else if (what == "cars" && number(2) >= 1) list_.set_cars(number(2) - 1, std::atoi(word(3).c_str()));
+            else if (what == "mark" && number(2) >= 1) list_.set_mark(number(2) - 1, word(3));
+            else if ((what == "roll" || what == "marks" || what == "note") && number(2) >= 1)
+                list_.set_car(number(2) - 1, what == "roll" ? SortingList::Field::roll : what == "marks" ? SortingList::Field::marks : SortingList::Field::note, word(3));
             else return;
             track_texts_.clear();
             send_list();
         }
+    } else if (verb == "hump.sheet") {
+        if (word(1) == "cuts" || word(1) == "cars") sheet_.open(word(1) == "cars" ? HumpSheet::cars : HumpSheet::cuts);
+        else if (word(1) == "pdf") sheet_.save(sheet_data());
+        else sheet_.close();
     } else {
         desk.perform(action);
     }
@@ -299,7 +308,7 @@ void HumpDesk::update() {
     desk.update();
     if (!view) return;
     // The list as the server keeps it: another console's of before this one, or this one's own come back.
-    if (list_.heard(view->list, time_)) {
+    if (list_.heard(view->list, view->paper, time_)) {
         track_texts_.clear();
         list_row_ = -1;
     }
@@ -693,6 +702,7 @@ void HumpDesk::draw(const Fonts& fonts, const double time) {
     desk.draw(fonts, time);
     work_window(fonts);
     list_window(fonts);
+    if (sheet_.shown()) sheet_.draw(sheet_data(), fonts);
     // The track typed on the number keys, whatever window is in front.
     if (live() && keys_enabled() && !ImGui::GetIO().WantTextInput) {
         for (int d = 0; d <= 9; ++d)

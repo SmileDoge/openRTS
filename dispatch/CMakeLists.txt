@@ -14,6 +14,7 @@ add_library(openrts_dispatch STATIC
     src/frame.cpp
     src/hump_desk.cpp
     src/hump_layout.cpp
+    src/hump_sheets.cpp
     src/legend_window.cpp
     src/line_block.cpp
     src/line_desk.cpp
@@ -23,7 +24,11 @@ add_library(openrts_dispatch STATIC
     src/train_card.cpp
     src/object_window.cpp
     src/queue_journal.cpp
+    src/sheet_font.cpp
+    src/sheet_pdf.cpp
+    src/sheet_print.cpp
     src/sheet_table.cpp
+    src/sheet_window.cpp
     src/sheets.cpp
     src/sheets_dsp.cpp
     src/sheets_queue.cpp
@@ -42,3 +47,7 @@ openrts_configure_target(openrts_dispatch)
 # openrts-arm and in the game's console mode alike.
 target_link_libraries(openrts_dispatch PUBLIC openrts_diagram_ui openrts_ui openrts_imgui openrts_core openrts_signalling openrts_signalling_sim
                                        PRIVATE openrts_etsng)
+if(WIN32)
+    # The hump's sheets on paper (src/sheet_print.cpp).
+    target_link_libraries(openrts_dispatch PRIVATE gdi32 comdlg32 winspool ole32)
+endif()

@@ -543,6 +543,12 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
         }
     }
 
+    // The codes of the humps' stations: their printed sheets have them.
+    void code_humps() {
+        for (std::size_t h = 0; h < infra().humps.size(); ++h)
+            if (const auto it = station_codes.find(sg::station_key(infra().at(infra().humps[h].station).name)); it != station_codes.end()) room->set_hump_code(h, it->second);
+    }
+
     // What the humps ask of the game: the retarders' force, the coupling after a cut opened past the crest.
     void work_humps() {
         for (const auto& b : room->take_braked()) {
@@ -2338,6 +2344,7 @@ std::unique_ptr<SignallingRouteHost> SignallingRouteHost::start(GameServer& game
     impl.start_s = console_line->scenario.start_s;
     impl.bind();
     impl.light_humps({});
+    impl.code_humps();
     impl.history = std::make_unique<SignallingHistory>(impl.world(), impl.line->binding, signals && signals->dispatched() ? signals : nullptr, impl.start_s);
     impl.room->simulator().set_watcher(&impl.history->kept());
     impl.corrections_hash = corrections ? corrections->hash : std::string();
@@ -2386,6 +2393,7 @@ void SignallingRouteHost::set_zones(const sg::SignallingFile& file, const bool o
     impl.find_coded_sections();
     // His codes of the stations, over those of the platforms' markers.
     for (const auto& [station, code] : file.esr) impl.station_codes.insert_or_assign(sg::station_key(station), formats::station_code_figures(code));
+    impl.code_humps();
     std::vector<std::string> notes;
     auto zones = sg::resolve_zones(file, impl.infra(), notes);
     auto coded = sg::coding_settings(file, impl.infra(), sg::CodingTable::built_in()->settings(), notes);

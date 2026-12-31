@@ -331,6 +331,8 @@ Fonts add_fonts() {
     return fonts;
 }
 
+ImFont* sans_font(const float size) { return pick(sans_sizes(), size).font; }
+
 void draw_icon(ImDrawList* list, const std::string_view name, const ImVec2 c, const float s, const ImU32 col, const ImU32 bg) {
     const float w = std::max(1.4f, s * 0.12f);
     if (name == "lock") {

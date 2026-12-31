@@ -160,6 +160,8 @@ struct Fonts {
 // Into the current ImGui context's atlas (after ui::load_fonts()); returns
 // the fonts (null members where no file was found: ImGui's default is used).
 Fonts add_fonts();
+// The one of add_fonts()'s plain faces whose size is nearest: text of other sizes stays sharp near it.
+[[nodiscard]] ImFont* sans_font(float size);
 
 struct DrawOptions {
     // The window onto the grid (x0, y0, x1, y1); empty: the layout's view.

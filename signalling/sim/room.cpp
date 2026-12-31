@@ -1170,7 +1170,7 @@ struct Room::Impl {
         const auto& view = h.control->view();
         for (const auto& m : members)
             if (m->seated && m->role == Role::hump && m->station == in().humps[index].station && !(m->hump && *m->hump == view)) {
-                const bool list = !m->hump || m->hump->list != view.list;
+                const bool list = !m->hump || m->hump->list != view.list || m->hump->paper != view.paper;
                 m->hump = view;
                 send(*m, wire::Type::papers, hump_view_text(view, in(), list));
             }
@@ -1325,6 +1325,10 @@ std::vector<Room::Braked> Room::take_braked() {
 
 std::vector<Room::Uncouple> Room::take_uncouples() {
     return std::exchange(impl_->uncouples, {});
+}
+
+void Room::set_hump_code(const std::size_t hump, std::string code) {
+    if (hump < impl_->humps.size()) impl_->humps[hump].control->set_code(std::move(code));
 }
 
 const HumpControl* Room::hump(const std::size_t index) const {

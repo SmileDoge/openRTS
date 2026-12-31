@@ -34,9 +34,35 @@ constexpr const char* ask_words[] = {"watch", "mode", "add", "clear", "replace_d
     for (const auto& c : cuts) {
         Value row = canon::array();
         row.items = {canon::text(c.track), canon::number(c.cars), canon::number(c.weight_t), canon::number(c.length), canon::text(c.note), canon::text(c.last)};
+        if (c.mark) row.items.push_back(canon::text(*c.mark));
         list.items.push_back(std::move(row));
     }
     return list;
+}
+// The cars as rows; the mark of the humping written by hand is the last word, left out where there is none.
+[[nodiscard]] Value cars_value(const std::vector<HumpCar>& cars) {
+    Value list = canon::array();
+    for (const auto& c : cars) {
+        Value row = canon::array();
+        row.items = {canon::text(c.number), canon::text(c.to), canon::text(c.cargo), canon::number(c.weight_kg), canon::number(c.load_kg), canon::text(c.code),
+                     canon::text(c.consignee), canon::text(c.marks), canon::text(c.note), canon::boolean(c.oversize)};
+        if (c.roll) row.items.push_back(canon::text(*c.roll));
+        list.items.push_back(std::move(row));
+    }
+    return list;
+}
+[[nodiscard]] Value train_value(const HumpTrain& t) {
+    Value v = canon::object();
+    canon::put(v, "number", canon::text(t.number));
+    canon::put(v, "track", canon::text(t.track));
+    canon::put(v, "arrived", canon::number(t.arrived_s));
+    canon::put(v, "made", canon::number(t.made_s));
+    canon::put(v, "car_mm", canon::number(t.car_mm));
+    return v;
+}
+void put_paper(Value& v, const HumpPaper& paper) {
+    if (!paper.cars.empty()) canon::put(v, "cars", cars_value(paper.cars));
+    if (paper.train != HumpTrain{}) canon::put(v, "train", train_value(paper.train));
 }
 [[nodiscard]] std::int32_t whole(const Value* v, const std::int64_t most = 1'000'000) {
     return static_cast<std::int32_t>(std::clamp<std::int64_t>(canon::integer(v), -1, most));
@@ -61,9 +87,37 @@ constexpr const char* ask_words[] = {"watch", "mode", "add", "clear", "replace_d
                         .weight_t = std::max(0, whole(&row.items[2])),
                         .length = std::max(0, whole(&row.items[3])),
                         .note = short_text(&row.items[4]),
-                        .last = short_text(&row.items[5], 32)});
+                        .last = short_text(&row.items[5], 32),
+                        .mark = row.items.size() > 6 ? std::optional{short_text(&row.items[6], 40)} : std::nullopt});
     }
     return cuts;
+}
+[[nodiscard]] HumpPaper paper_from(const Value& v) {
+    HumpPaper paper;
+    if (const Value* cars = v.find("cars"); cars && cars->is_array())
+        for (const auto& row : cars->items) {
+            if (paper.cars.size() >= hump_cars_most) break;
+            if (!row.is_array() || row.items.size() < 10) continue;
+            paper.cars.push_back({.number = short_text(&row.items[0], 60),
+                                  .to = short_text(&row.items[1]),
+                                  .cargo = short_text(&row.items[2]),
+                                  .weight_kg = std::max(0, whole(&row.items[3])),
+                                  .load_kg = whole(&row.items[4]),
+                                  .code = short_text(&row.items[5], 12),
+                                  .consignee = short_text(&row.items[6], 12),
+                                  .marks = short_text(&row.items[7], 60),
+                                  .roll = row.items.size() > 10 ? std::optional{short_text(&row.items[10], 40)} : std::nullopt,
+                                  .note = short_text(&row.items[8]),
+                                  .oversize = canon::flag(&row.items[9])});
+        }
+    if (const Value* t = v.find("train"); t && t->is_object()) {
+        paper.train.number = short_text(t->find("number"), 16);
+        paper.train.track = short_text(t->find("track"), 16);
+        if (const auto* n = t->find("arrived")) paper.train.arrived_s = whole(n, 86399);
+        if (const auto* n = t->find("made")) paper.train.made_s = whole(n, 86399);
+        paper.train.car_mm = std::max(0, whole(t->find("car_mm")));
+    }
+    return paper;
 }
 
 [[nodiscard]] std::string parsed(const std::string_view text, Value& out) {
@@ -89,7 +143,10 @@ std::string hump_ask_text(const HumpAsk& ask) {
     if (ask.brake >= 0) canon::put(v, "brake", canon::number(ask.brake));
     if (ask.row != 0) canon::put(v, "row", canon::number(ask.row));
     if (ask.on) canon::put(v, "on", canon::boolean(true));
-    if (ask.what == HumpAsk::What::list) canon::put(v, "cuts", cuts_value(ask.cuts));
+    if (ask.what == HumpAsk::What::list) {
+        canon::put(v, "cuts", cuts_value(ask.cuts));
+        put_paper(v, ask.paper);
+    }
     return core::json5::write(v);
 }
 
@@ -106,6 +163,7 @@ std::string hump_ask_from(const std::string_view text, HumpAsk& out) {
     out.row = std::max(0, whole(v.find("row"), 1000));
     out.on = canon::flag(v.find("on"));
     out.cuts = cuts_from(v.find("cuts"));
+    out.paper = paper_from(v);
     return {};
 }
 
@@ -150,7 +208,11 @@ std::string hump_view_text(const HumpView& h, const Infrastructure& in, const bo
     canon::put(v, "lying", std::move(lying));
     canon::put(v, "air", canon::number(h.air));
     if (h.compressor) canon::put(v, "compressor", canon::boolean(true));
-    if (list) canon::put(v, "list", cuts_value(h.list));
+    if (list) {
+        canon::put(v, "list", cuts_value(h.list));
+        put_paper(v, h.paper);
+    }
+    if (!h.code.empty()) canon::put(v, "code", canon::text(h.code));
     if (h.notes != 0) {
         canon::put(v, "note", canon::text(h.note));
         canon::put(v, "notes", canon::number(h.notes));
@@ -201,8 +263,14 @@ std::string hump_view_from(const std::string_view text, const Infrastructure& in
         }
     h.air = whole(v.find("air"));
     h.compressor = canon::flag(v.find("compressor"));
-    if (const Value* list = v.find("list")) h.list = cuts_from(list);
-    else h.list = std::move(out.list);
+    if (const Value* list = v.find("list")) {
+        h.list = cuts_from(list);
+        h.paper = paper_from(v);
+    } else {
+        h.list = std::move(out.list);
+        h.paper = std::move(out.paper);
+    }
+    h.code = short_text(v.find("code"), 12);
     h.note = canon::string(v.find("note"));
     h.notes = static_cast<std::uint32_t>(canon::integer(v.find("notes")));
     out = std::move(h);
@@ -338,6 +406,7 @@ void HumpControl::ask(const HumpAsk& a, const Tick now) {
         break;
     case W::list:
         view_.list = a.cuts;
+        view_.paper = a.paper;
         fed_ = std::min(fed_, view_.list.size());
         break;
     case W::program:

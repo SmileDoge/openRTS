@@ -505,14 +505,29 @@ void list() {
         (void)y.control.step(y.st(), cars);
         check(y.control.view().metres[1] == 43 && y.control.view().lying == cars.lying, "the cars on a track: how long, where");
     }
+    // The cars and the train of the list, the marks written by hand.
+    sg::HumpPaper paper{.train = {.number = "2001", .track = "10", .arrived_s = 3600, .made_s = 4000, .car_mm = 13900},
+                        .cars = {{.number = "10000001", .to = "Северная", .cargo = "Уголь", .weight_kg = 90'000, .load_kg = 66'000, .code = "000001", .consignee = "0012", .marks = "ЛВ", .roll = {}, .note = "к весам", .oversize = true},
+                                 {.number = "вагон без номера", .roll = "ЗМЧ"}}};
+    cuts[0].mark = "ДБ";
+    cuts[3].mark = "";
+    y.control.ask({.what = W::list, .track = {}, .cuts = cuts, .paper = paper}, 0);
+    y.control.set_code("000002");
+    check(y.control.view().paper == paper && y.control.view().list[0].mark == "ДБ", "the list keeps its cars");
     // The words of it.
     std::string error;
     sg::HumpView read;
     error = sg::hump_view_from(sg::hump_view_text(y.control.view(), y.in()), y.in(), read);
     check(error.empty() && read == y.control.view(), "the view reads back: " + error);
+    // Not sent again: the console keeps what it has. A list from a server that knows no cars: none.
+    error = sg::hump_view_from(sg::hump_view_text(y.control.view(), y.in(), false), y.in(), read);
+    check(error.empty() && read.paper == paper && read.list == y.control.view().list, "the list left out is the one before: " + error);
+    sg::HumpView bare;
+    error = sg::hump_view_from(R"({what: "hump", station: "Горка", list: [["1", 2, 80, 20, "", ""]]})", y.in(), bare);
+    check(error.empty() && bare.list.size() == 1 && !bare.list[0].mark && bare.paper == sg::HumpPaper{} && bare.code.empty(), "a list of cuts alone is read: " + error);
     sg::HumpAsk ask;
-    error = sg::hump_ask_from(sg::hump_ask_text({.what = W::list, .track = {}, .cuts = cuts}), ask);
-    check(error.empty() && ask.what == W::list && ask.cuts == cuts && sg::is_hump_message(sg::hump_ask_text(ask)), "the list reads back: " + error);
+    error = sg::hump_ask_from(sg::hump_ask_text({.what = W::list, .track = {}, .cuts = cuts, .paper = paper}), ask);
+    check(error.empty() && ask.what == W::list && ask.cuts == cuts && ask.paper == paper && sg::is_hump_message(sg::hump_ask_text(ask)), "the list reads back: " + error);
     check(!sg::hump_ask_from(R"({what: "hump", ask: "fly"})", ask).empty() && !sg::is_hump_message(R"({what: "cases", hump: 1})"), "what it does not know it says so");
     // The server's uncoupling: only when it is on, a locomotive pushes, the list has the number of cars.
     Yard u;

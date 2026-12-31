@@ -18,12 +18,14 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace openrts::signalling {
 
 inline constexpr std::size_t hump_program_most = 24; // cuts in the program
 inline constexpr std::size_t hump_list_most = 120;   // cuts of a sorting list
+inline constexpr std::size_t hump_cars_most = 1000;  // ... and its cars, one by one
 
 // The cars on a hump and its tracks at a tick.
 // Cars on a track of the yard: a piece of one of its edges.
@@ -58,7 +60,38 @@ struct HumpCut {
     std::int32_t length = 0; // in conditional cars, tenths
     std::string note;        // what is carried, where to, a special mark
     std::string last;        // the number of its last car
+    // «Отметка об условиях роспуска» as the ДСПГ has written it; none: what its cars' own marks say.
+    std::optional<std::string> mark;
     friend bool operator==(const HumpCut&, const HumpCut&) = default;
+};
+// A car of the sorting list: what the printed sheets say of each (dispatch/hump_sheets.hpp).
+struct HumpCar {
+    std::string number;         // its eight figures; the car's own name where its files give none
+    std::string to, cargo;      // the station it goes to, what it carries
+    std::int32_t weight_kg = 0; // with the cargo; 0: not known
+    std::int32_t load_kg = -1;  // 0: empty; -1: not known
+    std::string code;           // the ЕСР code of `to`, where the map gives one
+    std::string consignee;      // the consignee's code, where a dispatcher has written one
+    std::string marks;          // «особые отметки»: "ЛВ", "ДБ НВ"
+    std::optional<std::string> roll; // «отметка об условиях роспуска» written by hand; none: the letters of `marks`
+    std::string note;           // «примечание»
+    bool oversize = false;      // a dispatcher has written it down as out of gauge
+    friend bool operator==(const HumpCar&, const HumpCar&) = default;
+};
+// The train the list was made of. The times are the game's clock, seconds from midnight; -1: not known.
+struct HumpTrain {
+    std::string number;
+    std::string track;          // it came to
+    std::int32_t arrived_s = -1;
+    std::int32_t made_s = -1;   // the list was made
+    std::int32_t car_mm = 0;    // a car's length, the train's mean; 0: not known
+    friend bool operator==(const HumpTrain&, const HumpTrain&) = default;
+};
+// What a sorting list has beside its cuts. The cars go cut after cut; as many as the cuts have, or none of them is known.
+struct HumpPaper {
+    HumpTrain train;
+    std::vector<HumpCar> cars;
+    friend bool operator==(const HumpPaper&, const HumpPaper&) = default;
 };
 
 // What the ДСПГ's console asks.
@@ -72,7 +105,7 @@ struct HumpAsk {
         replace_up,   // ... and let go, `track` typed meanwhile, empty: nothing was
         brake,        // retarder `brake` is held raised: repeated while it is; `on` false: let go
         latch,        // ... left raised, or not
-        list,         // the sorting list is `cuts` now
+        list,         // the sorting list is `cuts` now, with `paper`
         program,      // the list goes into the program from its row `row` on
         uncouple,     // on: the server uncouples the cuts by the list, else the shunter does
     } what = What::watch;
@@ -81,6 +114,7 @@ struct HumpAsk {
     std::int32_t row = 0;
     bool on = false;
     std::vector<HumpCut> cuts;
+    HumpPaper paper;
 };
 
 // What it shows.
@@ -115,6 +149,8 @@ struct HumpView {
     std::int32_t air = 0; // hundredths of kg/cm²
     bool compressor = false;
     std::vector<HumpCut> list;
+    HumpPaper paper;         // the list's cars and train
+    std::string code;        // the station's ЕСР code; empty: the map gives none
     std::string note;        // the last thing said to this console
     std::uint32_t notes = 0; // ... and how many there were
     friend bool operator==(const HumpView&, const HumpView&) = default;
@@ -123,7 +159,7 @@ struct HumpView {
 [[nodiscard]] bool is_hump_message(std::string_view text) noexcept;
 [[nodiscard]] std::string hump_ask_text(const HumpAsk& ask);
 [[nodiscard]] std::string hump_ask_from(std::string_view text, HumpAsk& out); // the error, empty: none
-// The sorting list goes only when it is another (`list`); without it `out` keeps the one it has.
+// The sorting list and its paper go only when they are others (`list`); without them `out` keeps those it has.
 [[nodiscard]] std::string hump_view_text(const HumpView& view, const Infrastructure& in, bool list = true);
 [[nodiscard]] std::string hump_view_from(std::string_view text, const Infrastructure& in, HumpView& out);
 
@@ -149,6 +185,7 @@ public:
 
     void ask(const HumpAsk& ask, Tick now);
     void vacate(); // nobody sits there any more: the retarders are let go
+    void set_code(std::string code) { view_.code = std::move(code); } // the station's ЕСР code, as the host knows it
     // After the World's tick, with where the cars were in it.
     [[nodiscard]] Step step(const State& state, const HumpCars& cars);
 

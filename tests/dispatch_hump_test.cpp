@@ -81,7 +81,7 @@ void diagram_of(const bool turned) {
 void list() {
     const auto car = [](const char* number, const char* to, const char* cargo, const int kg) { return dispatch::SortingList::Car{number, to, cargo, kg}; };
     dispatch::SortingList list;
-    list.take({car("1", "А", "уголь", 90000), car("2", "А", "уголь", 90000), car("3", "Б", "", 24000), car("4", "А", "лес", 60000), car("5", "А", "руда", 0)}, 14000);
+    list.take({car("1", "А", "уголь", 90000), car("2", "А", "уголь", 90000), car("3", "Б", "", 24000), car("4", "А", "лес", 60000), car("5", "А", "руда", 0)}, {.car_mm = 14000});
     check(list.cars_known() && list.cuts().size() == 3, "a cut for each run of cars to one place: " + std::to_string(list.cuts().size()));
     if (list.cuts().size() != 3) return;
     check(list.cuts()[0].cars == 2 && list.cuts()[0].weight_t == 180 && list.cuts()[0].length == 20 && list.cuts()[0].last == "2", "its cars, weight, length and last car");
@@ -104,8 +104,11 @@ void list() {
     for (const auto& c : list.cuts()) cars += c.cars;
     check(cars == 5, "no car is lost: " + std::to_string(cars));
     const auto known = list.cuts();
-    list.adopt(known);
-    check(!list.cars_known() && list.cuts() == known, "a list of the server's");
+    const auto paper = list.paper();
+    list.adopt(known, paper);
+    check(list.cars_known() && list.cuts() == known && list.paper() == paper, "a list of the server's with its cars");
+    list.adopt(known, {});
+    check(!list.cars_known() && list.cuts() == known, "... and with none");
     list.set_cars(1, 2);
     check(list.cuts()[1].cars == 2 && list.cuts().size() == 2, "its cars are changed by hand");
     list.add();
@@ -115,7 +118,7 @@ void list() {
 
     // Changed faster than the server answers: its answers to the first changes do not undo the later ones.
     dispatch::SortingList quick;
-    quick.take({car("1", "А", "", 0), car("2", "А", "", 0), car("3", "А", "", 0)}, 14000);
+    quick.take({car("1", "А", "", 0), car("2", "А", "", 0), car("3", "А", "", 0)}, {.car_mm = 14000});
     quick.sent(0.0);
     const auto first = quick.cuts();
     quick.set_cars(0, 1);
@@ -124,19 +127,45 @@ void list() {
     quick.set_track(0, "28");
     quick.sent(0.2);
     const auto third = quick.cuts();
-    check(!quick.heard(first, 0.5) && !quick.heard(third, 0.6) && quick.cuts() == third && quick.cars_known(), "its own changes that come back late change nothing");
-    check(quick.heard(second, 0.7) && quick.cuts() == second && quick.cars_known(), "a track the server has changed («Замена») is taken, the cars are still known");
+    const auto its = quick.paper();
+    check(!quick.heard(first, its, 0.5) && !quick.heard(third, its, 0.6) && quick.cuts() == third && quick.cars_known(), "its own changes that come back late change nothing");
+    check(quick.heard(second, its, 0.7) && quick.cuts() == second && quick.cars_known(), "a track the server has changed («Замена») is taken, the cars are still known");
     auto others = second;
     others[0].cars = 7;
-    check(quick.heard(others, 0.75) && quick.cuts() == others && !quick.cars_known(), "what another console has made of it is taken");
-    check(quick.heard(second, 0.77), "and again");
-    check(!quick.heard(second, 0.8), "and once");
+    check(quick.heard(others, {}, 0.75) && quick.cuts() == others && !quick.cars_known(), "what another console has made of it is taken");
+    check(quick.heard(second, its, 0.77) && quick.cars_known(), "and again, its cars with it");
+    check(!quick.heard(second, its, 0.8), "and once");
     quick.set_track(0, "29");
     quick.sent(1.0);
     const auto lost = quick.cuts();
     quick.set_track(0, "30");
     quick.sent(30.0);
-    check(quick.heard(lost, 30.1), "a change the server did not answer for long is not waited for");
+    check(quick.heard(lost, its, 30.1), "a change the server did not answer for long is not waited for");
+}
+
+// What is written of the cars and the cuts by hand.
+void marks() {
+    dispatch::SortingList list;
+    using Field = dispatch::SortingList::Field;
+    list.take({{.number = "1", .to = "А", .marks = "ЛВ"}, {.number = "2", .to = "А", .marks = "ЛВ КТС"}, {.number = "3", .to = "Б", .marks = "СЖ"}, {.number = "4", .to = "В"}}, {.car_mm = 14000});
+    check(list.mark(0) == "ЛВ КТС" && list.mark(1) == "СЖ" && list.mark(2).empty() && !list.cuts()[0].mark, "a cut's mark is its cars' marks: " + list.mark(0));
+    list.set_mark(0, "ЗМЧ");
+    check(list.mark(0) == "ЗМЧ" && list.cuts()[0].mark, "... or what is written");
+    list.set_mark(0, "ЛВ КТС");
+    check(!list.cuts()[0].mark, "written the same as it was: not by hand any more");
+    list.set_car(3, Field::marks, "ДБ НВ");
+    check(list.mark(2) == "ДБ НВ", "a car's marks corrected");
+    list.set_car(0, Field::roll, "Х");
+    check(!list.paper().cars[0].roll, "the letter it has already is not kept as written");
+    list.set_car(0, Field::roll, "");
+    check(list.paper().cars[0].roll && list.paper().cars[0].roll->empty(), "a blank written over it is");
+    list.set_car(1, Field::note, "к весам");
+    check(list.paper().cars[1].note == "к весам", "a car's note");
+    list.set_mark(1, "ЗМЧ");
+    list.remove(1);
+    check(list.cuts().size() == 2 && list.mark(0) == "ЛВ КТС ЗМЧ", "what is written of a cut goes with it into another: " + list.mark(0));
+    list.set_cars(0, 4);
+    check(list.cuts().size() == 1 && list.mark(0) == "ЛВ КТС ЗМЧ ДБ НВ", "... and when it is taken in by the number of cars: " + list.mark(0));
 }
 
 } // namespace
@@ -147,6 +176,7 @@ int main(int argc, char** argv) {
     diagram_of(false);
     diagram_of(true);
     list();
+    marks();
     if (failures == 0) std::printf("the hump's console: every check has passed\n");
     return failures == 0 ? 0 : 1;
 }

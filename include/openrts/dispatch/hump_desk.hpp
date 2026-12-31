@@ -5,7 +5,8 @@
 // over it, and beside it
 //   «Роспуск»: each approach track's lights and buttons, «Маршрут» (the track typed, the first two of the program,
 //   «М»/«П», «Замена»), the retarders, the cuts on the hump, the air and the current;
-//   «Сортировочный лист»: the train's cuts, made from its cars and corrected, given to the program by a button.
+//   «Сортировочный лист»: the train's cuts, made from its cars and corrected, given to the program by a button and
+//   printed (hump_sheets.hpp).
 // What it asks goes to the server two ways: the signal's lights and the approach tracks' buttons are the
 // interlocking's commands; the program and the retarders are signalling::HumpAsk.
 //
@@ -15,6 +16,7 @@
 #include <openrts/dispatch/client.hpp>
 #include <openrts/dispatch/desk.hpp>
 #include <openrts/dispatch/hump_layout.hpp>
+#include <openrts/dispatch/hump_sheets.hpp>
 #include <openrts/signalling/hump.hpp>
 
 #include <cstdint>
@@ -31,15 +33,17 @@ namespace openrts::dispatch {
 // The sorting list as it is worked on: the cuts and, where the train's cars are known, which of them each has.
 class SortingList {
 public:
-    struct Car {
-        std::string number, to, cargo;
-        std::int32_t weight_kg = 0; // 0: not known
-    };
-    // From a train's cars, the ones at the hump first: together those that go to one place.
-    void take(std::vector<Car> cars, std::int32_t car_mm);
+    using Car = signalling::HumpCar;
+    // From a train's cars, the ones at the hump first: together those that go to one place. `train.car_mm`: a car's length.
+    void take(std::vector<Car> cars, signalling::HumpTrain train);
     void turn();                                    // the train's other end goes first
-    void adopt(const std::vector<signalling::HumpCut>& cuts); // as the server has it: its cars are not known here
+    // As the server has it. Its cars are known where they are as many as the cuts have.
+    void adopt(const std::vector<signalling::HumpCut>& cuts, const signalling::HumpPaper& paper);
     void set_track(std::size_t row, std::string track);
+    // The marks written by hand. What the car's or the cut's own marks say already is not kept as written.
+    void set_mark(std::size_t row, const std::string& mark);
+    enum class Field : std::uint8_t { roll, marks, note };
+    void set_car(std::size_t car, Field field, const std::string& text);
     // So many cars in the cut. With the cars known the others stay in the train: what is taken off goes to the
     // cut after it, what is added comes from there.
     void set_cars(std::size_t row, std::int32_t cars);
@@ -49,19 +53,47 @@ public:
     // The list goes to the server and comes back from it; more changes may be made meanwhile, so what comes back is the
     // server's own (another console's) only when it is none of those sent. heard: whether it has been adopted.
     void sent(double now);
-    bool heard(const std::vector<signalling::HumpCut>& list, double now);
+    bool heard(const std::vector<signalling::HumpCut>& list, const signalling::HumpPaper& paper, double now);
 
     [[nodiscard]] const std::vector<signalling::HumpCut>& cuts() const noexcept { return cuts_; }
-    [[nodiscard]] bool cars_known() const noexcept { return !cars_.empty(); }
+    [[nodiscard]] const signalling::HumpPaper& paper() const noexcept { return paper_; }
+    [[nodiscard]] bool cars_known() const noexcept { return !paper_.cars.empty(); }
+    [[nodiscard]] std::string mark(std::size_t row) const; // of a cut: as written, else its cars' marks
 
 private:
+    struct Whole {
+        std::vector<signalling::HumpCut> cuts;
+        signalling::HumpPaper paper;
+        friend bool operator==(const Whole&, const Whole&) = default;
+    };
     void count(); // the cuts' weights, lengths and last cars by their cars
+    void join_marks(std::size_t into, std::size_t from); // what is written of a cut goes with it into another
 
     std::vector<signalling::HumpCut> cuts_;
-    std::vector<Car> cars_;
-    std::int32_t car_mm_ = 0; // a car's length, the train's mean
-    std::vector<signalling::HumpCut> heard_; // the server's last
-    std::deque<std::pair<double, std::vector<signalling::HumpCut>>> sent_; // not come back yet, and when they went
+    signalling::HumpPaper paper_; // the cars cut after cut, or none
+    Whole heard_;                 // the server's last
+    std::deque<std::pair<double, Whole>> sent_; // not come back yet, and when they went
+};
+
+// A printed sheet before it is printed: its pages as they will be, and what to do with them.
+class SheetWindow {
+public:
+    void open(HumpSheet kind) { kind_ = kind, open_ = true, front_ = true; }
+    void close() { open_ = false; }
+    [[nodiscard]] bool shown() const noexcept { return open_; }
+    void draw(const HumpSheetData& data, const Fonts& fonts); // the sheet is made anew when the data is other
+    void save(const HumpSheetData& data);                     // as a PDF, into the user's folder
+
+private:
+    void make(const HumpSheetData& data);
+
+    HumpSheet kind_ = HumpSheet::cuts;
+    bool open_ = false, front_ = false;
+    std::optional<std::pair<HumpSheet, HumpSheetData>> made_of_;
+    SheetDocument document_;
+    SheetPrinter printer_;
+    std::string said_; // of the PDF
+    bool said_error_ = false;
 };
 
 class HumpDesk {
@@ -73,7 +105,9 @@ public:
     // Desk::perform's, and the hump's own: "hump.key:<digit>", "hump.enter", "hump.erase", "hump.replace:1|0",
     // "hump.mode:1|0", "hump.clear", "hump.light:<signal>:slow|normal|fast|back|stop", "hump.consent:<track>:1|0",
     // "hump.pull:<track>:1|0", "hump.brake:<number from 1>:1|0", "hump.latch:<number>:1|0", "hump.uncouple:1|0",
-    // "hump.list:take|turn|add|clear|program", "hump.list:track:<row>:<track>", "hump.list:cars:<row>:<cars>".
+    // "hump.list:take|turn|add|clear|program", "hump.list:track:<row>:<track>", "hump.list:cars:<row>:<cars>",
+    // "hump.list:mark:<row>:<text>", "hump.list:roll|marks|note:<car from 1>:<text>", "hump.list:by:cuts|cars",
+    // "hump.sheet:cuts|cars|pdf|close".
     void perform(const std::string& action);
 
     Desk desk;
@@ -105,6 +139,11 @@ private:
     void cut_part();
     void air_part(const Fonts& fonts);
     void list_window(const Fonts& fonts);
+    void cuts_table(float height);
+    void cars_table(float height);
+    [[nodiscard]] HumpSheetData sheet_data() const;
+    // A text corrected in a table's cell; true when it has been, `text` is the new one then.
+    bool typed_cell(const char* id, std::string& text);
 
     Client& client_;
     const signalling::Hump& hump_;
@@ -131,6 +170,9 @@ private:
     std::int32_t rolled_ = 0;   // the rows of it that have gone, as far as this console saw
     std::map<int, std::string> track_texts_; // the tracks being typed, by row
     bool take_wanted_ = false; // the train's cars are asked for
+    bool by_cars_ = false;     // the list's table: a row a car
+    std::pair<unsigned, std::string> typing_; // the cell being typed in and its text so far
+    SheetWindow sheet_;
 };
 
 } // namespace openrts::dispatch
