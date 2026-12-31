@@ -47,4 +47,10 @@ struct TrackProfile {
 // `ahead` m forward and `behind` m back.
 [[nodiscard]] TrackProfile track_profile(const TrackNetwork& network, const TrackTraveller& lead, double ahead, double behind);
 
+// The level crossings on the same way, m from the leading end (ahead +,
+// behind -), by the track database's crossing items (a tester 2026-12-30). A
+// road of two lanes has an item for each, some 3 m apart: those within 12 m
+// are one crossing, in the middle of them.
+[[nodiscard]] std::vector<double> crossings_along(const TrackNetwork& network, const TrackTraveller& lead, double ahead, double behind);
+
 } // namespace openrts::simulation

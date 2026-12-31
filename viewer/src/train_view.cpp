@@ -8109,6 +8109,8 @@ void TrainView::draw_profile_strip(const Unit& unit) {
                     if (insert.to_seen) profile_marks_.push_back({ProfileMark::Kind::neutral_end, insert.to, {}, 0});
                 }
             }
+            for (const double distance : simulation::crossings_along(*network_, *lead, ahead, behind))
+                profile_marks_.push_back({ProfileMark::Kind::crossing, distance, {}, 0});
             for (const auto& place : stations_ahead(unit)) {
                 if (place.distance > ahead) continue;
                 profile_marks_.push_back({place.siding ? ProfileMark::Kind::siding : ProfileMark::Kind::station, place.distance, place.name, 0});

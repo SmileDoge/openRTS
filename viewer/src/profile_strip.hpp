@@ -12,7 +12,7 @@
 // little behind, through the junctions as they are set (simulation/
 // track_profile.hpp), its grade by colour (up, down, level), the grade
 // under the train, the kilometre posts, the speed limits, the signals and
-// the stations on it, and the train as a stroke of its length with its
+// the stations and level crossings on it, and the train as a stroke of its length with its
 // mass and cars. The wheel over it changes the span (2, 5, 10, 20 km), a
 // drag shifts it, a double click puts it back.
 namespace openrts::viewer {
@@ -26,6 +26,7 @@ struct ProfileMark {
         siding,
         neutral_start, // a neutral insert of alternating current: «Отключить ток» at its start,
         neutral_end,   // «Включить ток» at its end (testers' request 2026-12-25-7)
+        crossing,      // a level crossing (testers' request 2026-12-31-6)
     };
     Kind kind{};
     double distance{};      // m from the train's leading end, ahead +

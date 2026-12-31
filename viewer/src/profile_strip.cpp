@@ -210,6 +210,17 @@ void ProfileStrip::draw(const ProfileView& view) {
                 draw->AddText(ImVec2(cx, ty), IM_COL32(255, 255, 255, 255), label.c_str());
             }
         }
+        // The level crossings: a white cross on the line, as a regime map has it.
+        for (const auto& mark : view.marks) {
+            if (mark.kind != ProfileMark::Kind::crossing || mark.distance < left || mark.distance > right) continue;
+            const ImVec2 at(x_of(mark.distance), line_y(mark.distance));
+            const float r = font * 0.34f;
+            const ImVec2 a(at.x - r, at.y - r), b(at.x + r, at.y + r), c(at.x - r, at.y + r), d(at.x + r, at.y - r);
+            for (const auto& [colour, width] : {std::pair{IM_COL32(20, 20, 20, 255), 5.0f}, std::pair{IM_COL32(255, 255, 255, 255), 2.5f}}) {
+                draw->AddLine(a, b, colour, width);
+                draw->AddLine(c, d, colour, width);
+            }
+        }
         // The signals on the line, their names over them on the near spans.
         float name_end = -1e9f;
         for (const auto& mark : view.marks) {

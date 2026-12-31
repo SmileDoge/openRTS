@@ -71,7 +71,12 @@ train, else the driven one):
   neutral inserts of alternating current (2026-12-25, testers' request): the
   blue sign «Отключить ток» at the start, «Включить ток» at the end, a blue
   line between them, in the limits' row (a sign with no room there stands
-  aside, a thin line to its place); an insert is wire in no electrosection with alternating
+  aside, a thin line to its place); the level crossings (2026-12-31,
+  testers' request), a white cross on the line, by the track database's
+  crossing items (`simulation::crossings_along`; a road of two lanes has two,
+  drawn as one). The signs НТ, КТ («начало / конец торможения») and «С»
+  (whistle) are not shown: on RTS's maps they are plain models, nothing in
+  the map's data says what they are; a neutral insert is wire in no electrosection with alternating
   current on both sides of it, by the route's own files
   (`Electrification::neutral_inserts`); where the map's wire has no break,
   the insert is taken from the author's marks, a pair of sidings «%1

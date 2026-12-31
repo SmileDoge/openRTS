@@ -368,6 +368,28 @@ void test_profile() {
           "the elements stay with the track as the train moves");
 }
 
+// The level crossings on the train's way (simulation::crossings_along): a road
+// of two lanes is one, those ahead and behind, no other kind of item.
+void test_crossings_along() {
+    const auto item = [](const char* kind, const int id, const int offset) {
+        return std::string(kind) + " ( TrItemId ( " + std::to_string(id) + " ) TrItemSData ( " + std::to_string(offset) + " 00000002 ) )\n";
+    };
+    const std::string items = item("LevelCrItem", 0, 20) + item("LevelCrItem", 1, 120) + item("LevelCrItem", 2, 124)
+        + item("PlatformItem", 3, 150) + item("LevelCrItem", 4, 190);
+    std::string refs = "TrItemRefs ( 5 ";
+    for (int i = 0; i < 5; ++i) refs += "TrItemRef ( " + std::to_string(i) + " ) ";
+    const auto net = network(database(vector_node(1, section(1, 0, 0) + section(1, 0, 100), 2, pin(10, 1) + pin(11, 1), refs + ") ")
+                                          + end_node(10, pin(1, 1)) + end_node(11, pin(1, 0)),
+                                      items, 11, 5));
+    const TrackTraveller lead(*net, 1, 50.0, true);
+    const auto along = simulation::crossings_along(*net, lead, 500.0, 40.0);
+    check(along.size() == 3 && near(along[0], -30.0) && near(along[1], 72.0) && near(along[2], 140.0),
+          "one behind, the road of two lanes in its middle, one more ahead");
+    const TrackTraveller back(*net, 1, 130.0, false);
+    const auto other = simulation::crossings_along(*net, back, 50.0, 100.0);
+    check(other.size() == 2 && near(other[0], -60.0) && near(other[1], 8.0), "the other way: only as far as asked");
+}
+
 // A station's ЕСР code on its platform's marker (docs/cargo.md): off the name, kept for the writer.
 void test_station_codes() {
     const auto taken = [](std::string name, const std::string& left, const std::string& code) {
@@ -390,6 +412,7 @@ void test_station_codes() {
 int main() {
     test_station_codes();
     test_profile();
+    test_crossings_along();
     test_formats();
     test_geometry();
     test_junctions();
