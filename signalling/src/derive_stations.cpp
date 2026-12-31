@@ -6,6 +6,7 @@
 #include <openrts/core/virtual_path.hpp>
 #include <openrts/formats/route_database.hpp>
 #include <openrts/formats/track_database.hpp>
+#include <openrts/simulation/electronic_map.hpp>
 #include <openrts/simulation/signals.hpp>
 #include <openrts/simulation/station_routes.hpp>
 #include <openrts/simulation/track_network.hpp>
@@ -523,6 +524,7 @@ RouteTrack route_track(const simulation::TrackNetwork& network, const formats::R
             node.tdb = i;
             node.junction = n->kind == formats::TrackNodeKind::junction;
             node.by_hand = node.junction && n->shape && n->shape->manual_junction;
+            node.gentle = node.junction && simulation::switch_speed(n->shape, network.sections()) > simulation::switch_turn_speed;
             if (n->uid) {
                 node.tile_x = n->uid->world_tile_x;
                 node.tile_z = n->uid->world_tile_z;

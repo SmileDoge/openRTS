@@ -23,6 +23,7 @@
 
 #include <openrts/core/core.hpp>
 #include <openrts/formats/rolling_stock.hpp>
+#include <openrts/signalling/canonical.hpp>
 #include <openrts/signalling/coding.hpp>
 #include <openrts/signalling/sim/simulator.hpp>
 #include <openrts/signalling/world.hpp>
@@ -57,7 +58,7 @@ void table() {
     const auto t = CodingTable::read(text, errors);
     check(t && errors.empty(), "the built-in table reads");
     if (!t) return;
-    check(!t->settings().side_tracks && t->settings().diverging && !t->settings().invitation && !t->settings().semi_automatic, "its careful answers");
+    check(!t->settings().side_tracks && !t->settings().diverging && !t->settings().invitation && !t->settings().semi_automatic, "its careful answers");
     // Beside the aspect table: where a mast has the lights the rules say it has, its own code is the same. The two
     // apart for what the lights cannot say: a mast onto a depot's track, never the end of a coded piece.
     const auto& aspects = *AspectTable::built_in();
@@ -262,17 +263,39 @@ void side(const std::shared_ptr<const Infrastructure>& line) {
     for (const auto s : r.sections) rig.is(s, dir, CabCode::none, CodeWhy::side_track, "the way onto a side track", "нет: путь 3 не кодируется");
     // The road codes its side tracks.
     rig.coding.settings.side_tracks = true;
-    for (const auto s : r.sections) rig.is(s, dir, CabCode::red_yellow, CodeWhy::route, "side tracks coded: by «Н3»");
-    rig.coding.settings.diverging = false;
     for (const auto s : r.sections)
-        if (rig.in().at(s).kind == SectionKind::switch_area) rig.is(s, dir, CabCode::none, CodeWhy::diverging, "off the straight way uncoded");
-        else rig.is(s, dir, CabCode::red_yellow, CodeWhy::route, "... the track and what has no switch all the same");
+        if (s != r.destination) rig.is(s, dir, CabCode::none, CodeWhy::diverging, "side tracks coded: white from the signal on", "нет: маршрут с отклонением не кодируется");
+        else rig.is(s, dir, CabCode::red_yellow, CodeWhy::route, "... the track itself by «Н3»");
+    rig.coding.settings.diverging = true;
+    for (const auto s : r.sections) rig.is(s, dir, CabCode::red_yellow, CodeWhy::route, "the way there coded too");
     rig.coding.settings = rig.coding.table().settings();
     // This track alone.
     rig.coding.settings.tracks[rig.section("3П")] = true;
-    rig.is(r.sections.front(), dir, CabCode::red_yellow, CodeWhy::route, "3П coded by itself");
+    rig.is("3П", CabCode::red_yellow, CodeWhy::route, "3П coded by itself");
+    rig.is(r.sections.front(), dir, CabCode::none, CodeWhy::diverging, "... the way onto it still white");
     rig.coding.settings.tracks = {{rig.section("IП"), false}};
     rig.is("IП", CabCode::none, CodeWhy::side_track, "IП left out by itself");
+
+    // Off a side track onto the stretch: white up to the stretch, coded there.
+    Rig off(line);
+    off.set("Н3-Липовая");
+    const auto& leaves = off.in().at(off.in().route(Rig::key("Н3-Липовая")));
+    check(leaves.diverging, "a departure off a side track leaves the straight way");
+    for (const auto s : leaves.sections)
+        if (off.in().at(s).stretch == StretchId::none) off.is(s, dir, CabCode::none, CodeWhy::diverging, "off a side track");
+        else off.is(s, dir, CabCode::green, off.code(s, dir).why, "... the stretch past the throat");
+
+    // Over gentle switches the same way is coded; the word goes with the line to a console.
+    auto changed = std::make_shared<Infrastructure>(*line);
+    for (const auto& w : leaves.switches) changed->switches[ix(w.sw)].gentle = true;
+    RouteSearch search;
+    std::shared_ptr<Infrastructure> told;
+    const auto why = infrastructure_from(infrastructure_value(*changed, search), told);
+    check(told && why.empty(), "a line with gentle switches is read back: " + why);
+    for (std::size_t i = 0; told && i < changed->switches.size(); ++i) check(told->switches[i].gentle == changed->switches[i].gentle, "... with every one of them");
+    Rig gentle(changed);
+    gentle.set("Н3-Липовая");
+    for (const auto s : leaves.sections) gentle.is(s, dir, CabCode::green, gentle.code(s, dir).why, "off a side track over gentle switches");
 }
 
 // A station's main tracks where they have no Roman number: the ways straight in and out.
@@ -626,6 +649,7 @@ int apart(char** argv, const std::filesystem::path& data) {
     std::map<std::string, Sum> sums;
     std::map<std::string, double> by_why;
     double same = 0.0, given = 0.0, all = 0.0, before = 0.0;
+    std::size_t gentle = 0;
     const auto started = [&](server::SignallingRouteHost& host, server::GameServer&, double) {
         light(host, "all", {});
         coding = std::make_unique<Coding>(*host.line().infra, host.world().aspects());
@@ -634,6 +658,7 @@ int apart(char** argv, const std::filesystem::path& data) {
         const double dt = now - std::exchange(before, now);
         const auto& st = host.world().state();
         const auto& in = *host.line().infra;
+        gentle = static_cast<std::size_t>(std::count_if(in.switches.begin(), in.switches.end(), [](const Switch& w) { return w.gentle; }));
         for (const auto& t : game.train_places()) {
             const auto* train = game.train_body(t.id);
             if (!train) continue;
@@ -665,7 +690,7 @@ int apart(char** argv, const std::filesystem::path& data) {
     };
     const auto r = exercise(argv[1], argv[3], data, false, std::atof(argv[4]), static_cast<std::uint32_t>(std::atoi(argv[5])), static_cast<std::size_t>(std::atoi(argv[6])), started, stepped, &heads);
     print(r, argv[3]);
-    std::printf("trains' seconds %.0f, coded %.0f, the same as by the signals %.0f\n", all, given, same);
+    std::printf("trains' seconds %.0f, coded %.0f, the same as by the signals %.0f; gentle switches %zu\n", all, given, same, gentle);
     for (const auto& [key, sum] : sums) std::printf("  %6.0f s %7.0f m  %s (%s)\n", sum.seconds, sum.metres, key.c_str(), sum.example.c_str());
     return r.ran ? 0 : 1;
 }

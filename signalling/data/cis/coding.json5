@@ -16,7 +16,9 @@
   // station's main tracks and the train routes that lead to and from them are always coded; shunting routes never.
   coded: {
     side_tracks: false,    // a station's tracks that are not main ones, and the whole of a route onto such a track
-    diverging: true,       // the switches of a route that leaves the straight way
+    diverging: false,      // the way through a station's throat of a route that leaves the straight way (a dispatcher among
+                           // the testers, 2026-12-31: white past the signal, onto another main track and off a side one
+                           // too); over gentle switches alone, 1/18 and flatter, it is coded all the same
     invitation: false,     // a route set by the invitation signal
     semi_automatic: false, // a stretch with the semi-automatic block; false: openRTS does not say, the cab reads the signals
   },

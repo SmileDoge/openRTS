@@ -60,6 +60,7 @@ struct RouteTrack {
         std::uint32_t pieces[3] = {no_piece, no_piece, no_piece};
         std::uint8_t count = 0;
         bool by_hand = false; // a switch thrown on foot (its track shape is a ManualJunctionShape)
+        bool gentle = false;  // its side branch is a gentle one (1/18 and flatter: simulation::switch_speed)
         // A trap switch (route_corrections.hpp): which of its pieces, 1 or 2, is the short dead end its normal
         // position leads into; 0: an ordinary one. Its pieces stay as the track's shape has them.
         std::uint8_t trap = 0;

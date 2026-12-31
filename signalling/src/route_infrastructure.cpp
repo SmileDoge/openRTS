@@ -1342,6 +1342,7 @@ struct Builder {
             sw.station = m.station;
             sw.trap = t.nodes[v].trap != 0;
             sw.straight_minus = t.nodes[v].trap == 2;
+            sw.gentle = t.nodes[v].gentle;
             if (sw.trap) ++report.traps;
             const auto id = static_cast<SwitchId>(in.switches.size());
             in.nodes[sw.node].sw = id;

@@ -190,7 +190,12 @@ SectionCode Coding::code(const State& state, const SectionId section, const int 
         // tell the cab of a signal passed closed.
         if (r.cls == RouteClass::reception && r.destination != SectionId::none && !track_number(in_.at(r.destination)).empty() && !coded_track(r.destination))
             return no(CodeWhy::side_track);
-        if (r.diverging && !settings.diverging && sec.kind == SectionKind::switch_area) return no(CodeWhy::diverging);
+        // White from the signal on, whatever piece has a switch and which has none; the track it leads to, and the
+        // stretch, are coded as ever, and so is a way that turns off over gentle switches alone.
+        const auto sharp = [&](const SwitchSetting& w) { return !w.flank && in_.diverges(w.sw, w.minus) && !in_.at(w.sw).gentle; };
+        if (r.diverging && !settings.diverging && of_[ix(section)].stretch == StretchId::none && track_number(sec).empty() &&
+            std::any_of(r.switches.begin(), r.switches.end(), sharp))
+            return no(CodeWhy::diverging);
         by_ahead(out, state, r.block_signal != SignalId::none ? r.block_signal : r.next_signal);
         if (here != r.sections.end()) taken(out, std::vector<SectionId>(here + 1, r.sections.end()));
         if (out.why == CodeWhy::route) taken(out, r.block);

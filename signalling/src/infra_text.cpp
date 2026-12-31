@@ -263,6 +263,13 @@ Value infrastructure_value(const Infrastructure& in, const RouteSearch& search) 
         }
         canon::put(root, "traps", std::move(list));
     }
+    // The gentle switches. A program before 2026-12-31 passes the word over.
+    if (std::any_of(in.switches.begin(), in.switches.end(), [](const Switch& w) { return w.gentle; })) {
+        Value list = canon::array();
+        for (std::size_t i = 0; i < in.switches.size(); ++i)
+            if (in.switches[i].gentle) list.items.push_back(id_value(static_cast<SwitchId>(i)));
+        canon::put(root, "gentle", std::move(list));
+    }
     // The joints that do not clear: the switch, is it on its minus way, the section past the joint, its first edge, the
     // way out over that. A program before rules 28 passes the word over.
     if (!in.tight.empty()) {
@@ -533,6 +540,17 @@ namespace {
             if (!r.ok || id == SwitchId::none) return bad("trap switch", i);
             in.switches[ix(id)].trap = true;
             in.switches[ix(id)].straight_minus = straight_minus;
+            ++i;
+        }
+    i = 0;
+    if (const auto* list = root.find("gentle"); list && list->is_array())
+        for (const auto& item : list->items) {
+            Value one = canon::array();
+            one.items = {item};
+            Row r(one);
+            const auto id = r.id<SwitchId>(n_switches);
+            if (!r.ok || id == SwitchId::none) return bad("gentle switch", i);
+            in.switches[ix(id)].gentle = true;
             ++i;
         }
     i = 0;

@@ -30,7 +30,7 @@ namespace openrts::signalling {
 // What is coded, where it depends on the road.
 struct CodingSettings {
     bool side_tracks = false;    // a station's tracks that are not main ones, and the routes onto them
-    bool diverging = true;       // the switch sections of a route over a switch's minus
+    bool diverging = false;      // a route over a switch's minus: its sections between the station's tracks and the stretch
     bool invitation = false;     // a route set by the invitation signal
     bool semi_automatic = false; // a stretch with the semi-automatic block; false: not given (SectionCode::given)
     std::map<SectionId, bool> tracks; // a station's track by itself, over `side_tracks`

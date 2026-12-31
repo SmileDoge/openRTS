@@ -108,6 +108,7 @@ struct Switch {
     // one of its track: over it a train does not turn off (Infrastructure::diverges).
     bool trap = false;
     bool straight_minus = false;
+    bool gentle = false; // 1/18 and flatter: trains turn off over it fast, and the way over it is coded (coding.hpp)
 };
 
 enum class SignalKind : std::uint8_t { entry, exit, block, shunt, route };

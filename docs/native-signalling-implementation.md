@@ -1192,6 +1192,7 @@ it draws; both get the same.
 | of a shunting route | none |
 | of a route set by the invitation signal | none (`invitation`) |
 | of a route onto a track that is not coded | none, the whole way in |
+| of the throat of a route off the straight way, a crossover to another main track or out off a side track too | none (`diverging`); the track or the stretch it leads to is coded. Over gentle switches alone (a side branch of 600 m radius and more, `simulation::switch_speed`) the throat is coded too |
 | a station's main track | towards the signal at its end |
 | another track of a station | none (`side_tracks`, `coded`) |
 | switches with no route over them | none |
@@ -1241,6 +1242,7 @@ Kievskij hod, every station a zone, 30 minutes of traffic each):
 | Where | Rails | By the signal ahead | Why |
 |---|---|---|---|
 | a side track, the way onto it and out up to the exit signal | none | the exit signal's | not coded |
+| the throat of a route off the straight way | none | the next signal's | not coded: white past the signal (a dispatcher among the testers, 2026-12-31) |
 | a shunting route, and a track locked in one | none | КЖ | not coded |
 | a block's border without a mast, free ahead | З | Ж | the map's aspect of such a border is `APPROACH_3` in a zone |
 | an entry mast with no green lens | Ж | З | the stricter of the lights and the rule |
