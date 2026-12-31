@@ -353,7 +353,7 @@ fn effects_cluster(frag: vec4<f32>, world: vec3<f32>) -> u32 {
 }
 
 // Aerial perspective on a linear colour: extinction by distance through a
-// haze thinning with height, the sky's colour scattered in, brighter
+// haze thinning with height and the mist, the sky's colour scattered in, brighter
 // towards the sun (Henyey-Greenstein); over the last quarter of RTS's fog
 // distance it turns into RTS's fog colour, so the land's end stays hidden,
 // as strongly as RTS fogs (the colour's alpha: none after sunset, where the
@@ -381,6 +381,7 @@ fn effects_aerial(colour: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
     if (abs(rise) > 1e-4) {
         optical = optical * (1.0 - exp(-rise)) / rise;
     }
+    let layer = mist_depth(ray);
     let transmittance = exp(-optical);
     let cos_theta = dot(ray / distance, effects.sun.xyz);
     let g = effects.aerial.z;
@@ -392,7 +393,12 @@ fn effects_aerial(colour: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
     if (effects.fog_sun.x != 0.0 || effects.fog_sun.y != 0.0) {
         inscatter = sky;
     }
-    let hazy = colour * transmittance + inscatter * (1.0 - transmittance);
+    var hazy = colour * transmittance + inscatter * (1.0 - transmittance);
+    if (layer > 0.0) {
+        // The mist nearer than the haze, on the mean as deep in it.
+        let mist = exp(-layer);
+        hazy = hazy * mist + mist_colour(inscatter, ray, mist) * (1.0 - mist);
+    }
     if (effects.horizon.w <= 0.0) { return hazy; }
     let edge = smoothstep(0.75 * effects.horizon.w, effects.horizon.w, distance) * clamp(effects.haze.w, 0.0, 1.0);
     return mix(hazy, sky, edge);

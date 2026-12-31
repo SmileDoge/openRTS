@@ -1423,6 +1423,7 @@ public:
         }
         parts.mark(UpdatePart::terrain);
         update_lightning(clock, camera.eye(), camera.forward(), camera_position);
+        update_mist(clock, camera.eye());
         if (native_sky_ && sky_state_) {
             // openRTS's own sky: RTS's lighting satellite as its sun (well
             // below the horizon while RTS hides it), the eye's place, the
@@ -1569,6 +1570,7 @@ public:
         }
         flashlight_forward_ = camera.forward();
         collect_lights(camera.eye(), clock.elapsed);
+        if (experimental_ && input.signal_lamps) collect_signal_lamps(camera.eye(), input.light_on_ground);
         parts.mark(UpdatePart::lights);
 
         // The free camera is an external camera for sound activation; RTS
@@ -1792,6 +1794,7 @@ public:
             // terrain's loaded tiles round the eye.
             lighting.fog_colour = glm::vec4{native_sky_->horizon_colour(), lighting.fog_colour.w};
             lighting.fog_ring = native_sky_->fog_ring();
+            lighting.mist = mist_;
             lighting.fog_end = land_end;
             lighting.fog_start = 0.4f * land_end;
             // Black under the sky: it adds itself over the moon drawn first.
@@ -3100,6 +3103,189 @@ public:
         out.air = (snow ? 3.0f : 1.0f) / end;
         return out;
     }
+    [[nodiscard]] float lamp_air(const float mist) const override {
+        if (!sky_state_) return 0.0f;
+        auto weather = air_weather_;
+        if (native_sky_on()) weather.haze = native_sky_->fog_ring().haze;
+        weather.precipitation = 0.0f;
+        if (effects_.precipitation && effects_.fog && precipitation_ && precipitation_->drops() > 0) {
+            weather.precipitation = weather_precipitation();
+            weather.snow = precipitation_->snow();
+        }
+        return renderer::air_scattering(weather, renderer::scaled_mist(mist_, mist).mist);
+    }
+    [[nodiscard]] const renderer::SceneMist& mist() const override { return mist_; }
+
+    // This frame's mist (renderer/mist.hpp) by the weather, the hour and the
+    // season. In a network game all of them are the server's: the clouds as
+    // its weather has them, not the cover the player chose for his own sky.
+    void update_mist(const SceneClock& clock, const glm::vec3& eye) {
+        using renderer::rts::Weather;
+        auto& w = air_weather_;
+        w.season = clock.season;
+        w.time_of_day = clock.time_of_day_exact;
+        w.sun = {};
+        if (environment_ && !environment_->satellites.empty())
+            w.sun = {static_cast<double>(environment_->satellites.front().rise_time), static_cast<double>(environment_->satellites.front().set_time)};
+        const bool falls = clock.weather != Weather::clear;
+        const auto& cycle = weather_cycle();
+        w.cloud = renderer::cloud_cover() >= 0.0f && !net_ ? renderer::cloud_cover()
+                  : dynamic_weather_                       ? sky_cover(cycle.shown)
+                  : storm_                                 ? 0.97f
+                  : clock.weather == Weather::rain         ? 0.92f
+                  : clock.weather == Weather::snow         ? 0.95f
+                                                           : 0.42f;
+        w.precipitation = !falls ? 0.0f : dynamic_weather_ ? 0.3f + 1.4f * cycle.shown.precipitation : storm_ ? 1.7f : 1.0f;
+        w.snow = clock.weather == Weather::snow;
+        // The rain gone by: asked once a second.
+        mist_asked_ -= clock.elapsed;
+        if (!dynamic_weather_) {
+            // OPENRTS_TEST_WET=<0..1> (automated captures): the rain gone by of a weather that stands.
+            static const float test_wet = [] {
+                const char* value = std::getenv("OPENRTS_TEST_WET");
+                return value ? std::clamp(static_cast<float>(std::atof(value)), 0.0f, 1.0f) : 0.0f;
+            }();
+            w.wet = clock.weather == Weather::rain ? 1.0f : test_wet;
+        } else if (mist_asked_ <= 0.0f) {
+            mist_asked_ = 1.0f;
+            w.wet = cycle.lately(clock.season);
+        }
+        mist_.mist = experimental_ ? renderer::mist_of(w) : renderer::Mist{};
+        if (!mist_.mist.any()) return;
+        constexpr double tile = formats::route_tile_size;
+        const double x = static_cast<double>(origin_.tile_x) * tile + origin_.x + eye.x;
+        const double z = static_cast<double>(origin_.tile_z) * tile + origin_.z + eye.z;
+        mist_.waves = renderer::mist_waves(x, z, clock.time_of_day_exact);
+        mist_.base = mist_ground(x, z);
+        ground_mist_eye_ = {x, z};
+        ground_mist_wait_ -= clock.elapsed;
+        update_ground_mist_map(x, z);
+    }
+    // The map the morning's patches and dew lie on, anew as the eye goes on
+    // and when the tracks round it are read. On the way its heights are read
+    // some a frame and the map made on another thread (it alone takes some
+    // 2 ms, every 48 m); at a start or after a jump, whole.
+    void update_ground_mist_map(const double x, const double z) {
+        if (mist_.mist.patches <= 0.0f && mist_.mist.dew <= 0.0f) {
+            ground_mist_map_.reset();
+            ground_mist_survey_.reset();
+            return;
+        }
+        using Map = renderer::GroundMistMap;
+        constexpr double tile = formats::route_tile_size;
+        const auto ground = [this, east = static_cast<double>(origin_.tile_x) * tile + origin_.x,
+                             north = static_cast<double>(origin_.tile_z) * tile + origin_.z](const double at_x, const double at_z) -> std::optional<float> {
+            const auto height = editor_ground({static_cast<float>(at_x - east), 0.0f, static_cast<float>(at_z - north)});
+            return height ? std::optional<float>{static_cast<float>(*height + origin_.y)} : std::nullopt;
+        };
+        const auto far_from = [&](const double west, const double south) {
+            return (std::max)(std::abs(x - west - 0.5 * Map::side), std::abs(z - south - 0.5 * Map::side)) > 4.0 * Map::snap;
+        };
+        if (ground_mist_making_.valid() && ground_mist_making_.wait_for(std::chrono::seconds{0}) == std::future_status::ready)
+            ground_mist_map_ = std::make_shared<const Map>(ground_mist_making_.get());
+        if (!ground_mist_map_ || far_from(ground_mist_map_->west, ground_mist_map_->south)) {
+            const auto beds = track_beds(x, z);
+            ground_mist_beds_ = beds.size();
+            ground_mist_wait_ = 2.0f;
+            ground_mist_survey_.reset();
+            ground_mist_map_ = std::make_shared<const Map>(renderer::make_ground_mist_map(x, z, ground, beds));
+        } else if (ground_mist_survey_) {
+            ground_mist_survey_->read(ground, 1000);
+            if (ground_mist_survey_->whole() && !ground_mist_making_.valid()) {
+                ground_mist_making_ = std::async(std::launch::async, [survey = std::move(*ground_mist_survey_)] { return renderer::make_ground_mist_map(survey); });
+                ground_mist_survey_.reset();
+            }
+        } else if (!ground_mist_making_.valid() && (ground_mist_wait_ <= 0.0f || !ground_mist_map_->covers(x, z))) {
+            ground_mist_wait_ = 2.0f;
+            const auto beds = track_beds(x, z);
+            if (!ground_mist_map_->covers(x, z) || beds.size() != ground_mist_beds_) {
+                ground_mist_beds_ = beds.size();
+                ground_mist_survey_ = renderer::survey_ground_mist(x, z, beds);
+            }
+        }
+    }
+    // The beds of the tracks within the ground mist's map round a point of
+    // the route: their models' footprints.
+    [[nodiscard]] std::vector<renderer::GroundMistBed> track_beds(const double x, const double z) const {
+        std::vector<renderer::GroundMistBed> beds;
+        if (!streamer_) return beds;
+        const auto& visible = streamer_->visible_instances();
+        const auto found = still_.models();
+        if (found.size() != visible.size()) return beds;
+        for (std::size_t k = 0; k < visible.size(); ++k) {
+            using Kind = formats::WorldObjectKind;
+            const auto& instance = visible[k];
+            if ((instance.kind != Kind::track && instance.kind != Kind::dynamic_track) || !found[k]) continue;
+            const double from_x = instance.position.tile_x * formats::route_tile_size + instance.position.x;
+            const double from_z = instance.position.tile_z * formats::route_tile_size + instance.position.z;
+            constexpr double reach = 0.5 * renderer::GroundMistMap::side + renderer::GroundMistMap::snap;
+            if (std::abs(from_x - x) > reach + 300.0 || std::abs(from_z - z) > reach + 300.0) continue;
+            const auto bounds = found[k]->bounds();
+            const glm::vec3 size = bounds.max - bounds.min, middle = 0.5f * (bounds.min + bounds.max);
+            const glm::vec3 axis{instance.transform * glm::vec4{1.0f, 0.0f, 0.0f, 0.0f}}, turned{instance.transform * glm::vec4{middle, 0.0f}};
+            const float flat = std::hypot(axis.x, axis.z);
+            if (flat < 1e-3f || size.x <= 0.0f || size.z <= 0.0f) continue;
+            beds.push_back({.x = from_x + turned.x, .z = from_z + turned.z, .ax = axis.x / flat, .az = axis.z / flat, .half_a = 0.5 * size.x, .half_b = 0.5 * size.z});
+        }
+        return beds;
+    }
+    void fill_ground_mist(renderer::GroundMistFrame& frame) const override {
+        frame.map = ground_mist_map_;
+        frame.eye_x = ground_mist_eye_.x;
+        frame.eye_z = ground_mist_eye_.y;
+        frame.origin_y = origin_.y;
+        frame.time_of_day = air_weather_.time_of_day;
+    }
+    // The ground the mist lies on: its height (scene, m) smoothed over some
+    // 500 m round a point of the route by a cubic spline over points 256 m
+    // apart, the route's own, so it goes smoothly under a moving eye and is
+    // the same for everyone there. Hills stand out of the layer, hollows
+    // hold it.
+    [[nodiscard]] float mist_ground(const double x, const double z) {
+        constexpr double step = 256.0;
+        const double u = x / step, v = z / step;
+        const auto column = static_cast<std::int64_t>(std::floor(u)), row = static_cast<std::int64_t>(std::floor(v));
+        if (!mist_cell_ || *mist_cell_ != std::pair{column, row}) {
+            mist_cell_ = std::pair{column, row};
+            constexpr double tile = formats::route_tile_size;
+            for (std::size_t j = 0; j < 4; ++j) {
+                for (std::size_t i = 0; i < 4; ++i) {
+                    const double at_x = static_cast<double>(column + static_cast<std::int64_t>(i) - 1) * step;
+                    const double at_z = static_cast<double>(row + static_cast<std::int64_t>(j) - 1) * step;
+                    mist_heights_[j * 4 + i] = editor_ground({static_cast<float>(at_x - static_cast<double>(origin_.tile_x) * tile - origin_.x), 0.0f,
+                                                              static_cast<float>(at_z - static_cast<double>(origin_.tile_z) * tile - origin_.z)});
+                }
+            }
+        }
+        const auto shares = [](const double t) {
+            const double s = 1.0 - t;
+            return std::array<double, 4>{s * s * s / 6.0, (3.0 * t * t * t - 6.0 * t * t + 4.0) / 6.0, (3.0 * s * s * s - 6.0 * s * s + 4.0) / 6.0,
+                                         t * t * t / 6.0};
+        };
+        const auto across = shares(u - std::floor(u)), along = shares(v - std::floor(v));
+        double sum = 0.0, weight = 0.0;
+        for (std::size_t j = 0; j < 4; ++j) {
+            for (std::size_t i = 0; i < 4; ++i) {
+                if (const auto& height = mist_heights_[j * 4 + i]) {
+                    sum += *height * across[i] * along[j];
+                    weight += across[i] * along[j];
+                }
+            }
+        }
+        // Off the terrain: as it last lay.
+        return weight > 1e-6 ? static_cast<float>(sum / weight) : mist_.base;
+    }
+    renderer::AirWeather air_weather_; // the season, the hour, the weather of this frame
+    renderer::SceneMist mist_;
+    float mist_asked_ = 0.0f; // s: until the rain gone by is asked again
+    std::shared_ptr<const renderer::GroundMistMap> ground_mist_map_;
+    std::optional<renderer::GroundMistSurvey> ground_mist_survey_;  // the next one's heights, read so far
+    std::future<renderer::GroundMistMap> ground_mist_making_;
+    std::size_t ground_mist_beds_ = 0;
+    float ground_mist_wait_ = 0.0f; // s: until the tracks round the eye are looked at again
+    glm::dvec2 ground_mist_eye_{0.0};
+    std::optional<std::pair<std::int64_t, std::int64_t>> mist_cell_;
+    std::array<std::optional<float>, 16> mist_heights_{};
     // In flight the lamps' shadows go where the camera looks: along the view
     // to the ground (up to 200 m; looking up or level, 40 m), the sphere over
     // that stretch from the camera, bigger the farther. Low over a station it
@@ -4644,6 +4830,11 @@ private:
                     const float bound = experimental_ ? (std::max)(reach, renderer::light_bounding_sphere(light).second) : reach;
                     if (!frustum.intersects_sphere(middle, bound + half_row)) continue;
                     light.owner = static_cast<std::uint32_t>(index + 1); // its instance's tag (submit)
+                    {
+                        // Out of the air over the last fifth of its distance.
+                        const float last = lamp.distance > 0.0f ? (std::min)(object_limit, lamp.distance * distance_scale) : object_limit;
+                        light.air = held_here ? 1.0f : std::clamp((last - object_distance) / (0.2f * (std::max)(last, 1.0f)), 0.0f, 1.0f);
+                    }
                     if (fade.level < 1.0f) {
                         // RTS's packing (0x4AEBEC) scales red and alpha by the
                         // level, green by it twice and blue not at all; the
@@ -4689,6 +4880,23 @@ private:
         update_parts().lamps = static_cast<std::uint32_t>(lamps);
     }
     std::size_t scenery_lamps_lit_ = 0;
+    // The new renderer: the signals' lenses burning in view light the track
+    // too (signal_lamp.hpp). In full daylight none: a lens does nothing to a
+    // sunlit track, and the day costs nothing.
+    void collect_signal_lamps(const glm::vec3& eye, const float light_on_ground) {
+        const float strength = renderer::signal_lamps_at_dawn(light_on_ground);
+        if (!signals_ || !streamer_ || !library_ || strength <= 0.0f) return;
+        signals_->collect_lamps(streamer_->visible_instances(), scene_lists_.signals(), *library_, eye, signal_lenses_);
+        const auto frustum = renderer::Frustum::from_view_projection(last_view_projection_);
+        for (const auto& lens : signal_lenses_) {
+            for (const auto& light : renderer::signal_lamps(lens, eye, strength)) {
+                if (light.photometric.w < 0.5f) continue;
+                const float reach = renderer::light_bounding_sphere(light).second;
+                if (frustum.intersects_sphere(lens.at, reach)) light_rings_.add_clustered(light, lens.at, reach);
+            }
+        }
+    }
+    std::vector<renderer::SignalLens> signal_lenses_;
     // submit(): the visible instances as they are drawn, and this frame's in view.
     StillObjects still_;
     std::vector<renderer::SeenSphere> seen_;

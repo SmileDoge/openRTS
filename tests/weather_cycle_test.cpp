@@ -115,6 +115,40 @@ void test_forced() {
     check(jump(cycle.now(season), viewer::weather_at(cycle.time, 5, cycle.settings, season)) < 1e-5f, "forced: back to the cycle");
 }
 
+// What the rain gone by left (the mist's): all of it while it falls, less
+// and less over the two hours after, the same for a player who has just
+// joined with the server's seed and clock.
+void test_lately() {
+    viewer::WeatherCycle cycle;
+    cycle.settings.dynamic = true;
+    cycle.settings.spell_minutes = 30.0f;
+    cycle.settings.change_minutes = 5.0f;
+    cycle.settings.by_season = false;
+    cycle.settings.climate = {.cloudiness = 0.5f, .wet = 0.0f, .storms = 0.0f};
+    cycle.time = 86400.0;
+    const auto season = renderer::rts::Season::summer;
+    check(cycle.lately(season) == 0.0f, "lately: dry weather, dry");
+    cycle.force({.cloud = 0.9f, .precipitation = 0.7f});
+    cycle.time += 1200.0;
+    check(cycle.lately(season) > 0.99f, "lately: raining");
+    float last = 1.0f;
+    for (int minute = 40; minute < 240; ++minute) {
+        cycle.time = 86400.0 + minute * 60.0;
+        const float now = cycle.lately(season);
+        check(now <= last + 1e-6f && last - now < 0.1f, "lately: it dries evenly");
+        last = now;
+    }
+    check(last == 0.0f, "lately: dry two hours after");
+    viewer::WeatherCycle server, joined;
+    server.settings.dynamic = joined.settings.dynamic = true;
+    server.seed = joined.seed = 77;
+    server.shown_valid = true;
+    for (double t = 0.0; t < 86400.0; t += 1800.0) {
+        server.time = joined.time = t;
+        check(server.lately(season) == joined.lately(season), "lately: the same for everyone");
+    }
+}
+
 // The sky closes ahead of the rain: a change from fair to rain blends the
 // clouds and the rain at one pace, yet the rain never falls from a fair sky.
 void test_sky_cover() {
@@ -176,6 +210,7 @@ void test_wind() {
 int main() {
     test_cycle();
     test_forced();
+    test_lately();
     test_sky_cover();
     test_wind();
     if (failures == 0) std::cout << "weather cycle tests passed\n";

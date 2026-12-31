@@ -599,7 +599,7 @@ WeatherParticleRenderer::WeatherParticleRenderer(const WGPUDevice device, const 
     // The lamps' Light (common/light_shapes) in the uniform; the lit look's
     // module with the effects' struct and its own light after it.
     const std::string code = std::string(detail::shader_code("common/light_shapes")) + detail::shader_code("world/weather_particles");
-    const std::string lit_code = std::string(detail::shader_code("common/light_shapes")) + detail::shader_code("common/effects_struct")
+    const std::string lit_code = std::string(detail::shader_code("common/light_shapes")) + detail::shader_code("common/effects_struct") + detail::shader_code("common/mist")
                                  + detail::shader_code("world/weather_particles") + detail::shader_code("world/weather_particles_lit");
     const WGPUShaderSourceWGSL source{.chain = {.sType = WGPUSType_ShaderSourceWGSL}, .code = {code.data(), code.size()}};
     const WGPUShaderModuleDescriptor shader_descriptor{.nextInChain = &source.chain};

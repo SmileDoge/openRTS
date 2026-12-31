@@ -134,6 +134,12 @@ struct EffectsUniform {
     // noise (y), w 1 the last frame drawn kept at its size.
     glm::mat4 world_clip{1.0f};
     glm::vec4 reflect{0.0f};
+    // The mist's layer (common/mist): x its thickness at the ground (1/m), y
+    // 1 / its height, z the eye over its base in heights; its waves.
+    glm::vec4 mist{0.0f};
+    glm::vec4 mist_x{0.0f};
+    glm::vec4 mist_z{0.0f};
+    glm::vec4 mist_phase{0.0f};
     glm::vec4 reflect_frames{0.0f};
 };
 static_assert(sizeof(EffectsUniform) % 16 == 0);
@@ -747,6 +753,7 @@ struct SceneEffects::Impl {
     bool focus_active = false;
     std::uint32_t focus_layer = 0;
     float daylight = 0.0f;
+    float light = 0.0f;
     // The lamps throwing shadows: their maps in depth slots lamp_slot on.
     static constexpr std::uint32_t lamp_slot = max_cascades + 2;
     std::vector<ModelExtraLight> packed_lights; // as the light list holds them
@@ -2298,6 +2305,16 @@ void SceneEffects::begin_frame(const SceneEffectView& view, const ModelLighting&
     // Its Atmosphere's haze thicker or clearer than the Earth's air: so much
     // more (or less, a quarter left at least) extinction near the ground.
     if (ring.on) frame.aerial.x = ring.haze == 0.0f ? 0.6f / fog_end : (std::max)(0.6f / fog_end + ring.haze, 0.15f / fog_end);
+    // The mist: its damp in all the air, its layer on the ground.
+    {
+        const auto mist = scaled_mist(lighting.mist, s.aerial_perspective ? s.mist : 0.0f);
+        const float height = (std::max)(mist.mist.height, 1.0f);
+        const auto& w = mist.waves;
+        frame.mist = glm::vec4{active ? mist.mist.ground : 0.0f, 1.0f / height, (view.eye.y - mist.base) / height, (std::max)(mist.mist.most, 0.05f)};
+        frame.mist_x = glm::vec4{w.way[0].x, w.way[1].x, w.way[2].x, active ? mist.mist.air : 0.0f};
+        frame.mist_z = glm::vec4{w.way[0].y, w.way[1].y, w.way[2].y, std::clamp(1.5f * frame.sun_colour.x * frame.shadow.y, 0.0f, 1.0f)};
+        frame.mist_phase = glm::vec4{w.phase[0], w.phase[1], w.phase[2], 0.0f};
+    }
     // haze.w: RTS's fog strength, its fog colour's alpha (the fog shaders
     // scale their fog by it; the sky makes it 0 once the sun is 2 degrees
     // down, rts_sky.cpp): the land's end turns into the fog colour only so far.
@@ -2318,6 +2335,7 @@ void SceneEffects::begin_frame(const SceneEffectView& view, const ModelLighting&
         const float light = (std::max)(sun, glm::dot(linear(lighting.sun_ambient), luma));
         const float t = glm::clamp((light - 0.1f) / 0.5f, 0.0f, 1.0f);
         impl.daylight = active ? t * t * (3.0f - 2.0f * t) : 0.0f;
+        impl.light = active ? light : 0.0f;
         const float strength = 1.0f - impl.daylight * (1.0f - std::clamp(s.lamps_in_daylight, 0.0f, 1.0f));
         // z: the cab's and salon's lamps, at least half (cab_lamps_in_daylight).
         const float cab_strength = 1.0f - impl.daylight * (1.0f - (std::max)(std::clamp(s.lamps_in_daylight, 0.0f, 1.0f), cab_lamps_in_daylight));
@@ -3488,6 +3506,7 @@ SceneEffectStats SceneEffects::stats() const noexcept {
             .focus_texel = impl_->focus_active ? impl_->frame.focus_params.y : 0.0f,
             .near_texel = impl_->cascade_count > 0 ? impl_->frame.texel.x : 0.0f,
             .daylight = impl_->daylight,
+            .light = impl_->light,
             .lamp_strength = 1.0f - impl_->frame.lamps.x,
             .lamp_shadows = impl_->lamp_shadow_count,
             .lamp_shadows_drawn = lamps_drawn,

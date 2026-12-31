@@ -22,6 +22,7 @@
 #include <openrts/formats/shape_binary.hpp>
 #include <openrts/formats/shape_description.hpp>
 #include <openrts/renderer/fog_ring.hpp>
+#include <openrts/renderer/mist.hpp>
 #include <openrts/formats/material.hpp>
 #include <openrts/renderer/model_assets.hpp>
 
@@ -64,6 +65,14 @@ struct ModelExtraLight {
     // seen in the air, LightShaftBeams). False: surfaces only (a train's
     // fill light the content puts metres off the car, openRTS 2026-12-05).
     bool in_air = true;
+    // Its light in the air by the lamps' own pass (lamp_air.hpp), a factor:
+    // a lamp of the scenery goes out of the air softly before its distance
+    // leaves it out altogether.
+    float air = 1.0f;
+    // A signal's lens (signal_lamp.hpp): it lights the track and the air,
+    // not the falling rain and snow (eight lamps at most light them: a
+    // throat's signals would take the floodlights' places).
+    bool signal = false;
 };
 
 // A light's own reach as a sphere round the lamp (its shape's: a cone's by
@@ -118,6 +127,9 @@ struct LightRings {
     void reset(const glm::vec3& camera, float max_light_distance, float view_distance);
     // Adds a light whose reach is a sphere at `centre`.
     void add(const ModelExtraLight& light, const glm::vec3& centre, float reach);
+    // A light for the clusters alone (the new renderer's own, a signal's
+    // lens): in `all`, in no ring, so what the rings light stays as it is.
+    void add_clustered(const ModelExtraLight& light, const glm::vec3& centre, float reach) { all.push_back({light, centre, reach}); }
     // The ring an object (bounding sphere) takes.
     [[nodiscard]] std::uint32_t ring_for(const glm::vec3& centre, float radius) const noexcept;
     // Distinct lights placed (a light in several rings counts once).
@@ -232,6 +244,9 @@ struct ModelLighting {
     float fog_end = 0.0f; // <= 0 disables fog
     // openRTS's sky: the fog's colour by direction (off: fog_colour everywhere).
     FogRing fog_ring;
+    // openRTS's mist (mist.hpp), as the weather makes it: SceneEffects draws
+    // it by the player's strength (SceneEffectSettings::mist).
+    SceneMist mist;
     LightRings light_rings; // the further lights (RTS Shader.NumLights 10, the sun first)
     // Lamps of the cab or salon the player is in (RTS LightsInt): kind 4 cone,
     // 2 sphere, 3 box; up to max_interior_lights.

@@ -79,11 +79,29 @@ int main() {
               strong.grass_density == 0.15f && strong.grass_reach == 60.0f && strong.effects.ray_sky == 0 && !strong.effects.ray_bounce,
           "Low over Watt-burning: nothing costly left");
     check(matching_graphics_preset(strong) == GraphicsPreset::low, "and it is Low");
+    // The mist and the signals' light: none in Low, back in the others, as
+    // thick as chosen; the lamps' light in the air off till asked for.
+    check(defaults.effects.mist == 1.0f && defaults.effects.signal_lamps && !defaults.effects.lamp_air, "a new player's: the mist, the signals' light");
+    check(low.effects.mist == 0.0f && !low.effects.signal_lamps && !low.effects.lamp_air, "Low: none of them");
+    auto thick = defaults;
+    thick.effects.mist = 1.7f;
+    thick.effects.lamp_air = true;
+    check(matching_graphics_preset(thick) == GraphicsPreset::high, "a thicker mist, the lamps' light in the air: still High");
+    apply_graphics_preset(thick, GraphicsPreset::medium);
+    check(thick.effects.mist == 1.7f && !thick.effects.lamp_air && !thick.effects.ground_mist,
+          "Medium: the mist as thick as chosen, no light in the air, no low patches");
+    apply_graphics_preset(low, GraphicsPreset::high);
+    check(low == defaults, "from Low to High: the mist back");
 
     // Only what changed is written.
     auto changed = defaults;
     changed.effects.lamp_shadows = 5;
     changed.cloud_cover = 70.0f;
+    changed.effects.mist = 0.5f;
+    changed.effects.signal_lamps = false;
+    changed.effects.lamp_air = true;
+    changed.effects.lamp_air_strength = 2.0f;
+    changed.effects.ground_mist = false;
     save_graphics_settings(changed, defaults);
     const auto written = state_text();
     check(written.find("lamp_shadows=5") != std::string::npos && written.find("cloud_cover=70") != std::string::npos, "the changes written");

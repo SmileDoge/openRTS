@@ -2565,6 +2565,14 @@ void Launcher::State::draw_graphics(const float height) {
                 viewer::slider_with_input("##light_range", &g.light_range, 0.0f, 3000.0f, g.light_range < 1.0f ? tr("as RTS") : tr("%.0f m"), "%.0f");
                 row_note(tr("Only the lamps of objects this near the camera light the scene; each lamp keeps its own reach and its own Distance. 0: as RTS's MaxLightDistance."));
             }
+            group_row(tr("Signals light the track (experimental renderer)"), Load::none, Load::negligible);
+            ImGui::Checkbox("##signal_lamps", &e.signal_lamps);
+            group_row(tr("Lamps' light in the air (experimental renderer)"), Load::none, Load::above_medium);
+            ImGui::Checkbox("##lamp_air", &e.lamp_air);
+            ImGui::BeginDisabled(!e.lamp_air);
+            group_row(tr("Strength of the light in the air"), Load::none, Load::none);
+            viewer::slider_with_input("##lamp_air_strength", &e.lamp_air_strength, 0.0f, 4.0f, "%.2f", "%.2f");
+            ImGui::EndDisabled();
             group_row(tr("Headlight reach"), Load::none, Load::negligible);
             viewer::slider_with_input("##headlight_reach", &g.headlight_reach, 1.0f, 5.0f, "x%.1f", "%.1f");
             row_note(tr("How far the trains' headlights and searchlights reach, as a factor of their .eng; 1 as RTS."));
@@ -2615,6 +2623,14 @@ void Launcher::State::draw_graphics(const float height) {
             group_row(tr("Aerial perspective"), Load::none, Load::negligible);
             ImGui::Checkbox("##aerial", &e.aerial_perspective);
             row_note(tr("Distance haze thinning with height and brighter towards the sun, instead of RTS's linear fog."));
+            ImGui::BeginDisabled(!e.aerial_perspective);
+            group_row(tr("Mist (experimental renderer)"), Load::none, Load::negligible);
+            viewer::slider_with_input("##mist", &e.mist, 0.0f, 3.0f, e.mist <= 0.0f ? tr("no mist") : "x%.2f", "%.2f");
+            ImGui::EndDisabled();
+            ImGui::BeginDisabled(!e.aerial_perspective || e.mist <= 0.0f);
+            group_row(tr("Morning mist and dew (experimental renderer)"), Load::none, Load::medium);
+            ImGui::Checkbox("##ground_mist", &e.ground_mist);
+            ImGui::EndDisabled();
             ImGui::EndDisabled();
             group_row(tr("openRTS water: waves, sky reflection, soft shores (not as in RTS)"), Load::none, Load::medium);
             ImGui::Checkbox("##native_water", &g.native_water);

@@ -13,6 +13,8 @@
 #include <openrts/core/vfs.hpp>
 #include <openrts/renderer/depth.hpp>
 #include <openrts/renderer/depth_export.hpp>
+#include <openrts/renderer/ground_mist.hpp>
+#include <openrts/renderer/light_shafts.hpp>
 #include <openrts/renderer/model_renderer.hpp>
 #include <openrts/renderer/screen_quads.hpp>
 #include <openrts/renderer/terrain_renderer.hpp>
@@ -176,6 +178,12 @@ int main() {
     }
     const renderer::ToneMapper tone(device, WGPUTextureFormat_BGRA8Unorm);
     check(tone.ready(), "tone mapper");
+    // The light in the air: the sun's shafts with the lamps' glows, and the
+    // morning's mist with its dew.
+    const renderer::LightShaftRenderer shafts(device);
+    check(shafts.ready(), "light shafts and the lamps' light in the air");
+    const renderer::GroundMistRenderer ground_mist(device);
+    check(ground_mist.ready(), "morning mist and dew");
     // DXT1 ACE as BC1: an 8x8 chain to 4x4, and a 12x12 one whose levels are
     // not whole blocks (6x6, 3x3: copied as their physical 8x8, 4x4).
     if (wgpuDeviceHasFeature(device, WGPUFeatureName_TextureCompressionBC)) {

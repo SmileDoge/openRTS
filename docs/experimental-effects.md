@@ -701,6 +701,138 @@ colour: its distance is the land's end (4096 m, see Fog there), 0.6 of
 the light lost there before the edge; what it scatters in, and the land's
 end turns into, is that sky's horizon behind the point (`Effects.fog_ring`).
 
+## Signals, lamps and mist (2026-12-31)
+
+openRTS's own, the new renderer only: with RTS's renderer (F10) nothing of
+this is drawn. The aim: a damp night at a station and a morning over the
+grass, as one remembers them.
+
+### Signals light the track
+
+A signal's burning lens is a light source (`renderer/signal_lamp.hpp`,
+`SignalView::collect_lamps`); before, it was a glowing spot and the track
+before it stayed dark. GOST 11947-90 gives the least light of a lens set
+over a 10 cd lamp (at a mast red 1560 cd, yellow 3100, green 1950, blue 130,
+lunar white 2500): counted by a screen's red, green and blue that is one
+number for every colour within a factor of 1.4, so there is no table of
+colours. Two soft cones stand for a lens:
+
+- the beam, 600 cd on its axis, half at 4 degrees, nothing at 8, at most
+  150 m: it lights what stands far before the lens and glints on the rails;
+- the spill, 12 cd, half at 40 degrees, nothing at 60: a faint colour on the
+  ground at the mast's foot, seen from 120 m at most.
+
+A tenth of the light is white (a lens passes a broad band, the ballast keeps
+its own colour). The lenses join the clustered lights (above), throw no
+shadows, and fade out between 200 and 300 m from the eye. A route
+indicator's dots are one light. As the sky lights up they go out on the
+ground (`signal_lamps_at_dawn`): by day a lens lights nothing.
+
+### The lamps' light in the air
+
+What the damp, the rain, the snow and the mist scatter of the lamps' and the
+signals' light towards the eye: a glow round a lamp, the cone of its beam
+(`renderer/lamp_air.hpp`, `effects/light_shafts_lamps.wgsl`). In dry clear
+air it is hardly seen. It takes the place of the headlights' four cones in
+rain and snow ([weather.md](weather.md)).
+
+Each lamp is a rectangle of the light shafts' half-size image, the screen
+bounds of the sphere its glow is seen in ([Mara and McGuire
+2013](https://jcgt.org/published/0002/02/05/)); in it the light along the
+pixel's view ray is summed at a few points spread evenly by the angle they
+are seen at from the lamp, so a near lamp has no steps and no noise
+([Kulla and Fajardo
+2012](https://fpsunflower.github.io/ckulla/data/egsr_2012_volume_paper.pdf);
+the idea of an analytic glow: Sun, Ramamoorthi, Narasimhan and Nayar, "A
+Practical Analytic Single Scattering Model for Real Time Rendering", 2005).
+At most 256 lamps, covering the image at most 24 times over: past that each
+glow is cut off nearer to its lamp. A lamp with a shadow map («Тени от
+фонарей») has its shadows in the air too. Every other texel of the small image
+keeps the nearest distance of its four pixels, the others the farthest, so a
+wire before a glow stays a thin dark line. Rain scatters less than its fog
+would: big drops let most of the light go on.
+
+### The mist
+
+A damp haze in all the air and a layer on the ground (`renderer/mist.hpp`,
+`common/mist.wgsl`). How thick: extinction = 3 / visibility, as the WMO's
+meteorological optical range (Guide to Instruments and Methods of
+Observation, WMO-No. 8, chapter 9). `mist_of` takes the season, the hour,
+the route's own sunrise and sunset (its environment file), the clouds, the
+rain, and what the rain of the last two hours left: it grows from the sunset
+on, is thickest at the sunrise and gone some three hours later; an autumn's
+is the thickest. While it rains the drops wash the air, and it is thinner. On a
+clear or fairly cloudy day there is none, and the picture is as before.
+
+The layer thins with height (14 to 26 m to a third) over the ground smoothed
+on some 500 m, so hills stand out of it; three slow waves 90 to 310 m long
+make it uneven. Along a ray it is summed in closed form: no steps, no noise,
+nothing to flicker. Two limits came from looking at it:
+
+- it gathers from some 90 m on (`mist_near`): as thick at 30 m as at 300 it
+  only soiled what stands near;
+- its optical depth never passes `Mist::most` (2.5; a morning's 0.6): the
+  land far off grows softer and lighter, never a wall.
+
+A thin mist is cold, as bright as the horizon opposite the sun; the thicker,
+the more of the horizon's own colour, warm towards a sun that is up.
+
+### The morning's mist and dew
+
+From some two hours before the sunrise to two and a half after it, after a
+clear night or a rain, and thinner at any hour for two hours after a rain
+(`Mist::patches`, `Mist::dew`;
+`renderer/ground_mist.hpp`, `effects/ground_mist.wgsl`): thin patches a metre
+or two high over the grass, the ditches and the hollows.
+
+- **Where.** A map of the ground round the eye, 256 x 256 cells of 3 m, made
+  anew every 48 m: more in a hollow, less on a rise, a third of it over the
+  tracks' beds, some places more than others. Its heights are read some a
+  frame and the rest is done on another thread, so no frame waits for it. The
+  patches are a picture made in the code; they stand on the route's ground and drift by the game's clock.
+- **How.** At half the frame's size each pixel's ray is marched in 20 steps
+  out to 320 m, each step summed exactly over the layer's height and the
+  picture read as coarse as the step's way through the layer and weighed to
+  its low end: no bands, no noise, no rings when looked at from above, soft
+  where it meets the ground or a thing. The sky's light and the sun's, with its
+  shadows (asked twice a step, at the same places for every pixel), light it.
+  The damp air shines towards the low sun with the horizon's colour, over what
+  stands behind it by two fifths at most: the clouds and the houses there stay
+  seen. It is laid over the frame before the anti-aliasing. Inside the cab there is none.
+- **Dew.** Over what lies on the ground within 60 m, before the mist: on a
+  track's bed a film (the ballast and the sleepers a little darker from above,
+  shining towards the horizon by Fresnel's law; Lagarde, [Water drop 3b:
+  Physically based wet
+  surfaces](https://seblagarde.wordpress.com/2013/04/14/water-drop-3b-physically-based-wet-surfaces/)),
+  on the grass a bright rim against the sun and, near by, fine points. It is a
+  pass of its own: in the scene's shader it took a pixel past 128 registers
+  ([shaders.md](shaders.md)), for every card and all day.
+
+All of it goes by the server's clock, season and weather alone, so all
+players of a network game see the same mist.
+
+**The exposure.** The auto exposure measures the frame without the mist
+(`GroundMistRenderer::bare`, some 640 pixels wide): the eye gets used to the
+land, not to the veil before it. Measured with it, the ground near by came
+out up to a fifth darker than without a mist.
+
+**What it costs** (RTX 4070 Ti SUPER, 2560 x 1440, uncapped, a new player's
+settings, the whole frame on the card in ms, two runs each):
+
+| | a station by night, 45 lamps in view | a morning at a throat |
+|---|---|---|
+| before | 2.85 | 3.04 |
+| the mist alone | 2.91 | 3.05 |
+| and the morning's mist with the dew | | 3.41 |
+| as a new player has it (and the signals' light) | 3.42 | 3.36 |
+| and the lamps' light in the air | 4.38 | |
+
+Two runs of the same settings differ by up to 0.09.
+
+By passes: the patches' march 0.06 to 0.12, laying them and the dew over the
+frame 0.09 to 0.11, the frame for the exposure 0.02, the lamps' light in the
+air 0.71. By day none of them runs.
+
 ## Settings
 
 The viewer panel (experimental renderer): «Тени от солнца», «Все источники
@@ -709,6 +841,13 @@ remembered in `viewer_state.ini` (`effect_shadows`, `effect_clusters`,
 `effect_ao`, `effect_aerial`; the occlusion's quality `effect_ao_quality`), the two ranges above (`light_range`,
 `headlight_reach`), the ground bounce (`ground_bounce`, see below) and the light in the cab by day (`indoor_light`, below).
 `--effects shadows,clusters,ao,aerial,shafts | none` sets them for one run; `show-ao` shows the occlusion itself as the colour.
+
+The signals, the lamps and the mist: «Светофоры светят на путь»
+(`signal_lamps`), «Свет фонарей в воздухе» (`lamp_air`, off;
+`lamp_air_strength` 0..4), «Дымка» (`mist`, 0..3, 1; 0: none), «Утренний
+туман и роса» (`ground_mist`). For one run `--effects` words: `lampair` turns
+the light in the air on, `nosignals`, `nomist` and `nolowmist` turn the rest
+off.
 
 The start menu's Graphics tab shows every one of them too, grouped, with
 its load on the CPU and the GPU, and five presets (2026-11-09,
@@ -728,6 +867,9 @@ its own: off, 2x, 4x, 8x; 2x and 8x where the video card takes them, else
 | ambient occlusion | off | low | high | high | high |
 | lamp shadows | 0 | 1 | 3 | 8 | 8 |
 | cloud shadows | off | on | on | on | on |
+| signals light the track, the mist | off | on | on | on | on |
+| the morning's mist and dew | off | off | on | on | on |
+| the lamps' light in the air | off | off | as chosen | as chosen | as chosen |
 | shadows by rays | as chosen | as chosen | as chosen | as chosen | on |
 | the sky's light by rays | off | off | off | off | 2 rays a pixel, 100 m |
 | the light thrown back by rays | off | off | off | off | on |

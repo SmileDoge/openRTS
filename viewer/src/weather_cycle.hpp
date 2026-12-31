@@ -80,7 +80,13 @@ struct WeatherCycle {
     WeatherMix shown;
     bool shown_valid = false;
 
-    [[nodiscard]] WeatherMix now(renderer::rts::Season season) const;
+    [[nodiscard]] WeatherMix now(renderer::rts::Season season) const { return at(time, season); }
+    // At another moment of its clock (what was forced since: not yet).
+    [[nodiscard]] WeatherMix at(double then, renderer::rts::Season season) const;
+    // How wet the rain of the last two hours left the ground, 0..1: the
+    // heaviest of it, drying evenly over the two (the mist's, mist.hpp). By
+    // the cycle's own clock, so a player who has just joined has the same.
+    [[nodiscard]] float lately(renderer::rts::Season season) const;
     // Ask for `target` from now on (from what is shown).
     void force(const WeatherMix& target);
     // Game seconds until the cycle's next spell begins to come (none while forced).

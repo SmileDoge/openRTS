@@ -95,6 +95,12 @@ struct SceneEffectSettings {
     // high took 60 fps down to 10), coarser and softer.
     bool occlusion_low = false;
     bool aerial_perspective = true;
+    // The mist by the weather, the hour and the season (mist.hpp), in the
+    // aerial perspective: its thickness as a factor (0..3; 0 none).
+    float mist = 1.0f;
+    // The morning's low patches of it on the ground (ground_mist.hpp), by
+    // the same strength: passes of their own, none but in the mornings.
+    bool ground_mist = true;
     float shadow_distance = 250.0f; // m, the last cascade's end (100..1000)
     std::uint32_t shadow_map_size = 2048; // texels a side of each cascade (1024, 2048, 4096)
     std::uint32_t shadow_cascades = 3;    // 2..4
@@ -138,6 +144,9 @@ struct SceneEffectSettings {
     // their power, where they shine and how far they reach, so a floodlight
     // does not light the cab through its roof.
     std::uint32_t lamp_shadows = 3;
+    // The signals' burning lenses light the track (signal_lamp.hpp; the
+    // clustered lights). openRTS's own.
+    bool signal_lamps = true;
     // Bloom (BloomRenderer, the HDR frame): the light of the lamps, signals
     // and headlights and of what is over 1 (the sun) spread round them;
     // strength 0..3, 1 as made; bloom_textures: at night the textures'
@@ -152,6 +161,12 @@ struct SceneEffectSettings {
     // the camera's depth pre-pass too. Off by default (openRTS's own).
     bool light_shafts = false;
     float light_shafts_strength = 1.0f;
+    // The lamps' and the signals' light in the air (lamp_air.hpp, the light
+    // shafts' pass; the HDR frame): how thick the air is by the weather,
+    // the season and the hour; strength 0..4, 1 as made. The camera's depth
+    // pre-pass too. openRTS's own.
+    bool lamp_air = false;
+    float lamp_air_strength = 1.0f;
     // Temporal anti-aliasing (TemporalAA, the HDR frame): the camera's depth
     // pre-pass, and the moving models' depth (moving_depth()) for their
     // motion. Over the MSAA, not instead of it.
@@ -218,6 +233,7 @@ struct SceneEffectStats {
     float focus_texel = 0.0f; // its texel (m)
     float near_texel = 0.0f;  // the first cascade's (m)
     float daylight = 0.0f;    // 0 night .. 1 full day, for the lamps
+    float light = 0.0f;       // what it is from: the sun's and the sky's light on the ground (linear)
     float lamp_strength = 1.0f; // the lamps' strength this frame
     std::uint32_t lamp_shadows = 0; // lamps throwing shadows this frame
     std::uint32_t lamp_shadows_drawn = 0; // of them, maps drawn this frame (the rest kept)

@@ -343,33 +343,14 @@ std::span<const renderer::NodeAdjustment> SignalView::hidden_parts(const rendere
     return hidden;
 }
 
-void SignalView::collect_lights(const std::span<const renderer::StreamedInstance> instances,
-                                const std::span<const SceneLists::Entry> entries, renderer::ModelLibrary& library,
-                                const glm::vec3& eye, const float draw_distance, const float zoom) {
-    sprites_.clear();
+template <class Visit>
+void SignalView::visit_lit(const std::span<const renderer::StreamedInstance> instances, const std::span<const SceneLists::Entry> entries,
+                           renderer::ModelLibrary& library, const glm::vec3& eye, const float distance, Visit&& visit) {
     if (!system_) return;
     const auto& config = system_->config();
     const auto& heads = system_->heads();
     const bool keep_names = SceneLists::enabled();
     if (keep_names && found_names_.size() != system_->objects().size()) found_names_.assign(system_->objects().size(), {});
-    // RTS 0x408574: far, distance * 0.012 * LightsScale * |u1 - u0|,
-    // times width / 512 for an ACE texture (PROBABLE: flag +13).
-    const auto lens_texture = [&](const formats::SignalType& type, bool& complete) {
-        LensTexture lens;
-        complete = true;
-        if (const auto* light_texture = config.find_texture(type.light_texture)) {
-            std::string key = light_texture->name;
-            for (auto& c : key) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-            if (const auto it = light_textures_.find(key); it != light_textures_.end()) lens.texture = it->second;
-            else complete = false; // its sprite not made yet
-            lens.uv = {light_texture->uv[0], light_texture->uv[1], light_texture->uv[2], light_texture->uv[3]};
-            lens.far_scale = 0.012f * std::abs(light_texture->uv[0] - light_texture->uv[2]);
-            if (const auto width = light_texture_widths_.find(key); width != light_texture_widths_.end()) {
-                lens.far_scale *= static_cast<float>(width->second / 512);
-            }
-        }
-        return lens;
-    };
     // RTS 0x4491E8: the light's Position plus the translation (not the
     // rotation) of the head sub-object's matrix (below).
     const auto head_offset = [](const assets::Model* rig, const formats::SignalShape* shape, const std::uint32_t sub_object) {
@@ -395,7 +376,7 @@ void SignalView::collect_lights(const std::span<const renderer::StreamedInstance
         const auto& instance = instances[entry.index];
         if (instance.kind != formats::WorldObjectKind::signal) continue;
         const auto position = glm::vec3{instance.transform[3]};
-        if (glm::distance(position, eye) > draw_distance) continue;
+        if (glm::distance(position, eye) > distance) continue;
         const auto found = by_world_object.find({instance.world_tile_x, instance.world_tile_z, instance.uid});
         if (found == by_world_object.end()) continue;
         const auto& object = system_->objects()[found->second];
@@ -418,43 +399,8 @@ void SignalView::collect_lights(const std::span<const renderer::StreamedInstance
             const auto& head = heads[h];
             if (!head.type) continue;
             const auto& type = *head.type;
-            LensTexture lens;
-            if (keep_names) {
-                if (const auto kept = lens_textures_.find(&type); kept != lens_textures_.end()) {
-                    lens = kept->second;
-                } else {
-                    bool complete = false;
-                    lens = lens_texture(type, complete);
-                    if (complete) lens_textures_.emplace(&type, lens);
-                }
-            } else {
-                bool complete = false;
-                lens = lens_texture(type, complete);
-            }
-            const std::uint32_t texture = lens.texture;
-            const glm::vec4 uv = lens.uv;
-            float far_scale = lens.far_scale;
             // A negative draw state lights nothing (RTS: a FAILED head with no
             // override, 0x499948).
-            // openRTS: the far size is an angle (distance times the scale),
-            // so a zoomed view (Ctrl and the wheel) made the lights that many
-            // times bigger on the screen; it is divided by the zoom, and the
-            // lights keep the size they have unzoomed. Near, the lens's own
-            // Radius (a real size) is seen zoomed like the signal itself.
-            // Only signals: the trains' lights stay as they are.
-            far_scale /= (std::max)(zoom, 1.0f);
-            // openRTS (a setting, not as in RTS): the lens's own size however
-            // far, a dot of 2 pixels at least, as a far signal is seen.
-            // A dot made bigger than the lens keeps half of its light spread
-            // over it: far off the dot was as bright as the whole lens near
-            // (testers 2026-12-05: a little too strong far off).
-            float min_pixels = 0.0f;
-            float spread_light = 0.0f;
-            if (renderer::signal_lights_real_size()) {
-                far_scale = 0.0f;
-                min_pixels = 2.0f;
-                spread_light = 0.5f;
-            }
             const auto* state = simulation::head_picture(head);
             if (!state) continue;
             // RTS 0x4491E8: the light's Position plus the translation (not
@@ -502,53 +448,148 @@ void SignalView::collect_lights(const std::span<const renderer::StreamedInstance
                 const auto world = glm::vec3{frame * glm::vec4{at.x, at.y, front, 1.0f}};
                 const auto axis_x = glm::normalize(glm::vec3{frame[0]});
                 const auto axis_y = glm::normalize(glm::vec3{frame[1]});
-                // RTS keeps GL_CULL_FACE on (enabled in create_game_window,
-                // default back faces): the one-sided quad is not drawn from
-                // behind the lens plane. Its winding is fixed, so every lens
-                // faces -Z in shape space wherever its Position lies. openRTS
-                // took the side of z until 2026-11-15: a Position a little
-                // behind the head's origin (Lviv's mast heads at -0.03, the
-                // DZHD's t_head_yg_rx, 560 lights) was lit from behind only
-                // (testers 2026-11-15; openrts-signal-check --lenses).
+                // Every lens faces -Z of its shape (collect_lights).
                 const auto facing = -glm::normalize(glm::vec3{frame[2]});
-                if (glm::dot(eye - world, facing) <= 0.0f) continue;
-                // openRTS with the lens-sized lights: a lens throws its light
-                // along its axis, its spreading glass a little to the sides;
-                // off the axis the light falls off: full within 8 degrees,
-                // about half at 25, a tenth at 45, a glint of 4 % from the
-                // side. RTS lights the quad the same from any angle (testers
-                // 2026-12-05: the lights were seen too strongly from the side).
-                float glow = 1.0f;
-                if (renderer::signal_lights_real_size()) {
-                    const float along = glm::dot(glm::normalize(eye - world), facing);
-                    const float off = glm::degrees(std::acos(std::clamp(along, -1.0f, 1.0f)));
-                    const float t = (std::max)(off - 8.0f, 0.0f) / 25.0f;
-                    glow = 0.04f + 0.96f * std::exp(-t * t);
-                }
-                const auto alpha = static_cast<std::uint32_t>(std::lround(static_cast<float>(colour->argb[0]) * glow));
-                const auto packed = static_cast<std::uint32_t>(colour->argb[1]) | (static_cast<std::uint32_t>(colour->argb[2]) << 8)
-                    | (static_cast<std::uint32_t>(colour->argb[3]) << 16) | (alpha << 24);
-                // openRTS: the light texture's bright core is about a fifth of
-                // the quad, right for a lens (Radius 0.49: a core of some
-                // 20 cm), not for a route indicator's dots (Kuban's
-                // T_Head_YR_Gx_N, 0.048: a core of 2 cm, a pixel or two
-                // near, its letter seen only far, where the quad grows with
-                // the distance; testers 2026-11-27). A light under 10 cm is
-                // drawn 2.5 times bigger: its core the LED's size.
-                const float radius = light->radius < 0.1f ? light->radius * 2.5f : light->radius;
-                sprites_.push_back({.position = world,
-                                    .radius = radius,
-                                    .uv = uv,
-                                    .colour = packed,
-                                    .texture = texture,
-                                    .far_scale = far_scale,
-                                    .axis_x = axis_x,
-                                    .axis_y = axis_y,
-                                    .min_pixels = min_pixels,
-                                    .spread_light = spread_light});
+                visit(LitLens{.object = found->second,
+                              .head = h,
+                              .type = &type,
+                              .radius = light->radius,
+                              .argb = colour->argb,
+                              .at = world,
+                              .axis_x = axis_x,
+                              .axis_y = axis_y,
+                              .facing = facing});
             }
         }
     }
+}
+
+void SignalView::collect_lights(const std::span<const renderer::StreamedInstance> instances,
+                                const std::span<const SceneLists::Entry> entries, renderer::ModelLibrary& library,
+                                const glm::vec3& eye, const float draw_distance, const float zoom) {
+    sprites_.clear();
+    if (!system_) return;
+    const auto& config = system_->config();
+    const bool keep_names = SceneLists::enabled();
+    // RTS 0x408574: far, distance * 0.012 * LightsScale * |u1 - u0|,
+    // times width / 512 for an ACE texture (PROBABLE: flag +13).
+    const auto lens_texture = [&](const formats::SignalType& type, bool& complete) {
+        LensTexture lens;
+        complete = true;
+        if (const auto* light_texture = config.find_texture(type.light_texture)) {
+            std::string key = light_texture->name;
+            for (auto& c : key) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            if (const auto it = light_textures_.find(key); it != light_textures_.end()) lens.texture = it->second;
+            else complete = false; // its sprite not made yet
+            lens.uv = {light_texture->uv[0], light_texture->uv[1], light_texture->uv[2], light_texture->uv[3]};
+            lens.far_scale = 0.012f * std::abs(light_texture->uv[0] - light_texture->uv[2]);
+            if (const auto width = light_texture_widths_.find(key); width != light_texture_widths_.end()) {
+                lens.far_scale *= static_cast<float>(width->second / 512);
+            }
+        }
+        return lens;
+    };
+    visit_lit(instances, entries, library, eye, draw_distance, [&](const LitLens& lit) {
+        LensTexture lens;
+        if (keep_names) {
+            if (const auto kept = lens_textures_.find(lit.type); kept != lens_textures_.end()) {
+                lens = kept->second;
+            } else {
+                bool complete = false;
+                lens = lens_texture(*lit.type, complete);
+                if (complete) lens_textures_.emplace(lit.type, lens);
+            }
+        } else {
+            bool complete = false;
+            lens = lens_texture(*lit.type, complete);
+        }
+        const std::uint32_t texture = lens.texture;
+        const glm::vec4 uv = lens.uv;
+        float far_scale = lens.far_scale;
+        // openRTS: the far size is an angle (distance times the scale),
+        // so a zoomed view (Ctrl and the wheel) made the lights that many
+        // times bigger on the screen; it is divided by the zoom, and the
+        // lights keep the size they have unzoomed. Near, the lens's own
+        // Radius (a real size) is seen zoomed like the signal itself.
+        // Only signals: the trains' lights stay as they are.
+        far_scale /= (std::max)(zoom, 1.0f);
+        // openRTS (a setting, not as in RTS): the lens's own size however
+        // far, a dot of 2 pixels at least, as a far signal is seen.
+        // A dot made bigger than the lens keeps half of its light spread
+        // over it: far off the dot was as bright as the whole lens near
+        // (testers 2026-12-05: a little too strong far off).
+        float min_pixels = 0.0f;
+        float spread_light = 0.0f;
+        if (renderer::signal_lights_real_size()) {
+            far_scale = 0.0f;
+            min_pixels = 2.0f;
+            spread_light = 0.5f;
+        }
+        // RTS keeps GL_CULL_FACE on (enabled in create_game_window,
+        // default back faces): the one-sided quad is not drawn from
+        // behind the lens plane. Its winding is fixed, so every lens
+        // faces -Z in shape space wherever its Position lies. openRTS
+        // took the side of z until 2026-11-15: a Position a little
+        // behind the head's origin (Lviv's mast heads at -0.03, the
+        // DZHD's t_head_yg_rx, 560 lights) was lit from behind only
+        // (testers 2026-11-15; openrts-signal-check --lenses).
+        if (glm::dot(eye - lit.at, lit.facing) <= 0.0f) return;
+        // openRTS with the lens-sized lights: a lens throws its light
+        // along its axis, its spreading glass a little to the sides;
+        // off the axis the light falls off: full within 8 degrees,
+        // about half at 25, a tenth at 45, a glint of 4 % from the
+        // side. RTS lights the quad the same from any angle (testers
+        // 2026-12-05: the lights were seen too strongly from the side).
+        float glow = 1.0f;
+        if (renderer::signal_lights_real_size()) {
+            const float along = glm::dot(glm::normalize(eye - lit.at), lit.facing);
+            const float off = glm::degrees(std::acos(std::clamp(along, -1.0f, 1.0f)));
+            const float t = (std::max)(off - 8.0f, 0.0f) / 25.0f;
+            glow = 0.04f + 0.96f * std::exp(-t * t);
+        }
+        const auto alpha = static_cast<std::uint32_t>(std::lround(static_cast<float>(lit.argb[0]) * glow));
+        const auto packed = static_cast<std::uint32_t>(lit.argb[1]) | (static_cast<std::uint32_t>(lit.argb[2]) << 8)
+            | (static_cast<std::uint32_t>(lit.argb[3]) << 16) | (alpha << 24);
+        // openRTS: the light texture's bright core is about a fifth of
+        // the quad, right for a lens (Radius 0.49: a core of some
+        // 20 cm), not for a route indicator's dots (Kuban's
+        // T_Head_YR_Gx_N, 0.048: a core of 2 cm, a pixel or two
+        // near, its letter seen only far, where the quad grows with
+        // the distance; testers 2026-11-27). A light under 10 cm is
+        // drawn 2.5 times bigger: its core the LED's size.
+        const float radius = lit.radius < 0.1f ? lit.radius * 2.5f : lit.radius;
+        sprites_.push_back({.position = lit.at,
+                            .radius = radius,
+                            .uv = uv,
+                            .colour = packed,
+                            .texture = texture,
+                            .far_scale = far_scale,
+                            .axis_x = lit.axis_x,
+                            .axis_y = lit.axis_y,
+                            .min_pixels = min_pixels,
+                            .spread_light = spread_light});
+    });
+}
+
+void SignalView::collect_lamps(const std::span<const renderer::StreamedInstance> instances,
+                               const std::span<const SceneLists::Entry> entries, renderer::ModelLibrary& library,
+                               const glm::vec3& eye, std::vector<renderer::SignalLens>& lenses) {
+    lenses.clear();
+    std::uint32_t last_head = ~std::uint32_t{0};
+    std::size_t first_of_head = 0;
+    visit_lit(instances, entries, library, eye, renderer::signal_lamp_far, [&](const LitLens& lit) {
+        if (lit.head != last_head) {
+            last_head = lit.head;
+            first_of_head = lenses.size();
+        }
+        renderer::add_signal_lens(lenses, first_of_head,
+                                  {.at = lit.at,
+                                   .facing = lit.facing,
+                                   .up = lit.axis_y,
+                                   .colour = {static_cast<float>(lit.argb[1]) / 255.0f, static_cast<float>(lit.argb[2]) / 255.0f,
+                                              static_cast<float>(lit.argb[3]) / 255.0f},
+                                   .area = renderer::signal_lens_area(lit.radius) * static_cast<float>(lit.argb[0]) / 255.0f});
+    });
 }
 
 float SignalView::lens_front(const core::VirtualPath& shape, const std::string& type, const std::uint32_t light, const glm::vec3& at) {

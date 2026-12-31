@@ -24,6 +24,7 @@
 #include <openrts/renderer/model_library.hpp>
 #include <openrts/renderer/model_renderer.hpp>
 #include <openrts/renderer/route_streamer.hpp>
+#include <openrts/renderer/signal_lamp.hpp>
 #include <openrts/simulation/signals.hpp>
 
 #include "viewer_scene.hpp"
@@ -67,6 +68,11 @@ public:
     // `entries`: the visible signals (SceneLists).
     void collect_lights(std::span<const renderer::StreamedInstance> instances, std::span<const SceneLists::Entry> entries,
                         renderer::ModelLibrary& library, const glm::vec3& eye, float draw_distance, float zoom = 1.0f);
+    // The lenses that burn now within renderer::signal_lamp_far of the eye,
+    // as light sources (renderer/signal_lamp.hpp; the new renderer): turned
+    // any way, a flashing one while it is on.
+    void collect_lamps(std::span<const renderer::StreamedInstance> instances, std::span<const SceneLists::Entry> entries,
+                       renderer::ModelLibrary& library, const glm::vec3& eye, std::vector<renderer::SignalLens>& lenses);
     // The signal lights (where RTS draws its lights: after the glass, before the cab).
     // The lights as drawn by draw_lights, into the bloom's source.
     void draw_bloom(WGPURenderPassEncoder pass, const FrameView& frame, float viewport_height);
@@ -140,6 +146,21 @@ private:
         bool found = false;
     };
     std::vector<ObjectNames> found_names_; // by system_->objects()
+    // A lens burning now: its light of the head's draw state, not a flash's
+    // dark half.
+    struct LitLens {
+        std::uint32_t object = 0, head = 0;
+        const formats::SignalType* type = nullptr;
+        float radius = 0.0f; // sigcfg's Radius
+        std::array<std::uint8_t, 4> argb{};
+        glm::vec3 at{};      // in front of its glass (lens_front)
+        glm::vec3 axis_x{}, axis_y{}, facing{}; // unit; `facing` the way it shines
+    };
+    // Each lens burning now of the signals `entries` within `distance` of
+    // the eye.
+    template <class Visit>
+    void visit_lit(std::span<const renderer::StreamedInstance> instances, std::span<const SceneLists::Entry> entries,
+                   renderer::ModelLibrary& library, const glm::vec3& eye, float distance, Visit&& visit);
     // hidden_parts by object, found by their names (lower-cased, each of the
     // shape's against each of the rig's) once a rig.
     struct HiddenParts {

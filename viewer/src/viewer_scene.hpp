@@ -32,6 +32,8 @@
 #include <openrts/renderer/model_renderer.hpp>
 #include <openrts/renderer/route_streamer.hpp>
 #include <openrts/renderer/rts_sky.hpp>
+#include <openrts/renderer/ground_mist.hpp>
+#include <openrts/renderer/lamp_air.hpp>
 #include <openrts/renderer/light_shafts.hpp>
 #include <openrts/renderer/scene_effects.hpp>
 
@@ -156,6 +158,11 @@ struct SceneInput {
     // The lamps' strength by day the last frame drew them with
     // (SceneEffects stats): the drops and flakes in their beams the same.
     float lamp_strength = 1.0f;
+    // The new renderer: the signals' lenses light the track
+    // (SceneEffectSettings::signal_lamps), and the sky's and the sun's light
+    // on it (SceneEffectStats::light): by day they light nothing.
+    bool signal_lamps = false;
+    float light_on_ground = 0.0f;
     bool step_up = false;        // Up arrow held (shape scenes: animation frames)
     bool step_down = false;      // Down arrow held
     bool toggle_follow = false;  // V
@@ -685,6 +692,21 @@ public:
     [[nodiscard]] virtual std::optional<renderer::LightShaftRoom> light_shaft_room() const { return std::nullopt; }
     // The lamps' beams in the falling snow or rain this frame (none: clear).
     [[nodiscard]] virtual renderer::LightShaftBeams light_shaft_beams() const { return {}; }
+    // How much of the lamps' light the air scatters, per metre, by the
+    // weather, the season and the hour (renderer::air_scattering), the mist
+    // `mist` times as thick (SceneEffectSettings::mist); 0: none. Its layer
+    // on the ground apart: mist().
+    [[nodiscard]] virtual float lamp_air(float mist) const {
+        static_cast<void>(mist);
+        return 0.0f;
+    }
+    // The map the morning's low patches lie on (ground_mist.hpp), the eye in
+    // it filled in; null while there are none.
+    virtual void fill_ground_mist(renderer::GroundMistFrame& /*frame*/) const {}
+    [[nodiscard]] virtual const renderer::SceneMist& mist() const {
+        static const renderer::SceneMist none;
+        return none;
+    }
     // In flight: the sphere the lamps' shadows cover, where the camera looks
     // (nullopt: the shadow focus, or around the view).
     [[nodiscard]] virtual std::optional<renderer::ShadowFocus> lamp_shadow_focus(const ViewerCamera&) const { return std::nullopt; }

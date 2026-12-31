@@ -298,6 +298,7 @@ fn flake_haze(p: vec3<f32>) -> vec4<f32> {
         if (abs(rise) > 1e-4) {
             optical = optical * (1.0 - exp(-rise)) / rise;
         }
+        let layer = mist_depth(ray);
         let through = exp(-optical);
         let cos_theta = dot(ray / distance, effects.sun.xyz);
         let g = effects.aerial.z;
@@ -312,7 +313,9 @@ fn flake_haze(p: vec3<f32>) -> vec4<f32> {
         if (effects.horizon.w > 0.0) {
             edge = smoothstep(0.75 * effects.horizon.w, effects.horizon.w, distance) * clamp(effects.haze.w, 0.0, 1.0);
         }
-        return vec4<f32>(inscatter * (1.0 - through) * (1.0 - edge) + sky * edge, through * (1.0 - edge));
+        let mist = exp(-layer);
+        let hazy = inscatter * (1.0 - through) * mist + mist_colour(inscatter, ray, mist) * (1.0 - mist);
+        return vec4<f32>(hazy * (1.0 - edge) + sky * edge, through * mist * (1.0 - edge));
     }
     if (effects.horizon.w <= 0.0) {
         return vec4<f32>(0.0, 0.0, 0.0, 1.0);

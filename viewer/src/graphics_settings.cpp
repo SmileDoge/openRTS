@@ -89,6 +89,11 @@ using Lookup = std::function<std::optional<std::string>(std::string_view)>;
         {"bloom_strength", text(e.bloom_strength)},
         {"bloom_textures", text(e.bloom_textures)},
         {"effect_shafts", text(e.light_shafts)},
+        {"signal_lamps", text(e.signal_lamps)},
+        {"mist", text(e.mist)},
+        {"ground_mist", text(e.ground_mist)},
+        {"lamp_air", text(e.lamp_air)},
+        {"lamp_air_strength", text(e.lamp_air_strength)},
         {"effect_taa", text(e.temporal_aa)},
         {"thin_wires", text(e.thin_wires)},
         {"shafts_strength", text(e.light_shafts_strength)},
@@ -189,6 +194,11 @@ void read_settings(GraphicsSettings& s, const Lookup& value_of) {
     e.temporal_aa = flag_one(value_of, "effect_taa", e.temporal_aa);
     e.thin_wires = flag_not_zero(value_of, "thin_wires", e.thin_wires);
     e.light_shafts_strength = number(value_of, "shafts_strength", e.light_shafts_strength, 0.0f, 4.0f);
+    e.signal_lamps = flag_one(value_of, "signal_lamps", e.signal_lamps);
+    e.mist = number(value_of, "mist", e.mist, 0.0f, 3.0f);
+    e.ground_mist = flag_one(value_of, "ground_mist", e.ground_mist);
+    e.lamp_air = flag_one(value_of, "lamp_air", e.lamp_air);
+    e.lamp_air_strength = number(value_of, "lamp_air_strength", e.lamp_air_strength, 0.0f, 4.0f);
     e.aerial_perspective = flag_one(value_of, "effect_aerial", e.aerial_perspective);
     e.shadow_distance = number(value_of, "shadow_distance", e.shadow_distance, 100.0f, 1000.0f);
     if (const auto value = value_of("shadow_quality")) {
@@ -494,6 +504,14 @@ void apply_graphics_preset(GraphicsSettings& s, const GraphicsPreset preset) {
     e.ray_sky = 0;
     e.ray_bounce = false;
     e.ray_reflections = false;
+    // The signals' light on the track and the mist in all but Low (the mist
+    // as thick as chosen); the lamps' light in the air as the light shafts:
+    // off in Low and Medium, as chosen above.
+    e.signal_lamps = preset != GraphicsPreset::low;
+    if (preset == GraphicsPreset::low) e.mist = 0.0f;
+    else if (e.mist <= 0.0f) e.mist = 1.0f;
+    if (preset == GraphicsPreset::low || preset == GraphicsPreset::medium) e.lamp_air = false;
+    e.ground_mist = preset != GraphicsPreset::low && preset != GraphicsPreset::medium;
     switch (preset) {
     case GraphicsPreset::low:
         e.shadow_distance = 150.0f;

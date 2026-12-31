@@ -212,6 +212,14 @@ without, the whole one 128 / 147 / 168, the ground's 128; the code is 3 %
 longer. For that chip v0.75.1's took 150 / 147 / 162 and v0.78.0's 168 each,
 so the step the RX 580 met is seen there too.
 
+The mist (2026-12-31, `common/mist`: 240 words more in `openrts.pixel_cost`,
+whose limits were raised for it): after every light, so the registers are as
+before, 128 / 126 / 128 the short shader and 128 / 147 / 168 the whole one;
+the code is 2 to 4 % longer. The morning's dew was tried in the same shader
+and taken out: with it the short one took 145 to 150, whichever part of it
+was left. It is a pass of its own now (`effects/ground_mist.wgsl`, `fs_dew`),
+drawn on such a morning only.
+
 Two tests keep it so:
 
 - `openrts.pixel_cost` reads the WGSL as a compiler would (the constants

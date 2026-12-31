@@ -28,6 +28,13 @@ openrts_copy_wgpu_runtime(openrts_light_rings_test)
 target_link_libraries(openrts_light_rings_test PRIVATE openrts_renderer)
 add_test(NAME openrts.light_rings COMMAND openrts_light_rings_test)
 
+# The mist, the lamps' light in the air, the signals' lenses as lamps.
+add_executable(openrts_mist_test mist_test.cpp)
+openrts_configure_target(openrts_mist_test)
+openrts_copy_wgpu_runtime(openrts_mist_test)
+target_link_libraries(openrts_mist_test PRIVATE openrts_renderer)
+add_test(NAME openrts.mist COMMAND openrts_mist_test)
+
 # Raindrops and snow on a cab's glass, not on labels laid over its walls
 # (renderer::lies_on_surface, formats::shows_through).
 add_executable(openrts_glass_labels_test glass_labels_test.cpp)

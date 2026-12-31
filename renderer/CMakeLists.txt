@@ -16,6 +16,9 @@ add_library(openrts_renderer STATIC
     src/bc7.cpp
     src/bloom.cpp
     src/light_shafts.cpp
+    src/lamp_air.cpp
+    src/mist.cpp
+    src/ground_mist.cpp
     src/lightning.cpp
     src/depth_export.cpp
     src/frustum.cpp

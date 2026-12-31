@@ -2466,6 +2466,19 @@ private:
                     remember("lamps_per_cluster", std::to_string(lamps));
                 }
             }
+            if (panel.effects.clustered_lights) {
+                if (ImGui::Checkbox(tr("Signals light the track (experimental renderer)"), &panel.effects.signal_lamps))
+                    remember("signal_lamps", panel.effects.signal_lamps ? "1" : "0");
+            }
+            if (ImGui::Checkbox(tr("Lamps' light in the air (experimental renderer)"), &panel.effects.lamp_air))
+                remember("lamp_air", panel.effects.lamp_air ? "1" : "0");
+            if (panel.effects.lamp_air) {
+                ImGui::Indent();
+                ImGui::SetNextItemWidth(200.0f);
+                if (slider_with_input(tr("Strength of the light in the air"), &panel.effects.lamp_air_strength, 0.0f, 4.0f, "%.2f", "%.2f"))
+                    remember("lamp_air_strength", std::to_string(panel.effects.lamp_air_strength));
+                ImGui::Unindent();
+            }
             {
                 int lamp_shadows = static_cast<int>(panel.effects.lamp_shadows);
                 ImGui::SetNextItemWidth(200.0f);
@@ -2555,6 +2568,18 @@ private:
             }
             if (ImGui::Checkbox(tr("Aerial perspective"), &panel.effects.aerial_perspective))
                 remember("effect_aerial", panel.effects.aerial_perspective ? "1" : "0");
+            if (panel.effects.aerial_perspective) {
+                ImGui::Indent();
+                ImGui::SetNextItemWidth(200.0f);
+                if (slider_with_input(tr("Mist (experimental renderer)"), &panel.effects.mist, 0.0f, 3.0f,
+                                      panel.effects.mist <= 0.0f ? tr("no mist") : "x%.2f", "%.2f"))
+                    remember("mist", std::to_string(panel.effects.mist));
+                ImGui::BeginDisabled(panel.effects.mist <= 0.0f);
+                if (ImGui::Checkbox(tr("Morning mist and dew (experimental renderer)"), &panel.effects.ground_mist))
+                    remember("ground_mist", panel.effects.ground_mist ? "1" : "0");
+                ImGui::EndDisabled();
+                ImGui::Unindent();
+            }
             if (ImGui::Checkbox(tr("Temporal anti-aliasing (TAA): smooth edges, wires and foliage from frame to frame, over the MSAA (HDR)"),
                                 &panel.effects.temporal_aa))
                 remember("effect_taa", panel.effects.temporal_aa ? "1" : "0");
@@ -4949,6 +4974,8 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
     // The HDR frame's bloom (the experimental path; made on first use).
     std::unique_ptr<renderer::BloomRenderer> bloom;
     std::unique_ptr<renderer::LightShaftRenderer> shafts;
+    std::unique_ptr<renderer::GroundMistRenderer> low_mist; // the morning's mist on the ground
+    renderer::GroundMistRenderer::Bare bare_frame; // this frame's before the mist, for the auto exposure
     std::unique_ptr<renderer::DepthExport> depth_export;
     if (!renderer.ready()) {
         std::cerr << tr("Model renderer initialization failed.") << '\n';
@@ -5288,6 +5315,13 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         panel.effects.aerial_perspective = has("aerial");
         panel.effects.show_occlusion = has("show-ao");
         panel.effects.light_shafts = has("shafts");
+        // lampair: the lamps' light in the air; nomist: no mist; nolowmist:
+        // no morning mist on the ground; nosignals: the signals' lenses
+        // light nothing.
+        panel.effects.lamp_air = has("lampair");
+        if (has("nomist")) panel.effects.mist = 0.0f;
+        panel.effects.ground_mist = !has("nolowmist");
+        panel.effects.signal_lamps = !has("nosignals");
         panel.effects.temporal_aa = has("taa");
         // nowires: thin wires as they are (not widened to a pixel).
         panel.effects.thin_wires = !has("nowires");
@@ -6948,6 +6982,8 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         if (options.snow_volume) renderer::snow_eddies() = renderer::snow_wind_volume() = true;
         if (options.wind >= 0.0f) renderer::wind_override() = options.wind;
         frame_input.lamp_strength = effects.stats().lamp_strength;
+        frame_input.signal_lamps = panel.effects.signal_lamps && panel.effects.clustered_lights;
+        frame_input.light_on_ground = effects.stats().light;
         update_parts().clear();
         update_parts().start();
         scene.update(renderer, camera, scene_clock, frame_input);
@@ -7347,10 +7383,15 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         const bool experimental = renderer.shading_path() == renderer::ShadingPath::experimental;
         // The lamps' beams in snow or rain go through the light shafts'
         // pass (its depth pre-pass wanted too), the sun's shafts or not.
-        const auto beams = scene.light_shaft_beams();
+        // All the lamps' and the signals' light in the air instead, when the
+        // player has it on.
+        const float lamp_air = experimental && panel.effects.lamp_air && panel.effects.lamp_air_strength > 0.0f ? scene.lamp_air(panel.effects.mist) : 0.0f;
+        const auto beams = lamp_air > 0.0f ? renderer::LightShaftBeams{} : scene.light_shaft_beams();
+        const bool low_mist_on = experimental_frame && hdr && renderer::frame_linear() && panel.effects.aerial_perspective && panel.effects.ground_mist
+                                 && panel.effects.mist > 0.0f && (scene.mist().mist.patches > 0.0f || scene.mist().mist.dew > 0.0f);
         {
             auto settings = panel.effects;
-            if (beams.any()) settings.light_shafts = true;
+            if (beams.any() || lamp_air > 0.0f || low_mist_on) settings.light_shafts = true; // the camera's depth
             if (editor_view != 0) settings.material_view = editor_view;
             // DLAA reads the camera's depth and the trains' as the TAA does.
             if (dlss_frame) settings.temporal_aa = true;
@@ -7646,6 +7687,27 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                 wgpuRenderPassEncoderEnd(late_pass);
                 wgpuRenderPassEncoderRelease(late_pass);
             };
+            // The morning's mist on the ground over the frame, before the AA;
+            // before it the frame without any mist, for the auto exposure.
+            const bool bare_wanted = experimental_frame && hdr && renderer::frame_linear() && panel.effects.aerial_perspective && panel.effects.mist > 0.0f
+                                     && scene.mist().mist.any() && panel.auto_exposure.on && effects.camera_depth() != nullptr;
+            bare_frame = {};
+            if (low_mist_on || bare_wanted) {
+                if (!low_mist) low_mist = std::make_unique<renderer::GroundMistRenderer>(device);
+                const auto strengthened = renderer::scaled_mist(scene.mist(), panel.effects.mist).mist;
+                renderer::GroundMistFrame ground{.view = frame.view,
+                                                 .projection = frame.projection,
+                                                 .eye = frame.eye,
+                                                 .width = static_cast<std::uint32_t>(width),
+                                                 .height = static_cast<std::uint32_t>(height),
+                                                 .thickness = strengthened.patches,
+                                                 .glow = strengthened.glow,
+                                                 .dew = strengthened.dew,
+                                                 .room = scene.light_shaft_room()};
+                scene.fill_ground_mist(ground);
+                if (bare_wanted) bare_frame = low_mist->bare(encoder, hdr_view, effects.bind_group(), effects.camera_depth(), ground);
+                if (low_mist_on) (void)low_mist->render(encoder, hdr_view, effects.bind_group(), effects.camera_depth(), ground);
+            }
             // The temporal AA over the resolved frame, before the tone curve.
             WGPUTextureView toned = hdr_view;
             // The frame's motion when an AA drew it (the light shafts' history).
@@ -7794,7 +7856,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
             // marched through the effects' shadows to the camera's depth.
             WGPUTextureView shafts_view = nullptr;
             const bool sun_shafts = panel.effects.light_shafts && panel.effects.light_shafts_strength > 0.0f;
-            if (experimental && settings.curve != renderer::ToneCurve::none && (sun_shafts || beams.any())) {
+            if (experimental && settings.curve != renderer::ToneCurve::none && (sun_shafts || beams.any() || lamp_air > 0.0f)) {
                 if (!shafts) shafts = std::make_unique<renderer::LightShaftRenderer>(device);
                 if (const auto depth = effects.camera_depth(); depth && shafts->ready()) {
                     shafts_view = shafts->render(encoder, effects.bind_group(), depth,
@@ -7808,6 +7870,13 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                                                   .fog_end = environment.lighting.fog_end,
                                                   .room = scene.light_shaft_room(),
                                                   .beams = beams,
+                                                  .lamps = lamp_air > 0.0f ? std::span<const renderer::SceneLight>(environment.lighting.light_rings.all)
+                                                                           : std::span<const renderer::SceneLight>{},
+                                                  .air = lamp_air,
+                                                  .mist = renderer::scaled_mist(scene.mist(), panel.effects.aerial_perspective ? panel.effects.mist : 0.0f),
+                                                  .air_strength = std::clamp(panel.effects.lamp_air_strength, 0.0f, 4.0f),
+                                                  .lamp_strength = effects.stats().lamp_strength,
+                                                  .daylight = effects.stats().daylight,
                                                   .motion = frame_motion});
                     settings.shafts = shafts_view != nullptr;
                 }
@@ -7821,7 +7890,9 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                     // From the frame's light at once: turned on, or still loading
                     // (no adapting from the loading screen's dark).
                     if (!auto_exposure_was_on || !loading.done) auto_exposure->reset();
-                    auto_exposure->measure(encoder, hdr_view, static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height),
+                    auto_exposure->measure(encoder, bare_frame.view ? bare_frame.view : hdr_view,
+                                           bare_frame.view ? bare_frame.width : static_cast<std::uint32_t>(width),
+                                           bare_frame.view ? bare_frame.height : static_cast<std::uint32_t>(height),
                                            renderer::frame_linear(), elapsed, panel.auto_exposure);
                     exposure_state = auto_exposure->state();
                     settings.auto_exposure = true;
@@ -8114,12 +8185,18 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
             std::cout << "effects: " << effect_stats.cascades << " cascades (" << effect_stats.cascades_drawn << " drawn, nearest texel "
                       << effect_stats.near_texel * 1000.0f << " mm), cab map " << (effect_stats.focus ? "on" : "off");
             if (effect_stats.focus) std::cout << " (texel " << effect_stats.focus_texel * 1000.0f << " mm)";
-            std::cout << ", daylight " << effect_stats.daylight << ", lamps x" << effect_stats.lamp_strength << ", " << effect_stats.lamp_shadows
+            std::cout << ", daylight " << effect_stats.daylight << " (light " << effect_stats.light << "), lamps x" << effect_stats.lamp_strength << ", " << effect_stats.lamp_shadows
                       << " lamp shadows (of " << effect_stats.lamps_lighting << " lamps lighting " << effect_stats.lamp_radius << " m around)";
             std::cout << ", " << effect_stats.lights << " lights; workers' passes (ms):";
             for (std::uint32_t i = 0; i < effect_stats.cascades; ++i) std::cout << " cascade" << i << ' ' << effect_stats.record_cascade_ms[i];
             std::cout << " focus " << effect_stats.record_focus_ms << " lamps " << effect_stats.record_lamps_ms << " camera "
                       << effect_stats.record_camera_ms << std::endl;
+            if (const auto in_air = shafts ? shafts->lamp_air() : renderer::LightShaftRenderer::LampAirStats{}; in_air.lamps > 0)
+                std::cout << "lamps in the air: " << in_air.lamps << ", " << in_air.covered << " images covered, " << scene.lamp_air(panel.effects.mist)
+                          << " scattered a metre" << std::endl;
+            if (const auto mist = renderer::scaled_mist(scene.mist(), panel.effects.mist); mist.mist.any())
+                std::cout << "mist: " << mist.mist.air << " a metre in the air, " << mist.mist.ground << " on the ground at " << mist.base << " m, "
+                          << mist.mist.height << " m high, at most " << mist.mist.most << " deep; the morning's patches " << mist.mist.patches << ", the dew " << mist.mist.dew << std::endl;
             std::cout << "cpu stages (ms):";
             for (std::size_t i = 0; i < frame_stage_count; ++i) std::cout << ' ' << frame_stage_names[i] << ' ' << panel.stats.stage_ms()[i];
             std::cout << "; gpu main pass " << panel.stats.gpu_ms() << " ms" << std::endl;
