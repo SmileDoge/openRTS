@@ -23,6 +23,7 @@
 #include <openrts/formats/shape_description.hpp>
 #include <openrts/renderer/fog_ring.hpp>
 #include <openrts/renderer/mist.hpp>
+#include <openrts/renderer/wet_places.hpp>
 #include <openrts/formats/material.hpp>
 #include <openrts/renderer/model_assets.hpp>
 
@@ -31,6 +32,8 @@
 #endif
 
 namespace openrts::renderer {
+
+struct GroundMistMap;
 
 // Scene lighting in the form the RTS shape shader consumes as Light[0]
 // (the sun) plus its fog block. Colours are RGBA in 0..1.
@@ -247,6 +250,10 @@ struct ModelLighting {
     // openRTS's mist (mist.hpp), as the weather makes it: SceneEffects draws
     // it by the player's strength (SceneEffectSettings::mist).
     SceneMist mist;
+    // How wet what lies open is (wet_places.hpp), as the weather makes it.
+    SceneWet wet;
+    // The ground round the eye its puddles go by (none: as on the flat).
+    std::shared_ptr<const GroundMistMap> wet_ground;
     LightRings light_rings; // the further lights (RTS Shader.NumLights 10, the sun first)
     // Lamps of the cab or salon the player is in (RTS LightsInt): kind 4 cone,
     // 2 sphere, 3 box; up to max_interior_lights.

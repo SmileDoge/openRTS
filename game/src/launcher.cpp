@@ -2324,7 +2324,7 @@ void Launcher::State::draw_graphics(const float height) {
             group_row(tr("Graphics API"), Load::unknown, Load::unknown);
             if (ImGui::Combo("##backend", &backend, backends, 4))
                 remember("backend", renderer::graphics_backend_key(static_cast<renderer::GraphicsBackend>(backend)));
-            row_note(tr("The game's API; this menu always takes the automatic one. Automatic: Vulkan, else DirectX 12, else OpenGL (on Intel's integrated graphics DirectX 12 first: several times faster there); drawing by the CPU (about a frame a second) only when none has the video card. Try DirectX 12 if the game does not start or the screen stays black; OpenGL is for old cards, the experimental renderer may not work there."));
+            row_note(tr("The game's API; this menu always takes the automatic one. Automatic: Vulkan, else DirectX 12, else OpenGL (on Intel's integrated graphics DirectX 12 first: several times faster there); drawing by the CPU (about a frame a second) only when none has the video card. Try DirectX 12 if the game does not start or the screen stays black; OpenGL is for old cards, the experimental renderer does not work there."));
             {
                 int mode = static_cast<int>(window_mode);
                 const char* modes[] = {viewer::window_mode_name(viewer::WindowMode::windowed),
@@ -2393,9 +2393,16 @@ void Launcher::State::draw_graphics(const float height) {
         hint(tr("Window mode: full screen takes the monitor in its own mode; a borderless window covers it and Alt+Tab is quicker. In the game Alt+Enter switches between the window and full screen."));
 
         ImGui::SeparatorText(tr("Renderer"));
+        // It does not run on OpenGL (chosen above: the automatic one may still
+        // come to it, the game's panel says so then).
+        const auto chosen_api = remembered("backend");
+        const bool on_opengl = chosen_api && renderer::parse_graphics_backend(*chosen_api) == renderer::GraphicsBackend::opengl;
         if (begin_group("##renderer", label_width)) {
             group_row(tr("Experimental renderer"), Load::negligible, Load::medium);
+            ImGui::BeginDisabled(on_opengl);
             ImGui::Checkbox("##experimental", &g.experimental);
+            ImGui::EndDisabled();
+            if (on_opengl) row_note(tr("Not available on OpenGL: choose Vulkan or DirectX 12 (Graphics API)."));
             row_note(tr("openRTS's own lighting, with the shadows, the ambient occlusion and the lamps below. Off: as RTS draws. On by default; on graphics built into the processor (Intel HD/UHD, AMD Radeon Graphics) only when switched on here, since there it draws about twice as slowly as RTS's way even with the shadows off: at a low frame rate switch it off first."));
             group_row("HDR", Load::none, Load::negligible);
             ImGui::Checkbox("##hdr", &g.hdr);
@@ -2437,8 +2444,9 @@ void Launcher::State::draw_graphics(const float height) {
         }
 
         // The experimental renderer's own.
-        if (!g.experimental) warning(tr("The shadows, the ambient occlusion and the lamps below work with the experimental renderer only."));
-        ImGui::BeginDisabled(!g.experimental);
+        if (on_opengl) warning(tr("Not available on OpenGL: choose Vulkan or DirectX 12 (Graphics API)."));
+        else if (!g.experimental) warning(tr("The shadows, the ambient occlusion and the lamps below work with the experimental renderer only."));
+        ImGui::BeginDisabled(!g.experimental || on_opengl);
         ImGui::SeparatorText(tr("Shadows"));
         if (begin_group("##shadows", label_width)) {
             group_row(tr("Sun shadows"), Load::above_medium, Load::high);
@@ -2630,6 +2638,14 @@ void Launcher::State::draw_graphics(const float height) {
             ImGui::BeginDisabled(!e.aerial_perspective || e.mist <= 0.0f);
             group_row(tr("Morning mist and dew (experimental renderer)"), Load::none, Load::medium);
             ImGui::Checkbox("##ground_mist", &e.ground_mist);
+            ImGui::EndDisabled();
+            ImGui::BeginDisabled(!g.pbr);
+            group_row(tr("Wet surfaces (experimental renderer)"), Load::none, Load::medium);
+            ImGui::Checkbox("##wet_surfaces", &e.wet_surfaces);
+            ImGui::BeginDisabled(!e.wet_surfaces);
+            group_row(tr("Puddles (experimental renderer)"), Load::none, Load::negligible);
+            ImGui::Checkbox("##puddles", &e.puddles);
+            ImGui::EndDisabled();
             ImGui::EndDisabled();
             ImGui::EndDisabled();
             group_row(tr("openRTS water: waves, sky reflection, soft shores (not as in RTS)"), Load::none, Load::medium);

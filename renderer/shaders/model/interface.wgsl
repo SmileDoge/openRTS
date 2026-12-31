@@ -423,11 +423,11 @@ override plain: bool = false;
 // Bit 1: the alpha test by noise left out for this pixel
 // (set_stochastic_alpha): an instance with flags bit 2 (a train's) when
 // frame.temporal.x is 2. Bit 2: the cab's (flags bit 4), its thin cuts kept
-// open (mip_alpha).
+// open (mip_alpha). Bit 4: a train's, whatever the frame (no puddles on it).
 fn instance_alpha_cut(flags: i32) -> u32 {
     // Bits 8-15 carried on: a script mod's colours (mod_tint, mod_emission).
     return select(0u, 1u, frame.temporal.x > 1.5 && (flags & 2) != 0) | select(0u, 2u, (flags & 4) != 0)
-           | (u32(flags) & 0xFF00u);
+           | select(0u, 4u, (flags & 2) != 0) | (u32(flags) & 0xFF00u);
 }
 
 // A script mod's tint of the drawn instance (1: none), from its alpha_cut.

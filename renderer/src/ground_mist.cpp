@@ -126,9 +126,12 @@ GroundMistMap make_ground_mist_map(const GroundMistSurvey& survey) {
     // How far a cell is from the nearest bed's edge, near them only.
     constexpr int cells = GroundMistMap::cells;
     std::vector<float> bed(static_cast<std::size_t>(cells) * cells, 0.0f);
+    // The nearest one's height over the base, a cell and a half past its edge too.
+    std::vector<float> track(bed.size(), none), nearest(bed.size(), std::numeric_limits<float>::max());
     constexpr double soft = 3.0; // m: from the bed's edge to the full mist
+    constexpr double past = soft + 1.5 * GroundMistMap::cell;
     for (const auto& b : survey.beds) {
-        const double reach_x = std::abs(b.ax) * b.half_a + std::abs(b.az) * b.half_b + soft, reach_z = std::abs(b.az) * b.half_a + std::abs(b.ax) * b.half_b + soft;
+        const double reach_x = std::abs(b.ax) * b.half_a + std::abs(b.az) * b.half_b + past, reach_z = std::abs(b.az) * b.half_a + std::abs(b.ax) * b.half_b + past;
         const int from_i = (std::max)(static_cast<int>(std::floor((b.x - reach_x - map.west) / GroundMistMap::cell)), 0);
         const int to_i = (std::min)(static_cast<int>(std::ceil((b.x + reach_x - map.west) / GroundMistMap::cell)), cells - 1);
         const int from_j = (std::max)(static_cast<int>(std::floor((b.z - reach_z - map.south) / GroundMistMap::cell)), 0);
@@ -136,14 +139,21 @@ GroundMistMap make_ground_mist_map(const GroundMistSurvey& survey) {
         for (int j = from_j; j <= to_j; ++j) {
             for (int i = from_i; i <= to_i; ++i) {
                 const double dx = map.west + (i + 0.5) * GroundMistMap::cell - b.x, dz = map.south + (j + 0.5) * GroundMistMap::cell - b.z;
-                const double off_a = (std::max)(std::abs(dx * b.ax + dz * b.az) - b.half_a, 0.0);
-                const double off_b = (std::max)(std::abs(dz * b.ax - dx * b.az) - b.half_b, 0.0);
-                auto& at = bed[static_cast<std::size_t>(j) * cells + i];
-                at = (std::max)(at, 1.0f - smooth(0.0f, static_cast<float>(soft), static_cast<float>(std::hypot(off_a, off_b))));
+                const double along = dx * b.ax + dz * b.az, across = dz * b.ax - dx * b.az;
+                const double off_a = (std::max)(std::abs(along) - b.half_a, 0.0);
+                const double off_b = (std::max)(std::abs(across) - b.half_b, 0.0);
+                const auto off = static_cast<float>(std::hypot(off_a, off_b));
+                const auto cell = static_cast<std::size_t>(j) * cells + i;
+                bed[cell] = (std::max)(bed[cell], 1.0f - smooth(0.0f, static_cast<float>(soft), off));
+                if (off < nearest[cell] && off < past) {
+                    nearest[cell] = off;
+                    track[cell] = static_cast<float>(b.y + std::clamp(along, -b.half_a, b.half_a) * b.rise_a + std::clamp(across, -b.half_b, b.half_b) * b.rise_b - map.base);
+                }
             }
         }
     }
     map.texels.resize(static_cast<std::size_t>(cells) * cells * 4);
+    map.wet_halves.resize(map.texels.size());
     for (int j = 0; j < cells; ++j) {
         for (int i = 0; i < cells; ++i) {
             const double u = (i + 0.5) * GroundMistMap::cell / step + rim, v = (j + 0.5) * GroundMistMap::cell / step + rim;
@@ -157,6 +167,13 @@ GroundMistMap make_ground_mist_map(const GroundMistSurvey& survey) {
             auto* out = &map.texels[(static_cast<std::size_t>(j) * cells + i) * 4];
             out[2] = bed[static_cast<std::size_t>(j) * cells + i];
             out[3] = 0.0f;
+            const auto cell = static_cast<std::size_t>(j) * cells + i;
+            const float ground = std::isnan(h) ? 0.0f : h;
+            auto* damp = &map.wet_halves[cell * 4];
+            damp[0] = glm::packHalf1x16(ground);
+            damp[1] = glm::packHalf1x16(std::isnan(track[cell]) ? ground : track[cell]);
+            damp[2] = glm::packHalf1x16(bed[cell]);
+            damp[3] = glm::packHalf1x16(std::isnan(hollow) ? 0.0f : std::clamp(hollow, -4.0f, 4.0f));
             if (std::isnan(h) || std::isnan(hollow)) {
                 out[0] = out[1] = 0.0f;
                 continue;

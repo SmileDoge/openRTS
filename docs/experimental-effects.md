@@ -833,6 +833,97 @@ By passes: the patches' march 0.06 to 0.12, laying them and the dew over the
 frame 0.09 to 0.11, the frame for the exposure 0.02, the lamps' light in the
 air 0.71. By day none of them runs.
 
+## Wet surfaces
+
+2026-12-31. After a rain and in it the ballast, the sleepers, concrete,
+asphalt, boards, roofs, rails and trains are wet: darker, smoother, with the
+sky and the lamps in them; puddles stand on the platforms and in the hollows.
+Two parts, so that the light is not counted twice:
+
+- **Where it is wet** (`renderer/wet_places.hpp`, `effects/wet_mask.wgsl`): a
+  compute pass after the depth pre-pass, before the scene, at the frame's
+  size. For each pixel: how wet, how full a puddle, the tilt of the drops'
+  rings.
+- **What the water does** (`common/wet.wgsl`): the scene's shader reads that
+  pixel and changes the surface before it is lit, so the sun, the sky's
+  reflection, every lamp and signal with its shadow shine in the wet as in any
+  smooth surface. The same rule for all, by what the surface is (after Lagarde,
+  [Water drop 3b: Physically based wet
+  surfaces](https://seblagarde.wordpress.com/2013/04/14/water-drop-3b-physically-based-wet-surfaces/)):
+  the rougher, the more porous and the darker; a metal does not darken; on a
+  wall under half of what is on the flat. The film's roughness is 0.34 (a
+  ballast is still stones), a puddle's 0.11, its reflectance water's (0.02). A
+  RTS texture has no heights, so the stones' tops are taken by its brightness
+  against the mean round it: they shine and stand out of a puddle, the gaps do
+  not. On a track's bed the stones hide most of the sky from each other (a
+  fifth of its reflection is left: with all of it the ballast came out grey and
+  grainy, lighter than dry), so it is dark. The bare ground soaks the water in:
+  a tenth of the gloss. Leaves and grass (a flat green face too, by the mean
+  colour of its texture round the place) darken a little and shine no more than
+  dry. Wires and what is one pixel wide stay dry: under the lamps they were
+  strings of sparks.
+
+How wet the scene is goes by the weather and the hour alone
+([weather.md](weather.md)); a clear night's damp and dew give up to 0.3
+(`scene_wet`). In winter and while it snows there is none: the ground is under
+snow (the rails and swept platforms too; a thaw is not told apart).
+
+**Dry beneath a roof.** What the sky does not see stays dry: a height map from
+straight above, 256 m round the eye in 1024 x 1024 texels, with the shapes'
+near pieces; what is thinner than 0.7 m (a wire, a mast, a branch) does not
+shelter. It is the pass of the snow's shelters, drawn anew 16 m on or after
+3 s (cars roll in under a canopy and out). In the eye's own room (a cab) all
+is dry.
+
+**Puddles** follow a picture made in the code that stands on the route's
+ground, on flat places only: on what is built (a platform, a bridge) as on a
+table, on the ground more in a hollow and less on a rise, on a track's bed
+about a third (the ballast lets the water through). The hollows, and how high
+the tracks lie (what stands above a track's bed is a platform, not ballast),
+are from the morning mist's map (`GroundMistMap::wet_halves`). None on a train. The drops' rings
+are drawn within 30 m while it rains.
+
+On the ground (not on what is built) a puddle's edge is ragged and soft, by the
+same picture nine times as fine, as tufts stand out of it; it is a little
+smaller. Seen at a low angle it mirrors what stands round it, grass, a bank,
+trees, not the sky: without tracing anything its gloss fades with the angle
+(from 17 degrees down to none level with it). Until then a field's puddles were
+light grey sheets, like snow. A platform stands clear: its puddles keep all the
+sky.
+
+**Lamps in the water.** A lamp in a puddle is far brighter than the picture can
+show: its middle burnt white and its glow lay on the walls beside. While it is
+wet all the lamps' light a surface sends to the eye is held back by one curve
+with its colour kept (`SceneWet::held`: 1 comes out 0.8, 10 1.35, 100 2.1; the
+cab's and salons' own lamps are not touched), more the wetter it is. By night a
+puddle's water leans a little to the eye and from it, so a lamp in it is a
+broken streak towards the eye, not a round spot; by day it lies level.
+
+**Not on OpenGL**, as all the experimental renderer
+([renderer-capabilities.md](renderer-capabilities.md)): its settings are greyed
+there, the viewer's panel and the start menu say why.
+
+What it does not do: a tree's crown that is one solid model shelters like a
+roof; the inside of another car seen through its window from outside is wet if
+its model has no roof; reflections by rays go by the dry surface; a road's
+wheels leave no tracks. A material file can switch it (`wet`,
+[pbr-materials.md](pbr-materials.md)).
+
+**What it costs** (RTX 4070 Ti SUPER, 2560 x 1440, uncapped, a new player's
+settings, wet and dry in turn every 8 s in one run, the whole frame on the card
+in ms, five or six turns each):
+
+| | dry | wet |
+|---|---|---|
+| a station by night, all of it wet, 45 lamps in view | 4.15 | 4.33 |
+| rain by day at a throat (three runs) | 3.54, 3.54, 3.51 | 3.78, 3.77, 3.73 |
+| a morning's dew there (before the puddles' edges and the lamps' curve) | 3.96 | 4.15 |
+
+The pass takes 0.11, the scene's shader 0.07 to 0.11; the shelters' map 0.02
+once in 3 s. In dry weather nothing runs. Measured in separate runs
+the figures say little: the main pass alone differs by up to 0.65 from one
+start to the next, with the wet and without.
+
 ## Settings
 
 The viewer panel (experimental renderer): «Тени от солнца», «Все источники
@@ -848,6 +939,12 @@ The signals, the lamps and the mist: «Светофоры светят на пу
 туман и роса» (`ground_mist`). For one run `--effects` words: `lampair` turns
 the light in the air on, `nosignals`, `nomist` and `nolowmist` turn the rest
 off.
+
+The wet: «Мокрые поверхности» (`wet_surfaces`) and «Лужи» (`puddles`); words
+`nowet`, `nopuddles`. `OPENRTS_TEST_WET=<0..1>` (automated checks): so much of
+a rain gone by, with a weather that stands still (`--weather`).
+`OPENRTS_TEST_WET_TURNS=<s>` (timings): the wet on and off in turn within one
+run, so many seconds each, the frame's times written at each turn's end.
 
 The start menu's Graphics tab shows every one of them too, grouped, with
 its load on the CPU and the GPU, and five presets (2026-11-09,
@@ -869,6 +966,7 @@ its own: off, 2x, 4x, 8x; 2x and 8x where the video card takes them, else
 | cloud shadows | off | on | on | on | on |
 | signals light the track, the mist | off | on | on | on | on |
 | the morning's mist and dew | off | off | on | on | on |
+| wet surfaces, puddles | off | off | on | on | on |
 | the lamps' light in the air | off | off | as chosen | as chosen | as chosen |
 | shadows by rays | as chosen | as chosen | as chosen | as chosen | on |
 | the sky's light by rays | off | off | off | off | 2 rays a pixel, 100 m |

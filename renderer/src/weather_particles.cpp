@@ -654,8 +654,10 @@ WeatherParticleRenderer::WeatherParticleRenderer(const WGPUDevice device, const 
     impl.single_pipeline = wgpuDeviceCreateRenderPipeline(device, &single_descriptor);
 
     // The lit look: SceneEffects' group as group 1 (as the light shafts
-    // take it); its mask reads none of it.
-    impl.effects_layout = create_scene_effects_layout(device);
+    // take it); its mask reads none of it. The experimental path's alone:
+    // on OpenGL, which has none, its shaders did not translate either
+    // ("`First` sampling is unsupported", six errors a start).
+    if (experimental_path_possible()) impl.effects_layout = create_scene_effects_layout(device);
     if (impl.effects_layout) {
         const WGPUShaderSourceWGSL lit_source{.chain = {.sType = WGPUSType_ShaderSourceWGSL}, .code = {lit_code.data(), lit_code.size()}};
         const WGPUShaderModuleDescriptor lit_descriptor{.nextInChain = &lit_source.chain};

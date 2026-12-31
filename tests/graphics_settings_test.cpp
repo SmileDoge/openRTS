@@ -88,6 +88,8 @@ int main() {
     thick.effects.lamp_air = true;
     check(matching_graphics_preset(thick) == GraphicsPreset::high, "a thicker mist, the lamps' light in the air: still High");
     apply_graphics_preset(thick, GraphicsPreset::medium);
+    check(defaults.effects.wet_surfaces && defaults.effects.puddles && !low.effects.wet_surfaces && !thick.effects.wet_surfaces && !thick.effects.puddles,
+          "wet surfaces: a new player's, not in Low nor Medium");
     check(thick.effects.mist == 1.7f && !thick.effects.lamp_air && !thick.effects.ground_mist,
           "Medium: the mist as thick as chosen, no light in the air, no low patches");
     apply_graphics_preset(low, GraphicsPreset::high);
@@ -102,6 +104,7 @@ int main() {
     changed.effects.lamp_air = true;
     changed.effects.lamp_air_strength = 2.0f;
     changed.effects.ground_mist = false;
+    changed.effects.puddles = false;
     save_graphics_settings(changed, defaults);
     const auto written = state_text();
     check(written.find("lamp_shadows=5") != std::string::npos && written.find("cloud_cover=70") != std::string::npos, "the changes written");

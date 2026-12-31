@@ -12,11 +12,13 @@
 #include <glm/ext/matrix_clip_space.hpp>
 #include <glm/ext/matrix_transform.hpp>
 #include <glm/geometric.hpp>
+#include <glm/gtc/packing.hpp>
 
 #include <openrts/renderer/ground_mist.hpp>
 #include <openrts/renderer/lamp_air.hpp>
 #include <openrts/renderer/mist.hpp>
 #include <openrts/renderer/signal_lamp.hpp>
+#include <openrts/renderer/wet_places.hpp>
 
 namespace {
 
@@ -275,6 +277,48 @@ void test_lenses() {
     check(dots.size() == 2, "another colour: another light");
 }
 
+// How wet the scene is (wet_places.hpp): by the rain gone by, a little by
+// the dew, none in winter; the puddles' picture wraps and stands on the
+// route's ground wherever the scene's origin is.
+void test_wet() {
+    const double noon = 13.0 * hour;
+    check(!scene_wet({.time_of_day = noon}, {}).any(), "a dry day: nothing wet");
+    const auto rain = scene_wet({.time_of_day = noon, .precipitation = 1.0f}, {.wet = 1.0f, .puddles = 0.5f});
+    check(rain.wet == 1.0f && rain.puddles == 0.5f && rain.falling == 1.0f, "in the rain: wet, the drops' rings");
+    const auto after = scene_wet({.time_of_day = noon}, {.wet = 0.4f, .puddles = 0.7f});
+    check(after.wet == 0.4f && after.puddles == 0.7f && after.falling == 0.0f, "after it: what is left");
+    const auto dew = scene_wet({.season = Season::autumn, .time_of_day = 6.0 * hour}, {});
+    check(dew.wet > 0.05f && dew.wet <= dew_wet && dew.puddles == 0.0f, "the dew: a little, no puddles");
+    check(!scene_wet({.season = Season::winter, .time_of_day = 6.0 * hour}, {.wet = 1.0f, .puddles = 1.0f}).any(), "winter: the ground under snow, none");
+    check(!scene_wet({.season = Season::spring, .precipitation = 1.0f, .snow = true}, {.wet = 1.0f}).any(), "snow: none");
+    const int size = 128;
+    const auto picture = wet_picture(size);
+    int least = 255, most = 0, step = 0;
+    for (int j = 0; j < size; ++j)
+        for (int i = 0; i < size; ++i) {
+            const int here = picture[static_cast<std::size_t>(j * size + i)];
+            least = (std::min)(least, here);
+            most = (std::max)(most, here);
+            step = (std::max)({step, std::abs(here - picture[static_cast<std::size_t>(j * size + (i + 1) % size)]),
+                               std::abs(here - picture[static_cast<std::size_t>(((j + 1) % size) * size + i)])});
+        }
+    check(least < 30 && most > 225, "the picture: from the lowest to the highest");
+    check(step < 90, "the picture: wraps, no edge (" + std::to_string(step) + ")");
+    // The tracks' height for the stones of their beds: on a slope its own.
+    const std::vector<GroundMistBed> sloped{{.x = 1000.0, .z = 2000.0, .half_a = 2.5, .half_b = 60.0, .y = 103.0, .rise_b = 0.02}};
+    const auto map = make_ground_mist_map(1000.0, 2000.0, [](double, double) -> std::optional<float> { return 101.0f; }, sloped);
+    const auto wet_at = [&](const double at_x, const double at_z, const int channel) {
+        const int i = static_cast<int>((at_x - map.west) / GroundMistMap::cell), j = static_cast<int>((at_z - map.south) / GroundMistMap::cell);
+        return glm::unpackHalf1x16(map.wet_halves[(static_cast<std::size_t>(j) * GroundMistMap::cells + i) * 4 + channel]);
+    };
+    check(std::abs(map.base + wet_at(1000.0, 2000.0, 0) - 101.0) < 0.01 && wet_at(1000.0, 2000.0, 2) > 0.99f, "the bed: on the ground's map");
+    check(std::abs(map.base + wet_at(1000.0, 1999.0, 1) - 103.0) < 0.05 && std::abs(map.base + wet_at(1000.0, 2048.0, 1) - 103.96) < 0.05,
+          "the bed: as high as its track, on a slope too");
+    check(wet_at(1040.0, 2000.0, 1) == wet_at(1040.0, 2000.0, 0) && wet_at(1040.0, 2000.0, 2) == 0.0f, "off the bed: the ground");
+    const auto here = wet_picture_place(1234.5, -876.25), side = wet_picture_place(1234.5 + wet_picture_side, -876.25);
+    check(std::abs(here.x - side.x) < 1e-5f && here.x >= 0.0f && here.y >= 0.0f && here.y < 1.0f, "the picture: whole turns, the same place");
+}
+
 } // namespace
 
 int main() {
@@ -284,6 +328,7 @@ int main() {
     test_morning();
     test_lamps();
     test_lenses();
+    test_wet();
     if (failures != 0) {
         std::cerr << failures << " check(s) failed\n";
         return 1;

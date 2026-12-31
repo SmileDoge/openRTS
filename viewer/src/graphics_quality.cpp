@@ -188,6 +188,8 @@ void set_quality_level(GraphicsSettings& s, const QualityRow row, int level) {
         e.lamp_air = level > 2;
         if (level == 0) e.mist = 0.0f;
         else if (e.mist <= 0.0f) e.mist = 1.0f;
+        // The first level is Medium's (dry) and High's (wet) alike: as chosen.
+        if (level != 1) e.wet_surfaces = e.puddles = level > 1;
         break;
     case QualityRow::draw_distance: s.world_draw_distance = draw_distances[static_cast<std::size_t>(level)]; break;
     case QualityRow::grass:

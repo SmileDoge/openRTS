@@ -648,3 +648,10 @@ sprites) draws its own (`renderer::WeatherParticleRenderer`):
   the server's weather, hour and season (`WeatherCycle::lately`: what the
   rain of the last two hours left), so it is the same for all players. It is
   no fog: the "fog" weather and "Fog in rain and snow" stay as they were.
+- **Wet surfaces** (2026-12-31; the experimental path). The rain wets the
+  ground, the track, the platforms and the trains and leaves puddles
+  ([experimental-effects.md](experimental-effects.md#wet-surfaces)). How wet:
+  `WeatherCycle::rain_left` goes through the rain of the last four hours of
+  the server's weather, two minutes a step (wet through in three minutes of a
+  heavy rain, dry two hours after it, the puddles in four), so a player who
+  has just joined sees the same. Snow wets nothing.

@@ -149,6 +149,52 @@ void test_lately() {
     }
 }
 
+// What the rain left on the ground (the wet surfaces'): wet within minutes,
+// dry two hours after, the puddles later; nothing of a snow; the same for a
+// player who has just joined.
+void test_rain_left() {
+    viewer::WeatherCycle cycle;
+    cycle.settings.dynamic = true;
+    cycle.settings.spell_minutes = 30.0f;
+    cycle.settings.change_minutes = 1.0f;
+    cycle.settings.by_season = false;
+    cycle.settings.climate = {.cloudiness = 0.5f, .wet = 0.0f, .storms = 0.0f};
+    cycle.time = 86400.0;
+    const auto season = renderer::rts::Season::summer;
+    check(cycle.rain_left(season).wet == 0.0f && cycle.rain_left(season).puddles == 0.0f, "rain left: dry weather, dry");
+    cycle.force({.cloud = 0.9f, .precipitation = 0.7f});
+    cycle.time += 8.0 * 60.0;
+    const auto soon = cycle.rain_left(season);
+    check(soon.wet > 0.95f && soon.puddles > 0.2f && soon.puddles < 0.9f, "rain left: wet within minutes, the puddles filling");
+    cycle.time = 86400.0 + 39.0 * 60.0;
+    auto last = cycle.rain_left(season);
+    double dry = 0.0, empty = 0.0;
+    for (int minute = 40; minute < 360; ++minute) {
+        cycle.time = 86400.0 + minute * 60.0;
+        const auto now = cycle.rain_left(season);
+        check(now.wet <= last.wet + 1e-5f && last.wet - now.wet < 0.05f && now.puddles <= last.puddles + 1e-5f, "rain left: it dries evenly");
+        if (now.wet <= 0.0f && dry == 0.0) dry = minute;
+        if (now.puddles <= 0.0f && empty == 0.0) empty = minute;
+        last = now;
+    }
+    check(dry > 140.0 && dry < 165.0, "rain left: dry two hours after (" + std::to_string(dry) + " min)");
+    check(empty > 250.0 && empty < 285.0, "rain left: the puddles last longer (" + std::to_string(empty) + " min)");
+    viewer::WeatherCycle snow = cycle;
+    snow.time = 86400.0;
+    snow.force({.cloud = 0.9f, .precipitation = 0.9f, .snow = true});
+    snow.time += 1200.0;
+    check(snow.rain_left(renderer::rts::Season::winter).wet == 0.0f, "rain left: snow wets nothing");
+    viewer::WeatherCycle server, joined;
+    server.settings.dynamic = joined.settings.dynamic = true;
+    server.seed = joined.seed = 77;
+    server.shown_valid = true;
+    for (double t = 0.0; t < 86400.0; t += 1800.0) {
+        server.time = joined.time = t;
+        const auto a = server.rain_left(season), b = joined.rain_left(season);
+        check(a.wet == b.wet && a.puddles == b.puddles, "rain left: the same for everyone");
+    }
+}
+
 // The sky closes ahead of the rain: a change from fair to rain blends the
 // clouds and the rain at one pace, yet the rain never falls from a fair sky.
 void test_sky_cover() {
@@ -211,6 +257,7 @@ int main() {
     test_cycle();
     test_forced();
     test_lately();
+    test_rain_left();
     test_sky_cover();
     test_wind();
     if (failures == 0) std::cout << "weather cycle tests passed\n";

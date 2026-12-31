@@ -52,6 +52,8 @@ const char* gpu_pass_name(const GpuPass pass) noexcept {
     case GpuPass::ground_mist: return "mist on the ground";
     case GpuPass::ground_mist_over: return "mist over the frame";
     case GpuPass::mist_bare: return "exposure without the mist";
+    case GpuPass::wet_cover: return "the rain's shelters";
+    case GpuPass::wet_places: return "wet surfaces";
     case GpuPass::count: break;
     }
     return "";

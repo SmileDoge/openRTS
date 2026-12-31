@@ -40,6 +40,8 @@ struct GroundMistBed {
     double x = 0.0, z = 0.0;
     double ax = 1.0, az = 0.0;
     double half_a = 0.0, half_b = 0.0;
+    double y = 0.0;                    // the track's height at its middle (route metres)
+    double rise_a = 0.0, rise_b = 0.0; // and how it rises a metre along the axes
 };
 
 struct GroundMistMap {
@@ -51,6 +53,10 @@ struct GroundMistMap {
     double base = 0.0;                           // m: the height its heights are over
     std::vector<float> texels;                   // four a cell, x then z: the ground over the base (m), how much mist lies there, 1 on a track's bed, 0
     std::vector<std::uint16_t> halves;           // the same as the texture has it (RGBA16F)
+    // The wet surfaces' (wet_places.hpp), likewise: the ground and the nearest
+    // track over the base (m), 1 on its bed, how deep a hollow it is (m under
+    // the ground some 40 m round it).
+    std::vector<std::uint16_t> wet_halves;
     std::uint64_t number = 0;                    // another one with every map made
     [[nodiscard]] bool covers(double x, double z) const noexcept; // the eye still near enough its middle
 };

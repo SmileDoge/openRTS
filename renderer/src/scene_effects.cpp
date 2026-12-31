@@ -35,6 +35,7 @@
 #include "rts_light_shapes.hpp"
 #include "shader_code.hpp"
 #include "shader_loops.hpp"
+#include "wet_places.hpp"
 
 namespace openrts::renderer {
 namespace {
@@ -140,6 +141,9 @@ struct EffectsUniform {
     glm::vec4 mist_x{0.0f};
     glm::vec4 mist_z{0.0f};
     glm::vec4 mist_phase{0.0f};
+    // The wet surfaces (common/wet): x 1 the image of the wet places is read,
+    // y the lamps' light held back (SceneWet::held).
+    glm::vec4 wet{0.0f};
     glm::vec4 reflect_frames{0.0f};
 };
 static_assert(sizeof(EffectsUniform) % 16 == 0);
@@ -370,8 +374,13 @@ std::optional<ExtraLightCone> extra_light_cone(const ModelExtraLight& light) {
 
 
 WGPUBindGroupLayout create_scene_effects_layout(const WGPUDevice device) {
-    std::array<WGPUBindGroupLayoutEntry, 17> entries{};
-    const std::uint32_t entry_count = 17;
+    std::array<WGPUBindGroupLayoutEntry, 18> entries{};
+    const std::uint32_t entry_count = 18;
+    // How wet each pixel's place is (effects/wet_mask; wet_places.hpp).
+    entries[17].binding = 17;
+    entries[17].visibility = WGPUShaderStage_Fragment;
+    entries[17].texture.sampleType = WGPUTextureSampleType_Float;
+    entries[17].texture.viewDimension = WGPUTextureViewDimension_2D;
     // The untraced cascades (shadows by rays: what the rays do not see).
     entries[16].binding = 16;
     entries[16].visibility = WGPUShaderStage_Fragment;
@@ -1061,6 +1070,7 @@ struct SceneEffects::Impl {
         ao_raw.release();
         ao.release();
         cloud_stand_in.release();
+        wet_stand_in.release();
         if (cloud_sampler) wgpuSamplerRelease(cloud_sampler);
         sky_cube_stand_in.release();
         sky_brdf_stand_in.release();
@@ -1196,6 +1206,21 @@ struct SceneEffects::Impl {
             }
         }
         release_groups();
+    }
+
+    // The wet surfaces' passes (wet_places.hpp), made when first wanted; their
+    // image only while something is wet.
+    std::unique_ptr<detail::WetPlaces> wet;
+    Texture wet_stand_in; // dry: 1 x 1
+    bool wet_on = false;
+    bool wet_cover_due = false;
+    detail::WetPlaces::Frame wet_frame;
+    void ensure_wet(const bool wanted, const std::uint32_t width, const std::uint32_t height) {
+        if (wanted && !wet) wet = std::make_unique<detail::WetPlaces>(device);
+        const auto before = wet_on ? wet->image() : nullptr;
+        wet_on = wanted && wet->resize(width, height);
+        if (!wet_on && wet) wet->release_image();
+        if ((wet_on ? wet->image() : nullptr) != before) release_groups();
     }
 
     // The pre-pass depth and the occlusion at the frame's size while AO is
@@ -1398,8 +1423,9 @@ struct SceneEffects::Impl {
         }
 #endif
         {
-            std::array<WGPUBindGroupEntry, 17> entries{};
-            const std::uint32_t entry_count = 17;
+            std::array<WGPUBindGroupEntry, 18> entries{};
+            const std::uint32_t entry_count = 18;
+            entries[17] = {.binding = 17, .textureView = wet_on && wet->image() ? wet->image() : wet_stand_in.view};
             entries[16] = {.binding = 16, .textureView = untraced.view};
             entries[14] = {.binding = 14, .textureView = ray_mask.view ? ray_mask.view : ray_stand_in.view};
             entries[15] = {.binding = 15, .textureView = ray_mask.view && depth.view ? depth.view : ray_depth_stand_in.view};
@@ -2076,6 +2102,8 @@ SceneEffects::SceneEffects(const WGPUDevice device) : impl_(std::make_unique<Imp
             .maxAnisotropy = 1,
         };
         impl.cloud_sampler = wgpuDeviceCreateSampler(device, &clouds);
+        impl.wet_stand_in = make_texture(device, WGPUTextureFormat_RGBA8Unorm, WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst, 1, 1, 1,
+                                         WGPUTextureViewDimension_2D);
         impl.cloud_stand_in = make_texture(device, WGPUTextureFormat_R8Unorm, WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst, 1, 1,
                                            1, WGPUTextureViewDimension_2D);
         if (impl.cloud_stand_in.texture) {
@@ -2183,8 +2211,24 @@ void SceneEffects::begin_frame(const SceneEffectView& view, const ModelLighting&
     impl.ensure_untraced(rays);
     ray_shadows_wanted() = rays;
     ray_scene_wanted() = rays || sky_rays;
-    impl.ensure_ao(active && (s.ambient_occlusion || s.bloom || s.light_shafts || s.temporal_aa || rays || sky_rays), (std::max)(view.width, 1u),
+    // The benchmark's A/B part without the depth pre-pass: no camera depth,
+    // nor what is made from it (benchmark_overrides.hpp).
+    const bool no_prepass = benchmark_no_camera_depth();
+    // Wet by the physically based light alone (the sky's reflection, the
+    // lamps' and the sun's highlights).
+    const bool wet_wanted = active && s.wet_surfaces && lighting.wet.any() && frame_pbr() && !no_prepass;
+    impl.ensure_ao(active && (s.ambient_occlusion || s.bloom || s.light_shafts || s.temporal_aa || rays || sky_rays || wet_wanted), (std::max)(view.width, 1u),
                    (std::max)(view.height, 1u), s.occlusion_low);
+    impl.ensure_wet(wet_wanted && impl.ao_is_real && impl.depth.view, (std::max)(view.width, 1u), (std::max)(view.height, 1u));
+    impl.wet_cover_due = false;
+    if (impl.wet_on) {
+        impl.wet_frame = {.wet = lighting.wet, .view_projection = view.projection * view.view, .eye = view.eye, .origin = view.origin, .ground = lighting.wet_ground};
+        if (!s.puddles) impl.wet_frame.wet.puddles = 0.0f;
+        const auto clock = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        impl.wet_cover_due = impl.wet->plan_cover(view.eye, view.origin, clock);
+        frame.wet.x = 1.0f;
+        frame.wet.y = lighting.wet.held();
+    }
     // The reflections by rays with the light thrown back (its frame kept and
     // cells light what they meet).
     // The rays' grid at half the size (ray_sky_half; OPENRTS_SKY_HALF=off
@@ -2270,11 +2314,8 @@ void SceneEffects::begin_frame(const SceneEffectView& view, const ModelLighting&
         }
     }
     frame.flags[0] = active && s.clustered_lights ? 1u : 0u;
-    // The benchmark's A/B part without the depth pre-pass: no camera depth,
-    // nor the occlusion made from it (benchmark_overrides.hpp).
-    const bool no_prepass = benchmark_no_camera_depth();
     frame.flags[1] = active && s.ambient_occlusion && impl.ao_is_real && !no_prepass ? (s.show_occlusion ? 2u : 1u) : 0u;
-    impl.camera_depth_wanted = active && (s.ambient_occlusion || s.bloom || s.light_shafts || s.temporal_aa || rays || sky_rays) && impl.ao_is_real
+    impl.camera_depth_wanted = active && (s.ambient_occlusion || s.bloom || s.light_shafts || s.temporal_aa || rays || sky_rays || impl.wet_on) && impl.ao_is_real
                                && impl.depth.view && !no_prepass;
     // The trains' own depth: the temporal AA's motion, and which pixels of
     // the sky's rays kept over the frames move with the eye's car
@@ -2336,6 +2377,7 @@ void SceneEffects::begin_frame(const SceneEffectView& view, const ModelLighting&
         const float t = glm::clamp((light - 0.1f) / 0.5f, 0.0f, 1.0f);
         impl.daylight = active ? t * t * (3.0f - 2.0f * t) : 0.0f;
         impl.light = active ? light : 0.0f;
+        impl.wet_frame.night = 1.0f - glm::smoothstep(0.02f, 0.1f, light);
         const float strength = 1.0f - impl.daylight * (1.0f - std::clamp(s.lamps_in_daylight, 0.0f, 1.0f));
         // z: the cab's and salon's lamps, at least half (cab_lamps_in_daylight).
         const float cab_strength = 1.0f - impl.daylight * (1.0f - (std::max)(std::clamp(s.lamps_in_daylight, 0.0f, 1.0f), cab_lamps_in_daylight));
@@ -3021,6 +3063,12 @@ void SceneEffects::Impl::record_camera(const WGPUCommandEncoder encoder, const D
             wgpuRenderPassEncoderRelease(moving);
         }
 
+        // How wet each pixel's place is, from this depth.
+        if (wet_on)
+            wet->record(encoder, depth.view, [&](const WGPURenderPassEncoder cover, const glm::mat4& matrix) {
+                if (draw) draw(cover, ModelRenderer::cover_slot, matrix, DepthPassKind::shadow, DepthCasters::still);
+            });
+
         // The occlusion at ao_raw's size (half the frame's at low), the blur
         // at the frame's: a compute pass each, so each has its GPU time.
         const auto compute_one = [&](const GpuPass timed, const WGPUComputePipeline pipeline, const WGPUBindGroup group,
@@ -3275,6 +3323,7 @@ void SceneEffects::keep_frame(const WGPUCommandEncoder encoder, const WGPUTextur
 void SceneEffects::record(const WGPUCommandEncoder encoder, const DepthDraw& draw) {
     auto& impl = *impl_;
     if (!impl.active) return;
+    if (impl.wet_on) impl.wet->prepare(impl.wet_frame);
     for (std::uint32_t i = 0; i < impl.cascade_count; ++i) {
         if (impl.still_on) {
             impl.record_still(encoder, i, draw);
@@ -3293,6 +3342,7 @@ void SceneEffects::record(const WGPUCommandEncoder encoder, const DepthDraw& dra
 
 void SceneEffects::record_parallel(const WGPUDevice device, TaskPool& pool, const DepthDraw& draw) {
     auto& impl = *impl_;
+    if (impl.wet_on) impl.wet->prepare(impl.wet_frame);
     impl.parallel_buffers.assign(impl.active ? impl.cascade_count + 3 + max_lamp_shadows : 0, nullptr);
     impl.parallel_ms.assign(impl.parallel_buffers.size(), 0.0f);
     if (!impl.active) return;
@@ -3377,6 +3427,17 @@ bool SceneEffects::ordinary() const noexcept {
     const auto& frame = impl_->frame;
     return frame.flags[1] != 2u && frame.views.x < 0.5f;
 }
+
+void SceneEffects::set_room(const std::optional<ModelRoom>& room) {
+    auto& frame = impl_->wet_frame;
+    frame.in_room = room.has_value();
+    if (!room) return;
+    frame.to_room = room->to_room;
+    frame.room_lower = room->lower;
+    frame.room_upper = room->upper;
+}
+
+float SceneEffects::cover_range() const noexcept { return impl_->wet_cover_due ? wet_cover_range : 0.0f; }
 
 float SceneEffects::shadow_range() const noexcept {
     if (!impl_->active) return 0.0f;

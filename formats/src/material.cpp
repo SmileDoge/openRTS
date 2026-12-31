@@ -125,7 +125,7 @@ Material resolve_material(const Material& rts, const std::span<const MaterialPat
     if (merged.snow) m.snow = merged.snow;
     if (merged.mask) m.mask = merged.mask;
     if (merged.layers) m.layers = *merged.layers;
-    if (merged.wet) m.wet = *merged.wet;
+    m.wet = merged.wet;
     m.alpha_mode = merged.alpha_mode;
     m.alpha_cutoff = merged.alpha_cutoff;
     if (merged.shadow_mode) m.shadow_mode = *merged.shadow_mode;

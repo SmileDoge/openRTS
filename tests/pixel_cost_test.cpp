@@ -415,8 +415,8 @@ int main() try {
     // The module as create_shader_module puts it together (model_renderer.cpp)
     // on a video card without ray queries.
     const std::set<std::string> pieces{"common/light_shapes", "model/interface",         "common/fog_ring", "common/effects_struct",
-                                       "common/mist",         "common/effects_main", "common/ray_shadow_off", "common/pbr",
-                                       "model/experimental"};
+                                       "common/mist",         "common/effects_main", "common/wet",       "common/ray_shadow_off",
+                                       "common/pbr",          "model/experimental"};
     Words module;
     std::set<std::string> elsewhere; // the functions of the other pieces
     for (const auto& piece : pieces) {
@@ -438,16 +438,18 @@ int main() try {
     // see what a driver makes of it (docs/shaders.md) and raise the number.
     // One read more since 2026-12-30: the slits in the sun's shadows. 240
     // words more since 2026-12-31: the mist (common/mist), after every light,
-    // so no register more (docs/shaders.md).
+    // so no register more (docs/shaders.md). Two reads and some 450 words more
+    // since the same day: the wet surfaces (common/wet); no register more
+    // either, and by one branch left out while nothing is wet.
     struct Variant {
         const char* name;
         std::map<std::string, bool> constants;
         std::size_t reads, length;
     };
     const std::vector<Variant> variants{
-        {"an opaque primitive", {{"hdr_output", true}}, 18, 8440},
-        {"a cut-out after its depth", {{"hdr_output", true}, {"alpha_test", true}, {"alpha_to_coverage", true}, {"cut_before", true}}, 18, 8630},
-        {"a blended primitive", {{"hdr_output", true}, {"blended", true}}, 8, 7730},
+        {"an opaque primitive", {{"hdr_output", true}}, 20, 8900},
+        {"a cut-out after its depth", {{"hdr_output", true}, {"alpha_test", true}, {"alpha_to_coverage", true}, {"cut_before", true}}, 20, 9090},
+        {"a blended primitive", {{"hdr_output", true}, {"blended", true}}, 10, 8210},
     };
     for (const auto& variant : variants) {
         auto constants = variant.constants;

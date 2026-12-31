@@ -480,7 +480,7 @@ void fill_fog_ring(Uniform& uniform, const FogRing& ring, const glm::vec3& eye) 
 [[nodiscard]] WGPUShaderModule create_shader_module(const WGPUDevice device, const char* body, const bool effects = false,
                                                   const bool tangents = false) {
     auto code = std::string(detail::shader_code("common/light_shapes")) + detail::shader_code("model/interface") + detail::shader_code("common/fog_ring");
-    if (effects) code += std::string(detail::shader_code("common/effects_struct")) + detail::shader_code("common/mist") + detail::shader_code("common/effects_main") + detail::ray_shadow_code() + detail::shader_code("common/pbr");
+    if (effects) code += std::string(detail::shader_code("common/effects_struct")) + detail::shader_code("common/mist") + detail::shader_code("common/effects_main") + detail::shader_code("common/wet") + detail::ray_shadow_code() + detail::shader_code("common/pbr");
     code += body;
     // A model with a normal map (PBR stage 4): its tangents as a second
     // vertex buffer, in the world with the bitangent's sign (a mirroring
@@ -614,6 +614,10 @@ constexpr std::size_t pipeline_variant_count = 8;
 // draws it another way. The RTS path cuts it at RTS's 0.3 (model/rts.wgsl), the
 // uniform's cut-off (extent.w) being the alpha_mode's.
 constexpr std::uint32_t rts_cutout_draw_bit = 1u << 17;
+// Bits 18 and 19: its material's `wet` (formats::Material::wet): never wet,
+// or wet as any surface is though it reflects nothing (model/experimental.wgsl).
+constexpr std::uint32_t never_wet_draw_bit = 1u << 18;
+constexpr std::uint32_t always_wet_draw_bit = 1u << 19;
 constexpr std::size_t shading_path_count = 2;
 
 [[nodiscard]] std::size_t path_index(const ShadingPath path) noexcept {
@@ -3168,6 +3172,7 @@ void ModelRenderer::Impl::create_draws(RenderModel::Impl& gpu, const StreamedMod
             const bool orm_second = f.orm ? second(f.orm) : second(f.ao_map) || second(f.roughness_map) || second(f.metallic_map);
             draw.layer_data[3] |= (orm_second ? 1u << 8 : 0u) | (second(f.normal) ? 1u << 9 : 0u) | (second(f.emissive) ? 1u << 10 : 0u)
                 | (second(f.height) ? 1u << 11 : 0u) | (second(f.snow) ? 1u << 12 : 0u) | (second(f.mask) ? 1u << 13 : 0u);
+            if (f.wet) draw.layer_data[3] |= *f.wet ? always_wet_draw_bit : never_wet_draw_bit;
             if (const auto base = map_view(m.base_color)) view = base;
         }
         // What shines of the night's picture: its emission, unless its

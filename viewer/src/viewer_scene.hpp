@@ -71,6 +71,9 @@ struct FrameView {
     // wanted (0: none).
     WGPUBindGroup effects = nullptr;
     float shadow_range = 0.0f;
+    // The rain's shelters drawn from above this frame: the still casters
+    // within this distance (SceneEffects::cover_range; 0: not drawn).
+    float cover_range = 0.0f;
     // Workers the scene may spread its culling over (nullptr: none).
     renderer::TaskPool* pool = nullptr;
 };

@@ -2331,6 +2331,8 @@ private:
 
         if (panel.tab == PanelState::Tab::graphics) {
             ImGui::SeparatorText(tr("Experimental renderer"));
+            if (!panel.experimental_supported)
+                disabled_note(tr("Not available on OpenGL: choose Vulkan or DirectX 12 (Graphics API) and restart."));
             ImGui::BeginDisabled(!panel.experimental_supported);
             // PBR stage 1 (docs/experimental-effects.md, "Physically based
             // light"): it needs the HDR frame in linear light, so without it
@@ -2580,6 +2582,17 @@ private:
                 ImGui::EndDisabled();
                 ImGui::Unindent();
             }
+            // Wet by the physically based light alone.
+            ImGui::BeginDisabled(!panel.pbr);
+            if (ImGui::Checkbox(tr("Wet surfaces (experimental renderer)"), &panel.effects.wet_surfaces))
+                remember("wet_surfaces", panel.effects.wet_surfaces ? "1" : "0");
+            if (panel.effects.wet_surfaces) {
+                ImGui::Indent();
+                if (ImGui::Checkbox(tr("Puddles (experimental renderer)"), &panel.effects.puddles))
+                    remember("puddles", panel.effects.puddles ? "1" : "0");
+                ImGui::Unindent();
+            }
+            ImGui::EndDisabled();
             if (ImGui::Checkbox(tr("Temporal anti-aliasing (TAA): smooth edges, wires and foliage from frame to frame, over the MSAA (HDR)"),
                                 &panel.effects.temporal_aa))
                 remember("effect_taa", panel.effects.temporal_aa ? "1" : "0");
@@ -5321,6 +5334,8 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         panel.effects.lamp_air = has("lampair");
         if (has("nomist")) panel.effects.mist = 0.0f;
         panel.effects.ground_mist = !has("nolowmist");
+        panel.effects.wet_surfaces = !has("nowet");
+        panel.effects.puddles = !has("nopuddles");
         panel.effects.signal_lamps = !has("nosignals");
         panel.effects.temporal_aa = has("taa");
         // nowires: thin wires as they are (not widened to a pixel).
@@ -5454,6 +5469,11 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
     // Every 10 s the frame's breakdown goes to the console (openrts.log when
     // the menu runs the game): what a frame waits on, without the panel.
     double perf_at = last_time + 10.0;
+    // OPENRTS_TEST_WET_TURNS=<s> (timings): the wet surfaces on and off in turn,
+    // so many seconds each, within one run (docs/experimental-effects.md).
+    const char* const wet_turns_asked = std::getenv("OPENRTS_TEST_WET_TURNS");
+    const double wet_turns = wet_turns_asked ? (std::max)(std::atof(wet_turns_asked), 0.0) : 0.0;
+    double wet_turn_said = 0.0;
     // After the rays' textures are made again (a setting, the frame's size),
     // the GPU's passes every second for 15 s: what the switch costs.
     std::uint32_t ray_textures_seen = 0;
@@ -7392,6 +7412,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                                  && panel.effects.mist > 0.0f && (scene.mist().mist.patches > 0.0f || scene.mist().mist.dew > 0.0f);
         {
             auto settings = panel.effects;
+            if (wet_turns > 0.0 && std::fmod(now, 2.0 * wet_turns) >= wet_turns) settings.wet_surfaces = false;
             if (beams.any() || lamp_air > 0.0f || low_mist_on) settings.light_shafts = true; // the camera's depth
             if (editor_view != 0) settings.material_view = editor_view;
             // DLAA reads the camera's depth and the trains' as the TAA does.
@@ -7427,6 +7448,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                              }());
         frame.effects = effects.bind_group();
         frame.shadow_range = effects.shadow_range();
+        frame.cover_range = effects.cover_range();
         frame.pool = &recording_pool;
         renderer.set_effects(frame.effects, effects.ordinary());
         renderer.set_depth_passes(effects.wants_depth());
@@ -7444,8 +7466,10 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         // the last frame's, behind the moving cab).
         if (const auto room = scene.light_shaft_room()) {
             renderer.set_room(renderer::ModelRoom{room->to_room, room->lower, room->upper});
+            effects.set_room(renderer::ModelRoom{room->to_room, room->lower, room->upper});
         } else {
             renderer.set_room(std::nullopt);
+            effects.set_room(std::nullopt);
         }
         effects.set_focus(scene.shadow_focus(), scene.lamp_shadow_focus(camera));
         stage_clock.mark(FrameStage::cull, stages);
@@ -8344,6 +8368,12 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                       << ", frame " << panel.stats.gpu_frame_ms() << " ms; "
                       << panel.stats.gpu_report() << std::endl;
             ray_burst_at = now + 1.0;
+        }
+        // Wet and dry in turn: each turn's frames, just before it ends.
+        if (wet_turns > 0.0 && std::fmod(now, wet_turns) > wet_turns - 0.2 && now > wet_turn_said + 0.5 * wet_turns) {
+            wet_turn_said = now;
+            std::cout << "wet turns: " << (std::fmod(now, 2.0 * wet_turns) >= wet_turns ? "dry " : "wet ") << panel.stats.average_ms() << " ms, gpu frame "
+                      << panel.stats.gpu_frame_ms() << " ms: " << panel.stats.gpu_report() << std::endl;
         }
         if (!capture && !options.menu && now >= perf_at) {
             perf_at = now + 10.0;

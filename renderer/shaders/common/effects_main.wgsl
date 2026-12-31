@@ -18,6 +18,8 @@
 @group(2) @binding(11) var sky_brdf: texture_2d<f32>;
 @group(2) @binding(12) var sky_sampler: sampler;
 @group(2) @binding(13) var<storage, read> sky_irradiance: array<vec4<f32>, 12>;
+// How wet each pixel's place is (effects/wet_mask; common/wet).
+@group(2) @binding(17) var wet_places: texture_2d<f32>;
 
 // A lamp's strength by day (SceneEffectSettings::lamps_in_daylight): the
 // headlights and the scenery's lamps weaker out in the sun; the player's

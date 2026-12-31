@@ -101,6 +101,10 @@ struct SceneEffectSettings {
     // The morning's low patches of it on the ground (ground_mist.hpp), by
     // the same strength: passes of their own, none but in the mornings.
     bool ground_mist = true;
+    // Wet surfaces after the rain and in the dew (wet_places.hpp): a pass
+    // before the scene, none while it is dry; the puddles on them.
+    bool wet_surfaces = true;
+    bool puddles = true;
     float shadow_distance = 250.0f; // m, the last cascade's end (100..1000)
     std::uint32_t shadow_map_size = 2048; // texels a side of each cascade (1024, 2048, 4096)
     std::uint32_t shadow_cascades = 3;    // 2..4
@@ -325,6 +329,13 @@ public:
     // material's, the occlusion's). The models' short shader has none
     // (plain_shaders).
     [[nodiscard]] bool ordinary() const noexcept;
+    // The cab or salon the eye is in as this frame draws it (none: not in
+    // one): dry (SceneEffectSettings::wet_surfaces). Before record().
+    void set_room(const std::optional<ModelRoom>& room);
+    // This frame draws the rain's shelters from above in
+    // ModelRenderer::cover_slot: the still casters within this distance
+    // wanted (0: none). Never with the snow's: no snow falls on wet ground.
+    [[nodiscard]] float cover_range() const noexcept;
     // Shadow casters wanted within this distance of the camera (0: none).
     [[nodiscard]] float shadow_range() const noexcept;
     // Whether this frame has depth passes (shadows or the occlusion's pre-pass).

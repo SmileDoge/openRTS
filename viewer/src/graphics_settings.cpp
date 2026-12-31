@@ -92,6 +92,8 @@ using Lookup = std::function<std::optional<std::string>(std::string_view)>;
         {"signal_lamps", text(e.signal_lamps)},
         {"mist", text(e.mist)},
         {"ground_mist", text(e.ground_mist)},
+        {"wet_surfaces", text(e.wet_surfaces)},
+        {"puddles", text(e.puddles)},
         {"lamp_air", text(e.lamp_air)},
         {"lamp_air_strength", text(e.lamp_air_strength)},
         {"effect_taa", text(e.temporal_aa)},
@@ -197,6 +199,8 @@ void read_settings(GraphicsSettings& s, const Lookup& value_of) {
     e.signal_lamps = flag_one(value_of, "signal_lamps", e.signal_lamps);
     e.mist = number(value_of, "mist", e.mist, 0.0f, 3.0f);
     e.ground_mist = flag_one(value_of, "ground_mist", e.ground_mist);
+    e.wet_surfaces = flag_one(value_of, "wet_surfaces", e.wet_surfaces);
+    e.puddles = flag_one(value_of, "puddles", e.puddles);
     e.lamp_air = flag_one(value_of, "lamp_air", e.lamp_air);
     e.lamp_air_strength = number(value_of, "lamp_air_strength", e.lamp_air_strength, 0.0f, 4.0f);
     e.aerial_perspective = flag_one(value_of, "effect_aerial", e.aerial_perspective);
@@ -512,6 +516,7 @@ void apply_graphics_preset(GraphicsSettings& s, const GraphicsPreset preset) {
     else if (e.mist <= 0.0f) e.mist = 1.0f;
     if (preset == GraphicsPreset::low || preset == GraphicsPreset::medium) e.lamp_air = false;
     e.ground_mist = preset != GraphicsPreset::low && preset != GraphicsPreset::medium;
+    e.wet_surfaces = e.puddles = e.ground_mist;
     switch (preset) {
     case GraphicsPreset::low:
         e.shadow_distance = 150.0f;

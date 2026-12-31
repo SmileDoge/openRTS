@@ -50,5 +50,6 @@ struct Effects {
     mist_x: vec4<f32>,                   // its three waves: xyz radians a metre along x, w the damp in all the air (1/m)
     mist_z: vec4<f32>,                   // xyz along z, w how much of the sun is up (0..1)
     mist_phase: vec4<f32>,               // xyz at the eye
+    wet: vec4<f32>,                      // the wet surfaces (common/wet): x 1 the frame's places read (wet_places), y how much the lamps' light is held back (0: not; SceneWet::held)
     reflect_frames: vec4<f32>,           // x the frames averaged at most on a rough surface, y the frame's noise (a number), z the frames on a mirror, w 1 the last frame drawn kept at its size (reflect_source)
 };

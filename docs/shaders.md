@@ -220,6 +220,17 @@ and taken out: with it the short one took 145 to 150, whichever part of it
 was left. It is a pass of its own now (`effects/ground_mist.wgsl`, `fs_dew`),
 drawn on such a morning only.
 
+The wet surfaces (2026-12-31, `common/wet`: two reads and some 450 words more
+in `openrts.pixel_cost`, whose limits were raised for it): what costs
+registers, the search for where it is wet (the shelters' map, the puddles'
+picture, the rings), is a compute pass before the scene; the scene's shader
+reads one pixel of it and changes the surface's numbers before any light. The
+short shader takes 128 / 128 / 128 registers with it, the whole one 128 / 148 /
+168, the ground's 128 (121 before); the code is 3 to 4 % longer. While nothing is wet one branch skips it. One more
+number kept from there to the sky's reflection (how much of it a bed's stones
+leave) took the whole one to 146 to 150, so it keeps none: there the stones'
+gloss is less for the lamps too.
+
 Two tests keep it so:
 
 - `openrts.pixel_cost` reads the WGSL as a compiler would (the constants

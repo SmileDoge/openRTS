@@ -1795,6 +1795,8 @@ public:
             lighting.fog_colour = glm::vec4{native_sky_->horizon_colour(), lighting.fog_colour.w};
             lighting.fog_ring = native_sky_->fog_ring();
             lighting.mist = mist_;
+            lighting.wet = wet_;
+            lighting.wet_ground = wet_.any() ? ground_mist_map_ : nullptr;
             lighting.fog_end = land_end;
             lighting.fog_start = 0.4f * land_end;
             // Black under the sky: it adds itself over the moon drawn first.
@@ -1900,8 +1902,8 @@ public:
         // The snow's shelters drawn from above this frame (draw_cover): the
         // still world round the eye wanted then, out of view too.
         const bool cover = precipitation_ && precipitation_->cover_wanted();
-        renderer.set_cover(cover);
-        const float caster_range = (std::max)(frame.shadow_range, cover ? precipitation_->cover_range() : 0.0f);
+        renderer.set_cover(cover || frame.cover_range > 0.0f);
+        const float caster_range = (std::max)({frame.shadow_range, frame.cover_range, cover ? precipitation_->cover_range() : 0.0f});
 
         drawn_instances_ = 0;
         const auto& visible = streamer_->visible_instances();
@@ -3146,10 +3148,13 @@ public:
                 return value ? std::clamp(static_cast<float>(std::atof(value)), 0.0f, 1.0f) : 0.0f;
             }();
             w.wet = clock.weather == Weather::rain ? 1.0f : test_wet;
+            rain_left_ = {w.wet, w.wet};
         } else if (mist_asked_ <= 0.0f) {
             mist_asked_ = 1.0f;
             w.wet = cycle.lately(clock.season);
+            rain_left_ = cycle.rain_left(clock.season);
         }
+        wet_ = experimental_ ? renderer::scene_wet(w, rain_left_) : renderer::SceneWet{};
         mist_.mist = experimental_ ? renderer::mist_of(w) : renderer::Mist{};
         if (!mist_.mist.any()) return;
         constexpr double tile = formats::route_tile_size;
@@ -3161,12 +3166,12 @@ public:
         ground_mist_wait_ -= clock.elapsed;
         update_ground_mist_map(x, z);
     }
-    // The map the morning's patches and dew lie on, anew as the eye goes on
+    // The map the morning's patches and dew lie on and the puddles go by, anew as the eye goes on
     // and when the tracks round it are read. On the way its heights are read
     // some a frame and the map made on another thread (it alone takes some
     // 2 ms, every 48 m); at a start or after a jump, whole.
     void update_ground_mist_map(const double x, const double z) {
-        if (mist_.mist.patches <= 0.0f && mist_.mist.dew <= 0.0f) {
+        if (mist_.mist.patches <= 0.0f && mist_.mist.dew <= 0.0f && !wet_.any()) {
             ground_mist_map_.reset();
             ground_mist_survey_.reset();
             return;
@@ -3225,7 +3230,11 @@ public:
             const glm::vec3 axis{instance.transform * glm::vec4{1.0f, 0.0f, 0.0f, 0.0f}}, turned{instance.transform * glm::vec4{middle, 0.0f}};
             const float flat = std::hypot(axis.x, axis.z);
             if (flat < 1e-3f || size.x <= 0.0f || size.z <= 0.0f) continue;
-            beds.push_back({.x = from_x + turned.x, .z = from_z + turned.z, .ax = axis.x / flat, .az = axis.z / flat, .half_a = 0.5 * size.x, .half_b = 0.5 * size.z});
+            const glm::vec3 other{instance.transform * glm::vec4{0.0f, 0.0f, 1.0f, 0.0f}}; // the second axis: (-az, ax)
+            const float along = (other.z * axis.x - other.x * axis.z) / flat;
+            const float rise = std::abs(along) > 1e-3f ? other.y / along : 0.0f;
+            beds.push_back({.x = from_x + turned.x, .z = from_z + turned.z, .ax = axis.x / flat, .az = axis.z / flat, .half_a = 0.5 * size.x, .half_b = 0.5 * size.z,
+                            .y = instance.position.y + turned.y - middle.y, .rise_a = axis.y / flat, .rise_b = rise});
         }
         return beds;
     }
@@ -3277,6 +3286,8 @@ public:
     }
     renderer::AirWeather air_weather_; // the season, the hour, the weather of this frame
     renderer::SceneMist mist_;
+    renderer::RainLeft rain_left_;
+    renderer::SceneWet wet_;
     float mist_asked_ = 0.0f; // s: until the rain gone by is asked again
     std::shared_ptr<const renderer::GroundMistMap> ground_mist_map_;
     std::optional<renderer::GroundMistSurvey> ground_mist_survey_;  // the next one's heights, read so far

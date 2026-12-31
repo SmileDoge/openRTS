@@ -71,6 +71,8 @@ enum class GpuPass : std::uint8_t {
     ground_mist,      // the morning's mist on the ground, marched at half the size (ground_mist.hpp)
     ground_mist_over, // laid over the frame
     mist_bare,        // the frame without the mist, for the auto exposure
+    wet_cover,        // the rain's shelters drawn from above and opened (wet_places.hpp)
+    wet_places,       // how wet each pixel's place is
     count
 };
 inline constexpr std::size_t gpu_pass_count = static_cast<std::size_t>(GpuPass::count);
