@@ -1221,6 +1221,20 @@ Brakes.dll's way above.
     75 m on, then line 2's block signal (that one was shown at once). That
     signal behind, or the route the train is on leading onto a track of
     the number: the routes from the train's own track (rule 14).
+  - **No route from the train's way leads onto the entered track** (testers
+    2026-12-31, `ElectronicMap::abreast_of_number`): a real КЛУБ goes by where
+    the train is along the line and the track entered, not by how it came
+    there. Where all of the above gives "без ЭК", and the number is a side
+    track of the station the train is at, the nearest route onto that track
+    (or out of it, its own signal still ahead) that the train is abreast of,
+    within 150 m, takes it on, up to where the ЭК of that track ends. At
+    Chernyshevsk's Совхозная the switches past ЧМ2 lead to 2 and 4 only:
+    there 3 gives Ч3, not "без ЭК". The number in two parks beside the train:
+    "без ЭК", as before. It is worked out beside the ЭК's own state, which
+    goes on unchanged: whatever the ЭК finds by itself comes first. Checked
+    by `openrts-path-check <root> <route> x --ek-drive 1 --ek-sweep`: every
+    route of every station with each of its numbers, entered every 100 m and
+    driven along.
   - **A main track's number entered, the train on the other line track**
     (testers 2026-12-08): the ЭК knows the entered track, not where the
     train runs. Come in from the line on the other line track, the chain

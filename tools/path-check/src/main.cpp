@@ -136,7 +136,7 @@ int main(int argc, char** argv) {
             ++i;
         } else if (arg == "--between" && i + 2 < argc) {
             i += 2;
-        } else if (arg == "--replan" || arg == "--savpe" || arg == "--ek-lines") {
+        } else if (arg == "--replan" || arg == "--savpe" || arg == "--ek-lines" || arg == "--ek-sweep") {
         } else if (arg == "--ek" && i + 2 < argc) {
             i += 2;
         } else if ((arg == "--ek-drive" || arg == "--ek-node" || arg == "--ek-file" || arg == "--ek-k1" || arg == "--ek-beyond" || arg == "--ek-order") && i + 1 < argc) {
@@ -735,6 +735,48 @@ int main(int argc, char** argv) {
             const auto& name = database.signal_units[static_cast<std::size_t>(u)].name;
             return name.empty() ? "(no name)" : name;
         };
+        // --ek-sweep: every route of the stations with each number of its
+        // station in turn, entered afresh every 100 m ("E") and at its start
+        // and driven along ("D", the changes): to compare two builds by.
+        if (std::any_of(argv + 4, argv + argc, [](const char* flag) { return std::string(flag) == "--ek-sweep"; })) {
+            std::map<std::string, std::set<std::uint32_t>> numbers;
+            for (const auto& t : map.tracks())
+                if (const auto n = simulation::ElectronicMap::track_number(t.name); n != 0) numbers[t.station].insert(n);
+            const auto say = [&](const char kind, const simulation::MapRoute& r, const std::uint32_t n, const double d, const simulation::EkTarget& target) {
+                std::printf("%c|%s|%zu|%s|%u|%.0f|%s|%s|%.1f\n", kind, r.station.c_str(), r.route, r.name.c_str(), n, d, target.matched ? "ЭК" : "без ЭК",
+                            target.has_target ? name_of(target.object).c_str() : "-", target.has_target ? target.distance : 0.0);
+            };
+            for (const auto& r : map.routes()) {
+                if (r.alternative != 0 || r.shunting) continue;
+                auto list = numbers[r.station];
+                list.insert({1u, 2u});
+                for (const auto n : list) {
+                    for (double d = 0.0; d < r.length; d += 100.0) {
+                        simulation::EkState state;
+                        simulation::EkTarget target;
+                        for (const double at_m : {d, d + 1.0})
+                            if (const auto at = r.leg.at((std::min)(at_m, r.length))) target = map.update(state, *network, at->node, at->offset, at->forward, n, {});
+                        say('E', r, n, d, target);
+                    }
+                    simulation::EkState state;
+                    std::string last;
+                    double before = 0.0;
+                    for (double d = 0.0; d < r.length; d += 10.0) {
+                        const auto at = r.leg.at(d);
+                        if (!at) break;
+                        std::vector<std::uint32_t> passed;
+                        for (const auto& s : r.signals)
+                            if (s.distance > before && s.distance <= d) passed.push_back(s.object);
+                        before = d;
+                        const auto target = map.update(state, *network, at->node, at->offset, at->forward, n, passed);
+                        const auto key = std::string(target.matched ? "ЭК " : "без ЭК ") + (target.has_target ? name_of(target.object) : std::string("-"));
+                        if (key != last) say('D', r, n, d, target);
+                        last = key;
+                    }
+                }
+            }
+            return 0;
+        }
         std::map<std::uint32_t, std::uint32_t> forced, moved;
         std::vector<double> k1_at;
         for (int b = 4; b + 1 < argc; ++b)

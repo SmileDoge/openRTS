@@ -2132,6 +2132,31 @@ EkTarget ElectronicMap::update(EkState& state, const TrackNetwork& network, cons
     std::vector<std::uint32_t> met(front_passed.begin(), front_passed.end());
     if (!branches_.empty()) keep_to_line(state, network, at, number, moved, replan, met);
     auto out = follow(state, network, at.node, at.offset, at.forward, number, met, replan);
+    // "Без ЭК", though the number is a track of the station the train is at:
+    // no route from its way leads there (its switches are passed: testers
+    // 2026-12-31, Chernyshevsk's Совхозная, past ЧМ2 only 2 and 4 ahead, 1
+    // and 3 "without the ЭК"). A real КЛУБ goes by where the train is along
+    // the line and the track entered, not by how the train came there: the
+    // track's routes then, from abreast of them. Beside `state`, that goes on
+    // as if there were none, so what the ЭК finds by itself comes first.
+    if (out.matched || line_of(number) <= 2 || !takes(number)) {
+        state.abreast.clear();
+        state.unled = false;
+    } else {
+        // Another number entered: looked for anew.
+        if (!state.abreast.empty() && state.abreast.front().number != number) state.abreast.clear();
+        // Not at once: short of an entry signal the ЭК finds it a moment later.
+        const bool search = state.abreast.empty() && std::exchange(state.unled, true) && abreast_of_number(state, network, at.node, at.offset, at.forward, number);
+        if (!state.abreast.empty()) {
+            auto led = follow(state.abreast.front(), network, at.node, at.offset, at.forward, number, search ? std::span<const std::uint32_t>() : met, false);
+            if (led.matched) {
+                out = std::move(led);
+            } else {
+                state.abreast.clear();
+                state.abreast_none = at;
+            }
+        }
+    }
     // The route out of a fork station the table's way plans, the train on
     // the station's routes (К1 within its reach past it, on the line too,
     // the next station's routes planned ahead); on another station's
@@ -2962,6 +2987,54 @@ ElectronicMap::Starts ElectronicMap::starts_ahead(const TrackNetwork& network, s
     return out;
 }
 
+bool ElectronicMap::abreast_of_number(EkState& state, const TrackNetwork& network, const std::uint32_t node, const double offset, const bool forward,
+                                      const std::uint32_t number) const {
+    // Looked for anew every few metres only.
+    if (state.abreast_none && state.abreast_none->node == node && state.abreast_none->forward == forward && std::abs(state.abreast_none->offset - offset) < 20.0) return false;
+    state.abreast_none = TrackLocation{node, offset, forward};
+    std::string station;
+    if (const auto own = track_at(node, offset)) station = tracks_[*own].station;
+    else if (const auto on = on_routes(node, offset, forward)) station = routes_[on->route].station;
+    const auto front = network.point(node, offset);
+    if (!front || station.empty() || !station_has(station, number)) return false;
+    struct Beside {
+        std::size_t route{};
+        double along{}, gap{}, left{};
+    };
+    std::optional<Beside> best;
+    std::set<std::string> parks;
+    for (std::size_t k = 0; k < routes_.size(); ++k) {
+        const auto& r = routes_[k];
+        if (r.station != station || r.shunting || r.reverse || r.alternative != 0) continue;
+        const bool onto = r.to_track && answers(*r.to_track, number);
+        const bool out_of = r.from_track && answers(*r.from_track, number);
+        if (!onto && !out_of) continue;
+        const auto a = along_route(r, network, node, offset, forward);
+        if (!a || *a < 0.0 || *a >= r.length) continue;
+        // Out of the track: its own signal still ahead.
+        if (!onto && std::none_of(r.signals.begin(), r.signals.end(), [&](const MapRoute::Signal& s) {
+                const auto it = signal_track_.find(s.object);
+                return it != signal_track_.end() && it->second == *r.from_track && s.distance > *a;
+            }))
+            continue;
+        const auto at = r.leg.at(*a);
+        const auto p = at ? network.point(at->node, at->offset) : std::nullopt;
+        if (!p) continue;
+        parks.insert(tracks_[onto ? *r.to_track : *r.from_track].park);
+        const Beside one{.route = k, .along = *a, .gap = std::round(std::hypot(world_x(*front) - world_x(*p), world_z(*front) - world_z(*p))), .left = r.length - *a};
+        if (!best || std::tie(one.gap, one.left) < std::tie(best->gap, best->left)) best = one;
+    }
+    if (!best || parks.size() != 1) return false;
+    const auto& r = routes_[best->route];
+    EkState led{.number = number, .started = true, .table = true, .route = best->route, .chain = {best->route}, .along = best->along, .parity = state.parity};
+    if (!r.to_line)
+        for (const auto next : plan(r.station, r.to, r.end_heading, number, led.parity != 0 ? led.parity : r.parity, &led))
+            if (std::find(led.chain.begin(), led.chain.end(), next) == led.chain.end()) led.chain.push_back(next);
+    state.abreast.assign(1, std::move(led));
+    state.abreast_none.reset();
+    return true;
+}
+
 std::optional<EkTarget> ElectronicMap::table_update(EkState& state, const TrackNetwork& network, const std::uint32_t node, const double offset,
                                                     const bool forward, const std::uint32_t number,
                                                     const std::span<const std::uint32_t> passed,
@@ -3480,6 +3553,7 @@ std::vector<EkWayObject> way_objects(const EkWay& way, const TrackNetwork& netwo
 
 EkWay ElectronicMap::way(const EkState& state, const TrackNetwork& network, const std::uint32_t front_node, const double front_offset,
                          const bool front_forward, const std::uint32_t entered, const double beyond) const {
+    if (!state.abreast.empty()) return way(state.abreast.front(), network, front_node, front_offset, front_forward, entered, beyond);
     const auto [node, offset, forward] = state.beside.value_or(TrackLocation{front_node, front_offset, front_forward});
     const auto number = entered_as(state, entered);
     // The main tracks 1 and 2 entered: no switch limits (testers

@@ -179,6 +179,13 @@ struct EkState {
     double along{};
     int parity = 0;
     std::optional<std::uint32_t> exit_until;
+    // "Без ЭК" by all that, the number a track of the station the train is at:
+    // the way onto that track from abreast of it (one at the most; the map
+    // answers by it meanwhile), and where none was found the last time: not
+    // looked for again there. ElectronicMap::abreast_of_number.
+    std::vector<EkState> abreast;
+    std::optional<TrackLocation> abreast_none;
+    bool unled = false; // "без ЭК" for a side track the last time
     // Past the entered track's own signal, short of the next one (rule
     // 13): that next signal and the number, kept when another number is
     // entered; the number entered again, the ЭК up to that signal once
@@ -650,6 +657,11 @@ private:
     // start abreast it may be (m).
     [[nodiscard]] std::optional<double> along_route(const MapRoute& route, const TrackNetwork& network, std::uint32_t node, double offset,
                                                     bool forward, std::optional<double> hint = std::nullopt, double behind = 2.0) const;
+    // The routes from where the front is abreast of the nearest one leading
+    // onto its station's track of the number entered (or out along it, its
+    // own signal still ahead), as EkState::abreast; false:
+    // there is none, or the number is in two parks beside.
+    bool abreast_of_number(EkState& state, const TrackNetwork& network, std::uint32_t node, double offset, bool forward, std::uint32_t number) const;
     // The ЭК's routes from route point `name` of `station` the way `heading`
     // runs (pick() each, park by park): up to the entered track and the
     // route out of its last park, else out of the station (or as far as

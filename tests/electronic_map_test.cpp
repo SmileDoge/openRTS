@@ -707,6 +707,35 @@ int main(int argc, char* argv[]) {
             if (object >= table_units.size() || table_units[object] < 0) return "?";
             return database.signal_units[static_cast<std::size_t>(table_units[object])].name;
         };
+        // A track entered where none of the routes from the train's way leads
+        // onto it any more (testers 2026-12-31): past Ч2 at Краснодар-2 the
+        // 3 entered, the ЭК goes by where the train is along the station: Ч3
+        // abreast, ahead by what is left to it, then the line's signals. A
+        // track the station has not: "без ЭК".
+        bool drawn = false;
+        for (const auto& r : map.routes()) {
+            if (r.station != "Краснодар-2" || r.name != "Ч2 => Ч Краснодар-1" || r.reverse || r.alternative != 0) continue;
+            drawn = true;
+            simulation::EkState state, none;
+            std::string shown;
+            double first = 0.0, wrong = 0.0;
+            bool elsewhere = false;
+            for (double m = 5.0; m < 1200.0; m += 5.0) {
+                const auto at = r.leg.at(m);
+                if (!at) break;
+                const auto target = map.update(state, *network, at->node, at->offset, at->forward, 3, {});
+                elsewhere = elsewhere || map.update(none, *network, at->node, at->offset, at->forward, 44, {}).matched;
+                if (!target.matched || !target.has_target) continue;
+                const auto name = signal_name(target.object);
+                if (shown.empty()) first = m + target.distance;
+                if (name == "Ч3") wrong = (std::max)(wrong, std::abs(m + target.distance - first));
+                if (!shown.ends_with(name)) shown += (shown.empty() ? "" : " ") + name;
+            }
+            check(shown.starts_with("Ч3") && first > 700.0 && first < 1000.0 && wrong < 15.0,
+                  "Краснодар-2, past Ч2, 3 entered: Ч3 abreast first, got " + shown + ", " + std::to_string(static_cast<int>(first)) + " m on, off by " + std::to_string(static_cast<int>(wrong)));
+            check(!elsewhere, "Краснодар-2, a track it has not entered: no ЭК");
+        }
+        check(drawn, "Краснодар-2's route Ч2 => Ч Краснодар-1 laid");
         const simulation::MapRoute* into3 = nullptr;
         for (const auto& r : map.routes())
             if (r.station == "Албаши" && r.name == "Н => НМ1 => 3 путь" && !r.reverse) into3 = &r;
