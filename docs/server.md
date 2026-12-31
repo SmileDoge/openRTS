@@ -1669,18 +1669,20 @@ the folder made at the first talk:
   again (about 3 KB a second, some 11 MB an hour of talking); VLC, a
   browser, Audacity play it. Its tags: `ARTIST` the speaker, `DATE` its
   start, `OPENRTS_GAME_TIME` the game's time then, `OPENRTS_DISPATCHER`,
-  `OPENRTS_ALOUD` (aloud, not on the radio).
+  `OPENRTS_ALOUD` (aloud, not on the radio), `OPENRTS_CHANNEL` (by radio:
+  `train` or `station`, 2026-12-31).
   A frame lost on the way (UDP) and not brought back by the datagrams after
   it is written as a lost one, Opus conceals it on playing, so the talk
   keeps its length; one that comes late is dropped;
 - `talks.csv` (UTF-8, `;` between the fields, as Excel takes it): a line
   for each talk ended: the date, its start and end to the millisecond, its
   length in seconds, the game's time at its start, the speaker, a
-  dispatcher or not, how (by radio or aloud), the most who heard it at
+  dispatcher or not, how (by radio, by the station radio or aloud), the most who heard it at
   once, the frames lost, its file, the frames restored (brought back by the
   repeats, not among the lost; 2026-12-27, the last column, so the ones
   before it stand where they stood). A talk whose end frame was lost ends a
-  second after its last one; one going from the radio to aloud is two.
+  second after its last one; one going from the radio to aloud, or to the
+  other channel, is two.
 
 The players are told: the server's hello says it
 (`openrts_feature_voice_recorded`), and their chat window says "The server

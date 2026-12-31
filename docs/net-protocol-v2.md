@@ -386,6 +386,12 @@ user's PC).
    the ground or in a car; the server fills in who and hands it to the
    players within 2 km. An older peer is told none and shows names, as
    before; a player of an older openRTS has a name without a figure.
+
+   And the station radio's channel (`radio_channels`, 82; `net.md`, "The
+   station radio's channel"): a client says which of the radio's channels it
+   hears; bit 5 of a voice frame's flags and a radio call's channel 1 are the
+   station radio's, only between peers of revision 8. An older peer has the
+   train radio's alone, as before.
 3. All motion on the server: the driver's client sends its hands, moves
    them at once and draws its own train smoothly from the server's state;
    couplings, contacts, nobody's cars and handovers on the server (6–8). It

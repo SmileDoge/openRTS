@@ -10,6 +10,7 @@
 
 #include <openrts/net/v2/codec.hpp>
 #include <openrts/net/v2/ids.hpp>
+#include <openrts/net/voice.hpp>
 
 // Protocol v2's messages (docs/net.md, "Protocol v2"; the plan in
 // docs/net-protocol-v2.md). Step 1 has the session (hello, welcome, refuse,
@@ -68,6 +69,9 @@ namespace openrts::net::v2 {
 // player has a body, how it stands and where (PlayerBody): their figure is
 // drawn from it; an older peer is sent none and draws names alone, and a
 // player of an older one has a name alone.
+// And the station radio's channel beside the train radio's (net/voice.hpp, RadioChannel): a
+// client says which it hears (RadioChannels), a talk and a radio call go on
+// one of them; an older peer has the train radio's alone, as before.
 inline constexpr std::uint32_t revision = 8;
 inline constexpr std::uint32_t oldest_revision = 1;
 // The revision from which the server alone couples and cuts trains.
@@ -107,6 +111,8 @@ inline constexpr std::uint32_t rail_codes_revision = 8;
 inline constexpr std::uint32_t player_body_revision = 8;
 // How far from a player others' figures are told them, m (farther a person is a few pixels).
 inline constexpr double player_body_reach = 2000.0;
+// The revision from which there is the station radio's channel (RadioChannels).
+inline constexpr std::uint32_t station_channel_revision = 8;
 
 enum class MessageType : std::uint32_t {
     hello = 1,   // client -> server, first
@@ -169,6 +175,8 @@ enum class MessageType : std::uint32_t {
     rail_codes = 80,        // server -> client
     // Revision 8: how a player's figure stands and where.
     player_body = 81,       // both ways
+    // Revision 8: which of the radio's channels the client hears.
+    radio_channels = 82,    // client -> server
 };
 
 [[nodiscard]] std::string_view message_name(std::uint32_t type) noexcept;
@@ -313,13 +321,13 @@ struct StructureAsk {
 // server fills in who calls and from which train, sends it to those who
 // would hear his voice (the voice's rules: a dispatcher's radio zone, the
 // players' distance; net/voice.hpp) with how they hear it, and back to the
-// caller with `echo` and how many it reached. The channel and the addressee
-// are for the train radio's fuller model (closed channels, the shunting
-// radio within a station, a call to one dispatcher): the server takes the
-// train channel alone so far, a call to one nick goes to him alone.
-enum class RadioChannel : std::uint32_t {
-    train = 0, // the train radio's channel: the trains and the dispatchers (all there is so far)
-};
+// caller with `echo` and how many it reached. It goes on the channel its
+// caller chose, to those who hear that one (2026-12-31: the station radio's
+// beside the train radio's; before it, and to a server of an older revision,
+// the train radio's alone; a server drops a channel it does not know). The
+// addressee is for the train radio's fuller model (a call to one
+// dispatcher): a call to one nick goes to him alone.
+using net::RadioChannel;
 
 struct RadioCall {
     std::uint64_t caller{};  // the server's user id (none from a client)
@@ -337,6 +345,16 @@ struct RadioCall {
     std::uint32_t distance = 0xFFFFFFFFu;
     bool echo = false;       // the caller's own call back to him
     std::uint32_t heard{};   // with `echo`: how many it reached
+};
+
+// Revision 8: the radio's channels the client hears now (net/voice.hpp,
+// radio_channel_bit): a driver the one they are on, or both, a dispatcher's
+// console those switched on. Said when it changes; till it is said, the
+// train radio's alone. The server sends nobody a talk of another channel
+// (so the talks heard at once, net::voice_channels, are of those heard), and
+// a radio call's count is of those it did reach.
+struct RadioChannels {
+    std::uint32_t heard = radio_channel_bit(RadioChannel::train);
 };
 
 // Revision 2: a train's structure is the server's alone (step 3 of
@@ -736,6 +754,7 @@ struct PlayerAt {
 [[nodiscard]] Bytes encode(const StructureDigest& m);
 [[nodiscard]] Bytes encode(const StructureAsk& m);
 [[nodiscard]] Bytes encode(const RadioCall& m);
+[[nodiscard]] Bytes encode(const RadioChannels& m);
 [[nodiscard]] Bytes encode(const CouplingAsk& m);
 [[nodiscard]] Bytes encode(const CutAsk& m);
 [[nodiscard]] Bytes encode(const StructureRefused& m);
@@ -776,6 +795,7 @@ struct PlayerAt {
 [[nodiscard]] std::optional<StructureDigest> decode_structure_digest(ByteView body);
 [[nodiscard]] std::optional<StructureAsk> decode_structure_ask(ByteView body);
 [[nodiscard]] std::optional<RadioCall> decode_radio_call(ByteView body);
+[[nodiscard]] std::optional<RadioChannels> decode_radio_channels(ByteView body);
 [[nodiscard]] std::optional<CouplingAsk> decode_coupling_ask(ByteView body);
 [[nodiscard]] std::optional<CutAsk> decode_cut_ask(ByteView body);
 [[nodiscard]] std::optional<StructureRefused> decode_structure_refused(ByteView body);

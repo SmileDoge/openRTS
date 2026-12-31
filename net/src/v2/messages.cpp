@@ -49,6 +49,7 @@ std::string_view message_name(const std::uint32_t type) noexcept {
     case MessageType::signal_answer: return "signal_answer";
     case MessageType::rail_codes: return "rail_codes";
     case MessageType::player_body: return "player_body";
+    case MessageType::radio_channels: return "radio_channels";
     case MessageType::tape_part: return "tape_part";
     case MessageType::tape_answer: return "tape_answer";
     }
@@ -477,6 +478,23 @@ std::optional<RadioCall> decode_radio_call(const ByteView body) {
         }
     }
     return done(r, std::move(m));
+}
+
+// RadioChannels: 1 those heard, a bit each (0: none).
+Bytes encode(const RadioChannels& m) {
+    Writer w;
+    w.uint(1, m.heard);
+    return w.take();
+}
+
+std::optional<RadioChannels> decode_radio_channels(const ByteView body) {
+    RadioChannels m;
+    Reader r(body);
+    while (r.next()) {
+        // The channels this openRTS does not know: left.
+        if (r.field() == 1) m.heard = static_cast<std::uint32_t>(r.uint() & radio_channel_all);
+    }
+    return done(r, m);
 }
 
 // CouplingAsk: 1 train, 2 other, 3 front, 4 other's front, 5 version,

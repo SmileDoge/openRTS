@@ -261,6 +261,20 @@ void messages() {
     const auto echo = decode_radio_call(encode(RadioCall{.dispatcher = true, .distance = 0, .echo = true, .heard = 3}));
     check(echo && echo->dispatcher && echo->distance == 0 && echo->echo && echo->heard == 3, "a radio call's echo (0 m is a distance)");
     check(message_name(static_cast<std::uint32_t>(MessageType::radio_call)) == "radio_call", "the radio call's name");
+    // On the station radio's channel (revision 8); what a client hears.
+    const auto shunting = decode_radio_call(encode(RadioCall{.channel = RadioChannel::station}));
+    check(shunting && shunting->channel == RadioChannel::station, "a radio call on the station radio's channel");
+    check(RadioChannels{}.heard == 1 && radio_channel_bit(RadioChannel::station) == 2, "the train radio's alone heard till said");
+    for (const std::uint32_t heard : {0u, 1u, 2u, 3u}) {
+        const auto back = decode_radio_channels(encode(RadioChannels{.heard = heard}));
+        check(back && back->heard == heard, "the channels heard: " + std::to_string(heard));
+    }
+    const auto more = decode_radio_channels(encode(RadioChannels{.heard = 0xFEu}));
+    check(more && more->heard == 2, "the channels heard: those not known left");
+    // v0.81.0 speaks revision 7: neither goes to it or comes from it.
+    check(station_channel_revision == 8 && common_revision(oldest_revision, revision, oldest_revision, 7) < station_channel_revision &&
+              message_name(82) == "radio_channels",
+          "the station radio's channel from revision 8");
 
     check(message_name(static_cast<std::uint32_t>(MessageType::train_structure)) == "train_structure", "names");
     check(message_name(9999).empty(), "an unknown name");

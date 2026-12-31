@@ -297,6 +297,13 @@ struct GameServer::User {
     std::string address;
     bool console = false;      // logged in as the dispatcher's console (0x4500)
     net::RadioZone radio_zone; // a dispatcher's, his console's (net/voice.hpp); none: the whole route
+    net::RadioZone station_zone; // the station radio's, their console's; none: as radio_zone
+    // The radio's channels their openRTS hears (v2::RadioChannels, a bit each); not said: the train radio's.
+    std::uint32_t radio_heard = net::radio_channel_bit(net::RadioChannel::train);
+    [[nodiscard]] bool on(const net::RadioChannel channel) const noexcept { return (radio_heard & net::radio_channel_bit(channel)) != 0; }
+    [[nodiscard]] const net::RadioZone& zone_of(const net::RadioChannel channel) const noexcept {
+        return channel == net::RadioChannel::station && !station_zone.empty() ? station_zone : radio_zone;
+    }
     ConnectionId connection{}; // 0: not connected
     bool playing = false;      // has the snapshot
     bool played = false;       // had it once: may come back with no train (RTS +92 bit 1)
@@ -2529,6 +2536,7 @@ void GameServer::closed(const ConnectionId connection) {
     std::erase_if(impl.shown_ways, [&](const auto& shown) { return shown.first.first == user->id; });
     const bool console = user->console;
     user->radio_zone = {};
+    user->station_zone = {};
     user->connection = 0;
     // The consoles' list of the dispatchers' radio zones without his.
     if (console) send_radio_zones();
@@ -2631,6 +2639,8 @@ void GameServer::login(const ConnectionId connection, const std::string& address
     user->away_told = 0;
     user->console = ask.console;
     user->radio_zone = {};
+    user->station_zone = {};
+    user->radio_heard = net::radio_channel_bit(net::RadioChannel::train);
     user->v2 = ask.v2;
     user->revision = ask.v2 ? ask.revision : 0;
     user->program = ask.program;
@@ -2789,6 +2799,10 @@ void GameServer::received_message(const ConnectionId connection, const std::uint
         return;
     case MessageType::radio_call:
         relay_radio_call(*user, body);
+        return;
+    case MessageType::radio_channels:
+        if (const auto channels = net::v2::decode_radio_channels(body); channels && user->revision >= net::v2::station_channel_revision)
+            user->radio_heard = channels->heard;
         return;
     case MessageType::player_place:
         // Revision 4: a player's place in the car he rides in, relayed with
@@ -3457,22 +3471,33 @@ void GameServer::handle_package(const ConnectionId connection, const std::uint16
         if (!frame || !options_.voice || !(user->console || (user->playing && user->hears()))) return;
         // A player has no selector.
         if (frame->selector && !user->console) return;
+        // An older openRTS has the train radio's channel alone.
+        if (user->revision < net::v2::station_channel_revision) frame->channel = net::RadioChannel::train;
         voice_came(*user, std::move(*frame));
         return;
     }
     // A dispatcher's radio zone (net/voice.hpp), from his console: kept,
     // and every console told.
     if (id == P(Package::openrts_radio_zone)) {
-        auto zone = net::decode_radio_zone(body);
-        if (!zone || !user->console || user->radio_zone == *zone) return;
+        net::RadioZone station;
+        auto zone = net::decode_radio_zone(body, &station);
+        if (!zone || !user->console) return;
+        const bool changed = user->radio_zone != *zone, station_changed = user->station_zone != station;
+        if (!changed && !station_changed) return;
         user->radio_zone = std::move(*zone);
+        user->station_zone = std::move(station);
         const auto nick = utf8(user->nick);
         // Rectangles too (2026-12-21); an older console's: circles alone.
-        impl.note(user->radio_zone.empty() ? trf("radio zone of dispatcher %s: the whole route", nick.c_str())
-                  : user->radio_zone.rectangles.empty()
-                      ? trf("radio zone of dispatcher %s: %zu circles", nick.c_str(), user->radio_zone.circles.size())
-                      : trf("radio zone of dispatcher %s: %zu circles, %zu rectangles", nick.c_str(), user->radio_zone.circles.size(),
-                            user->radio_zone.rectangles.size()));
+        if (changed)
+            impl.note(user->radio_zone.empty() ? trf("radio zone of dispatcher %s: the whole route", nick.c_str())
+                      : user->radio_zone.rectangles.empty()
+                          ? trf("radio zone of dispatcher %s: %zu circles", nick.c_str(), user->radio_zone.circles.size())
+                          : trf("radio zone of dispatcher %s: %zu circles, %zu rectangles", nick.c_str(), user->radio_zone.circles.size(),
+                                user->radio_zone.rectangles.size()));
+        if (station_changed)
+            impl.note(user->station_zone.empty() ? trf("station radio zone of dispatcher %s: as the train radio's", nick.c_str())
+                                                 : trf("station radio zone of dispatcher %s: %zu circles, %zu rectangles", nick.c_str(),
+                                                       user->station_zone.circles.size(), user->station_zone.rectangles.size()));
         send_radio_zones();
         return;
     }
@@ -10825,8 +10850,12 @@ void GameServer::voice_came(User& speaker, net::VoiceFrame frame) {
 
 void GameServer::send_voice(const User& to, const net::VoiceFrame& frame, std::vector<net::VoiceRepeat> before) {
     const bool datagrams = options_.udp_positions && to.udp_token != 0;
+    // The channel's mark only to those who know it (what an older openRTS
+    // gets of the station radio's is heard directly, voice_near).
+    auto sent = frame;
+    if (to.revision < net::v2::station_channel_revision) sent.channel = net::RadioChannel::train;
     net::send_voice(
-        frame, to.revision >= net::v2::voice_repeats_revision, std::move(before),
+        std::move(sent), to.revision >= net::v2::voice_repeats_revision, std::move(before),
         [&](const net::Bytes& body) { return datagrams && transport_.send_datagram(to.connection, framed(P(Package::openrts_voice), body)); },
         [&](const net::Bytes& body) { transport_.send(to.connection, framed(P(Package::openrts_voice), body)); });
 }
@@ -10840,6 +10869,8 @@ void GameServer::relay_voice(User& speaker, net::VoiceFrame frame) {
     frame.place.reset();
     // A dispatcher is nowhere in the world: he talks by radio alone.
     frame.aloud = frame.aloud && !speaker.console;
+    if (frame.aloud) frame.channel = net::RadioChannel::train;
+    const bool station = frame.channel == net::RadioChannel::station;
     const auto before = speaker.voice_said.before(frame.sequence);
     std::uint32_t heard = 0;
     for (auto& [uid, other] : impl.users) {
@@ -10849,7 +10880,7 @@ void GameServer::relay_voice(User& speaker, net::VoiceFrame frame) {
         std::optional<net::VoiceLevel> level;
         std::uint32_t distance = net::voice_no_distance;
         std::optional<net::VoicePlace> place;
-        if (const auto how = how_heard(speaker, other, frame.aloud)) {
+        if (const auto how = how_heard(speaker, other, frame.aloud, frame.channel)) {
             level = how->level;
             distance = how->distance;
             place = how->place;
@@ -10882,7 +10913,7 @@ void GameServer::relay_voice(User& speaker, net::VoiceFrame frame) {
     // Recorded as it came (ServerOptions::voice_records).
     if (impl.recorder.on()) {
         if (const auto failed = impl.recorder.frame(speaker.id, speaker.nick, speaker.console, frame.aloud, frame.sequence, frame.last,
-                                                    frame.opus, impl.now, time_, heard, speaker.voice_talk, frame.restored);
+                                                    frame.opus, impl.now, time_, heard, speaker.voice_talk, frame.restored, station);
             !failed.empty())
             impl.note(failed);
     }
@@ -10891,7 +10922,7 @@ void GameServer::relay_voice(User& speaker, net::VoiceFrame frame) {
     speaker.talk_heard = (std::max)(speaker.talk_heard, heard);
     if (frame.last) {
         impl.note(trf("voice: %s talked %.1f s, heard by %u", utf8(speaker.nick).c_str(), speaker.talk_frames * 0.02,
-                      static_cast<unsigned>(speaker.talk_heard)));
+                      static_cast<unsigned>(speaker.talk_heard)) + (station ? tr(", the station channel") : ""));
         speaker.talk_frames = speaker.talk_heard = 0;
     }
 }
@@ -10941,26 +10972,30 @@ void GameServer::relay_selector_voice(User& speaker, net::VoiceFrame frame) {
     }
 }
 
-std::optional<GameServer::HowHeard> GameServer::how_heard(const User& speaker, const User& listener, const bool aloud) const {
+std::optional<GameServer::HowHeard> GameServer::how_heard(const User& speaker, const User& listener, const bool aloud,
+                                                          const net::RadioChannel channel) const {
     // The dispatcher hears and is heard everywhere alike (by radio; a talk
     // aloud does not reach him), within his radio zone alone (his
-    // console's, none: everywhere); two dispatchers hear each other
-    // everywhere.
+    // console's, none: everywhere; the station radio's its own); two
+    // dispatchers hear each other everywhere, on the station radio's
+    // channel where their zones of it meet.
     if (speaker.console || listener.console) {
-        if (aloud) return std::nullopt;
-        if (!(speaker.console && listener.console)) {
-            const auto& dispatcher = speaker.console ? speaker : listener;
+        if (aloud || !listener.on(channel)) return std::nullopt;
+        if (speaker.console && listener.console) {
+            if (channel == net::RadioChannel::station && !net::radio_zones_touch(speaker.zone_of(channel), listener.zone_of(channel))) return std::nullopt;
+        } else {
+            const auto& zone = (speaker.console ? speaker : listener).zone_of(channel);
             const auto& player = speaker.console ? listener : speaker;
-            if (!dispatcher.radio_zone.empty()) {
+            if (!zone.empty()) {
                 const auto at = player.place();
-                if (!at || !net::in_radio_zone(dispatcher.radio_zone, at->tile_x, at->tile_z, at->x, at->z)) return std::nullopt;
+                if (!at || !net::in_radio_zone(zone, at->tile_x, at->tile_z, at->x, at->z)) return std::nullopt;
             }
         }
         return HowHeard{.level = net::dispatcher_voice_level()};
     }
     // Two players by the distance between their places (player_pos): near
-    // (aloud: within its reach) directly, from the speaker's place, else by
-    // radio.
+    // (aloud: within its reach) directly, from the speaker's place, whatever
+    // channel each is on, else by radio on the speaker's.
     const auto from = speaker.where();
     const auto to = listener.where();
     if (!from || !to) return std::nullopt;
@@ -10974,8 +11009,8 @@ std::optional<GameServer::HowHeard> GameServer::how_heard(const User& speaker, c
             return how;
         }
     }
-    if (aloud) return std::nullopt;
-    const auto level = net::voice_level(d);
+    if (aloud || !listener.on(channel)) return std::nullopt;
+    const auto level = net::voice_level(d, net::radio_reach(channel));
     if (!level) return std::nullopt;
     how.level = *level;
     return how;
@@ -10985,11 +11020,12 @@ void GameServer::relay_radio_call(User& caller, const net::ByteView body) {
     auto& impl = *impl_;
     using net::v2::MessageType;
     const auto call = net::v2::decode_radio_call(body);
-    // A player in the game or a dispatcher; the train radio's channel alone
-    // so far. Not by the voice's setting: a call is no voice (a server whose
-    // players talk elsewhere still shows them who calls).
+    // A player in the game or a dispatcher; the train radio's channel or the
+    // station radio's. Not by the voice's setting: a call is no voice (a
+    // server whose players talk elsewhere still shows them who calls).
     if (!call || !caller.connection || !(caller.console || (caller.playing && caller.hears()))) return;
-    if (call->channel != net::v2::RadioChannel::train) return;
+    const bool station = call->channel == net::RadioChannel::station;
+    if (call->channel != net::RadioChannel::train && !(station && caller.revision >= net::v2::station_channel_revision)) return;
     // Not a beeper: one call in radio_call_interval s a caller, the rest dropped.
     if (impl.now - caller.call_at < net::v2::radio_call_interval) return;
     caller.call_at = impl.now;
@@ -11008,12 +11044,14 @@ void GameServer::relay_radio_call(User& caller, const net::ByteView body) {
         }
     }
     // To those who would hear his voice by radio now (a v2 connection's:
-    // the message is v2's), each with how he hears it.
+    // the message is v2's), each with how they hear it: on that channel, next
+    // to the caller too (a call is the radio's own sound, not heard through the cab).
     std::uint32_t heard = 0;
     for (auto& [uid, other] : impl.users) {
         if (uid == caller.id || !other.connection || !other.v2 || !other.hears() || !(other.console || other.playing)) continue;
         if (!out.to.empty() && utf8(other.nick) != out.to) continue;
-        const auto how = how_heard(caller, other, false);
+        if (!other.on(call->channel)) continue;
+        const auto how = how_heard(caller, other, false, call->channel);
         if (!how) continue;
         auto sent = out;
         sent.gain = how->level.gain;
@@ -11027,17 +11065,18 @@ void GameServer::relay_radio_call(User& caller, const net::ByteView body) {
     echo.heard = heard;
     transport_.send_message(caller.connection, static_cast<std::uint32_t>(MessageType::radio_call), net::v2::encode(echo));
     const auto nick = utf8(caller.nick);
-    if (caller.console) impl.note(trf("radio call: dispatcher %s, heard by %u", nick.c_str(), static_cast<unsigned>(heard)));
+    const std::string on = station ? tr(", the station channel") : "";
+    if (caller.console) impl.note(trf("radio call: dispatcher %s, heard by %u", nick.c_str(), static_cast<unsigned>(heard)) + on);
     else if (out.train != 0)
-        impl.note(trf("radio call: %s from train %s, heard by %u", nick.c_str(), impl.train_label(out.train).c_str(), static_cast<unsigned>(heard)));
-    else impl.note(trf("radio call: %s, heard by %u", nick.c_str(), static_cast<unsigned>(heard)));
+        impl.note(trf("radio call: %s from train %s, heard by %u", nick.c_str(), impl.train_label(out.train).c_str(), static_cast<unsigned>(heard)) + on);
+    else impl.note(trf("radio call: %s, heard by %u", nick.c_str(), static_cast<unsigned>(heard)) + on);
 }
 
 void GameServer::send_radio_zones(const User* to) {
     auto& impl = *impl_;
     std::vector<net::DispatcherZone> zones;
     for (const auto& [_, user] : impl.users)
-        if (user.console && user.connection) zones.push_back({.nick = user.nick, .zone = user.radio_zone});
+        if (user.console && user.connection) zones.push_back({.nick = user.nick, .zone = user.radio_zone, .station = user.station_zone});
     const auto bytes = framed(P(Package::openrts_radio_zones), net::encode_radio_zones(zones));
     if (to) {
         if (to->connection) transport_.send(to->connection, bytes);

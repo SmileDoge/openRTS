@@ -4477,7 +4477,7 @@ bool draw_form(StartForm& form) {
     ImGui::EndDisabled();
     ImGui::TextDisabled("%s", tr("The fast positions by UDP on the same port number where it gets through (open the UDP port too), else by TCP."));
     ImGui::Checkbox(tr("Voice between players and dispatchers"), &form.voice);
-    ImGui::TextDisabled("%s", form.voice ? tr("Players hear each other within 10 km, quieter farther off; the dispatcher everywhere.")
+    ImGui::TextDisabled("%s", form.voice ? tr("Players hear each other within 10 km (on the station channel, 4 km), quieter farther off; the dispatcher everywhere.")
                                          : tr("No voice: the text chat alone."));
     ImGui::BeginDisabled(!form.voice);
     ImGui::Checkbox(tr("Record the voice"), &form.record_voice);

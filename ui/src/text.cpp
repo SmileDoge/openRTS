@@ -450,6 +450,28 @@ const std::unordered_map<std::string_view, const char*>& russian() {
          "Tab — написать; Enter — всем; /л <ник> <текст> — одному игроку."},
         {"On the radio (hold)", "По радио (держать)"},
         {"Aloud (hold)", "Вслух (держать)"},
+        // The radio's channels (chat_window.cpp, 2026-12-31).
+        {"Channel: train (Shift+Del)", "Канал: поездной (Shift+Del)"},
+        {"Channel: STATION (Shift+Del)", "Канал: СТАНЦИОННЫЙ (Shift+Del)"},
+        {"Channel: train (old server)", "Канал: поездной (старый сервер)"},
+        {"Channel: train (protocol 1)", "Канал: поездной (протокол 1)"},
+        {"This server has no station channel: you are on the train channel.",
+         "На этом сервере нет станционного канала: вы на поездном."},
+        {"ON THE AIR: the train channel", "В ЭФИРЕ: поездной канал"},
+        {"ON THE AIR: the station channel", "В ЭФИРЕ: станционный канал"},
+        {"[station] ", "[станционный] "},
+        {"[train] ", "[поездной] "},
+        {"(station channel)", "(станционный канал)"},
+        {"(train channel)", "(поездной канал)"},
+        {"Nobody in your station radio zone now.", "В вашей зоне станционной радиосвязи сейчас никого."},
+        {"In your station radio zone (%zu): %s", "В вашей зоне станционной радиосвязи (%zu): %s"},
+        {"This server has no station channel: the train channel alone.", "На этом сервере нет станционного канала: только поездной."},
+        {"Hear the train channel", "Слышать поездной канал"},
+        {"Hear the station channel", "Слышать станционный канал"},
+        {"volume %d%%", "громкость %d%%"},
+        {"Hear both radio channels, the train and the station one", "Слышать оба канала радио: поездной и станционный"},
+        {"the radio's channel: train or station (shunting) one, for your talks and calls",
+         "канал радио: поездной или станционный (маневровый), для ваших разговоров и вызовов"},
         // The radio call (chat_window.cpp, radio_call.cpp, 2026-12-13).
         {"Radio call", "Вызов"},
         {"Radio call (%s)", "Вызов (%s)"},
@@ -533,10 +555,10 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"The mouse's forward side button", "Боковая кнопка мыши «вперёд»"},
         {"Right Ctrl", "Правый Ctrl"},
         {"As the train radio: its band, hiss and squelch", "Как поездная радиостанция: её полоса, шипение и шумоподавитель"},
-        {"Players hear each other within 10 km: full near, a fifth at 10 km, with more hiss farther off. The dispatcher is heard "
+        {"Players hear each other within 10 km, on the station channel within 4 km: full near, a fifth at the edge, with more hiss farther off. The dispatcher is heard "
          "everywhere at 70 percent and hears so. At most 5 talks at once. The microphone opens at the first talk; nothing is sent "
          "but while a key is held.",
-         "Игроки слышат друг друга до 10 км: рядом в полную громкость, на 10 км — в пятую часть, и чем дальше, тем больше шипения. "
+         "Игроки слышат друг друга до 10 км, на станционном канале — до 4 км: рядом в полную громкость, на краю — в пятую часть, и чем дальше, тем больше шипения. "
          "Диспетчера слышно везде на 70 процентов громкости, и он слышит так же. Одновременно — не больше 5 разговоров. Микрофон открывается при "
          "первом разговоре; передаётся только пока держите кнопку."},
         {"no driver", "без машиниста"},
@@ -1413,8 +1435,8 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"Without it the players' Discord profiles show no \"Join\".", "Без неё в профилях Discord игроков нет «Присоединиться»."},
         {"Positions by UDP (experimental)", "Позиции по UDP (эксперимент)"},
         {"Voice between players and dispatchers", "Голосовая связь игроков и диспетчеров"},
-        {"Players hear each other within 10 km, quieter farther off; the dispatcher everywhere.",
-         "Игроки слышат друг друга до 10 км, чем дальше, тем тише; диспетчера — везде."},
+        {"Players hear each other within 10 km (on the station channel, 4 km), quieter farther off; the dispatcher everywhere.",
+         "Игроки слышат друг друга до 10 км (на станционном канале — до 4 км), чем дальше, тем тише; диспетчера — везде."},
         {"No voice: the text chat alone.", "Без голоса: только текстовый чат."},
         {"Record the voice", "Записывать голосовую связь"},
         {"Each talk an .opus file in voice_records in the server's folder, with a table of the talks' times (talks.csv); the players are told it is recorded.",

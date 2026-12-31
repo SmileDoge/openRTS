@@ -7153,7 +7153,7 @@ void selector_voice() {
 // hear the caller on the radio, each told how, filled in by the server
 // whatever the client wrote; back to the caller with how many it reached;
 // one in net::v2::radio_call_interval s; the dispatcher within his radio
-// zone; to one nick alone; another channel dropped.
+// zone; to one nick alone; a channel not known dropped.
 void radio_call() {
     namespace v2 = net::v2;
     using v2::MessageType;
@@ -7257,17 +7257,267 @@ void radio_call() {
               "radio call: Carol outside the zone and 12 km from Bob: nobody, told so");
     }
 
-    // To one nick: the dispatcher alone; another channel: nothing, its
-    // interval not taken.
+    // To one nick: the dispatcher alone; a channel not known: nothing, its
+    // interval not taken (the station radio's: station_channel).
     game.tick(now += 4.5);
     call(1, {.channel = static_cast<v2::RadioChannel>(5)});
-    check(calls(1).empty() && calls(2).empty() && calls(4).empty(), "radio call: another channel dropped");
+    check(calls(1).empty() && calls(2).empty() && calls(4).empty(), "radio call: a channel not known dropped");
     call(1, {.to = "DSP"});
     {
         const auto dsp = calls(4);
         const auto echo = calls(1);
         check(dsp.size() == 1 && dsp[0].to == "DSP" && calls(2).empty() && echo.size() == 1 && echo[0].heard == 1,
               "radio call: to the dispatcher alone");
+    }
+}
+
+// The station radio's channel (2026-12-31, protocol v2's revision 8): who
+// hears a talk and a call on each, by the channels each client hears, the
+// distance and the dispatchers' zones of each channel; v0.81.0's clients
+// (revision 7) among them as before: on the train radio's alone, without a
+// bit or a message of the other; and a server of revision 7, where all is
+// the train radio's.
+void station_channel() {
+    namespace v2 = net::v2;
+    using v2::MessageType;
+    using net::RadioChannel;
+    auto network = switch_track();
+    const auto folder = std::filesystem::temp_directory_path() /
+                        ("openrts-station-records-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    {
+        Recorder rec;
+        server::ServerOptions options;
+        options.route_id = "testroute";
+        options.description = server::game_description("TestRoute", 1);
+        options.protocol = 2;
+        options.consoles = true;
+        options.voice_records = folder;
+        server::GameServer game(rec, options, *network, nullptr);
+        double now = 0.0;
+        game.tick(now);
+        const auto type = [](const MessageType m) { return static_cast<std::uint32_t>(m); };
+        const auto place = [&](const server::ConnectionId c, const std::int16_t tile_x, const float x) {
+            net::PlayerPosition p;
+            p.tile_x = tile_x;
+            p.x = x;
+            p.z = 50.0f;
+            game.received(c, P(Package::player_pos), net::encode_player_pos(p));
+        };
+        constexpr std::uint32_t old = 7; // v0.81.0's
+        const auto join = [&](const server::ConnectionId c, const std::string& nick, const std::int16_t tile_x, const float x, const std::uint32_t newest) {
+            game.connected(c, "127.0.0.1:" + std::to_string(c));
+            game.received_message(c, type(MessageType::hello), v2::encode(v2::Hello{.newest = newest, .program = "test", .nick = nick}));
+            game.received(c, P(Package::openrts_hello), net::encode_openrts_hello(net::openrts_player_features));
+            game.received(c, P(Package::snapshot), {});
+            place(c, tile_x, x);
+        };
+        const auto console = [&](const server::ConnectionId c, const std::string& nick, const std::uint32_t newest) {
+            game.connected(c, "127.0.0.1:" + std::to_string(c));
+            game.received_message(c, type(MessageType::hello), v2::encode(v2::Hello{.newest = newest, .program = "test", .nick = nick, .role = v2::Role::console}));
+        };
+        const auto hears = [&](const server::ConnectionId c, const std::uint32_t channels) {
+            game.received_message(c, type(MessageType::radio_channels), v2::encode(v2::RadioChannels{.heard = channels}));
+        };
+        enum : server::ConnectionId { ann = 1, bob, cy, old_player, old_near, west, east, old_console, everyone_end };
+        const auto clear = [&] {
+            for (server::ConnectionId c = ann; c != everyone_end; ++c) {
+                take(rec, c);
+                rec.messages[c].clear();
+            }
+        };
+        // The frames each got of a talk of `who`'s, a frame and its end.
+        struct Got {
+            std::map<server::ConnectionId, net::VoiceFrame> frames;
+            std::map<server::ConnectionId, net::Bytes> raw;
+            [[nodiscard]] std::set<server::ConnectionId> who() const {
+                std::set<server::ConnectionId> out;
+                for (const auto& [c, _] : frames) out.insert(c);
+                return out;
+            }
+        };
+        const auto talk = [&](const server::ConnectionId who, const RadioChannel channel, const bool aloud = false) {
+            clear();
+            game.received(who, P(Package::openrts_voice), net::encode_voice({.sequence = 0, .aloud = aloud, .channel = channel, .opus = net::Bytes{0x7B, 1}}));
+            Got got;
+            for (server::ConnectionId c = ann; c != everyone_end; ++c) {
+                for (const auto& g : take(rec, c)) {
+                    if (g.id != P(Package::openrts_voice)) continue;
+                    if (const auto f = net::decode_voice(g.body); f && !f->last) {
+                        got.frames[c] = *f;
+                        got.raw[c] = g.body;
+                    }
+                }
+            }
+            game.received(who, P(Package::openrts_voice), net::encode_voice({.sequence = 1, .last = true, .aloud = aloud, .channel = channel}));
+            clear();
+            return got;
+        };
+        using Who = std::set<server::ConnectionId>;
+        constexpr auto train = RadioChannel::train, station = RadioChannel::station;
+        join(ann, "Ann", 0, 10.0f, v2::revision);
+        join(bob, "Bob", 1, 10.0f, v2::revision);      // 2 km from Ann
+        join(cy, "Cy", 3, 10.0f, v2::revision);        // 6 km from Ann, 4 km from Bob
+        join(old_player, "Old", 1, 120.0f, old);       // 2 km from Ann, 110 m from Bob
+        join(old_near, "Near", 0, 15.0f, old);         // 5 m from Ann
+        console(west, "West", v2::revision);
+        console(east, "East", v2::revision);
+        console(old_console, "OldD", old);
+        // Nobody has said what they hear: the train radio's, everyone's.
+        check(talk(ann, train).who() == Who{bob, cy, old_player, old_near, west, east, old_console}, "station channel: a talk on the train radio's as before");
+        check(talk(ann, station).who() == Who{old_near}, "station channel: nobody hears it who has not said so, but one next to the speaker");
+
+        for (const auto c : {ann, bob, cy}) hears(c, 2);
+        for (const auto c : {west, east}) hears(c, 3);
+        // An older client cannot say so: the message is not taken from it.
+        hears(old_player, 3);
+        hears(old_console, 3);
+        {
+            const auto got = talk(ann, station);
+            check(got.who() == Who{bob, old_near, west, east}, "station channel: Bob 2 km off, both consoles; not Cy 6 km off nor v0.81.0's");
+            if (got.frames.contains(bob) && got.frames.contains(west)) {
+                const auto& b = got.frames.at(bob);
+                check(b.channel == station && b.distance == 2048 && std::abs(b.gain - 0.59f) < 0.01f && std::abs(b.signal - 0.488f) < 0.01f,
+                      "station channel: Bob told the channel, 2048 m, fading over 4 km");
+                check(got.frames.at(west).channel == station && std::abs(got.frames.at(west).gain - 0.7f) < 0.01f, "station channel: the dispatcher at 70%, the channel told");
+            }
+            if (got.frames.contains(old_near)) {
+                const auto& n = got.frames.at(old_near);
+                check(n.place && n.channel == train && (got.raw.at(old_near)[6] & 32) == 0, "station channel: v0.81.0's next to the speaker hears the voice directly, without the bit");
+            }
+        }
+        {
+            const auto got = talk(ann, train);
+            check(got.who() == Who{old_player, old_near, west, east, old_console}, "station channel: on the train radio's those on the station radio's do not hear");
+            bool plain = true;
+            for (const auto& [c, raw] : got.raw) plain = plain && (raw[6] & 32) == 0;
+            check(plain, "station channel: no bit in a talk on the train radio's");
+        }
+        // A bit from an older client means nothing: its talk is the train radio's.
+        check(talk(old_player, station).who() == Who{old_near, west, east, old_console}, "station channel: v0.81.0's talks are on the train radio's");
+        check(talk(old_player, station).frames[west].channel == train, "station channel: v0.81.0's talk told as the train radio's");
+        // Aloud: by the distance alone.
+        check(talk(ann, station, true).who() == Who{old_near} && talk(ann, station, true).frames[old_near].aloud, "station channel: aloud as before");
+        // Both heard; none heard.
+        hears(bob, 3);
+        check(talk(ann, train).who().contains(bob) && talk(ann, station).who().contains(bob), "station channel: both heard when so said");
+        hears(west, 0);
+        check(!talk(ann, train).who().contains(west) && !talk(ann, station).who().contains(west), "station channel: a console with both off hears none");
+        hears(west, 3);
+
+        // The dispatchers' zones: West's station radio zone a circle of 3 km
+        // round Ann, East's 40 tiles off; the train radio's both the whole route.
+        const auto circle = [](const std::int16_t tile_x, const float radius) {
+            return net::RadioZone{.circles = {{.tile_x = tile_x, .tile_z = 0, .x = 10.0f, .z = 50.0f, .radius = radius}}};
+        };
+        clear();
+        game.received(west, P(Package::openrts_radio_zone), net::encode_radio_zone({}, circle(0, 3000.0f)));
+        {
+            std::optional<std::vector<net::DispatcherZone>> told;
+            for (const auto& g : take(rec, east))
+                if (g.id == P(Package::openrts_radio_zones)) told = net::decode_radio_zones(g.body);
+            const auto of_west = told ? std::find_if(told->begin(), told->end(), [](const auto& d) { return d.nick == u"West"; }) : decltype(told->begin()){};
+            check(told && of_west != told->end() && of_west->zone.empty() && of_west->station == circle(0, 3000.0f), "station channel: the consoles told West's station radio zone");
+        }
+        game.received(east, P(Package::openrts_radio_zone), net::encode_radio_zone({}, circle(40, 3000.0f)));
+        check(talk(ann, station).who() == Who{bob, old_near, west}, "station channel: Ann in West's station radio zone, not in East's");
+        check(talk(ann, train).who().contains(east), "station channel: the train radio's zone is another: East hears there");
+        check(talk(west, station).who() == Who{ann, bob}, "station channel: West heard in the zone by those on the channel, Cy outside it and East apart not");
+        check(talk(west, train).who() == Who{bob, old_player, old_near, east, old_console}, "station channel: West on the train radio's as before, East too");
+        // None drawn: as the train radio's.
+        game.received(east, P(Package::openrts_radio_zone), net::encode_radio_zone(circle(0, 5000.0f)));
+        check(talk(west, station).who().contains(east) && talk(east, station).who() == Who{ann, bob, west}, "station channel: no zone of its own: as the train radio's, the two meet");
+        // v0.81.0's console: its zone as before, for the train radio's.
+        game.received(old_console, P(Package::openrts_radio_zone), net::encode_radio_zone(circle(3, 1000.0f)));
+        hears(cy, 1);
+        check(talk(old_console, train).who() == Who{cy, west, east}, "station channel: v0.81.0's console within its zone");
+        hears(cy, 2);
+
+        // The radio call on it: to those on it alone, the channel written.
+        const auto calls = [&](const server::ConnectionId c) {
+            std::vector<v2::RadioCall> got;
+            for (const auto& m : rec.messages[c])
+                if (m.type == type(MessageType::radio_call))
+                    if (auto call = v2::decode_radio_call(m.body)) got.push_back(*call);
+            rec.messages[c].clear();
+            return got;
+        };
+        clear();
+        game.received_message(ann, type(MessageType::radio_call), v2::encode(v2::RadioCall{.channel = station}));
+        {
+            const auto b = calls(bob), w = calls(west), e = calls(east), echo = calls(ann);
+            check(b.size() == 1 && b[0].channel == station && b[0].nick == "Ann" && b[0].distance == 2048 && w.size() == 1 && w[0].channel == station && e.size() == 1,
+                  "station channel: a call on it, the channel told");
+            check(echo.size() == 1 && echo[0].echo && echo[0].channel == station && echo[0].heard == 3, "station channel: and back, with how many heard it");
+            check(calls(cy).empty() && calls(old_player).empty() && calls(old_near).empty() && calls(old_console).empty(),
+                  "station channel: a call on it not to Cy too far off nor to v0.81.0's, one next to the caller too");
+        }
+        game.received_message(old_player, type(MessageType::radio_call), v2::encode(v2::RadioCall{.channel = station}));
+        check(calls(old_player).empty() && calls(west).empty(), "station channel: a call on it from an older openRTS dropped");
+        game.received_message(old_player, type(MessageType::radio_call), v2::encode(v2::RadioCall{}));
+        check(calls(old_near).size() == 1 && calls(west).size() == 1 && calls(bob).size() == 1 && calls(ann).empty(),
+              "station channel: v0.81.0's call on the train radio's, to those who hear that one");
+        // Who comes again starts on the train radio's.
+        game.closed(bob);
+        join(bob, "Bob", 1, 10.0f, v2::revision);
+        check(!talk(ann, station).who().contains(bob) && talk(ann, train).who().contains(bob), "station channel: a new connection hears the train radio's till it says more");
+        game.tick(now += 2.0);
+    }
+    // The records: a talk on the station radio's named so in the table and in its file.
+    {
+        std::ifstream in(folder / "talks.csv", std::ios::binary);
+        std::string line, file;
+        int stations = 0, trains = 0;
+        while (std::getline(in, line)) {
+            if (line.find(";Ann;") == std::string::npos) continue;
+            if (line.find(";by the station radio;") != std::string::npos) {
+                ++stations;
+                std::vector<std::string> cells;
+                std::istringstream row(line);
+                for (std::string cell; std::getline(row, cell, ';');) cells.push_back(cell);
+                if (cells.size() > 10) file = cells[10];
+            }
+            if (line.find(";by radio;") != std::string::npos) ++trains;
+        }
+        check(stations > 0 && trains > 0, "station channel: the talks' table names the channel");
+        std::ifstream record(folder / file, std::ios::binary);
+        const std::string bytes((std::istreambuf_iterator<char>(record)), std::istreambuf_iterator<char>());
+        check(bytes.find("OPENRTS_CHANNEL=station") != std::string::npos, "station channel: the record's tag");
+    }
+    std::error_code gone;
+    std::filesystem::remove_all(folder, gone);
+    // A server of revision 7 (v0.81.0's): the newest client gets that
+    // revision, by which it knows there is no such channel and sends nothing
+    // on it; what would come all the same is the train radio's.
+    {
+        Recorder rec;
+        server::ServerOptions options;
+        options.route_id = "testroute";
+        options.description = server::game_description("TestRoute", 1);
+        options.protocol = 2;
+        options.newest_revision = 7;
+        server::GameServer game(rec, options, *network, nullptr);
+        game.tick(0.0);
+        std::vector<std::uint32_t> agreed;
+        for (const server::ConnectionId c : {1, 2}) {
+            game.connected(c, "127.0.0.1:" + std::to_string(c));
+            game.received_message(c, static_cast<std::uint32_t>(MessageType::hello), v2::encode(v2::Hello{.program = "test", .nick = c == 1 ? "Ann" : "Bob"}));
+            for (const auto& m : rec.messages[c])
+                if (m.type == static_cast<std::uint32_t>(MessageType::welcome))
+                    if (const auto w = v2::decode_welcome(m.body)) agreed.push_back(w->revision);
+            game.received(c, P(Package::openrts_hello), net::encode_openrts_hello(net::openrts_player_features));
+            game.received(c, P(Package::snapshot), {});
+            net::PlayerPosition p;
+            p.x = c == 1 ? 10.0f : 500.0f;
+            game.received(c, P(Package::player_pos), net::encode_player_pos(p));
+        }
+        check(agreed == std::vector<std::uint32_t>{7, 7} && 7 < v2::station_channel_revision, "station channel: an older server's revision told to a new client");
+        game.received_message(2, static_cast<std::uint32_t>(MessageType::radio_channels), v2::encode(v2::RadioChannels{.heard = 2}));
+        take(rec, 2);
+        game.received(1, P(Package::openrts_voice), net::encode_voice({.sequence = 0, .channel = RadioChannel::station, .opus = net::Bytes{0x7B, 1}}));
+        std::optional<net::VoiceFrame> heard;
+        for (const auto& g : take(rec, 2))
+            if (g.id == P(Package::openrts_voice)) heard = net::decode_voice(g.body);
+        check(heard && heard->channel == RadioChannel::train, "station channel: at revision 7 every talk is the train radio's");
     }
 }
 
@@ -9511,6 +9761,7 @@ int main(int argc, char** argv) {
     chat_voice();
     selector_voice();
     radio_call();
+    station_channel();
     voice_records();
     coupling_guards();
     chocks_kept();

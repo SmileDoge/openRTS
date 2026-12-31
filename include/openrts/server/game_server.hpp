@@ -1346,13 +1346,16 @@ private:
     // around him; a dispatcher within his radio zone alone, two players by
     // the distance between their places, a near one directly from the
     // speaker's place; none: not at all. The voice's rule, and the radio
-    // call's.
+    // call's. By radio on `channel` (2026-12-31) to those who hear that one:
+    // the station radio's has a shorter reach and the dispatchers' zones of
+    // its own, and two dispatchers hear each other on it where those meet.
     struct HowHeard {
         net::VoiceLevel level;
         std::uint32_t distance = net::voice_no_distance;
         std::optional<net::VoicePlace> place;
     };
-    [[nodiscard]] std::optional<HowHeard> how_heard(const User& speaker, const User& listener, bool aloud) const;
+    [[nodiscard]] std::optional<HowHeard> how_heard(const User& speaker, const User& listener, bool aloud,
+                                                    net::RadioChannel channel = net::RadioChannel::train) const;
     // A radio call (protocol v2's radio_call, net/v2/messages.hpp) from
     // `caller`: to those who would hear his voice by radio, back to him with
     // how many it reached; one every net::v2::radio_call_interval s.

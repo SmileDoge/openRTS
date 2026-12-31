@@ -132,7 +132,8 @@ namespace openrts::viewer {
 namespace {
 
 // The dispatcher's radio zone as the console keeps it for a route
-// (viewer_state.ini's "console_radio_zone"): the route's folder, a tab, then
+// (viewer_state.ini's "console_radio_zone"; the station radio's in
+// "console_station_zone"): the route's folder, a tab, then
 // its circles and rectangles (net::radio_zone_text, 2026-12-21: an older
 // game reads the circles of it and skips the rectangles).
 std::string radio_zone_text(const std::string& route, const net::RadioZone& zone) {
@@ -970,14 +971,20 @@ public:
                             const auto route = core::fold_case(std::string(route_.filename()));
                             if (const auto kept = radio_zone_of(route, remembered("console_radio_zone").value_or("")); kept && !kept->empty())
                                 net_->send_radio_zone(*kept);
+                            // The station radio's own, under a key of its own.
+                            if (const auto kept = radio_zone_of(route, remembered("console_station_zone").value_or("")); kept && !kept->empty())
+                                net_->send_radio_zone(*kept, net::RadioChannel::station);
                             track_control_->set_radio_zone_actions(
-                                [net = net_.get()] { return net->radio_zone(); },
-                                [net = net_.get(), route](const net::RadioZone& zone) {
-                                    net->send_radio_zone(zone);
-                                    remember("console_radio_zone", radio_zone_text(route, zone));
+                                [net = net_.get()](const net::RadioChannel channel) {
+                                    return channel == net::RadioChannel::station ? net->station_zone() : net->radio_zone();
+                                },
+                                [net = net_.get(), route](const net::RadioZone& zone, const net::RadioChannel channel) {
+                                    net->send_radio_zone(zone, channel);
+                                    remember(channel == net::RadioChannel::station ? "console_station_zone" : "console_radio_zone",
+                                             radio_zone_text(route, zone));
                                 },
                                 [net = net_.get()] { return net->radio_zones(); },
-                                [net = net_.get()] { return net->radio_rectangles(); });
+                                [net = net_.get()] { return net->radio_rectangles(); }, [net = net_.get()] { return net->station_channel(); });
                         }
                     }
                 } else {
@@ -3595,7 +3602,7 @@ public:
             // The radio calls the chat heard: notices too, a click on one
             // the map to the caller's train.
             for (const auto& c : chat_.take_calls())
-                console_panel_.radio_call(radio_caller_text(c), c.train != 0 ? net_->view_train(c.train) : 0);
+                console_panel_.radio_call(radio_caller_text(c, net_->station_channel()), c.train != 0 ? net_->view_train(c.train) : 0);
             console_panel_.notices(track_control_.get(), signals_ ? signals_->system() : nullptr, train_.get());
         }
         if (net_ && !net_->console() && train_) {

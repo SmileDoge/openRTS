@@ -588,7 +588,7 @@ constexpr TextPair texts[] = {
     {"the speed recorder tape", "лента скоростемера"},
     {"the chat", "чат"},
     {"talk on the radio (when it is the chosen key)", "разговор по радио (если выбрана эта клавиша)"},
-    {"a call on the radio", "вызов по радио"},
+    {"a call on the radio; with Shift: the radio's channel", "вызов по радио; с Shift — канал радио"},
     {"a call on the radio; in VR: the view centred", "вызов по радио; в VR — вид по центру"},
     {"Back to the mod's key", "Вернуть клавишу мода"},
     {"Give it another key", "Назначить другую клавишу"},

@@ -20,8 +20,9 @@ namespace openrts::viewer {
 
 // Who calls, as the chat and the console's notices show it: "Calling:
 // Ivan, train 2104" (its number, its name after it or alone), "Calling:
-// dispatcher D", "Calling: Ivan" (on foot).
-[[nodiscard]] std::string radio_caller_text(const net::v2::RadioCall& call);
+// dispatcher D", "Calling: Ivan" (on foot); with `channel` (a server with
+// the station radio's) the channel it came on after it.
+[[nodiscard]] std::string radio_caller_text(const net::v2::RadioCall& call, bool channel = false);
 
 // 1400 Hz for 0.5 s, then 900 Hz for 0.4 s, soft edges (the content's
 // call's two tones, shorter).

@@ -55,6 +55,11 @@ What the dispatcher does at the console:
   dispatchers are not heard by default ("Hear the other dispatchers").
   An older server takes a rectangle as a few circles round it (the menu
   says so).
+- **The station channel:** shunting has a radio channel of its own. You
+  hear both; the "Channel: …" button beside "On the radio" (or Shift+Delete)
+  chooses the one you talk on. Each has a switch and a volume in "Voice
+  settings". Its zone is drawn apart: right click → "Station radio zone"
+  (blue on the map); not drawn, it is as the train radio's.
 
 ## The АРМ ДСП / ДНЦ and the trainer
 

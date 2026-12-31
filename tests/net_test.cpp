@@ -973,6 +973,94 @@ void chat_and_voice() {
         check(list_older && !rectangles && (*list_older)[0].zone.circles.size() == old_count && (*list_older)[0].zone.rectangles.empty(),
               "an older console reads the circles that stand for the rectangles; an older server's list: no rectangles");
     }
+    // The station radio's channel (2026-12-31): a talk's bit 5, nothing else
+    // of its bytes; one aloud or on the selector has no channel.
+    {
+        const VoiceFrame train{.sequence = 5, .opus = Bytes{1, 2, 3}};
+        auto shunting = train;
+        shunting.channel = RadioChannel::station;
+        const auto a = encode_voice(train), b = encode_voice(shunting);
+        // The train radio's as v0.81.0 wrote it, byte for byte.
+        const Bytes as_before{0, 0, 0, 0, 5, 0, 0, 0, 0, 255, 255, 0xFF, 0xFF, 0xFF, 0xFF, 3, 0, 1, 2, 3};
+        check(a == as_before, "voice: a talk on the train radio's channel is the bytes it was");
+        auto marked = a;
+        marked[6] |= 32;
+        check(b == marked, "voice: the station radio's channel is bit 5 of the flags alone");
+        const auto a_back = decode_voice(a), b_back = decode_voice(b);
+        check(a_back && a_back->channel == RadioChannel::train && b_back && b_back->channel == RadioChannel::station && b_back->opus == train.opus,
+              "voice: the channel there and back");
+        auto aloud = shunting, selector = shunting;
+        aloud.aloud = true;
+        selector.selector = true;
+        check(encode_voice(aloud)[6] == 4 && encode_voice(selector)[6] == 16, "voice: aloud and on the selector no channel");
+        auto forged = encode_voice(aloud);
+        forged[6] |= 32;
+        const auto forged_back = decode_voice(forged);
+        check(forged_back && forged_back->aloud && forged_back->channel == RadioChannel::train, "voice: a channel's bit of a talk aloud left");
+        const auto beside = voice_level(0.0, voice_station_reach), edge = voice_level(4000.0, voice_station_reach);
+        check(radio_reach(RadioChannel::train) == voice_reach && radio_reach(RadioChannel::station) == 4000.0 && beside && beside->gain == 1.0f && edge &&
+                  std::abs(edge->gain - voice_far_gain) < 1e-5f && !voice_level(4000.5, voice_station_reach),
+              "voice: the station radio's reach is 4 km, a fifth at its edge");
+    }
+    // The station radio's zone: a second set of shapes after what v0.81.0
+    // reads, whose bytes stay as they were; none drawn, no such part.
+    {
+        const RadioRectangle yard{.tile_x = 1, .tile_z = -1, .x = 100.0f, .z = -50.0f, .length = 3000.0f, .width = 600.0f, .angle = 15.0f};
+        const RadioZone line{.circles = {{.tile_x = 0, .tile_z = 0, .x = 0.0f, .z = 0.0f, .radius = 9000.0f}}, .rectangles = {turned}};
+        const RadioZone station{.circles = {{.tile_x = 1, .tile_z = 0, .x = 1.0f, .z = 2.0f, .radius = 1500.0f}}, .rectangles = {yard}};
+        const auto alone = encode_radio_zone(line), both = encode_radio_zone(line, station);
+        RadioZone got;
+        const auto back = decode_radio_zone(both, &got);
+        check(back && *back == line && got == station, "a train and a station radio zone round trip");
+        check(both.size() > alone.size() && std::equal(alone.begin(), alone.end(), both.begin()), "the station radio's zone goes after all that an older server reads");
+        got = station;
+        const auto older = decode_radio_zone(alone, &got);
+        check(older && *older == line && got.empty(), "a zone without the station radio's part: none");
+        RadioZone only;
+        const auto nothing = decode_radio_zone(encode_radio_zone({}, station), &only);
+        check(nothing && nothing->empty() && only == station, "a station radio zone with the train radio's whole route");
+        auto later = both;
+        later[alone.size()] = 2;
+        const auto as_later = decode_radio_zone(later, &got);
+        check(as_later && *as_later == line && got.empty(), "a later version of the station radio's part: left");
+        check(!decode_radio_zone(ByteView(both.data(), both.size() - 1), &got), "a broken station radio's part: none");
+        const std::vector<DispatcherZone> list{{.nick = u"ДСП", .zone = line, .station = station}, {.nick = u"ДНЦ", .zone = line}, {.nick = u"Пусто"}};
+        auto plain = list;
+        plain[0].station = {};
+        const auto list_plain = encode_radio_zones(plain), list_bytes = encode_radio_zones(list);
+        bool rectangles = false;
+        const auto list_back = decode_radio_zones(list_bytes, &rectangles);
+        check(list_back && rectangles && list_back->size() == 3 && (*list_back)[0].station == station && (*list_back)[0].zone == line &&
+                  (*list_back)[1].station.empty() && (*list_back)[1].zone == line && (*list_back)[2].station.empty(),
+              "the dispatchers' station radio zones round trip");
+        check(std::equal(list_plain.begin(), list_plain.end(), list_bytes.begin()) && list_bytes.size() > list_plain.size(),
+              "the list: what an older console reads is as it was, the station radio's after it");
+        const auto list_older = decode_radio_zones(list_plain);
+        check(list_older && list_older->size() == 3 && (*list_older)[0].station.empty(), "an older server's list: no station radio zones");
+        check(radio_zone_from_text(radio_zone_text(station)) == station, "a station radio zone kept as text and read back");
+    }
+    // Two zones with a place in common: two dispatchers on the station
+    // radio's channel hear each other.
+    {
+        const auto circle = [](const float x, const float radius) { return RadioZone{.circles = {{.x = x, .radius = radius}}}; };
+        const auto box = [](const float x, const float z, const float length, const float width, const float angle) {
+            return RadioZone{.rectangles = {{.x = x, .z = z, .length = length, .width = width, .angle = angle}}};
+        };
+        check(radio_zones_touch({}, circle(0.0f, 100.0f)) && radio_zones_touch({}, {}), "zones: the whole route meets every one");
+        check(radio_zones_touch(circle(0.0f, 1000.0f), circle(1500.0f, 500.0f)) && !radio_zones_touch(circle(0.0f, 1000.0f), circle(1600.0f, 500.0f)),
+              "zones: two circles");
+        const RadioZone far_tile{.circles = {{.tile_x = 1, .x = -1000.0f, .radius = 500.0f}}};
+        check(radio_zones_touch(circle(0.0f, 600.0f), far_tile) && !radio_zones_touch(circle(0.0f, 500.0f), far_tile), "zones: across a tile's edge");
+        check(radio_zones_touch(box(0.0f, 0.0f, 2000.0f, 200.0f, 0.0f), circle(1200.0f, 250.0f)) &&
+                  !radio_zones_touch(box(0.0f, 0.0f, 2000.0f, 200.0f, 90.0f), circle(1200.0f, 250.0f)) &&
+                  !radio_zones_touch(circle(1200.0f, 250.0f), box(0.0f, 0.0f, 2000.0f, 200.0f, 90.0f)),
+              "zones: a circle and a turned rectangle");
+        // Crosswise with no corner of either in the other; side by side, turned, apart.
+        check(radio_zones_touch(box(0.0f, 0.0f, 2000.0f, 200.0f, 0.0f), box(0.0f, 0.0f, 2000.0f, 200.0f, 90.0f)) &&
+                  !radio_zones_touch(box(0.0f, 0.0f, 2000.0f, 200.0f, 45.0f), box(0.0f, 400.0f, 2000.0f, 200.0f, 45.0f)) &&
+                  radio_zones_touch(box(0.0f, 0.0f, 2000.0f, 200.0f, 45.0f), box(0.0f, 250.0f, 2000.0f, 200.0f, 45.0f)),
+              "zones: two rectangles");
+    }
     // Kept by the console for a route: circles and rectangles as text; an
     // older game's text loads as before; an older game skips the
     // rectangles of a new one ("R" is not a number) and keeps its circles.

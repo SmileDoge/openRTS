@@ -262,7 +262,14 @@ public:
     // taken to). After the event of 2026-12-19 a late answer was said as
     // "the server takes no calls".
     [[nodiscard]] bool server_takes_calls() const;
-    void send_radio_call();
+    void send_radio_call(net::RadioChannel channel = net::RadioChannel::train);
+    // The station radio's channel beside the train radio's (net/voice.hpp,
+    // RadioChannel; 2026-12-31): the server has it (protocol v2's revision 8;
+    // an older one would relay a talk on it as the train radio's: none is
+    // sent it); the channels heard here (a bit each), said to it when they
+    // change.
+    [[nodiscard]] bool station_channel() const noexcept { return connection_ && connection_->revision() >= net::v2::station_channel_revision; }
+    void hear_radio(std::uint32_t channels);
     [[nodiscard]] std::vector<net::v2::RadioCall> take_radio_calls();
     // The script mods' messages and the forms (protocol v2 revision 3,
     // docs/mods-api.md §1.4, §6.8, §6.10): those the server sent since the
@@ -289,9 +296,12 @@ public:
     [[nodiscard]] std::vector<net::ConsoleApproach> take_approaches() { return std::exchange(approaches_, {}); }
     // The dispatcher's radio zone (a console's, net/voice.hpp): his own,
     // sent to the server and kept here, and every dispatcher's as the
-    // server tells (0x45DA).
-    void send_radio_zone(const net::RadioZone& zone);
+    // server tells (0x45DA). The station radio's a zone of its own (none
+    // drawn: as the train radio's), kept here too when the server has no
+    // such channel.
+    void send_radio_zone(const net::RadioZone& zone, net::RadioChannel channel = net::RadioChannel::train);
     [[nodiscard]] const net::RadioZone& radio_zone() const noexcept { return radio_zone_; }
+    [[nodiscard]] const net::RadioZone& station_zone() const noexcept { return station_zone_; }
     [[nodiscard]] const std::vector<net::DispatcherZone>& radio_zones() const noexcept { return radio_zones_; }
     // Whether the server takes rectangles (its list came with them,
     // 2026-12-21); none: no list yet. An older one takes the circles that
@@ -676,7 +686,9 @@ private:
     bool voice_recorded_ = false;
     std::vector<net::ChatMessage> chat_in_;
     std::vector<net::ConsoleApproach> approaches_;
-    net::RadioZone radio_zone_;
+    net::RadioZone radio_zone_, station_zone_;
+    // The channels the server was last told we hear (what it takes till told).
+    std::uint32_t radio_heard_told_ = net::radio_channel_bit(net::RadioChannel::train);
     std::vector<net::DispatcherZone> radio_zones_;
     std::optional<bool> radio_rectangles_;
     std::vector<net::VoiceFrame> voice_in_;

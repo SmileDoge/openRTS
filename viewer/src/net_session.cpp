@@ -176,7 +176,11 @@ void NetSession::restart(std::shared_ptr<net::RtsConnection> connection, net::Sn
     auto key = std::move(server_key_);
     auto log = std::move(console_log_);
     const bool console = console_;
+    const auto zone = std::move(radio_zone_), station = std::move(station_zone_);
     *this = NetSession(std::move(connection), std::move(snapshot), std::move(early), console);
+    // A console's radio zones: the server forgot them with the connection.
+    if (!zone.empty()) send_radio_zone(zone);
+    if (!station.empty()) send_radio_zone(station, net::RadioChannel::station);
     start_ = start;
     server_key_ = std::move(key);
     console_log_ = std::move(log);
@@ -344,10 +348,23 @@ void NetSession::send_retarder(const std::uint32_t retarder, const std::uint32_t
                       net::encode_track_object_value({.object = retarder, .index = point, .value = setting}));
 }
 
-void NetSession::send_radio_zone(const net::RadioZone& zone) {
-    radio_zone_ = zone;
-    net::trim_radio_zone(radio_zone_);
-    if (connection_ && console_) connection_->send(net::id(net::Package::openrts_radio_zone), net::encode_radio_zone(radio_zone_));
+void NetSession::send_radio_zone(const net::RadioZone& zone, const net::RadioChannel channel) {
+    auto& own = channel == net::RadioChannel::station ? station_zone_ : radio_zone_;
+    own = zone;
+    net::trim_radio_zone(own);
+    if (connection_ && console_)
+        connection_->send(net::id(net::Package::openrts_radio_zone), net::encode_radio_zone(radio_zone_, station_channel() ? station_zone_ : net::RadioZone{}));
+}
+
+void NetSession::hear_radio(const std::uint32_t channels) {
+    if (!station_channel() || channels == radio_heard_told_) return;
+    if (!connection_->send_message(net::v2::MessageType::radio_channels, net::v2::encode(net::v2::RadioChannels{.heard = channels}), 1)) return;
+    radio_heard_told_ = channels;
+    const bool train = (channels & net::radio_channel_bit(net::RadioChannel::train)) != 0;
+    const bool station = (channels & net::radio_channel_bit(net::RadioChannel::station)) != 0;
+    std::cout << (train && station ? tr("net: the radio: both channels heard") : station ? tr("net: the radio: the station channel heard")
+                  : train ? tr("net: the radio: the train channel heard") : tr("net: the radio: no channel heard"))
+              << std::endl;
 }
 
 void NetSession::send_chat(const net::ChatMessage& message) {
@@ -355,13 +372,19 @@ void NetSession::send_chat(const net::ChatMessage& message) {
 }
 
 void NetSession::send_voice(const net::VoiceFrame& frame) {
-    if (connection_ && voice_server()) connection_->send_voice(frame);
+    if (!connection_ || !voice_server()) return;
+    // An older server knows no channel's bit: it is the train radio's there.
+    auto sent = frame;
+    if (!station_channel()) sent.channel = net::RadioChannel::train;
+    connection_->send_voice(std::move(sent));
 }
 
-void NetSession::send_radio_call() {
+void NetSession::send_radio_call(const net::RadioChannel channel) {
     if (!radio_calls()) return;
-    connection_->send_message(net::v2::MessageType::radio_call, net::v2::encode(net::v2::RadioCall{}));
-    std::cout << tr("net: radio call sent") << std::endl;
+    const bool station = channel == net::RadioChannel::station && station_channel();
+    connection_->send_message(net::v2::MessageType::radio_call,
+                              net::v2::encode(net::v2::RadioCall{.channel = station ? net::RadioChannel::station : net::RadioChannel::train}));
+    std::cout << tr("net: radio call sent") << (station ? tr(", the station channel") : "") << std::endl;
 }
 
 std::vector<net::v2::RadioCall> NetSession::take_radio_calls() {
@@ -1079,8 +1102,9 @@ void NetSession::v2_messages(const double t) {
             // Another's call (the chat window rings and shows it), or ours
             // back with how many it reached.
             if (auto call = net::v2::decode_radio_call(message.body)) {
-                if (call->echo) std::cout << trf("net: our radio call reached %u", static_cast<unsigned>(call->heard)) << std::endl;
-                else std::cout << trf("net: radio call from %s", call->nick.c_str()) << std::endl;
+                const char* const on = call->channel == net::RadioChannel::station ? tr(", the station channel") : "";
+                if (call->echo) std::cout << trf("net: our radio call reached %u", static_cast<unsigned>(call->heard)) << on << std::endl;
+                else std::cout << trf("net: radio call from %s", call->nick.c_str()) << on << std::endl;
                 radio_calls_.emplace_back(t, std::move(*call));
                 if (radio_calls_.size() > 20) radio_calls_.erase(radio_calls_.begin());
             }

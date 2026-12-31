@@ -43,6 +43,11 @@ instead: `91.231.182.3:800`. It is the same server.
 - **Voice on the radio:** hold the forward side mouse button. Another key
   can be chosen in the chat's "Voice settings". A dispatcher may have his
   own radio zone: whoever is outside it, he does not hear.
+- **Two radio channels:** the train one, everyone's at first, heard within
+  10 km, and the station one, for shunting, within 4 km. The "Channel: …"
+  button in the chat's window or Shift+Delete switches; you talk, call and
+  hear on the one chosen ("Voice settings" → "Hear both radio channels"). On
+  a server of v0.81.0 or older there is the train channel alone.
 - **Aloud:** hold the right Ctrl: heard only by those nearby, within 50 m.
 - **A radio call:** Delete: those who would hear you get a tone and see
   "Calling: …" on their screens.

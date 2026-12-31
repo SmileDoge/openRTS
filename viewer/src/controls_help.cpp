@@ -144,6 +144,7 @@ void draw_controls_help() {
         // The key's own name ("Delete" alone is the editor's "Удалить").
         row("Delete / Insert", "a call on the radio: its tone at those who would hear you, \"Calling: …\" on their screens (Delete; "
                                "Insert or the chat's \"Radio call\" alone: its \"Voice settings\")");
+        row("Shift + Delete", "the radio's channel: train or station (shunting) one, for your talks and calls");
         ImGui::EndTable();
     }
     if (begin_section("Gamepad (as the keyboard and the mouse)", "##keys_gamepad")) {
