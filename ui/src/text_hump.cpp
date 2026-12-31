@@ -106,6 +106,7 @@ std::span<const TextPair> hump_texts() {
         {"stands (a cut)", "стоит"},
         {"empty (a track of the hump)", "пусто"},
         {"%d cars (on a track of the hump)", "%d ваг."},
+        {"%d cars, %d m (on a track of the hump)", "%d ваг. (%d м)"},
         {"Retarders: LMB holds, RMB leaves raised", "Замедлители: ЛКМ держит, ПКМ оставляет"},
         {"raised (a retarder)", "поднят"},
         {"released (a retarder)", "отпущен"},

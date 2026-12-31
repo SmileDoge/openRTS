@@ -494,6 +494,17 @@ void list() {
     y.ask(W::replace_down);
     y.ask(W::replace_up, "3");
     check(y.control.view().queue.front().track == "3" && y.control.view().list[2].track == "3", "«Замена» of a cut of the list changes its track there too");
+    // Where the cars are on the tracks goes to the console with the rest.
+    {
+        sg::HumpCars cars;
+        cars.on_track.assign(4, 0);
+        cars.metres.assign(4, 0);
+        cars.on_track[1] = 3;
+        cars.metres[1] = 43;
+        cars.lying = {{.track = 1, .edge = 0, .from = 20, .to = 65, .rolling = false}, {.track = 1, .edge = 0, .from = 90, .to = 105, .rolling = true}};
+        (void)y.control.step(y.st(), cars);
+        check(y.control.view().metres[1] == 43 && y.control.view().lying == cars.lying, "the cars on a track: how long, where");
+    }
     // The words of it.
     std::string error;
     sg::HumpView read;

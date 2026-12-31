@@ -226,6 +226,19 @@ int main(int argc, char** argv) {
     y.step(60.0, hand);
     for (int i = 0; i < 8; ++i) check(on(tracks[i]) == sizes[i], std::string("the cars of track ") + tracks[i] + ": " + std::to_string(on(tracks[i])) + " of " + std::to_string(sizes[i]));
     check(y.view.gone == 8, "eight cuts have gone: " + std::to_string(y.view.gone));
+    // ... and where they stand there: as long as the cars are, inside their track.
+    for (std::size_t t = 0; t < hump.tracks.size() && t < y.view.metres.size(); ++t) {
+        int shown = 0;
+        for (const auto& l : y.view.lying)
+            if (l.track == t) {
+                shown += l.to - l.from;
+                const auto& edges = y.in().at(hump.tracks[t].section).edges;
+                check(l.edge < edges.size() && l.from >= 0 && l.from < l.to && l.to * 1000 <= y.in().edges[edges[l.edge]].length_mm + 5000, "the cars lie inside track " + hump.tracks[t].number);
+            }
+        const auto cars = y.view.on_track[t];
+        check((cars == 0) == (shown == 0) && std::abs(shown - y.view.metres[t]) <= 10, "track " + hump.tracks[t].number + ": " + std::to_string(shown) + " m shown of " + std::to_string(y.view.metres[t]));
+        check(cars == 0 || (y.view.metres[t] >= cars * 8 && y.view.metres[t] <= cars * 30), "a car's length: " + std::to_string(y.view.metres[t]) + " m of " + std::to_string(cars));
+    }
 
     // The other approach track: «Замена» of the first cut's track, a cut too soon after another, «Стоп».
     if (hump.approaches.size() > 1) {

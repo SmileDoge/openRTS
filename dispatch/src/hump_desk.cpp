@@ -74,6 +74,28 @@ const char* button_text(const sg::Aspect a) {
     }
 }
 
+// The part of a line from share `from` of its length to share `to`.
+std::vector<diagram::Point> piece_of(const std::vector<diagram::Point>& line, const double from, const double to) {
+    double whole = 0.0;
+    for (std::size_t i = 1; i < line.size(); ++i) whole += std::hypot(line[i].x - line[i - 1].x, line[i].y - line[i - 1].y);
+    const double a = std::clamp(from, 0.0, 1.0) * whole, b = std::clamp(to, 0.0, 1.0) * whole;
+    std::vector<diagram::Point> out;
+    double done = 0.0;
+    for (std::size_t i = 1; i < line.size() && b > a; ++i) {
+        const double step = std::hypot(line[i].x - line[i - 1].x, line[i].y - line[i - 1].y);
+        const auto at = [&](const double along) {
+            const double share = step > 0.0 ? (along - done) / step : 0.0;
+            return diagram::Point{line[i - 1].x + (line[i].x - line[i - 1].x) * share, line[i - 1].y + (line[i].y - line[i - 1].y) * share};
+        };
+        if (a < done + step && b > done) {
+            if (out.empty()) out.push_back(at(std::max(a, done)));
+            out.push_back(at(std::min(b, done + step)));
+        }
+        done += step;
+    }
+    return out;
+}
+
 std::string decimal(const std::int32_t hundredths) {
     std::array<char, 24> text{};
     const auto tenths = (hundredths + 5) / 10;
@@ -311,8 +333,25 @@ bool HumpDesk::over(const diagram::Geometry& g, const ImRect& rect, const bool h
     for (std::size_t t = 0; t < diagram_.tracks.size() && t < v.on_track.size(); ++t) {
         const auto cars = v.on_track[t];
         const ImVec2 p = g.to_screen(diagram_.tracks[t]);
-        const std::string text = cars == 0 ? std::string(tr("empty (a track of the hump)")) : trf("%d cars (on a track of the hump)", cars);
+        const std::string text = cars == 0                ? std::string(tr("empty (a track of the hump)"))
+                                 : t < v.metres.size() ? trf("%d cars, %d m (on a track of the hump)", cars, v.metres[t])
+                                                       : trf("%d cars (on a track of the hump)", cars);
         list->AddText(sans, small, {std::floor(p.x + unit * 0.75f), std::floor(p.y - g.line / 2 - 3.0f - small)}, cars == 0 ? diagram::colour("section_label") : diagram::colour("label"), text.c_str());
+    }
+
+    // ... and where they are on it: pale while they stand, the colour of a cut's tag while they roll.
+    const auto& in = client_.infra();
+    for (const auto& l : v.lying) {
+        if (l.track >= hump_.tracks.size() || hump_.tracks[l.track].section == sg::SectionId::none) continue;
+        const auto& edges = in.at(hump_.tracks[l.track].section).edges;
+        const auto shape = l.edge < edges.size() ? diagram_.shapes.find(edges[l.edge]) : diagram_.shapes.end();
+        if (shape == diagram_.shapes.end()) continue;
+        const auto piece = piece_of(shape->second, l.from * 1000.0 / std::max(1, in.edges[edges[l.edge]].length_mm), l.to * 1000.0 / std::max(1, in.edges[edges[l.edge]].length_mm));
+        if (piece.size() < 2) continue;
+        std::vector<ImVec2> line;
+        for (const auto& p : piece) line.push_back(g.to_screen(p));
+        const ImU32 ink = l.rolling ? diagram::colour("other") : diagram::mix(diagram::colour("occupied"), IM_COL32_WHITE, 0.55f);
+        list->AddPolyline(line.data(), static_cast<int>(line.size()), ink, 0, g.line + 3.0f);
     }
 
     // The retarders: a box on the track, filled while it is raised; its state in a word under it.

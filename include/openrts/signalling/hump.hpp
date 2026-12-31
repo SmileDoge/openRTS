@@ -26,6 +26,15 @@ inline constexpr std::size_t hump_program_most = 24; // cuts in the program
 inline constexpr std::size_t hump_list_most = 120;   // cuts of a sorting list
 
 // The cars on a hump and its tracks at a tick.
+// Cars on a track of the yard: a piece of one of its edges.
+struct HumpLying {
+    std::uint16_t track = 0; // of Hump::tracks
+    std::uint16_t edge = 0;  // of its section's edges
+    std::int32_t from = 0;   // metres from the edge's a, by fives: cars that roll are not told of every tick
+    std::int32_t to = 0;
+    bool rolling = false;
+    friend bool operator==(const HumpLying&, const HumpLying&) = default;
+};
 struct HumpCars {
     struct Body { // cars coupled together
         std::uint64_t lead = 0;          // the car farthest down the hump, by a number that stays its own
@@ -37,6 +46,8 @@ struct HumpCars {
     };
     std::vector<Body> bodies;
     std::vector<std::int32_t> on_track; // the cars on each of Hump::tracks
+    std::vector<std::int32_t> metres;   // ... and how long they are together
+    std::vector<HumpLying> lying;       // ... and where they are
 };
 
 // A cut of the sorting list.
@@ -99,7 +110,8 @@ struct HumpView {
     std::uint32_t gone = 0; // cuts gone this turn
     std::vector<Cut> cuts;
     std::vector<std::uint8_t> brakes; // of Hump::brakes: 1 raised, 2 left raised
-    std::vector<std::int32_t> on_track;
+    std::vector<std::int32_t> on_track, metres; // as HumpCars has them
+    std::vector<HumpLying> lying;
     std::int32_t air = 0; // hundredths of kg/cm²
     bool compressor = false;
     std::vector<HumpCut> list;

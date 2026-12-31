@@ -493,7 +493,7 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
                        std::any_of(hump.approaches.begin(), hump.approaches.end(), [&](const sg::Hump::Approach& a) { return a.section == sec; });
             };
             sg::HumpCars cars;
-            std::vector<double> on_track(hump.tracks.size(), 0.0);
+            std::vector<double> on_track(hump.tracks.size(), 0.0), metres(hump.tracks.size(), 0.0);
             for (const auto& e : field.extents) {
                 if (e.edges.empty() || std::none_of(e.edges.begin(), e.edges.end(), [&](const std::uint32_t edge) { return mine(in.edges[edge].section); })) continue;
                 const auto row = std::find_if(trains.begin(), trains.end(), [&](const sim::LineTrain& t) { return t.id == static_cast<std::uint64_t>(e.train); });
@@ -514,15 +514,31 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
                     const auto sec = in.edges[e.edges[k]].section;
                     const double length = k < e.covers.size() ? std::abs(e.covers[k][1] - e.covers[k][0]) : in.edges[e.edges[k]].length_mm;
                     covered += length;
-                    for (std::size_t t = 0; t < hump.tracks.size(); ++t)
-                        if (hump.tracks[t].section == sec) here.emplace_back(t, length);
+                    for (std::size_t t = 0; t < hump.tracks.size(); ++t) {
+                        if (hump.tracks[t].section != sec) continue;
+                        here.emplace_back(t, length);
+                        const auto& edges = in.at(sec).edges;
+                        const auto place = std::find(edges.begin(), edges.end(), e.edges[k]);
+                        if (place == edges.end()) continue;
+                        const auto fives = [](const std::int32_t mm) { return static_cast<std::int32_t>(std::lround(mm / 5000.0)) * 5; };
+                        const auto a = k < e.covers.size() ? std::min(e.covers[k][0], e.covers[k][1]) : 0;
+                        const auto to = k < e.covers.size() ? std::max(e.covers[k][0], e.covers[k][1]) : in.edges[e.edges[k]].length_mm;
+                        cars.lying.push_back({.track = static_cast<std::uint16_t>(t),
+                                              .edge = static_cast<std::uint16_t>(place - edges.begin()),
+                                              .from = fives(a),
+                                              .to = std::max(fives(to), fives(a) + 5),
+                                              .rolling = !e.standing});
+                    }
                     if (std::find(b.sections.begin(), b.sections.end(), sec) == b.sections.end()) b.sections.push_back(sec);
                 }
-                for (const auto& [t, length] : here)
+                for (const auto& [t, length] : here) {
                     if (covered > 0.0) on_track[t] += static_cast<double>(b.cars) * length / covered;
+                    if (row->cars > 0) metres[t] += length / 1000.0 * b.cars / row->cars; // without the locomotives
+                }
                 cars.bodies.push_back(std::move(b));
             }
             for (const auto n : on_track) cars.on_track.push_back(static_cast<std::int32_t>(std::lround(n)));
+            for (const auto n : metres) cars.metres.push_back(static_cast<std::int32_t>(std::lround(n)));
             room->set_hump_cars(h, std::move(cars));
         }
     }

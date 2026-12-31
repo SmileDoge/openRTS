@@ -1438,7 +1438,10 @@ switches and the routes, as before, and the hump signal stays closed: when the
 **His console** (`dispatch/hump_desk.hpp`; `--seat hump:<station>`, or the
 seat's list): the hump's diagram worked out from the graph
 (`dispatch/hump_layout.hpp`), the approach tracks in the middle, the bunches
-over and under them, the cuts and the retarders on it; the window «Роспуск»;
+over and under them, the cuts and the retarders on it; on a track of the yard
+where its cars stand (a pale band; a yellow one, while they roll), over it how
+many they are and how long, in metres (`HumpView::lying`, `metres`: to 5 m, so
+that a cut that rolls does not send a message every tick); the window «Роспуск»;
 the tab «Сортировочный лист». The list is made from the train's cars by a
 button: a cut for each run of cars to one place. A car whose tare the server
 does not know has no weight, and its cut «—».

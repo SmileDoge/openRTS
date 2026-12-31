@@ -140,6 +140,14 @@ std::string hump_view_text(const HumpView& h, const Infrastructure& in, const bo
     };
     canon::put(v, "brakes", numbers(h.brakes));
     canon::put(v, "on_track", numbers(h.on_track));
+    canon::put(v, "metres", numbers(h.metres));
+    Value lying = canon::array();
+    for (const auto& l : h.lying) {
+        Value row = canon::array();
+        row.items = {canon::number(l.track), canon::number(l.edge), canon::number(l.from), canon::number(l.to), canon::boolean(l.rolling)};
+        lying.items.push_back(std::move(row));
+    }
+    canon::put(v, "lying", std::move(lying));
     canon::put(v, "air", canon::number(h.air));
     if (h.compressor) canon::put(v, "compressor", canon::boolean(true));
     if (list) canon::put(v, "list", cuts_value(h.list));
@@ -181,6 +189,16 @@ std::string hump_view_from(const std::string_view text, const Infrastructure& in
     };
     numbers("brakes", h.brakes);
     numbers("on_track", h.on_track);
+    numbers("metres", h.metres);
+    if (const Value* lying = v.find("lying"); lying && lying->is_array())
+        for (const auto& row : lying->items) {
+            if (!row.is_array() || row.items.size() < 5) continue;
+            h.lying.push_back({.track = static_cast<std::uint16_t>(std::clamp(whole(&row.items[0], 65535), 0, 65535)),
+                               .edge = static_cast<std::uint16_t>(std::clamp(whole(&row.items[1], 65535), 0, 65535)),
+                               .from = std::max(0, whole(&row.items[2], 100000)),
+                               .to = std::max(0, whole(&row.items[3], 100000)),
+                               .rolling = canon::flag(&row.items[4])});
+        }
     h.air = whole(v.find("air"));
     h.compressor = canon::flag(v.find("compressor"));
     if (const Value* list = v.find("list")) h.list = cuts_from(list);
@@ -200,6 +218,7 @@ HumpControl::HumpControl(const Infrastructure& in, const std::size_t hump) : in_
     brakes_.resize(h.brakes.size());
     view_.brakes.assign(h.brakes.size(), 0);
     view_.on_track.assign(h.tracks.size(), 0);
+    view_.metres.assign(h.tracks.size(), 0);
     air_ = h.air.full;
     view_.air = h.air.full / 10;
 }
@@ -556,6 +575,8 @@ HumpControl::Step HumpControl::step(const State& state, const HumpCars& cars) {
     brakes(state, out);
     view_.zero = state.tick < zero_until_;
     if (cars.on_track.size() == view_.on_track.size()) view_.on_track = cars.on_track;
+    if (cars.metres.size() == view_.metres.size()) view_.metres = cars.metres;
+    view_.lying = cars.lying;
     // The coupling after the cut, by its row of the list.
     if (view_.uncouple && open)
         for (const auto& body : cars.bodies) {
