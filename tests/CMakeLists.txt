@@ -910,6 +910,18 @@ if(TARGET openrts_signalling_route)
         add_test(NAME openrts.content.signalling_route COMMAND openrts_signalling_route_test "${OPENRTS_TEST_ROOT}")
     endif()
 endif()
+# What a signal shows (signalling/data/cis/aspects.json5): the table's checks, and the table against the code it was
+# written from (signalling_aspects_before.hpp) on every situation; with a game folder on every installed route.
+if(TARGET openrts_signalling_route)
+    add_executable(openrts_signalling_aspects_test signalling_aspects_test.cpp)
+    openrts_configure_target(openrts_signalling_aspects_test)
+    target_link_libraries(openrts_signalling_aspects_test PRIVATE openrts_signalling_route openrts_signalling_sim openrts_simulation openrts_assets openrts_formats openrts_core openrts_text)
+    target_compile_definitions(openrts_signalling_aspects_test PRIVATE OPENRTS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+    add_test(NAME openrts.signalling_aspects COMMAND openrts_signalling_aspects_test)
+    if(OPENRTS_TEST_ROOT)
+        add_test(NAME openrts.content.signalling_aspects COMMAND openrts_signalling_aspects_test "${OPENRTS_TEST_ROOT}")
+    endif()
+endif()
 # The cars and locomotives of the trains for a dispatcher's card (server/src/train_sheets.cpp).
 if(TARGET openrts_signalling_route AND TARGET openrts_server)
     add_executable(openrts_train_sheets_test train_sheets_test.cpp)

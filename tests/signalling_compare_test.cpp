@@ -262,6 +262,11 @@ void print(const Result& r, const std::string& name) {
     std::cout << "signalling compare: " << name << ": trains " << r.trains << ", train routes asked " << r.set << ", shunting " << r.shunting << ", cancels "
               << r.cancelled << ", stretches asked to turn " << r.turned << "; routes trains ran over " << r.used << ", stretches turned " << r.turns << "; ran in " << r.seconds << " s; the host's step " << r.step_ms << " ms, the longest "
               << r.step_ms_max << " ms\n";
+    // One number for every signal head and the interlocking's state all the way: two programs' runs of one seed are told apart by it.
+    std::uint64_t h = 0;
+    for (const auto& mark : r.marks)
+        for (const unsigned char c : mark) h = mix(h, c);
+    std::cout << "marks " << r.marks.size() << ": " << std::hex << h << std::dec << '\n';
     if (!r.status.empty()) std::cout << r.status << '\n' << r.report << '\n';
 }
 
@@ -269,7 +274,7 @@ void print(const Result& r, const std::string& name) {
 std::pair<std::size_t, std::size_t> read_journal(const std::filesystem::path& file) {
     std::ifstream f(file, std::ios::binary);
     std::string text;
-    std::size_t cases = 0, ends = 0, bad = 0, number = 0, poor = 0;
+    std::size_t cases = 0, ends = 0, bad = 0, number = 0, poor = 0, unruled = 0;
     while (std::getline(f, text)) {
         ++number;
         const auto read = core::json5::parse(text);
@@ -288,9 +293,12 @@ std::pair<std::size_t, std::size_t> read_journal(const std::filesystem::path& fi
         ++cases;
         for (const char* key : {"case", "group", "time", "tick", "station", "signal", "kind", "difference", "cause", "game", "native", "sections"})
             if (!read.value->find(key)) ++poor;
+        // The aspect the interlocking shows is told with the rule it is by.
+        if (const auto* native = read.value->find("native"); !native || !native->find("rule") || native->find("rule")->string.find('.') == std::string::npos) ++unruled;
     }
     check(number > 1 && bad == 0, "the journal reads, line by line (" + std::to_string(number) + " lines, " + std::to_string(bad) + " bad)");
     check(poor == 0, "every case has its place, both signallings' sides and the cause");
+    check(unruled == 0, "every case has the name of the aspect table's rule (" + std::to_string(unruled) + " have not)");
     return {cases, ends};
 }
 

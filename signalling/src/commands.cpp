@@ -833,7 +833,7 @@ void World::Impl::conditions(const Command& command, std::vector<Reason>& reason
                     return;
                 }
                 // РУ-56-2018, 3.2.4 (p. 7) and 9.2 (p. 11): no departure onto the wrong track by an invitation.
-                if (wrong_way(*r)) {
+                if (leaves_wrong_way(in, *r)) {
                     reasons.push_back(reason(ReasonCode::invitation_wrong_track, ref(c.signal)));
                     return;
                 }

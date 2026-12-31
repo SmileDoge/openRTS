@@ -592,10 +592,8 @@ void test_aspects(const std::shared_ptr<const sim::Line>& line) {
         for (const auto a : {Aspect::yellow_flashing, Aspect::yellow_white, Aspect::green_white, Aspect::two_yellow_white, Aspect::two_yellow_flashing_white,
                              Aspect::three_yellow}) {
             check(train_aspect(a), "a train goes by aspect " + name(a));
-            check(a == Aspect::yellow_flashing || with_white(a) == a, "the white is not added twice");
         }
-        check(with_white(Aspect::red) == Aspect::red && with_white(Aspect::green) == Aspect::green_white && !train_aspect(Aspect::invitation) && !train_aspect(Aspect::white),
-              "red stays red; the invitation and the shunting white are no train aspects");
+        check(!train_aspect(Aspect::invitation) && !train_aspect(Aspect::white), "the invitation and the shunting white are no train aspects");
     }
 }
 

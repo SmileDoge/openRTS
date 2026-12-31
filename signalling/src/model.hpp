@@ -4,6 +4,8 @@
 // the steps of its tick (world.cpp: the field, progress, signals;
 // commands.cpp: the commands; canonical.cpp: saving and loading).
 
+#include "../rules/aspect_round.hpp"
+
 #include <openrts/signalling/chain.hpp>
 #include <openrts/signalling/world.hpp>
 
@@ -31,6 +33,7 @@ struct World::Impl {
     std::shared_ptr<const Infrastructure> infra;
     const Infrastructure& in;
     Settings settings;
+    AspectRound aspects; // what the signals show
     State st;
     std::uint64_t rng = 0;
     std::uint64_t next_instance = 1;
@@ -39,7 +42,7 @@ struct World::Impl {
     ChangeLog log;
     TickOutput* out = nullptr;
 
-    Impl(std::shared_ptr<const Infrastructure> infrastructure, const Settings& s, std::uint64_t seed);
+    Impl(std::shared_ptr<const Infrastructure> infrastructure, const Settings& s, std::uint64_t seed, std::shared_ptr<const AspectTable> table);
 
     // Every change of an object goes through these: its revision, the change list.
     void touch(SectionId id);
@@ -97,14 +100,7 @@ struct World::Impl {
     // signal (rules 16); none: it has not.
     [[nodiscard]] SignalId turned_back_by(const RouteInstance& instance) const;
     void start_throw(SwitchId id, bool minus);
-    [[nodiscard]] bool block_free(const Signal& s) const;
-    [[nodiscard]] bool permits(SignalId id) const;
-    [[nodiscard]] bool goes_on(const Route& r) const;
-    [[nodiscard]] bool reduced(SignalId id) const;
-    [[nodiscard]] bool wrong_way(const Route& r) const;
-    [[nodiscard]] bool by_cab_signal(const Route& r) const;
     [[nodiscard]] bool invitation_out(const Route& r) const; // an exit signal's invitation is given onto its stretch
-    [[nodiscard]] Aspect aspect(SignalId id) const;
     [[nodiscard]] bool may_open(const RouteInstance& instance, Reason& why) const;
     // The signals of a compound route open from the far one to the near one: the switches of a route after this one still go.
     [[nodiscard]] bool waits_for_next(const RouteInstance& instance) const;

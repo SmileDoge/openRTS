@@ -15,6 +15,7 @@
 // a seed.
 
 #include <openrts/core/json5.hpp>
+#include <openrts/signalling/aspect_table.hpp>
 #include <openrts/signalling/commands.hpp>
 #include <openrts/signalling/infrastructure.hpp>
 #include <openrts/signalling/state.hpp>
@@ -106,7 +107,9 @@ struct TickOutput {
 
 class World {
 public:
-    World(std::shared_ptr<const Infrastructure> infra, const Settings& settings, std::uint64_t seed);
+    // `aspects`: what the signals show by (aspect_table.hpp); none: the table built in. It is not in the state, a
+    // snapshot or a recording: one made with another table plays right with that table alone.
+    World(std::shared_ptr<const Infrastructure> infra, const Settings& settings, std::uint64_t seed, std::shared_ptr<const AspectTable> aspects = nullptr);
     ~World();
     World(const World&) = delete;
     World& operator=(const World&) = delete;
@@ -114,6 +117,10 @@ public:
     [[nodiscard]] const Infrastructure& infrastructure() const;
     [[nodiscard]] std::shared_ptr<const Infrastructure> infrastructure_ptr() const;
     [[nodiscard]] const State& state() const;
+    [[nodiscard]] const AspectTable& aspects() const;
+    // What the signal shows by the state now, with the rule that says so: its aspect is the state's (Signal::shown)
+    // once the tick is over. Worked out when it is asked; the state and what is sent have the aspect alone.
+    [[nodiscard]] Indication indication(SignalId signal) const;
     [[nodiscard]] const Settings& settings() const;
 
     // Queued; applied in the next tick, in the order submitted.

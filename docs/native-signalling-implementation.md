@@ -193,8 +193,9 @@ a link from `openrts_simulation`, `openrts_trainplugin` or `openrts_net` to
   data gave it) and `doubts`. The author sees it; the game never needs it
   (it derives again if the prints differ).
 - **The rules' templates**, `signalling/data/<profile>/*.json5` (`cis` first), embedded in the
-  binary at build time (a `cmake/embed_data.cmake` beside
-  `embed_shaders.cmake`) and overridable by a mod file of the same name.
+  binary at build time (`cmake/embed_file.cmake`) and overridable by a mod
+  file of the same name. Built 2026-12-31: `aspects.json5` ("The aspect
+  table"); a mod's file does not take its place yet.
 - **A personal layout** (a dispatcher's own diagram edits) in the user's
   profile, keyed by route and station.
 
@@ -890,6 +891,90 @@ not give in this tick's final round. So:
   recomputing signals.
 - **Unknown occupancy:** as occupied (above), so the rules see a closed
   section ahead.
+
+### The aspect table (built 2026-12-31)
+
+What a signal shows is read from a table, `signalling/data/cis/aspects.json5`,
+and not written in the interlocking's code. The rules moved as they were: no
+signal shows anything else than before, `rules_version` stays 26, the state,
+its hash and what is sent keep their bytes. What stands above ("The rules and
+the engine") is the plan of the whole; of it this table, its reading and its
+answers are built, the engine (dirty signals, rounds), the indicators and a
+route's own rules are not.
+
+**Three steps**, each a list of the file:
+- `rules`: a situation → its **meaning**. The first rule whose conditions hold.
+  `{signal}` in a name makes one rule of it for each signal it is written for:
+  `entry.diverging.next_closed`, `exit.…`, `route.…`.
+- `meanings`: a meaning → what it lets past (`permit`), a train's speed past the
+  signal and the word about the next one, the **aspect** on a mast with every
+  lens, the code of the rails (ALSN).
+- `masts`: an aspect → another one, by the **lenses** the mast has (rules 19).
+  No replacement: the aspect as it is. Lenses not written count as none, and
+  nothing is replaced by a guess.
+
+A table goes from the condition to the lights only through the meaning, so the
+code of the rails, the comparison and, later, the RTS aspect for the DLLs read
+the same line as the lamps.
+
+**The conditions** are facts the interlocking works out by itself
+(`signalling/rules/situation.cpp`; their words are at the top of
+`aspect_table.cpp`):
+
+| Of | Facts |
+|---|---|
+| any signal | `signal`: entry, exit, route, shunt, block, depot (a green and red mast onto a depot's track); `lamp_out`: none, permissive, red |
+| a block signal | `border`: ends, through, no_stretch; `direction`: set, against, changing; `block`: free, occupied, unknown |
+| a station's signal | `invitation`; `route`: closed, shunting, train (its signal opened by the interlocking); `move` (a depot's) |
+| its train route | `way`: reception, departure; `part` (up to the signal that divides a track); `cab` (onto the wrong track by the cab signal); `diverging`; `side_track` |
+| the next signal | `next`: none, closed, open; `next_reduced` (its lights ask for a reduced speed); `next_red_out` |
+| the mast (`masts` alone) | `yellow`: none, one, more; `green`, `blue`, `white` |
+
+Whether a signal may open (`may_open`) is the interlocking's, and comes to the
+table as the fact `route`. A table cannot open what the interlocking keeps
+closed: such a rule is an error.
+
+**The names last.** A rule is called by its name in the comparison's journal
+(server.md, "The two signallings compared") and by whoever asks
+`World::indication(signal)`: the indication is worked out when asked, with the
+rule, the mast's replacement, the meaning and the code. It is not in the state,
+the snapshots or the messages. The names of the first table are kept in
+`tests/signalling_aspects_test.cpp`.
+
+**The checks.** The table is read strictly, and every error is told with the
+rule's name and line, in the interface's language: an unknown condition, word,
+meaning, aspect or key; a condition of another kind of signal; a name taken; a
+situation with no rule (which); a rule nothing comes to (what takes its place);
+an aspect of two codes or two speeds; a rule or a replacement that opens a
+signal the interlocking has not opened; a replacement nothing comes to; lights
+for a reduced speed that hang on the next signal's reduced speed (an answer
+that would go round a ring of signals). The checks go through all the
+situations by a tree of questions made of the rules; the interlocking then runs
+the tree, and asks a signal only for the facts that matter. At a tick all the
+signals are asked together (`signalling/rules/aspect_round.hpp`): what never
+changes is answered once, the routes are put by their signals first. A tick on
+Kievskij hod (2 989 signals), before and after: 26 and 28 µs with no trains,
+175 and 78 µs with 66 trains and 92 routes set.
+`openrts-signalling --aspects [file]` checks a table and lists its rules; with
+`--root <game> --route <name|"*">` it tells which of them a route's routes come
+to, and with a file, where it shows other lights than the built-in one.
+
+**Built in, and how another is put in its place.** The file is built into the
+programs (`cmake/embed_file.cmake`): the server, the consoles, a recording
+played in a test and the tools always have the same one and never start without
+it. `AspectTable::read` takes any text and `World` takes a table. No program
+gives it another one yet: a recording, a snapshot and a console do not know by
+which table the signals went, and a server with its own would part from them
+without a word. The table's identity in them comes first (stage 7).
+
+**Compared with the code before it.** `openrts.signalling_aspects` keeps that
+code word for word (`tests/signalling_aspects_before.hpp`) and puts the two
+side by side: on all 41 040 situations, on a small line made for each; on the
+eight recordings, every signal at every tick; under routes, cancels, trains,
+burnt-out lamps and turned stretches given by a seed. With the game's folder
+(`openrts.content.signalling_aspects`) on every installed route: every route
+set and open, with every state of the next signal, whole and burnt-out lamps
+and 72 kinds of mast, 46.9 million pictures, none different.
 
 ### The world and its phase
 
@@ -5650,7 +5735,8 @@ and the login are what remains of this stage.
   order to a locomotive alone and to one with cars; an order with nowhere
   to run.
 - **The aspects follow РУ-56-2018** (rules 7, 2026-12-19;
-  `signalling/src/world.cpp`, `World::Impl::aspect`). The interlocking's
+  since 2026-12-31 `signalling/data/cis/aspects.json5`, "The aspect
+  table"). The interlocking's
   aspects were compared with «Руководящие указания по применению
   светофорной сигнализации в ОАО „РЖД“» (the pages below are the
   document's own). What agreed: reception on a main track one yellow,

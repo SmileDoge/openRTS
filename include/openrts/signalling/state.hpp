@@ -68,18 +68,8 @@ enum class Aspect : std::uint8_t {
     // Rules 18:
     three_yellow, // a reception onto a part of a track, up to the closed signal that divides it (Route::three_yellows)
 };
+inline constexpr std::size_t aspect_count = static_cast<std::size_t>(Aspect::three_yellow) + 1;
 
-// The aspect with the lunar white beside it: a departure onto the wrong track (a red stays red).
-[[nodiscard]] constexpr Aspect with_white(const Aspect a) noexcept {
-    switch (a) {
-    case Aspect::yellow:
-    case Aspect::yellow_flashing: return Aspect::yellow_white;
-    case Aspect::green: return Aspect::green_white;
-    case Aspect::two_yellow: return Aspect::two_yellow_white;
-    case Aspect::two_yellow_flashing: return Aspect::two_yellow_flashing_white;
-    default: return a;
-    }
-}
 // Open for a train: any of the aspects a train route's signal shows (not the invitation, not a shunting white).
 [[nodiscard]] constexpr bool train_aspect(const Aspect a) noexcept {
     switch (a) {

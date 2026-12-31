@@ -15,6 +15,11 @@
 //       a server's journal of the two signallings compared (docs/server.md): its groups, the most
 //       frequent first; --case: cases as cards, both sides' lamps and what each of them saw; with
 //       the route the group's snapshot is restored and the signal's aspect in it told
+//   openrts-signalling --aspects [table.json5] [--root <game> --route <name or "*">] [--list]
+//       the table of what a signal shows (signalling/data/cis/aspects.json5, the one built in; or
+//       another one): read with every check, its rules; with a route which of them the route's
+//       routes come to; another table: the situations, and the route's routes (--list: each), in
+//       which it shows other lights than the one built in
 //   openrts-signalling --root <game> --route Kuban_RTS --all [--png-folder dir]
 //       (each station's picture and its layout, .json)
 //       every station laid out, a line each and the totals
@@ -100,6 +105,7 @@
 //
 // A tool for checking: its output is English.
 
+#include "aspects.hpp"
 #include "hand_switches.hpp"
 #include "journal.hpp"
 #include "raster.hpp"
@@ -185,6 +191,8 @@ struct Options {
     int width = 1920, height = 1080;
     std::string journal; // --journal: the two signallings compared
     std::vector<long long> cases;
+    bool aspects = false; // the table of what a signal shows
+    std::string aspects_file;
 };
 
 void usage() {
@@ -194,6 +202,8 @@ void usage() {
                "  [--slice file.json]  the station's slice (nodes, pieces, signals: metres) with the switches' numbers and places\n"
                "openrts-signalling --journal <compare-….jsonl> [--case N,N,...] [--root <game> --route <name>]\n"
                "  the two signallings compared: the groups of differences; --case: cases as cards\n"
+               "openrts-signalling --aspects [table.json5] [--root <game> --route <name or \"*\">] [--list]\n"
+               "  the table of what a signal shows, checked; which rules the route's routes come to\n"
                "openrts-signalling --root <game> --route <name or \"*\"> --platforms\n"
                "  every station's platforms as their consoles draw them; \"*\": every route in ROUTES\n"
                "openrts-signalling --root <game> --route <name or \"*\"> --spacing\n"
@@ -1843,6 +1853,10 @@ int main(int argc, char** argv) {
             for (std::string item; std::getline(list, item, ',');)
                 if (!item.empty()) o.cases.push_back(std::atoll(item.c_str()));
         }
+        else if (a == "--aspects") {
+            o.aspects = true;
+            if (more && std::string_view(argv[i + 1]).substr(0, 2) != "--") o.aspects_file = argv[++i];
+        }
         else if (a == "--stations") o.stations = true;
         else if (a == "--all") o.all = true;
         else if (a == "--png" && more) o.png = argv[++i];
@@ -1898,7 +1912,17 @@ int main(int argc, char** argv) {
     }
     // A journal says enough of its cases by itself: the route only to restore their snapshots.
     if (!o.journal.empty() && o.route.empty()) return tools::journal_report(core::utf8_path(o.journal), o.cases, nullptr);
-    if (o.route.empty() || (o.journal.empty() && !o.stations && !o.all && !o.diamonds && !o.stretches && !o.platforms && !o.spacing && !o.invitation && !o.variants && !o.lamps && !o.split && !o.idle && !o.blocks && !o.signals && !o.by_hand && !o.wire && !o.crossings && o.near.empty() && o.station.empty())) {
+    std::shared_ptr<const signalling::AspectTable> aspects;
+    if (o.aspects) {
+        aspects = tools::read_aspects(o.aspects_file);
+        if (!aspects) return 1;
+        if (!o.aspects_file.empty()) tools::compare_aspects(*aspects);
+        if (o.route.empty()) {
+            tools::print_aspects(*aspects, {});
+            return 0;
+        }
+    }
+    if (o.route.empty() || (!o.aspects && o.journal.empty() && !o.stations && !o.all && !o.diamonds && !o.stretches && !o.platforms && !o.spacing && !o.invitation && !o.variants && !o.lamps && !o.split && !o.idle && !o.blocks && !o.signals && !o.by_hand && !o.wire && !o.crossings && o.near.empty() && o.station.empty())) {
         usage();
         return 2;
     }
@@ -1906,6 +1930,27 @@ int main(int argc, char** argv) {
     core::Vfs vfs;
     core::mount_installation(vfs, o.root, core::load_installation_config(o.root));
     vfs.build_index();
+    if (o.aspects) {
+        tools::AspectUse use;
+        std::set<std::string> routes;
+        std::error_code ec;
+        if (o.route != "*") routes.insert(o.route);
+        else
+            for (const auto& entry : std::filesystem::directory_iterator(o.root / "ROUTES", ec))
+                if (entry.is_directory(ec)) routes.insert(core::path_text(entry.path().filename()));
+        for (const auto& name : routes) {
+            const auto route = core::VirtualPath::parse("ROUTES/" + name);
+            std::string error;
+            const auto network = route ? simulation::TrackNetwork::load(vfs, *route, &error) : nullptr;
+            // The masts' lenses are read with the signals' configuration, as the server does.
+            const auto lamps = route ? formats::load_signal_config(vfs, *route) : formats::SignalConfig{};
+            const auto built = network ? line_of(vfs, *route, *network, formats::load_route_database(vfs, *route), {}, {}, lamps.ok() ? &lamps : nullptr) : signalling::RouteLineResult{.line = {}, .error = error};
+            if (built.ok()) tools::aspects_on_line(*aspects, *built.line->infra, name, o.list, use);
+            else std::printf("%s: %s\n", name.c_str(), built.error.c_str());
+        }
+        tools::print_aspects(*aspects, use);
+        return 0;
+    }
     if (o.platforms || o.spacing) {
         PlatformTotals all;
         SpacingTotals spacing;

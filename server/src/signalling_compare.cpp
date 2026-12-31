@@ -6,6 +6,7 @@
 #include <openrts/core/json5.hpp>
 #include <openrts/core/virtual_path.hpp>
 #include <openrts/formats/signal_config.hpp>
+#include <openrts/signalling/aspect_table.hpp>
 #include <openrts/signalling/canonical.hpp>
 #include <openrts/signalling/reasons.hpp>
 #include <openrts/signalling/route_infrastructure.hpp>
@@ -58,20 +59,11 @@ constexpr double tick_s = 0.1; // the World's tick, of game time
     default: return {.red = 1};
     }
 }
-[[nodiscard]] MastLights code_of(const sg::Aspect aspect) {
-    using A = sg::Aspect;
-    switch (aspect) {
-    case A::off: return {};
-    case A::yellow:
-    case A::yellow_white:
-    case A::two_yellow:
-    case A::two_yellow_white:
-    case A::two_yellow_flashing:
-    case A::two_yellow_flashing_white:
-    case A::three_yellow: return {.yellow = 1};
-    case A::yellow_flashing:
-    case A::green:
-    case A::green_white: return {.green = 1};
+[[nodiscard]] MastLights code_of(const sg::CabCode code) {
+    switch (code) {
+    case sg::CabCode::none: return {};
+    case sg::CabCode::yellow: return {.yellow = 1};
+    case sg::CabCode::green: return {.green = 1};
     default: return {.red = 1};
     }
 }
@@ -136,27 +128,6 @@ enum class Permit : std::uint8_t { closed, shunting, invitation, train };
     case Cause::next_other: return tr("each has its own next signal");
     case Cause::next: return tr("from the next signal");
     case Cause::rule: return tr("the same seen, another picture");
-    }
-    return "?";
-}
-[[nodiscard]] const char* key_of(const sg::Aspect a) {
-    using A = sg::Aspect;
-    switch (a) {
-    case A::red: return "red";
-    case A::yellow: return "yellow";
-    case A::two_yellow: return "two_yellow";
-    case A::two_yellow_flashing: return "two_yellow_flashing";
-    case A::green: return "green";
-    case A::white: return "white";
-    case A::blue: return "blue";
-    case A::invitation: return "invitation";
-    case A::off: return "off";
-    case A::yellow_flashing: return "yellow_flashing";
-    case A::yellow_white: return "yellow_white";
-    case A::green_white: return "green_white";
-    case A::two_yellow_white: return "two_yellow_white";
-    case A::two_yellow_flashing_white: return "two_yellow_flashing_white";
-    case A::three_yellow: return "three_yellow";
     }
     return "?";
 }
@@ -596,7 +567,9 @@ struct SignallingCompare::Impl {
         return l;
     }
 
-    [[nodiscard]] static MastLights native_of(const Watch& w) { return w.code ? code_of(w.native) : lights_of(w.native); }
+    // The interlocking's aspect as the mast's lamps, or as the code of a border that has none.
+    [[nodiscard]] MastLights native_of(const sg::Aspect aspect, const bool code) const { return code ? code_of(world.aspects().code(aspect)) : lights_of(aspect); }
+    [[nodiscard]] MastLights native_of(const Watch& w) const { return native_of(w.native, w.code); }
 
     // --- What each of them saw
 
@@ -776,12 +749,17 @@ struct SignallingCompare::Impl {
     [[nodiscard]] Value native_side(const Watch& w) const {
         auto side = canon::object();
         const auto& st = world.state();
-        canon::put(side, "aspect", canon::text(key_of(w.native)));
+        canon::put(side, "aspect", canon::text(std::string(sg::aspect_key(w.native))));
         canon::put(side, "lights", canon::text(lights_key(native_of(w))));
+        // Which rules of the aspect table gave it (aspect_table.hpp), by their lasting names.
+        if (const auto i = world.indication(w.id); i.aspect == w.native && i.rule != sg::RuleId::none) {
+            canon::put(side, "rule", canon::text(std::string(world.aspects().rule(i))));
+            if (i.mast != sg::RuleId::none) canon::put(side, "mast_rule", canon::text(std::string(world.aspects().mast(i))));
+        }
         if (const auto next = native_next(w.id); next != sg::SignalId::none) {
             auto n = canon::object();
             canon::put(n, "signal", canon::text(full_name(next)));
-            canon::put(n, "aspect", canon::text(key_of(st.signals[ix(next)].shown)));
+            canon::put(n, "aspect", canon::text(std::string(sg::aspect_key(st.signals[ix(next)].shown))));
             canon::put(side, "next", std::move(n));
         }
         if (st.signals[ix(w.id)].fault != sg::LampFault::none) canon::put(side, "lamp_fault", canon::boolean(true));
@@ -941,7 +919,7 @@ struct SignallingCompare::Impl {
             const auto game = picture(w);
             const auto native = st.signals[ix(w.id)].shown;
             if (!w.seen || game != w.game || native != w.native) {
-                if (w.open != 0) close_case(w, st.tick, difference(game, w.code ? code_of(native) : lights_of(native)) == Difference::none ? "same" : "changed");
+                if (w.open != 0) close_case(w, st.tick, difference(game, native_of(native, w.code)) == Difference::none ? "same" : "changed");
                 if (w.seen && w.counted) w.first = false;
                 w.seen = true;
                 w.game = game;
@@ -1034,7 +1012,7 @@ struct SignallingCompare::Impl {
             if (!text.empty()) text += '\n';
             text += trf("%u. %s, %s: the route %s, openRTS %s; %s. Times %llu (as it began %llu), signals %zu, the longest %.0f s; e.g. %s (case %u)",
                         static_cast<unsigned>(g->number), words_of(d), code ? tr("borders without lamps (by the code)") : words_of(kind), lights_text(game).c_str(),
-                        lights_text(code ? code_of(native) : lights_of(native)).c_str(),
+                        lights_text(native_of(native, code)).c_str(),
                         words_of(cause), static_cast<unsigned long long>(g->count), static_cast<unsigned long long>(g->at_start), g->recorded.size(), g->longest,
                         g->example.c_str(), static_cast<unsigned>(g->example_case));
         }

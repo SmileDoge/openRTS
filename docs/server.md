@@ -1956,7 +1956,10 @@ right by itself.
   - `game`: the lamps, each unit's mode and aspect, its next signal, each
     head's type, state, draw state and the one before it, and what its
     script reads (`enabled`, `features`, `route_set`, `block_state`);
-  - `native`: the aspect, the lamps, the next signal;
+  - `native`: the aspect, the lamps, `rule` (the name of the aspect table's
+    rule that gave it: `entry.diverging.next_closed`; since 2026-12-31),
+    `mast_rule` (the replacement by the mast's lenses, where there was one),
+    the next signal;
   - `route` (name, phase, its switches: wanted, where they lie, locked),
     `sections` ahead (free or occupied, locked, by what train),
     `direction` of the stretch;
