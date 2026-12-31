@@ -79,6 +79,8 @@ void DllWorldFeed::feed(LegacyWorld& world, const DllRoute& route, const DllTrai
     // The next speed post ahead (RTS train +120 / +116, ALSN's two integers).
     world.next_limit = limit.ahead >= 0.0f ? limit.ahead : -1.0f;
     world.next_limit_distance = limit.ahead >= 0.0f ? static_cast<float>(limit.ahead_distance) : -1.0f;
+    world.strictest_limit = limit.strictest >= 0.0f ? limit.strictest : world.next_limit;
+    world.strictest_distance = limit.strictest >= 0.0f ? static_cast<float>(limit.strictest_distance) : world.next_limit_distance;
     world.rails = place.rails;
     const auto* signals = route.signals;
     if (!signals) return;

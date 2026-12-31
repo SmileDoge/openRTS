@@ -136,7 +136,7 @@ int main(int argc, char** argv) {
             ++i;
         } else if (arg == "--between" && i + 2 < argc) {
             i += 2;
-        } else if (arg == "--replan" || arg == "--savpe") {
+        } else if (arg == "--replan" || arg == "--savpe" || arg == "--ek-lines") {
         } else if (arg == "--ek" && i + 2 < argc) {
             i += 2;
         } else if ((arg == "--ek-drive" || arg == "--ek-node" || arg == "--ek-file" || arg == "--ek-k1" || arg == "--ek-order") && i + 1 < argc) {
@@ -564,6 +564,25 @@ int main(int argc, char** argv) {
                 }
         }
         std::printf("%zu entered after another, %zu with another answer\n", asked, other);
+        return 0;
+    }
+    // --ek-lines: every line node of the ЭК: its track number (0: numbered
+    // twice), single or not, its train signals' names.
+    for (int a = 4; a < argc; ++a) {
+        if (std::string(argv[a]) != "--ek-lines") continue;
+        const auto database = formats::load_route_database(vfs, route);
+        const auto item_unit = simulation::signal_units_by_item(*network, database);
+        const auto listed = simulation::map_signals(signals, item_unit, database);
+        const simulation::ElectronicMap map(*network, database, listed);
+        for (std::uint32_t k = 0; k < network->node_count(); ++k) {
+            const auto* n = network->node(k);
+            if (!n || n->kind != formats::TrackNodeKind::vector) continue;
+            std::string names;
+            for (const auto& s : listed)
+                if (s.node == k) names += " " + (s.name.empty() ? std::string("?") : s.name) + (s.forward ? "+" : "-");
+            std::printf("%u: line %u%s, %.0f m:%s\n", k, map.line_number(k),
+                        map.one_track_line(k) ? " single, one track" : map.single_line(k) ? " single" : "", n->length, names.c_str());
+        }
         return 0;
     }
     // --ek-node <node>: the ЭК's line data of a vector node: its line

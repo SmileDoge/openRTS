@@ -224,8 +224,9 @@ number entered on the keys or a timetable made for it, with the «Сеть» on
 and the train standing at a stop before its last, gives the welcome at
 once, without ПУСК; its timer runs from then, as after the first ПУСК,
 which then is as any. The screen shows the time to the departure from
-then on too (2026-12-31, a tester; from 2026-12-20 it waited for ПУСК);
-ПУСК starts the way and the time to the next stop's arrival. Chosen
+then on too (2026-12-31, a tester; from 2026-12-20 it waited for ПУСК).
+ПУСК shows the way to the next stop at once; the time to its arrival comes
+once the train has left, the time to the departure going on till then. Chosen
 elsewhere (moving, between stops): no welcome
 then, the first ПУСК gives it. `SavpeDevice::chosen`.
 
@@ -717,8 +718,8 @@ effect at once).
     "к" red-yellow or red;
   - 7 the metres to the next signal;
   - 8 a star when late; 9 the time left (mm:ss) to the departure from the
-    stop it stands at (ПУСК or not; once ПУСК is pressed there, to the
-    arrival at the next one), else to the arrival at the next one; 10 the speed
+    stop it stands at (ПУСК or not), else to the arrival at the next one;
+    10 the speed
     it takes to be there in time, at most the limit. Without a timetable
     8 "*", 9 "00:00*" and 10 the limit, as the installed one shows them.
 - **Other keys** (F2, ОГР, РЕГ, ПАУЗА, "−", the digits on the run screen):

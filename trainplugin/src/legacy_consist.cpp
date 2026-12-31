@@ -3070,6 +3070,12 @@ void LegacyConsist::klub_after(const StepRequest& request, const LegacyWorld& wo
             // КЛУБ lifts it once the train's entered length has run past).
             car.ek_turn_hold = (std::max)(car.ek_turn_hold - std::abs(in.speed) * in.dt, 0.0f);
             if (target.matched && target.way_known) {
+                // САУТ does not know the entered track: the limits of the way
+                // the train really goes (a tester, 2026-12-31).
+                in.saut_in.own_limits = true;
+                in.saut_in.limit = in.limit;
+                in.saut_in.next_limit = world.strictest_limit;
+                in.saut_in.next_limit_distance = world.strictest_distance;
                 for (const auto& [d, v] : target.turns) {
                     if (d > 3.0) continue;
                     car.ek_turn_speed = car.ek_turn_hold > 0.0f ? (std::min)(car.ek_turn_speed, v) : v;
@@ -3080,10 +3086,9 @@ void LegacyConsist::klub_after(const StepRequest& request, const LegacyWorld& wo
                     in.limit_switch = in.limit == car.ek_turn_speed; // KlubWhy: the switch's
                 }
                 float speed = -1.0f, distance = -1.0f;
-                const auto need = [](const float v, const double d) { return v * v + 1.2 * d; }; // v² + 2·0.6 m/s²·d
                 for (const auto& [v, d] : target.limits) {
                     if (d <= 0.0 || (in.limit >= 0.0f && v >= in.limit)) continue;
-                    if (speed < 0.0f || need(v, d) < need(speed, distance)) {
+                    if (speed < 0.0f || simulation::limit_need(v, d) < simulation::limit_need(speed, static_cast<double>(distance))) {
                         speed = v;
                         distance = static_cast<float>(d);
                     }

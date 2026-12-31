@@ -300,8 +300,8 @@ constexpr TextPair texts[] = {
     {"the file %s is not heard: the game has no sound output", "файл %s не звучит: у игры нет звукового выхода"},
     // openRTS's САВПЭ: its power, its ПУСК, the stations by the route's base (viewer/src/savpe_voice.cpp, train_view.cpp).
     {"САВПЭ: switched off (its «Сеть» in the cab): it says nothing", "САВПЭ: выключена (её «Сеть» в кабине): ничего не объявляет"},
-    {"САВПЭ: switched on: the train entered at a stop gives the welcome and the time to its departure (none entered: the first ПУСК the welcome), ПУСК the way and the time to the next stop, ТЕСТ the pause off, the next stop 15 s before the departure",
-     "САВПЭ: включена: поезд, введённый на остановке, даёт приветствие и отсчёт до отправления (не введён — приветствие даёт первый ПУСК), ПУСК — путь и время до следующей, ТЕСТ снимает паузу, следующая — за 15 с до отправления"},
+    {"САВПЭ: switched on: the train entered at a stop gives the welcome and the time to its departure (none entered: the first ПУСК the welcome), ПУСК the way to the next stop, ТЕСТ the pause off, the next stop 15 s before the departure",
+     "САВПЭ: включена: поезд, введённый на остановке, даёт приветствие и отсчёт до отправления (не введён — приветствие даёт первый ПУСК), ПУСК — путь до следующей, ТЕСТ снимает паузу, следующая — за 15 с до отправления"},
     {"САВПЭ: switched on", "САВПЭ: включена"},
     {"САВПЭ: the train's path has changed: its stops taken anew, it goes on from where it was",
      "САВПЭ: путь поезда изменился: остановки взяты заново, она продолжает с того же места"},

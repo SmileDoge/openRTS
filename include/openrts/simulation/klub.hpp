@@ -77,6 +77,13 @@ struct SautInputs {
     };
     std::span<const Cab> cabs;
     std::int32_t flip = -1; // PB_FLIP: the cab (from 0) whose forward is the car's back
+    // The limits of the way the train really goes (m/s, m; -1 none), given
+    // while the КЛУБ's own (KlubInputs::limit, next_limit) are the entered
+    // track's way's: САУТ goes by its track devices, not by the number
+    // entered (a tester, 2026-12-31: braked for the 40 of a crossover the
+    // train did not take). Not given: the КЛУБ's.
+    bool own_limits = false;
+    float limit = -1.0f, next_limit = -1.0f, next_limit_distance = -1.0f;
 };
 
 // A САУТ display's objects as one step left them (SAUT_DBID's 0 .. 5,
@@ -335,8 +342,11 @@ struct KlubState {
     bool code_passed = false;
     float code_distance = -1.0f;
     // САУТ knows the signals by its track devices: the limit, the target
-    // and its metres by the signal ahead itself, while `code_held`.
+    // and its metres by the signal ahead itself, while `code_held` or while
+    // it has the limits of the train's own way (`saut_way`: SautInputs::
+    // own_limits; the signal then at its own distance, not the map's).
     float ahead_limit{}, ahead_speed{}, ahead_distance{}; // km/h, km/h, m
+    bool saut_way = false;
     std::uint32_t previous_aspect{};      // + 64
     std::uint32_t epk_aspect = 7;         // + 48
     std::uint32_t count_seen{};           // + 228

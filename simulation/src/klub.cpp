@@ -125,11 +125,11 @@ struct Target {
     float limit{}, speed{}, distance{}; // the limit in force (КЖ's 63 at most), the target, km/h, m
     bool signal = false;
 };
-Target target_of(const KlubSignal& ahead, const KlubInputs& in, const float limit) {
+Target target_of(const KlubSignal& ahead, const float next_limit, const float next_distance, const float limit) {
     Target t{.limit = ahead.aspect[0] == 1 && limit > 63.0f ? 63.0f : limit,
-             .speed = static_cast<float>(kmh_of(in.next_limit)),
-             .distance = in.next_limit_distance == -1.0f ? 100000.0f : in.next_limit_distance};
-    if (in.next_limit < 0.0f) t.speed = t.limit;
+             .speed = static_cast<float>(kmh_of(next_limit)),
+             .distance = next_distance == -1.0f ? 100000.0f : next_distance};
+    if (next_limit < 0.0f) t.speed = t.limit;
     if (ahead.speed_limit >= 0.0f && static_cast<double>(ahead.speed_limit) * 3.6 + static_cast<double>(ahead.distance) * 0.08 <
                                          static_cast<double>(t.speed) + static_cast<double>(t.distance) * 0.08) {
         t.signal = true;
@@ -299,14 +299,22 @@ void alsn(KlubState& s, const KlubSettings& k, const KlubInputs& in) {
     if ((aspect == 3 || aspect == 4 || aspect == 5) && s.signal.speed_limit < 0.0f) s.signal.speed_limit = yellow_limit;
     // The signal's speed with its code; САУТ's target by the signal itself.
     s.code_held = false;
-    if (klub_real_rules()) {
-        const auto by_signal = target_of(s.signal, in, s.limit);
+    s.saut_way = in.saut_in.own_limits;
+    const auto for_saut = [&s](const Target& by_signal) {
         s.ahead_limit = by_signal.limit;
         s.ahead_speed = by_signal.speed;
         s.ahead_distance = by_signal.distance;
-        hold_code(s, k, in);
+    };
+    if (s.saut_way) {
+        const auto& own = in.saut_in;
+        auto ahead = s.signal;
+        ahead.distance = s.saut_signal_distance;
+        for_saut(target_of(ahead, own.next_limit, own.next_limit_distance, static_cast<float>(kmh_of(own.limit))));
+    } else if (klub_real_rules()) {
+        for_saut(target_of(s.signal, in.next_limit, in.next_limit_distance, s.limit));
     }
-    const auto target = target_of(s.signal, in, s.limit);
+    if (klub_real_rules()) hold_code(s, k, in);
+    const auto target = target_of(s.signal, in.next_limit, in.next_limit_distance, s.limit);
     s.limit = target.limit;
     if (train > s.own_limit) s.own_limit = 0.0f;
     if (s.signal.distance < 5.0f && train > s.own_limit) s.own_limit = static_cast<float>(train);

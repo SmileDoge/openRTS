@@ -362,10 +362,10 @@ struct MapRoute {
 // change between 1 and 2 (1-2-1-2 to be entered all the way): on the
 // stretches between its `stations` (neighbours, in order) and at them on
 // the way to the next one the number stands for `track` (1 or 2) as a code
-// does, a station's own list of `stations` for it going before; off the
-// line it is any track's number. A code that means the number (111 for 11)
-// goes along the line too, at a station with a track of that number of its
-// own along that track, as 101 does along a station's own 1.
+// does; before that go a station's own list of `stations` for it and its
+// own tracks of that number (2 for the stretches' 1 at a station with a
+// track 2: that track); off the line it is any track's number. A code that
+// means the number (111 for 11) goes along the line too.
 struct EkCorrections {
     std::map<std::uint32_t, std::uint32_t> codes;
     std::map<std::string, std::map<std::uint32_t, std::vector<std::string>>> stations;
@@ -703,7 +703,7 @@ private:
     };
     std::unordered_map<std::uint32_t, std::vector<LinePlace>> line_places_; // by node
     // `code_of`: `line` is another's by a code that means its number, this.
-    void take_line(const EkCorrections::Line& line, const EkCorrections& corrections, std::vector<std::string>* notes, std::uint32_t code_of = 0);
+    void take_line(const EkCorrections::Line& line, std::vector<std::string>* notes, std::uint32_t code_of = 0);
     // The line of own number `entered` the front is on, running on along it.
     [[nodiscard]] std::optional<std::size_t> own_line_at(std::uint32_t node, double offset, bool forward, std::uint32_t entered) const;
     // The number the ЭК goes by for `entered`: the code of the line `state`

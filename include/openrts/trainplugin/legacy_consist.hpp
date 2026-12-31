@@ -343,6 +343,10 @@ struct LegacyWorld {
     simulation::RailCodes rails;
     float next_limit = -1.0f;
     float next_limit_distance = -1.0f;
+    // The limit ahead along the train's own way to be braked to first
+    // (SpeedLimit::strictest; none lower: the next one): openRTS's САУТ's
+    // while the КЛУБ goes by the entered track's way.
+    float strictest_limit = -1.0f, strictest_distance = -1.0f;
     // The route database the SignalInputs' units index (RTSSignalData), the
     // TDB the track item list names, and the route's SpeedLimit, m/s (a
     // resuming speed post's Value, RTS 0x482680).

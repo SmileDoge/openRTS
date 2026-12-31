@@ -191,9 +191,16 @@ SpeedLimit SpeedLimits::evaluate(const Train& train, const TrainCategory categor
     for (const auto& found : ahead.items) {
         const auto* on = post(found.item);
         if (!on || !applies(*on, found.facing_forward, category)) continue;
-        result.ahead = speed_of(*on);
-        result.ahead_distance = found.distance;
-        break;
+        const float speed = speed_of(*on);
+        if (result.ahead < 0.0f) {
+            result.ahead = speed;
+            result.ahead_distance = found.distance;
+        }
+        if (speed < 0.0f || (at_head >= 0.0f && speed >= at_head)) continue;
+        if (result.strictest < 0.0f || limit_need(speed, found.distance) < limit_need(result.strictest, result.strictest_distance)) {
+            result.strictest = speed;
+            result.strictest_distance = found.distance;
+        }
     }
     return result;
 }

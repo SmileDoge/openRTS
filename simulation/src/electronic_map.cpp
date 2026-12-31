@@ -1,6 +1,8 @@
 #include <openrts/simulation/electronic_map.hpp>
 
 #include <algorithm>
+#include <array>
+#include <limits>
 #include <set>
 #include <cctype>
 #include <cmath>
@@ -407,18 +409,18 @@ void ElectronicMap::set_corrections(const EkCorrections& corrections, std::vecto
     own_lines_.clear();
     line_places_.clear();
     for (const auto& line : corrections.lines) {
-        take_line(line, corrections, notes);
+        take_line(line, notes);
         // The codes that mean its number (111 for 11) go along it as the
         // number does, at a station with a track of that number along the
         // track, as 101 along a station's own 1 (a tester, 2026-12-31).
         for (const auto& [code, number] : corrections.codes) {
             const bool own = std::any_of(corrections.lines.begin(), corrections.lines.end(), [&](const EkCorrections::Line& l) { return l.number == code; });
-            if (number == line.number && !own && codes_.contains(code)) take_line({.number = code, .track = line.track, .stations = line.stations}, corrections, nullptr, line.number);
+            if (number == line.number && !own && codes_.contains(code)) take_line({.number = code, .track = line.track, .stations = line.stations}, nullptr, line.number);
         }
     }
 }
 
-void ElectronicMap::take_line(const EkCorrections::Line& line, const EkCorrections& corrections, std::vector<std::string>* notes,
+void ElectronicMap::take_line(const EkCorrections::Line& line, std::vector<std::string>* notes,
                               const std::uint32_t code_of) {
     const auto what = "line " + std::to_string(line.number) + ": ";
     const std::size_t index = own_lines_.size();
@@ -452,31 +454,26 @@ void ElectronicMap::take_line(const EkCorrections::Line& line, const EkCorrectio
     codes_[own.code] = line.track;
     for (const auto& [station, neighbours] : own.neighbours) {
         // The tracks the number leads along there: the station's list for
-        // it, else those of `track` (off the line's way too: the number is
-        // a side track's there, as any other).
+        // it, else its own tracks of that number (a code's: of the number it
+        // means), else those of `track` (off the line's way too: the number
+        // is a side track's there, as any other). Until 2026-12-31 a
+        // station's own ones had to be listed (a tester: the line's number
+        // is for the stretches).
         if (const auto listed = corrected_.find({station, line.number}); listed != corrected_.end()) {
             const auto tracks = listed->second;
             corrected_[{station, own.code}] = tracks;
-        } else if (code_of != 0) {
-            // A code for the line's number: the station's own tracks of
-            // that number, with none those the number leads along.
-            std::set<std::size_t> tracks;
-            for (std::size_t t = 0; t < tracks_.size(); ++t)
-                if (tracks_[t].station == station && tracks_[t].number == code_of) tracks.insert(t);
-            if (tracks.empty()) tracks = corrected_[{station, code_of}];
-            corrected_[{station, line.number}] = tracks;
-            corrected_[{station, own.code}] = std::move(tracks);
         } else {
-            auto& tracks = corrected_[{station, line.number}];
-            bool taken = false;
-            for (std::size_t t = 0; t < tracks_.size(); ++t) {
-                if (tracks_[t].station != station) continue;
-                taken = taken || tracks_[t].number == line.number;
-                if (tracks_[t].number == line.track) tracks.insert(t);
-            }
-            const bool by_code = std::any_of(corrections.codes.begin(), corrections.codes.end(), [&](const auto& c) { return c.second == line.number; });
-            if (taken && notes && line.number != line.track && !by_code)
-                notes->push_back(what + "'" + station + "' has a track " + std::to_string(line.number) + " of its own: not reached by the number");
+            const auto tracks_of = [&](const std::uint32_t number) {
+                std::set<std::size_t> tracks;
+                for (std::size_t t = 0; t < tracks_.size(); ++t)
+                    if (tracks_[t].station == station && tracks_[t].number == number) tracks.insert(t);
+                return tracks;
+            };
+            auto tracks = tracks_of(code_of != 0 ? code_of : line.number);
+            const bool its_own = !tracks.empty();
+            if (!its_own) tracks = code_of != 0 ? corrected_[{station, code_of}] : tracks_of(line.track);
+            corrected_[{station, line.number}] = tracks;
+            if (its_own || code_of != 0) corrected_[{station, own.code}] = std::move(tracks);
         }
         // Its routes that lead on to a neighbour, and those to where such a
         // one starts.
@@ -931,6 +928,98 @@ ElectronicMap::ElectronicMap(const TrackNetwork& network, const formats::RouteDa
         by_blocks.push_back({node, odd != 0 ? 1u : 2u});
         candidates.insert(node);
     }
+    // The tracks of a double stretch by the names of its entry signals
+    // (testers 2026-12-31, Chernyshevsk's Бахметьево-2 - Бахметьево-1: two
+    // tracks far apart, one off MainRoute with no number, the other taken
+    // as a single line's 1, its entry signal being 2Ч): where a station's
+    // entry signals 1Ч and 2Ч (1Н and 2Н, ...) stand on two ways from one
+    // and the same station and one of the ways has no number by the rules
+    // above, they are on the stretch's tracks 1 and 2. Two numbered ways stay
+    // as they are: a station's track may run on into the other one's
+    // (Pavlovsk's Ильичёвск-II, its 1В onto the track of 2Ч and 2Н).
+    std::map<std::uint32_t, std::uint32_t> named; // line node -> its number
+    {
+        struct End {
+            std::string station, name;
+            double offset{};
+        };
+        std::map<std::uint32_t, std::vector<End>> ends; // node -> the stations' ends at the lines on it
+        for (const auto& point : database.points) {
+            if (point.type != 1 || !(point.flags & 2u)) continue;
+            if (const auto at = network.locate(point_of(point.point1.position), reach, 5.0))
+                ends[at->node].push_back({point.station, point.name, at->offset});
+        }
+        struct Way {
+            std::string station; // empty: none reached
+            std::vector<std::uint32_t> nodes;
+        };
+        // From a signal along the line, the nodes up to the next station's
+        // end (not `but`'s) and that station.
+        const auto to_station = [&](const MapSignal& from, const bool ahead, const double most, const std::string& but) {
+            Way way;
+            std::uint32_t node = from.node;
+            bool forward = ahead == from.forward;
+            // Two stations' signals may stand at one place, back to back.
+            double entered = (forward ? from.offset : -from.offset) - entry_reach;
+            double gone = 0.0;
+            for (std::set<std::uint32_t> seen{node}; gone <= most;) {
+                way.nodes.push_back(node);
+                double best = std::numeric_limits<double>::infinity();
+                if (const auto list = ends.find(node); list != ends.end())
+                    for (const auto& e : list->second) {
+                        const double along = forward ? e.offset : -e.offset;
+                        if (e.station == but || along < entered || along >= best) continue;
+                        best = along;
+                        way.station = e.station;
+                    }
+                if (!way.station.empty()) return way;
+                const double length = node_length(network, node);
+                gone += forward ? length - (std::max)(entered, 0.0) : (std::min)(-entered, length);
+                const auto on = main_onward(network, node, forward);
+                if (!on || !seen.insert(on->node).second) break;
+                node = on->node;
+                forward = on->forward;
+                entered = -std::numeric_limits<double>::infinity();
+            }
+            return Way{};
+        };
+        // The station a signal of this name lets into: its own end's, else the first ahead.
+        const auto entered_at = [&](const MapSignal& s) {
+            if (const auto list = ends.find(s.node); list != ends.end())
+                for (const auto& e : list->second)
+                    if (e.name == s.name && std::abs(e.offset - s.offset) <= entry_reach) return Way{e.station, {s.node}};
+            constexpr double entry_to_end = 2500.0;
+            return to_station(s, true, entry_to_end, {});
+        };
+        std::map<std::array<std::string, 3>, std::array<std::vector<std::vector<std::uint32_t>>, 2>> pairs; // (station, from, the name past its digit)
+        for (const auto& [object, s] : signal_place_) {
+            if (s.name.size() < 3 || (s.name[0] != '1' && s.name[0] != '2') || signal_track_.contains(object)) continue;
+            const auto rest = s.name.substr(1);
+            if (!rest.starts_with("Ч") && !rest.starts_with("Н")) continue;
+            auto in = entered_at(s);
+            if (in.station.empty()) continue;
+            auto out = to_station(s, false, line_carry, in.station);
+            if (out.station.empty()) continue;
+            in.nodes.insert(in.nodes.end(), out.nodes.begin(), out.nodes.end());
+            pairs[{in.station, out.station, rest}][static_cast<std::size_t>(s.name[0] - '1')].push_back(std::move(in.nodes));
+        }
+        const auto has_none = [&](const std::vector<std::uint32_t>& nodes) {
+            return std::any_of(nodes.begin(), nodes.end(), [&](const auto n) { return !candidates.contains(n) && !spans_.contains(n); });
+        };
+        std::set<std::uint32_t> both;
+        for (const auto& [key, ways] : pairs) {
+            if (ways[0].size() != 1 || ways[1].size() != 1) continue;
+            const auto& first = ways[0][0];
+            const auto& second = ways[1][0];
+            if (std::find_first_of(first.begin(), first.end(), second.begin(), second.end()) != first.end()) continue;
+            if (!has_none(first) && !has_none(second)) continue;
+            for (const std::uint32_t number : {1u, 2u})
+                for (const auto n : number == 1 ? first : second)
+                    if (const auto [it, added] = named.insert({n, number}); !added && it->second != number) both.insert(n);
+        }
+        for (const auto n : both) named.erase(n);
+        for (const auto& [node, number] : named) candidates.insert(node);
+    }
     for (const auto node : candidates) {
         const double length = node_length(network, node);
         for (double at = 0.0;; at += 10.0) {
@@ -990,7 +1079,7 @@ ElectronicMap::ElectronicMap(const TrackNetwork& network, const formats::RouteDa
             double_there += beside ? 1 : 0;
             if (offset >= length) break;
         }
-        if (samples > 0 && double_there * 2 < samples) single.insert(node);
+        if (samples > 0 && double_there * 2 < samples && !named.contains(node)) single.insert(node);
     }
     // Of those, the stretches of one track trains run both ways on (testers
     // 2026-12-25: 2 entered there is a track the stretch has not): a way's
@@ -1060,7 +1149,9 @@ ElectronicMap::ElectronicMap(const TrackNetwork& network, const formats::RouteDa
         }
     }
     for (const auto& [node, number] : by_blocks) proposals[node].push_back({single.contains(node) ? 1u : number, true, std::string()});
+    for (const auto& [node, number] : named) mark(node, number, std::string());
     for (const auto& [node, list] : proposals) {
+        if (named.contains(node)) continue;
         const bool any_strong = std::any_of(list.begin(), list.end(), [](const Proposal& p) { return p.strong; });
         for (const auto& p : list)
             if (p.strong || !any_strong) mark(node, p.number, p.station);

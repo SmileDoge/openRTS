@@ -1609,6 +1609,17 @@ int main(int argc, char* argv[]) {
                     }
                     ek.map.set_corrections({});
                     check(standing(ek, *bazarovo, 1) == before, "Базарово on 2 with 1: as before once the corrections are dropped");
+                    // Бахметьево-2 to Бахметьево-1: two tracks far apart, numbered by Бахметьево-2's entry signals 1Ч and 2Ч
+                    // (a tester, 2026-12-31): each number leads to its own track's entry signal, Ч on the first, ЧД on the second.
+                    const auto* over_1 = ek.route("Бахметьево-2", "Н3 => ЧМ Бахметьево-1");
+                    const auto* over_2 = ek.route("Бахметьево-2", "Н2 => ЧД Бахметьево-1");
+                    check(over_1 && over_2, "Бахметьево-2's routes to Бахметьево-1 (Chernyshevsk_RTS)");
+                    if (over_1 && over_2)
+                        for (const auto& [over, number, entry] : {std::tuple{over_1, 1u, "Ч"}, std::tuple{over_2, 2u, "ЧД"}}) {
+                            throw_for({over});
+                            const auto e = drive_ek(ek, *over->leg.at(5.0), 100.0, 2100.0, number, number, 0.0, "Бахметьево-2 to Бахметьево-1");
+                            check(shown_at(e, 1700.0) == entry, "Бахметьево-2 to Бахметьево-1 with " + std::to_string(number) + ": " + entry + ", got " + shown_at(e, 1700.0));
+                        }
                 }
                 // A line's own number (testers 2026-12-28, request 2026-12-28-25): 11 from Бахметьево-2 to Тимасовская,
                 // whose stations' main tracks change between 1 and 2. On the line as a code of the whole route (111) with
@@ -1694,6 +1705,33 @@ int main(int argc, char* argv[]) {
                                       "105 out onto the stretch: the ЭК on, as with 5, got " + shown_at(away, 0.0) + ", " + shown_at(away, 4900.0));
                                 const Case by{"odd, Рзд. 17 км to Совхозная", odd_17, 3000.0, 5000.0};
                                 check(driven(by, 105) == driven(by, 5), "at a station with no track 5 as the number");
+                                // Not listed at Казарка: the number itself along its own 5 (a tester, 2026-12-31).
+                                std::vector<std::string> own_notes;
+                                const auto unlisted = simulation::parse_ek_corrections(
+                                    "{ lines: [{ number: 5, track: 1, stations: [\"Совхозная\", \"Рзд. 17 км\", \"Казарка\", \"Рзд. 35 км\"] }] }", &error);
+                                if (unlisted) ek.map.set_corrections(*unlisted, &own_notes);
+                                const auto own_5 = driven(in, 5);
+                                check(unlisted && own_notes.empty() && !ever_off(own_5) && shown_at(own_5, 200.0) == "Н5" &&
+                                          !ever_off(driven(out, 5)) && !ever_off(driven(by, 5)),
+                                      "5 for the line's 1: along Казарка's own 5 with nothing listed, got " + shown_at(own_5, 200.0));
+                            }
+                        }
+                        // 2 for the line's track 1: at its stations with a track 2 along that one, listed or not.
+                        {
+                            const auto two = [](const std::string& stations) {
+                                return "{ stations: { " + stations + " }, lines: [{ number: 2, track: 1, stations: "
+                                       "[\"Совхозная\", \"Рзд. 17 км\", \"Казарка\", \"Рзд. 35 км\", \"Зеленогорск\"] }] }";
+                            };
+                            const auto* onto = ek.route("Казарка", "Н => 2 путь");
+                            const Case to_17{"odd, Казарка to Совхозная", odd_17, 9000.0, 9000.0};
+                            if (onto) {
+                                const Case to_2{"odd, onto Казарка's 2", onto, 2500.0, 1500.0};
+                                take(two("\"Совхозная\": { \"2\": \"2\" }, \"Рзд. 17 км\": { \"2\": \"2\" }, \"Казарка\": { \"2\": \"2\" }, "
+                                         "\"Рзд. 35 км\": { \"2\": \"2\" }, \"Зеленогорск\": { \"2\": \"2\" }"));
+                                const auto listed_17 = driven(to_17, 2), listed_2 = driven(to_2, 2);
+                                take(two(""));
+                                check(!ever_off(listed_17) && listed_17 == driven(to_17, 2) && listed_2 == driven(to_2, 2) && shown_at(listed_2, 200.0) == "Н2",
+                                      "2 for the line's 1: the same with \"2\": \"2\" at every station and without");
                             }
                         }
                         // Stations that are no neighbours: said so, no line made.

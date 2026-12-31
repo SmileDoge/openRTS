@@ -557,6 +557,55 @@ void test_saut_service_braking() {
     saut_service_braking() = true;
 }
 
+// A tester, 2026-12-31: 102 entered at Бахметьево-1, the map's way went over
+// a crossover to the other line (its post 43), the train straight on: the
+// КЛУБ brakes for the 43, САУТ does not know the number and must not.
+void test_saut_by_the_train_way() {
+    KlubSettings settings{.setup = 7 | 1, .alsn_delay = 5.0f, .green_speed = 163.0f, .yellow_speed = 60.0f, .ept = true};
+    const std::vector<SautInputs::Cab> cabs{SautInputs::Cab{.working = true, .on = true}};
+    const auto drive = [&](const bool own, const float map_next, const float train_next, const std::uint32_t aspect = 7) {
+        KlubState state;
+        KlubOutput out;
+        state.track = 1;
+        const std::vector<KlubSignal> signals{KlubSignal{.distance = 900.0f, .aspect = {aspect, 0, 0, 0}, .flags = 1}};
+        for (int i = 0; i < 200; ++i) {
+            KlubInputs in;
+            in.dt = dt;
+            in.speed = 80.0f * kmh;
+            in.signals = signals;
+            in.cab_signal = signals.front();
+            in.limit = 100.0f * kmh;
+            in.next_limit = map_next * kmh;
+            in.next_limit_distance = map_next < 0.0f ? -1.0f : 200.0f;
+            in.ek = {.given = true, .matched = true, .has_target = true, .distance = 400.0f};
+            in.saut_in.own = true;
+            in.saut_in.powered = true;
+            in.saut_in.cabs = cabs;
+            in.saut_in.equalising = 5.0f;
+            in.saut_in.own_limits = own;
+            in.saut_in.limit = 100.0f * kmh;
+            in.saut_in.next_limit = train_next < 0.0f ? -1.0f : train_next * kmh;
+            in.saut_in.next_limit_distance = train_next < 0.0f ? -1.0f : 200.0f;
+            step_klub(state, settings, in, out);
+        }
+        return state;
+    };
+    // 43 at 200 m by 0.08 km/h a metre: 59.
+    const auto map_only = drive(true, 43.0f, -1.0f);
+    check(near(map_only.permitted, 59.0, 0.1) && near(map_only.target_speed, 43.0, 0.1), "the КЛУБ: the map's way's 43 braked to");
+    check(near(map_only.saut_target, 100.0, 0.1), "САУТ: none on the train's way, its 100 (" + std::to_string(map_only.saut_target) + ")");
+    const auto train_only = drive(true, 100.0f, 43.0f);
+    check(near(train_only.permitted, 100.0, 0.1), "the КЛУБ: none on the map's way");
+    check(near(train_only.saut_target, 59.0, 0.1), "САУТ: the 43 on the train's way (" + std::to_string(train_only.saut_target) + ")");
+    const auto both = drive(false, 43.0f, -1.0f);
+    check(near(both.saut_target, 59.0, 0.1), "no way of the map's: САУТ by the КЛУБ's limits, as before");
+    // The signal: САУТ's where it really stands (900 m), the КЛУБ's the map's (400 m).
+    const auto yellow = drive(true, -1.0f, -1.0f, 3);
+    check(near(yellow.permitted, 92.0, 0.1) && near(yellow.saut_target, 100.0, 0.1),
+          "Ж: the КЛУБ brakes to the map's signal, САУТ to the one ahead (" + std::to_string(yellow.permitted) + " / " +
+              std::to_string(yellow.saut_target) + ")");
+}
+
 void test_own_limit_clears() {
     // 120 km/h's m/s as a float, times 3.6 in double, stored in a float: the
     // limit kept at a signal (under 5 m) is let go once the train is past.
@@ -1784,6 +1833,7 @@ int main() {
     test_vigilance();
     test_overspeed_whistle_ends();
     test_saut_service_braking();
+    test_saut_by_the_train_way();
     test_own_limit_clears();
     test_kzh_then_white_is_red();
     test_frequency();

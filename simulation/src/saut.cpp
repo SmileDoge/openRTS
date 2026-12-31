@@ -343,10 +343,12 @@ void step(KlubState& s, const KlubSettings& k, const KlubInputs& in, KlubOutput&
             }
         }
         // The target: by the signal ahead itself while the КЛУБ waits for its
-        // code (KlubState::code_held), as САУТ always had it.
-        const float limit = s.code_held ? s.ahead_limit : s.limit;
-        const float target_speed = s.code_held ? s.ahead_speed : s.target_speed;
-        const float target_distance = s.code_held ? s.ahead_distance : s.target_distance;
+        // code (KlubState::code_held), as САУТ always had it; by the train's
+        // own way while the КЛУБ goes by the entered track's (saut_way).
+        const bool own = s.code_held || s.saut_way;
+        const float limit = own ? s.ahead_limit : s.limit;
+        const float target_speed = own ? s.ahead_speed : s.target_speed;
+        const float target_distance = own ? s.ahead_distance : s.target_distance;
         float shown_distance = s.saut_from_50;
         double gone = 0.0;
         if (!(s.flags & f::train_mode) && klub_real_rules()) {

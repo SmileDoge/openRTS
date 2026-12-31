@@ -1043,6 +1043,35 @@ void test_speed_limits() {
           "the front past the 40's end, the rear in it: 40 for the train, the route's at the front (" + std::to_string(kmh(leaving.current)) + " / "
               + std::to_string(kmh(leaving.at_head)) + ")");
     check(near(out.current, 25.0, 1e-3) && near(out.at_head, 25.0, 1e-3), "the whole train past it: the route's for both");
+
+    // The one to be braked to first (SpeedLimit::strictest): not the next
+    // post when a lower one stands just past it, not a low one far away.
+    const auto two = [&](const int first, const int first_at, const int second, const int second_at) {
+        const auto item = [](const int id, const int speed, const int offset) {
+            return "SpeedPostItem ( TrItemId ( " + std::to_string(id) + " ) TrItemSData ( " + std::to_string(offset)
+                + " 00000006 ) SpeedpostTrItemData ( 642 " + std::to_string(speed) + " 1.5708 ) )\n";
+        };
+        auto sections = formats::parse_track_sections(sections_text);
+        auto db = formats::parse_track_database(
+            "SIMISA@@@@@@@@@@JINX0T0t______\nTrackDB ( Serial ( 1 ) TrackNodes ( 3\n"
+            + vector_node(1, 20, 0, 0, pin(2, 1) + pin(3, 1), "TrItemRefs ( 2 TrItemRef ( 0 ) TrItemRef ( 1 ) ) ") + end_node(2, pin(1, 1))
+            + end_node(3, pin(1, 0)) + ") TrItemTable ( 2\n" + item(0, first, first_at) + item(1, second, second_at) + ") )\n");
+        check(sections.ok() && db.ok(), "a line of two posts parses: " + db.error);
+        TrackNetwork straight_line(std::move(db), std::move(sections));
+        const simulation::SpeedLimits limits(straight_line, 40.0f);
+        simulation::Train t(stock.cars());
+        std::string error;
+        check(t.place(straight_line, 1, 500.0, true, &error), "a train placed before the posts: " + error);
+        return limits.evaluate(t, C::passenger);
+    };
+    const auto close = two(80, 800, 40, 850);
+    check(near(kmh(close.ahead), 80.0, 1e-2) && near(kmh(close.strictest), 40.0, 1e-2) && near(close.strictest_distance, 350.0, 1.0),
+          "80 and 40 fifty metres on: the next is the 80, the 40 is braked to first");
+    const auto distant = two(60, 700, 40, 1900);
+    check(near(kmh(distant.ahead), 60.0, 1e-2) && near(kmh(distant.strictest), 60.0, 1e-2) && near(distant.strictest_distance, 200.0, 1.0),
+          "60 near and 40 at 1400 m: the 60 first");
+    const auto none = two(160, 700, 170, 900);
+    check(near(kmh(none.ahead), 160.0, 1e-2) && none.strictest < 0.0f, "none lower than the limit in force");
 }
 
 } // namespace

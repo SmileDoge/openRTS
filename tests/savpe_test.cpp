@@ -1035,7 +1035,14 @@ void pusk_checks() {
     // the welcome alone, a second one was needed to count).
     check(panel.press(SavpeKey::go) && panel.started() && panel.counting(), "the first ПУСК: taken (the welcome's), the way counted at once");
     panel.update(0.1f, in);
-    check(t(4) == u"15" && t(8).empty() && t(9) == u"03:00*", "after it: the way to B in hundreds of metres, the time to its arrival");
+    check(t(4) == u"15" && t(8).empty() && t(9) == u"01:00*",
+          "after it, still at A: the way to B in hundreds of metres, the time to the departure from A goes on");
+    in.place = 300.0;
+    in.speed = 10.0f;
+    in.clock = noon + 62.0;
+    panel.update(0.1f, in);
+    check(t(4) == u"12" && t(8).empty() && t(9) == u"01:58*", "gone from A: the time to the arrival at B");
+    in.speed = 0.0f;
     in.place = 1490.0;
     in.clock = noon + 185.0;
     panel.update(0.1f, in);

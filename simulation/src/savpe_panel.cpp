@@ -409,13 +409,11 @@ void SavpePanel::show(const SavpePanelInputs& in) {
     if (standing)
         for (std::size_t i = 0; i < along_.size(); ++i)
             if (at_stop(i, at)) here = i;
-    // The train chosen, at a stop: the time to its departure; ПУСК: the time
-    // to the next one's arrival from there. Before the first ПУСК none on
-    // the way (as without a timetable).
-    if (here && counting_ && target_ > *here && target_ < along_.size()) {
-        due = arrival_[target_];
-        way = along_[target_] - at;
-    } else if (here) {
+    // The train chosen, at a stop: the time to its departure, ПУСК pressed
+    // there or not (ПУСК shows the way to the next one at once; the time to
+    // it comes once the train has left: a tester, 2026-12-31). Before the
+    // first ПУСК none on the way (as without a timetable).
+    if (here) {
         due = departure_[*here];
     } else if (!started()) {
         return;
