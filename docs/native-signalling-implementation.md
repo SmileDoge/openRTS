@@ -787,7 +787,7 @@ the map's file names the masts and the rule finds their tracks and ways.
 ```json5
 // packs/signalling/<RouteID>.json5
 group_signals: {
-  "Успенская": ["М32", "М34", "М38"],        // all the tracks the rule finds
+  "Успенская": ["М32", "М34", "М38", "МГ1", "МГ2"], // all the tracks the rule finds
   "Другая": { "М5": ["28", "30"] },          // these of them
 }
 ```

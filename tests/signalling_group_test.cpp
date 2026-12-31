@@ -680,7 +680,7 @@ void installed(const char* root, const std::string& name) {
     }
     auto file = sg::load_route_corrections(vfs, name);
     // The pack of corrections may not lie beside the test.
-    if (file.group_signals.empty()) file.group_signals["Успенская"] = {{"М32", {}}, {"М34", {}}, {"М38", {}}};
+    if (file.group_signals.empty()) file.group_signals["Успенская"] = {{"М32", {}}, {"М34", {}}, {"М38", {}}, {"МГ1", {}}, {"МГ2", {}}};
     const auto lamps = formats::load_signal_config(vfs, *route);
     const auto line = sg::build_route_line(*network, formats::load_route_database(vfs, *route), {}, {}, lamps.ok() ? &lamps : nullptr, nullptr, nullptr, 0.0f, file).line;
     check(line != nullptr, name + ": the line builds");
@@ -692,10 +692,10 @@ void installed(const char* root, const std::string& name) {
         for (const auto& w : g.ways) t += (t.empty() ? "" : " ") + in.at(w.track).track;
         return t;
     }();
-    same_text(all, "М34: 37 38 39; М32: 34 35 36 37; М38: 28 29 30 31 32 33", name + ": the group signals of the hump yard");
+    same_text(all, "М34: 37 38 39; М32: 34 35 36 37; М38: 28 29 30 31 32 33; МГ1: 34 35 36 37 38 39; МГ2: 28 29 30 31 32 33", name + ": the group signals of the hump yard");
     check(!in.group_of(in.signal("Успенская:М36")), "М36 is an ordinary one");
     {
-        // The map author's own file: one of the three switched off, one with two tracks, a new one; one that cannot be.
+        // The map author's own file: one switched off, one with two tracks, one as openRTS has it; one that cannot be.
         const auto database = formats::load_route_database(vfs, *route);
         sg::SignalPlaces places;
         for (const auto& s : sg::route_track(*network, database).signals)
