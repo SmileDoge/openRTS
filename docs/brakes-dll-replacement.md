@@ -969,6 +969,10 @@ Brakes.dll's way above.
   Noted in the log: stations that are no neighbours on the route (with
   the neighbours' names), and a station of the line with a track of that
   number not listed in `stations` (the line's number does not reach it).
+  A code that means the line's number (`codes: { "111": 11 }`, 2026-12-31,
+  a tester) leads along the line too, and at a station with a track 11 of
+  its own along that track, as 101 along a station's own 1; before, the
+  stretches were "без ЭК" with it.
   The test (`electronic_map_test`) drives the line Бахметьево-2 —
   Тимасовская (Chernyshevsk_RTS) with 11 and with a code of the whole
   route, 111, for the same targets, out of the line and onto it, and at

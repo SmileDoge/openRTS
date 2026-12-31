@@ -1669,6 +1669,33 @@ int main(int argc, char* argv[]) {
                         // The line taken away: 11 on its stretches a side track's again.
                         take(file("11", false));
                         check(ever_off(driven(cases[0], 11)), "11 with no line of its own: without the ЭК on the stretches");
+                        // A code that means the line's number (a tester, 2026-12-31: 111 for a station's own track 11, as
+                        // 101 for its own 1): the line's way, at a station with a track of that number along that track.
+                        // By 5 here, Казарка having a track 5 (none of these stations has an 11).
+                        {
+                            const auto coded = [](const std::string& codes) {
+                                return "{ codes: { " + codes + " }, stations: { \"Рзд. 17 км\": { \"5\": \"2\" }, \"Казарка\": { \"5\": \"2\" } }, "
+                                       "lines: [{ number: 5, track: 1, stations: [\"Совхозная\", \"Рзд. 17 км\", \"Казарка\", \"Рзд. 35 км\", \"Зеленогорск\"] }] }";
+                            };
+                            const auto* in_5 = ek.route("Казарка", "Н => 5 путь");
+                            const auto* out_5 = ek.route("Казарка", "Н5 => Н Рзд. 17 км");
+                            const auto* in_2 = ek.route("Казарка", "Н => 2 путь");
+                            check(in_5 && out_5 && in_2, "the routes of Казарка's track 5 (Chernyshevsk_RTS)");
+                            if (in_5 && out_5 && in_2) {
+                                take(coded("\"105\": 5"));
+                                const Case in{"odd, onto Казарка's 5", in_5, 2500.0, 1500.0}, out{"odd, out of Казарка's 5", out_5, 500.0, 5000.0},
+                                    main{"odd, onto Казарка's 2", in_2, 2500.0, 1500.0};
+                                const auto by_code = driven(in, 105), by_number = driven(main, 5);
+                                check(!ever_off(by_code) && !ever_off(by_number) && shown_at(by_code, -1000.0) == "Н" && shown_at(by_number, -1000.0) == "Н" &&
+                                          shown_at(by_code, 200.0) == "Н5" && shown_at(by_number, 200.0) == "Н2",
+                                      "105 from the stretch onto the station's own 5, 5 along its main 2, got " + shown_at(by_code, 200.0) + ", " + shown_at(by_number, 200.0));
+                                const auto away = driven(out, 105);
+                                check(!ever_off(away) && shown_at(away, 0.0) == "Н5" && shown_at(away, 4900.0) == shown_at(driven(out, 5), 4900.0),
+                                      "105 out onto the stretch: the ЭК on, as with 5, got " + shown_at(away, 0.0) + ", " + shown_at(away, 4900.0));
+                                const Case by{"odd, Рзд. 17 км to Совхозная", odd_17, 3000.0, 5000.0};
+                                check(driven(by, 105) == driven(by, 5), "at a station with no track 5 as the number");
+                            }
+                        }
                         // Stations that are no neighbours: said so, no line made.
                         std::vector<std::string> notes;
                         if (const auto apart = simulation::parse_ek_corrections("{ lines: [{ number: 11, track: 1, stations: [\"Казарка\", \"Совхозная\"] }] }", &error))

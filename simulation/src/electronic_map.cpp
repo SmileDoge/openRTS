@@ -406,10 +406,20 @@ void ElectronicMap::set_corrections(const EkCorrections& corrections, std::vecto
     }
     own_lines_.clear();
     line_places_.clear();
-    for (const auto& line : corrections.lines) take_line(line, corrections, notes);
+    for (const auto& line : corrections.lines) {
+        take_line(line, corrections, notes);
+        // The codes that mean its number (111 for 11) go along it as the
+        // number does, at a station with a track of that number along the
+        // track, as 101 along a station's own 1 (a tester, 2026-12-31).
+        for (const auto& [code, number] : corrections.codes) {
+            const bool own = std::any_of(corrections.lines.begin(), corrections.lines.end(), [&](const EkCorrections::Line& l) { return l.number == code; });
+            if (number == line.number && !own && codes_.contains(code)) take_line({.number = code, .track = line.track, .stations = line.stations}, corrections, nullptr, line.number);
+        }
+    }
 }
 
-void ElectronicMap::take_line(const EkCorrections::Line& line, const EkCorrections& corrections, std::vector<std::string>* notes) {
+void ElectronicMap::take_line(const EkCorrections::Line& line, const EkCorrections& corrections, std::vector<std::string>* notes,
+                              const std::uint32_t code_of) {
     const auto what = "line " + std::to_string(line.number) + ": ";
     const std::size_t index = own_lines_.size();
     OwnLine own{.number = line.number, .code = line_codes + static_cast<std::uint32_t>(index), .neighbours = {}};
@@ -447,6 +457,15 @@ void ElectronicMap::take_line(const EkCorrections::Line& line, const EkCorrectio
         if (const auto listed = corrected_.find({station, line.number}); listed != corrected_.end()) {
             const auto tracks = listed->second;
             corrected_[{station, own.code}] = tracks;
+        } else if (code_of != 0) {
+            // A code for the line's number: the station's own tracks of
+            // that number, with none those the number leads along.
+            std::set<std::size_t> tracks;
+            for (std::size_t t = 0; t < tracks_.size(); ++t)
+                if (tracks_[t].station == station && tracks_[t].number == code_of) tracks.insert(t);
+            if (tracks.empty()) tracks = corrected_[{station, code_of}];
+            corrected_[{station, line.number}] = tracks;
+            corrected_[{station, own.code}] = std::move(tracks);
         } else {
             auto& tracks = corrected_[{station, line.number}];
             bool taken = false;
@@ -455,7 +474,8 @@ void ElectronicMap::take_line(const EkCorrections::Line& line, const EkCorrectio
                 taken = taken || tracks_[t].number == line.number;
                 if (tracks_[t].number == line.track) tracks.insert(t);
             }
-            if (taken && notes && line.number != line.track)
+            const bool by_code = std::any_of(corrections.codes.begin(), corrections.codes.end(), [&](const auto& c) { return c.second == line.number; });
+            if (taken && notes && line.number != line.track && !by_code)
                 notes->push_back(what + "'" + station + "' has a track " + std::to_string(line.number) + " of its own: not reached by the number");
         }
         // Its routes that lead on to a neighbour, and those to where such a
