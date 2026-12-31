@@ -82,6 +82,7 @@ std::string write_layout(const Layout& layout, const LayoutSource* source, const
         o += "    {number: " + str(s.number) + ", at: " + pt(s.at) + ", stem: " + pt(s.stem) + ", plus: " + pt(s.plus) + ", minus: " + pt(s.minus);
         if (std::abs(s.stroke_from - 0.32f) > 1e-4f || std::abs(s.stroke_to - 1.0f) > 1e-4f)
             o += ", stroke: [" + num(s.stroke_from) + ", " + num(s.stroke_to) + "]";
+        if (s.between) o += ", between: true";
         if (s.other_side) o += ", other_side: true";
         if (s.trap) o += ", trap: true";
         if (source && i < source->switches.size()) {

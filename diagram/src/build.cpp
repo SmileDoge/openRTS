@@ -558,6 +558,42 @@ void ease_label_pairs(Layout& L, const LabelView& view) {
     }
 }
 
+// The numbers ease_label_pairs put on the other side of their switches, away from their strokes, each with its stroke
+// between its plus and its minus instead (SwitchGlyph::between), and a number still in a pair there too: kept where the
+// window has no more pairs, texts over lamps or over a line, and the number stands by its own branch («номера стрелок у черты должен быть», a dispatcher among the
+// testers). On the finished layout only: which drawing is kept does not hang on it.
+void numbers_by_strokes(Layout& L, const LabelView& view) {
+    std::optional<LabelCount> count;
+    const auto now = [&]() -> const LabelCount& {
+        if (!count) count = count_labels(L, view);
+        return *count;
+    };
+    const auto no_more = [&](const std::size_t pairs) {
+        auto after = count_labels(L, view);
+        if (after.overlaps > pairs || after.over_lamps > now().over_lamps || after.on_tracks > now().on_tracks || after.past_branch > 0) return false;
+        count = std::move(after);
+        return true;
+    };
+    for (auto& s : L.switches) {
+        if (!s.other_side) continue;
+        (void)now();
+        s.other_side = false;
+        s.between = true;
+        if (no_more(now().overlaps)) continue;
+        s.other_side = true;
+        s.between = false;
+    }
+    if (now().overlaps == 0) return;
+    for (const auto& [a, b] : detail::overlapping_labels(L, view))
+        for (auto& s : L.switches) {
+            if (now().overlaps == 0) return;
+            if (s.other_side || s.between) continue;
+            if (const auto id = detail::switch_label_id(s); id != a && id != b) continue;
+            s.between = true;
+            if (!no_more(now().overlaps - 1)) s.between = false;
+        }
+}
+
 // Where two lines cross, or one bends on the other: so far along each; not at their ends.
 std::optional<std::pair<double, double>> crossing_of(const std::vector<Point>& a, const std::vector<Point>& b) {
     constexpr double eps = 1e-6;
@@ -1747,24 +1783,85 @@ Drawing draw(const Work& prepared, const Report& found, const std::vector<std::v
                     if (!low(kept)) kept.erase(v);
                 }
         }
+        // The switches one way of which goes back beside another here (goes_back), on the layout as it would be written.
+        const auto back = [&](Work& x) {
+            Report* const keep = x.report;
+            x.report = nullptr;
+            Layout layout;
+            LayoutSource source;
+            emit(x, layout, source);
+            x.report = keep;
+            std::vector<std::uint32_t> out;
+            for (std::size_t i = 0; i < layout.switches.size(); ++i)
+                if (goes_back(layout.switches[i]))
+                    for (std::uint32_t v = 0; v < x.nodes.size(); ++v)
+                        if (x.nodes[v].kind == detail::Node::Kind::switch_ && x.nodes[v].slice_node == source.switches[i].node) out.push_back(v);
+            return out;
+        };
+        // The scissors' switches off their track's row (rows.cpp, BentScissors): on it, all of them, else each by itself,
+        // kept where that drawing is no worse by the same tests and no wider.
+        if (auto bent = options.spaced() ? detail::bent_scissors(w) : std::vector<detail::BentScissors>{}; !bent.empty()) {
+            const std::size_t all_bent = bent.size();
+            rep.scissors.found = all_bent;
+            const Work start = climbed ? *climbed : near_kept ? *near_kept : rows_kept;
+            const Report start_rep = near_kept ? near_kept_rep : rows_kept_rep;
+            // What the rows alone say, before the columns are found (most of a drawing's time): the ones that stay off it.
+            {
+                Work rows = start;
+                rows.low_throats = w.low_throats;
+                for (const auto& b : bent) rows.on_track.insert(b.node);
+                detail::place_free_nodes(rows);
+                std::erase_if(bent, [&](const auto& b) { return rows.nodes[b.node].row != rows.nodes[b.to].row; });
+            }
+            const auto on_track = [&](const std::set<std::uint32_t>& set) {
+                ++rep.scissors.tries;
+                Work g = start;
+                Report g_rep = start_rep;
+                g.report = &g_rep;
+                g.low_throats = w.low_throats;
+                g.on_track = set;
+                g.scale_most = w.track_scale;
+                const Faults most = faults(w);
+                if (!lay_out(g, g_rep, &most) || !no_worse(faults(g), most) || detail::main_turns(g) > detail::main_turns(w) || columns_of(g) > columns_of(w) + 1e-6 || back(g).size() > back(w).size()) return false;
+                // Two rows apart the tracks have their crossing in the row between them: not an empty one.
+                double crossing = 0.0;
+                for (const auto& b : bent) {
+                    if (!set.contains(b.node)) continue;
+                    if (g.nodes[b.node].row != g.nodes[b.to].row) return false;
+                    for (const auto r : b.runs) crossing += w.runs[r].length;
+                }
+                std::size_t lamps = 0, lamps_now = 0;
+                (void)label_pairs(w, &lamps);
+                (void)label_pairs(g, &lamps_now);
+                const auto after = empty_rows(g);
+                if (g_rep.labels_last > rep.labels_last || lamps_now > lamps || after.second > ng.metres_left + crossing + 1.0) return false;
+                std::tie(ng.left, ng.metres_left) = after;
+                const Report was = rep;
+                w = std::move(g);
+                rep = std::move(g_rep);
+                w.report = &rep;
+                rep.soft_rows = was.soft_rows;
+                rep.platform_gaps = was.platform_gaps;
+                rep.island_gaps = was.island_gaps;
+                rep.main_lines = was.main_lines;
+                rep.climbs = was.climbs;
+                rep.streets = was.streets;
+                rep.low_throats = was.low_throats;
+                rep.scissors = {all_bent, was.scissors.tries, set.size()};
+                return true;
+            };
+            std::set<std::uint32_t> all, kept;
+            for (const auto& b : bent) all.insert(b.node);
+            if (!all.empty() && !on_track(all) && all.size() > 1)
+                for (const auto v : all) {
+                    kept.insert(v);
+                    if (!on_track(kept)) kept.erase(v);
+                }
+        }
         // The lines that run straight on over a switch on the ground and leave their row for it here, a way beside them
         // going back (near_rows.cpp, straight_ways): level over it, all of them, else each by itself, kept where that
         // drawing is no worse by the same tests, no wider, no taller, and has fewer such switches.
         if (options.spaced()) {
-            const auto back = [&](Work& x) {
-                Report* const keep = x.report;
-                x.report = nullptr;
-                Layout layout;
-                LayoutSource source;
-                emit(x, layout, source);
-                x.report = keep;
-                std::vector<std::uint32_t> out;
-                for (std::size_t i = 0; i < layout.switches.size(); ++i)
-                    if (goes_back(layout.switches[i]))
-                        for (std::uint32_t v = 0; v < x.nodes.size(); ++v)
-                            if (x.nodes[v].kind == detail::Node::Kind::switch_ && x.nodes[v].slice_node == source.switches[i].node) out.push_back(v);
-                return out;
-            };
             auto backs = back(w);
             const auto ways = backs.empty() ? std::vector<detail::StraightWay>{} : detail::straight_ways(w, backs);
             rep.straight_ways.found = ways.size();
@@ -1781,6 +1878,7 @@ Drawing draw(const Work& prepared, const Report& found, const std::vector<std::v
                     Report g_rep = start_rep;
                     g.report = &g_rep;
                     g.low_throats = w.low_throats;
+                    g.on_track = w.on_track;
                     const auto by_switch = [](const Work& x) { return std::count_if(x.nodes.begin(), x.nodes.end(), [](const auto& n) { return n.low; }); };
                     // What the rows alone say, before the columns are found (most of a drawing's time).
                     {
@@ -1817,6 +1915,7 @@ Drawing draw(const Work& prepared, const Report& found, const std::vector<std::v
                     rep.streets = was.streets;
                     on_lines(w, rep.streets);
                     rep.low_throats = was.low_throats;
+                    rep.scissors = was.scissors;
                     rep.straight_ways = was.straight_ways;
                     rep.straight_ways.level = set.size();
                     return true;
@@ -1986,7 +2085,10 @@ Drawing draw(const Work& prepared, const Report& found, const std::vector<std::v
         emit(w, out.layout, out.source);
         clear_platforms(out.layout, whole_view(out.layout, options));
         keep_label_sides(out, slice, options);
-        if (options.spaced()) ease_label_pairs(out.layout, whole_view(out.layout, options));
+        if (options.spaced()) {
+            ease_label_pairs(out.layout, whole_view(out.layout, options));
+            numbers_by_strokes(out.layout, whole_view(out.layout, options));
+        }
 
         for (const auto& n : slice.nodes)
             if (n.kind == Slice::Node::Kind::switch_) ++rep.switches;

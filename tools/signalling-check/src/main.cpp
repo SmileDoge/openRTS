@@ -420,6 +420,7 @@ void print_report(const diagram::Report& r) {
                 std::printf("    %s%s\n", s.switches.c_str(), s.on_line == s.count ? "" : (": on one line " + std::to_string(s.on_line)).c_str());
         }
         if (r.low_throats.found > 0) std::printf("  lines' ends by the switch they come from: %zu, drawn so %zu\n", r.low_throats.found, r.low_throats.drawn);
+        if (r.scissors.found > 0) std::printf("  scissors' switches off their track's row: %zu, drawings tried %zu, drawn on it %zu\n", r.scissors.found, r.scissors.tries, r.scissors.drawn);
         if (r.straight_ways.found > 0) {
             std::printf("  straight lines that leave their row at a switch: %zu, drawings tried %zu, level now %zu;", r.straight_ways.found, r.straight_ways.tries, r.straight_ways.level);
             for (const auto& s : r.straight_ways.switches) std::printf(" %s", s.c_str());

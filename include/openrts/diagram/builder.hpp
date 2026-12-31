@@ -184,6 +184,7 @@ struct LabelCount {
     std::size_t over_lamps = 0;  // texts over a signal's lamps
     std::size_t over_tracks = 0; // neighbours' names across a track's line
     std::size_t on_tracks = 0;   // signals' heads and names, switches' and tracks' numbers over a track's line
+    std::size_t past_branch = 0; // switches' numbers between their plus and minus (SwitchGlyph::between) past the plus branch's first line
     double unit = 0.0;           // px per column
     double glyph = 0.0;          // px of the drawing's unit (the column's over the view's xscale)
     double track_px = 0.0;       // the track numbers' font (ImGui px, ascent to descent)
@@ -416,6 +417,12 @@ struct Report {
         std::size_t found = 0, drawn = 0;
     };
     LowThroats low_throats;
+    // A console's: the scissors crossovers' switches off the row of their track's other one there, those drawn on it
+    // (rows.cpp, bent_scissors).
+    struct ScissorsTracks {
+        std::size_t found = 0, tries = 0, drawn = 0;
+    };
+    ScissorsTracks scissors;
     // A console's: the switches with a way going back (back_switches) whose line runs straight on over them on the
     // ground, those the line is level over now (near_rows.cpp, straight_ways).
     struct StraightWays {

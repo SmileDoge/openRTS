@@ -215,10 +215,14 @@ struct Work {
     Slants slants = Slants::none;
     // The switches whose lines' ends are drawn by the switch they came from (LowThroat), in the drawings tried so.
     std::set<std::uint32_t> low_throats;
+    // The scissors' switches drawn on the row of their track's other switch there (BentScissors), in the drawings tried so.
+    std::set<std::uint32_t> on_track;
     bool free_crossings = false; // lines that cross on site have no order between them on a row they share (columns.cpp)
     // Every numbered track at the station's scale (columns.cpp; build.cpp sets it for the
     // finished drawing's last solution only).
     bool length_rule = false;
+    double track_scale = 0.0; // the scale it took, columns per metre (0: none yet)
+    double scale_most = 0.0;  // and no more than this (0: any): a try that moves a switch or two on a drawing keeps its scale
     // On a console's layout (build.cpp sets it for the last solution): its labels over one another
     // in its window on the drawing as the columns stand; each try of the length rule kept only where
     // this does not grow, as its faults.
@@ -416,6 +420,22 @@ struct LowThroat {
     int row = 0;                             // where to
 };
 [[nodiscard]] std::vector<LowThroat> low_throats(const Work& w);
+// A scissors crossover: four switches of two tracks, the two crossovers between them crossing on site; three of the
+// four at least go straight on along the tracks.
+struct Scissors {
+    std::array<std::uint32_t, 4> at{};     // the switches: 0 and 1 of the one track, 2 and 3 of the other
+    std::array<std::uint32_t, 2> along{};  // the tracks' pieces between them, runs: 0-1, 2-3
+    std::array<std::uint32_t, 2> across{}; // the crossovers', which cross on site: 0-2, 1-3
+};
+[[nodiscard]] std::vector<Scissors> scissors(const Work& w);
+// One whose track is bent: a switch of it on another row than its track's other one, as its plus goes over the crossing
+// and its row is that of the line there (Успенская's 186 among 186, 188, 190 and 192; a dispatcher among the testers,
+// 2026-12-31: «это 4 стрелки и глухое между ними»). Drawn on that row, its line goes to its own past it.
+struct BentScissors {
+    std::uint32_t node = 0, to = 0;       // the switch, and its track's other one
+    std::array<std::uint32_t, 3> runs{};  // between the four at `node`, no line's: the track's piece, the two crossovers
+};
+[[nodiscard]] std::vector<BentScissors> bent_scissors(const Work& w);
 // With `level_branches`, a switch's branch that keeps its row leaves it
 // level and the other on a diagonal; without, as the rows fall.
 void choose_drawing(Work& w, bool level_branches);

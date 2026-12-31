@@ -881,6 +881,14 @@ Geometry draw(ImDrawList* list, const ImRect& rect, const Layout& layout, const 
         const float cap = f_sw.size * 0.62f;
         const float reach = std::abs(n.x) * size.x / 2 + std::abs(n.y) * cap / 2 + 3.0f;
         float from = s.stroke_from, to = s.stroke_to;
+        if (s.between) { // past where the minus's line would run over the number
+            n = n * -1.0f;
+            const float lm = std::max(1e-6f, length(minus - at));
+            const double clear = SwitchGlyph::clear_of_minus({u.x, u.y}, {(minus.x - at.x) / lm, (minus.y - at.y) / lm}, off + reach, {size.x / 2 + 5.0f, cap / 2 + 5.0f}) / U;
+            const float more = std::max(0.0f, static_cast<float>(clear) - (from + to) * 0.5f);
+            from += more;
+            to += more;
+        }
         const float side = s.other_side ? -1.0f : 1.0f; // the number mirrored through the point (the builder)
         for (int attempt = 0; attempt < 3; ++attempt) {
             const ImVec2 ctr = at + (u * (U * (from + to) * 0.5f) + n * (off + reach)) * side;

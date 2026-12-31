@@ -5409,6 +5409,39 @@ numbers and the infrastructure hash stay as they were.
   (`Work::sides_after`), so none of theirs was ever kept at some stations; and
   a turn within a switch's own section got a joint that is not there
   (Бекасово-1).
+- *A scissors crossover's tracks straight through it* (2026-12-31; a
+  dispatcher among the testers, on Успенская's 186, 188, 190 and 192: «это 4
+  стрелки и глухое между ними»). Four switches whose two crossovers cross on
+  site (`rows.cpp`, `scissors`; at three of them at least the straight way is
+  the track's, not the crossover's). The rows take a line on over a switch by
+  its plus, and 186's plus goes over the crossing: so 186 stood on a row of its
+  own, one below 190 on the same track. A switch off its track's row for that
+  reason (`bent_scissors`) is put on it, the pieces between the four belong to
+  no line's row, and the line goes on past the switch level and only then off
+  to its own row (`Work::on_track`). Its plus, its minus, its stroke and its
+  number stay as they are on site. The ones the rows alone keep off are left
+  out before any columns are looked for; the rest are drawn so where nothing is
+  worse: crossings, overlaps, bad switches, ways going back, labels over one
+  another, main lines' turns, empty rows (the row in the middle of such a
+  crossing does not count as empty), width. A try keeps the station's scale
+  (`Work::scale_most`): moving one switch had made tracks all over the station a
+  column longer. Two stations of 256 change: Успенская, no wider, and
+  Новокузнецк-Восточный (48 and 54), 271 columns → 256.
+  Taking the plus and the minus of such switches the other way round before the
+  rows are found was tried and dropped: Нижневолжск went from 39 rows to 60,
+  Междуреченск from 30 to 36.
+- *A switch's number and its stroke on one side* (2026-12-31; Успенская-II's
+  switch 4). A number in the way of another label went to the other side of its
+  switch and its stroke stayed («номера стрелок у черты должен быть»). Now the
+  two go together, across the plus branch, between it and the minus, as far
+  along as the number clears the minus's line (`SwitchGlyph::between`,
+  `clear_of_minus`; `build.cpp`, `numbers_by_strokes`). It is done on the
+  finished layout, so which drawing is kept does not hang on it, and only where
+  the window has no more labels over one another, over lamps or over a line, and
+  the number stays by its own branch. Of the 54 numbers away from their strokes
+  on all routes' consoles 28 are by them again; the other 26 would lie over
+  another label or a line there, or past their own branch, and stay as they
+  were. One pair more is gone: Нижневолжск's 27 and «Порт 42».
 - *Labels over one another on a console, as a fault* (all routes'
   consoles against v0.77.0, `openrts-signalling --all --console`, the
   window's overlapping labels: 15 → 17; worse Краснодар-1 0 → 1,
@@ -5438,7 +5471,9 @@ numbers and the infrastructure hash stay as they were.
   `ease_label_pairs`): a switch's number in a pair goes to the other side
   of its switch (`SwitchGlyph::other_side`, its place mirrored through the
   point, the stroke staying; the layout file keeps it as `other_side`;
-  the console and the labels' count draw it so), else a signal's name in
+  the console and the labels' count draw it so; since 2026-12-31 the
+  finished layout then takes it back to its stroke where it can, see
+  above), else a signal's name in
   it to the other side of its line, each kept where the window then has
   fewer pairs and no more texts over lamps or over a line. The length
   rule's count, the last pass's and the finished console layout all do

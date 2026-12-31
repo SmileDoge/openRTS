@@ -1161,6 +1161,8 @@ void assign_columns(Work& w, const std::vector<double>* order) {
             std::nth_element(per.begin(), q, per.end());
             scale = std::max(scale, *q);
         }
+        if (w.scale_most > 0.0) scale = std::min(scale, w.scale_most);
+        w.track_scale = scale;
         struct Want {
             std::uint32_t lo = 0, hi = 0;
             double gap = 0.0;

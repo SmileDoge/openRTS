@@ -558,6 +558,7 @@ LabelCount count_texts(const Layout& layout, const LabelView& view, std::vector<
     };
     // A label over a track's line (its core: a line along its edge is not over it).
     std::size_t on_tracks = 0;
+    std::size_t past_branch = 0;
     const auto on_track = [&](const Box& b) {
         const Box core{b.x0 + 1.5, b.y0 + 1.5, b.x1 - 1.5, b.y1 - 1.5};
         if (core.x0 >= core.x1 || core.y0 >= core.y1) return;
@@ -582,6 +583,15 @@ LabelCount count_texts(const Layout& layout, const LabelView& view, std::vector<
         const double cap = f_sw * 0.62;
         const double reach = std::abs(nx) * wpx / 2 + std::abs(ny) * cap / 2 + 3.0;
         double from = s.stroke_from, to = s.stroke_to;
+        if (s.between) {
+            nx = -nx;
+            ny = -ny;
+            const double lm = std::max(1e-6, std::hypot(minus[0] - at[0], minus[1] - at[1]));
+            const double clear = SwitchGlyph::clear_of_minus({ux, uy}, {(minus[0] - at[0]) / lm, (minus[1] - at[1]) / lm}, off + reach, {wpx / 2 + 5.0, cap / 2 + 5.0}) / U;
+            const double more = std::max(0.0, clear - (from + to) * 0.5);
+            from += more;
+            to += more;
+        }
         const double sd = s.other_side ? -1.0 : 1.0; // mirrored through the point
         for (int attempt = 0; attempt < 3; ++attempt) {
             const double cx = at[0] + sd * (ux * (U * (from + to) * 0.5) + nx * (off + reach));
@@ -593,6 +603,7 @@ LabelCount count_texts(const Layout& layout, const LabelView& view, std::vector<
             from += 0.75f;
             to += 0.75f;
         }
+        if (s.between && U * (from + to) * 0.5 > lp) ++past_branch;
         const double mx = at[0] + sd * (ux * (U * (from + to) * 0.5) + nx * off + nx * reach);
         const double my = at[1] + sd * (uy * (U * (from + to) * 0.5) + ny * off + ny * reach);
         const Box tb = ink(number, f_sw, true, mx, my, "mm");
@@ -656,6 +667,7 @@ LabelCount count_texts(const Layout& layout, const LabelView& view, std::vector<
     }
     out.labels = texts.size();
     out.on_tracks = on_tracks;
+    out.past_branch = past_branch;
     const auto grid = [&](const Box& b) { return std::array<double, 4>{(b.x0 - ox) / UX, (oy - b.y1) / UY, (b.x1 - ox) / UX, (oy - b.y0) / UY}; };
     for (const auto& t : texts) out.boxes.push_back(grid(t.box));
     for (const auto& b : lamps) out.boxes.push_back(grid(b));

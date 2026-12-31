@@ -67,6 +67,7 @@ struct Maker {
     Slice s;
     std::uint32_t next_tdb = 1;
     std::uint32_t next_uid = 100;
+    std::array<std::uint32_t, 4> scissors{}; // scissors_station's switches
 
     std::uint32_t node(const Slice::Node::Kind kind, const double x, const double z, const std::string& beyond = {}) {
         Slice::Node n;
@@ -337,6 +338,37 @@ Maker crossed_station(const bool road) {
     m.signal(three, 550, +1, "М3", SignalKind::shunt, "БС");
     m.signal(three, 650, -1, "М4", SignalKind::shunt, "БС");
     if (road) m.s.roads.push_back({{{m.s.edges[one].tdb, 600.0}, {m.s.edges[three].tdb, 600.0}, {9999, 5.0}}});
+    return m;
+}
+
+// Two tracks with a scissors crossover between them, 45 m long, at their east, and a dead end between the two west of it;
+// the south one goes on past it to a long track of its own. With `over` the plus of the south track's switch there goes
+// over the crossing.
+Maker scissors_station(const bool over) {
+    Maker m;
+    const int t50 = m.track("50"), t51 = m.track("51"), t52 = m.track("52"), t27 = m.track("27"), t28 = m.track("28"), t29 = m.track("29");
+    const auto w = m.cut(-1200, 0, "Западная"), e = m.cut(1500, 0, "Восточная");
+    const auto fan = m.sw(-900, 0), one = m.sw(-100, 0), two = m.sw(-100, -5), three = m.sw(-55, 0), four = m.sw(-55, -5);
+    m.scissors = {one, two, three, four};
+    m.edge(w, 0, fan, 0);
+    m.edge(fan, 1, one, 0, t50);
+    const auto off = m.sw(-850, -5);
+    m.edge(fan, 2, off, 0);
+    m.edge(off, 1, m.end(-300, -5), 0, t52);
+    m.edge(off, 2, two, 0, t51, {{-800, -10}, {-250, -10}, {-150, -5}});
+    m.edge(one, 1, three, 1);
+    m.edge(two, 1, four, over ? 2 : 1);
+    m.edge(one, 2, four, over ? 1 : 2);
+    m.edge(two, 2, three, 2);
+    const auto park = m.sw(200, 0), end = m.sw(900, 0), join = m.sw(1000, 0);
+    m.edge(three, 0, park, 0);
+    const auto long_one = m.edge(park, 1, end, 1, t28);
+    for (int k = 0; k < 4; ++k) m.signal(long_one, 100 + 150 * k, +1, "М" + std::to_string(11 + 2 * k), SignalKind::shunt, "БС"); // the widest place
+    m.edge(park, 2, end, 2, t29, {{250, 5}, {850, 5}});
+    m.edge(end, 0, join, 1);
+    const auto line = m.edge(four, 0, join, 2, t27, {{950, -5}});
+    m.signal(line, 80, -1, "М44", SignalKind::shunt, "БС");
+    m.edge(join, 0, e, 0);
     return m;
 }
 
@@ -1301,6 +1333,45 @@ void synthetic() {
         check(rows.size() == 2 && rows[0] != rows[1], "two tracks of one number: the number over each (" + std::to_string(rows.size()) + ")");
     }
     {
+        // Between a level plus and a minus at 45 degrees: a number 14 wide, 10 high, its middle 12 off the plus's line.
+        // Its near corner on the minus's line where along - 7 = 12 + 5.
+        const double at = diagram::SwitchGlyph::clear_of_minus({1.0, 0.0}, {std::sqrt(0.5), std::sqrt(0.5)}, 12.0, {7.0, 5.0});
+        check(std::abs(at - 24.0) < 1e-9, "a number between its plus and its minus clears the minus's line (" + std::to_string(at) + ")");
+        const double other = diagram::SwitchGlyph::clear_of_minus({-1.0, 0.0}, {-std::sqrt(0.5), -std::sqrt(0.5)}, 12.0, {7.0, 5.0});
+        check(std::abs(other - 24.0) < 1e-9, "the same the other way round");
+        diagram::Layout l;
+        diagram::SwitchGlyph s;
+        s.number = "4";
+        s.stem = {1.0, 0.0};
+        s.plus = {-1.0, 0.0};
+        s.minus = {-1.0, 1.0};
+        s.between = true;
+        l.switches.push_back(s);
+        const auto read = diagram::parse_layout(diagram::write_layout(l)).layout;
+        check(read && read->switches.size() == 1 && read->switches[0].between && !read->switches[0].other_side, "a number between its plus and its minus, written and read back");
+    }
+    for (const bool over : {false, true}) {
+        const auto m = scissors_station(over);
+        const auto built = diagram::build(m.s, {}, diagram::console_spacing);
+        const std::string name = over ? "scissors, a plus over the crossing" : "scissors, every plus along its track";
+        expect_clean(built, name);
+        const auto& l = built.layout;
+        // By the ends of their tracks: 50's and 51's switches, west and east of the crossing.
+        const diagram::SwitchGlyph *at[4] = {};
+        for (std::size_t i = 0; i < l.switches.size(); ++i)
+            for (std::size_t k = 0; k < 4; ++k)
+                if (built.source.switches[i].node == m.scissors[k]) at[k] = &l.switches[i];
+        check(at[0] && at[1] && at[2] && at[3], name + ": its four switches");
+        if (!at[0] || !at[1] || !at[2] || !at[3]) continue;
+        std::printf("%s: bent %zu, straight %zu; %d x %d\n", name.c_str(), built.report.scissors.found, built.report.scissors.drawn, built.report.columns, built.report.rows);
+        check(at[0]->at.y == at[2]->at.y && at[1]->at.y == at[3]->at.y && at[0]->at.y != at[1]->at.y, name + ": both tracks straight through it");
+        const double other = at[0]->at.y - at[1]->at.y;
+        const auto across = [&](const diagram::Point& p) { return (p.y - at[3]->at.y) * other > 0.0; };
+        check(across(over ? at[3]->plus : at[3]->minus) && !across(over ? at[3]->minus : at[3]->plus), name + ": the plus and the minus as they are");
+        check(at[3]->stem.y == at[3]->at.y, name + ": the line level past it");
+        check(built.report.scissors.found == (over ? 1u : 0u) && built.report.scissors.drawn == built.report.scissors.found, name + ": bent only with the plus over the crossing");
+    }
+    {
         const auto m = two_parks();
         const auto built = diagram::build(m.s);
         expect_clean(built, "two parks");
@@ -1369,6 +1440,31 @@ void uspensk_consoles(const signalling::RouteTrack& track, const signalling::Rou
         check(u->report.extra_crossings == 0 && u->report.bad_switches == 0,
               "Усть-Богородск: its double slips along their X, no extra crossing, no bad switch (" + std::to_string(u->report.extra_crossings) + ", " +
                   std::to_string(u->report.bad_switches) + ")");
+    // Its scissors crossover 186, 188, 190, 192: 186's plus goes over the crossing («это 4 стрелки и глухое между
+    // ними»). The two tracks straight through it, the crossovers across, each switch's plus and minus its own; past 186
+    // the line goes off to track 27's row.
+    if (const auto u = console("Успенская")) {
+        const auto& l = u->layout;
+        const auto *s186 = l.find_switch("186"), *s188 = l.find_switch("188"), *s190 = l.find_switch("190"), *s192 = l.find_switch("192");
+        check(s186 && s188 && s190 && s192, "Успенская: switches 186, 188, 190, 192");
+        if (s186 && s188 && s190 && s192) {
+            check(s186->at.y == s190->at.y && s188->at.y == s192->at.y && s186->at.y != s188->at.y, "Успенская: 190 and 186 on one row, 192 and 188 on the other");
+            const double over = s188->at.y - s186->at.y;
+            check((s186->plus.y - s186->at.y) * over > 0.0 && s186->minus.y == s186->at.y, "Успенская: 186's plus over the crossing, its minus along the track");
+            check((s190->minus.y - s190->at.y) * over > 0.0 && s190->plus.y == s190->at.y, "Успенская: 190's plus along the track, its minus over the crossing");
+            check(s186->stem.y == s186->at.y, "Успенская: the line level past 186");
+            const auto on_row = [&](const char* track, const diagram::Point& at) { // it has another 50 and 51 elsewhere
+                return std::any_of(l.track_labels.begin(), l.track_labels.end(), [&](const auto& t) { return t.text == track && std::abs(t.at.y - at.y) < 1.0 && std::abs(t.at.x - at.x) < 30.0; });
+            };
+            check(on_row("51", s190->at) && on_row("50", s192->at), "Успенская: tracks 51 and 50 on the rows of their switches");
+        }
+        check(u->report.scissors.found == 1 && u->report.scissors.drawn == 1, "Успенская: its one bent scissors crossover drawn straight");
+    }
+    // Switch 4's number away from НIА's lamps, and its stroke with it.
+    if (const auto u = console("Успенская-II")) {
+        const auto* s4 = u->layout.find_switch("4");
+        check(s4 && s4->between && !s4->other_side, "Успенская-II: switch 4's number and its stroke on one side of the line");
+    }
     if (const auto v = console("Власово")) {
         diagram::LabelView window;
         window.width = 2400;
