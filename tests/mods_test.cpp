@@ -3264,14 +3264,19 @@ void test_plugin_misbehaving(const fs::path& root) {
     }
     // (6) Floods: messages, sounds, lines.
     bench.put("flood.luau", "function OnStep() for i = 1, 1000 do ShowMessage(\"m\" .. i); Sound:Post(1); print(\"line\", i) end end\n");
+    const auto flood_began = std::chrono::steady_clock::now();
     if (auto loco = bench.load("flood.luau", error)) {
         loco->step(0.02, inputs, demands);
+        const double flood_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - flood_began).count();
         const auto sounds = loco->take_sounds(false);
         const auto said = loco->take_messages();
         check(sounds.size() == 64 && said.size() <= 10 && !loco->failed(), "flood.luau: 64 sounds, at most 10 messages: " + std::to_string(sounds.size()) + ", " + std::to_string(said.size()));
         std::size_t written = 0;
         for (const auto& line : plugin_journal) written += contains(line, "flood.luau] line") ? 1 : 0;
-        check(written <= 200, "flood.luau: at most 200 lines to the journal: " + std::to_string(written));
+        // 200 at once and lines_a_second more while the step runs: on a busy machine it takes tens of milliseconds.
+        const double most = 200.0 + trainplugin::ScriptLimits{}.lines_a_second * flood_s;
+        check(written >= 200 && static_cast<double>(written) <= most,
+              "flood.luau: 200 lines to the journal at once, then so many a second: " + std::to_string(written) + " in " + std::to_string(flood_s) + " s");
     }
     // (7) A main file that never ends; (8) an OnInit that errs.
     bench.put("endless.luau", "while true do end\n");
