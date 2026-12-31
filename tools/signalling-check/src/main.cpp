@@ -418,6 +418,7 @@ void print_report(const diagram::Report& r) {
             for (const auto& s : l.ladders)
                 std::printf("    %s%s\n", s.switches.c_str(), s.on_line == s.count ? "" : (": on one line " + std::to_string(s.on_line)).c_str());
         }
+        if (r.low_throats.found > 0) std::printf("  lines' ends by the switch they come from: %zu, drawn so %zu\n", r.low_throats.found, r.low_throats.drawn);
         const auto& s = r.slips;
         if (s.found > 0)
             std::printf("  double slips %zu: better with the other line level %zu, drawings tried %zu, turned %zu\n", s.found, s.better, s.tries, s.turned);
@@ -2218,12 +2219,13 @@ int main(int argc, char** argv) {
                 const bool good = r.switches_placed == r.switches && built.layout.tracks.size() > 0;
                 good ? ++ok : ++failed;
                 worst_ms = std::max(worst_ms, r.milliseconds);
-                std::printf("%-32s %4d x %-3d sw %3zu/%-3zu tr %3zu/%-3zu sig %3zu  cross real %zu kept %zu extra %zu  overlaps %zu bad %zu back %zu  labels %zu/%zu on tracks %zu  empty rows %zu (%.0f m)  mains %zu step %zu > %zu turn %zu  climbs %zu > %zu humps %zu  streets %zu straight %zu > %zu tries %zu  slips %zu better %zu tries %zu turned %zu  roads %zu straight %zu%s  abreast %zu in column %zu > %zu%s  %.1f ms%s\n",
+                std::printf("%-32s %4d x %-3d sw %3zu/%-3zu tr %3zu/%-3zu sig %3zu  cross real %zu kept %zu extra %zu  overlaps %zu bad %zu back %zu  labels %zu/%zu on tracks %zu  empty rows %zu (%.0f m)  mains %zu step %zu > %zu turn %zu  climbs %zu > %zu humps %zu  streets %zu straight %zu > %zu tries %zu  slips %zu better %zu tries %zu turned %zu  roads %zu straight %zu%s  abreast %zu in column %zu > %zu%s%s  %.1f ms%s\n",
                             st.name.c_str(), r.columns, r.rows, r.switches_placed, r.switches, r.tracks_placed, r.tracks, r.signals_placed,
                             r.real_crossings, r.kept_crossings, r.extra_crossings, r.overlaps, r.bad_switches, r.back_switches, r.whole.overlaps, r.whole.labels,
                             r.whole.on_tracks, r.near_gaps.left, r.near_gaps.metres_left, r.main_lines.lines, r.main_lines.steps, r.main_lines.steps_left, r.main_lines.turns,
                             r.climbs.rows, r.climbs.rows_left, r.climbs.humps, r.streets.found, r.streets.before, r.streets.straight, r.streets.tries, r.slips.found, r.slips.better, r.slips.tries, r.slips.turned, r.roads.found, r.roads.straight, r.roads.kept ? " kept" : "",
-                            r.abreast.found, r.abreast.before, r.abreast.straight, r.abreast.kept ? " kept" : "", r.milliseconds,
+                            r.abreast.found, r.abreast.before, r.abreast.straight, r.abreast.kept ? " kept" : "",
+                            r.low_throats.found > 0 ? ("  low throats " + std::to_string(r.low_throats.found) + " drawn " + std::to_string(r.low_throats.drawn)).c_str() : "", r.milliseconds,
                             good ? "" : "  ERROR");
                 if (!o.png_folder.empty()) {
                     std::filesystem::create_directories(core::utf8_path(o.png_folder));

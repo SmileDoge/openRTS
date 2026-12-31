@@ -5203,6 +5203,26 @@ numbers and the infrastructure hash stay as they were.
   runs a step along it in the middle (`slip_step`): a slip, not a crossing. A
   section's joint in a bent part of a line was drawn once on each of its
   stretches; now each stretch has its own metres (`LayoutSource::Piece`).
+- *Where a line goes back on the drawing* (2026-12-31; a dispatcher among the
+  testers, on Ильичёвск-I: ЧМ2Б stands by switch 55 on the ground and stood at
+  the other end of its line on the console). A station whose two throats run
+  against each other has a line that turns back amid a track (`slice.cpp`,
+  `prepare`, `Node::Kind::turn`). It turned on the longest piece between two
+  signals that agreed best with their letters. Now it turns at the middle of
+  the whole line from switch to switch, or on the piece nearest to it that
+  gains as much in the letters (`min_gain`), so a signal stays by the switch
+  it stands at. A main line does not end at such a turn while it has another
+  way on (`main_lines.cpp`).
+- *A line's own switch and signal by the switch it comes from* (2026-12-31;
+  the same dispatcher: 13СС and Ч1Б of Ильичёвск-I, 149 and 163 m from switch
+  9, stood ten rows over it, at the end of a long slant). Where a line turns
+  off a switch, has a trap switch and a signal within 200 m of it on the
+  ground, and its own row is four rows or more past the first free one there,
+  the trap switch and the signals stand on that free row and the line climbs
+  only past them (`rows.cpp`, `low_throats`; `Report::low_throats`). Kept only
+  where the drawing has no more faults, labels over one another or main lines'
+  turns, and is no wider. On all consoles four such places, all drawn so:
+  Ильичёвск-I one, Павловск-I two, База ПМС one.
 - *Labels over one another on a console, as a fault* (all routes'
   consoles against v0.77.0, `openrts-signalling --all --console`, the
   window's overlapping labels: 15 → 17; worse Краснодар-1 0 → 1,

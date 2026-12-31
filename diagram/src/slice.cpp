@@ -667,7 +667,10 @@ void prepare(Work& w) {
     // main one's, turned back at switch 13 with its Ч1Б at the far right, a kilometre from Ч10, beside which it
     // stands (a dispatcher among the testers, 2026-12-30). The line goes back amid a track instead, where the most of
     // the «Н» signals then face right and of the «Ч» ones left, by an entry or exit signal's worth more at least; of
-    // as many, on the longest.
+    // as many, on the longest. Of that line's pieces from switch to switch it is on the middle one then, or the
+    // nearest to it where the signals agree by as much more still: each signal stays on the side of the switch it
+    // stands by (Ильичёвск-I's ЧМ2Б, 129 m from switch 55, had the turn between the two and stood at the other end
+    // of the drawing; the same dispatcher, 2026-12-31).
     if (trusted) {
         constexpr double min_gain = 6.0;
         const auto agreeing = [&](ParityUnion& uf, const std::uint32_t turned) {
@@ -695,23 +698,55 @@ void prepare(Work& w) {
             const double as_is = agreeing(now, none);
             std::uint32_t best = none;
             double most = 0.0;
+            std::vector<char> may(w.edges.size(), 0); // enough of the signals agree with the turn there
             for (std::uint32_t e = 0; e < w.edges.size(); ++e) {
                 const auto& E = w.edges[e];
                 if (E.a == E.b || E.line.size() < 2 || w.nodes[E.a].kind == Node::Kind::end || w.nodes[E.b].kind == Node::Kind::end) continue;
                 ParityUnion uf(w.edges.size() + 1);
                 if (tie(uf, e) >= against) continue;
                 const double agree = agreeing(uf, e);
-                if (agree < as_is + min_gain || agree < most || (agree == most && best != none && E.length <= w.edges[best].length)) continue;
+                if (agree < as_is + min_gain) continue;
+                may[e] = 1;
+                if (agree < most || (agree == most && best != none && E.length <= w.edges[best].length)) continue;
                 best = e;
                 most = agree;
             }
             if (best == none) break;
+            double at = w.edges[best].length / 2; // along the piece, from its a
+            {
+                // The line through its signals, from the switch (or the station's end) at one end to the other's.
+                std::vector<std::uint32_t> line{best};
+                for (const bool back : {true, false}) {
+                    auto e = best, v = back ? w.edges[best].a : w.edges[best].b;
+                    while (w.nodes[v].kind == Node::Kind::joint && line.size() <= w.edges.size()) {
+                        const auto& ports = w.nodes[v].ports;
+                        const auto next = ports[0] == e ? ports[1] : ports[0];
+                        if (next == none || next == e) break;
+                        line.insert(back ? line.begin() : line.end(), next);
+                        v = w.other(w.edges[next], v);
+                        e = next;
+                    }
+                }
+                // The pieces between two signals of one slice edge all run its way: the line's first node is its first piece's a.
+                double whole = 0.0, from = 0.0, nearest = 1e300;
+                for (const auto e : line) whole += w.edges[e].length;
+                for (const auto e : line) {
+                    const double l = w.edges[e].length;
+                    const double off = std::max({0.0, from - whole / 2, whole / 2 - from - l}); // from the line's middle
+                    if (may[e] && off < nearest) {
+                        best = e;
+                        nearest = off;
+                        at = std::clamp(whole / 2 - from, std::min(l / 4, 50.0), l - std::min(l / 4, 50.0));
+                    }
+                    from += l;
+                }
+            }
             const auto id = static_cast<std::uint32_t>(w.edges.size()), t = static_cast<std::uint32_t>(w.nodes.size());
             Edge rest = w.edges[best];
             auto& E = w.edges[best];
             const auto c = cumulative(E.line);
-            const double half = E.length / 2;
-            const auto p = along(E.line, c, c.back() / 2);
+            const double cut = E.length > 0.0 ? c.back() * at / E.length : 0.0; // along its sampled line
+            const auto p = along(E.line, c, cut);
             Node n;
             n.kind = Node::Kind::turn;
             n.x = p[0];
@@ -728,14 +763,14 @@ void prepare(Work& w) {
             w.adjacent.push_back({best, id});
             comp.push_back(comp[E.a]);
             rest.a = t;
-            rest.length = half;
-            rest.from = E.from + half;
-            rest.line = sub_line(E.line, c, c.back() / 2, c.back());
+            rest.length = E.length - at;
+            rest.from = E.from + at;
+            rest.line = sub_line(E.line, c, cut, c.back());
             rest.sums = std::make_shared<const std::vector<double>>(cumulative(rest.line));
-            E.line = sub_line(E.line, c, 0.0, c.back() / 2);
+            E.line = sub_line(E.line, c, 0.0, cut);
             E.sums = std::make_shared<const std::vector<double>>(cumulative(E.line));
             E.b = t;
-            E.length = half;
+            E.length = at;
             E.to = rest.from;
             w.nodes.push_back(n);
             w.edges.push_back(std::move(rest));

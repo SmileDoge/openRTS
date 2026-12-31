@@ -53,6 +53,7 @@ struct Node {
     // A signal on a connector put on a row between its run's ends, which
     // leaves both its switches on a diagonal (place_free_nodes).
     bool between = false;
+    bool low = false; // of a line's end drawn on a row by the switch it came from (Work::low_throats)
     std::uint32_t var = none; // its column's variable
 };
 
@@ -212,6 +213,8 @@ struct Work {
     // are of. build.cpp keeps the best of the three drawings.
     enum class Slants : std::uint8_t { none, switches, links };
     Slants slants = Slants::none;
+    // The switches whose lines' ends are drawn by the switch they came from (LowThroat), in the drawings tried so.
+    std::set<std::uint32_t> low_throats;
     bool free_crossings = false; // lines that cross on site have no order between them on a row they share (columns.cpp)
     // Every numbered track at the station's scale (columns.cpp; build.cpp sets it for the
     // finished drawing's last solution only).
@@ -378,6 +381,18 @@ struct PlatformFacing {
 void name_unit(const Work& w, Unit& u);
 void apply_row_edits(Work& w);
 void place_free_nodes(Work& w);
+// A line that comes from a switch and has its throat's own switch and signals a short way past it on the ground, while
+// its row is many rows away: drawn at the end of that long slant they stand far from the switch they belong to
+// (Ильичёвск-I's 13СС and Ч1Б, 149 and 163 m from switch 9, ten rows over it; a dispatcher among the testers,
+// 2026-12-31: «13СС и Ч1Б перенеси ближе к стрелке 9»). They have room on a lower row, the first past what lies
+// between: the line goes up to its own only past them. On the rows as place_free_nodes leaves them.
+struct LowThroat {
+    std::uint32_t from = 0, throat = 0;      // the switch the line comes from, its throat's own
+    std::uint32_t way = 0, stub = 0;         // runs: between the two, the dead end at the second one
+    std::vector<std::uint32_t> signals;      // the line's nodes past it that come down too
+    int row = 0;                             // where to
+};
+[[nodiscard]] std::vector<LowThroat> low_throats(const Work& w);
 // With `level_branches`, a switch's branch that keeps its row leaves it
 // level and the other on a diagonal; without, as the rows fall.
 void choose_drawing(Work& w, bool level_branches);

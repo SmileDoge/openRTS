@@ -396,6 +396,12 @@ struct Report {
         bool kept = false;
     };
     Abreast abreast;
+    // A console's: the lines whose throat's switch and signals stand by the switch the line comes from on the ground
+    // and many rows away from it on the drawing, those drawn by it (rows.cpp, low_throats).
+    struct LowThroats {
+        std::size_t found = 0, drawn = 0;
+    };
+    LowThroats low_throats;
 };
 
 // What each drawn thing stands for: the keys stage 1 joins its sections,

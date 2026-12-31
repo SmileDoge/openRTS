@@ -303,9 +303,9 @@ void label_items(Work& w) {
         const auto& E = w.edges[e];
         if (E.track < 0 || stub[e] != 0) continue;
         const auto L = w.low(E), H = w.high(E);
-        // A level piece between its ends first.
-        const bool level = w.nodes[L].row == E.home && w.nodes[H].row == E.home;
-        if (E.length > 0.0) best[static_cast<std::size_t>(E.track)].push_back({E.length + (level ? 1e6 : 0.0), e});
+        // A level piece between its ends first; last one off the track's row, by the switch it comes from (LowThroat).
+        const bool low = w.nodes[L].low && w.nodes[H].low, level = w.nodes[L].row == E.home && w.nodes[H].row == E.home;
+        if (E.length > 0.0) best[static_cast<std::size_t>(E.track)].push_back({low ? 1e-3 * E.length : E.length + (level ? 1e6 : 0.0), e});
     }
     std::vector<std::pair<std::size_t, std::uint32_t>> labelled; // by the slice's track: the edges with its number
     for (std::size_t t = 0; t < sl.tracks.size(); ++t) {
@@ -333,7 +333,7 @@ void label_items(Work& w) {
         tl.track = static_cast<int>(t);
         tl.left = w.low(E);
         tl.right = w.high(E);
-        tl.row = E.home;
+        tl.row = w.nodes[tl.left].low ? w.nodes[tl.right].row : E.home;
         tl.text = t < w.label_edits_track.size() && !w.label_edits_track[t].empty() ? w.label_edits_track[t] : sl.tracks[t].number;
         tl.width = text_width_em(tl.text, true) * f_track / arial / UX;
         tl.var = static_cast<std::uint32_t>(w.nodes.size() + w.bend_count + w.track_labels.size());

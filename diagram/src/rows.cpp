@@ -1659,12 +1659,67 @@ void apply_row_edits(Work& w) {
     }
 }
 
+std::vector<LowThroat> low_throats(const Work& w) {
+    constexpr double by_switch = 200.0; // metres from the switch the line comes from
+    constexpr int least_rows = 4;       // nearer to it by so many
+    std::vector<LowThroat> out;
+    for (std::uint32_t ri = 0; ri < w.runs.size(); ++ri) {
+        const auto& R = w.runs[ri];
+        if (R.unit < 0 || R.first == R.last || R.edges.size() < 2 || w.main_edges[R.edges.front()]) continue;
+        const int own = w.units[static_cast<std::size_t>(R.unit)].row;
+        for (const bool first_end : {true, false}) {
+            const auto v = first_end ? R.first : R.last;
+            const auto& n = w.nodes[v];
+            const auto stub_edge = n.kind == Node::Kind::switch_ ? w.trap_stub(v) : none;
+            if (stub_edge == none || n.row != own || main_port(w, v) != 0 || (v < w.street_side.size() && w.street_side[v] != 0)) continue;
+            LowThroat t;
+            t.throat = v;
+            t.stub = w.edges[stub_edge].run;
+            t.way = none;
+            const auto line = first_end ? R.edges.front() : R.edges.back();
+            for (const auto e : n.ports)
+                if (e != none && e != stub_edge && e != line) t.way = w.edges[e].run;
+            if (t.way == none || t.stub == none || t.way == ri || w.runs[t.stub].unit >= 0) continue;
+            const auto& W = w.runs[t.way];
+            if (W.edges.size() != 1 || W.track >= 0 || W.first == W.last || w.main_edges[W.edges.front()]) continue;
+            t.from = W.first == v ? W.last : W.first;
+            const auto& from = w.nodes[t.from];
+            const int up = own > from.row ? 1 : -1;
+            if (from.kind != Node::Kind::switch_) continue;
+            // The line's signals so near the switch.
+            double metres = W.length;
+            std::uint32_t at = v;
+            for (std::size_t k = 0; k + 1 < R.edges.size(); ++k) {
+                const auto e = first_end ? R.edges[k] : R.edges[R.edges.size() - 1 - k];
+                metres += w.edges[e].length;
+                at = w.other(w.edges[e], at);
+                if (metres > by_switch) break;
+                t.signals.push_back(at);
+            }
+            if (t.signals.empty()) continue;
+            // Past the lines and the switches that lie between the rows by it.
+            const double last = w.nodes[t.signals.back()].s;
+            const double lo = std::min(from.s, last), hi = std::max(from.s, last);
+            t.row = from.row + up;
+            const auto past = [&](const int row) {
+                if ((row - from.row) * up > 0 && (own - row) * up > 0 && (row - t.row) * up >= 0) t.row = row + up;
+            };
+            for (std::size_t u = 0; u < w.units.size(); ++u)
+                if (const auto& U = w.units[u]; static_cast<int>(u) != R.unit && std::any_of(U.runs.begin(), U.runs.end(), [&](const auto r) { return r != t.way; }) && U.s_lo <= hi && U.s_hi >= lo) past(U.row);
+            for (std::uint32_t o = 0; o < w.nodes.size(); ++o)
+                if (o != t.from && w.nodes[o].s >= lo && w.nodes[o].s <= hi) past(w.nodes[o].row);
+            if ((own - t.row) * up >= least_rows) out.push_back(std::move(t));
+        }
+    }
+    return out;
+}
+
 void place_free_nodes(Work& w) {
     const std::size_t N = w.nodes.size();
     w.placed.assign(N, false);
     for (auto& n : w.nodes) {
         n.unit = -1;
-        n.between = false;
+        n.between = n.low = false;
     }
     // The units' own nodes: inside a body run all of them; at its ends the
     // switch takes the row of its stem's line, else its plus', else its minus'.
@@ -2224,6 +2279,24 @@ void place_free_nodes(Work& w) {
         if (!occupied(n.row + side, mv.s, far[k])) w.nodes[far[k]].row = n.row + side;
         else if (!occupied(n.row - side, mv.s, far[k])) w.nodes[far[k]].row = n.row - side;
     }
+    // The ends of lines by the switch they come from (LowThroat).
+    if (!w.low_throats.empty())
+        for (const auto& t : low_throats(w)) {
+            if (!w.low_throats.contains(t.throat)) continue;
+            auto& way = w.runs[t.way];
+            if (way.unit >= 0) std::erase(w.units[static_cast<std::size_t>(way.unit)].runs, t.way);
+            way.unit = -1; // a slant from the one to the other
+            const int down = t.row - w.nodes[t.throat].row;
+            const auto& stub = w.runs[t.stub];
+            w.nodes[stub.first == t.throat ? stub.last : stub.first].row += down;
+            const auto lower = [&](const std::uint32_t v) {
+                w.nodes[v].row = t.row;
+                w.nodes[v].unit = -1;
+                w.nodes[v].low = true;
+            };
+            lower(t.throat);
+            for (const auto v : t.signals) lower(v);
+        }
     // From row 0 up.
     int lo = 1 << 30, hi = -(1 << 30);
     for (const auto& n : w.nodes) {
@@ -2244,8 +2317,9 @@ void choose_drawing(Work& w, const bool level_branches) {
     const auto target = [&](const std::uint32_t v, const std::uint32_t e) {
         const auto& E = w.edges[e];
         const int unit = E.run != none ? w.runs[E.run].unit : -1;
-        if (unit >= 0) return w.units[static_cast<std::size_t>(unit)].row;
         const auto o = w.other(E, v);
+        if (w.nodes[v].low && w.nodes[o].low) return w.nodes[o].row; // its line's end by the switch it came from
+        if (unit >= 0) return w.units[static_cast<std::size_t>(unit)].row;
         if (w.nodes[o].between && E.run != none) {
             const auto& R = w.runs[E.run];
             if (R.first == v || R.last == v) return w.nodes[R.first == v ? R.last : R.first].row;
@@ -2373,10 +2447,12 @@ void choose_drawing(Work& w, const bool level_branches) {
             }
         }
         if (run_unit >= 0) {
-            const int u = w.units[static_cast<std::size_t>(run_unit)].row;
+            const int u = w.nodes[L].low && w.nodes[H].low ? rl : w.units[static_cast<std::size_t>(run_unit)].row;
             e.home = u;
+            // Past the last signal of a line's end by the switch it came from: level by the signal's name, then up.
+            if (w.nodes[L].low != w.nodes[H].low && rl != rh) add_bend(e, w.nodes[L].low ? w.nodes[L].s + 1.0 : w.nodes[H].s - 1.0, 1, 1);
             // A body's branch that must leave its switch level first: a bend.
-            if (ll && rh == u && rl != u) add_bend(e, (w.nodes[L].s + w.nodes[H].s) / 2, 1, 0);
+            else if (ll && rh == u && rl != u) add_bend(e, (w.nodes[L].s + w.nodes[H].s) / 2, 1, 0);
             else if (lh && rl == u && rh != u) add_bend(e, (w.nodes[L].s + w.nodes[H].s) / 2, 0, 1);
             continue;
         }

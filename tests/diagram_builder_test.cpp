@@ -501,18 +501,20 @@ Maker close_mains(const bool with_switches, const double east = 0.0) {
 
 // A main line I and a park of 10 and 11 beside it: the way from the park's east throat goes on east and comes
 // round to the main line's, so that the loop of the two cannot be drawn without its line going back somewhere.
-Maker round_station() {
+// `letter`: of the signal by the park's throat on it. With `straight_round` the main line's switch there goes on round
+// by the plus, and the main track is its branch.
+Maker round_station(const std::string& letter = "Ч", const bool straight_round = false) {
     Maker m;
     const int tI = m.track("I", true), t10 = m.track("10"), t11 = m.track("11");
     const auto w = m.cut(-1200, 0, "Западная"), e = m.cut(1200, 0, "Восточная");
     const auto a = m.sw(-600, 0), d = m.sw(600, 0), p = m.sw(400, 60), q = m.sw(-300, 60);
     const auto in = m.edge(w, 0, a, 0);
-    const auto one = m.edge(a, 1, d, 0, tI);
-    const auto out = m.edge(d, 1, e, 0);
+    const auto one = m.edge(a, 1, d, straight_round ? 2 : 0, tI);
+    const auto out = m.edge(d, straight_round ? 0 : 1, e, 0);
     m.edge(a, 2, q, 0, -1, {{-500, 30}});
     const auto e10 = m.edge(q, 1, p, 1, t10);
     const auto e11 = m.edge(q, 2, p, 2, t11, {{-250, 65}, {350, 65}});
-    const auto round = m.edge(d, 2, p, 0, -1, {{900, 10}, {1000, 35}, {900, 60}});
+    const auto round = m.edge(d, straight_round ? 1 : 2, p, 0, -1, {{900, 10}, {1000, 35}, {900, 60}});
     m.signal(in, 10, +1, "Н", SignalKind::entry);
     m.signal(out, m.s.edges[out].length - 10, -1, "Ч", SignalKind::entry);
     m.s.nodes[w].signal = 0;
@@ -521,8 +523,51 @@ Maker round_station() {
         m.signal(edge, 40, -1, std::string("Ч") + number, SignalKind::exit);
         m.signal(edge, m.s.edges[edge].length - 40, +1, std::string("Н") + number, SignalKind::exit);
     }
-    m.signal(round, m.s.edges[round].length - 60, +1, "Ч1Б", SignalKind::exit);
+    m.signal(round, m.s.edges[round].length - 60, +1, letter + "1Б", SignalKind::exit);
     return m;
+}
+
+// A line, 1Б, that leaves the main one at a switch, has a trap switch and its signal 149 and 163 m past it there, and
+// goes on over a yard of `tracks` dead ends to join the main line by the other throat.
+struct LineOverYard {
+    Maker m;
+    std::uint32_t from = 0, throat = 0;
+};
+LineOverYard line_over_yard(const int tracks) {
+    LineOverYard st;
+    auto& m = st.m;
+    const int tI = m.track("I", true), t1 = m.track("1Б");
+    const auto w = m.cut(-1300, 0, "Западная"), e = m.cut(1300, 0, "Восточная");
+    const auto a = st.from = m.sw(-1000, 0), b = m.sw(-940, 0), d = m.sw(1000, 0), t = st.throat = m.sw(-853, 20);
+    const double top = 15.0 + 5.0 * tracks;
+    const auto in = m.edge(w, 0, a, 0);
+    m.edge(a, 1, b, 0);
+    m.edge(b, 1, d, 1, tI);
+    const auto out = m.edge(d, 0, e, 0);
+    m.edge(a, 2, t, 1);
+    m.edge(t, 2, m.end(-868, 21), 0);
+    m.s.nodes[t].trap = 2;
+    const auto line = m.edge(t, 0, d, 2, t1, {{-700, top}, {800, top}});
+    // The yard's fan: each switch sends a track off and goes on to the next.
+    std::uint32_t at = b;
+    int port = 2;
+    for (int k = 1; k < tracks; ++k) {
+        const double z = 5.0 + 5.0 * k, x = -640.0 + 40.0 * k;
+        const auto s = m.sw(x, z);
+        m.edge(at, port, s, 0);
+        m.edge(s, 1, m.end(300, z), 0, m.track(std::to_string(k + 1)), {{x + 40, z}});
+        at = s;
+        port = 2;
+    }
+    const double z = 5.0 + 5.0 * tracks;
+    m.edge(at, port, m.end(300, z), 0, m.track(std::to_string(tracks + 1)), {{-600.0 + 40.0 * tracks, z}});
+    m.signal(in, 10, +1, "Н", SignalKind::entry);
+    m.signal(out, m.s.edges[out].length - 10, -1, "Ч", SignalKind::entry);
+    m.s.nodes[w].signal = 0;
+    m.s.nodes[e].signal = 1;
+    m.signal(line, 14, -1, "Ч1Б", SignalKind::exit);
+    m.signal(line, m.s.edges[line].length - 60, +1, "Н1Б", SignalKind::exit);
+    return st;
 }
 
 // A park off the main line, as Коромыслово's: off switch 65 the way on past 16 to 71, from it to 77 with 18 and 20
@@ -1031,6 +1076,53 @@ void synthetic() {
             check(s.dir == (s.name.starts_with("Н") ? +1 : -1), name + ": " + s.name + " faces its way (" + std::to_string(s.dir) + ")");
         const auto *own = built.layout.find_signal("Ч1Б"), *beside = built.layout.find_signal("Н10");
         check(own && beside && own->at.x > beside->at.x && own->at.x - beside->at.x < 8.0, name + ": Ч1Б by the park's throat");
+    }
+    {
+        // It goes back at the line's middle, not in the short piece between a signal and the switch it stands by, though
+        // the signal's letter would face its way so (a dispatcher among the testers, 2026-12-31, Ильичёвск-I's ЧМ2Б,
+        // drawn at the other end of its line: «если по факту стоит у 55 стрелки, перенеси его тоже туда ближе»).
+        const std::string name = "a line that comes round, its signal's letter the other way's, a console's layout";
+        const auto built = diagram::build(round_station("Н").s, {}, diagram::console_spacing);
+        expect_clean(built, name);
+        const auto *own = built.layout.find_signal("Н1Б"), *beside = built.layout.find_signal("Н10");
+        check(own && beside && own->dir == -1 && own->at.x > beside->at.x && own->at.x - beside->at.x < 8.0,
+              name + ": Н1Б by the park's throat (" + (own ? std::to_string(own->dir) + ", " + std::to_string(own->at.x) : "none") + ")");
+    }
+    {
+        // A main line does not end where a line goes back amid its track: the way through the station is the main one.
+        const std::string name = "a line that comes round by the straight way, a console's layout";
+        const auto built = diagram::build(round_station("Ч", true).s, {}, diagram::console_spacing);
+        expect_clean(built, name);
+        const auto& lines = built.report.main_lines;
+        check(!lines.tracks.empty() && lines.tracks.front() == std::vector<std::string>{"I"} && lines.steps_left == 0 && lines.turns == 0, name + ": I level through the station");
+    }
+    {
+        // A line's own switch and signal, by the switch it comes from on the ground, stand by it on the drawing too: the
+        // line goes up to its row past them (a dispatcher among the testers, 2026-12-31, Ильичёвск-I: «13СС и Ч1Б
+        // перенеси ближе к стрелке 9»; rows.cpp, low_throats). Not where it has only a row or two to go up.
+        for (const int tracks : {7, 2}) {
+            const std::string name = "a line over a yard of " + std::to_string(tracks) + ", a console's layout";
+            const auto st = line_over_yard(tracks);
+            const auto built = diagram::build(st.m.s, {}, diagram::console_spacing);
+            expect_clean(built, name);
+            const auto at = [&](const std::uint32_t v) {
+                for (std::size_t i = 0; i < built.source.switches.size(); ++i)
+                    if (built.source.switches[i].node == v) return built.layout.switches[i].at;
+                return diagram::Point{1e9, 1e9};
+            };
+            const auto from = at(st.from), throat = at(st.throat);
+            const auto* signal = built.layout.find_signal("Ч1Б");
+            const auto row = track_row(built.layout, "1Б");
+            check(signal && row, name + ": Ч1Б and its track drawn");
+            if (!signal || !row) continue;
+            const double up = *row - from.y;
+            const bool low = tracks > 2;
+            check(built.report.low_throats.drawn == (low ? 1u : 0u), name + ": drawn by the switch it comes from (" + std::to_string(built.report.low_throats.drawn) + ")");
+            if (low)
+                check(up > 6.0 && throat.y - from.y < 2.5 && std::abs(signal->at.y - throat.y) < 1.0 && signal->at.x - from.x < 9.0,
+                      name + ": its own switch and signal by the switch it comes from (" + std::to_string(throat.y - from.y) + " rows of " + std::to_string(up) + ", " +
+                          std::to_string(signal->at.x - from.x) + " columns)");
+        }
     }
     {
         // A switch a line comes to by a slant stands on the nearer way's row: no way goes back beside the slant (a

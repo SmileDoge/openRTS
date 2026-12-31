@@ -1529,11 +1529,14 @@ Drawing draw(const Work& prepared, const Report& found, const std::vector<std::v
             Report::Streets st;
             const Work start = climbed ? *climbed : near_kept ? *near_kept : rows_kept;
             const Report& start_rep = near_kept ? near_kept_rep : rows_kept_rep;
-            // Its switches on one line, from one of its first on (straighten_streets).
+            // Its switches on one line, from one of its first on (straighten_streets). A way that is a slant itself
+            // on that drawing (Work::Slants::links) has no row there: the ladder is not drawn by it.
             const auto on_line = [](const Work& x, const detail::Street& s) -> std::size_t {
+                const auto no_row = [&](const std::uint32_t run) { return x.runs[run].unit < 0; };
+                if (no_row(s.last)) return 0;
                 detail::Street part = s;
                 auto& at = part.switches;
-                const auto off = std::find_if(at.rbegin(), at.rend(), [&](const auto& y) { return x.nodes[y.node].row != detail::street_row(x, y); });
+                const auto off = std::find_if(at.rbegin(), at.rend(), [&](const auto& y) { return no_row(y.run) || x.nodes[y.node].row != detail::street_row(x, y); });
                 at.erase(at.begin(), off.base());
                 return at.size() >= std::min(detail::least_ladder, s.switches.size()) && detail::street_in_order(x, part) ? at.size() : 0;
             };
@@ -1658,6 +1661,50 @@ Drawing draw(const Work& prepared, const Report& found, const std::vector<std::v
             }
             rep.streets = st;
             rep.climbs.rows_left = detail::climbs(w);
+        }
+        // The ends of lines by the switch they come from (rows.cpp, LowThroat): all of them, else each by itself, kept
+        // where that drawing is no worse by the same tests and no wider.
+        if (const auto throats = options.spaced() ? detail::low_throats(w) : std::vector<detail::LowThroat>{}; !throats.empty()) {
+            rep.low_throats.found = throats.size();
+            const Work start = climbed ? *climbed : near_kept ? *near_kept : rows_kept;
+            const Report& start_rep = near_kept ? near_kept_rep : rows_kept_rep;
+            const auto width = [](const Work& x) {
+                const auto [lo, hi] = std::minmax_element(x.nodes.begin(), x.nodes.end(), [](const auto& a, const auto& b) { return a.col < b.col; });
+                return hi->col - lo->col;
+            };
+            const auto low = [&](const std::set<std::uint32_t>& set) {
+                Work g = start;
+                Report g_rep = start_rep;
+                g.report = &g_rep;
+                g.low_throats = set;
+                const Faults most = faults(w);
+                if (!lay_out(g, g_rep, &most) || !no_worse(faults(g), most) || detail::main_turns(g) > detail::main_turns(w) || width(g) > width(w) + 1e-6) return false;
+                std::size_t lamps = 0, lamps_now = 0;
+                (void)label_pairs(w, &lamps);
+                (void)label_pairs(g, &lamps_now);
+                const auto after = empty_rows(g);
+                if (g_rep.labels_last > rep.labels_last || lamps_now > lamps || after.second > ng.metres_left + 1.0) return false;
+                std::tie(ng.left, ng.metres_left) = after;
+                const Report was = rep;
+                w = std::move(g);
+                rep = std::move(g_rep);
+                w.report = &rep;
+                rep.soft_rows = was.soft_rows;
+                rep.platform_gaps = was.platform_gaps;
+                rep.island_gaps = was.island_gaps;
+                rep.main_lines = was.main_lines;
+                rep.climbs = was.climbs;
+                rep.streets = was.streets;
+                rep.low_throats = {throats.size(), set.size()};
+                return true;
+            };
+            std::set<std::uint32_t> all, kept;
+            for (const auto& t : throats) all.insert(t.throat);
+            if (!low(all) && all.size() > 1)
+                for (const auto v : all) {
+                    kept.insert(v);
+                    if (!low(kept)) kept.erase(v);
+                }
         }
         rep.climbs.humps = detail::humps(w, 300.0);
         rep.near_gaps = ng;
