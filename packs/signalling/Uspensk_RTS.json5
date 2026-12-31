@@ -10,10 +10,12 @@
     "Успенская-II": ["-4678,15581,10252"],
   },
   // The hump yard of Успенская ("The hump" there): its signals (Г1, Г2), its switches, its tracks and its retarders
-  // are found by the rule. With the retarders' automatic braking a cut leaves the 2nd position at 12 km/h and the 3rd
-  // at 5 km/h at the most; the 1st one's 25 is a convention, it only keeps the cuts apart (a hump's dispatcher, 2026-12-31).
+  // are found by the rule. With the retarders' automatic braking a cut leaves the 2nd position at 12 km/h at the most, an
+  // empty one faster where it would stop short; from the 3rd it goes as fast as it takes to come to the cars on its track
+  // at 3 km/h, 5 at the most (a hump's dispatcher, 2026-12-31). From the 1st one at 23: of 15 to 25 the cuts keep the
+  // interval best at 23 to 25 (twelve humpings of 9 to 12 cuts); slower ones are longer on the head switch.
   humps: {
-    "Успенская": { exit: { "1": 25, "2": 12, "3": 5 } },
+    "Успенская": { exit: { "1": 23, "2": 12 }, join: { most: 3, limit: 5 }, interval: 3 },
   },
   // The group signals ("Group signals" there): each stands for several tracks of the yard that have none of their own
   // that way (the dispatchers among the testers, 2026-12-31); which tracks, and the ways from them, the rule finds.

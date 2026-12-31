@@ -8,8 +8,8 @@
 //  - from each the ways lead on over the switches to the station's tracks. The head switch is the first one every
 //    hump signal leads to that the most tracks lie behind; those are the yard's tracks, the tree behind it theirs;
 //  - the section before the head switch's is the gate: a cut on it has gone;
-//  - the retarders are the map's that lie on these ways, on a track in its first half (at its far end they hold the
-//    cars for the other side's moves); those one after another with no switch between are one position;
+//  - the retarders are the map's that lie on these ways; those one after another with no switch between are one
+//    position. The ones in the far half of a track are those the cuts come to rest on (Hump::Brake::rest);
 //  - the hump's console has the switches and the signals from the approach tracks to the first signals past the tracks.
 //
 // What a map has otherwise the file says: an empty object leaves all of it to the rule.
@@ -40,6 +40,8 @@ struct HumpFile {
     std::map<int, std::int32_t> force_at;       // ... of one position
     std::optional<bool> held;                   // Hump::Brake::held
     std::map<int, std::int32_t> exit;           // Hump::Brake::exit by position
+    Hump::Join join;
+    std::optional<std::int32_t> interval;       // Hump::interval
     Hump::Air air;
 };
 

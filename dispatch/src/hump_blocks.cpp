@@ -427,7 +427,7 @@ private:
             out_.cells.push_back({cell(c), row(n), HumpBlocks::Kind::switch_, sw, sg::SignalId::none, 0});
         }
 
-        // The retarders on the level cells of their chains, a track's own at its beginning.
+        // The retarders on the level cells of their chains, a track's own at its beginning, the far one at its end.
         std::vector<std::optional<Cells>> brakes(hump_.brakes.size());
         for (std::size_t c = 0; c < ways_.size(); ++c) {
             const auto& chain = d_.chains[c];
@@ -437,7 +437,7 @@ private:
                 if (cells[i - 1].second == cells[i].second && cells[i + 1].second == cells[i].second) level.push_back(cells[i]);
             const auto many = chain.brakes.size();
             for (std::size_t b = 0; b < many && b < level.size(); ++b)
-                brakes[chain.brakes[b]] = chain.yard >= 0 ? level[b] : level[(level.size() * (2 * b + 1)) / (2 * many)];
+                brakes[chain.brakes[b]] = hump_.brakes[chain.brakes[b]].rest ? level.back() : chain.yard >= 0 ? level[b] : level[(level.size() * (2 * b + 1)) / (2 * many)];
         }
         d_.brakes.assign(hump_.brakes.size(), Point{});
         for (std::size_t b = 0; b < brakes.size(); ++b) {
@@ -449,7 +449,7 @@ private:
         // The tracks' numbers in one column, after the retarders at their beginnings.
         int names = 0;
         for (const auto& chain : d_.chains)
-            if (chain.yard >= 0) names = std::max(names, column_.at(chain.from) + width(chain.from) + static_cast<int>(chain.brakes.size()));
+            if (chain.yard >= 0) names = std::max(names, column_.at(chain.from) + width(chain.from) + static_cast<int>(std::count_if(chain.brakes.begin(), chain.brakes.end(), [&](const auto b) { return !hump_.brakes[b].rest; })));
         std::set<int> named;
         for (const auto& chain : d_.chains) {
             if (chain.yard < 0 || !named.insert(chain.yard).second) continue;

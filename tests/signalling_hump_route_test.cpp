@@ -2,8 +2,8 @@
 // train pushed to the hump by an engine the server runs, a ДСПГ's console with a sorting list, the cuts uncoupled past
 // the crest, each to its own track; one changed by «Замена», one that catches up, «Стоп»; cuts of every length braked by
 // the retarders' automation, measured by the game's own track. Needs a game folder with a route that has a hump
-// (Uspensk_RTS); without one the test passes. "<folder> <route> table" prints what the automation does with empty and
-// loaded cars at two pressures.
+// (Uspensk_RTS); without one the test passes. "<folder> <route> table \"1x24:28 3x92:36\" [first=25] [third=5]
+// [interval=4] [air=5000] [tell] [hand]" prints what the automation does with those cuts: cars x tonnes of a car : track.
 
 #include <openrts/core/core.hpp>
 #include <openrts/server/console.hpp>
@@ -18,6 +18,8 @@
 #include <functional>
 #include <iterator>
 #include <map>
+#include <set>
+#include <sstream>
 
 namespace {
 
@@ -108,8 +110,26 @@ struct Yard {
     }
 };
 
+// The cars the retarders are tried with.
+struct Kind {
+    const char *key, *folder, *file;
+};
+constexpr Kind kinds[] = {
+    {"24", "tsrFr_Gondola", "tsrFr_Gondola-0026e"},      // a gondola car, empty
+    {"92", "tsrFr_Gondola", "tsrFr_Gondola-0026f_01"},   // ... and loaded
+    {"62", "tsrFr_Gondola", "tsrFr_Gondola-0026f_02"},   // ... not to the full
+    {"22b", "zdsFr_Gondola", "zdsFr_Gondola-0001e"},     // one that runs badly
+    {"22p", "tsrFr_Flatcar", "tsrFr_Flatcar-0023e"},     // a flat car, empty
+    {"92p", "tsrFr_Flatcar", "tsrFr_Flatcar-0027f1"},    // ... and loaded
+};
+std::vector<formats::ConsistEntry> entries_of(const std::string& kind, const int count) {
+    const auto it = std::find_if(std::begin(kinds), std::end(kinds), [&](const Kind& k) { return kind == k.key; });
+    if (it == std::end(kinds)) return {};
+    return std::vector<formats::ConsistEntry>(static_cast<std::size_t>(count), formats::ConsistEntry{.engine = false, .name = it->file, .folder = it->folder});
+}
+
 // The train on the approach: the cars of a consist and an engine behind them.
-std::optional<std::uint32_t> train(Yard& y, const sg::Hump::Approach& a, const double before, const std::size_t cars, const double tonnes = 0.0) {
+std::optional<std::uint32_t> train(Yard& y, const sg::Hump::Approach& a, const double before, const std::size_t cars, const std::vector<formats::ConsistEntry>& own = {}) {
     const auto& items = y.host->line().binding.signal_items[ix(a.signal)];
     std::string rake, engine;
     for (const auto& name : y.route->consist_names()) {
@@ -121,7 +141,7 @@ std::optional<std::uint32_t> train(Yard& y, const sg::Hump::Approach& a, const d
         simulation::TrackTraveller at(y.route->network(), h.node, h.offset, h.forward);
         // Along the way the trains it stops run.
         if (!at.move(-before).ok()) return std::nullopt;
-        auto made = y.route->consist(rake, 2501);
+        auto made = own.empty() ? y.route->consist(rake, 2501) : y.route->cars(own, 0.0f, 2501);
         if (!made.ok()) {
             std::fprintf(stderr, "no cars: %s\n", made.error.c_str());
             return std::nullopt;
@@ -140,7 +160,6 @@ std::optional<std::uint32_t> train(Yard& y, const sg::Hump::Approach& a, const d
                 made.records.back().uid = 2501u << 18 | static_cast<std::uint32_t>(made.records.size() - 1);
             }
         auto put = server::made_train(std::move(made), 2501);
-        if (tonnes > 0.0) put.data.assign(std::min(cars, put.cars.size()), "{ mass: " + std::to_string(static_cast<int>(tonnes * 1000.0)) + " }");
         put.node = at.node();
         put.offset = at.offset();
         put.forward = at.forward();
@@ -152,75 +171,128 @@ std::optional<std::uint32_t> train(Yard& y, const sg::Hump::Approach& a, const d
     return std::nullopt;
 }
 
-// Cuts of ten cars, three and one, to a near and to a far track each, braked by the automation: how fast each left the
-// retarders of every position, by the game's own track and speeds, and where it stopped.
-struct Rolled {
-    int cars = 0;
+// The retarders by themselves: a train's cuts of any length and weight, measured by the game's own track and speeds.
+struct Task {
+    int cars = 1;
     std::string track;
-    std::vector<std::uint64_t> ids; // its cars
-    std::map<int, double> in, out;  // by position, km/h
-    std::map<int, int> raised;      // ... times under it
-    double from_crest = 0.0;        // m to where it left the last one
-    double after = 0.0;             // m past that
-    double speed = 0.0, worst = 0.0; // now; the greatest past the last one
-    bool stopped = false;           // for good
-    bool stood_over = false;        // on a retarder
+    std::string kind = "24"; // of its cars: kinds
 };
-struct Automatic {
+struct Stands { // cars on a track before the humping
+    std::string track, kind;
+    int cars = 0;
+    double from = 0.0; // m from the track's beginning to them
+};
+struct Rolled {
+    Task task;
+    std::vector<std::uint64_t> ids;  // its cars
+    std::map<int, double> in, out;   // by position, km/h
+    std::map<int, int> raised;       // ... times under it
+    double after = 0.0;              // m past the third position (or the last one before the far end's)
+    double speed = 0.0;              // now, km/h
+    double joined = -1.0;            // it came to the cars before it at, km/h
+    std::string went;                // the track it came to
+    bool stopped = false;            // for good
+    bool stood_over = false;         // on one of the hump's own retarders
+    bool rests = false;              // ... on the far one
+    double to_end = 0.0;             // m from its lower end to the track's
+    std::map<std::string, std::pair<double, double>> on; // s: the first and the last it was on a section
+};
+struct Rolling {
     bool ok = false;
     std::vector<Rolled> cuts;
-    std::vector<std::string> alarms;
-    int raised = 0;
-    int least_air = 9999;
-    std::int32_t lift = 0;
+    std::vector<std::string> alarms, notes;
+    int raised = 0, least_air = 9999;
+    std::pair<double, double> step_ms; // of the interlocking's host: the mean, the longest
+    std::vector<std::string> gaps; // a pair a line
+    double least_gap = 1e9;
+    // A locomotive that comes for the cars on Options::locomotive: whether the far retarder held them, was raised with it there, its speed with them.
+    bool held = false, against = false;
+    double drawn = 0.0;
+};
+struct Options {
+    double first = 23.0;   // km/h from the first position
+    double third = 0.0;    // ... from the third; 0: as it is to come to the others
+    double interval = 3.0; // s between two cuts
+    int air = 0;         // the retarders' pressure, thousandths; 0: the usual one
+    bool tell = false;
+    bool automatic = true;
+    double wait = 900.0; // s for the last ones to stop
+    std::vector<Stands> stands;
+    std::string locomotive; // comes from the far end of this track for the cars there
 };
 
-// One train's cuts, {cars, track}; the single car is the first one: behind a longer cut, 10 s after it, it would run it down.
-using Plan = std::vector<std::pair<int, const char*>>;
-const Plan plans[] = {{{1, "31"}, {3, "36"}, {10, "30"}}, {{1, "28"}, {3, "39"}, {10, "33"}}};
+const std::string* text_of(const std::vector<std::string>& lines, const std::string_view part) {
+    const auto it = std::find_if(lines.begin(), lines.end(), [&](const std::string& l) { return l.find(part) != std::string::npos; });
+    return it != lines.end() ? &*it : nullptr;
+}
 
-Automatic automatic(const std::filesystem::path& root, const std::string& id, const std::filesystem::path& data, const Plan& plan, const double tonnes, const int air, const bool tell) {
-    Automatic r;
+Rolling roll(const std::filesystem::path& root, const std::string& id, const std::filesystem::path& data, const std::vector<Task>& plan, const Options& options) {
+    Rolling r;
     Yard y(root, id, data, [&](sg::HumpFile& file) {
-        file.exit = {{1, 250}, {2, 120}, {3, 50}};
-        if (air > 0) {
-            file.air.full = air;
+        file.exit = {{1, static_cast<int>(options.first * 10.0)}, {2, 120}};
+        if (options.third > 0.0) file.exit[3] = static_cast<int>(options.third * 10.0);
+        file.interval = static_cast<int>(options.interval * 10.0);
+        if (options.air > 0) {
+            file.air.full = options.air;
+            file.air.starts = std::min(file.air.starts, options.air);
             file.air.closes = 4000;
         }
     });
     if (!y.host || y.in().humps.empty()) return r;
-    y.tell = tell;
+    y.tell = options.tell;
+    const auto& in = y.in();
     const auto& hump = y.hump();
-    r.lift = hump.air.lift;
     const auto& a = hump.approaches.front();
-    std::size_t all = 0;
-    for (const auto& [cars, track] : plan) all += static_cast<std::size_t>(cars);
-    const auto train_id = train(y, a, 80.0, all, tonnes);
+    std::vector<formats::ConsistEntry> cars;
+    for (const auto& t : plan)
+        for (auto& e : entries_of(t.kind, t.cars)) cars.push_back(std::move(e));
+    const auto train_id = train(y, a, 80.0, cars.size(), cars);
     check(train_id.has_value(), "a train on the approach");
     if (!train_id) return r;
     std::string error;
+    for (const auto& s : options.stands) {
+        auto made = y.route->cars(entries_of(s.kind, s.cars), 0.0f, 2600);
+        const auto there = std::find_if(hump.tracks.begin(), hump.tracks.end(), [&](const sg::Hump::Track& t) { return t.number == s.track; });
+        if (!made.ok() || there == hump.tracks.end()) continue;
+        double length = 0.0;
+        for (const auto& c : made.cars) length += c.definition->length;
+        auto put = server::made_train(std::move(made), 2600);
+        const auto edge = in.at(there->section).edges.front();
+        for (const auto& [node, spans] : y.host->line().binding.pieces)
+            for (const auto& piece : spans) {
+                if (piece.edge != edge) continue;
+                put.node = node;
+                put.forward = (hump.dir > 0) == piece.forward;
+                put.offset = put.forward ? piece.from + s.from + length : piece.to - s.from - length;
+            }
+        put.kind = 3;
+        check(y.game->add_train(std::move(put), error).has_value(), "cars on track " + s.track + ": " + error);
+    }
     check(y.game->set_kind(*train_id, 2, error) && y.game->traffic_speed(*train_id, 5.0f / 3.6f, 0.2f, 0.3f, error), "slowly: " + error);
     const auto* body = y.game->train_body(*train_id);
     std::vector<sg::HumpCut> list;
     std::size_t next = 0;
-    for (const auto& [cars, track] : plan) {
-        Rolled c{.cars = cars, .track = track};
-        for (int i = 0; i < cars; ++i) c.ids.push_back(body->cars().at(next++).id.value);
+    for (const auto& t : plan) {
+        Rolled c{.task = t};
+        for (int i = 0; i < t.cars; ++i) c.ids.push_back(body->cars().at(next++).id.value);
         r.cuts.push_back(std::move(c));
-        list.push_back({.track = track, .cars = cars, .weight_t = 0, .length = 0, .note = {}, .last = {}});
+        list.push_back({.track = t.track, .cars = t.cars, .weight_t = 0, .length = 0, .note = {}, .last = {}});
     }
-    y.ask({.what = W::automatic, .track = {}, .on = true, .cuts = {}});
+    if (options.automatic) y.ask({.what = W::automatic, .track = {}, .on = true, .cuts = {}});
     y.ask({.what = W::list, .track = {}, .cuts = list});
     y.ask({.what = W::program, .track = {}, .cuts = {}});
     y.ask({.what = W::uncouple, .track = {}, .on = true, .cuts = {}});
     y.step(0.5);
-    check(y.view.automatic && y.view.queue.size() == plan.size(), "the program is there, the retarders are the automation's");
+    check(y.view.automatic == options.automatic && !y.view.queue.empty(), "the program is there");
     y.command(sg::LightHump{a.signal, sg::Aspect::yellow_green});
     y.step(3.0);
     check(y.game->traffic_go(*train_id, true, error), "it goes: " + error);
     const auto* retarders = y.route->network().retarders();
+    const auto& binding = y.host->line().binding;
     std::vector<bool> up(hump.brakes.size(), false);
     std::map<std::pair<std::size_t, std::size_t>, bool> over; // cut, brake
+    double pushed = 0.0;
+    const auto cut_of = [&](const std::uint64_t car) { return std::find_if(r.cuts.begin(), r.cuts.end(), [&](const Rolled& cut) { return std::find(cut.ids.begin(), cut.ids.end(), car) != cut.ids.end(); }); };
     const auto watch = [&] {
         std::vector<bool> now(hump.brakes.size(), false), fresh(hump.brakes.size(), false);
         for (std::size_t b = 0; b < hump.brakes.size(); ++b) {
@@ -232,53 +304,87 @@ Automatic automatic(const std::filesystem::path& root, const std::string& id, co
         up = now;
         r.least_air = std::min(r.least_air, y.view.air);
         for (const auto& p : y.game->train_places()) {
-            if (p.engines > 0) continue;
             const auto* train = y.game->train_body(p.id);
-            if (!train || train->cars().empty()) continue;
-            const auto c = std::find_if(r.cuts.begin(), r.cuts.end(), [&](const Rolled& cut) { return std::find(cut.ids.begin(), cut.ids.end(), train->cars().front().id.value) != cut.ids.end(); });
-            if (c == r.cuts.end() || c->stopped) continue;
-            const double kmh = p.speed * 3.6;
-            const auto cut = static_cast<std::size_t>(c - r.cuts.begin());
-            const auto centres = train->car_centres();
-            bool on_any = false;
-            for (std::size_t b = 0; b < hump.brakes.size(); ++b) {
-                const auto& brake = hump.brakes[b];
-                if (std::none_of(brake.tracks.begin(), brake.tracks.end(), [&](const std::uint16_t t) { return hump.tracks[t].number == c->track; })) continue;
-                bool on = false;
-                for (const auto rid : brake.retarders) {
-                    const auto point = retarders->retarder(rid)->first;
-                    for (const auto& at : centres) on = on || std::abs(retarders->distance(point, at.node(), at.offset()).value_or(1e9)) < retarders->points()[point].reach;
+            if (!train || train->cars().empty() || p.engines > 0) continue;
+            // The cuts in it, the one down the slope first; those behind it have come to it.
+            const auto first = cut_of(train->cars().front().id.value), last = cut_of(train->cars().back().id.value);
+            for (auto c = r.cuts.begin(); c != r.cuts.end(); ++c) {
+                if (c->stopped) continue;
+                const auto mine = std::find_if(train->cars().begin(), train->cars().end(), [&](const simulation::CarState& s) { return s.id.value == c->ids.front(); });
+                if (mine == train->cars().end()) continue;
+                const bool alone = first == last;
+                if (!alone && c != std::min(first, last)) {
+                    if (c->joined < 0.0) c->joined = c->speed;
+                    c->stopped = true;
+                    continue;
                 }
-                auto& was = over[{cut, b}];
-                if (on && !was && !c->in.contains(brake.position)) c->in[brake.position] = c->speed;
-                if (on && fresh[b]) ++c->raised[brake.position];
-                if (!on && was) c->out[brake.position] = c->speed;
-                was = on;
-                on_any = on_any || on;
+                const double kmh = p.speed * 3.6;
+                const auto cut = static_cast<std::size_t>(c - r.cuts.begin());
+                if (alone) {
+                    std::set<std::string> on;
+                    for (const auto& s : p.spans)
+                        if (const auto pieces = binding.pieces.find(s.node); pieces != binding.pieces.end())
+                            for (const auto& piece : pieces->second)
+                                if (piece.to > s.low && piece.from < s.high && in.edges[piece.edge].section != sg::SectionId::none) on.insert(in.at(in.edges[piece.edge].section).name);
+                    for (const auto& name : on) c->on.try_emplace(name, y.now, y.now).first->second.second = y.now;
+                    for (const auto& t : hump.tracks)
+                        if (c->went.empty() && on.contains(in.at(t.section).name)) c->went = t.number;
+                    // Come to others without coupling to them.
+                    if (c->joined < 0.0 && !c->went.empty())
+                        for (const auto& other : y.game->train_places())
+                            for (const auto& s : p.spans)
+                                for (const auto& o : other.spans)
+                                    if (other.id != p.id && o.node == s.node && std::max(s.low - o.high, o.low - s.high) < 0.35 && c->speed > other.speed * 3.6 + 0.1) c->joined = c->speed - other.speed * 3.6;
+                }
+                const auto centres = train->car_centres();
+                bool on_hump = false, on_far = false;
+                for (std::size_t b = 0; b < hump.brakes.size(); ++b) {
+                    const auto& brake = hump.brakes[b];
+                    bool on = false;
+                    for (const auto rid : brake.retarders) {
+                        const auto point = retarders->retarder(rid)->first;
+                        for (const auto& at : centres) on = on || std::abs(retarders->distance(point, at.node(), at.offset()).value_or(1e9)) < retarders->points()[point].reach;
+                    }
+                    auto& was = over[{cut, b}];
+                    if (on && !was && !c->in.contains(brake.position)) c->in[brake.position] = c->speed;
+                    if (on && fresh[b]) ++c->raised[brake.position];
+                    if (!on && was) c->out[brake.position] = c->speed;
+                    was = on;
+                    (brake.rest ? on_far : on_hump) |= on;
+                }
+                if (c->out.contains(3)) c->after += p.speed * 0.05;
+                if (c->speed > 0.0 && kmh <= 0.0) {
+                    c->stood_over = c->stood_over || on_hump;
+                    c->rests = on_far;
+                    c->stopped = c->out.contains(3) || !c->went.empty();
+                    // From its lower end to the track's; they are of one edge there.
+                    c->to_end = 1e9;
+                    for (const auto& s : p.spans)
+                        if (const auto pieces = binding.pieces.find(s.node); pieces != binding.pieces.end())
+                            for (const auto& piece : pieces->second)
+                                if (piece.to > s.low && piece.from < s.high) c->to_end = std::min(c->to_end, (hump.dir > 0) == piece.forward ? piece.to - s.high : s.low - piece.from);
+                }
+                c->speed = kmh;
             }
-            if (c->out.contains(3)) {
-                c->after += p.speed * 0.05;
-                c->worst = std::max(c->worst, kmh);
-            } else {
-                c->from_crest += p.speed * 0.05;
-            }
-            if (c->speed > 0.0 && kmh <= 0.0) {
-                c->stood_over = c->stood_over || on_any;
-                c->stopped = c->out.contains(3);
-            }
-            c->speed = kmh;
         }
+        for (const auto& p : y.game->train_places())
+            if (p.id == *train_id && p.engines > 0) pushed = p.speed * 3.6;
     };
     double told = 0.0;
     const auto each = [&] {
         watch();
-        if (!tell || y.now < told) return;
+        if (!options.tell || y.now < told) return;
         told = y.now + 5.0;
         std::string line;
-        for (const auto& c : y.view.cuts) line += " [" + std::to_string(c.number) + "->" + c.track + " " + (c.at == sg::SectionId::none ? "?" : y.in().at(c.at).name) + " " + std::to_string(c.speed_kmh) + "]";
-        std::printf("%7.1f  queue %zu air %d%s\n", y.now, y.view.queue.size(), y.view.air, line.c_str());
+        for (const auto& c : y.view.cuts) line += " [" + std::to_string(c.number) + "->" + c.track + " " + (c.at == sg::SectionId::none ? "?" : in.at(c.at).name) + " " + std::to_string(c.speed_kmh) + "]";
+        std::string aims;
+        for (std::size_t b = 0; b < y.view.aims.size(); ++b)
+            if (y.view.aims[b] != 0) aims += " " + std::to_string(b) + "=" + std::to_string(y.view.aims[b]);
+        std::printf("%7.1f  queue %zu air %d push %.1f%s |%s\n", y.now, y.view.queue.size(), y.view.air, pushed, line.c_str(), aims.c_str());
+        for (const auto& c : r.cuts)
+            if (!c.went.empty() && !c.stopped) std::printf("         to %s: %.2f km/h, %.0f m past the third\n", c.went.c_str(), c.speed, c.after);
     };
-    for (int i = 0; i < 3000 && y.view.gone < plan.size(); ++i) y.step(0.2, each);
+    for (int i = 0; i < 9000 && y.view.gone < plan.size(); ++i) y.step(0.2, each);
     // The last cut goes over the crest alone too.
     const auto alone = [&] {
         for (const auto& p : y.game->train_places())
@@ -289,27 +395,105 @@ Automatic automatic(const std::filesystem::path& root, const std::string& id, co
     y.step(5.0, each);
     y.command(sg::LightHump{a.signal, sg::Aspect::red});
     (void)y.game->traffic_go(*train_id, false, error);
-    for (int i = 0; i < 400 && std::any_of(r.cuts.begin(), r.cuts.end(), [](const Rolled& c) { return !c.stopped; }); ++i) y.step(1.0, each);
-    for (const auto& l : y.journal)
-        if (l.find("можно не больше") != std::string::npos || l.find("остановился на замедлителе") != std::string::npos) r.alarms.push_back(l);
+    for (int i = 0; i < static_cast<int>(options.wait) && std::any_of(r.cuts.begin(), r.cuts.end(), [](const Rolled& c) { return !c.stopped; }); ++i) y.step(1.0, each);
+    if (const auto there = std::find_if(hump.tracks.begin(), hump.tracks.end(), [&](const sg::Hump::Track& t) { return t.number == options.locomotive; }); there != hump.tracks.end()) {
+        const auto brake = std::find_if(hump.brakes.begin(), hump.brakes.end(), [&](const sg::Hump::Brake& b) { return b.rest && std::find(b.tracks.begin(), b.tracks.end(), static_cast<std::uint16_t>(there - hump.tracks.begin())) != b.tracks.end(); });
+        const auto up_now = [&] {
+            return brake != hump.brakes.end() && std::any_of(brake->retarders.begin(), brake->retarders.end(), [&](const std::uint32_t rid) { return retarders->point(rid, 0)->setting > 0.0f; });
+        };
+        r.held = up_now();
+        auto put = server::made_train(y.route->cars({formats::ConsistEntry{.engine = true, .name = "RRT_TD_CHME3-4423", .folder = "RRT_TD_CHME3-4423"}}, 0.0f, 2700), 2700);
+        const auto edge = in.at(there->section).edges.back();
+        for (const auto& [node, spans] : binding.pieces)
+            for (const auto& piece : spans) {
+                if (piece.edge != edge) continue;
+                put.node = node;
+                put.forward = (hump.dir > 0) != piece.forward; // up the hump
+                put.offset = put.forward ? piece.from + 25.0 : piece.to - 25.0;
+            }
+        const auto loco = y.game->add_train(std::move(put), error);
+        check(loco && y.game->set_kind(*loco, 2, error) && y.game->traffic_speed(*loco, 5.0f / 3.6f, 0.3f, 0.3f, error) && y.game->traffic_couple(*loco, true, error) && y.game->traffic_go(*loco, true, error), "a locomotive for the cars: " + error);
+        y.step(1.0);
+        for (int i = 0; loco && i < 500; ++i) {
+            if (i % 50 == 0) (void)y.game->traffic_go(*loco, true, error); // it stands when it has come to them
+            y.step(0.2);
+            r.against = r.against || up_now();
+            for (const auto& p : y.game->train_places())
+                if (p.id == *loco && p.cars > p.engines) r.drawn = std::max(r.drawn, std::abs(p.speed) * 3.6);
+        }
+    }
+    // One after another: how long the switch where their ways part was free between them.
+    for (std::size_t i = 0; i + 1 < r.cuts.size(); ++i)
+        for (std::size_t j = i + 1; j < std::min(r.cuts.size(), i + 3); ++j) {
+            const auto way = [&](const std::string& number) { return std::find_if(hump.tracks.begin(), hump.tracks.end(), [&](const sg::Hump::Track& t) { return t.number == number; })->way; };
+            const auto one = way(r.cuts[i].task.track), other = way(r.cuts[j].task.track);
+            for (std::size_t k = 0; k < std::min(one.size(), other.size()); ++k) {
+                if (one[k] == other[k]) continue;
+                const auto& section = in.at(in.at(one[k].sw).section).name;
+                const auto before = r.cuts[i].on.find(section), after = r.cuts[j].on.find(section);
+                if (before == r.cuts[i].on.end() || after == r.cuts[j].on.end()) break;
+                const double gap = after->second.first - before->second.second;
+                r.least_gap = std::min(r.least_gap, gap);
+                char line[200];
+                std::snprintf(line, sizeof line, "%zu (%dx%s to %s) - %zu (%dx%s to %s): switch %s, %.1f s", i + 1, r.cuts[i].task.cars, r.cuts[i].task.kind.c_str(), r.cuts[i].task.track.c_str(), j + 1, r.cuts[j].task.cars,
+                              r.cuts[j].task.kind.c_str(), r.cuts[j].task.track.c_str(), in.at(one[k].sw).number.c_str(), gap);
+                r.gaps.push_back(line);
+                break;
+            }
+        }
+    for (const auto& l : y.journal) {
+        const auto any = [&](const std::initializer_list<const char*> parts) { return std::any_of(parts.begin(), parts.end(), [&](const char* part) { return l.find(part) != std::string::npos; }); };
+        if (any({"можно не больше", "остановился на замедлителе", "Мало интервала", "Нагон", "не остановится", "тоит на горке", "не туда"})) r.alarms.push_back(l);
+        else if (any({"скорость сцепки", "порожний", "воздух", "закрывается"})) r.notes.push_back(l);
+    }
+    r.step_ms = y.host->step_ms();
     r.ok = true;
     return r;
 }
 
-// What the automation has done, a line a cut.
-void print(const Automatic& r) {
-    for (const auto& c : r.cuts) {
-        std::printf("  %2d cars to %s:", c.cars, c.track.c_str());
-        for (int p = 1; p <= 3; ++p) {
-            const auto in = c.in.find(p), out = c.out.find(p);
-            const auto n = c.raised.find(p);
-            std::printf("  %d: %4.1f -> %4.1f (x%d)", p, in != c.in.end() ? in->second : -1.0, out != c.out.end() ? out->second : -1.0, n != c.raised.end() ? n->second : 0);
-        }
-        std::printf("  the last one %.0f m from its start, then %s %.0f m, at the most %.1f%s\n", c.from_crest, c.stopped ? "stopped after" : "still rolls after", c.after, c.worst,
-                    c.stood_over ? ", STOOD ON A RETARDER" : "");
+// What has come of it, a line a cut.
+void print(const Rolling& r) {
+    const auto number = [](const std::map<int, double>& list, const int p) {
+        char text[16] = "    -";
+        if (const auto it = list.find(p); it != list.end()) std::snprintf(text, sizeof text, "%5.1f", it->second);
+        return std::string(text);
+    };
+    std::printf("   #  cars      t  track |  1: in   out |  2: in   out |  3: in   out | past 3, m | then\n");
+    for (std::size_t i = 0; i < r.cuts.size(); ++i) {
+        const auto& c = r.cuts[i];
+        std::printf("  %2zu  %4d  %5s  %5s |", i + 1, c.task.cars, c.task.kind.c_str(), c.task.track.c_str());
+        for (int p = 1; p <= 3; ++p) std::printf(" %s %s |", number(c.in, p).c_str(), number(c.out, p).c_str());
+        std::printf(" %9.0f | ", c.after);
+        if (!c.went.empty() && c.went != c.task.track) std::printf("WENT TO %s, ", c.went.c_str());
+        if (c.joined >= 0.0) std::printf("came to the cars at %.1f km/h", c.joined);
+        else if (c.stopped) std::printf("stopped%s, %.0f m to the end", c.rests ? " on the 4th" : "", c.to_end);
+        else std::printf("still rolls at %.1f", c.speed);
+        std::printf("%s\n", c.stood_over ? ", STOOD ON A RETARDER" : "");
     }
-    std::printf("  raised %d times, %.2f kg/cm2 of air; at the least %.2f\n", r.raised, r.raised * r.lift / 1000.0, r.least_air / 100.0);
-    for (const auto& a : r.alarms) std::printf("  %s\n", a.c_str());
+    std::printf("  pairs, the time between them:\n");
+    for (const auto& g : r.gaps) std::printf("  %s\n", g.c_str());
+    std::printf("  raised %d times, the least air %.2f, the least time between two %.1f s; a step of the host %.2f ms, the longest %.1f\n", r.raised, r.least_air / 100.0, r.least_gap, r.step_ms.first, r.step_ms.second);
+    for (const auto& a : r.alarms) std::printf("  ! %s\n", a.c_str());
+    for (const auto& a : r.notes) std::printf("    %s\n", a.c_str());
+}
+
+// Of a string "1x24:28 3x92:36 ...".
+std::vector<Task> tasks_of(const std::string& text) {
+    std::vector<Task> out;
+    std::istringstream words(text);
+    for (std::string w; words >> w;) {
+        const auto x = w.find('x'), colon = w.find(':');
+        if (x == std::string::npos || colon == std::string::npos) continue;
+        out.push_back({std::atoi(w.c_str()), w.substr(colon + 1), w.substr(x + 1, colon - x - 1)});
+    }
+    return out;
+}
+
+// Of "28:5x24@300".
+std::optional<Stands> stands_of(const std::string& w) {
+    const auto colon = w.find(':'), x = w.find('x'), at = w.find('@');
+    if (colon == std::string::npos || x == std::string::npos || at == std::string::npos) return std::nullopt;
+    return Stands{w.substr(0, colon), w.substr(x + 1, at - x - 1), std::atoi(w.c_str() + colon + 1), std::atof(w.c_str() + at + 1)};
 }
 
 } // namespace
@@ -322,12 +506,19 @@ int main(int argc, char** argv) {
     const std::string id = argc > 2 ? argv[2] : "Uspensk_RTS";
     const auto data = openrts::tests::test_temp_folder("openrts_signalling_hump_route_test");
     if (argc > 3 && std::string_view(argv[3]) == "table") {
-        const bool tell = argc > 4;
-        for (const int air : {6500, 5000})
-            for (const double tonnes : {24.0, 92.0}) {
-                std::printf("%s cars of %.0f t, %.1f kg/cm2:\n", tonnes < 50.0 ? "empty" : "loaded", tonnes, air / 1000.0);
-                for (const auto& plan : plans) print(automatic(argv[1], id, data, plan, tonnes, air, tell));
-            }
+        Options options;
+        for (int i = 5; i < argc; ++i) {
+            const std::string word = argv[i];
+            if (word.starts_with("first=")) options.first = std::atof(word.c_str() + 6);
+            if (word.starts_with("third=")) options.third = std::atof(word.c_str() + 6);
+            if (word.starts_with("interval=")) options.interval = std::atof(word.c_str() + 9);
+            if (word.starts_with("air=")) options.air = std::atoi(word.c_str() + 4);
+            if (word == "tell") options.tell = true;
+            if (word == "hand") options.automatic = false;
+            if (word.starts_with("stand="))
+                if (auto s = stands_of(word.substr(6))) options.stands.push_back(*s);
+        }
+        print(roll(argv[1], id, data, tasks_of(argc > 4 ? argv[4] : "1x24:28"), options));
         return failures == 0 ? 0 : 1;
     }
     Yard y(argv[1], id, data);
@@ -453,17 +644,28 @@ int main(int argc, char** argv) {
     std::string line;
     for (std::size_t t = 0; t < hump.tracks.size(); ++t) line += " " + hump.tracks[t].number + ":" + std::to_string(t < y.view.on_track.size() ? y.view.on_track[t] : -1);
     std::printf("cars on the tracks:%s\n", line.c_str());
-    // The retarders' automation.
-    if (!y.tell) {
-        const auto r = automatic(argv[1], id, data, plans[0], 0.0, 0, false);
-        check(r.ok, "the hump is there again");
+    // The retarders by themselves: empty and loaded, onto free tracks and to cars that stand there.
+    {
+        Options options;
+        options.stands = {{"34", "24", 5, 300.0}, {"36", "92", 3, 60.0}};
+        options.locomotive = "28";
+        const auto r = roll(argv[1], id, data, tasks_of("3x24:28 2x92:34 3x24:29 2x24:30 3x92:36 4x24:31 3x92:35"), options);
+        check(r.ok, "cuts are rolled");
+        const auto what = [&](const Rolled& c) { return std::to_string(c.task.cars) + " cars of " + c.task.kind + " to track " + c.task.track + ": "; };
         for (const auto& c : r.cuts) {
-            const auto what = std::to_string(c.cars) + " cars to track " + c.track;
-            check(c.out.contains(1) && c.out.contains(2) && c.out.contains(3) && !c.stood_over, what + " have got past every retarder");
-            check(c.out.contains(2) && c.out.at(2) <= 12.0 && c.out.contains(3) && c.out.at(3) <= 5.0, what + " have left them as they may");
+            check(c.went == c.task.track, what(c) + "it went to " + c.went);
+            check(c.stopped && (!c.stood_over || c.joined > 0.0), what(c) + "it has come to its place, not on the hump's own retarders");
+            check(c.out.contains(2) && c.out.at(1) <= 23.5 && (c.task.kind == "24" || (c.out.at(2) <= 12.0 && (!c.out.contains(3) || c.out.at(3) <= 12.1))), what(c) + "it has left each at no more than it may");
+            const bool others = c.task.track == "34" || c.task.track == "36";
+            check(c.joined <= 4.0 && (c.joined > 0.0) == others, what(c) + "it came to the cars there at " + std::to_string(c.joined) + " km/h");
+            if (c.task.kind == "24") check(c.rests, what(c) + "an empty one rests on the far retarder, " + std::to_string(c.to_end) + " m to the end");
+            else if (!others) check(c.after > 550.0 && c.to_end > 50.0, what(c) + "a loaded one stops on the track: " + std::to_string(c.after) + " m");
         }
-        check(r.alarms.empty(), "nothing to tell of");
-        if (failures != 0) print(r);
+        check(r.least_gap > 1.0, "no cut has caught up with the one before it: " + std::to_string(r.least_gap) + " s");
+        check(r.alarms.empty(), "nothing to tell of: " + (r.alarms.empty() ? std::string() : r.alarms.front()));
+        check(r.least_air >= 550, "there is air enough: " + std::to_string(r.least_air));
+        check(r.held && !r.against && r.drawn > 4.0, "the far retarder holds the cars and lets them go with a locomotive: " + std::string(r.held ? "held" : "not held") + (r.against ? ", raised against it" : "") + ", " + std::to_string(r.drawn) + " km/h");
+        if (failures > 0) print(r);
     }
     if (failures == 0) std::printf("the hump on a route: every check has passed\n");
     return failures == 0 ? 0 : 1;

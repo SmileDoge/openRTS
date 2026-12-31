@@ -449,8 +449,11 @@ struct Hump {
         std::vector<std::uint16_t> tracks;   // of `tracks`: the ones a cut goes over it to
         std::int32_t force = 100;            // of the retarders' own greatest, %
         bool held = true;                    // raised while its button is held; false: by a press, till the next one
-        // «Торможение: автоматически»: the most a cut may leave it at, tenths of km/h; 0: not said. The server's own:
-        // it is not in the line's text, a console is told by HumpView::exits.
+        // At the far end of a track («4 ТП»): cuts that find it empty come to rest on it. It works by itself, whichever
+        // way the others are worked: no button, no key.
+        bool rest = false;
+        // «Торможение: автоматически»: the most a cut may leave it at, tenths of km/h; 0: not said. The server's own, as
+        // Hump::join: it is not in the line's text, a console is told by HumpView::exits.
         std::int32_t exit = 0;
         friend bool operator==(const Brake&, const Brake&) = default;
     };
@@ -462,6 +465,13 @@ struct Hump {
         std::int32_t lift = 0;      // a retarder raised takes so much; 0: all of them at once take 1 kg/cm²
         std::int32_t refill = 20;   // a second, by the compressor
         friend bool operator==(const Air&, const Air&) = default;
+    };
+    // How fast a cut may come to the cars that stand on its track, tenths of km/h: as a rule, and what the ДСПГ is
+    // told of (a hump's dispatcher, 2026-12-31).
+    struct Join {
+        std::int32_t most = 30;
+        std::int32_t limit = 50;
+        friend bool operator==(const Join&, const Join&) = default;
     };
     StationId station = StationId::none;
     std::int8_t dir = +1; // the way the cuts roll
@@ -479,6 +489,10 @@ struct Hump {
     std::vector<SignalId> signals;
     std::vector<SectionId> sections;
     Air air;
+    Join join;
+    // Between two cuts, tenths of a second: the one behind comes to a switch where their ways part, or to a retarder
+    // both need, so long after the one ahead has left it. A hump's switch goes over in 0.6 s, a retarder rises in 0.3 s.
+    std::int32_t interval = 30;
     friend bool operator==(const Hump&, const Hump&) = default;
 };
 

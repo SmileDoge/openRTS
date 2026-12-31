@@ -144,6 +144,7 @@ struct Row {
         for (const auto t : b.tracks) over.items.push_back(canon::number(t));
         Value r = canon::array();
         r.items = {canon::number(b.position), std::move(ids), id_value(b.section), std::move(over), canon::number(b.force), canon::number(b.held ? 1 : 0)};
+        if (b.rest) r.items.push_back(canon::number(1));
         brakes.items.push_back(std::move(r));
     }
     canon::put(v, "brakes", std::move(brakes));
@@ -796,6 +797,7 @@ namespace {
             b.tracks = r.ids<std::uint16_t>(h.tracks.size());
             b.force = static_cast<std::int32_t>(r.whole());
             b.held = r.whole() != 0;
+            if (r.at < r.v.items.size()) b.rest = r.whole() != 0;
             h.brakes.push_back(std::move(b));
         });
         const auto ids = [&](const char* key, auto& out, const std::size_t limit) {

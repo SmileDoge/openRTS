@@ -1327,6 +1327,10 @@ std::vector<Room::Uncouple> Room::take_uncouples() {
     return std::exchange(impl_->uncouples, {});
 }
 
+void Room::set_hump_ground(const std::size_t hump, std::shared_ptr<const HumpGround> ground) {
+    if (hump < impl_->humps.size()) impl_->humps[hump].control->set_ground(std::move(ground));
+}
+
 void Room::set_hump_code(const std::size_t hump, std::string code) {
     if (hump < impl_->humps.size()) impl_->humps[hump].control->set_code(std::move(code));
 }

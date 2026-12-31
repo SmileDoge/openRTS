@@ -45,6 +45,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <unordered_map>
 #include <utility>
 
 namespace openrts::server {
@@ -108,7 +109,7 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
     std::unique_ptr<SignallingLights> lights;
     // The hump signals lit by the interlocking where no zone has them: the map's own script knows no light a ДСПГ asks for.
     std::unique_ptr<SignallingLights> hump_lights;
-    std::vector<sg::HumpGround> grounds; // of the line's humps
+    std::vector<std::shared_ptr<const sg::HumpGround>> grounds; // of the line's humps
     // What is coded in the rails there, and the sections it says it of: those of the zones openRTS lights, 0 the others.
     std::unique_ptr<sg::Coding> coding;
     std::vector<char> coded_sections;
@@ -147,6 +148,7 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
         bool locked_here = false; // locked in the game by this host
         bool stuck = false;       // the game would not take the interlocking's position: no control
         bool trailed = false;     // run through: no control until the train is off it
+        bool on_hump = false;     // thrown between two cuts
         std::uint64_t asked = 0;  // the throw asked for the game's change: its command
         [[nodiscard]] bool bound() const { return plus != no_branch && minus != no_branch; }
     };
@@ -224,7 +226,7 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
     bool set_game(Point& p, const bool minus) {
         std::string error;
         applying = true;
-        const bool ok = game.set_junction(p.junction, minus ? p.minus : p.plus, std::nullopt, error);
+        const bool ok = game.set_junction(p.junction, minus ? p.minus : p.plus, std::nullopt, error, p.on_hump);
         applying = false;
         return ok;
     }
@@ -245,6 +247,9 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
             // The points lie where the game has them (a trap switch goes to its normal position by itself in a minute).
             if (const auto minus = game_minus(p)) room->simulator().set_switch(static_cast<sg::SwitchId>(i), *minus);
         }
+        for (const auto& h : in.humps)
+            for (const auto& t : h.tracks)
+                for (const auto& w : t.way) points[ix(w.sw)].on_hump = true;
         lamps.assign(in.signals.size(), {});
         for (std::size_t i = 0; i < in.signals.size() && i < b.signal_items.size(); ++i)
             if (in.signals[i].station != sg::StationId::none)
@@ -510,7 +515,7 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
                 b.engine = row->engines > 0;
                 b.cars = std::max(0, row->cars - row->engines);
                 b.speed_kmh = row->speed_kmh;
-                if (!b.engine && h < grounds.size()) {
+                if (h < grounds.size()) {
                     std::vector<sg::HumpGround::Lie> under;
                     for (std::size_t i = 0; i < e.edges.size(); ++i) {
                         const auto k = ahead ? i : e.edges.size() - 1 - i;
@@ -520,10 +525,16 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
                     const auto half = [](const simulation::CarState& car) { return static_cast<std::int32_t>(std::lround(car.definition ? car.definition->length * 500.0f : 0.0f)); };
                     const auto& first = body->cars().front();
                     const auto& last = body->cars().back();
-                    b.reaches = grounds[h].reaches(under, half(ahead != rear_first ? first : last), half(ahead != rear_first ? last : first), b.cars);
-                    b.mass_t = row->mass_t;
+                    b.reaches = grounds[h]->reaches(under, half(ahead != rear_first ? first : last), half(ahead != rear_first ? last : first));
                     if (const auto it = train_speeds.find(static_cast<std::uint32_t>(e.train)); it != train_speeds.end()) b.speed = ahead ? it->second : -it->second;
-                    if (const auto* control = room->hump(h); control && control->view().automatic && !e.standing && !b.reaches.empty()) fall_of(*body, ahead != rear_first, b);
+                    b.front = {under.front().edge, hump.dir > 0 ? under.front().high : under.front().low};
+                    b.tail = {under.back().edge, hump.dir > 0 ? under.back().low : under.back().high};
+                    const auto& list = body->cars();
+                    for (std::size_t i = 0; i < list.size() && b.wagons.size() < hump_wagons; ++i) {
+                        const auto& car = list[ahead != rear_first ? i : list.size() - 1 - i];
+                        if (!car.definition || car.definition->engine) break;
+                        b.wagons.push_back(running_of(*car.definition, car));
+                    }
                 }
                 double covered = 0.0;
                 std::vector<std::pair<std::size_t, double>> here;
@@ -561,32 +572,47 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
         }
     }
 
-    // What the slope gives the cars till each retarder is behind them: how much lower their middle is then, along the
-    // way the switches lie now. `front_first`: the train's front is down the slope.
-    static void fall_of(const simulation::Train& body, const bool front_first, sg::HumpCars::Body& to) {
-        const auto centres = body.car_centres();
-        if (centres.empty()) return;
-        std::vector<std::size_t> order(to.reaches.size()); // the nearest first
-        for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
-        std::sort(order.begin(), order.end(), [&](const std::size_t a, const std::size_t b) { return to.reaches[a].left < to.reaches[b].left; });
-        const std::size_t picked = std::min<std::size_t>(centres.size(), 12);
-        for (std::size_t i = 0; i < picked; ++i) {
-            auto at = centres[picked == 1 ? 0 : i * (centres.size() - 1) / (picked - 1)];
-            if (!front_first) at.reverse();
-            const double from = at.pose().y;
-            double lower = 0.0, gone = 0.0; // m
-            for (const auto k : order) {
-                auto& r = to.reaches[k];
-                if (at.move(r.left / 1000.0 - gone).ok()) lower = from - at.pose().y; // past the end of the track it stays as low
-                gone = r.left / 1000.0;
-                r.fall += static_cast<float>(9.81 * lower / static_cast<double>(picked));
-            }
-        }
+    // A car on a hump: how it runs, as the game reckons it. An empty one is told by what an axle of it bears.
+    static constexpr std::size_t hump_wagons = 80; // of a train, from its end down the hump
+    [[nodiscard]] static sg::HumpCars::Car running_of(const formats::WagonDefinition& wagon, const simulation::CarState& state) {
+        sg::HumpCars::Car car{.mass = std::max(1.0f, wagon.mass), .length = wagon.length};
+        car.wheelbase = (state.bogie_ahead > 0.0f ? state.bogie_ahead : wagon.length * 0.35f) + (state.bogie_behind > 0.0f ? state.bogie_behind : wagon.length * 0.35f);
+        const int axles = wagon.wheels >= 8 ? wagon.wheels / 2 : wagon.wheels > 0 ? wagon.wheels : 4; // as train_places counts them
+        car.empty = car.mass <= 7500.0f * static_cast<float>(axles);
+        for (std::size_t v = 0; v < car.drag.size(); ++v) car.drag[v] = simulation::running_resistance(wagon, static_cast<float>(v));
+        return car;
     }
 
     void ground_humps() {
+        if (infra().humps.empty()) return;
         const auto retarders = sg::retarder_places(network, infra(), line->binding);
-        for (const auto& hump : infra().humps) grounds.emplace_back(infra(), hump, retarders);
+        struct Lies {
+            std::uint32_t node = 0;
+            sg::RouteBinding::Span span;
+        };
+        std::unordered_map<std::uint32_t, Lies> lies; // by edge
+        for (const auto& [node, spans] : line->binding.pieces)
+            for (const auto& s : spans) lies.emplace(s.edge, Lies{node, s});
+        // The height as the cars have it, by the game's g; a curve takes 7 N·m/kg by its radius (simulation::Train::step).
+        const auto shape = [&](const std::uint32_t edge, const std::int32_t at) -> sg::HumpGround::Shape {
+            const auto it = lies.find(edge);
+            if (it == lies.end()) return {};
+            const auto& s = it->second.span;
+            const double share = static_cast<double>(at) / std::max(1, infra().edges[edge].length_mm);
+            const simulation::TrackTraveller place(network, it->second.node, s.from + (s.to - s.from) * (s.forward ? share : 1.0 - share), true);
+            sg::HumpGround::Shape out{.height = static_cast<float>(10.0 * place.pose().y), .curve = 0.0f};
+            if (const auto* node = network.node(place.node()); node && place.section() < node->sections.size())
+                if (const auto* definition = node->sections[place.section()].definition; definition && definition->curved && definition->radius > 0.0) out.curve = static_cast<float>(7.0 / definition->radius);
+            return out;
+        };
+        const auto held = [&](const sg::SwitchId sw) {
+            const auto* node = ix(sw) < points.size() ? network.node(points[ix(sw)].junction) : nullptr;
+            return node && node->shape ? static_cast<double>(node->shape->clearance_distance) : 0.0;
+        };
+        for (std::size_t h = 0; h < infra().humps.size(); ++h) {
+            grounds.push_back(std::make_shared<const sg::HumpGround>(infra(), infra().humps[h], retarders, shape, held));
+            room->set_hump_ground(h, grounds.back());
+        }
     }
 
     // The codes of the humps' stations: their printed sheets have them.

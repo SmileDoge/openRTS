@@ -287,6 +287,7 @@ public:
     // The humps of the line (signalling/hump.hpp), by their place in Infrastructure::humps: their ДСПГ sits at a
     // console of the room, the host tells where the cars are before each step ...
     void set_hump_cars(std::size_t hump, HumpCars cars);
+    void set_hump_ground(std::size_t hump, std::shared_ptr<const HumpGround> ground); // its slopes, for the retarders that work by themselves
     void set_hump_code(std::size_t hump, std::string code); // its station's ЕСР code, for the printed sheets
     // ... and does what comes of it: the retarders whose force is another since the last call, by their number and
     // the per cent of their greatest; the couplings to be opened.

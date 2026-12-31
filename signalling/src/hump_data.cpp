@@ -151,6 +151,17 @@ bool parse_humps(const Value& value, std::map<std::string, HumpFile>& out, std::
                     if (at < 1 || at > 9 || !n.is_number() || n.number < 1.0 || n.number > 60.0) return bad("1 to 60 km/h by the position's number");
                     f.exit[at] = static_cast<std::int32_t>(std::lround(n.number * 10.0));
                 }
+            } else if (key == "join") {
+                if (!v.is_object()) return bad("an object");
+                for (const auto& [name, n] : v.members) {
+                    auto* const to = name == "most" ? &f.join.most : name == "limit" ? &f.join.limit : nullptr;
+                    if (!to || !n.is_number() || n.number < 1.0 || n.number > 20.0) return bad("most, limit: 1 to 20 km/h");
+                    *to = static_cast<std::int32_t>(std::lround(n.number * 10.0));
+                }
+                if (f.join.most > f.join.limit) return bad("most is no more than limit");
+            } else if (key == "interval") {
+                if (!v.is_number() || v.number < 1.0 || v.number > 30.0) return bad("1 to 30 seconds");
+                f.interval = static_cast<std::int32_t>(std::lround(v.number * 10.0));
             } else if (key == "air") {
                 if (!v.is_object()) return bad("an object");
                 for (const auto& [name, n] : v.members) {
@@ -161,7 +172,7 @@ bool parse_humps(const Value& value, std::map<std::string, HumpFile>& out, std::
                 }
                 if (f.air.starts > f.air.full || f.air.closes > f.air.starts) return bad("closes, starts, full: each no more than the next");
             } else {
-                return fail(what + ": \"" + key + "\" (" + v.where() + ") is not known (signals, head, gate, tracks, pull_up, force, held, exit, air)");
+                return fail(what + ": \"" + key + "\" (" + v.where() + ") is not known (signals, head, gate, tracks, pull_up, force, held, exit, join, interval, air)");
             }
         }
         out[station] = std::move(f);
@@ -202,6 +213,8 @@ std::vector<Hump> derive_humps(const std::map<std::string, HumpFile>& files, con
         hump.station = station;
         hump.dir = in.at(starts.front()).dir;
         hump.air = file.air;
+        hump.join = file.join;
+        hump.interval = file.interval.value_or(hump.interval);
         std::erase_if(starts, [&](const SignalId id) { return in.at(id).dir != hump.dir; });
 
         // The ways on from each.
@@ -419,6 +432,7 @@ std::vector<Hump> derive_humps(const std::map<std::string, HumpFile>& files, con
             std::set<std::uint32_t> ids;
             std::uint32_t edge = no_edge;
             std::uint8_t position = 1;
+            bool rest = false;
             std::set<std::uint16_t> tracks;
         };
         std::vector<Found> found;
@@ -429,24 +443,40 @@ std::vector<Hump> derive_humps(const std::map<std::string, HumpFile>& files, con
                 for (const auto& w : list)
                     if (w.track == hump.tracks[t].section && head_at(w) != w.steps.size() && (!way || w.steps.size() < way->steps.size())) way = &w;
                 if (!way) continue;
+                // The whole of the track: a joint in the middle of it is no end.
+                auto steps = way->steps;
+                std::int64_t track_from = 0, track_length = in.edges[steps.back().edge].length_mm;
+                for (std::size_t k = 0; k + 1 < steps.size(); ++k) track_from += in.edges[steps[k].edge].length_mm;
+                for (int guard = 0; guard < 64; ++guard) {
+                    const auto from = steps.back();
+                    int dir = from.dir;
+                    const auto next = in.ways(in.far_node(from.edge, dir), dir, from.edge);
+                    if (next[0] == no_edge || next[1] != no_edge || in.edges[next[0]].section != way->track) break;
+                    steps.push_back({.edge = next[0], .dir = dir, .set = {}, .facing = false});
+                    track_length += in.edges[next[0]].length_mm;
+                }
                 std::int64_t along = 0, last = 0;
                 std::uint8_t position = 0;
                 bool divided = true; // a switch since the last retarder
                 Found* group = nullptr;
-                for (const auto& s : way->steps) {
+                for (const auto& s : steps) {
                     if (s.set.sw != SwitchId::none) divided = true;
                     const auto length = in.edges[s.edge].length_mm;
-                    std::vector<std::pair<std::int64_t, std::uint32_t>> here;
-                    const bool on_track = &s == &way->steps.back();
+                    struct Here {
+                        std::int64_t at;
+                        std::uint32_t id;
+                        bool rest;
+                    };
+                    std::vector<Here> here;
                     for (std::size_t i = 0; i < retarders.size(); ++i) {
                         const auto& r = retarders[i];
                         if (r.edge != s.edge || (i > 0 && retarders[i - 1].id == r.id)) continue; // by its first point
                         const auto at = s.dir > 0 ? r.at_mm : length - r.at_mm;
-                        if (!on_track || at * 2 <= length) here.emplace_back(along + at, r.id);
+                        here.push_back({along + at, r.id, (along + at - track_from) * 2 > track_length});
                     }
-                    std::sort(here.begin(), here.end());
-                    for (const auto& [at, id] : here) {
-                        if (divided || at - last > one_position) {
+                    std::sort(here.begin(), here.end(), [](const Here& a, const Here& b) { return std::tie(a.at, a.id) < std::tie(b.at, b.id); });
+                    for (const auto& [at, id, rest] : here) {
+                        if (divided || at - last > one_position || (group && group->rest != rest)) {
                             ++position;
                             const auto it = std::find_if(found.begin(), found.end(), [&, id = id](const Found& f) { return f.ids.contains(id); });
                             if (it == found.end()) {
@@ -457,6 +487,7 @@ std::vector<Hump> derive_humps(const std::map<std::string, HumpFile>& files, con
                             }
                             group->position = std::max(group->position, position);
                             group->edge = s.edge;
+                            group->rest = rest;
                         }
                         group->ids.insert(id);
                         group->tracks.insert(static_cast<std::uint16_t>(t));
@@ -476,12 +507,14 @@ std::vector<Hump> derive_humps(const std::map<std::string, HumpFile>& files, con
             b.force = file.force.value_or(100);
             if (const auto it = file.force_at.find(f.position); it != file.force_at.end()) b.force = it->second;
             b.held = file.held.value_or(true);
+            b.rest = f.rest;
             if (const auto it = file.exit.find(f.position); it != file.exit.end()) b.exit = it->second;
             hump.brakes.push_back(std::move(b));
         }
         if (hump.air.lift == 0) {
             std::size_t count = 0;
-            for (const auto& b : hump.brakes) count += b.retarders.size();
+            for (const auto& b : hump.brakes)
+                if (!b.rest) count += b.retarders.size();
             if (count > 0) hump.air.lift = std::max(1, 1000 / static_cast<std::int32_t>(count));
         }
         std::sort(hump.brakes.begin(), hump.brakes.end(), [](const Hump::Brake& a, const Hump::Brake& b) { return std::tie(a.position, a.tracks) < std::tie(b.position, b.tracks); });

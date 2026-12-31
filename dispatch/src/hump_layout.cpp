@@ -642,7 +642,7 @@ HumpDiagram hump_diagram(const sg::Infrastructure& in, const sg::Hump& hump, con
         layout.signals.push_back(std::move(g));
     }
 
-    // --- The tracks' numbers in one column, the retarders at the tracks' beginnings.
+    // --- The tracks' numbers in one column, the retarders at the tracks' beginnings, those of their far ends there.
     double low = 1e9, high = -1e9, soonest = 1e9;
     for (const auto n : w.key) {
         low = std::min(low, w.row[n]);
@@ -678,7 +678,12 @@ HumpDiagram hump_diagram(const sg::Infrastructure& in, const sg::Hump& hump, con
             continue;
         }
         const auto& c = w.chains[static_cast<std::size_t>(brake_chain[b])];
-        const double nth = laid[brake_chain[b]]++;
+        const double nth = hump.brakes[b].rest ? 0 : laid[brake_chain[b]]++;
+        if (c.yard >= 0 && hump.brakes[b].rest) {
+            const auto p = c.line.back();
+            out.brakes.push_back(grid(p.x - 1.6, p.y));
+            continue;
+        }
         if (c.yard >= 0) {
             const auto p = c.line.front();
             out.brakes.push_back(grid(p.x + 1.6 + 2.2 * nth, p.y));

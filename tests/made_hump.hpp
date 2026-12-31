@@ -12,8 +12,8 @@ namespace openrts::tests {
 namespace sg = openrts::signalling;
 
 // Left to right: a throat, two approach tracks (10 with a signal before the hump, 11 without), their switch, the head
-// switch 3, 5 and 7 behind it, tracks 1 to 4, a throat on the right. 10 m a unit.
-inline sg::LinePlan yard_plan(const bool with_hump_signals = true) {
+// switch 3, 5 and 7 behind it, tracks 1 to 4, a throat on the right. 10 m a unit; `longer`: so many more of the tracks.
+inline sg::LinePlan yard_plan(const bool with_hump_signals = true, const double longer = 0.0) {
     sg::StationPlan s;
     s.name = "Горка";
     s.scale_m = 10.0;
@@ -36,6 +36,10 @@ inline sg::LinePlan yard_plan(const bool with_hump_signals = true) {
         s.signals.push_back({"Г1", 20, 1, +1, K::shunt, false, "ЖКЗБ"});
         s.signals.push_back({"Г2", 20, -1, +1, K::shunt, false, "ЖКЗБ"});
     }
+    const auto far = [&](double& x) { x += x >= 60 ? longer : 0.0; };
+    for (auto& p : s.pieces) far(p.ax), far(p.bx);
+    for (auto& w : s.switches) far(w.x), far(w.sx), far(w.px), far(w.mx);
+    for (auto& g : s.signals) far(g.x);
     s.tracks = {{"10Пд", "10"}, {"10П", "10"}, {"11П", "11"}, {"1П", "1"}, {"2П", "2"}, {"3П", "3"}, {"4П", "4"}};
     sg::LinePlan plan;
     plan.stations.push_back(std::move(s));
@@ -53,6 +57,18 @@ inline std::uint32_t edge_to(const sg::Infrastructure& in, const double x, const
 inline std::vector<sg::RetarderPlace> places(const sg::Infrastructure& in) {
     return {{1, edge_to(in, 28, 0), 10'000}, {2, edge_to(in, 28, 0), 25'000}, {3, edge_to(in, 33, 2), 15'000}, {4, edge_to(in, 33, -2), 15'000}, {5, edge_to(in, 60, 3), 20'000},
             {6, edge_to(in, 60, 1), 20'000}, {7, edge_to(in, 60, -1), 20'000}, {8, edge_to(in, 60, -3), 20'000}, {9, edge_to(in, 60, 3), 200'000}};
+}
+
+// The same ones with their forces, on tracks 820 m long; far ones on tracks 1 to 3, 60 m before their ends.
+constexpr double long_tracks = 60.0;
+inline std::vector<sg::RetarderPlace> strong_places(const sg::Infrastructure& in) {
+    const double x = 60 + long_tracks;
+    std::vector<sg::RetarderPlace> list{{1, edge_to(in, 28, 0), 10'000, 16'000, 10'000, 30e3f}, {2, edge_to(in, 28, 0), 25'000, 16'000, 10'000, 30e3f},
+                                        {3, edge_to(in, 33, 2), 15'000, 14'000, 10'000, 100e3f}, {4, edge_to(in, 33, -2), 15'000, 14'000, 10'000, 100e3f}};
+    std::uint32_t id = 5;
+    for (const double y : {3.0, 1.0, -1.0, -3.0}) list.push_back({id++, edge_to(in, x, y), 20'000, 16'000, 10'000, 60e3f});
+    for (const double y : {3.0, 1.0, -1.0}) list.push_back({id++, edge_to(in, x, y), 760'000, 40'000, 10'000, 250e3f});
+    return list;
 }
 
 } // namespace openrts::tests

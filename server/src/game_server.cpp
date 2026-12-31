@@ -1823,10 +1823,10 @@ struct GameServer::Impl {
     // The train standing or running on junction `node`, 0 none: any train
     // on the track, whoever drives it (the track's occupancy missed trains
     // nobody drives; testers 2026-12-21).
-    [[nodiscard]] std::uint32_t train_on_junction(const std::uint32_t node, const std::uint32_t except = 0) const {
+    [[nodiscard]] std::uint32_t train_on_junction(const std::uint32_t node, const std::uint32_t except = 0, const bool ahead = true) const {
         for (const auto& [tid, t] : trains) {
             if (tid == except || !t.run.train || !t.run.train->placed()) continue;
-            const auto under = net::junctions_under(network, *t.run.train);
+            const auto under = net::junctions_under(network, *t.run.train, ahead);
             if (std::find(under.begin(), under.end(), node) != under.end()) return tid;
         }
         return 0;
@@ -8740,7 +8740,7 @@ void GameServer::set_time(const double seconds) {
 }
 
 bool GameServer::set_junction(const std::uint32_t node, const std::optional<std::uint32_t> branch, const std::optional<bool> lock,
-                              std::string& error) {
+                              std::string& error, const bool between_cuts) {
     auto& impl = *impl_;
     const auto* n = impl.network.node(node);
     auto* state = impl.network.junction(node);
@@ -8758,7 +8758,7 @@ bool GameServer::set_junction(const std::uint32_t node, const std::optional<std:
         // nobody drives (a STATIC part left by a cut, the server keeping it;
         // testers 2026-12-21), as it never let one under a player's.
         if (state->selected != *branch) {
-            if (const auto on = impl.train_on_junction(node)) {
+            if (const auto on = impl.train_on_junction(node, 0, !between_cuts)) {
                 error = trf("junction %u is under train %s: a switch is not thrown under a train", static_cast<unsigned>(node),
                             impl.train_label(on).c_str());
                 return false;

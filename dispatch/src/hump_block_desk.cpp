@@ -474,7 +474,7 @@ bool HumpDesk::over_blocks(const diagram::Geometry& g, const ImRect& rect, const
     for (std::size_t b = 0; b < drawn().brakes.size(); ++b) {
         const ImVec2 c = g.to_screen(drawn().brakes[b]);
         const ImRect box{{c.x - uw / 2, c.y - uh / 2}, {c.x + uw / 2, c.y + uh / 2}};
-        const bool here = hovered && may && box.Contains(mouse);
+        const bool here = hovered && may && !hump_.brakes[b].rest && box.Contains(mouse);
         if (here) {
             taken = true;
             ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
@@ -581,11 +581,11 @@ void HumpDesk::shelf_window(const Fonts& fonts) {
 }
 
 // The retarders as levers in a row, position after position down the slope, each position with the key that works it
-// whole. What does not fit goes into the next row.
+// whole. What does not fit goes into the next row. Those of the tracks' far ends work by themselves: they have none.
 void HumpDesk::lever_part(const Fonts& fonts) {
     ImGui::BeginDisabled(!live());
     constexpr float apart = 12.0f, line = 3.0f;
-    const auto& brakes = hump_.brakes;
+    const std::vector<sg::Hump::Brake> brakes(hump_.brakes.begin(), std::find_if(hump_.brakes.begin(), hump_.brakes.end(), [](const sg::Hump::Brake& b) { return b.rest; }));
     const float room = ImGui::GetContentRegionAvail().x, words = ImGui::GetTextLineHeight();
     const auto narrow = [&](const std::size_t b) { return brakes[b].tracks.size() > 1 ? 46.0f : 24.0f; };
     float whole = 0.0f;

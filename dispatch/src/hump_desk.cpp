@@ -483,7 +483,8 @@ bool HumpDesk::over(const diagram::Geometry& g, const ImRect& rect, const bool h
         list->AddPolyline(line.data(), static_cast<int>(line.size()), ink, 0, g.line + 3.0f);
     }
 
-    // The retarders: a box on the track, filled while it is raised; its state in a word under it.
+    // The retarders: a box on the track, filled while it is raised; its state in a word under it (not of a far one: the
+    // numbers of the next track are there).
     const float bw = std::clamp(unit * 1.55f, 26.0f, 64.0f), bh = std::clamp(unit * 0.5f, 10.0f, 20.0f);
     const bool may = live();
     for (std::size_t b = 0; b < diagram_.brakes.size(); ++b) {
@@ -491,7 +492,7 @@ bool HumpDesk::over(const diagram::Geometry& g, const ImRect& rect, const bool h
         const ImRect box{{c.x - bw / 2, c.y - bh / 2}, {c.x + bw / 2, c.y + bh / 2}};
         ImRect reach = box;
         reach.Expand(3.0f);
-        const bool here = hovered && may && reach.Contains(mouse);
+        const bool here = hovered && may && !hump_.brakes[b].rest && reach.Contains(mouse);
         if (here) {
             taken = true;
             ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
@@ -504,7 +505,7 @@ bool HumpDesk::over(const diagram::Geometry& g, const ImRect& rect, const bool h
         list->AddRect(box.Min, box.Max, here || pressed_ == b ? diagram::colour("selected") : ink, 2.0f, 0, 2.0f);
         for (const float k : {-0.22f, 0.22f}) list->AddLine({box.Min.x + 3, c.y + bh * k}, {box.Max.x - 3, c.y + bh * k}, up ? IM_COL32(20, 14, 8, 255) : ink, 1.5f);
         if (stays) diagram::draw_icon(list, "lock", {box.Max.x + 9.0f, c.y}, 12.0f, diagram::colour("blocked"), window_colour());
-        if (unit >= 17.0f) {
+        if (unit >= 17.0f && !hump_.brakes[b].rest) {
             // The arrow that would work it now after the word: that stays in its place.
             const float size = std::clamp(unit * 0.36f, 10.0f, 14.0f);
             const std::string word = up ? tr("raised (a retarder)") : lowered(b) ? tr("lowered by hand (a retarder)") : tr("released (a retarder)");
@@ -710,6 +711,7 @@ void HumpDesk::brake_part() {
     int position = 0, column = 0;
     for (std::size_t b = 0; b < hump_.brakes.size(); ++b) {
         const auto& brake = hump_.brakes[b];
+        if (brake.rest) continue; // it works by itself
         // The positions before the tracks by their names and keys, wide; the tracks' own six in a row.
         const bool wide = brake.tracks.size() > 1;
         const int per_row = wide ? 2 : 6;
@@ -755,12 +757,20 @@ void HumpDesk::braking_part() {
         ImGui::PopStyleColor();
         return;
     }
+    const auto kmh = [](const std::int32_t tenths) { return tenths % 10 == 0 ? std::to_string(tenths / 10) : decimal(tenths * 10); };
     std::string words;
     for (std::size_t b = 0; b < std::min(hump_.brakes.size(), v.exits.size()); ++b) {
-        if (b > 0 && hump_.brakes[b].position == hump_.brakes[b - 1].position) continue;
+        const auto same = [&](const std::size_t other) { return hump_.brakes[other].position == hump_.brakes[b].position; };
+        if (b > 0 && same(b - 1)) continue;
         const auto position = trf("RP %d (a retarder position)", static_cast<int>(hump_.brakes[b].position));
-        words += (words.empty() ? "" : ", ") + position + " " +
-                 (v.exits[b] == 0 ? std::string(tr("does not brake (a position)")) : v.exits[b] == sg::hump_exit_by_next ? std::string(tr("by the next one (a position)")) : v.exits[b] % 10 == 0 ? std::to_string(v.exits[b] / 10) : decimal(v.exits[b] * 10));
+        // The one reckoned for the cut that comes to it; with none coming, what the position goes by.
+        std::int32_t aim = 0;
+        for (std::size_t other = b; other < v.aims.size() && other < hump_.brakes.size() && same(other); ++other) aim = std::max(aim, v.aims[other]);
+        const auto exit = v.exits[b];
+        const bool number = exit > 0 && exit < sg::hump_exit_rest;
+        std::string word = aim > 0 ? kmh(aim) : exit == 0 ? tr("does not brake (a position)") : exit == sg::hump_exit_by_next ? tr("by the next one (a position)") : exit == sg::hump_exit_by_join ? tr("for the joining (a position)") : exit == sg::hump_exit_rest ? tr("holds (a position)") : kmh(exit);
+        if (aim > 0 && number && aim > exit) word += " " + trf("(norm %s)", kmh(exit).c_str());
+        words += (words.empty() ? "" : ", ") + position + " " + word;
     }
     ui::wrapped_hint(trf("Leaving at, km/h: %s", words.c_str()).c_str());
 }

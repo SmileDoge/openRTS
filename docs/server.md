@@ -901,9 +901,11 @@ openRTS itself is the console (the user's choice, 2026-11-09):
   behind its tail, `0x460A`) is not set, by the client nor by the server,
   under another train or in front of it as far as that train runs in 4 s
   (5 m standing, 150 m at most): the server sends the sender its state
-  back. Positions name a train's rear, and every computer lays the rest
-  of it along its own junctions: a switch set back under another train
-  ran it down the wrong track everywhere but on its owner's computer.
+  back (the switches of a hump, thrown between two cuts: only not under
+  one, `docs/native-signalling-implementation.md`, "The hump"). Positions
+  name a train's rear, and every computer lays the rest of it along its
+  own junctions: a switch set back under another train ran it down the
+  wrong track everywhere but on its owner's computer.
 - Every junction is told again, 40 every 0.25 s round and round (3000 in
   under 20 s): a client that missed one has it back within seconds. A
   client lays another player's train again from its head when its tail

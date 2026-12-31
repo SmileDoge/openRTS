@@ -1440,9 +1440,10 @@ found on the graph by one rule:
   lie behind. Those are the yard's tracks, the switches down to them the
   hump's;
 - the *gate*: the section before the head switch. A cut on it has gone;
-- the *retarders' positions*: the map's retarders (`track.md`) on these ways,
-  on a track in its first half. Those one after another with no switch
-  between are one position. The ones at a track's far end are left out.
+- the *retarders' positions*: the map's retarders (`track.md`) on these ways.
+  Those one after another with no switch between are one position; the ones in
+  a track's far half are one of their own, where the cuts come to rest
+  (`Hump::Brake::rest`; the 4th position on Uspensk).
 
 `packs/signalling/<RouteID>.json5` names the station; what the rule does not
 find, it says:
@@ -1455,7 +1456,9 @@ humps: {
     pull_up: { "10": "НМПГ1" },      // the signal before the hump, by the approach track
     force: 80,                       // % of the retarders' own; or { "1": 80, "2": 100 } by position
     held: true,                      // raised while the button is held; false: by a press
-    exit: { "1": 25, "2": 12, "3": 5 }, // km/h a cut leaves a position at, at the most (the automatic braking)
+    exit: { "1": 23, "2": 12 },      // km/h a cut leaves a position at, at the most (the automatic braking)
+    join: { most: 3, limit: 5 },     // km/h it comes to the cars on its track at: aimed at; over this it is told of
+    interval: 3,                     // s between two cuts at a switch or a retarder both need
     air: { starts: 6.5, full: 7.5, closes: 5.0, lift: 0.06, refill: 0.02 }, // kg/cm²
   },
 }
@@ -1498,39 +1501,78 @@ lets the cars go); one can be left raised.
 hump, by hand at the start; every console of the hump sees it, and it stays as
 set when the ДСПГ leaves). The server then
 raises and lets go the retarders itself (`HumpControl::automation`), by the
-cuts' speeds and places in its own world:
-- *The most* a cut may leave a position at is the position's `exit`. With no
-  number it is the speed the next position can still bring down to its own, with
-  the cut's mass, the slope between them and the pressure there is now, a third
-  of the force kept in hand. A number gives way to that one where it is less.
-  The last position with no number does not brake; the console says so.
-- A position is raised when a cut is over it and would leave it faster, as late
-  as half its force allows. It is let go before the speed is there: what the
-  slope adds until the cut is off and the time to let go are counted, and half a
-  km/h under the most is aimed at (8% of a greater one). Then again, if the slope
-  drives the cut on. So a long cut runs over it and is braked by its last cars.
-- A cut is not brought to a stop: it is let go at two thirds of the most
-  whatever is said (4 km/h under it for the fast ones). With two cuts over one
-  position that holds for each of them, so the one behind may leave faster than
-  it should.
-- *Told of*, in the journal and on the console: a cut that has left faster than
-  the position's most (the air is low, the cut heavy or too fast), one the
-  automation has braked that has stopped on a retarder. The position, the cut and
-  the speed. On Uspensk's hump that is what 5.0 kg/cm² means for one to three
-  loaded cars: raised all the way, the 2nd position lets them go at 16 to 19
-  km/h and the 3rd at 10 to 14. At 6.5 cuts of 1 to 10 cars, empty and loaded,
-  left them at 12.3 and 4.8 at the most.
+cuts' speeds and places in its own world. It reckons how each cut will roll
+(`signalling/hump_run.hpp`): over the way's own slopes and curves, metre by
+metre, each car where it is, against its own running resistance, the very one
+the game's cars have. So it knows how fast the cut may leave a retarder to be
+where it should, as fast as it should, and when it is at every switch.
+- *To the cars on the track.* `join`: a cut leaves the last position of its way
+  as fast as it takes to come to the cars that stand there at 3 km/h. It aims a
+  little under that, over a long way more. Over 5 km/h is told of, with the
+  track and the speed; every other joining goes into the journal. If a cut ahead
+  still rolls on that track, the place is where that one will stop, and it is
+  not run down on the way.
+- *Onto a free track*: to the far retarder, and it comes to rest there: the
+  first car on the retarder, short of the track's end by 10 m or more. A track
+  with no far retarder: to 25 m before its end and a twentieth of the way more.
+- *The most* from the last position is that of the one before it (12 km/h on
+  Uspensk) where it has no `exit` of its own. A cut with loaded cars is let go
+  no faster, though it stops short. A cut of empty cars alone is let go faster
+  than the norm, up to 25 km/h, where it would stop short, by as much as it
+  takes: a line in the journal, no warning. An `exit` the file gives the last
+  position holds for every cut.
+- *The other positions*: at their `exit` at the most, or as fast as the next one
+  can still bring the cut to its own speed, a third of the force kept in hand.
+- *The interval*: a cut that would come to the switch where its way parts from
+  that of the one ahead, or to a retarder both need, sooner than `interval`
+  after that one has left is let go slower, the 1st position first; never under
+  6 km/h, nor so slow that the one behind comes nearer to it than it is to the
+  one ahead. The second one ahead is looked at too. Where it cannot be kept (under
+  half of it) it is told of with both cuts and the place. So it is for the cut
+  still pushed, before it is let go, while «Стоп» yet helps.
+- A position is raised when a cut is over it, as late as half its force allows,
+  with a quarter, a half, three quarters or all of its force. So a long cut runs
+  over it and is braked by its last cars. It is let go before the speed is
+  there.
+- A cut is not brought to a stop on the hump's own positions: it is let go at two
+  thirds of its speed whatever is said (4 km/h under it for the fast ones). With
+  two cuts over one position that holds for each of them.
+- *Told of* besides: a cut that has left faster than it may (the air is low, the
+  cut heavy or too fast), one that has stopped on a retarder, one that will not
+  stop on its track.
 - *The hand comes first.* A held button, an arrow or a key raises, as ever. A
   click on one the automation has raised lowers it until that cut has left; a
   click on that gives it back. One left raised stays so. The lever has «рук» on
   it meanwhile.
 - What a locomotive pushes is not braked, nor cars that stand on their track.
-- The cuts' intervals are nobody's: the 1st position lets each go at its number,
-  however near the one ahead is.
+- *The console* has the exit speeds in one line: what is reckoned for the cut
+  that comes to a position next, the norm beside it where it is let go faster;
+  with none coming the norm, or «по сцепке».
+
+**The far retarders** work by themselves, with «Торможение: вручную» too: they
+stop the cut that comes to its place on them and hold the cars that stand there.
+With a locomotive on those cars, at whichever end, they are let go before it
+moves them. They have no button, no key and no lever; both views show whether
+they are raised. Their share of the air is on top of the others'.
+
+**The switches between cuts.** The server throws no switch with a train within
+5 m or 4 s of it (`server.md`). For the hump's switches only a cut on the
+switch counts (`GameServer::set_junction`, `between_cuts`): with 1 to 4 s
+between cuts the switch would not be thrown and the second one would follow the
+first.
+
+*On Uspensk* (twelve humpings of 9 to 12 cuts of 1 to 6 cars, empty and loaded,
+pushed at 5 km/h): the cuts came to the others at no more than 3 km/h; the
+empty ones as a rule stood on the 4th position; the loaded ones stopped some
+630 m past the 3rd, most of them 0 to 40 m before the 4th begins: 12 km/h is not
+quite enough. The interval is short behind a loaded cut: the section of the head
+switch is 86 m long and has the 1st and the 2nd position on it, so the 1st one
+gains little there. At 5.0 kg/cm² one to three loaded cars leave the 2nd
+position faster than they may.
 
 **The air**: one main, 6.5 to 7.5 kg/cm² by the compressor. Each retarder
-raised takes its share, all of them at once about 1 kg/cm². Under 6.5 they
-brake less in proportion. Under 5.0 the hump signal closes by itself.
+raised takes its share, all but the far ones at once about 1 kg/cm². Under 6.5
+they brake less in proportion. Under 5.0 the hump signal closes by itself.
 
 **Pulling up** (подтягивание) while another track is humped: only where the
 approach track has a signal before the hump. With the button up the ДСП's
@@ -1629,9 +1671,10 @@ Checks: `openrts.signalling_hump` (a made-up yard), `openrts.dispatch_hump`
 (its diagram, the list), `openrts.dispatch_hump_sheets` (both sheets with
 made-up cars, the PDF, the printer's way on a picture), and with a game folder
 `openrts.content.signalling_hump`: a train of 31 cars rolled over a real hump,
-every cut on its own track, then one braked by the automation (with `table` in
-the end the test prints what each position does to empty and loaded cuts at 6.5
-and 5.0 kg/cm²).
+every cut on its own track, then cuts braked by the automation, onto free tracks
+and to standing cars (with `table "3x24:28 1x92:36" first=23 stand=36:5x24@300`
+in the end the test prints each cut's speeds, its place and the time between the
+cuts).
 
 ### The diagram
 
