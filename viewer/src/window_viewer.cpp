@@ -4814,7 +4814,13 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         ~GamepadGone() { gamepad = nullptr; }
     } gamepad_gone;
 
-    renderer::render_sample_count() = renderer::supported_sample_count(context.context, options.msaa);
+    // The map editor on OpenGL draws without MSAA: wgpu gives a multisampled
+    // texture that is read no storage there, so a frame with such a depth
+    // stays black, and the marks on the ground (the brush, the overlays, the
+    // map's lines) read the depth.
+    const bool editor_without_msaa = options.editor && !experimental_supported && options.msaa > 1;
+    renderer::render_sample_count() = editor_without_msaa ? 1u : renderer::supported_sample_count(context.context, options.msaa);
+    if (editor_without_msaa) std::cout << tr("OpenGL: the map editor draws without MSAA") << std::endl;
     // The map editor always with the HDR frame: its material views
     // (docs/editor.md, 1.9) read it.
     renderer::scene_hdr() = (options.hdr || options.editor) && !options.menu;
@@ -4825,7 +4831,7 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
         std::cout << trf("antialiasing: %ux MSAA, alpha-to-coverage", samples);
     else
         std::cout << tr("antialiasing: off");
-    if (samples != options.msaa) std::cout << trf(" (%ux asked: not offered by this device)", options.msaa);
+    if (samples != options.msaa && !editor_without_msaa) std::cout << trf(" (%ux asked: not offered by this device)", options.msaa);
     std::cout << trf(", anisotropy %ux", static_cast<unsigned>(renderer::max_anisotropy)) << std::endl;
     // HDR output (renderer/hdr_output.hpp): with the HDR frame, on DirectX 12
     // or Vulkan (scRGB), not in VR, the menu or a capture.

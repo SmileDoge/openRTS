@@ -110,7 +110,9 @@ looked at and given what the F12 inspector does.
   rate, the picture's corner the game's.
 - The editor always runs with the HDR frame. A material view chosen in
   the old renderer turns the new one on (said in the log; F10 turns it
-  back); only on OpenGL it cannot, and the View menu says so.
+  back); only on OpenGL it cannot, and the View menu says so. On OpenGL
+  the editor draws without MSAA: the marks on the ground read the depth,
+  and a multisampled one cannot be read there.
 - The chosen lamp's gizmo is the toolbar's: Moving (W) for its arrows,
   Turning (E) for its rings, World/Local beside them; the F12 inspector's
   small "Tools" window is not shown in the editor. The Play tab has none of

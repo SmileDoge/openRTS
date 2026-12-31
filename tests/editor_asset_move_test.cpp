@@ -116,12 +116,15 @@ struct Editor {
         moves.update({.work = &work, .world = &world, .terrain = &terrain, .fill = &fill, .track = &track, .cars = cars, .links = &links, .vfs = vfs});
     }
     void settle() {
-        for (int i = 0; i < 4000 && work.building(); ++i) {
+        // The frame after a build's end may find the files it wrote changed and
+        // begin the next one: two quiet frames in a row are the end.
+        int quiet = 0;
+        for (int i = 0; i < 4000 && quiet < 2; ++i) {
             frame();
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            quiet = work.building() ? 0 : quiet + 1;
+            if (quiet == 0) std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
-        frame();
-        check(!work.building(), "the build ends");
+        check(quiet == 2, "the build ends");
     }
     AssetMoves::Preview plan(const AssetMoves::Request& request) {
         std::optional<AssetMoves::Preview> out;

@@ -348,12 +348,13 @@ struct Editor {
         told += world.take_changes().size();
     }
     void settle() {
-        for (int i = 0; i < 4000 && work.building(); ++i) {
+        int quiet = 0; // a frame after a build's end may begin the next one
+        for (int i = 0; i < 4000 && quiet < 2; ++i) {
             frame();
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            quiet = work.building() ? 0 : quiet + 1;
+            if (quiet == 0) std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
-        frame();
-        check(!work.building(), "the build ends");
+        check(quiet == 2, "the build ends");
     }
     // Shown, then done: false with `error`, or with what it would not do.
     bool move(const std::vector<project::FileMove>& files, std::string& error, std::string* unsaved = nullptr) {
