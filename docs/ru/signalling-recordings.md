@@ -564,8 +564,8 @@ openrts-arm --play файл.json5 --until-tick 3900 --capture out.png
 
 `--script` делает то, что сделала бы мышь, по шагу на кадр: щелчок по
 объекту схемы, правая кнопка (`desk.confirm`; удержание — для
-пригласительного), «Подтвердить» ответственной команды (`desk.responsible`), кнопка окна по её
-действию, `step:N` — N тиков; окно самого тренажёра —
+пригласительного), «Подтвердить» ответственной команды (`desk.responsible`), коды в рельсах
+на схеме (`desk.codes:on|off`), кнопка окна по её действию, `step:N` — N тиков; окно самого тренажёра —
 `sim.dnc:bot|none`, `sim.control:<станция>:nobody|bot|dc|you`,
 `sim.request:<станция>`, `sim.ring:dnc|<станция>`,
 `sim.save:recording|snapshot`, `sim.seat:dnc|<станция>`. `--live N` даёт

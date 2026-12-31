@@ -36,6 +36,7 @@
 #include <openrts/simulation/cargo.hpp>
 #include <openrts/simulation/electronic_map.hpp>
 #include <openrts/simulation/milepost.hpp>
+#include <openrts/simulation/signal_reading.hpp>
 #include <openrts/simulation/stock_rules.hpp>
 #include <openrts/simulation/track_profile.hpp>
 #include <openrts/formats/activity.hpp>
@@ -1352,6 +1353,14 @@ public:
     void set_signal_names(std::function<std::string(std::uint32_t object)> names) { signal_names_ = std::move(names); }
     // A signal that shows a wrong light, reported from the F4 card; empty: no server takes such reports.
     void set_signal_report(std::function<void()> report) { signal_report_ = std::move(report); }
+    // The codes in the rails under the trains' ends, as the server tells them now: all of them (a train not among
+    // them reads the signals). `time`: another one, another word of the server's.
+    struct RailsTold {
+        std::uint64_t train{};
+        simulation::RailCodes codes;
+        std::uint32_t time = 0;
+    };
+    void set_rail_codes(const std::vector<RailsTold>& told);
     // Called with every train before they step (after this frame's put
     // down ones are on the track): the signals take the new ones in, so a
     // train's first step has its signal ahead (SignalView::take_new_trains).
@@ -1866,6 +1875,8 @@ private:
     void feed_world(const Unit& unit);
     // The next signal's aspect (the cab's locomotive signal lights without a DLL).
     [[nodiscard]] std::uint32_t signal_aspect(const Unit& unit) const;
+    // The code in the rails under a train's ends (set_rail_codes), the metres to a border less what it has run since.
+    [[nodiscard]] simulation::RailCodes rail_codes(const Unit& unit) const;
     void update_engineer(const SceneInput& input, ViewerCamera& camera, float elapsed, renderer::ModelLibrary& library);
     // The engineer outside: what is around him this frame.
     void gather_walk_world(const glm::vec3& around, renderer::ModelLibrary& library);

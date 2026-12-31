@@ -372,6 +372,11 @@ user's PC).
    down (47: `taken` with the signal's name, `refused` with why). Told only
    by a server with the interlocking on its route and only to a peer of
    revision 8.
+
+   And the codes in the rails (`rail_codes`, 80; `native-signalling-implementation.md`,
+   "Codes in the rails"): of each train in a zone openRTS lights, the code
+   under its front and its rear. An older peer gets none and reads the
+   signals' aspects, as before.
 3. All motion on the server: the driver's client sends its hands, moves
    them at once and draws its own train smoothly from the server's state;
    couplings, contacts, nobody's cars and handovers on the server (6–8). It

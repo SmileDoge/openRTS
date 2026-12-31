@@ -27,6 +27,7 @@
 #include <openrts/server/server_route.hpp>
 #include <openrts/server/transport.hpp>
 #include <openrts/simulation/car_registry.hpp>
+#include <openrts/simulation/rail_code.hpp>
 #include <openrts/simulation/traffic.hpp>
 
 namespace openrts::formats {
@@ -907,6 +908,8 @@ public:
         std::string loco;       // the first vehicle with traction from its front: its file's name
     };
     [[nodiscard]] std::vector<TrainPlace> train_places() const;
+    // A train as it stands on the server's track, for the tests that read the signals from it; null: none there.
+    [[nodiscard]] const simulation::Train* train_body(std::uint32_t train) const;
 
     // The station routes segments are made of (ServerRoute::station_routes;
     // it must outlive the server). Without them there are no segments.
@@ -1137,6 +1140,14 @@ public:
     // 2 closed): the players of revision 7 are told both, a joiner all of them.
     void set_level_crossings(std::vector<std::vector<std::uint32_t>> items);
     void level_crossings_now(std::span<const std::uint8_t> states);
+    // The codes in the rails under the trains' ends, where openRTS's signalling codes them, all of them as they
+    // are now: the server's own trains take them, the players of revision 8 are told what changed, a joiner all.
+    struct TrainRails {
+        std::uint32_t train{};
+        simulation::RailCodes codes;
+    };
+    void rail_codes_now(const std::vector<TrainRails>& trains);
+    [[nodiscard]] simulation::RailCodes rail_codes(std::uint32_t train) const;
     [[nodiscard]] RouteSystem* route_system() const noexcept;
     // Who asks the routes set while it lives: a player from his map, a mod, the server's console.
     // The interlocking's consoles show it beside a route that waits in their queue («Поставил»).

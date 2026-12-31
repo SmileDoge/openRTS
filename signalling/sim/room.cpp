@@ -217,7 +217,56 @@ namespace {
 
 } // namespace
 
-std::string trains_text(const std::vector<LineTrain>& trains, const Infrastructure& in, const diagram::CrossingStates& crossings) {
+namespace {
+
+// The coded sections, as the first and the last of each row of them: both ends have the same infrastructure (its hash).
+Value coding_value(const CodedLine& coding, const Infrastructure& in) {
+    Value v = canon::object();
+    Value rows = canon::array();
+    for (std::size_t i = 0; i < coding.sections.size();) {
+        std::size_t last = i;
+        while (last + 1 < coding.sections.size() && ix(coding.sections[last + 1]) == ix(coding.sections[last]) + 1) ++last;
+        rows.items.push_back(canon::number(static_cast<double>(ix(coding.sections[i]))));
+        rows.items.push_back(canon::number(static_cast<double>(ix(coding.sections[last]))));
+        i = last + 1;
+    }
+    canon::put(v, "sections", std::move(rows));
+    const auto& s = coding.settings;
+    canon::put(v, "side_tracks", canon::boolean(s.side_tracks));
+    canon::put(v, "diverging", canon::boolean(s.diverging));
+    canon::put(v, "invitation", canon::boolean(s.invitation));
+    canon::put(v, "semi_automatic", canon::boolean(s.semi_automatic));
+    if (!s.tracks.empty()) {
+        Value tracks = canon::object();
+        for (const auto& [section, coded] : s.tracks) canon::put(tracks, in.at(section).key, canon::boolean(coded));
+        canon::put(v, "tracks", std::move(tracks));
+    }
+    return v;
+}
+
+CodedLine coding_from(const Value& v, const Infrastructure& in) {
+    CodedLine out;
+    if (const Value* rows = v.find("sections"); rows && rows->is_array())
+        for (std::size_t i = 0; i + 1 < rows->items.size(); i += 2) {
+            const auto first = canon::integer(&rows->items[i]), last = canon::integer(&rows->items[i + 1]);
+            const auto from = out.sections.empty() ? 0 : static_cast<std::int64_t>(ix(out.sections.back())) + 1;
+            if (first < from || last < first || last >= static_cast<std::int64_t>(in.sections.size())) break;
+            for (auto n = first; n <= last; ++n) out.sections.push_back(static_cast<SectionId>(n));
+        }
+    auto& s = out.settings;
+    s.side_tracks = canon::flag(v.find("side_tracks"));
+    s.diverging = canon::flag(v.find("diverging"));
+    s.invitation = canon::flag(v.find("invitation"));
+    s.semi_automatic = canon::flag(v.find("semi_automatic"));
+    if (const Value* tracks = v.find("tracks"); tracks && tracks->is_object())
+        for (const auto& [key, coded] : tracks->members)
+            if (const auto id = in.section(key); id != SectionId::none) s.tracks[id] = canon::flag(&coded);
+    return out;
+}
+
+} // namespace
+
+std::string trains_text(const std::vector<LineTrain>& trains, const Infrastructure& in, const diagram::CrossingStates& crossings, const CodedLine* coding) {
     Value v = canon::object();
     Value list = canon::array();
     for (const auto& t : trains) {
@@ -262,10 +311,11 @@ std::string trains_text(const std::vector<LineTrain>& trains, const Infrastructu
         }
         canon::put(v, "crossings", std::move(rows));
     }
+    if (coding) canon::put(v, "coding", coding_value(*coding, in));
     return core::json5::write(v);
 }
 
-std::string trains_from(const std::string_view text, const Infrastructure& in, std::vector<LineTrain>& out, diagram::CrossingStates* crossings) {
+std::string trains_from(const std::string_view text, const Infrastructure& in, std::vector<LineTrain>& out, diagram::CrossingStates* crossings, CodedLine* coding) {
     std::string error;
     const Value v = parse(text, "sig_trains", error);
     if (!error.empty()) return error;
@@ -305,6 +355,7 @@ std::string trains_from(const std::string_view text, const Infrastructure& in, s
             trains.push_back(std::move(t));
         }
     out = std::move(trains);
+    if (const Value* told = v.find("coding"); coding && told && told->is_object()) *coding = coding_from(*told, in);
     if (crossings) {
         crossings->clear();
         if (const Value* list = v.find("crossings"); list && list->is_array())
@@ -510,6 +561,7 @@ struct Room::Impl {
     // A real line's trains: the host's last list, what the consoles have, the numbers asked.
     std::vector<LineTrain> real_trains;
     diagram::CrossingStates real_crossings, crossings_sent;
+    CodedLine coding, coding_sent;
     std::vector<LineTrain> real_sent;
     bool real_known = false;
     Tick real_sent_at = 0;
@@ -812,7 +864,7 @@ struct Room::Impl {
             send(m, T::line, line_text(offer));
             send(m, T::people, wire::people_text(people(), in()));
             if (options.trainer) send(m, T::trainer, trainer_text(trainer_state(*sim), in()));
-            if (options.outside) send(m, T::trains, trains_text(real_trains, in(), real_crossings));
+            if (options.outside) send(m, T::trains, trains_text(real_trains, in(), real_crossings, coding.sections.empty() ? nullptr : &coding));
             if (m.seated) seat_session(m); // the console came anew on its seat
             return;
         }
@@ -970,13 +1022,15 @@ struct Room::Impl {
                 return list;
             };
             const bool changed = !(real_trains == real_sent);
-            const bool due = !real_known || real_crossings != crossings_sent || (changed && (sim->tick() >= real_sent_at + trains_period || !(steady(real_trains) == steady(real_sent))));
+            const bool coding_changed = !(coding == coding_sent);
+            const bool due = !real_known || coding_changed || real_crossings != crossings_sent || (changed && (sim->tick() >= real_sent_at + trains_period || !(steady(real_trains) == steady(real_sent))));
             if (due) {
                 real_known = true;
                 real_sent_at = sim->tick();
                 real_sent = real_trains;
                 crossings_sent = real_crossings;
-                const auto text = trains_text(real_trains, in(), real_crossings);
+                const auto text = trains_text(real_trains, in(), real_crossings, coding_changed ? &coding : nullptr);
+                coding_sent = coding;
                 for (const auto& m : members)
                     if (m->joined) send(*m, wire::Type::trains, text);
             }
@@ -1141,6 +1195,10 @@ void Room::set_trains(std::vector<LineTrain> trains) {
 
 void Room::set_crossings(diagram::CrossingStates crossings) {
     impl_->real_crossings = std::move(crossings);
+}
+
+void Room::set_coding(CodedLine coding) {
+    impl_->coding = std::move(coding);
 }
 
 std::vector<Room::NumberGiven> Room::take_numbers() {

@@ -14,6 +14,7 @@
 #include <openrts/core/json5.hpp>
 #include <openrts/diagram/draw.hpp>
 #include <openrts/diagram/layout.hpp>
+#include <openrts/signalling/aspect_table.hpp>
 
 #include <array>
 #include <cstdint>
@@ -316,6 +317,10 @@ void draw_items(std::vector<Item>& items, Context& context);
 std::optional<int> draw_menu(const Menu& menu, Context& context);
 // A diagram with its overlays in `size` at the cursor.
 diagram::Geometry draw_diagram(DiagramView& view, Context& context, ImVec2 size, const char* id);
+// The codes in the rails beside the tracks, by the section's name: a strip under each of its pieces, КЖ in turns of
+// red and yellow. Of a switch section only the way its route runs.
+using CodesShown = std::map<std::string, signalling::CabCode, std::less<>>;
+void draw_codes(const CodesShown& codes, const diagram::Layout& layout, const diagram::LiveState& state, const diagram::Geometry& geometry, const ImRect& rect);
 void draw_overlays(const std::vector<Overlay>& overlays, const diagram::Layout& layout, const diagram::Geometry& geometry,
                    const ImRect& rect, Context& context);
 void draw_legend(const std::vector<LegendItem>& items, int columns, Context& context);

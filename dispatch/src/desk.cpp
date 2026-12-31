@@ -1318,6 +1318,19 @@ void Desk::build_state() {
         for (auto& p : layout_.tracks)
             if (p.stretch_dir != 0 && p.section == stub.name) p.stretch_dir = dir;
     }
+    console.codes.clear();
+    console.codes_known = std::any_of(station.sections.begin(), station.sections.end(), [&](const sg::SectionId s) { return client_.coded(s); }) ||
+                          std::any_of(stubs_.begin(), stubs_.end(), [&](const Stub& s) { return s.section != sg::SectionId::none && client_.coded(s.section); });
+    if (console.codes_known && console.codes_shown) {
+        const auto take = [&](const sg::SectionId id, const std::string& name) {
+            if (id == sg::SectionId::none || !client_.coded(id)) return;
+            const int way = client_.coding()->way(st, id);
+            const auto code = way != 0 ? client_.coding()->code(st, id, way) : sg::SectionCode{};
+            if (code.given && code.code != sg::CabCode::none) console.codes[name] = code.code;
+        };
+        for (const auto id : station.sections) take(id, in.at(id).name);
+        for (const auto& stub : stubs_) take(stub.section, stub.name);
+    }
     const auto side = [&](const sg::StretchId id, const char* name) {
         if (id == sg::StretchId::none) return;
         const auto& stretch = in.at(id);
@@ -2073,6 +2086,13 @@ void Desk::build_object() {
             const auto* inst = st.instance(s.locked_by);
             prop(tr("Locking"), inst ? trf("in route %s", in.at(inst->route).name.c_str()) : std::string(tr("in a route")), Tone::route);
         }
+        if (client_.coded(id)) {
+            const auto why = sg::explain_code(in, *client_.coding(), st, id);
+            const int way = client_.coding()->way(st, id);
+            const auto code = why.open ? client_.coding()->code(st, id, way).code : sg::CabCode::none;
+            prop(tr("Code"), sg::code_text(code), code == sg::CabCode::red_yellow ? Tone::error : code == sg::CabCode::yellow ? Tone::warn : code == sg::CabCode::green ? Tone::ok : Tone::neutral);
+            for (auto& block : why_blocks(why, {why_open_, object_shown(), [&](const sg::ObjectRef& object) { return can_show(object); }})) more.push_back(std::move(block));
+        }
         if (s.release_at != 0) prop(tr("Artificial release"), trf("time delay, %s left", countdown(s.release_at, client_.clock.tick).c_str()), Tone::release);
         if (s.closed) prop(tr("Traffic"), tr("the track is closed for traffic"), Tone::blocked);
         if (s.blocked) prop(tr("Blocking"), tr("blocked: no route over it"), Tone::blocked);
@@ -2536,6 +2556,8 @@ void Desk::perform(const std::string& action) {
         scripted_hold_ = false;
     } else if (action.starts_with("desk.click:")) {
         if (const auto pick = pick_from(action.substr(11))) click(*pick);
+    } else if (action.starts_with("desk.codes:")) {
+        console.codes_shown = action.substr(11) != "off";
     } else if (action.starts_with("desk.menu:")) {
         if (const auto pick = pick_from(action.substr(10))) {
             selected_ = *pick;

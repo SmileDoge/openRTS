@@ -474,6 +474,23 @@ void test_wire_texts(const std::shared_ptr<const sim::Line>& line) {
         check(sim::trains_from(old, in, back, &heard).empty() && heard.empty(), "none told: all open again");
         check(sim::trains_from("{trains: [], crossings: [[1, 7], [2], 5, [4, 2]]}", in, back, &heard).empty() && heard == diagram::CrossingStates{{4, diagram::CrossingState::closed}},
               "a state not known is left out");
+        // Whose codes are in the rails: a key more when it changes; a console of before it, and one told nothing of
+        // it, reads the trains all the same.
+        CodedLine coded;
+        coded.settings = {.side_tracks = true, .diverging = false, .invitation = true};
+        for (const std::size_t i : {0u, 1u, 2u, 5u, 9u, 10u}) coded.sections.push_back(static_cast<SectionId>(i));
+        coded.settings.tracks[static_cast<SectionId>(5)] = false;
+        const std::string with_coding = sim::trains_text({t}, in, {}, &coded);
+        CodedLine told;
+        check(sim::trains_from(with_coding, in, back, nullptr, &told).empty() && back.size() == 1 && back[0] == t && told == coded, "the coded sections there and back");
+        check(sim::trains_from(with_coding, in, back).empty() && back.size() == 1 && back[0] == t && text.find("coding") == std::string::npos, "a console that does not ask for them");
+        check(sim::trains_from(text, in, back, nullptr, &told).empty() && told == coded, "a text without them leaves what was told");
+        const CodedLine nobody;
+        check(sim::trains_from(sim::trains_text({t}, in, {}, &nobody), in, back, nullptr, &told).empty() && told.sections.empty(), "the lights gone over to the map: none");
+        told = coded;
+        check(sim::trains_from("{trains: [], coding: {sections: [3, 4, 2, 9, 1000000, 1000001], diverging: true}}", in, back, nullptr, &told).empty() && told.sections.size() == 2 &&
+                  told.settings.diverging && !told.settings.side_tracks,
+              "rows out of their order, or past the line's end, are not taken");
         // Those destinations asked and ordered from a console, and the server's answer.
         sim::DestinationAsk ask{.train = 7, .what = sim::DestinationAsk::What::send, .place = "Карьер п.3 (погр. \"щебня\")", .action = 1};
         sim::DestinationAsk asked;

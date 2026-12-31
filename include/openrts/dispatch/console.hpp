@@ -103,6 +103,11 @@ struct Console {
     float yscale = 1.0f;
     bool train_numbers = true;
     bool section_names = true;
+    // The codes in the rails, drawn beside the tracks (draw_codes): by the section's name on the diagram, those
+    // with a code. `codes_known`: the station has some that are openRTS's, the toolbar offers them.
+    bool codes_known = false;
+    bool codes_shown = false;
+    CodesShown codes;
     int scale = 0; // 0: fit the window, 1: 100 %, 2: 150 %
     std::optional<Chip> control;
     std::optional<Chip> bell;

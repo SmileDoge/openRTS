@@ -2,9 +2,10 @@
 
 // A map's signalling file (docs/signalling-file.md): ROUTES/<route>/signalling.json5, of the map or of a mod over it.
 // What its author says of the map's signalling beside what openRTS derives of the map by itself: the zones where the
-// signals' lights are lit by the interlocking and not by the map's scripts (server/src/signalling_lights.cpp), and his
-// corrections of what is derived (AuthorEdits; author.hpp puts them into the line). The sections that do nothing yet are
-// read and checked and say so in the journal. No file: nothing is other than without this program part.
+// signals' lights are lit by the interlocking and not by the map's scripts (server/src/signalling_lights.cpp), what is
+// coded in the rails there (coding.hpp), and his corrections of what is derived (AuthorEdits; author.hpp puts them into
+// the line). The sections that do nothing yet are read and checked and say so in the journal. No file: nothing is other
+// than without this program part.
 //
 //   {
 //     format: "openrts.signalling", version: 1,
@@ -22,6 +23,7 @@
 // openRTS's own corrections of the installed maps (route_corrections.hpp, packs/signalling) are another thing: what
 // openRTS says of maps it does not own. They lie in GLOBAL/OPENRTS/SIGNALLING and stay as they are.
 
+#include <openrts/signalling/coding.hpp>
 #include <openrts/signalling/infrastructure.hpp>
 
 #include <compare>
@@ -109,6 +111,14 @@ struct SignallingFile {
     SignallingBase base; // empty: the file does not say
     std::vector<Zone> zones;
     AuthorEdits edits;
+    // `coding`: what of the coding table's own answers is another here (CodingSettings).
+    struct Coding {
+        std::optional<bool> side_tracks, diverging, invitation, semi_automatic;
+        friend bool operator==(const Coding&, const Coding&) = default;
+    };
+    Coding coding;
+    // `stations`: the tracks whose `coded` is written, by the station's name and the track's number.
+    std::map<std::string, std::map<std::string, bool>> coded;
     // What it has besides: said in the journal (a section with no effect yet, a word not known), in the interface's
     // language.
     std::vector<std::string> notes;
@@ -141,5 +151,7 @@ struct SignallingZone {
 // A station whole, or one track of a stretch. A zone that names anything this map has not is left out, and `notes`
 // says what: a zone cut short would have other borders than its author meant.
 [[nodiscard]] std::vector<SignallingZone> resolve_zones(const SignallingFile& file, const Infrastructure& in, std::vector<std::string>& notes);
+// What is coded by the file, the rest as `settings` has it. A station or a track this map has not is said in `notes`.
+[[nodiscard]] CodingSettings coding_settings(const SignallingFile& file, const Infrastructure& in, CodingSettings settings, std::vector<std::string>& notes);
 
 } // namespace openrts::signalling

@@ -2692,6 +2692,7 @@ struct Workplace::Impl {
             tell_trains();
             place_trains();
             look_at_crossings();
+            look_at_coding();
             if (desk) desk->update();
             if (line_desk) line_desk->update();
         }
@@ -2717,6 +2718,16 @@ struct Workplace::Impl {
     void look_at_crossings() {
         if (remote && on_line) client->crossings = remote->crossings();
         else client->crossings.clear();
+    }
+
+    // Whose codes are in the rails: on a real line what the server says of it; a trainer's line is openRTS's whole.
+    void look_at_coding() {
+        if (real_line()) return client->set_coding(remote && on_line ? remote->coding() : sg::CodedLine{});
+        sg::CodedLine whole;
+        whole.settings = sg::CodingTable::built_in()->settings();
+        whole.sections.resize(client->infra().sections.size());
+        for (std::size_t i = 0; i < whole.sections.size(); ++i) whole.sections[i] = static_cast<sg::SectionId>(i);
+        client->set_coding(std::move(whole));
     }
 
     // What is known of each train besides the interlocking's mark, for its card: a real line's from

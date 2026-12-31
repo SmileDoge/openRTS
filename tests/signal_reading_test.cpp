@@ -113,6 +113,22 @@ void cab() {
 }
 
 // The scripts' questions of a mast, by any states: as they were asked before.
+// A cab's light by the code in the rails, where openRTS codes them.
+void coded() {
+    using simulation::TrackCode;
+    check(simulation::coded_aspect(TrackCode::green, 6) == 6 && simulation::coded_aspect(TrackCode::green, 5) == 7, "З: the signal's own number when it is a green too");
+    check(simulation::coded_aspect(TrackCode::yellow, 4) == 4 && simulation::coded_aspect(TrackCode::yellow, 7) == 3, "Ж");
+    check(simulation::coded_aspect(TrackCode::red_yellow, 7) == 1 && simulation::coded_aspect(TrackCode::none, 7) == 8, "КЖ, no code");
+    simulation::CabCodeLight cab;
+    check(cab.aspect({}, 4) == 4, "not given: the signal's");
+    check(cab.aspect({.given = true, .code = TrackCode::none}, 1) == 2, "no code: Б");
+    check(cab.aspect({.given = true, .code = TrackCode::red_yellow}, 7) == 1, "КЖ");
+    check(cab.aspect({.given = true, .code = TrackCode::none}, 7) == 0, "no code after КЖ: К");
+    check(cab.aspect({.given = true, .code = TrackCode::green}, 1) == 7 && cab.aspect({.given = true, .code = TrackCode::none}, 1) == 2, "a code after it: Б again");
+    cab.aspect({.given = true, .code = TrackCode::red_yellow}, 1);
+    check(cab.aspect({}, 7) == 7 && cab.aspect({.given = true, .code = TrackCode::none}, 7) == 2, "out of the zone it is forgotten");
+}
+
 void neighbours() {
     formats::SignalType types[5];
     for (int f = 0; f < 5; ++f) types[f].function = static_cast<formats::SignalFunction>(f + 1);
@@ -520,6 +536,7 @@ int main(int argc, char* argv[]) {
     one_head();
     strongest_head();
     cab();
+    coded();
     neighbours();
     answered_before_a_train();
     answered_on_the_server();

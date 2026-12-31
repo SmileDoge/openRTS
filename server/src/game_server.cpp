@@ -953,6 +953,14 @@ struct GameServer::Impl {
     GameServer::RouteSystem* route_system = nullptr;
     // The interlocking's level crossings (set_level_crossings), as told last.
     std::vector<net::v2::LevelCrossingAt> level_crossings;
+    // The codes in the rails under the trains' ends (rail_codes_now): now, and as the players were told.
+    struct Rails {
+        simulation::RailCodes now;
+        net::v2::TrainRailCodes told;
+        double told_at = 0.0;
+        bool there = false;
+    };
+    std::map<std::uint32_t, Rails> rails;
     [[nodiscard]] bool interlocked(const std::uint32_t junction) const { return route_system && route_system->owns_junction(junction); }
     std::string way_text; // what the interlocking was asked for the way held last (hold_free_leg's result)
     bool way_as_shunting = false; // the way refused last would stand as a shunting order (RouteSystem::Answer)
@@ -3167,6 +3175,11 @@ void GameServer::send_world(User& user_ref) {
     if (user->connection && !impl.level_crossings.empty() && user->revision >= net::v2::level_crossings_revision)
         transport_.send_message(user->connection, static_cast<std::uint32_t>(net::v2::MessageType::level_crossings),
                                 net::v2::encode(net::v2::LevelCrossings{.whole = true, .crossings = impl.level_crossings}));
+    if (user->connection && !impl.rails.empty() && user->revision >= net::v2::rail_codes_revision) {
+        net::v2::RailCodes all{.whole = true};
+        for (const auto& [_, rails] : impl.rails) all.trains.push_back(rails.told);
+        transport_.send_message(user->connection, static_cast<std::uint32_t>(net::v2::MessageType::rail_codes), net::v2::encode(all));
+    }
     if (user->connection && !impl.stores.empty() && user->revision >= net::v2::stores_revision) {
         net::v2::Stores all{.whole = true};
         for (std::size_t i = 0; i < impl.stores.stores().size(); ++i) all.stores.push_back(impl.store_now(i));
@@ -5848,6 +5861,7 @@ void GameServer::step_own_trains(const double dt) {
                                  .item_unit = units ? &impl.item_unit : nullptr,
                                  .electronic_map = t->dlls->consist().own_klub() ? impl.electronic_map.get() : nullptr},
                                 {.train = t->run.train.get(), .limit = limit, .category = t->run.speed_category(),
+                                 .rails = rail_codes(t->record.id),
                                  .items_wanted = t->dlls->consist().items_wanted()});
             dll_steps.push_back({.train = t});
         }
@@ -9944,6 +9958,11 @@ std::vector<std::string> GameServer::car_names(const std::uint32_t train) const 
     return out;
 }
 
+const simulation::Train* GameServer::train_body(const std::uint32_t train) const {
+    const auto* t = impl_->train(train);
+    return t && t->run.train && t->run.train->placed() ? t->run.train.get() : nullptr;
+}
+
 std::vector<GameServer::TrainPlace> GameServer::train_places() const {
     std::vector<TrainPlace> out;
     const auto& impl = *impl_;
@@ -11270,6 +11289,51 @@ void GameServer::level_crossings_now(const std::span<const std::uint8_t> states)
     for (const auto& [_, user] : impl.users)
         if (user.v2 && user.connection && user.playing && user.revision >= net::v2::level_crossings_revision)
             transport_.send_message(user.connection, static_cast<std::uint32_t>(net::v2::MessageType::level_crossings), body);
+}
+
+void GameServer::rail_codes_now(const std::vector<TrainRails>& trains) {
+    auto& impl = *impl_;
+    if (trains.empty() && impl.rails.empty()) return;
+    // The metres to a border without a mast go down by the train's own run at the player's: told again now and then.
+    constexpr double again_s = 5.0;
+    const auto told = [](const simulation::RailCode& c) {
+        return net::v2::RailCodeAt{.given = c.given, .code = static_cast<std::uint8_t>(c.code), .border = c.border >= 0.0f ? static_cast<std::int32_t>(std::lround(c.border)) : -1};
+    };
+    // The same border as before: nearer to it than it was, or as far.
+    const auto other_code = [](const net::v2::RailCodeAt& was, const net::v2::RailCodeAt& now) {
+        return was.given != now.given || was.code != now.code || (was.border < 0) != (now.border < 0) || now.border > was.border + 5;
+    };
+    net::v2::RailCodes changed;
+    for (auto& [_, rails] : impl.rails) rails.there = false;
+    for (const auto& one : trains) {
+        auto& rails = impl.rails[one.train];
+        rails.there = true;
+        rails.now = one.codes;
+        const net::v2::TrainRailCodes now{.train = net::v2::TrainId{one.train}, .front = told(one.codes.front), .rear = told(one.codes.rear)};
+        const bool moved = now.front.border != rails.told.front.border || now.rear.border != rails.told.rear.border;
+        if (!other_code(rails.told.front, now.front) && !other_code(rails.told.rear, now.rear) && !(moved && std::abs(time_ - rails.told_at) >= again_s)) continue;
+        rails.told = now;
+        rails.told_at = time_;
+        changed.trains.push_back(now);
+    }
+    for (auto it = impl.rails.begin(); it != impl.rails.end();) {
+        if (it->second.there) {
+            ++it;
+            continue;
+        }
+        changed.trains.push_back({.train = net::v2::TrainId{it->first}});
+        it = impl.rails.erase(it);
+    }
+    if (changed.trains.empty()) return;
+    const auto body = net::v2::encode(changed);
+    for (const auto& [_, user] : impl.users)
+        if (user.v2 && user.connection && user.playing && user.revision >= net::v2::rail_codes_revision)
+            transport_.send_message(user.connection, static_cast<std::uint32_t>(net::v2::MessageType::rail_codes), body);
+}
+
+simulation::RailCodes GameServer::rail_codes(const std::uint32_t train) const {
+    const auto it = impl_->rails.find(train);
+    return it == impl_->rails.end() ? simulation::RailCodes{} : it->second.now;
 }
 
 GameServer::RouteSystem* GameServer::route_system() const noexcept {

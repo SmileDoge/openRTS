@@ -35,6 +35,9 @@ A map without the file works as before, to the bit.
             tracks: ["Титаровка — Ведмидивка:I", "Титаровка — Ведмидивка:II"],
         },
     ],
+    // May be left out: which rails carry codes.
+    coding: { side_tracks: false, diverging: true, invitation: false, semi_automatic: false },
+    stations: { "Титаровка": { tracks: { "3": { coded: true } } } },
 }
 ```
 
@@ -70,9 +73,16 @@ A map without the file works as before, to the bit.
   since and it derives something else: the edit **is not taken**, the
   server's journal names it, the editor asks which of the two is right. A
   plain value (`one_way: true`) has no `was` and is always taken.
-- `stations` and `routes` are read, checked by their form and **have no
-  effect yet**; the server's journal says so.
+- `routes`, and `esr` and `use` in `stations`, are read, checked by their form
+  and **have no effect yet**; the server's journal says so.
 - `ab4` and `also` run as an automatic block of three aspects for now.
+
+### Which rails have codes
+
+| Word | What it is |
+| --- | --- |
+| `coding` | the codes in the rails (АЛСН) in the zones: `side_tracks` a station's tracks that are not main ones, and the ways onto them (`false`); `diverging` the switches of a route off the straight way (`true`); `invitation` a route set by the invitation signal (`false`); `semi_automatic` stretches with the semi-automatic block (`false`: the cab reads the signals there) |
+| `stations`: `<name>`: `tracks`: `<number>`: `coded` | one track by itself, whatever `side_tracks` says |
 
 **Read strictly.** Anything wrong (a word missing, twice, of another kind, a
 hash that is none) and the file is not taken at all: the journal lists every
@@ -118,6 +128,13 @@ script with every answer the map may give).
 - **An aspect picked by hand** (the console's «manual», `signal …`) is
   refused in a zone: the signal opens with its route.
 
+### The codes
+
+In a zone openRTS's КЛУБ, its speed recorder and a cab without a DLL of its own
+get the code of the section the cab stands on, and not one by the next signal
+(native-signalling-implementation.md, "Codes in the rails"). The locomotives'
+DLLs read the signals as before.
+
 ### The borders
 
 - **The map's signal before a zone's** reads our signal as it reads any. A
@@ -138,6 +155,7 @@ running server:
 | `signalling lights` | the zones, who lights them, the signals, the time a step takes |
 | `signalling lights map` / `openrts [<zone>]` | all the zones, or one by its number, given over |
 | `signalling lights check` | the lights the zones' masts cannot show |
+| `signalling codes [<station>]` | the codes under the trains' heads, or of a station's sections, and why |
 | `signalling base` | the map's hashes, for `base` |
 
 A zone does not go over while a track of it is occupied, a route is set in it

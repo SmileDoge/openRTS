@@ -599,6 +599,35 @@ void level_crossings() {
     check(!decode_level_crossings(broken), "level_crossings: a cut one is not read");
 }
 
+// The codes in the rails (revision 8): there and back, a change small, what a newer server adds left.
+void rail_codes() {
+    check(rail_codes_revision == 8 && static_cast<std::uint32_t>(MessageType::rail_codes) == 80 && message_name(80) == "rail_codes", "revision 8, rail_codes");
+    const RailCodes m{.whole = true,
+                      .trains = {{.train = TrainId{2001}, .front = {.given = true, .code = 2, .border = 1450}, .rear = {.given = true}}, {.train = TrainId{7}}}};
+    const auto back = decode_rail_codes(encode(m));
+    check(back && back->whole && back->trains.size() == 2 && back->trains[0].train == TrainId{2001} && back->trains[0].front == m.trains[0].front &&
+              back->trains[0].rear == m.trains[0].rear && back->trains[1].train == TrainId{7} && back->trains[1].front == RailCodeAt{},
+          "rail_codes: there and back");
+    const RailCodes one{.trains = {{.train = TrainId{2001}, .front = {.given = true, .code = 1}, .rear = {.given = true}}}};
+    check(encode(one).size() <= 16 && decode_rail_codes(encode(one)) && !decode_rail_codes(encode(one))->whole,
+          "rail_codes: a change in " + std::to_string(encode(one).size()) + " bytes");
+    Writer end;
+    end.uint(1, 9);
+    end.uint(7, 1);
+    Writer train;
+    train.uint(1, 5);
+    train.message(2, end);
+    train.uint(9, 1);
+    Writer later;
+    later.message(2, train);
+    later.uint(11, 3);
+    const auto read = decode_rail_codes(later.data());
+    check(read && read->trains.size() == 1 && read->trains[0].front.given && read->trains[0].front.code == 0 && read->trains[0].front.border == -1 && !read->trains[0].rear.given,
+          "rail_codes: a code not known is none");
+    const Bytes broken{0x12, 0x7F, 0x08};
+    check(!decode_rail_codes(broken), "rail_codes: a cut one is not read");
+}
+
 // The works and their stocks (revision 8): there and back.
 void works() {
     check(works_revision == 8 && message_name(static_cast<std::uint32_t>(MessageType::works)) == "works", "revision 8, works");
@@ -695,6 +724,7 @@ int main() {
     player_place();
     car_destinations();
     level_crossings();
+    rail_codes();
     stores();
     works();
     tapes();

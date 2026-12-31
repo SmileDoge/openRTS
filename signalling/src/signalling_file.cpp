@@ -222,26 +222,39 @@ struct Reader {
         }
     }
 
-    // --- The sections with no effect yet: their form alone.
+    // --- The codes in the rails (`coding`, and a track's own `coded`), and what of `stations` has no effect yet.
+
+    // Coded: a track by itself. The rest has no effect yet.
+    bool more_of_stations = false;
     void stations(const Value& v) {
         if (!object(v, "stations")) return;
         for (const auto& [name, s] : v.members) {
             const auto where = trf("stations «%s»", name.c_str());
             if (!object(s, where)) continue;
             only(s, where, {"esr", "tracks"});
-            if (const auto* m = s.find("esr")) (void)text(*m, where + ".esr");
+            if (const auto* m = s.find("esr")) more_of_stations = text(*m, where + ".esr") || more_of_stations;
             const auto* tracks = s.find("tracks");
             if (!tracks || !object(*tracks, where + ".tracks")) continue;
             for (const auto& [number, t] : tracks->members) {
                 const auto here = where + ".tracks «" + number + "»";
                 if (!object(t, here)) continue;
                 only(t, here, {"coded", "use"});
-                if (const auto* m = t.find("coded")) (void)flag(*m, here + ".coded");
-                if (const auto* m = t.find("use"); m && array(*m, here + ".use"))
+                if (const auto* m = t.find("coded"); m && flag(*m, here + ".coded")) file.coded[name][number] = m->boolean;
+                if (const auto* m = t.find("use"); m && (more_of_stations = true) && array(*m, here + ".use"))
                     for (const auto& u : m->items) (void)word(u, here + ".use", {"freight", "passenger", "suburban", "shunting"});
             }
         }
     }
+    void coding(const Value& v) {
+        if (!object(v, "coding")) return;
+        only(v, "coding", {"side_tracks", "diverging", "invitation", "semi_automatic"});
+        for (const auto& [key, to] : {std::pair{"side_tracks", &file.coding.side_tracks}, std::pair{"diverging", &file.coding.diverging},
+                                      std::pair{"invitation", &file.coding.invitation}, std::pair{"semi_automatic", &file.coding.semi_automatic}})
+            if (const auto* m = v.find(key); m && flag(*m, std::string("coding.") + key)) *to = m->boolean;
+    }
+
+    // --- The section with no effect yet: its form alone.
+
     void routes(const Value& v) {
         if (!object(v, "routes")) return;
         for (const auto& [key, r] : v.members) {
@@ -284,7 +297,7 @@ struct Reader {
             wrong(version ? *version : root, trf("version: this openRTS reads version %d", format_number));
             return;
         }
-        only(root, tr("the file"), {"format", "version", "profile", "base", "zones", "stations", "signals", "routes", "stretches", "hidden_doubts"});
+        only(root, tr("the file"), {"format", "version", "profile", "base", "zones", "coding", "stations", "signals", "routes", "stretches", "hidden_doubts"});
         if (const auto* m = needed(root, "profile"); m && word(*m, "profile", {"cis"})) file.profile = m->string;
         if (const auto* m = root.find("base"); m && object(*m, "base")) {
             only(*m, "base", {"tdb", "world", "sigcfg"});
@@ -300,7 +313,11 @@ struct Reader {
             check(*m);
             if (!m->items.empty() || !m->members.empty()) note(*m, trf("«%s» is read and has no effect yet", key));
         };
-        later("stations", [&](const Value& v) { stations(v); });
+        if (const auto* m = root.find("coding")) coding(*m);
+        if (const auto* m = root.find("stations")) {
+            stations(*m);
+            if (more_of_stations) note(*m, tr("«stations»: «esr» and «use» are read and have no effect yet"));
+        }
         later("routes", [&](const Value& v) { routes(v); });
     }
 };
@@ -552,6 +569,28 @@ std::vector<SignallingZone> resolve_zones(const SignallingFile& file, const Infr
         out.push_back(std::move(zone));
     }
     return out;
+}
+
+CodingSettings coding_settings(const SignallingFile& file, const Infrastructure& in, CodingSettings settings, std::vector<std::string>& notes) {
+    settings.side_tracks = file.coding.side_tracks.value_or(settings.side_tracks);
+    settings.diverging = file.coding.diverging.value_or(settings.diverging);
+    settings.invitation = file.coding.invitation.value_or(settings.invitation);
+    settings.semi_automatic = file.coding.semi_automatic.value_or(settings.semi_automatic);
+    for (const auto& [name, tracks] : file.coded) {
+        const auto id = in.station(name);
+        if (id == StationId::none) {
+            notes.push_back(trf("stations: there is no station «%s» on this map", name.c_str()));
+            continue;
+        }
+        for (const auto& [number, coded] : tracks) {
+            bool found = false;
+            // A track of several sections (a signal divides it): every one of them.
+            for (const auto s : in.at(id).sections)
+                if (in.at(s).track == number) settings.tracks[s] = coded, found = true;
+            if (!found) notes.push_back(trf("stations: station «%s» has no track «%s»", name.c_str(), number.c_str()));
+        }
+    }
+    return settings;
 }
 
 } // namespace openrts::signalling

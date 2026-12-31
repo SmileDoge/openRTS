@@ -47,6 +47,7 @@ std::string_view message_name(const std::uint32_t type) noexcept {
     case MessageType::works: return "works";
     case MessageType::signal_report: return "signal_report";
     case MessageType::signal_answer: return "signal_answer";
+    case MessageType::rail_codes: return "rail_codes";
     case MessageType::tape_part: return "tape_part";
     case MessageType::tape_answer: return "tape_answer";
     }
@@ -1127,6 +1128,74 @@ std::optional<LevelCrossings> decode_level_crossings(const ByteView body) {
             }
             if (!c.ok()) return std::nullopt;
             m.crossings.push_back(std::move(crossing));
+            break;
+        }
+        default: break;
+        }
+    }
+    return done(r, std::move(m));
+}
+
+// RailCodes: 1 whole, 2 a train (repeated) { 1 its id, 2 its front end, 3 its
+// rear one, each { 1 the code, 2 metres to a border without a mast }; an end
+// left out: not given }.
+Bytes encode(const RailCodes& m) {
+    Writer w;
+    if (m.whole) w.boolean(1, true);
+    for (const auto& train : m.trains) {
+        Writer t;
+        t.uint(1, value(train.train));
+        const auto end = [&](const std::uint32_t field, const RailCodeAt& at) {
+            if (!at.given) return;
+            Writer e;
+            e.uint(1, at.code);
+            if (at.border >= 0) e.uint(2, static_cast<std::uint64_t>(at.border));
+            t.message(field, e);
+        };
+        end(2, train.front);
+        end(3, train.rear);
+        w.message(2, t);
+    }
+    return w.take();
+}
+
+std::optional<RailCodes> decode_rail_codes(const ByteView body) {
+    RailCodes m;
+    Reader r(body);
+    while (r.next()) {
+        switch (r.field()) {
+        case 1: m.whole = r.boolean(); break;
+        case 2: {
+            TrainRailCodes train;
+            Reader t = r.message();
+            while (t.next()) {
+                switch (t.field()) {
+                case 1: train.train = static_cast<TrainId>(t.uint()); break;
+                case 2:
+                case 3: {
+                    auto& at = t.field() == 2 ? train.front : train.rear;
+                    at.given = true;
+                    Reader e = t.message();
+                    while (e.next()) {
+                        switch (e.field()) {
+                        // A code this openRTS does not know: no code.
+                        case 1: {
+                            const auto code = e.uint();
+                            at.code = static_cast<std::uint8_t>(code <= 3 ? code : 0);
+                            break;
+                        }
+                        case 2: at.border = static_cast<std::int32_t>((std::min)(e.uint(), std::uint64_t{1000000})); break;
+                        default: break;
+                        }
+                    }
+                    if (!e.ok()) return std::nullopt;
+                    break;
+                }
+                default: break;
+                }
+            }
+            if (!t.ok()) return std::nullopt;
+            m.trains.push_back(train);
             break;
         }
         default: break;

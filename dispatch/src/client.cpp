@@ -34,6 +34,20 @@ Client::Client(sg::Session& s) : session(s) {
     link = s.connected();
 }
 
+void Client::set_coding(sg::CodedLine coding) {
+    if (coding == coded_line_ && coding_of_ == mirror.infra) return;
+    coded_line_ = std::move(coding);
+    coding_of_ = mirror.infra;
+    coding_.reset();
+    coded_.clear();
+    if (coded_line_.sections.empty() || !coding_of_) return;
+    coded_.resize(coding_of_->sections.size(), 0);
+    for (const auto s : coded_line_.sections)
+        if (ix(s) < coded_.size()) coded_[ix(s)] = 1;
+    coding_ = std::make_unique<sg::Coding>(*coding_of_, *sg::AspectTable::built_in());
+    coding_->settings = coded_line_.settings;
+}
+
 void Client::pump() {
     replies.clear();
     previews.clear();

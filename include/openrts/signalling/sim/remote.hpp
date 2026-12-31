@@ -62,6 +62,8 @@ public:
     [[nodiscard]] const std::vector<LineTrain>& trains() const;
     // ... and its level crossings closing and closed.
     [[nodiscard]] const diagram::CrossingStates& crossings() const;
+    // ... and the part of it whose codes in the rails are openRTS's; an older server's: none of it.
+    [[nodiscard]] const CodedLine& coding() const;
     // A ДНЦ's console gives a train its number.
     void give_number(const NumberAsk& ask);
     // Where a train's cars go to be worked: the places asked, or an order; the

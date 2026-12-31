@@ -1169,6 +1169,92 @@ but these files takes a head's fields by itself. With the game's folder
 Novokuznetsk, with trains and a dispatcher's orders, by the new reading and by
 each reader's formula of before (`tests/signal_reading_before.hpp`).
 
+### Codes in the rails (built 2026-12-31)
+
+Where openRTS lights the signals (a zone, signalling-file.md), a train's cab
+gets the code of the **section** its end stands on, not one guessed from the
+next signal. It changes as the end crosses a joint, or as what lies ahead
+changes. Outside a zone, and without one, nothing is read otherwise.
+
+**A function, nothing kept** (`signalling/coding/`,
+`include/openrts/signalling/coding.hpp`): the infrastructure, the state and a
+table in, `SectionCode` out: the code (З, Ж, КЖ or none), why, the signal ahead.
+The server asks it for the sections under the trains' ends, a console for those
+it draws; both get the same.
+
+1. *Is the section coded, and which way.* The first line that fits:
+
+| Section | Coded |
+|---|---|
+| a stretch's block | the way the direction is set; none against it and while it turns |
+| a stretch with the semi-automatic block | not given: the cab reads the signals |
+| of a train route | along the route once its signal has opened, and under the train that took it |
+| of a shunting route | none |
+| of a route set by the invitation signal | none (`invitation`) |
+| of a route onto a track that is not coded | none, the whole way in |
+| a station's main track | towards the signal at its end |
+| another track of a station | none (`side_tracks`, `coded`) |
+| switches with no route over them | none |
+| nothing known at the end, or no train route over it at all | not given |
+
+   A main track has a Roman number; at a station that numbers none so, it is
+   one with a straight way in and a straight way out. A section taken between
+   the train and the signal takes the code: none.
+
+2. *By what code.* `signalling/data/cis/coding.json5`, a table apart from the
+   aspects: what the end of the coded piece lets past, the speed there, the word
+   of the signal after it. The end is a signal or a block's border with no mast,
+   so a line run by the cab signal alone is coded by the same rules. Where the
+   end has a mast whose lights say less (no green lens), or the map lights it and
+   says less, the stricter code is sent.
+
+What depends on the road is `CodingSettings`, with careful answers in the table
+and the author's own in `signalling.json5`.
+
+**Who reads it.** `simulation/rail_code.hpp` carries it: the code and, before a
+border without a mast, the metres to it.
+
+| Reader | In a zone |
+|---|---|
+| openRTS's КЛУБ | the code in place of the next signal's aspect; the distance is the signal's, or the border's when that is nearer; nothing is guessed from shunting signals or a КЖ not passed yet |
+| openRTS's speed recorder | the code |
+| a cab with no DLL of its own for it (`TrainView::signal_aspect`) | the code; none is Б, К after КЖ (`CabCodeLight`) |
+| the locomotives' DLLs, Brakes.dll's КЛУБ | the signals ahead, as before |
+
+How long the light takes to change, Б and К after КЖ stay the locomotive's.
+
+**Over the network.** The server works the codes out and tells players of
+revision 8 (`rail_codes`, 80: net.md). An older player reads the signals' own
+aspects. A console is told which sections are openRTS's to code and by what
+settings (`coding` in the text of the line's trains: when it joins and when it
+changes) and works the codes out by its own state; an older console passes the
+word over. No new level, no new rules version.
+
+**On the console.** «Коды» over the diagram (off at the start) draws a strip
+under each coded piece of track, in the code's colour; of a switch section only
+the way its route runs. The section's card has the row «Код» and why it is so.
+On the server: `signalling codes [<station>]`.
+
+**Where it differs from the reading by signals** (Kuban, Novokuznetsk and
+Kievskij hod, every station a zone, 30 minutes of traffic each):
+
+| Where | Rails | By the signal ahead | Why |
+|---|---|---|---|
+| a side track, the way onto it and out up to the exit signal | none | the exit signal's | not coded |
+| a shunting route, and a track locked in one | none | КЖ | not coded |
+| a block's border without a mast, free ahead | З | Ж | the map's aspect of such a border is `APPROACH_3` in a zone |
+| an entry mast with no green lens | Ж | З | the stricter of the lights and the rule |
+| a joint | the new section's | the old one's | up to a metre: the end is on the section before the signal is passed |
+
+**Checks.** `openrts.signalling_coding`: the table, each line above on the
+training line, the words. `openrts.content.signalling_coding` (the installed
+Kuban): a train section by section onto the main track, a side track, through,
+out onto the right and the wrong track and behind another train; the code told is
+the function's at every step. By hand: `openrts_signalling_coding_test <game
+folder> print`, `apart <route> <minutes> <seed> <trains>` (the differences
+above), `inputs <route> <minutes> <seed> <trains>` (what the DLLs read, one
+number: the same before and after).
+
 ### The derivation
 
 `include/openrts/signalling/derive.hpp`, a pipeline of pure steps, each with
@@ -5355,6 +5441,10 @@ pixels, TAA/DLSS off); `klub_test`, `electronic_map_test`, traffic tests,
 and the RTS host.
 
 ### Stage 2a: ALS codes by section over the RTS database
+
+Built otherwise (2026-12-31): by the interlocking's own sections and only where
+openRTS lights the signals, "Codes in the rails" above. What follows is the plan
+of before; its `T_Always_W` heads still count for what reads the signals.
 
 A dispatcher among the testers (2026-12-13): no model of the circuit (feed
 and relay ends, shunt, faults), but the ALS coding by insulated sections,

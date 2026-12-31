@@ -5,6 +5,7 @@
 #include <span>
 
 #include <openrts/formats/signal_config.hpp>
+#include <openrts/simulation/rail_code.hpp>
 #include <openrts/simulation/signals.hpp>
 
 // What a signal shows, read in one place
@@ -121,5 +122,33 @@ enum class CabLight : std::uint8_t { none, red, red_yellow, white, yellow, green
     if (aspect <= 7) return CabLight::green;
     return CabLight::none;
 }
+// The aspect number a cab takes where the rails are coded: the signal's own while the code says the same light (a
+// script's 3, 4 and 5 are all Ж), else the code's; 8 without a code.
+[[nodiscard]] constexpr std::uint32_t coded_aspect(const TrackCode code, const std::uint32_t signal) noexcept {
+    const auto light = cab_light(signal);
+    switch (code) {
+    case TrackCode::red_yellow: return light == CabLight::red_yellow ? signal : 1u;
+    case TrackCode::yellow: return light == CabLight::yellow ? signal : 3u;
+    case TrackCode::green: return light == CabLight::green ? signal : 7u;
+    default: return 8u;
+    }
+}
+// A cab without a КЛУБ or a recorder of openRTS's: its light by the rails' code, and as it was by the signal where
+// openRTS does not code them. No code is Б, К after КЖ.
+class CabCodeLight {
+public:
+    [[nodiscard]] std::uint32_t aspect(const RailCode& rail, const std::uint32_t signal) noexcept {
+        if (!rail.given) {
+            after_kzh_ = false;
+            return signal;
+        }
+        if (rail.code == TrackCode::none) return after_kzh_ ? 0u : 2u;
+        after_kzh_ = rail.code == TrackCode::red_yellow;
+        return coded_aspect(rail.code, signal);
+    }
+
+private:
+    bool after_kzh_ = false;
+};
 
 } // namespace openrts::simulation

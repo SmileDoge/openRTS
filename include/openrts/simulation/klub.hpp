@@ -7,6 +7,8 @@
 #include <string_view>
 #include <vector>
 
+#include <openrts/simulation/rail_code.hpp>
+
 // openRTS's КЛУБ-У in place of MaDaDev's Brakes.dll's
 // (docs/brakes-dll-replacement.md, step 3). It behaves as the installed one
 // does, set against it run by run: the signal from RTS's ALSN arrays, the limits, the permitted
@@ -149,6 +151,10 @@ struct KlubInputs {
     bool alsn = true;
     std::span<const KlubSignal> signals;
     KlubSignal cab_signal{.aspect = {0, 0, 0, 0}};
+    // The rails' code under the cab's end (openRTS's signalling codes the
+    // track here): taken in place of the next signal's aspect, whose
+    // distance and speed stay the signals'. Not given: by the signals.
+    RailCode rail;
     bool cars_ahead = false;
     float limit = -1.0f, next_limit = -1.0f, next_limit_distance = -1.0f; // m/s, m/s, m
     // The ЭК's: the limit in force, the next one, a switch its way takes off

@@ -23,6 +23,7 @@
 #include <openrts/net/voice.hpp>
 #include <openrts/net/world.hpp>
 #include <openrts/simulation/crossings.hpp>
+#include <openrts/simulation/rail_code.hpp>
 
 #include "stores_view.hpp"
 
@@ -540,6 +541,14 @@ private:
     bool car_works_changed_ = false;
     std::map<std::uint32_t, std::vector<std::uint32_t>> crossing_items_; // by the server's number for a crossing
     simulation::CrossingSystem::Commands level_crossings_;
+    // The codes in the rails under the trains' ends (rail_codes), by the server's trains; `time`: which word of it.
+    struct RailsTold {
+        simulation::RailCodes codes;
+        std::uint32_t time = 0;
+    };
+    std::map<std::uint32_t, RailsTold> rail_codes_;
+    std::uint32_t rail_codes_time_ = 0;
+    void show_rail_codes(TrainView& trains) const;
     StoresView::Told stores_;
     bool stores_changed_ = false;
     std::vector<net::v2::Works> works_;

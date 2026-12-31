@@ -51,7 +51,7 @@ void settings_write(ImGuiContext*, ImGuiSettingsHandler* handler, ImGuiTextBuffe
 }
 
 // The legend line: what each colour and mark means.
-std::vector<LegendItem> usual_legend(const bool variants, const diagram::Layout& layout) {
+std::vector<LegendItem> usual_legend(const bool variants, const bool codes, const diagram::Layout& layout) {
     std::vector<LegendItem> items{
         {"line", {"track"}, tr("free")},
         {"line", {"route"}, tr("train route")},
@@ -62,6 +62,11 @@ std::vector<LegendItem> usual_legend(const bool variants, const diagram::Layout&
         {"lamp", {"lamp_yellow"}, tr("lights as on site")},
     };
     if (variants) items.push_back({"variant", {"variant"}, tr("variant of the way")});
+    if (codes) {
+        items.push_back({"code", {"lamp_green"}, tr("code: green")});
+        items.push_back({"code", {"lamp_yellow"}, tr("code: yellow")});
+        items.push_back({"code", {"lamp_red", "lamp_yellow"}, tr("code: red-yellow")});
+    }
     // The tracks with no overhead wire where the station has some. A route with none at all: every track
     // would be hatched, which tells nothing; it is said here once.
     if (!layout.bare.empty()) items.push_back({"bare", {"bare"}, tr("no overhead wire")});
@@ -118,6 +123,14 @@ void station_diagram(Console& console, const Fonts& fonts, const double time, co
         bar[2].options = {scales[0], scales[1], scales[2]};
         bar[2].width = 176.0f;
         bar[2].action = "scale";
+        const std::size_t codes_at = bar.size();
+        if (console.codes_known) {
+            Item codes;
+            codes.kind = "toggle";
+            codes.text = tr("Codes");
+            codes.on = console.codes_shown;
+            bar.push_back(std::move(codes));
+        }
         if (!console.cells.empty()) {
             Item fold;
             fold.kind = "button";
@@ -151,6 +164,7 @@ void station_diagram(Console& console, const Fonts& fonts, const double time, co
         draw_items(bar, context);
         console.train_numbers = bar[0].on;
         console.section_names = bar[1].on;
+        if (console.codes_known) console.codes_shown = bar[codes_at].on;
         for (const auto& action : context.actions) {
             if (action == "station.back") console.back_asked = true;
             if (action == "station.stretches_fold") {
@@ -180,7 +194,7 @@ void station_diagram(Console& console, const Fonts& fonts, const double time, co
     // The diagram.
     // The legend goes on to further rows in a narrow window: the diagram leaves it that room.
     const ImVec2 avail = ImGui::GetContentRegionAvail();
-    const auto usual = console.legend.empty() ? usual_legend(!console.state.variants.empty(), *console.layout) : std::vector<LegendItem>{};
+    const auto usual = console.legend.empty() ? usual_legend(!console.state.variants.empty(), console.codes_known && console.codes_shown, *console.layout) : std::vector<LegendItem>{};
     const auto& legend = console.legend.empty() ? usual : console.legend;
     const float legend_h = panels().legend ? legend_height(legend, legend_width(avail.x)) + ImGui::GetStyle().ItemSpacing.y : 0.0f;
     // The stretches' cells under it take what they need up to what leaves the diagram over half the
@@ -283,6 +297,7 @@ void station_diagram(Console& console, const Fonts& fonts, const double time, co
         options.fonts = &fonts.diagram;
         console.geometry = diagram::draw(ImGui::GetWindowDrawList(), rect, *console.layout, console.state, options, &console.interaction);
         console.diagram_rect = rect;
+        if (console.codes_known && console.codes_shown) draw_codes(console.codes, *console.layout, console.state, console.geometry, rect);
         draw_overlays(console.overlays, *console.layout, console.geometry, rect, context);
         // The view dragged: the right button held (when it confirms nothing),
         // or the left one pressed on the ground, not on a signal or a switch.

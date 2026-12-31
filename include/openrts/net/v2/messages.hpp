@@ -62,7 +62,9 @@ namespace openrts::net::v2 {
 // older client shows none of them. And what the route's works have in stock
 // (Works): an older client loads there without end, as anywhere. And a wrong
 // signal said by a player (SignalReport, SignalAnswer): sent only to a server
-// that has said it takes them.
+// that has said it takes them. And the code in the rails under a train's ends where
+// openRTS codes them by sections (RailCodes): an older client's cab goes on
+// reading the signals' heads, which it has in every case.
 inline constexpr std::uint32_t revision = 8;
 inline constexpr std::uint32_t oldest_revision = 1;
 // The revision from which the server alone couples and cuts trains.
@@ -96,6 +98,8 @@ inline constexpr std::uint32_t stores_revision = 8;
 inline constexpr std::uint32_t works_revision = 8;
 // The revision from which a player reports a wrong signal (SignalReport).
 inline constexpr std::uint32_t signal_reports_revision = 8;
+// The revision from which the codes in the rails are told (RailCodes).
+inline constexpr std::uint32_t rail_codes_revision = 8;
 
 enum class MessageType : std::uint32_t {
     hello = 1,   // client -> server, first
@@ -153,6 +157,9 @@ enum class MessageType : std::uint32_t {
     // Revision 8: a signal that shows a wrong light, said by a player.
     signal_report = 46,     // client -> server
     signal_answer = 47,     // server -> client: such reports are taken here; one was written down, or not
+    // (48 to 79: the interlocking's with the consoles, net/v2/signalling.hpp.)
+    // Revision 8: the codes in the rails under the trains' ends.
+    rail_codes = 80,        // server -> client
 };
 
 [[nodiscard]] std::string_view message_name(std::uint32_t type) noexcept;
@@ -561,6 +568,27 @@ struct LevelCrossings {
     std::vector<LevelCrossingAt> crossings;
 };
 
+// The codes in the rails (АЛСН) where openRTS's signalling codes them by
+// sections (docs/net.md, "The codes in the rails"): of a train's front end
+// and its rear one, each facing away from it. A train not told of, or told of
+// again with neither end given: its cab reads the signals ahead, as before.
+struct RailCodeAt {
+    bool given = false;
+    std::uint8_t code = 0;    // 0 none, 1 КЖ, 2 Ж, 3 З
+    std::int32_t border = -1; // m to where the block ends without a mast; -1: at a mast, or not known
+    friend bool operator==(const RailCodeAt&, const RailCodeAt&) = default;
+};
+
+struct TrainRailCodes {
+    TrainId train{};
+    RailCodeAt front, rear;
+};
+
+struct RailCodes {
+    bool whole = false; // all of them: forget what was told before
+    std::vector<TrainRailCodes> trains;
+};
+
 // The route's open stores (docs/cargo.md, "Open stores"), each by its
 // transfer in the world files, and how full it is, in thousandths.
 struct StoreAt {
@@ -691,6 +719,7 @@ struct PlayerAt {
 [[nodiscard]] Bytes encode(const PlayerPlace& m);
 [[nodiscard]] Bytes encode(const CarDestinations& m);
 [[nodiscard]] Bytes encode(const LevelCrossings& m);
+[[nodiscard]] Bytes encode(const RailCodes& m);
 [[nodiscard]] Bytes encode(const Stores& m);
 [[nodiscard]] Bytes encode(const SignalReport& m);
 [[nodiscard]] Bytes encode(const SignalAnswer& m);
@@ -731,6 +760,7 @@ struct PlayerAt {
 [[nodiscard]] std::optional<PlayerPlace> decode_player_place(ByteView body);
 [[nodiscard]] std::optional<CarDestinations> decode_car_destinations(ByteView body);
 [[nodiscard]] std::optional<LevelCrossings> decode_level_crossings(ByteView body);
+[[nodiscard]] std::optional<RailCodes> decode_rail_codes(ByteView body);
 [[nodiscard]] std::optional<Stores> decode_stores(ByteView body);
 [[nodiscard]] std::optional<SignalReport> decode_signal_report(ByteView body);
 [[nodiscard]] std::optional<SignalAnswer> decode_signal_answer(ByteView body);

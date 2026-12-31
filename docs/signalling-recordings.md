@@ -557,8 +557,8 @@ openrts-arm --play file.json5 --until-tick 3900 --capture out.png
 
 `--script` does what the mouse would, one step a frame: a click on the
 diagram's object, the right button (`desk.confirm`; held: an invitation's
-hold), «Подтвердить» of a responsible command (`desk.responsible`), a window's button by
-its action, `step:N` for N ticks; the simulator's own window by
+hold), «Подтвердить» of a responsible command (`desk.responsible`), the codes in the
+rails over the diagram (`desk.codes:on|off`), a window's button by its action, `step:N` for N ticks; the simulator's own window by
 `sim.dnc:bot|none`, `sim.control:<station>:nobody|bot|dc|you`,
 `sim.request:<station>`, `sim.ring:dnc|<station>`,
 `sim.save:recording|snapshot`, `sim.seat:dnc|<station>`. `--live N` lets

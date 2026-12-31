@@ -90,6 +90,10 @@ constexpr TextPair texts[] = {
     {"open, a reduced speed past it (a signal seen)", "открыт со снижением скорости"},
     {"open (a signal seen)", "открыт"},
     {"%s, a signal the map lights, is seen: %s", "%s, светофор карты за границей зоны: %s"},
+    // What is coded in the rails (`coding`, `stations`).
+    {"«stations»: «esr» and «use» are read and have no effect yet", "«stations»: «esr» и «use» прочитаны, но пока ни на что не влияют"},
+    {"stations: there is no station «%s» on this map", "stations: на этой карте нет станции «%s»"},
+    {"stations: station «%s» has no track «%s»", "stations: на станции «%s» нет пути «%s»"},
 };
 
 } // namespace

@@ -79,6 +79,7 @@ void DllWorldFeed::feed(LegacyWorld& world, const DllRoute& route, const DllTrai
     // The next speed post ahead (RTS train +120 / +116, ALSN's two integers).
     world.next_limit = limit.ahead >= 0.0f ? limit.ahead : -1.0f;
     world.next_limit_distance = limit.ahead >= 0.0f ? static_cast<float>(limit.ahead_distance) : -1.0f;
+    world.rails = place.rails;
     const auto* signals = route.signals;
     if (!signals) return;
     // The route database's entry of a signal object: its first head's TDB
@@ -198,6 +199,8 @@ void DllWorldFeed::feed(LegacyWorld& world, const DllRoute& route, const DllTrai
             std::cout << " [" << world.alsn_ahead[k].distance << " f" << world.alsn_ahead[k].flags << " a" << world.alsn_ahead[k].aspect[0] << "]";
         std::cout << " passing";
         for (const auto& s : world.alsn_passing) std::cout << " [" << s.distance << " f" << s.flags << " a" << s.aspect[0] << "]";
+        if (const auto& rail = world.rails.from(from_rear); rail.given)
+            std::cout << " rails " << static_cast<int>(rail.code) << " border " << rail.border;
         std::cout << std::endl;
     }
     // The DLLs' Cabin::Signal from the driver's cab end, not from the end the

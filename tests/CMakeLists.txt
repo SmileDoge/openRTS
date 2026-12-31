@@ -1031,6 +1031,16 @@ if(TARGET openrts_signalling_route AND TARGET openrts_server)
     if(OPENRTS_TEST_ROOT)
         add_test(NAME openrts.content.signalling_zone COMMAND openrts_signalling_zone_test "${OPENRTS_TEST_ROOT}")
     endif()
+    # The codes in the rails, section by section (signalling/coding): the table and the learning station; with a game
+    # folder trains through a zone of Kuban, joint by joint.
+    add_executable(openrts_signalling_coding_test signalling_coding_test.cpp)
+    openrts_configure_target(openrts_signalling_coding_test)
+    target_link_libraries(openrts_signalling_coding_test PRIVATE openrts_server openrts_trainplugin openrts_signalling_route openrts_signalling_sim openrts_simulation openrts_formats openrts_core openrts_text)
+    target_compile_definitions(openrts_signalling_coding_test PRIVATE OPENRTS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+    add_test(NAME openrts.signalling_coding COMMAND openrts_signalling_coding_test)
+    if(OPENRTS_TEST_ROOT)
+        add_test(NAME openrts.content.signalling_coding COMMAND openrts_signalling_coding_test "${OPENRTS_TEST_ROOT}")
+    endif()
 endif()
 # What a signal shows, read in one place (simulation/signal_reading.hpp): by itself with openRTS's signalling
 # answering for a head and the sources looked through; with the content, on routes with trains against each

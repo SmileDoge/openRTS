@@ -338,6 +338,9 @@ struct LegacyWorld {
     // The distances of the shunting signals among alsn_ahead and alsn_behind
     // (SignalPosition::shunting): openRTS's КЛУБ's too.
     std::vector<float> shunting_ahead, shunting_behind;
+    // The codes in the rails under the train's ends (openRTS's signalling):
+    // openRTS's КЛУБ's and recorder's too; the DLLs go by their arrays.
+    simulation::RailCodes rails;
     float next_limit = -1.0f;
     float next_limit_distance = -1.0f;
     // The route database the SignalInputs' units index (RTSSignalData), the

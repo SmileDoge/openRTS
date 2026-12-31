@@ -18,6 +18,7 @@
 #include <openrts/signalling/case_file.hpp>
 #include <openrts/signalling/canonical.hpp>
 #include <openrts/signalling/chain.hpp>
+#include <openrts/signalling/coding.hpp>
 #include <openrts/signalling/crossing_watch.hpp>
 #include <openrts/signalling/explain.hpp>
 #include <openrts/signalling/occupancy.hpp>
@@ -103,6 +104,10 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
     std::unique_ptr<SignallingCompare> comparison;
     // The zones the map's signalling file names: their signals lit by the interlocking (null: no file, no zone).
     std::unique_ptr<SignallingLights> lights;
+    // What is coded in the rails there, and the sections it says it of: those of the zones openRTS lights, 0 the others.
+    std::unique_ptr<sg::Coding> coding;
+    std::vector<char> coded_sections;
+    std::vector<GameServer::TrainRails> rails; // the trains' ends on them, as told
     std::unique_ptr<sg::OccupancyBuilder> occupancy;
     sg::Field field;
     std::vector<sim::LineTrain> trains;
@@ -1124,6 +1129,88 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
         game.level_crossings_now(crossings_told);
     }
 
+    // The sections of the zones openRTS lights, after their lights went over.
+    void find_coded_sections() {
+        coded_sections.clear();
+        sg::CodedLine told;
+        if (!lights || !coding) return room->set_coding(std::move(told));
+        const auto& in = infra();
+        const auto take = [&](const std::vector<sg::SectionId>& sections) {
+            coded_sections.resize(in.sections.size(), 0);
+            for (const auto s : sections) coded_sections[ix(s)] = 1;
+        };
+        for (const auto& z : lights->zones()) {
+            if (!z.on) continue;
+            for (const auto id : z.zone.stations) take(in.at(id).sections);
+            for (const auto& [stretch, track] : z.zone.tracks) take(in.at(stretch).tracks[track].sections);
+        }
+        for (std::size_t i = 0; i < coded_sections.size(); ++i)
+            if (coded_sections[i]) told.sections.push_back(static_cast<sg::SectionId>(i));
+        if (!told.sections.empty()) told.settings = coding->settings;
+        room->set_coding(std::move(told));
+    }
+    // The code under one end of a train, its way there facing away from it (`span`: the last piece of track under it).
+    [[nodiscard]] simulation::RailCode rail_code(const sg::TrainPlace::Span& span, const bool rear) const {
+        const auto pieces = line->binding.pieces.find(span.node);
+        if (pieces == line->binding.pieces.end()) return {};
+        const bool up = span.forward != rear; // the end looks along the node
+        // A hair's breadth inside the train: an end that lies on a joint is not past it, as OccupancyBuilder has it.
+        constexpr double touch = 0.01;
+        const double offset = up ? (std::max)(span.low, span.high - touch) : (std::min)(span.high, span.low + touch);
+        const auto& in = infra();
+        for (const auto& piece : pieces->second) {
+            if (offset < piece.from || offset > piece.to) continue;
+            const auto section = in.edges[piece.edge].section;
+            if (section == sg::SectionId::none || coded_sections[ix(section)] == 0) return {};
+            const int dir = piece.forward == up ? +1 : -1;
+            const auto code = coding->code(state(), section, dir);
+            if (!code.given) return {};
+            simulation::RailCode out{.given = true, .code = static_cast<simulation::TrackCode>(code.code)};
+            if (code.ahead != sg::SignalId::none && in.at(code.ahead).als_only) {
+                const double along = piece.to > piece.from ? (offset - piece.from) / (piece.to - piece.from) : 0.5;
+                const auto at = std::llround((piece.forward ? along : 1.0 - along) * static_cast<double>(in.edges[piece.edge].length_mm));
+                const auto way = coding->distance_mm(state(), piece.edge, at, dir, code.ahead);
+                if (way >= 0) out.border = static_cast<float>(static_cast<double>(way) / 1000.0);
+            }
+            return out;
+        }
+        return {};
+    }
+    // `signalling codes`: under the trains' ends; of a station: of each of its sections that is coded now.
+    [[nodiscard]] std::string codes_text(const sg::StationId of = sg::StationId::none) const {
+        if (coded_sections.empty()) return tr("the codes in the rails are the map's: openRTS lights no zone");
+        const auto& in = infra();
+        std::string text;
+        const auto line_of = [&](const std::string& who, const sg::SectionId s, const int dir) {
+            const auto code = coding->code(state(), s, dir);
+            text += "\n  " + who + in.at(s).key + ": " + sg::code_words(in, *coding, state(), s, code).summary;
+        };
+        if (of != sg::StationId::none) {
+            for (const auto s : in.at(of).sections)
+                if (coded_sections[ix(s)])
+                    if (const int way = coding->way(state(), s); way != 0) line_of({}, s, way);
+            return trf("the codes in the rails, station %s:", in.at(of).name.c_str()) + (text.empty() ? std::string("\n  ") + tr("no trains and no routes") : text);
+        }
+        for (const auto& t : state().trains) {
+            if (t.sections.empty()) continue;
+            const auto head = t.sections.front();
+            if (coded_sections[ix(head)] && t.dir != 0) line_of((t.number.empty() ? std::to_string(static_cast<std::uint64_t>(t.id)) : t.number) + " · ", head, t.dir);
+        }
+        return std::string(tr("the codes in the rails under the trains' heads:")) + (text.empty() ? std::string("\n  ") + tr("no trains there") : text);
+    }
+    // After the ticks: the codes under the trains' ends in the zones openRTS lights.
+    void tell_codes() {
+        const bool had = !rails.empty();
+        rails.clear();
+        if (!coded_sections.empty())
+            for (const auto& p : places) {
+                if (p.spans.empty()) continue;
+                const simulation::RailCodes codes{.front = rail_code(p.spans.back(), false), .rear = rail_code(p.spans.front(), true)};
+                if (codes.front.given || codes.rear.given) rails.push_back({static_cast<std::uint32_t>(p.train), codes});
+            }
+        if (had || !rails.empty()) game.rail_codes_now(rails);
+    }
+
     void step(const double real_seconds) {
         const auto began = std::chrono::steady_clock::now();
         if (!game.paused()) pending_s += real_seconds * static_cast<double>(game.clock_speed());
@@ -1147,6 +1234,7 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
                 field.thrown.clear();
             }
             tell_crossings();
+            tell_codes();
             step_ways();
             write_game();
             if (history && history_on) history->look();
@@ -1670,6 +1758,7 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
                 line(trf("zone «%s»: its lights are lit by: %s", z.zone.name.c_str(), who));
             }
         }
+        find_coded_sections();
         return answer.empty() ? trf("there is no zone %zu; there are %zu", one.value_or(0), lights->zones().size()) : answer;
     }
 
@@ -1679,7 +1768,7 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
         const auto word = words.size() > 1 ? core::fold_case(words[1]) : std::string();
         const auto help = [] {
             return std::string(tr("signalling [stations | trains | routes <station> [<signal>] | route <station> <signal> <end> [shunt] [В1 …] | cancel <station> "
-                                  "<signal> | switch <station> <number> plus|minus | seats | free <name> | auto <station>|all on|off | far <station>|all on|off | snapshot | history [check] | why <station> <signal> | case <station> <signal> [words] | cases | compare [on|off|report] | lights [map|openrts [<zone>] | check] | base]: "
+                                  "<signal> | switch <station> <number> plus|minus | seats | free <name> | auto <station>|all on|off | far <station>|all on|off | snapshot | history [check] | why <station> <signal> | case <station> <signal> [words] | cases | compare [on|off|report] | lights [map|openrts [<zone>] | check] | codes [<station>] | base]: "
                                   "the interlocking on the route; a station by its name, its beginning or its number in `signalling stations`"));
         };
         if (word.empty()) return status();
@@ -1710,6 +1799,11 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
             auto answer = trf("lights the zones' masts cannot show: %zu", list.size());
             for (const auto& one : list) answer += "\n  " + one;
             return answer;
+        }
+        if (word == "codes") {
+            if (words.size() < 3) return codes_text();
+            const auto id = station_of(words[2]);
+            return id == sg::StationId::none ? trf("no station «%s» on the line (signalling stations lists them)", words[2].c_str()) : codes_text(id);
         }
         if (word == "history") {
             if (!history) return tr("the line's history is not kept");
@@ -2163,8 +2257,11 @@ std::string SignallingRouteHost::command(const std::vector<std::string>& words) 
 void SignallingRouteHost::set_zones(const sg::SignallingFile& file, const bool ours, std::vector<std::string>& lines) {
     auto& impl = *impl_;
     impl.lights.reset();
+    impl.coding.reset();
+    impl.find_coded_sections();
     std::vector<std::string> notes;
     auto zones = sg::resolve_zones(file, impl.infra(), notes);
+    auto coded = sg::coding_settings(file, impl.infra(), sg::CodingTable::built_in()->settings(), notes);
     for (const auto& note : notes) lines.push_back(trf("signalling.json5: %s", note.c_str()));
     if (zones.empty()) return;
     if (!impl.signals || !impl.signals->dispatched()) {
@@ -2175,6 +2272,9 @@ void SignallingRouteHost::set_zones(const sg::SignallingFile& file, const bool o
                                                      [&impl](const std::string& text) { impl.game.log_line(trf("signalling: %s", text.c_str())); });
     if (ours)
         for (std::size_t i = 0; i < impl.lights->zones().size(); ++i) impl.lights->set(i, true);
+    impl.coding = std::make_unique<sg::Coding>(impl.infra(), impl.world().aspects());
+    impl.coding->settings = std::move(coded);
+    impl.find_coded_sections();
     lines.push_back(impl.lights->status());
 }
 

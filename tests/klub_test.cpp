@@ -47,6 +47,7 @@ struct Rig {
     // Cars ahead of the engine (coupled behind a train): its Cabin::Signal 8,
     // as the host gives a cab that is not the leading one.
     bool cars_ahead = false;
+    RailCode rail;           // openRTS's code in the rails (not given: by the signals)
     KlubInputs::ElectronicMap ek; // openRTS's map's answer (not given: Brakes.dll's way)
     std::vector<std::uint16_t> sounds;
     // One step; the signals and the next post come closer as it runs.
@@ -68,6 +69,7 @@ struct Rig {
         in.rb_held = rb_held;
         in.rbs_held = rbs_held;
         in.alsn_frequency = alsn_frequency;
+        in.rail = rail;
         in.ek = ek;
         in.epk_key_turned = epk_key_turned;
         in.epk_key_to = epk_key_to;
@@ -1718,7 +1720,57 @@ void test_acceleration_sign() {
 
 } // namespace
 
+// The rails coded by openRTS's signalling: the section's code, not the next
+// signal's aspect; at its joint it changes at once, the light after the delay.
+void test_rail_code() {
+    {
+        Rig rig;
+        rig.speed = 20.0f;
+        rig.run(8.0f);
+        check(rig.state.signal.aspect[0] == 7, "no code given: by the signal ahead");
+        rig.rail = {.given = true, .code = TrackCode::yellow};
+        rig.step();
+        const auto distance = rig.signals.front().distance;
+        rig.run(8.0f);
+        check(rig.state.signal.aspect[0] == 3, "the rails say Ж, the signal З: Ж");
+        check(rig.state.signal.distance < distance && rig.state.signal.distance > 0.0f, "the distance is still to the signal");
+        rig.rail.code = TrackCode::red_yellow;
+        rig.run(8.0f);
+        check(rig.state.signal.aspect[0] == 1, "КЖ of the rails");
+        rig.rail.code = TrackCode::none;
+        rig.run(8.0f);
+        check(rig.state.signal.aspect[0] == 0 || rig.state.signal.aspect[0] == 8, "no code after КЖ: К, though the signal is ahead yet");
+        rig.rail.code = TrackCode::green;
+        rig.run(8.0f);
+        check(rig.state.signal.aspect[0] == 7, "З again");
+        rig.rail.code = TrackCode::none;
+        rig.run(8.0f);
+        check(rig.state.signal.aspect[0] == 2, "no code after З: Б");
+    }
+    {
+        Rig rig;
+        rig.signals.clear();
+        rig.rail = {.given = true, .code = TrackCode::green, .border = 700.0f};
+        rig.run(8.0f);
+        check(rig.state.signal.aspect[0] == 7 && near(rig.state.signal.distance, 700.0, 1.0), "a line with no signal at all: by the code, to the block's border");
+    }
+    {
+        Rig rig; // the next signal 2 km ahead, the block ends nearer
+        rig.rail = {.given = true, .code = TrackCode::red_yellow, .border = 500.0f};
+        rig.run(8.0f);
+        check(rig.state.signal.aspect[0] == 1 && near(rig.state.signal.distance, 500.0, 1.0), "a border without a mast nearer than the signal is the target");
+    }
+    {
+        Rig rig; // a shunting signal nearer than the closed train signal
+        rig.signals = {KlubSignal{.distance = 300.0f, .aspect = {1, 0, 0, 0}, .flags = 4, .shunting = true}, KlubSignal{.distance = 900.0f, .aspect = {1, 0, 0, 0}, .flags = 1}};
+        rig.rail = {.given = true, .code = TrackCode::red_yellow};
+        rig.run(8.0f);
+        check(rig.state.signal.aspect[0] == 1, "the rails' КЖ is not guessed away by a shunting signal");
+    }
+}
+
 int main() {
+    test_rail_code();
     test_aspect_delay();
     test_distance_marker_white();
     test_curve_with_the_ek();

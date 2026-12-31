@@ -772,6 +772,16 @@ struct TrainView::Unit : simulation::TrainRun {
     // heard as a traffic train here, its engines by the seeming throttle
     // worked out from its acceleration (set_remote_traffic).
     bool remote_traffic = false;
+    // The code in the rails under its ends as the server told it last, where
+    // its first car had run to then, and the cab light without a DLL by it.
+    struct Rails {
+        simulation::RailCodes codes;
+        std::uint32_t time = 0;
+        std::uint64_t car = 0;
+        double travelled = 0.0;
+    };
+    std::optional<Rails> rails;
+    mutable simulation::CabCodeLight code_light;
     float remote_throttle = 0.1f;
     bool remote_pulling = false;
 
@@ -14119,6 +14129,7 @@ void TrainView::feed_world(const Unit& unit) {
                                .limit = limit_of(unit),
                                .category = unit.speed_category(),
                                .from_rear = driven_from_rear(),
+                               .rails = rail_codes(unit),
                                .items_wanted = legacy_->items_wanted()});
 }
 
@@ -14171,7 +14182,38 @@ bool TrainView::at_rear_desk() const {
 }
 
 std::uint32_t TrainView::signal_aspect(const Unit& unit) const {
-    return signals_ ? simulation::cab_aspect(signals_->ahead(*unit.train)) : 0u;
+    const auto signal = signals_ ? simulation::cab_aspect(signals_->ahead(*unit.train)) : 0u;
+    const bool rear = &unit == &units_.front() ? driven_from_rear() : unit.train->speed() < 0.0;
+    return unit.code_light.aspect(rail_codes(unit).from(rear), signal);
+}
+
+void TrainView::set_rail_codes(const std::vector<RailsTold>& told) {
+    for (auto& unit : units_) {
+        const auto at = std::find_if(told.begin(), told.end(), [&](const RailsTold& t) { return unit.train && t.train == unit.train->id(); });
+        if (at == told.end()) {
+            unit.rails.reset();
+            continue;
+        }
+        if (unit.rails && unit.rails->time == at->time) continue;
+        const auto& cars = unit.train->cars();
+        unit.rails = Unit::Rails{.codes = at->codes, .time = at->time, .car = cars.empty() ? 0 : cars.front().id.value,
+                                 .travelled = cars.empty() ? 0.0 : cars.front().travelled};
+    }
+}
+
+simulation::RailCodes TrainView::rail_codes(const Unit& unit) const {
+    if (!unit.rails) return {};
+    auto codes = unit.rails->codes;
+    const auto& cars = unit.train->cars();
+    // Another first car since (a coupling): the server says it again.
+    const bool same = !cars.empty() && cars.front().id.value == unit.rails->car;
+    const double run = same ? cars.front().travelled - unit.rails->travelled : 0.0;
+    const auto left = [same](float& border, const double metres) {
+        if (border >= 0.0f) border = same ? static_cast<float>((std::max)(static_cast<double>(border) - metres, 0.0)) : -1.0f;
+    };
+    left(codes.front.border, run);
+    left(codes.rear.border, -run);
+    return codes;
 }
 
 // RTS takes a pantograph as up from its animation parts (0x5031D8), so the

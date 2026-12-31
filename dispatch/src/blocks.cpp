@@ -1390,6 +1390,10 @@ void legend_symbol(ImDrawList* list, const LegendItem& item, const ImRect& box, 
     const std::string& k = item.symbol;
     if (k == "line") {
         list->AddLine({x0, cy}, {x1, cy}, col, lw);
+    } else if (k == "code") { // draw_codes
+        list->AddLine({x0, cy - 2.0f}, {x1, cy - 2.0f}, track, lw);
+        list->AddLine({x0, cy + 3.5f}, {x1, cy + 3.5f}, diagram::colour(item.colours.empty() ? first : item.colours.back()), 3.0f);
+        if (item.colours.size() > 1) dashes(list, {x0, cy + 3.5f}, {x1, cy + 3.5f}, col, 3.0f, 6.0f, 6.0f);
     } else if (k == "release") {
         list->AddLine({x0, cy}, {x1, cy}, diagram::colour("route"), lw);
         for (float x = x0 + 4; x < x1; x += 8) list->AddLine({x, cy - lw * 0.8f}, {x, cy + lw * 0.8f}, diagram::colour("release"), 2.4f);

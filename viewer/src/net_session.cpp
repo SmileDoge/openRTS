@@ -501,6 +501,15 @@ std::uint64_t NetSession::view_train(const std::uint32_t server_train) const {
     return 0;
 }
 
+// The link gone, a cab reads the signals here again.
+void NetSession::show_rail_codes(TrainView& trains) const {
+    std::vector<TrainView::RailsTold> told;
+    if (!down_)
+        for (const auto& [id, rails] : rail_codes_)
+            if (const auto train = view_train(id)) told.push_back({.train = train, .codes = rails.codes, .time = rails.time});
+    trains.set_rail_codes(told);
+}
+
 std::vector<std::pair<std::uint64_t, float>> NetSession::power_loads() const {
     std::map<std::uint64_t, float> sums;
     const double t = now();
@@ -771,6 +780,7 @@ void NetSession::update(simulation::TrackNetwork& network, simulation::SignalSys
         asked_junctions_[w.node] = {w.branch, t};
     }
     // Switches thrown by hand on foot: the server decides.
+    show_rail_codes(trains);
     for (const auto& [node, branch] : trains.take_junction_throws()) ask_junction(node, branch);
     // Another's train boarded at a door: the server lets us in (stage 2).
     trains.set_guest_boarding(owners_server_ && !console_);
@@ -1089,6 +1099,19 @@ void NetSession::v2_messages(const double t) {
                     if (told->whole) crossing_items_[crossing.id] = std::move(crossing.items);
                     if (const auto it = crossing_items_.find(crossing.id); it != crossing_items_.end())
                         for (const auto item : it->second) level_crossings_[item] = static_cast<simulation::CrossingState>(crossing.state);
+                }
+            }
+            break;
+        case MessageType::rail_codes:
+            if (const auto told = net::v2::decode_rail_codes(message.body)) {
+                if (told->whole) rail_codes_.clear();
+                ++rail_codes_time_;
+                const auto end = [](const net::v2::RailCodeAt& at) {
+                    return simulation::RailCode{.given = at.given, .code = static_cast<simulation::TrackCode>(at.code), .border = static_cast<float>(at.border)};
+                };
+                for (const auto& train : told->trains) {
+                    if (!train.front.given && !train.rear.given) rail_codes_.erase(number(train.train));
+                    else rail_codes_[number(train.train)] = {.codes = {.front = end(train.front), .rear = end(train.rear)}, .time = rail_codes_time_};
                 }
             }
             break;

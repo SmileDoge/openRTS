@@ -17,6 +17,7 @@
 
 #include <openrts/diagram/layout.hpp>
 #include <openrts/signalling/case_file.hpp>
+#include <openrts/signalling/coding.hpp>
 #include <openrts/signalling/train_papers.hpp>
 #include <openrts/signalling/sim/local_session.hpp>
 #include <openrts/signalling/sim/simulator.hpp>
@@ -120,9 +121,10 @@ struct LineTrain {
     friend bool operator==(const LineTrain&, const LineTrain&) = default;
 };
 // With them the level crossings they close (diagram::LevelCrossing::id): told only while some are not open,
-// an older console passes them over, an older server tells none.
-[[nodiscard]] std::string trains_text(const std::vector<LineTrain>& trains, const Infrastructure& infra, const diagram::CrossingStates& crossings = {});
-[[nodiscard]] std::string trains_from(std::string_view text, const Infrastructure& infra, std::vector<LineTrain>& out, diagram::CrossingStates* crossings = nullptr);
+// an older console passes them over, an older server tells none. And whose codes are in the rails (`coding`): to a
+// console that joins and when it changes; a text without it leaves what was told before.
+[[nodiscard]] std::string trains_text(const std::vector<LineTrain>& trains, const Infrastructure& infra, const diagram::CrossingStates& crossings = {}, const CodedLine* coding = nullptr);
+[[nodiscard]] std::string trains_from(std::string_view text, const Infrastructure& infra, std::vector<LineTrain>& out, diagram::CrossingStates* crossings = nullptr, CodedLine* coding = nullptr);
 // A train's number asked by a ДНЦ's console.
 struct NumberAsk {
     std::uint64_t train = 0;
@@ -245,6 +247,8 @@ public:
     void set_trains(std::vector<LineTrain> trains);
     // Its level crossings closing and closed: a change goes out at once.
     void set_crossings(diagram::CrossingStates crossings);
+    // The part of it whose codes in the rails are openRTS's.
+    void set_coding(CodedLine coding);
     // The numbers the ДНЦs' consoles gave to trains; taken by the call.
     struct NumberGiven {
         std::uint32_t user = 0;

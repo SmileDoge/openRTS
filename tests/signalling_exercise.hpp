@@ -64,11 +64,11 @@ struct Result {
 
 // The exercise: freight trains the server runs along the stretches, the automation letting them on,
 // and dispatchers' work by a seed: train and shunting routes, their cancels, stretches turned.
-// `heads`: set to the route's signals before the first hook.
+// `heads`, `rails`: set to the route's signals and its track before the first hook.
 using Hook = std::function<void(server::SignallingRouteHost&, server::GameServer&, double now)>;
 inline Result exercise(const std::filesystem::path& root, const std::string& route_id, const std::filesystem::path& data, const bool compare,
                        const double minutes, const std::uint32_t seed, const std::size_t trains, const Hook& started = {}, const Hook& stepped = {},
-                       simulation::SignalSystem** heads = nullptr) {
+                       simulation::SignalSystem** heads = nullptr, simulation::TrackNetwork** rails = nullptr) {
     Result result;
     std::string error;
     auto route = server::ServerRoute::load(root, route_id, error, data);
@@ -96,6 +96,7 @@ inline Result exercise(const std::filesystem::path& root, const std::string& rou
         return result;
     }
     if (heads) *heads = &signals;
+    if (rails) *rails = &network;
     if (started) started(*host, game, 0.0);
     if (compare) (void)host->compare(true);
     const auto& in = *host->line().infra;
