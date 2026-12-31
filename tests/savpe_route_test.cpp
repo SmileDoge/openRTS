@@ -113,6 +113,37 @@ std::unique_ptr<simulation::TrackNetwork> row() {
     return std::make_unique<simulation::TrackNetwork>(std::move(database), std::move(lengths));
 }
 
+// end 10 - [1: 3000 m] - switch 20 - [2: 1000 m] - end 11 or - [3: 1000 m] -
+// end 12. Omega's platform on 1 at 2700-2900 m, Psi's on 2 at 600-800 m; the
+// posts 110 and 109 on 2 at 100 and 700 m, the post 300 on 3 at 500 m.
+std::unique_ptr<simulation::TrackNetwork> posts() {
+    const auto pin = [](const int node, const int direction) { return "TrPin ( " + std::to_string(node) + " " + std::to_string(direction) + " ) "; };
+    const auto vector = [](const int index, const int count, const std::string& sections, const std::vector<int>& items, const std::string& pins) {
+        std::string refs = "TrItemRefs ( " + std::to_string(items.size());
+        for (const int i : items) refs += " TrItemRef ( " + std::to_string(i) + " )";
+        return "TrackNode ( " + std::to_string(index) + " TrVectorNode ( TrVectorSections ( " + std::to_string(count) + " " + sections + ") " + refs +
+               " ) ) TrPins ( 1 1 " + pins + ") )\n";
+    };
+    const auto end = [](const int index, const std::string& to) {
+        return "TrackNode ( " + std::to_string(index) + " TrEndNode ( 0 ) UiD ( 0 0 0 0 0 0 0 0 0 0 0 0 ) TrPins ( 1 0 " + to + ") )\n";
+    };
+    const auto post = [](const int id, const int offset, const int number) {
+        return "SpeedPostItem ( TrItemId ( " + std::to_string(id) + " ) TrItemSData ( " + std::to_string(offset) + " 00000006 ) SpeedpostTrItemData ( 640 " +
+               std::to_string(number) + " 1.5708 ) )\n";
+    };
+    const std::string tdb = "SIMISA@@@@@@@@@@JINX0T0t______\nTrackDB ( Serial ( 1 ) TrackNodes ( 20\n" +
+                            vector(1, 30, straight(30, 0.0, 0.0), {0, 1}, pin(10, 1) + pin(20, 1)) +
+                            vector(2, 10, straight(10, 0.0, 3000.0), {2, 3, 4, 5}, pin(20, 0) + pin(11, 1)) +
+                            vector(3, 10, straight(10, 5.0, 3000.0), {6}, pin(20, 0) + pin(12, 1)) + end(10, pin(1, 1)) + end(11, pin(2, 0)) +
+                            end(12, pin(3, 0)) + "TrackNode ( 20 TrJunctionNode ( 0 7 0 ) UiD ( 0 0 55 0 0 0 0 0 0 0 0 0 ) TrPins ( 1 2 " + pin(1, 0) +
+                            pin(2, 1) + pin(3, 1) + ") )\n) TrItemTable ( 7\n" + platform(0, 2700.0, 1, "Omega") + platform(1, 2900.0, 0, "Omega") +
+                            platform(2, 600.0, 3, "Psi") + platform(3, 800.0, 2, "Psi") + post(4, 100, 110) + post(5, 700, 109) + post(6, 500, 300) + ") )\n";
+    auto lengths = formats::parse_track_sections("SIMISA@@@@@@@@@@JINX0T0t______\nTrackSections ( 1 TrackSection ( 1 SectionSize ( 1.5 100 ) ) )\n");
+    auto database = formats::parse_track_database(tdb);
+    check(lengths.ok() && database.ok(), "the posts parse: " + database.error);
+    return std::make_unique<simulation::TrackNetwork>(std::move(database), std::move(lengths));
+}
+
 simulation::PathPlan to(const double end) {
     return {.name = "path", .start = {1, 50.0, true}, .points = {{.kind = simulation::PlanPointKind::end, .node = 1, .offset = end}}};
 }
@@ -435,6 +466,28 @@ int main() {
         check(known.turns.size() == 4 && known.turns[0].from < 0.0 && std::abs(known.turns[1].from - 700.0) < 0.1 && std::abs(known.turns[2].from - 700.0) < 0.1 &&
                   known.turns[1].at == 900.0 && known.turns[3].from < 0.0,
               "both switches past the signal from it; one before it and one 2 km on by themselves");
+    }
+    // The stops' kilometres by the posts on the route, whatever way the
+    // switches lie (a tester, 2026-12-31: a timetable made before the
+    // starting station's route was set lost that station, so no welcome, no
+    // time to the departure, no "следующая" there).
+    {
+        const auto net = posts();
+        const auto route = simulation::build_route(
+            *net, {.name = "path", .start = {1, 50.0, true}, .points = {{.kind = simulation::PlanPointKind::end, .node = 2, .offset = 950.0}}});
+        check(route.ok(), "the path past the switch");
+        std::vector<std::vector<simulation::SavpeStop>> found;
+        for (const std::uint32_t branch : {0u, 1u, 0u}) {
+            (void)net->throw_junction(20, branch);
+            found.push_back(simulation::savpe_stops(*net, route));
+        }
+        for (const auto& stops_now : found) {
+            // Omega 200 m before the post 110, the numbers falling: 110.2; Psi 100 m past the post 109: 108.9.
+            check(stops_now.size() == 2 && std::abs(stops_now[0].km - 110.2f) < 0.002f && std::abs(stops_now[1].km - 108.9f) < 0.002f,
+                  "the same kilometres with the switch either way");
+            check(stops_now.size() == 2 && std::abs(stops_now[0].km_from - 110.4f) < 0.002f && std::abs(stops_now[1].km_from - 109.5f) < 0.002f,
+                  "and the platforms' near ends");
+        }
     }
     if (failures == 0) std::cout << "savpe route: ok\n";
     return failures == 0 ? 0 : 1;

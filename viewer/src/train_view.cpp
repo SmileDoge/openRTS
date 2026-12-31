@@ -17792,8 +17792,9 @@ void TrainView::draw_panel() {
             if (savpe_panel_ && !savpe_panel_->powered())
                 ImGui::TextWrapped("%s", tr("The САВПЭ is switched off (its «Сеть» in the cab): it says nothing and shows nothing."));
             else if (savpe_panel_ && !savpe_->device().started())
-                ImGui::TextWrapped("%s", tr("The САВПЭ waits for ПУСК: it gives the welcome and counts the way to the next stop; "
-                                            "then ТЕСТ takes the pause (the star) off, the next stop comes 15 s before the departure."));
+                ImGui::TextWrapped("%s", tr("The САВПЭ waits for a train: made here or entered on its keys at a stop, it gives the welcome and the "
+                                            "time to the departure. ТЕСТ takes the pause (the star) off, the next stop comes 15 s before the "
+                                            "departure; ПУСК counts the way to it."));
             else if (informer_ && informer_button_ >= 0 && savpe_timetable_ && !savpe_->device().started())
                 ImGui::TextWrapped("%s", tr("The informer waits for its button «ИНФОРМАТОР»: it gives the welcome."));
             // The timetable while driving (also Ctrl+F11).

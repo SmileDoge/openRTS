@@ -715,6 +715,29 @@ void timetable_checks() {
                   before.stops[2].name == "Ильичёвск-II (парк Аэропорт)" && !savpe_take_names(before, path),
               "and it takes the platforms' names (once)");
     }
+    // The stops' kilometres moved since it was made (counted by the switches
+    // as they lay, a tester, 2026-12-31): the same stops by their names, in
+    // order; of two of a name the nearest.
+    {
+        SavpeTimetable moved;
+        moved.stops = {{.name = "Калуга-2", .km = 110.24f}, {.name = "Горенская", .km = 107.36f}, {.name = "Нара", .km = 58.23f}};
+        std::vector<SavpeStop> path(3);
+        for (std::size_t i = 0; i < 3; ++i) path[i].name = path[i].station_name = moved.stops[i].name;
+        path[0].km = 107.76f;
+        path[1].km = 107.36f;
+        path[2].km = 63.77f;
+        std::vector<std::string> gone;
+        check(savpe_match_stops(moved, path, &gone) == std::vector<int>{0, 1, 2} && gone.empty(), "kilometres moved: every stop still found");
+        std::swap(path[0], path[2]);
+        check(savpe_match_stops(moved, path) == std::vector<int>{-1, 1, -1}, "in another order: not the same stops");
+        SavpeTimetable twice;
+        twice.stops = {{.name = "A", .km = 1.0f}, {.name = "B", .km = 5.0f}, {.name = "B", .km = 9.0f}, {.name = "C", .km = 12.0f}};
+        std::vector<SavpeStop> once(3);
+        const char* letters[] = {"A", "B", "C"};
+        const float kms[] = {1.0f, 7.5f, 12.0f};
+        for (std::size_t i = 0; i < 3; ++i) once[i].name = letters[i], once[i].km = kms[i];
+        check(savpe_match_stops(twice, once) == std::vector<int>{0, 2, 3}, "of two of a name the nearest by km");
+    }
     check(savpe_clock_text(12 * 3600.0 + 5 * 60.0 + 7) == "12:05:07" && savpe_parse_clock("12:05") == 43500.0 && savpe_parse_clock("25:00") < 0.0 &&
               savpe_parse_clock("12") < 0.0,
           "the clock written and read");
@@ -1000,12 +1023,26 @@ void pusk_checks() {
     in.place = 0.0;
     panel.update(0.1f, in);
     const auto t = [&](const std::size_t k) { return panel.texts()[k]; };
-    check(!panel.started() && t(4) == u"0" && t(8) == u"*" && t(9) == u"00:00*", "the screen before ПУСК: way 0, no times");
+    check(!panel.started() && t(4) == u"0" && t(8).empty() && t(9) == u"01:00*", "the screen before ПУСК: way 0, the time to the departure");
+    in.place = 700.0;
+    in.speed = 10.0f;
+    panel.update(0.1f, in);
+    check(t(4) == u"0" && t(8) == u"*" && t(9) == u"00:00*", "gone without ПУСК: neither the way nor the time to the next stop");
+    in.place = 0.0;
+    in.speed = 0.0f;
+    panel.update(0.1f, in);
     // One press does both (a tester, 2026-12-28; till then the first gave
     // the welcome alone, a second one was needed to count).
     check(panel.press(SavpeKey::go) && panel.started() && panel.counting(), "the first ПУСК: taken (the welcome's), the way counted at once");
     panel.update(0.1f, in);
-    check(t(4) == u"15" && t(9) == u"01:00*", "after it: the way to B in hundreds of metres, the time to the departure");
+    check(t(4) == u"15" && t(8).empty() && t(9) == u"03:00*", "after it: the way to B in hundreds of metres, the time to its arrival");
+    in.place = 1490.0;
+    in.clock = noon + 185.0;
+    panel.update(0.1f, in);
+    check(t(4) == u"0" && t(9) == u"00:25*", "at B: the time to its departure");
+    in.place = 0.0;
+    in.clock = noon;
+    panel.update(0.1f, in);
     check(panel.paused() && t(3) == u"*", "ТЕСТ's star (the pause) as it was");
     check(panel.press(SavpeKey::go) && panel.counting(), "ПУСК again at the stop: still counted");
     panel.update(0.1f, in);
@@ -1017,7 +1054,7 @@ void pusk_checks() {
     check(!panel.started() && !panel.counting(), "power off and on: before the first ПУСК again, nothing counted");
     check(panel.paused(), "power on: ТЕСТ's star lit (the pause)");
     for (int i = 0; i < 20; ++i) panel.update(0.5f, in); // its boot
-    check(t(4) == u"0" && t(9) == u"00:00*", "and the screen shows neither way nor times");
+    check(t(4) == u"0" && t(9) != u"03:00*", "and the screen shows no way, nor the time to the next stop");
     check(panel.press(SavpeKey::go) && panel.counting(), "the first ПУСК after it: one press again");
     // The train chosen anew at the stop (its welcome said then): one press too.
     panel.set_stops({0.0, 1500.0, 4000.0}, {200.0, 200.0, 200.0}, {-1.0, noon + 180.0, noon + 420.0}, {noon + 60.0, noon + 210.0, -1.0});
@@ -1671,6 +1708,29 @@ void voice_checks() {
     std::vector<simulation::SavpeStop> by = {up[0], up[2]};
     check(simulation::match_savpe_voices(by, lines) == 1 && by[0].arrival.empty() && by[1].arrival == std::vector<std::string>{"up/3.wav"},
           "the trains stop at Xb, the route does not: no arrival phrase at Xa; at the last, the trains' last");
+    // A point by the platform's near end, where the train comes to it (its km
+    // is the far end's), and the next stop of a train that calls at the stop
+    // before, further off (2026-12-31: Воротынск, Калуга-2).
+    {
+        simulation::SavpeVoiceLine train;
+        train.route = 20;
+        const float kms[] = {50.0f, 52.0f, 54.0f, 56.5f, 59.0f};
+        for (int i = 0; i < 5; ++i)
+            train.points.push_back({.km = kms[i], .approach = {"t/" + std::to_string(i) + ".wav"}, .direction = 1, .then_km = i < 4 ? kms[i + 1] : -1.0f});
+        std::vector<simulation::SavpeStop> way(5);
+        const float ends[] = {50.0f, 52.1f, 54.1f, 56.95f, 59.7f};
+        for (std::size_t i = 0; i < 5; ++i) {
+            way[i].name = std::string("Z") + static_cast<char>('a' + i);
+            way[i].km = ends[i];
+            way[i].length = 350.0;
+            way[i].km_from = ends[i] - 0.35f;
+        }
+        check(simulation::match_savpe_voices(way, {train}) == 0 && way[0].approach == std::vector<std::string>{"t/0.wav"}, "a numbered train's line");
+        check(way[3].approach == std::vector<std::string>{"t/3.wav"}, "0.45 km from the far end, 0.1 km from the platform: its phrase");
+        check(way[4].approach == std::vector<std::string>{"t/4.wav"}, "0.35 km from the platform, the train's next stop after the one before: its phrase");
+        way.erase(way.begin() + 3);
+        check(simulation::match_savpe_voices(way, {train}) == 0 && !way[3].voiced(), "the train has a stop between them the route has not: not taken");
+    }
     // Two stops near numbered phrases among more: another line's km by chance.
     std::vector<simulation::SavpeStop> other(5);
     for (std::size_t i = 0; i < 5; ++i) {

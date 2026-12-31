@@ -401,8 +401,7 @@ void SavpePanel::show(const SavpePanelInputs& in) {
     t[8] = u"*";
     t[9] = u"00:00*";
     if (in.limit > 0.0f) t[10] = kmh(in.limit);
-    // Before the first ПУСК no times either (as without a timetable).
-    if (arrival_.empty() || !in.place || !started()) return;
+    if (arrival_.empty() || !in.place) return;
     const double at = *in.place;
     const bool standing = std::abs(in.speed) < 0.3f;
     double due = -1.0, way = 0.0;
@@ -410,8 +409,16 @@ void SavpePanel::show(const SavpePanelInputs& in) {
     if (standing)
         for (std::size_t i = 0; i < along_.size(); ++i)
             if (at_stop(i, at)) here = i;
-    if (here) {
+    // The train chosen, at a stop: the time to its departure; ПУСК: the time
+    // to the next one's arrival from there. Before the first ПУСК none on
+    // the way (as without a timetable).
+    if (here && counting_ && target_ > *here && target_ < along_.size()) {
+        due = arrival_[target_];
+        way = along_[target_] - at;
+    } else if (here) {
         due = departure_[*here];
+    } else if (!started()) {
+        return;
     } else {
         for (std::size_t i = 0; i < along_.size(); ++i)
             if (along_[i] > at) {
