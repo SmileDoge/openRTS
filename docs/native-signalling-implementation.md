@@ -6397,10 +6397,13 @@ and the login are what remains of this stage.
   Not one of them: a dead end with another label (a shed, a store, a siding);
   one with a signal out of it, a track to draw out onto whatever its label
   (Ильичёвск-II 13 and 14, Коромыслово 25, Лаптево 15, ИВЦЖТ 33 and 34); a
-  switch no signal leads over from its stem, since no route could throw it;
-  two switches whose ways on are one track, each with a dead end of its own,
-  which only lay that track aside (ИВЦЖТ, on its main tracks).
-  The maps have 146: Novokuznetsk 69, Chernyshevsk 39, Pavlovsk 15, Uspensk
+  switch no signal leads over from its stem, since no route could throw it.
+  Two that face each other, a dead end by each, are both trap switches, one for
+  the trains of either way (a dispatcher among the testers, 2026-12-31, of the
+  six pairs on ИВЦЖТ's main tracks: 13 and 17, 8 and 6, 27 and 31, 24 and 20,
+  15 and 19, 16 and 12; two more on ИВЦЖТ МТБ, 9 and 13, 11 and 15): they are
+  thrown together, and a route over them throws both.
+  The maps have 162: Novokuznetsk 69, Chernyshevsk 39, Pavlovsk 31, Uspensk
   12, Kievskij hod 7, Kuban 3, Stepy Priazovya 1. Over four of them no route
   runs, as none did before (Павловск-I 4, Озёрное-2 8, Аглофабрика 23,
   Калачёво 4): the directive throws them.

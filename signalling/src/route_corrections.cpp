@@ -204,8 +204,6 @@ std::vector<std::string> find_trap_switches(RouteTrack& t, const RouteStations& 
             const auto next = far_end(t, on, v);
             const double length = t.pieces[dead].length;
             if (named[dead] || length < shortest_trap || next == v || next >= t.nodes.size() || !t.nodes[next].junction) continue;
-            // Two that face each other so are a track laid aside by two switches (Pavlovsk's ИВЦЖТ, its main tracks), not traps.
-            if (const auto its = dead_way(t, next); its != 0 && t.nodes[next].pieces[3 - its] == on) continue;
             const bool joins = t.nodes[next].pieces[0] != on && t.pieces[on].length <= 150.0 && !signalled(t, on);
             if (length > bare_trap && !joins) continue;
         }

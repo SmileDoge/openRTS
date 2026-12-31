@@ -2422,7 +2422,8 @@ void test_trap_switches() {
         const auto said = sg::parse_route_corrections("{ ordinary_switches: { \"Т\": [\"-6159,14840,26\"] } }", &error);
         check(said && said->ordinary_switches.size() == 1 && said->trap_switches.empty() && !said->empty(), "traps found: the file's word for it reads: " + error);
     }
-    // Two switches that lay a track aside, each with what was left of the straight one (Pavlovsk's ИВЦЖТ).
+    // Two that face each other, a dead end by each: a trap switch for the trains of either way (Pavlovsk's ИВЦЖТ, a
+    // dispatcher among the testers, 2026-12-31).
     {
         Maker m;
         const auto one = m.sw(1000, 0), other = m.sw(1030, 5);
@@ -2433,7 +2434,7 @@ void test_trap_switches() {
         m.signal(p_w, 700, +1, "Н", F::entry);
         m.signal(p_e, 900, -1, "Ч", F::entry);
         for (const auto p : {p_w, p_between, p_a, p_b, p_e}) m.whole(st, p);
-        check(sg::find_trap_switches(m.t, m.rs, {}).empty() && m.t.nodes[one].trap == 0 && m.t.nodes[other].trap == 0, "traps found: not two switches that face each other");
+        check(sg::find_trap_switches(m.t, m.rs, {}).empty() && m.t.nodes[one].trap == 1 && m.t.nodes[other].trap == 1, "traps found: both of two switches that face each other");
     }
     for (const auto& [crossover, side, named] : {std::tuple{true, 2, false}, std::tuple{false, 2, false}, std::tuple{false, 1, false},
                                                  std::tuple{false, 2, true}, std::tuple{false, 1, true}}) {
@@ -4342,7 +4343,7 @@ void triangles_on_route(const std::filesystem::path& root) {
     const auto& in = *loaded.line->infra;
     check(loaded.line->report.slot_errors == 0, "Pavlovsk has no point with more than two ways one way");
     // Its trap switches: Немцово 3, Березовский 6 with 10, Данилово 3 into its track 20, and those the rule finds.
-    check(loaded.line->report.traps == 15, "Pavlovsk's trap switches: 15, not " + std::to_string(loaded.line->report.traps));
+    check(loaded.line->report.traps == 31, "Pavlovsk's trap switches: 31, not " + std::to_string(loaded.line->report.traps));
     // Боровицкая — Новоданилово — Данилово (the testers' «оборудован ПАБ»), Угольная — Карьер — Коромыслово.
     check(loaded.line->report.semi_automatic == 4, "Pavlovsk's semi-automatic blocks: 4, not " + std::to_string(loaded.line->report.semi_automatic));
     for (const auto* key : {"Ильичёвск-I:1", "Ильичёвск-I:14", "Ильичёвск-I:36", "Игнатово:1"}) {
@@ -4353,8 +4354,22 @@ void triangles_on_route(const std::filesystem::path& root) {
             for (const auto& s : r.switches) on = on || (s.sw == sw && s.minus && !s.flank);
         check(on, std::string(key) + ": a route runs over it");
     }
-    for (const auto& w : in.switches)
-        if (w.key.starts_with("ИВЦЖТ")) check(!w.trap, w.key + " only lays a main track aside");
+    // Six pairs on the main tracks of ИВЦЖТ, one switch of each for the trains of either way: every train route over one
+    // goes over both, and throws both (two more on ИВЦЖТ МТБ).
+    for (const auto& [one, other] : {std::pair{"13", "17"}, std::pair{"8", "6"}, std::pair{"27", "31"}, std::pair{"24", "20"}, std::pair{"15", "19"}, std::pair{"16", "12"}}) {
+        const auto a = in.sw(std::string("ИВЦЖТ:") + one), b = in.sw(std::string("ИВЦЖТ:") + other);
+        const std::string what = std::string("ИВЦЖТ: ") + one + " and " + other;
+        check(a != sg::SwitchId::none && b != sg::SwitchId::none && in.at(a).trap && in.at(b).trap && in.at(a).pair == b && in.at(b).pair == a, what + " are trap switches, thrown together");
+        if (a == sg::SwitchId::none || b == sg::SwitchId::none) continue;
+        std::size_t both = 0;
+        for (const auto& r : in.routes) {
+            const auto over = [&](const sg::SwitchId sw) { return std::any_of(r.switches.begin(), r.switches.end(), [&](const auto& s) { return s.sw == sw && s.minus && !s.flank; }); };
+            if (r.kind != sg::RouteKind::train) continue;
+            check(over(a) == over(b), what + ": " + r.key + " goes over one of them only");
+            both += over(a) ? 1 : 0;
+        }
+        check(both > 0, what + ": train routes go over them");
+    }
     const auto dan3 = in.sw("Данилово:3");
     check(dan3 != sg::SwitchId::none && in.at(dan3).trap, "Данилово: 3 is a trap switch");
     const auto nem3 = in.sw("Немцово:3"), ber6 = in.sw("Березовский:6"), ber10 = in.sw("Березовский:10");

@@ -30,7 +30,10 @@ void flanks_report(const sg::Infrastructure& in, const std::string& name, const 
     std::printf("%s: locked: trap switches as flank ones for %zu routes; only offered: %zu places (%zu switches) with nothing lost by it, %zu places (%zu switches) "
                 "where routes that stand together now would not\n",
                 name.c_str(), r.guarded_routes, static_cast<std::size_t>(offered), spare.size(), r.doubts.size() - static_cast<std::size_t>(offered), running.size());
+    std::printf("%s: trap switches %td\n", name.c_str(), std::count_if(in.switches.begin(), in.switches.end(), [](const sg::Switch& w) { return w.trap; }));
     if (!list) return;
+    for (const auto& w : in.switches)
+        if (w.trap) std::printf("  trap switch: %s%s%s\n", w.key.c_str(), w.pair != sg::SwitchId::none ? ", thrown with " : "", w.pair != sg::SwitchId::none ? in.at(w.pair).number.c_str() : "");
     for (std::size_t i = 0; i < in.routes.size(); ++i)
         for (const auto& g : in.guards_of(static_cast<sg::RouteId>(i)))
             std::printf("  locked: %s: switch %s in %s\n", in.routes[i].key.c_str(), in.at(g.sw).key.c_str(), lies(g.minus));
