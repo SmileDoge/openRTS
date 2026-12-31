@@ -73,7 +73,10 @@ train, else the driven one):
   line between them, in the limits' row (a sign with no room there stands
   aside, a thin line to its place); an insert is wire in no electrosection with alternating
   current on both sides of it, by the route's own files
-  (`Electrification::neutral_inserts`); the train as a stroke
+  (`Electrification::neutral_inserts`); where the map's wire has no break,
+  the insert is taken from the author's marks, a pair of sidings «%1
+  Нейтральная вставка», by which САУТ and the САВПЭ announce it
+  (2026-12-31); the train as a stroke
   of its length with its mass and cars. The wheel over it: 2, 5, 10, 20 km
   on the screen; a drag shifts it, a double click puts it back. Built again
   every second. The other panels keep below it; remembered as

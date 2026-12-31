@@ -289,6 +289,42 @@ void test_neutral_inserts() {
     const auto dead_end = along(Electrification(with("2 2 0 00000000 0 800 00000001"), *network), 300.0, true, 2500.0, 200.0);
     check(dead_end.empty(), "wire without voltage to the end of the track is no insert");
     check(along(Electrification(route(false, true, true), *network), 300.0, true, 1500.0, 200.0).empty(), "no sections: none");
+
+    // The map's marks, a pair of sidings «%1 ...» (Pavlovsk's Загорье - Новая, testers 2026-12-31): an insert where the
+    // wire has no break, nothing more where it has one.
+    const auto marked = [&](const float from, const float to, const char* name) {
+        auto database = network->database();
+        const auto first = static_cast<std::uint32_t>(database.items.size());
+        for (int i = 0; i < 2; ++i) {
+            formats::TrackItem item;
+            item.id = first + static_cast<std::uint32_t>(i);
+            item.kind = formats::TrackItemKind::siding;
+            item.distance = i == 0 ? from : to;
+            item.name = name;
+            item.linked = first + static_cast<std::uint32_t>(1 - i);
+            database.nodes[1].items.push_back(item.id);
+            database.items.push_back(item);
+        }
+        return std::make_unique<simulation::TrackNetwork>(std::move(database), network->sections());
+    };
+    const auto on = [&](simulation::TrackNetwork& track, const std::string& pieces, const double offset, const bool forward, const double ahead, const double behind) {
+        return Electrification(with(pieces), track).neutral_inserts(simulation::TrackTraveller(track, 1, offset, forward), ahead, behind);
+    };
+    const auto track = marked(900.0f, 1400.0f, "%1 Нейтральная вставка");
+    const std::string whole = "1 2 0 00000001";
+    found = on(*track, whole, 300.0, true, 1500.0, 200.0);
+    check(found.size() == 1 && near(found[0].from, 600.0, 0.1) && near(found[0].to, 1100.0, 0.1) && found[0].from_seen && found[0].to_seen, "by the marks alone");
+    found = on(*track, whole, 1600.0, false, 1500.0, 200.0);
+    check(found.size() == 1 && near(found[0].from, 200.0, 0.1) && near(found[0].to, 700.0, 0.1), "the marks the other way");
+    found = on(*track, whole, 1000.0, true, 800.0, 500.0);
+    check(found.size() == 1 && near(found[0].from, -100.0, 0.1) && near(found[0].to, 400.0, 0.1), "the marks either side of the train");
+    found = on(*track, whole, 300.0, true, 800.0, 200.0);
+    check(found.size() == 1 && near(found[0].from, 600.0, 0.1) && found[0].from_seen && !found[0].to_seen, "the second mark past the way looked at");
+    found = on(*track, whole, 1000.0, true, 800.0, 50.0);
+    check(found.size() == 1 && !found[0].from_seen && near(found[0].to, 400.0, 0.1), "the first mark behind the way looked at");
+    found = on(*track, "3 2 0 00000000 0 800 00000001 2 1000 00000001", 300.0, true, 1500.0, 200.0);
+    check(found.size() == 1 && near(found[0].from, 500.0, 0.1) && near(found[0].to, 700.0, 0.1), "the wire's own break and the marks by it: one");
+    check(on(*marked(900.0f, 1400.0f, "%3 Мост"), whole, 300.0, true, 1500.0, 200.0).empty(), "a bridge's marks are none");
 }
 
 void test_route_supply() {

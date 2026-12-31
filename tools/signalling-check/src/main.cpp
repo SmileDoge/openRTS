@@ -93,6 +93,7 @@
 //       whose names and lamps differ
 //   openrts-signalling --root <game> --route Kuban_RTS --wire [--list]
 //   openrts-signalling --root <game> --route "*" --wire
+//   openrts-signalling --root <game> --route Pavlovsk_RTS --inserts
 //       the stations' tracks with no overhead wire (signalling/route_wire.hpp), as
 //       their consoles hatch them: how many of each station's numbered tracks have
 //       none and how many have it over a part, the metres, the shortest stretch
@@ -147,6 +148,7 @@
 #include <openrts/simulation/electrification.hpp>
 #include <openrts/simulation/signals.hpp>
 #include <openrts/simulation/track_network.hpp>
+#include <openrts/simulation/track_traveller.hpp>
 #include <openrts/ui/text.hpp>
 
 #include <algorithm>
@@ -207,6 +209,7 @@ struct Options {
     std::optional<std::uint32_t> max_variants, slack; // with --variants: the search's limits, to compare
     std::string from, to;      // with --variants: the ways between two ends
     bool wire = false;         // the stations' tracks with no overhead wire
+    bool inserts = false;      // the wire in no electrosection, which of it is a neutral insert
     bool crossings = false;    // the level crossings on the consoles
     bool list = false;         // with --invitation: each signal without the light; with --variants: each button; with --wire: each track
     int width = 1920, height = 1080;
@@ -242,6 +245,7 @@ void usage() {
                "openrts-signalling --root <game> --route <name or \"*\"> --signals [--list]\n"
                "  the named signals: with no name found, on no console, no train route comes to; the joints of two places\n"
                "openrts-signalling --root <game> --route <name or \"*\"> --wire [--list]\n"
+               "openrts-signalling --root <game> --route <name> --inserts\n"
                "  the stations' tracks with no overhead wire, as their consoles hatch them; --list: each track\n"
                "openrts-signalling --root <game> --route <name or \"*\"> --crossings [--list]\n"
                "  the level crossings on the stations' consoles; --list: each with its places\n"
@@ -1206,6 +1210,57 @@ int split_report(core::Vfs& vfs, const std::string& name) {
     return 0;
 }
 
+// --inserts: the wire in no electrosection, m, what lies either side of it by the node, and the neutral inserts the
+// profile strip finds there (Electrification::neutral_inserts).
+int inserts_report(core::Vfs& vfs, const std::string& name) {
+    const auto route = core::VirtualPath::parse("ROUTES/" + name);
+    std::string error;
+    const auto network = route ? simulation::TrackNetwork::load(vfs, *route, &error) : nullptr;
+    if (!network) {
+        std::printf("%s: the route's track does not load: %s\n", name.c_str(), error.c_str());
+        return 1;
+    }
+    const auto electrification = simulation::Electrification::load(vfs, *route, *network);
+    if (!electrification) {
+        std::printf("%s: not electrified\n", name.c_str());
+        return 0;
+    }
+    std::size_t dead = 0, found = 0;
+    for (std::uint32_t n = 0; n < network->node_count(); ++n) {
+        const auto* node = network->node(n);
+        if (!node || node->kind != formats::TrackNodeKind::vector) continue;
+        for (const auto& s : electrification->stretches(n)) {
+            if (s.section >= 0 || s.state == simulation::LineState::no_wire) continue;
+            ++dead;
+            const simulation::TrackTraveller middle(*network, n, (s.from + s.to) * 0.5, true);
+            const auto at = middle.pose();
+            const auto inserts = electrification->neutral_inserts(middle, 3000.0, 3000.0);
+            const auto here = std::find_if(inserts.begin(), inserts.end(), [](const auto& i) { return i.from <= 0.0 && i.to >= 0.0; });
+            found += here != inserts.end() ? 1 : 0;
+            std::printf("  node %u %.0f..%.0f of %.0f, tile %d %d: %s\n", n, s.from, s.to, node->length, at.tile_x, at.tile_z,
+                        here != inserts.end() ? "an insert" : "none");
+        }
+    }
+    // The map's marks of one: is it shown there, by the wire or by the mark.
+    const auto& items = network->database().items;
+    std::size_t marks = 0, shown = 0;
+    for (std::uint32_t n = 0; n < network->node_count(); ++n) {
+        const auto* node = network->node(n);
+        if (!node || node->kind != formats::TrackNodeKind::vector) continue;
+        for (const auto& placed : node->items) {
+            if (placed.item >= items.size() || items[placed.item].kind != formats::TrackItemKind::siding || !items[placed.item].name.starts_with("%1")) continue;
+            ++marks;
+            const auto inserts = electrification->neutral_inserts(simulation::TrackTraveller(*network, n, placed.offset, true), 1000.0, 1000.0);
+            const auto here = std::find_if(inserts.begin(), inserts.end(), [](const auto& i) { return i.from <= 300.0 && i.to >= -300.0; });
+            shown += here != inserts.end() ? 1 : 0;
+            if (here != inserts.end()) std::printf("  mark %u, node %u at %.0f: an insert %+.0f..%+.0f\n", items[placed.item].id, n, placed.offset, here->from, here->to);
+            else std::printf("  mark %u, node %u at %.0f: none\n", items[placed.item].id, n, placed.offset);
+        }
+    }
+    std::printf("%s: %zu pieces of wire in no electrosection, %zu of them neutral inserts; %zu marks, %zu with an insert\n", name.c_str(), dead, found, marks, shown);
+    return 0;
+}
+
 // --wire: every station's tracks with no overhead wire (signalling/route_wire.hpp), as its console
 // hatches them (diagram::Layout::bare).
 int wire_report(core::Vfs& vfs, const std::string& name, const bool list) {
@@ -1938,6 +1993,7 @@ int main(int argc, char** argv) {
             o.to = argv[++i];
         }
         else if (a == "--wire") o.wire = true;
+        else if (a == "--inserts") o.inserts = true;
         else if (a == "--crossings") o.crossings = true;
         else if (a == "--list") o.list = true;
         else if (a == "--no-crossings") o.no_crossings = true;
@@ -1971,7 +2027,7 @@ int main(int argc, char** argv) {
             return 0;
         }
     }
-    if (o.route.empty() || (!o.aspects && o.journal.empty() && !o.stations && !o.all && !o.diamonds && !o.stretches && !o.platforms && !o.spacing && !o.invitation && !o.variants && !o.lamps && !o.split && !o.idle && !o.blocks && !o.signals && !o.by_hand && !o.together && !o.flanks && !o.clearance && !o.four_aspects && !o.wire && !o.crossings && o.near.empty() && o.station.empty())) {
+    if (o.route.empty() || (!o.aspects && o.journal.empty() && !o.stations && !o.all && !o.diamonds && !o.stretches && !o.platforms && !o.spacing && !o.invitation && !o.variants && !o.lamps && !o.split && !o.idle && !o.blocks && !o.signals && !o.by_hand && !o.together && !o.flanks && !o.clearance && !o.four_aspects && !o.wire && !o.inserts && !o.crossings && o.near.empty() && o.station.empty())) {
         usage();
         return 2;
     }
@@ -2085,6 +2141,7 @@ int main(int argc, char** argv) {
         for (const auto& name : routes) failed += report(vfs, name);
         return failed ? 1 : 0;
     }
+    if (o.inserts) return inserts_report(vfs, o.route);
     if (o.wire) {
         if (o.route != "*") return wire_report(vfs, o.route, o.list);
         int failed = 0;
