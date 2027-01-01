@@ -450,6 +450,14 @@ private:
             out_.cells.push_back({cell(brakes[b]->first), brakes[b]->second, HumpBlocks::Kind::brake, sg::SwitchId::none, sg::SignalId::none, b});
         }
 
+        // ... each over its own metres of the track, and so the lights of the cells before it and past it.
+        d_.scale(in_, hump_, 0.5);
+        for (auto& s : out_.slots)
+            if (s.edge != sg::no_edge) {
+                s.from = d_.real(s.edge, s.from);
+                s.to = d_.real(s.edge, s.to);
+            }
+
         // The tracks' numbers in one column, after the retarders at their beginnings.
         int names = 0;
         for (const auto& chain : d_.chains)

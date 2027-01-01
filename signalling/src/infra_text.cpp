@@ -152,6 +152,15 @@ struct Row {
         brakes.items.push_back(std::move(r));
     }
     canon::put(v, "brakes", std::move(brakes));
+    // Where they stand (Brake::places): a word of its own, a program before it passes it over.
+    Value places = canon::array();
+    for (std::size_t i = 0; i < h.brakes.size(); ++i)
+        for (const auto& p : h.brakes[i].places) {
+            Value r = canon::array();
+            r.items = {canon::number(static_cast<double>(i)), canon::number(p.edge), canon::number(p.from), canon::number(p.to)};
+            places.items.push_back(std::move(r));
+        }
+    if (!places.items.empty()) canon::put(v, "brake_places", std::move(places));
     canon::put(v, "tree", ids_value(h.tree));
     canon::put(v, "switches", ids_value(h.switches));
     canon::put(v, "signals", ids_value(h.signals));
@@ -829,6 +838,14 @@ namespace {
             if (r.at < r.v.items.size()) b.rest = r.whole() != 0;
             h.brakes.push_back(std::move(b));
         });
+        if (item.is_object() && item.find("brake_places"))
+            rows("brake_places", [&](Row& r) {
+                const auto brake = static_cast<std::size_t>(r.whole());
+                const auto edge = static_cast<std::size_t>(r.whole());
+                const auto from = static_cast<std::int32_t>(r.whole()), to = static_cast<std::int32_t>(r.whole());
+                if (brake >= h.brakes.size() || edge >= in.edges.size()) r.ok = false;
+                else h.brakes[brake].places.push_back({static_cast<std::uint32_t>(edge), from, to});
+            });
         const auto ids = [&](const char* key, auto& out, const std::size_t limit) {
             Value row = canon::array();
             row.items = {cells(key)};

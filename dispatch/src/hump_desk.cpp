@@ -510,7 +510,8 @@ bool HumpDesk::over(const diagram::Geometry& g, const ImRect& rect, const bool h
         const auto& edges = in.at(hump_.tracks[l.track].section).edges;
         const auto shape = l.edge < edges.size() ? diagram_.shapes.find(edges[l.edge]) : diagram_.shapes.end();
         if (shape == diagram_.shapes.end()) continue;
-        const auto piece = piece_of(shape->second, l.from * 1000.0 / std::max(1, in.edges[edges[l.edge]].length_mm), l.to * 1000.0 / std::max(1, in.edges[edges[l.edge]].length_mm));
+        const double length = std::max(1, in.edges[edges[l.edge]].length_mm) / 1000.0;
+        const auto piece = piece_of(shape->second, diagram_.drawn(edges[l.edge], l.from / length), diagram_.drawn(edges[l.edge], l.to / length));
         if (piece.size() < 2) continue;
         std::vector<ImVec2> line;
         for (const auto& p : piece) line.push_back(g.to_screen(p));

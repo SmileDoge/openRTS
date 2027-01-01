@@ -90,6 +90,72 @@ void diagram_of(const bool turned) {
     check(d.left < d.right && d.bottom < d.top, "the borders" + word);
 }
 
+// The cars of a track before its retarder, on it and past it are drawn so, though the sign is not at the retarder's metres
+// (a dispatcher among the testers, 2027-01-01): a track 820 m long, a retarder at 20 m and one at 760 m.
+void cars_by_retarders(const bool turned) {
+    const std::string word = turned ? " (upside down)" : "";
+    auto plan = tests::yard_plan(true, tests::long_tracks);
+    auto built = sg::build(plan);
+    check(built.ok(), "the long yard is built: " + built.error);
+    if (!built.ok()) return;
+    auto& in = *built.infra;
+    in.set_humps(sg::derive_humps({{"Горка", {}}}, in, tests::strong_places(in), nullptr));
+    if (in.humps.empty()) return check(false, "its hump is found");
+    const auto& hump = in.humps.front();
+    diagram::Layout station;
+    station.station = "Горка";
+    for (const auto& p : plan.stations.front().pieces) station.tracks.push_back({p.section, {p.ax, turned ? -p.ay : p.ay}, {p.bx, turned ? -p.by : p.by}, 0});
+    station.finish();
+    const auto plain = dispatch::hump_diagram(in, hump, station);
+    const auto blocks = dispatch::hump_blocks(in, hump, station);
+    std::size_t near_ones = 0, far_ones = 0;
+    for (const auto* d : {&plain, &blocks.diagram}) {
+        const double half = d == &plain ? 0.775 : 0.5;
+        const std::string look = (d == &plain ? "the diagram: " : "the blocks: ") + word;
+        for (std::size_t b = 0; b < hump.brakes.size(); ++b) {
+            const auto& brake = hump.brakes[b];
+            if (brake.position < 3) continue;
+            check(brake.places.size() == 1, look + "a retarder has its place");
+            if (brake.places.size() != 1) continue;
+            ++(brake.rest ? far_ones : near_ones);
+            const auto edge = brake.places[0].edge;
+            const auto& line = d->shapes.at(edge);
+            const double length = in.edges[edge].length_mm / 1000.0, at = (brake.places[0].from + brake.places[0].to) / 2000.0;
+            check(at == (brake.rest ? 760.0 : 20.0) && brake.places[0].to - brake.places[0].from == 20'000, look + "where the map has it");
+            const auto x = [&](const double metres) { return line.front().x + (line.back().x - line.front().x) * d->drawn(edge, metres / length); };
+            check(std::abs(x(at) - d->brakes[b].x) < 1e-6, look + "a car on it is drawn on its sign");
+            check(x(at - 11.0) < d->brakes[b].x - half + 1e-6 && x(at - 60.0 * at / 760.0 - 11.0) <= x(at - 11.0), look + "one before it, before the sign");
+            check(x(at + 11.0) > d->brakes[b].x + half - 1e-6 && x(at + 40.0) > x(at + 11.0), look + "one past it, past the sign");
+            check(x(0.0) == line.front().x && x(length) == line.back().x, look + "the track's ends in their places");
+            for (double m = 0.0; m <= length; m += 7.0) check(std::abs(d->real(edge, d->drawn(edge, m / length)) * length - m) < 1e-6, look + "there and back");
+        }
+    }
+    check(near_ones == 8 && far_ones == 6, "each track's retarders in both looks: " + std::to_string(near_ones) + ", " + std::to_string(far_ones) + word);
+    // The cells: a cut 27 m long before the far retarder lights none past its sign, past it none before.
+    sg::State st;
+    st.sections.resize(in.sections.size());
+    st.switches.resize(in.switches.size());
+    st.signals.resize(in.signals.size());
+    st.sections[sg::ix(hump.tracks[0].section)].occupancy = sg::Occupancy::occupied;
+    const auto far = static_cast<std::size_t>(std::find_if(hump.brakes.begin(), hump.brakes.end(), [](const auto& b) { return b.rest && b.tracks == std::vector<std::uint16_t>{0}; }) - hump.brakes.begin());
+    if (far == hump.brakes.size()) return check(false, "track 1 has its far retarder" + word);
+    for (const bool past : {false, true}) {
+        sg::HumpView v;
+        v.lying.push_back(past ? sg::HumpLying{0, 0, 775, 800, false} : sg::HumpLying{0, 0, 715, 745, false});
+        const auto lit = dispatch::hump_lights(blocks, in, hump, st, v);
+        int right = 0, wrong = 0;
+        for (std::size_t i = 0; i < lit.size(); ++i) {
+            if (lit[i] != dispatch::BlockLight::occupied) continue;
+            const double x = (blocks.slots[i].middle.x + blocks.slots[i].side.x) / 2;
+            ++((x > blocks.diagram.brakes[far].x) == past ? right : wrong);
+        }
+        check(right > 0 && wrong == 0, std::string("the cells: cars ") + (past ? "past" : "before") + " the retarder: " + std::to_string(right) + ", " + std::to_string(wrong) + word);
+    }
+    // A server that does not tell the places: the metres are even, as they were.
+    for (auto& b : in.humps.front().brakes) b.places.clear();
+    check(dispatch::hump_diagram(in, hump, station).scales.empty(), "no places: an even track" + word);
+}
+
 // The same hump on the cells of a block console.
 void blocks_of(const bool turned) {
     const std::string word = turned ? " (upside down)" : "";
@@ -397,6 +463,8 @@ int main(int argc, char** argv) {
     shown = argc > 1;
     diagram_of(false);
     diagram_of(true);
+    cars_by_retarders(false);
+    cars_by_retarders(true);
     blocks_of(false);
     blocks_of(true);
     hotkeys();

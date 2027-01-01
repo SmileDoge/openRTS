@@ -31,6 +31,16 @@ struct HumpDiagram {
     double left = 0.0, right = 0.0;     // the borders of the hump's console, columns
     double top = 0.0, bottom = 0.0;     // ... rows
 
+    // A retarder's sign has its place by the drawing, not by the metres: 90 m short of its own on the track's far end
+    // (a dispatcher among the testers, 2027-01-01: the cars stood before the retarder and were drawn past it). So along an
+    // edge with retarders the metres are drawn unevenly: each retarder's own (Hump::Brake::places) over its sign. By the
+    // edge: shares of its length and of its line, both rising from 0 to 1. An edge that is not here is even.
+    std::map<std::uint32_t, std::vector<std::pair<double, double>>> scales;
+    [[nodiscard]] double drawn(std::uint32_t edge, double share) const; // of its length -> of its line
+    [[nodiscard]] double real(std::uint32_t edge, double share) const;  // ... and back
+    // Finds them, of the tracks' edges; `half`: half a sign, columns. The shapes and the signs are laid before it.
+    void scale(const signalling::Infrastructure& in, const signalling::Hump& hump, double half);
+
     // Where a cut on that section is drawn on its way to a track (of Hump::tracks; none: anywhere there).
     [[nodiscard]] std::optional<diagram::Point> place(signalling::SectionId section, std::optional<std::size_t> track) const;
 

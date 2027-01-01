@@ -229,6 +229,66 @@ std::vector<Point> part_of(const std::vector<Point>& line, const double from, co
 
 } // namespace
 
+namespace {
+// `by` of the pairs to the other of them, straight between two.
+double between_marks(const std::vector<std::pair<double, double>>& marks, const double share, const bool back) {
+    const auto at = [&](const std::pair<double, double>& m) { return back ? m.second : m.first; };
+    const auto other = [&](const std::pair<double, double>& m) { return back ? m.first : m.second; };
+    for (std::size_t i = 1; i < marks.size(); ++i)
+        if (share <= at(marks[i]) || i + 1 == marks.size()) {
+            const double whole = at(marks[i]) - at(marks[i - 1]);
+            return other(marks[i - 1]) + (whole > 0.0 ? std::clamp((share - at(marks[i - 1])) / whole, 0.0, 1.0) : 0.0) * (other(marks[i]) - other(marks[i - 1]));
+        }
+    return share;
+}
+} // namespace
+
+double HumpDiagram::drawn(const std::uint32_t edge, const double share) const {
+    const auto it = scales.find(edge);
+    return it == scales.end() ? share : between_marks(it->second, std::clamp(share, 0.0, 1.0), false);
+}
+
+double HumpDiagram::real(const std::uint32_t edge, const double share) const {
+    const auto it = scales.find(edge);
+    return it == scales.end() ? share : between_marks(it->second, std::clamp(share, 0.0, 1.0), true);
+}
+
+void HumpDiagram::scale(const sg::Infrastructure& in, const sg::Hump& hump, const double half) {
+    scales.clear();
+    struct Sign {
+        double from = 0.0, to = 0.0;           // of the edge's length
+        double drawn_from = 0.0, drawn_to = 0.0; // of its line
+    };
+    std::map<std::uint32_t, std::vector<Sign>> signs;
+    for (const auto& chain : chains) {
+        if (chain.track < 0) continue;
+        for (const auto b : chain.brakes) {
+            if (b >= brakes.size()) continue;
+            for (const auto& p : hump.brakes[b].places) {
+                const auto shape = shapes.find(p.edge);
+                if (shape == shapes.end() || shape->second.size() < 2 || std::find(chain.edges.begin(), chain.edges.end(), p.edge) == chain.edges.end()) continue;
+                const double a = shape->second.front().x, whole = shape->second.back().x - a, length = std::max(1, in.edges[p.edge].length_mm);
+                if (std::abs(whole) < 1e-6) continue;
+                const double middle = (brakes[b].x - a) / whole, side = std::abs(half / whole);
+                signs[p.edge].push_back({p.from / length, p.to / length, std::max(0.0, middle - side), std::min(1.0, middle + side)});
+            }
+        }
+    }
+    for (auto& [edge, list] : signs) {
+        std::sort(list.begin(), list.end(), [](const Sign& one, const Sign& other) { return one.from < other.from; });
+        std::vector<std::pair<double, double>> marks{{0.0, 0.0}};
+        // One that would not rise (a sign that is not over this edge's line, two in another order) leaves the edge even.
+        const auto mark = [&](const double real, const double drawn) {
+            if (real < marks.back().first - 1e-9 || drawn < marks.back().second - 1e-9) return false;
+            marks.emplace_back(real, drawn);
+            return true;
+        };
+        bool rises = true;
+        for (const auto& s : list) rises = rises && s.drawn_from < s.drawn_to && mark(s.from, s.drawn_from) && mark(s.to, s.drawn_to);
+        if (rises && mark(1.0, 1.0)) scales[edge] = std::move(marks);
+    }
+}
+
 std::optional<Point> HumpDiagram::place(const sg::SectionId section, const std::optional<std::size_t> track) const {
     const Part* found = nullptr;
     for (const auto& p : parts) {
@@ -705,6 +765,7 @@ HumpDiagram hump_diagram(const sg::Infrastructure& in, const sg::Hump& hump, con
         const double share = (nth + 0.5) / std::max(1, c.brakes);
         out.brakes.push_back(grid(from.x + (to.x - from.x) * share, from.y + (to.y - from.y) * share));
     }
+    out.scale(in, hump, 0.775); // as wide as hump_desk.cpp draws the sign
     out.left = std::min(grid(border_left, 0).x, grid(border_right, 0).x);
     out.right = std::max(grid(border_left, 0).x, grid(border_right, 0).x);
     out.top = high;

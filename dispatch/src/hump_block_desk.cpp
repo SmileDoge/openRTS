@@ -518,7 +518,7 @@ bool HumpDesk::over_blocks(const diagram::Geometry& g, const ImRect& rect, const
             for (const auto& l : v.lying) {
                 if (l.track != *on || !l.rolling || l.edge >= edges.size()) continue;
                 if (const auto shape = drawn().shapes.find(edges[l.edge]); shape != drawn().shapes.end() && shape->second.size() >= 2) {
-                    const double whole = std::max(1, client_.infra().edges[edges[l.edge]].length_mm) / 1000.0, share = std::clamp((l.from + l.to) / 2.0 / whole, 0.0, 1.0);
+                    const double whole = std::max(1, client_.infra().edges[edges[l.edge]].length_mm) / 1000.0, share = drawn().drawn(edges[l.edge], std::clamp((l.from + l.to) / 2.0 / whole, 0.0, 1.0));
                     p.x = between(g.to_screen(shape->second.front()), g.to_screen(shape->second.back()), static_cast<float>(share)).x;
                 }
             }

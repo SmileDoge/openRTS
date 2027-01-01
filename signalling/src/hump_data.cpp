@@ -525,6 +525,14 @@ std::vector<Hump> derive_humps(const std::map<std::string, HumpFile>& files, con
             if (const auto it = file.force_at.find(f.position); it != file.force_at.end()) b.force = it->second;
             b.held = file.held.value_or(true);
             b.rest = f.rest;
+            for (const auto& r : retarders) {
+                if (!f.ids.contains(r.id)) continue;
+                const auto from = std::max(0, r.at_mm - r.full_mm), to = std::min(in.edges[r.edge].length_mm, r.at_mm + r.full_mm);
+                const auto place = std::find_if(b.places.begin(), b.places.end(), [&](const auto& p) { return p.edge == r.edge; });
+                if (place == b.places.end()) b.places.push_back({r.edge, from, to});
+                else place->from = std::min(place->from, from), place->to = std::max(place->to, to);
+            }
+            std::sort(b.places.begin(), b.places.end(), [](const auto& one, const auto& other) { return one.edge < other.edge; });
             if (const auto it = file.exit.find(f.position); it != file.exit.end()) b.exit = it->second;
             hump.brakes.push_back(std::move(b));
         }

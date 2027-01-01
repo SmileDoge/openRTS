@@ -578,6 +578,8 @@ void humps_report(const signalling::Infrastructure& in, const std::string& route
             for (const auto t : b.tracks) over += (over.empty() ? "" : " ") + h.tracks[t].number;
             for (const auto id : b.retarders) ids += (ids.empty() ? "" : " ") + std::to_string(id);
             std::printf("  position %d on %s: retarders %s; to tracks %s; force %d %%, %s\n", b.position, section(b.section).c_str(), ids.c_str(), over.c_str(), b.force, b.held ? "held" : "by a press");
+            for (const auto& p : b.places)
+                std::printf("    stand at %.1f to %.1f m of an edge of %.1f m (%u)\n", p.from / 1000.0, p.to / 1000.0, in.edges[p.edge].length_mm / 1000.0, p.edge);
         }
         std::printf("  tree: %s\n  switches: %s\n  signals: %s\n  sections: %s\n", names(h.tree, [&](const auto id) { return in.at(id).number; }).c_str(),
                     names(h.switches, [&](const auto id) { return in.at(id).number; }).c_str(), names(h.signals, signal).c_str(), names(h.sections, section).c_str());

@@ -1640,6 +1640,16 @@ the tab «Сортировочный лист». The list is made from the train
 button: a cut for each run of cars to one place. A car whose tare the server
 does not know has no weight, and its cut «—».
 
+A retarder's sign on a yard track has its place by the drawing, and a track
+820 m long is drawn short. So the cars before a retarder were drawn past its sign
+(a dispatcher among the testers, 2027-01-01). The line's text now tells where
+each retarder brakes (`Hump::Brake::places`, word `brake_places`: the edge and
+the millimetres from its beginning), and along such a track the metres are drawn
+unevenly: each retarder's own over its sign (`HumpDiagram::scales`, `drawn`,
+`real`). Cars before it, on it and past it are seen so in both looks. The
+lengths in figures are the real ones. From a server that does not tell the
+places the metres are even, as before. `openrts-signalling --humps` prints them.
+
 **The block look** of the same console («Вид: схема / блочный» over the
 diagram; remembered, the diagram by default) stands for a console built of
 equal cells (`dispatch/hump_blocks.hpp`): the diagram's own places put on whole
