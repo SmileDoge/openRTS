@@ -711,6 +711,11 @@ struct Listed : Yard {
         for (const auto& c : control.view().list) text += (text.empty() ? "" : " ") + (c.track.empty() ? std::string("?") : c.track) + "x" + std::to_string(c.cars);
         return text;
     }
+    [[nodiscard]] std::string planned() const { // "1:3": the rows typed over, with the list's own track
+        std::string text;
+        for (const auto& [row, track] : control.view().planned) text += (text.empty() ? "" : " ") + std::to_string(row + 1) + ":" + track;
+        return text;
+    }
     // The train before the hump signal; what the server is to uncouple of it.
     std::optional<sg::HumpControl::Step::Uncouple> pushed(const int left, const std::vector<sg::HumpCars::Body>& more = {}, const bool on_hump = false) {
         sg::HumpCars seen;
@@ -751,6 +756,35 @@ void typed() {
         y.add({"3"});
         same(y.control.view().notes, notes, "... once");
         check(reads_back(y.control.view(), y.in()), "the view reads back");
+    }
+    { // Typed over the list's own: the row has the one typed, and what the list had is known.
+        Listed y({{"1", 2}, {"2", 3}, {"", 1}, {"4", 4}});
+        y.add({"3", "2", "1"});
+        same_text(y.tasks() + " " + y.rows(), "1:3 2:2 3:1 3x2 2x3 1x1 4x4", "the tracks typed are in the list");
+        same_text(y.planned(), "1:1", "... the list had another one only for the first");
+        check(reads_back(y.control.view(), y.in()), "the view reads back with it");
+        y.strike();
+        same_text(y.planned() + " " + y.tasks(), "1:1 2:2 1:2 2:1", "«Замена» moves the tracks, not what the list had");
+        y.ask(W::clear);
+        y.add({"1", "4"});
+        same_text(y.rows() + " " + y.planned(), "1x2 4x3 1x1 4x4 2:2", "typed anew: what the list had, not the track typed before; its own again");
+        y.run(20);
+        y.change(1, "4", 2);
+        same_text(y.planned(), "2:2", "another number of cars is the same cut");
+        y.change(1, "3", 2);
+        same_text(y.tasks() + " " + y.planned(), "1:1 2:3 ", "a track corrected in the list is the list's own");
+        y.add({"2"});
+        y.load(0);
+        same_text(y.planned(), "", "nothing typed over it since");
+        y.control.ask({.what = W::replace_down, .track = {}, .cuts = {}}, y.st().tick);
+        y.control.ask({.what = W::replace_up, .track = "4", .cuts = {}}, y.st().tick);
+        same_text(y.tasks().substr(0, 3) + " " + y.planned(), "1:4 1:1", "«Замена» of a loaded cut is typed over it");
+        (void)y.light("Г1", sg::Aspect::yellow_green);
+        (void)y.pushed(10);
+        y.go(2);
+        same_text(y.planned(), "1:1", "... and it is known when the cut has gone");
+        y.take({Listed::cut("1", 7)});
+        same_text(y.planned(), "", "not of another list");
     }
     { // No list, and one that comes after the tracks.
         Listed y({});

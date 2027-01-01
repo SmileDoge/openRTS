@@ -558,6 +558,9 @@ void humped(const unsigned seed, const bool loads, const bool older) {
             if (any(0, 1) == 0) (void)list.heard(seen, tick * 0.1); // the console looks once a frame: one may be passed over
         }
         if (seen.rolled >= 0) (void)list.heard(seen, tick * 0.1);
+        // (A console that does not number its lists is shown its own for a step, and does not know this word.)
+        if (!older) for (const auto& [at, had] : seen.planned)
+            check(at >= 0 && at < std::ssize(seen.list) && !had.empty() && seen.list[static_cast<std::size_t>(at)].track != had, word + "a row typed over is one of the list and has another track");
         const auto rows = static_cast<int>(list.cuts().size()), rolled = std::max(0, seen.rolled); // -1: nothing heard yet
         const bool late = tick >= quiet || cars - gone < 12; // all gone, the list is paper: what is changed then is not checked
         if (!late && any(0, 3) == 0) {

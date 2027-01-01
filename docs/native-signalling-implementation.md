@@ -1561,6 +1561,11 @@ told; so is one that has stopped on the switches or gone with no track.
     track typed is for the first of them. «В программу с отцепа N» loads the
     tracks typed before too; a cut that has gone while the word was on its way is
     not loaded again (`HumpAsk::rolled`).
+  - A track typed over another one of the list takes its place, and the server
+    keeps the one before (`HumpView::planned`) until that row's track is
+    corrected in the list itself. A cut that has gone shows both in the column
+    «Роспуск»: "37 → 29", what the list had and where it went. On paper the
+    track is the list's, with the mark «ушёл на 29».
   - «Замена» with nothing typed, and the one under «00», move the typed tracks
     by a row up or down: the cars of a row are still to go. Loaded rows keep
     theirs; one put in before them has no row.

@@ -242,6 +242,7 @@ std::string hump_view_text(const HumpView& h, const Infrastructure& in, const bo
         canon::put(v, "by_hand", std::move(row));
     }
     rows("went", h.went, [](const auto& w) { return std::vector<Value>{canon::number(w.first), canon::text(w.second)}; });
+    rows("planned", h.planned, [](const auto& p) { return std::vector<Value>{canon::number(p.first), canon::text(p.second)}; });
     if (!h.back.empty()) canon::put(v, "back", numbers(h.back));
     rows("fouls", h.fouls, [&](const HumpView::Foul& f) { return std::vector<Value>{canon::text(in.at(f.sw).key), canon::number(f.cut), canon::text(f.track)}; });
     if (!h.push_range.empty()) canon::put(v, "push_range", numbers(h.push_range));
@@ -324,6 +325,7 @@ std::string hump_view_from(const std::string_view text, const Infrastructure& in
         for (const auto& key : list->items)
             if (const auto sw = in.sw(canon::string(&key)); sw != SwitchId::none) h.by_hand.push_back(sw);
     rows("went", 2, [&](const std::vector<Value>& r) { h.went.emplace_back(whole(&r[0], 1000), short_text(&r[1], 16)); });
+    rows("planned", 2, [&](const std::vector<Value>& r) { h.planned.emplace_back(whole(&r[0], 1000), short_text(&r[1], 16)); });
     numbers("back", h.back);
     rows("fouls", 3, [&](const std::vector<Value>& r) {
         if (const auto sw = in.sw(canon::string(&r[0])); sw != SwitchId::none) h.fouls.push_back({.sw = sw, .cut = count(r[1]), .track = short_text(&r[2], 16)});

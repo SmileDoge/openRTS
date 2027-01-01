@@ -399,9 +399,9 @@ void HumpDesk::cuts_table(const float height) {
             if (on != v.cuts.end()) ImGui::TextUnformatted(on->standing ? tr("has stopped (a cut)") : tr("rolls (a cut)"));
             else if (queued == v.queue.begin() && queued != v.queue.end()) ImGui::TextUnformatted(tr("the next one (a cut)"));
             else if (queued != v.queue.end()) ImGui::TextUnformatted(tr("in the program (a cut)"));
-            else if (const auto went = went_to(n); !went.empty()) {
-                ImGui::PushStyleColor(ImGuiCol_Text, tone_colour(Tone::error));
-                ui::wrapped_text(trf("went to %s (a cut)", went.c_str()).c_str());
+            else if (const auto [meant, went] = other_way(n); !went.empty()) {
+                ImGui::PushStyleColor(ImGuiCol_Text, tone_colour(went_to(n).empty() ? Tone::warn : Tone::error));
+                ui::wrapped_text((meant == c.track ? trf("went to %s (a cut)", went.c_str()) : meant + " → " + went).c_str());
                 ImGui::PopStyleColor();
             } else if (past) ImGui::TextDisabled("%s", tr("gone (a cut)"));
             ImGui::TableNextColumn();
@@ -467,9 +467,9 @@ void HumpDesk::cars_table(const float height) {
             if (i % 2 != 0) ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, ImGui::GetColorU32(ImGuiCol_TableRowBgAlt, 2.0f));
             else ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, ImGui::GetColorU32(ImGuiCol_TableRowBg));
             cell_text(k == 0 ? std::to_string(i + 1) : std::string());
-            const auto went = k == 0 ? went_to(static_cast<std::int32_t>(i)) : std::string();
-            if (!went.empty()) ImGui::PushStyleColor(ImGuiCol_Text, tone_colour(Tone::error));
-            cell_text(k != 0 ? std::string() : went.empty() ? cut.track : cut.track + " → " + went);
+            const auto [meant, went] = k == 0 ? other_way(static_cast<std::int32_t>(i)) : std::pair<std::string, std::string>();
+            if (!went.empty()) ImGui::PushStyleColor(ImGuiCol_Text, tone_colour(went_to(static_cast<std::int32_t>(i)).empty() ? Tone::warn : Tone::error));
+            cell_text(k != 0 ? std::string() : went.empty() ? cut.track : meant + " → " + went);
             if (!went.empty()) ImGui::PopStyleColor();
             cell_text(std::to_string(k + 1));
             cell_text(c.number);
@@ -500,8 +500,28 @@ std::string HumpDesk::went_to(const std::int32_t row) const {
     return {};
 }
 
+std::pair<std::string, std::string> HumpDesk::other_way(const std::int32_t row) const {
+    const auto& v = seen();
+    if (row < 0 || static_cast<std::size_t>(row) >= list_.cuts().size()) return {};
+    const auto& its = list_.cuts()[static_cast<std::size_t>(row)].track;
+    auto went = went_to(row);
+    const auto at = [&](const auto& c) { return c.row == row; };
+    if (went.empty() && row < rolled_ && std::none_of(v.cuts.begin(), v.cuts.end(), at) && std::none_of(v.queue.begin(), v.queue.end(), at)) went = its;
+    if (went.empty()) return {};
+    for (const auto& [planned, track] : v.planned)
+        if (planned == row && track != went) return {track, went};
+    return went == its ? std::pair<std::string, std::string>() : std::pair{its, went};
+}
+
 HumpSheetData HumpDesk::sheet_data() const {
-    return {.station = client_.infra().at(hump_.station).name, .code = seen().code, .park = {}, .cuts = list_.cuts(), .paper = list_.paper(), .went = seen().went};
+    HumpSheetData data{.station = client_.infra().at(hump_.station).name, .code = seen().code, .park = {}, .cuts = list_.cuts(), .paper = list_.paper(), .went = {}};
+    for (std::size_t i = 0; i < data.cuts.size(); ++i) {
+        auto [meant, went] = other_way(static_cast<std::int32_t>(i));
+        if (went.empty()) continue;
+        data.cuts[i].track = std::move(meant);
+        data.went.emplace_back(static_cast<std::int32_t>(i), std::move(went));
+    }
+    return data;
 }
 
 void HumpDesk::list_window(const Fonts& fonts) {

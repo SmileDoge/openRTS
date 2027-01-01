@@ -26,6 +26,7 @@
 
 #include <array>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -217,6 +218,8 @@ struct HumpView {
     std::vector<SwitchId> by_hand; // thrown by the ДСПГ and not passed by a cut yet: the program does not touch them
     // Rows of the sorting list whose cut has come to another track than theirs, and that track.
     std::vector<std::pair<std::int32_t, std::string>> went;
+    // Rows of it with a track typed on the console over another one, and that one: where the list had the cut go.
+    std::vector<std::pair<std::int32_t, std::string>> planned;
     std::vector<std::uint16_t> back; // of Hump::tracks: cars on it move up to the hump
     // «ГАБ»: cars stand past a switch with their end over its other way. `cut`: the next one that is to go by that, and
     // where to; 0: none of those let go, of the next two.
@@ -382,6 +385,7 @@ private:
     void feed();         // the list's next rows go into the program as it empties
     void lay(Tick now);  // the typed tracks that have no row yet take the list's next ones
     void write(const HumpView::Task& task, Tick now); // its track into its row
+    void plans(); // HumpView::planned
     void put_in(const std::string& goes, Tick now);   // before the first
     void strike(Tick now);                            // the first one out
     void empty();
@@ -475,6 +479,7 @@ private:
     std::size_t stray_ = 0;   // the first tasks of the program that are of a list before this one: they have no row
     std::vector<std::int32_t> typed_; // the rows that are in the program, or on the hump, by a track typed
     std::vector<Written> written_;    // the oldest first
+    std::map<std::int32_t, std::string> had_; // by row with a typed track: the list's own before; empty: it had none
     std::vector<Train> trains_; // at the last step
     bool told_ = false;         // unlisted()
     struct Asked {

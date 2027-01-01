@@ -170,7 +170,15 @@ void HumpControl::write(const HumpView::Task& task, const Tick now) {
     if (!typed(task.row)) typed_.push_back(task.row);
     if (written_.size() >= written_most) written_.erase(written_.begin());
     written_.push_back({.row = task.row, .was = has, .number = ++view_.written, .at = now});
+    had_.try_emplace(task.row, track(has) ? has : std::string());
     has = task.track;
+    plans();
+}
+
+void HumpControl::plans() {
+    view_.planned.clear();
+    for (const auto& [row, had] : had_)
+        if (!had.empty() && static_cast<std::size_t>(row) < view_.list.size() && view_.list[static_cast<std::size_t>(row)].track != had) view_.planned.emplace_back(row, had);
 }
 
 void HumpControl::lay(const Tick now) {
@@ -286,6 +294,14 @@ void HumpControl::take_list(const HumpAsk& ask, const Tick now) {
         const auto unseen = std::find_if(written_.begin(), written_.end(), [&](const Written& w) { return w.row == were[j] && (ask.number != 0 ? w.number > ask.written : w.at + seen_ticks >= now); });
         if ((rolling && static_cast<std::size_t>(were[j]) < done_) || (unseen != written_.end() && unseen->was == list[j].track)) list[j].track = old[static_cast<std::size_t>(were[j])].track;
     }
+    // What the list had before a track was typed is known of a row until its track is corrected in the list.
+    const auto before = std::move(had_);
+    had_.clear();
+    const auto keep_plan = [&](const std::size_t j, const std::int32_t row) {
+        if (const auto had = before.find(row); had != before.end()) had_.insert_or_assign(static_cast<std::int32_t>(j), had->second);
+    };
+    for (std::size_t j = 0; j < list.size(); ++j)
+        if (were[j] >= 0 && list[j].track == old[static_cast<std::size_t>(were[j])].track) keep_plan(j, were[j]);
     const auto now_at = [&](const std::size_t row) { // the first row of the new list from that one of the old on
         std::size_t j = 0;
         while (j < were.size() && were[j] >= 0 && static_cast<std::size_t>(were[j]) < row) ++j;
@@ -313,13 +329,18 @@ void HumpControl::take_list(const HumpAsk& ask, const Tick now) {
             auto& cut = list[j];
             if (!rest) {
                 if (!cut.track.empty() && !track(cut.track)) tell(trf("There is no track %s on this hump", cut.track.c_str()));
-                if (!track(cut.track)) cut.track = goes;
+                if (!track(cut.track)) {
+                    cut.track = goes;
+                    keep_plan(j, row);
+                }
             } else if (!track(cut.track)) {
                 // The rest of a divided one: the next track typed is for it where that has no row yet, else it goes where
                 // the whole of it was to go.
                 cut.track = goes;
+                keep_plan(j, row);
                 if (at >= stray_ && at < tasks.size() && tasks[at].row < 0) {
                     cut.track = tasks[at++].track;
+                    had_.insert_or_assign(static_cast<std::int32_t>(j), std::string());
                     if (!typed(static_cast<std::int32_t>(j))) typed_.push_back(static_cast<std::int32_t>(j));
                 }
             }
@@ -362,6 +383,7 @@ void HumpControl::take_list(const HumpAsk& ask, const Tick now) {
     }
     feed();
     lay(now);
+    plans();
     if (view_.queue.empty() || tasks.empty() || view_.queue.front().track != tasks.front().track) front_tries_.clear();
     ends();
 }
@@ -380,6 +402,8 @@ void HumpControl::another_list(const HumpAsk& ask, const Tick now) {
     view_.went.clear();
     typed_.clear();
     written_.clear();
+    had_.clear();
+    plans();
     told_ = false;
     done_ = fed_ = feed_to_ = 0;
     if (view_.list.empty()) return; // the tracks wait for the next one

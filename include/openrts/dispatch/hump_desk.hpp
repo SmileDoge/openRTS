@@ -239,6 +239,9 @@ private:
     void cars_table(float height);
     [[nodiscard]] HumpSheetData sheet_data() const;
     [[nodiscard]] std::string went_to(std::int32_t row) const; // the track a cut of the list went to, not its own; empty: no such
+    // One that has gone another way than the list had it: that track and the one it went to, by the track typed on the
+    // console or past it; empty: no such.
+    [[nodiscard]] std::pair<std::string, std::string> other_way(std::int32_t row) const;
     // A text corrected in a table's cell; true when it has been, `text` is the new one then.
     bool typed_cell(const char* id, std::string& text);
 
