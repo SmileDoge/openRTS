@@ -21,7 +21,8 @@
 //               one that comes after all takes its place. That it is formed
 //               or broken up there, or its index changed, where the train
 //               stood at that moment: formed once till it is broken up, its
-//               index as often as it changes.
+//               index as often as it changes. Formed for a station with no
+//               consist's number given, it gets the next one between the two.
 // An administrator and the server may everything. Each of the last three goes
 // into the journal: put, changed, ended, taken off.
 

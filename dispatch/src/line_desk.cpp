@@ -1136,6 +1136,7 @@ void GraphDesk::draw(const Fonts& fonts, const double time) {
         if (panels().mini_placed && !docked_beside("###graph_mini", "###graph")) draw_mini(context, false);
         take(context);
         draw_operations();
+        draw_forming();
         // In front of the graph: a consist list opened from there is over it.
         for (std::size_t i = 0; operations_.seen && i < pages_.size(); ++i) draw_sheet_page(static_cast<SheetPage>(i));
         return;
@@ -1145,6 +1146,7 @@ void GraphDesk::draw(const Fonts& fonts, const double time) {
     const float legend = graph_legend_height(view_, legend_width(avail.x));
     const float h = std::max(160.0f, avail.y - (panels().legend ? legend + ImGui::GetStyle().ItemSpacing.y : 0.0f));
     draw_graph(view_, context, {avail.x, h});
+    scroll_to_shown();
     if (panels().legend) closable_legend(legend, [&] { draw_graph_legend(view_, context); });
     draw_mini(context, true);
     take(context);
@@ -1155,6 +1157,7 @@ void GraphDesk::draw(const Fonts& fonts, const double time) {
     draw_works();
     draw_form();
     draw_operations();
+    draw_forming();
     // The dispatcher has moved the time himself: it stays where he put it until «К „сейчас“».
     if (view_.begin != begin || view_.end != end) {
         span_ = std::clamp(view_.end - view_.begin, 10.0, 24.0 * 60.0);
@@ -1536,7 +1539,7 @@ void GraphDesk::draw_sheet_page(const SheetPage page) {
         }
         case SheetPage::consist:
             if (cars) {
-                draw_consist(s);
+                draw_consist(s, papers_, true);
                 break;
             }
             whole_table("##page_cars", {},
@@ -1546,7 +1549,7 @@ void GraphDesk::draw_sheet_page(const SheetPage page) {
                          {tr("Mass, t (a train card's column)"), dash(told(f.mass_t))},
                          {tr("Length, m (a train card's column)"), dash(told(f.length_m))},
                          {tr("Tonnes per axle (a train card's column)"), dash(axle_load(f, s.told))}});
-            draw_consist(s); // that they are asked for, or that nobody tells them
+            draw_consist(s, papers_, true); // that they are asked for, or that nobody tells them
             break;
         case SheetPage::destinations: draw_destinations(s, most); break;
         case SheetPage::cargo: draw_cargo(s, most); break;

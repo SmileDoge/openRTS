@@ -26,6 +26,14 @@ inline void beside(const float width) {
 
 inline float button_width(const char* text) { return ImGui::CalcTextSize(text, nullptr, true).x + ImGui::GetStyle().FramePadding.x * 2.0f; }
 
+// A label, paler than what it names, and the whole beside the last one where it fits.
+inline void named(const char* label, const float width, const bool first = false) {
+    if (!first) beside(ImGui::CalcTextSize(label).x + ImGui::GetStyle().ItemSpacing.x + width);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextDisabled("%s", label);
+    ImGui::SameLine();
+}
+
 template <std::size_t N> void put(std::array<char, N>& to, const std::string& text) {
     const auto n = std::min(text.size(), N - 1);
     std::copy_n(text.begin(), n, to.begin());

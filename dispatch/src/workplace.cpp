@@ -2817,6 +2817,7 @@ struct Workplace::Impl {
             const auto& answer = *remote->number_answer();
             if (answer.error.empty()) say(trf("Train %s is No. %s now", number_asked->second.c_str(), answer.number.c_str()));
             else say(answer.error, Tone::warn);
+            client->number_refusal = answer.error.empty() ? std::pair<std::uint64_t, std::string>{} : std::pair{answer.train, answer.error};
             number_asked.reset();
         }
         if (!desk) return;
@@ -3224,10 +3225,18 @@ struct Workplace::Impl {
         else client->station_codes.clear();
         if (remote)
             for (auto& consist : remote->take_papers()) client->take(std::move(consist));
+        if (remote && on_line && gives_numbers())
+            client->give_number = [this](const std::uint64_t id, const std::string& number) {
+                client->number_refusal = {};
+                if (!remote || !gives_numbers()) return;
+                for (const auto& t : remote->trains())
+                    if (t.id == id) return give_number(t, number);
+            };
+        else client->give_number = nullptr;
+        client->nameless.clear();
         std::vector<dispatch::TrainFacts> facts;
         if (remote && on_line)
             for (const auto& t : remote->trains()) {
-                if (t.number.empty()) continue;
                 dispatch::TrainFacts f;
                 f.number = t.number;
                 f.id = t.id;
@@ -3242,7 +3251,7 @@ struct Workplace::Impl {
                 f.engines = t.engines;
                 f.loco = t.loco;
                 if (t.state == sim::LineTrain::State::unknown) f.note = tr("not known where");
-                facts.push_back(std::move(f));
+                (t.number.empty() ? client->nameless : facts).push_back(std::move(f));
             }
         for (const auto& t : trainer.trains) {
             if (t.number.empty() || std::any_of(facts.begin(), facts.end(), [&](const dispatch::TrainFacts& f) { return f.number == t.number; })) continue;

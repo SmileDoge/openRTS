@@ -4,9 +4,10 @@
 
 // «Операции» (line_desk.hpp, GraphDesk): a tab beside the train graph (a
 // dispatcher among the testers, 2027-01-01). Its form writes an operation with
-// a train by hand: an arrival, a departure, a passing, its forming, its
-// breaking up, another index; its list has them all with who wrote each, the
-// interlocking's own arrivals and departures of the trains on the graph too.
+// a train by hand: an arrival, a departure, a passing, its breaking up, another
+// index (its forming has a window of its own: graph_forming.cpp); its list has
+// them all with who wrote each, the interlocking's own arrivals and departures of
+// the trains on the graph too.
 // What may be written and by whom is the server's to say
 // (signalling/graph_marks.hpp): what it would refuse is said and not put.
 
@@ -49,13 +50,8 @@ constexpr std::array<Word, 6> words{{{Event::departed, "departed"}, {Event::arri
 
 bool with_index(const Event event) { return event == Event::formed || event == Event::reindexed; }
 
-// A label, paler than what it names, and the whole beside the last one where it fits.
-void named(const char* label, const float width, const bool first = false) {
-    if (!first) beside(ImGui::CalcTextSize(label).x + ImGui::GetStyle().ItemSpacing.x + width);
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("%s", label);
-    ImGui::SameLine();
-}
+// As the list names it: a train's forming by its window's name.
+const char* name_of(const Event event) { return event == Event::formed ? tr("forming of a train (an operation)") : sg::event_name(event); }
 
 } // namespace
 
@@ -153,6 +149,36 @@ void GraphDesk::operate_on(const sg::TrainId train) {
     if (o.station == sg::StationId::none && !places.empty()) o.station = places.front().station;
 }
 
+sg::MarkAnswer GraphDesk::answer_to(const sg::GraphMark& mark) const {
+    const auto& hello = client_.hello();
+    return sg::ask_mark({client_.infra(), client_.state(), client_.marks, client_.graph, hello.start_s}, mark, hello.you, hello.your_name, hello.station);
+}
+
+bool GraphDesk::choose_station(const std::vector<Place>& places, sg::StationId& station, const float width) {
+    const auto here = std::find_if(places.begin(), places.end(), [&](const Place& p) { return p.station == station; });
+    const std::string& name = here == places.end() ? dash : here->name;
+    if (places.size() == 1) {
+        ImGui::TextUnformatted(name.c_str());
+        return false;
+    }
+    bool other = false;
+    ImGui::SetNextItemWidth(width);
+    if (ImGui::BeginCombo("##place", name.c_str(), ImGuiComboFlags_HeightLarge)) {
+        for (const auto& place : places) {
+            const bool same = place.station == station;
+            ImGui::PushID(static_cast<int>(ix(place.station)));
+            if (ImGui::Selectable(place.name.c_str(), same) && !same) {
+                station = place.station;
+                other = true;
+            }
+            if (same && ImGui::IsWindowAppearing()) ImGui::SetScrollHereY();
+            ImGui::PopID();
+        }
+        ImGui::EndCombo();
+    }
+    return other;
+}
+
 std::optional<sg::GraphMark> GraphDesk::operation_mark(std::string& problem) const {
     problem.clear();
     const auto& o = operations_;
@@ -185,8 +211,7 @@ std::optional<sg::GraphMark> GraphDesk::operation_mark(std::string& problem) con
         // The minute that runs, typed: what has been of it.
         if (mark.tick > last && when <= now + 1.0) mark.tick = last;
     }
-    const auto& hello = client_.hello();
-    const auto answer = sg::ask_mark({client_.infra(), client_.state(), client_.marks, client_.graph, hello.start_s}, mark, hello.you, hello.your_name, hello.station);
+    const auto answer = answer_to(mark);
     if (!answer.refused.empty()) {
         problem = answer.refused;
         return std::nullopt;
@@ -231,18 +256,24 @@ void GraphDesk::draw_operation_form() {
     if (o.station == sg::StationId::none) o.station = places.front().station;
     const auto here = std::find_if(places.begin(), places.end(), [&](const Place& p) { return p.station == o.station; });
     const bool all = client_.hello().knows(15); // an older server has no forming, no breaking up, no index
-    if (!all && sg::by_hand_only(o.event)) o.event = Event::arrived;
+    // Written in its own window: here one that is there already is changed.
+    if ((!all && sg::by_hand_only(o.event)) || (o.event == Event::formed && o.changing == 0)) o.event = Event::arrived;
 
     bool first = true;
     for (const auto& word : words) {
-        if (!all && sg::by_hand_only(word.event)) continue;
-        const char* name = sg::event_name(word.event);
+        if ((!all && sg::by_hand_only(word.event)) || (word.event == Event::formed && o.event != Event::formed)) continue;
+        const char* name = name_of(word.event);
         if (!first) beside(ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize(name).x);
         first = false;
         if (ImGui::RadioButton(name, o.event == word.event) && o.event != word.event) {
             o.event = word.event;
             offer_index();
         }
+    }
+    if (all) {
+        const auto text = std::string(tr("Forming of a train (a window)")) + "...";
+        beside(button_width(text.c_str()));
+        if (ImGui::Button(text.c_str())) open_forming(sg::StationId::none);
     }
 
     // Which train: those on the line with where each is, then those that have left it, the latest first.
@@ -296,24 +327,7 @@ void GraphDesk::draw_operation_form() {
     const std::string station = here == places.end() ? dash : here->name;
     const float wide = places.size() == 1 ? ImGui::CalcTextSize(station.c_str()).x : em * 11.0f;
     named(tr("Station (a form)"), wide);
-    if (places.size() == 1) {
-        ImGui::TextUnformatted(station.c_str());
-    } else {
-        ImGui::SetNextItemWidth(wide);
-        if (ImGui::BeginCombo("##place", station.c_str(), ImGuiComboFlags_HeightLarge)) {
-            for (const auto& place : places) {
-                const bool same = place.station == o.station;
-                ImGui::PushID(static_cast<int>(ix(place.station)));
-                if (ImGui::Selectable(place.name.c_str(), same) && !same) {
-                    o.station = place.station;
-                    o.track.clear();
-                }
-                if (same && ImGui::IsWindowAppearing()) ImGui::SetScrollHereY();
-                ImGui::PopID();
-            }
-            ImGui::EndCombo();
-        }
-    }
+    if (choose_station(places, o.station, wide)) o.track.clear();
     const float track = std::max(em * 6.0f, button_width(tr("not said")) + ImGui::GetFrameHeight());
     named(tr("Track (a form)"), track);
     ImGui::SetNextItemWidth(track);
@@ -455,7 +469,7 @@ void GraphDesk::draw_operation_list() {
                     ImGui::TextUnformatted(text.empty() ? dash.c_str() : text.c_str());
                 };
                 cell(clock(event->tick));
-                cell(sg::event_name(event->kind));
+                cell(name_of(event->kind));
                 cell(event->number.empty() ? std::string(tr("no number")) : event->number);
                 cell(in.at(event->station).name);
                 cell(event->track);
@@ -488,13 +502,26 @@ bool GraphDesk::perform_operations(const std::string& action) {
             if (train.id == operations_.train && !train.number.empty()) open_page(SheetPage::consist, train.number);
         return true;
     }
-    if (!action.starts_with("graph.hand.")) return false;
-    const bool put_now = action.starts_with("graph.hand.put:");
-    if (!put_now && !action.starts_with("graph.hand.ask:")) return true;
+    if (action == "graph.forming") {
+        open_forming(sg::StationId::none);
+        return true;
+    }
+    if (action == "graph.forming.form") {
+        forming_.press = forming_.open;
+        return true;
+    }
+    if (!action.starts_with("graph.hand.") && !action.starts_with("graph.forming.fill:")) return false;
+    const bool put_now = action.starts_with("graph.hand.put:"), forming = action.starts_with("graph.forming.fill:");
+    if (!put_now && !forming && !action.starts_with("graph.hand.ask:")) return true;
     std::vector<std::string> parts(1);
-    for (const char c : action.substr(15)) {
+    for (const char c : action.substr(action.find(':') + 1)) {
         if (c == '|') parts.emplace_back();
         else parts.back() += c;
+    }
+    if (forming) {
+        parts.resize(4);
+        fill_forming(client_.infra().station(parts[0]), train_of(parts[1]), parts[2], parts[3]);
+        return true;
     }
     if (parts.size() < 5) return true;
     parts.resize(8);
@@ -512,6 +539,10 @@ bool GraphDesk::perform_operations(const std::string& action) {
     if (put_now) {
         // Whatever this seat may do: the server's answer is what a script wants to see too.
         if (client_.hello().knows(15) || !sg::by_hand_only(mark.event)) client_.session.mark(std::move(mark));
+        return true;
+    }
+    if (mark.event == Event::formed && client_.hello().knows(15)) { // that operation's window
+        fill_forming(mark.station, mark.train, {}, parts[6]);
         return true;
     }
     GraphPick pick;

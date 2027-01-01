@@ -3467,7 +3467,7 @@ decide; nothing is drawn before his photos of ДУ-61 and ДУ-50 come.
     - if it has been on a stretch: come from it (its thread then goes on to
       the end of its stand) or gone out to it (it then begins with the
       departure, not with the stand before it);
-    - or if «Формирование» is written of it: from that time on, on its
+    - or if «Формирование поезда» is written of it: from that time on, on its
       station's track. Until it sets out that is the station's own affair, so
       such a thread is seen only where the station is opened.
 
@@ -3481,11 +3481,12 @@ decide; nothing is drawn before his photos of ДУ-61 and ДУ-50 come.
     **The tab «Операции»** (dispatchers among the testers, 2027-01-01;
     `dispatch/src/graph_operations.cpp`). The graph's button «Операции» (and
     an entry of «Вид») opens a tab beside it: a form above, a list below it.
-    The operations are five: departure, arrival, forming, breaking up, a
-    change of the index; a passing may be marked too. The form asks for the
-    train, the station, the track (it may be left out) and the time («сейчас»
-    until another is typed), and of a forming and a change of the index for
-    the index. The list has the time, the operation, the train, the station,
+    The operations are five: departure, arrival, forming of a train, breaking
+    up, a change of the index; a passing may be marked too. The forming has a
+    window of its own (below), the tab's form only corrects one («Изменить…» in
+    the list). The form asks for the train, the station, the track (it may be
+    left out) and the time («сейчас» until another is typed), and of a change of
+    the index for the index. The list has the time, the operation, the train, the station,
     the track, who wrote it («СЦБ» for the arrivals and departures the
     automaton marked, for the others the seat, the name and the time of the
     writing) and the index; it may be left to one train. The station's ДСП
@@ -3500,10 +3501,38 @@ decide; nothing is drawn before his photos of ДУ-61 and ДУ-50 come.
     index the train has already. The same operation of the same visit written
     again corrects the one before.
 
+    **The window «Формирование поезда»** (a dispatcher among the testers,
+    2027-01-01; `dispatch/src/graph_forming.cpp`): the button «Формирование
+    поезда...» of «Операции». Above, in a block of its own:
+    - the station: a ДСП's own, a ДНЦ's from a list;
+    - the number: figures alone, four at most (a passenger train has three);
+    - the index `xxxx - yyy - zzzz`: the code of the station of formation and
+      the consist's number between the two stations fill themselves in, the code
+      of the destination is typed or taken from the list. A code that the map
+      does not have is a station of another line: it goes into the index as
+      typed. Where the line has no codes (the trainer on its training line) the
+      names take their place;
+    - the locomotive: a list of the trains at the station now, those with a
+      locomotive first (its name, the track, how many cars, the present number),
+      after them those without one: cars may be formed before it comes.
+
+    Below it the натурный лист of what is coupled to the locomotive, the same as
+    the train card's: the cars are marked and their destination, cargo and the
+    rest written. A locomotive alone has no sheet, and need not have a
+    destination. «Сформировать» first asks the server for the number (message
+    75) and, once the train has it, writes the forming; a number refused is said
+    in the window, and nothing is written then. After that the window closes, the
+    graph opens the station with the train's thread, and the train's card comes
+    up. Those who may write operations may do it. In the trainer, where a console
+    gives no numbers, the number stays as it is.
+
+    The consist's number is the server's to give where none is given: the one
+    after the highest among the operations written between the same two stations,
+    1 again after 999.
+
     **A train's index**: its station of formation, the consist's number (up
     to three figures), its destination. The station of formation is the one it
-    is formed at; the number and the destination are typed with
-    «Формирование», «Смена индекса» changes all three, and the former index
+    is formed at; «Смена индекса» changes all three, and the former index
     stays in the list of operations («был …»). The index's stations and the
     train's stations of formation and destination (the window «Назначение
     вагонов») are one and the same: the later written stands. The ЕСР codes
@@ -3517,7 +3546,10 @@ decide; nothing is drawn before his photos of ДУ-61 and ДУ-50 come.
     one train), `graph.hand.put:<HH:MM or now>|<station>|<track>|<train>|
     <departed, arrived, passed, formed, broken_up or reindexed>|<the consist's
     number>|<destination>|<formation>` writes one, `graph.hand.ask:<the same>`
-    opens the form filled in.
+    opens the form filled in (of `formed` the window «Формирование поезда»).
+    That window: `graph.forming` opens it,
+    `graph.forming.fill:<station>|<train>|<its new number>|<the destination's
+    code or name>` fills it in, `graph.forming.form` presses «Сформировать».
 
     **A train's marks by hand** (built 2026-12-25; kind `hand`). Where the
     automaton did not mark a train's arrival, departure or passing at a

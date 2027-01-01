@@ -159,10 +159,10 @@ void GraphDesk::ask(sg::PapersAsk what) {
 
 // The натурный лист: the train's cars from its head, under the columns and in the order the dispatcher
 // among the testers gave (2026-12-27). What the game does not know is written for the cars marked.
-void GraphDesk::draw_consist(const TrainSheet& s) {
+// `own_window`: it is the whole of one, which takes its size; else a part of the forming's, whose index has the stations.
+void GraphDesk::draw_consist(const TrainSheet& s, Papers& p, const bool own_window) {
     const auto* consist = told_of(s, sg::TrainPapers::Part::cars);
     if (!consist) return;
-    auto& p = papers_;
     if (p.train != consist->train) {
         p = {};
         p.train = consist->train;
@@ -178,24 +178,26 @@ void GraphDesk::draw_consist(const TrainSheet& s) {
         put(p.to, consist->to.empty() ? s.bound : consist->to);
     }
     bool entered = false;
-    ImGui::BeginDisabled(!may);
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(tr("Formed at (a train card's column)"));
-    ImGui::SameLine();
-    if (station_input("##from", p.from, letter * 11.0f, in, client_.station_codes, entered)) p.ends_changed = true;
-    beside(ImGui::CalcTextSize(tr("Bound for (a train card's column)")).x + letter * 14.0f);
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(tr("Bound for (a train card's column)"));
-    ImGui::SameLine();
-    if (station_input("##to", p.to, letter * 11.0f, in, client_.station_codes, entered)) p.ends_changed = true;
-    beside(button_width(tr("Write it down")));
-    ImGui::BeginDisabled(!p.ends_changed);
-    if (ImGui::Button((std::string(tr("Write it down")) + "##ends").c_str()) || (entered && p.ends_changed)) {
-        ask({.train = p.train, .what = sg::PapersAsk::What::write_ends, .from = p.from.data(), .to = p.to.data()});
-        p.ends_changed = false;
+    if (own_window) {
+        ImGui::BeginDisabled(!may);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(tr("Formed at (a train card's column)"));
+        ImGui::SameLine();
+        if (station_input("##from", p.from, letter * 11.0f, in, client_.station_codes, entered)) p.ends_changed = true;
+        beside(ImGui::CalcTextSize(tr("Bound for (a train card's column)")).x + letter * 14.0f);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(tr("Bound for (a train card's column)"));
+        ImGui::SameLine();
+        if (station_input("##to", p.to, letter * 11.0f, in, client_.station_codes, entered)) p.ends_changed = true;
+        beside(button_width(tr("Write it down")));
+        ImGui::BeginDisabled(!p.ends_changed);
+        if (ImGui::Button((std::string(tr("Write it down")) + "##ends").c_str()) || (entered && p.ends_changed)) {
+            ask({.train = p.train, .what = sg::PapersAsk::What::write_ends, .from = p.from.data(), .to = p.to.data()});
+            p.ends_changed = false;
+        }
+        ImGui::EndDisabled();
+        ImGui::EndDisabled();
     }
-    ImGui::EndDisabled();
-    ImGui::EndDisabled();
 
     Sum all;
     for (const auto& car : consist->cars)
@@ -250,7 +252,7 @@ void GraphDesk::draw_consist(const TrainSheet& s) {
     // As large as its table, where the screen has the room, and as the table grows by what comes and what
     // is written; once the dispatcher has given it a size of his own, that one stays.
     const ImVec2 now = ImGui::GetWindowSize();
-    if (fit_consist_ || (std::abs(now.x - fitted_.x) < 1.5f && std::abs(now.y - fitted_.y) < 1.5f)) {
+    if (own_window && (fit_consist_ || (std::abs(now.x - fitted_.x) < 1.5f && std::abs(now.y - fitted_.y) < 1.5f))) {
         const ImVec2 whole = sheet_table_size(table);
         const float high = ImGui::GetCursorPosY() + whole.y + under + style.WindowPadding.y + style.ItemSpacing.y;
         // Past the screen's bottom edge it is moved up: the list of cargoes has its room there too.
@@ -303,15 +305,15 @@ void GraphDesk::draw_consist(const TrainSheet& s) {
     const char* write = p.text[0] == '\0' ? tr("Take it off") : tr("Write it down");
     beside(button_width(write));
     ImGui::BeginDisabled(p.marked.empty());
-    if (ImGui::Button((std::string(write) + "##cars").c_str()) || (entered && !p.marked.empty())) write_cars(p.field, p.text.data());
+    if (ImGui::Button((std::string(write) + "##cars").c_str()) || (entered && !p.marked.empty())) write_cars(p, p.field, p.text.data());
     ImGui::EndDisabled();
-    if (choice > 0.0f) draw_cargo_choice(choice, may);
+    if (choice > 0.0f) draw_cargo_choice(p, choice, may);
     ImGui::EndDisabled();
     draw_refusal();
 }
 
-void GraphDesk::write_cars(const sg::CarField field, std::string text) {
-    sg::PapersAsk what{.train = papers_.train, .what = sg::PapersAsk::What::write_cars, .ids = {papers_.marked.begin(), papers_.marked.end()}, .field = field, .text = std::move(text)};
+void GraphDesk::write_cars(const Papers& p, const sg::CarField field, std::string text) {
+    sg::PapersAsk what{.train = p.train, .what = sg::PapersAsk::What::write_cars, .ids = {p.marked.begin(), p.marked.end()}, .field = field, .text = std::move(text)};
     if (const auto* cargo = field == sg::CarField::cargo ? etsng::classifier().typed(what.text) : nullptr) {
         what.code = cargo->code;
         what.text = sg::car_text(cargo->name); // what an older server keeps
@@ -320,8 +322,7 @@ void GraphDesk::write_cars(const sg::CarField field, std::string text) {
 }
 
 // The classifier's cargoes for what is typed, the best first; one clicked is written for the cars marked.
-void GraphDesk::draw_cargo_choice(const float height, const bool may) {
-    auto& p = papers_;
+void GraphDesk::draw_cargo_choice(Papers& p, const float height, const bool may) {
     const bool other_words = p.found_for != p.text.data();
     if (other_words) {
         p.found_for = p.text.data();
@@ -376,7 +377,7 @@ void GraphDesk::draw_cargo_choice(const float height, const bool may) {
     ImGui::EndTable();
     if (!chosen || !may) return;
     put(p.text, std::string(chosen->code));
-    if (!p.marked.empty()) write_cars(sg::CarField::cargo, std::string(chosen->code));
+    if (!p.marked.empty()) write_cars(p, sg::CarField::cargo, std::string(chosen->code));
 }
 
 void GraphDesk::draw_refusal() {
@@ -579,7 +580,7 @@ bool GraphDesk::perform_papers(const std::string& action) {
     } else if (const auto field = std::find(field_words.begin(), field_words.end(), word); field != field_words.end()) {
         // graph.paper.<destination, consignee, oversize, dangerous, note, cargo or state>:<words>, for the cars marked; a cargo's code is its cargo
         papers_.train = facts->id;
-        write_cars(static_cast<sg::CarField>(field - field_words.begin()), rest);
+        write_cars(papers_, static_cast<sg::CarField>(field - field_words.begin()), rest);
     } else if (word == "find") {
         // graph.paper.find:<words>, a cargo typed
         papers_.train = facts->id;

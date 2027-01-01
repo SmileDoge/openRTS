@@ -666,6 +666,42 @@ void test_desk_operations() {
     run(3);
     drawn = threads(dsp.desk.view());
     check(drawn.size() == 1 && std::abs(drawn.front()->actual.back().time - time(8)) < 0.01, "and goes on no more");
+    // «Формирование поезда»: a window of its own.
+    dsp.desk.perform("graph.operations");
+    dsp.draw(3);
+    check(window("###graph_forming") == nullptr, "the forming's window is not there by itself");
+    dsp.desk.perform("graph.forming");
+    dsp.draw(3);
+    const auto formings = [&] { return std::count_if(dsp.client.marks.begin(), dsp.client.marks.end(), [](const sg::GraphMark& m) { return m.event == sg::GraphEvent::Kind::formed; }); };
+    const auto before = formings();
+    dsp.client.station_codes = {{"Берёзово", "2005"}, {"Липовая", "2011"}};
+    dsp.desk.perform("graph.forming.fill:Берёзово|9901||201");
+    dsp.desk.perform("graph.forming.form");
+    dsp.draw(4);
+    check(window("###graph_forming") != nullptr && formings() == before, "a station's code not typed to its end: nothing is formed");
+    // A number that the server does not give.
+    std::vector<std::pair<std::uint64_t, std::string>> given;
+    dsp.client.give_number = [&](const std::uint64_t id, const std::string& number) {
+        given.emplace_back(id, number);
+        dsp.client.number_refusal = {id, "номер занят"};
+    };
+    dsp.desk.perform("graph.forming.fill:Берёзово|9901|0044|2011");
+    dsp.desk.perform("graph.forming.form");
+    dsp.draw(4);
+    check(given.size() == 1 && given.front().second == "44" && window("###graph_forming") != nullptr && formings() == before, "the number is asked for first; refused, the train is not formed");
+    dsp.desk.perform("graph.forming.fill:Берёзово|9901|9901|2011");
+    dsp.desk.perform("graph.forming.form");
+    dsp.draw(6);
+    check(given.size() == 1 && formings() == before + 1 && sg::index_text(dsp.client.marks.back().index) == "Берёзово - 046 - Липовая",
+          "formed, with the next consist's number: " + sg::index_text(dsp.client.marks.back().index));
+    check(window("###graph_forming") == nullptr && window("###train_sheet") != nullptr, "its window closes, the train's card opens");
+    check(!threads(dsp.desk.view()).empty() && threads(dsp.desk.view()).back()->actual.back().station == "Берёзово", "and its thread is on the graph");
+    // A screen of little room: nothing past its edge.
+    dsp.desk.perform("graph.forming");
+    ImGui::SetWindowSize("###graph_forming", {330.0f, 400.0f});
+    dsp.draw(3);
+    const auto* small = window("###graph_forming");
+    check(small && small->ContentSize.x <= small->WorkRect.GetWidth() + 1.0f, "in a narrow window its fields go under one another");
     panels() = {};
 }
 

@@ -19,6 +19,7 @@
 #include <openrts/dispatch/graph.hpp>
 #include <openrts/dispatch/line.hpp>
 #include <openrts/dispatch/sounds.hpp>
+#include <openrts/signalling/graph_marks.hpp>
 #include <openrts/signalling/graph_threads.hpp>
 
 #include <array>
@@ -138,6 +139,9 @@ public:
     //                                                  index for the last ones; a train with no number: #<its id>)
     //   graph.hand.ask:<the same>                      the same in the form of «Операции»
     //   graph.operations, graph.operations:<train>     «Операции» opened, its list of that train alone
+    //   graph.forming                                  «Формирование поезда» opened
+    //   graph.forming.fill:<station>|<train>|<its new number>|<where to: a code or a name>   and filled in
+    //   graph.forming.form                             its button
     //   graph.mark.end:<n>                             the n-th mark is ended now
     //   graph.works                                    the list of the possessions and the warnings
     void perform(const std::string& action);
@@ -161,9 +165,10 @@ private:
     [[nodiscard]] const signalling::TrainPapers* told_of(const TrainSheet& sheet, signalling::TrainPapers::Part part);
     void ask(signalling::PapersAsk what);
     // What is typed, for the cars marked: a cargo by its code where it is one.
-    void write_cars(signalling::CarField field, std::string text);
-    void draw_cargo_choice(float height, bool may);
-    void draw_consist(const TrainSheet& sheet);
+    struct Papers;
+    void write_cars(const Papers& of, signalling::CarField field, std::string text);
+    void draw_cargo_choice(Papers& of, float height, bool may);
+    void draw_consist(const TrainSheet& sheet, Papers& of, bool own_window);
     void draw_destinations(const TrainSheet& sheet, ImVec2 room);
     void draw_cargo(const TrainSheet& sheet, ImVec2 room);
     void draw_locomotives(const TrainSheet& sheet, ImVec2 room);
@@ -244,8 +249,58 @@ private:
     [[nodiscard]] std::optional<signalling::GraphMark> operation_mark(std::string& problem) const;
     [[nodiscard]] signalling::TrainId train_of(const std::string& number) const;
     bool perform_operations(const std::string& action);
+    // What the server would say of such a mark.
+    [[nodiscard]] signalling::MarkAnswer answer_to(const signalling::GraphMark& mark) const;
+    // A station of those, in one control; true: another one chosen.
+    static bool choose_station(const std::vector<Place>& places, signalling::StationId& station, float width);
+
+    // graph_forming.cpp: «Формирование поезда», that operation's own window (a dispatcher among the testers,
+    // 2027-01-01): the number, the index and the locomotive above, the train's cars under them.
+    struct Forming {
+        bool open = false, raise = false;
+        signalling::StationId station = signalling::StationId::none;
+        signalling::TrainId train = signalling::TrainId::none; // the locomotive's, with what is coupled to it
+        std::array<char, 5> number{};    // four figures
+        std::array<char, 7> to{};        // the destination station's code
+        std::array<char, 241> to_name{}; // its name, on a line that has no codes
+        bool number_typed = false, to_typed = false; // by the dispatcher: another locomotive leaves them
+        // Pressed: the train gets its number first, and with that one its forming is written.
+        std::optional<signalling::GraphMark> mark;
+        bool written = false;
+        double since = 0.0;
+        std::string refused;
+        bool press = false; // by a script
+    };
+    struct Rake { // what stands coupled at the station
+        signalling::TrainId id = signalling::TrainId::none;
+        std::string number, track, section; // the station's track its head is on; empty: the section alone
+        const TrainFacts* facts = nullptr; // null: the server tells nothing of it
+        [[nodiscard]] int cars() const { return facts ? facts->cars - facts->engines : 0; }
+        [[nodiscard]] bool locomotive() const { return !facts || facts->engines > 0 || facts->cars == 0; } // not known: as if there were one
+    };
+    [[nodiscard]] std::vector<Rake> rakes_at(signalling::StationId station) const;
+    [[nodiscard]] static std::string rake_name(const Rake& rake);
+    void open_forming(signalling::StationId station);
+    void form_of(const Rake& rake); // its number and destination are taken into the window
+    void fill_forming(signalling::StationId station, signalling::TrainId train, const std::string& number, const std::string& to); // by a script
+    void draw_forming();
+    void draw_forming_top(const std::vector<Place>& places, const std::vector<Rake>& rakes, double time);
+    [[nodiscard]] std::string forming_number() const;  // as the server writes it: without the zeros before it
+    [[nodiscard]] std::string forming_destination() const; // the station's name, or a code of none of the line's stations
+    // The mark to write, its `number` the one the train is to have; none, and why not.
+    [[nodiscard]] std::optional<signalling::GraphMark> forming_mark(const Rake* rake, std::string& problem, std::string& consist) const;
+    void follow_forming(double time);
+
+    // A station's track brought into the graph's sight: a train just formed there.
+    struct Shown {
+        std::string station, track;
+        int frames = 0; // until its rows are laid out
+    };
+    void scroll_to_shown();
 
     Operations operations_;
+    Forming forming_;
+    Shown shown_;
     signalling::GraphThreads threads_; // of the client's events, as the graph was built last
     Form form_;
     bool works_open_ = false;
@@ -285,7 +340,7 @@ private:
         std::string found_for;
         std::vector<const etsng::Cargo*> found;
     };
-    Papers papers_;
+    Papers papers_, forming_papers_;
     bool fit_consist_ = false;    // its window takes its cars' size once they have come
     ImVec2 fitted_{-9.0f, -9.0f}; // the size it took so
     struct LocoPapers {

@@ -128,6 +128,10 @@ struct Client {
     [[nodiscard]] const signalling::TrainPapers* papers(std::uint64_t train, signalling::TrainPapers::Part part) const; // the last told; null: none
     std::map<std::string, std::string> station_codes; // by the workplace: the stations' codes by their names; empty: the server tells none
     std::string papers_refusal; // why the server did not write what it was last asked to
+    // A train's number given from this seat (sim/room.hpp, NumberAsk). Set by the workplace; empty: this seat gives none.
+    std::function<void(std::uint64_t train, const std::string& number)> give_number;
+    std::pair<std::uint64_t, std::string> number_refusal; // the train, and why the number last given to it was not taken; 0: it was
+    std::vector<TrainFacts> nameless;                     // by the workplace: the trains with no number yet
     // What the trains did, with the marks put by hand among it (graph_marks.hpp, with_hand_marks).
     [[nodiscard]] const std::vector<signalling::GraphEvent>& events() const;
     // A train's index: as the operations have it, or the stations written after them in its papers. Empty:

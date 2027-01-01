@@ -23,6 +23,7 @@ add_library(openrts_dispatch STATIC
     src/line_block.cpp
     src/line_desk.cpp
     src/graph_forms.cpp
+    src/graph_forming.cpp
     src/graph_operations.cpp
     src/sorting_list.cpp
     src/selector_desk.cpp

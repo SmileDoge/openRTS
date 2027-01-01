@@ -1273,6 +1273,17 @@ void test_operations(const std::shared_ptr<const sim::Line>& line) {
     check(put(K::broken_up, c, 3200, {}, dnc, StationId::none).refused.empty() && marks.back().event == K::broken_up && marks.size() == 4, "written again it is the same mark");
     events.push_back(event(K::arrived, c, 3600));
     check(put(K::formed, c, 4000, {}, other, c).refused.empty() && marks.size() == 5 && index_now().empty(), "formed anew, with no index given there is none");
+    // No consist's number given: the next one between the two stations.
+    check(put(K::formed, c, 4000, {.to = "Кедровая"}, other, c).refused.empty() && marks.size() == 5 && marks.back().index.number == "1", "the first from there is 1: " + marks.back().index.number);
+    GraphMark before = marks.back();
+    before.id = 70;
+    before.train = static_cast<TrainId>(6);
+    before.index.number = "012";
+    marks.insert(marks.begin(), before);
+    check(put(K::formed, c, 4000, {.to = "Кедровая"}, other, c).refused.empty() && marks.back().index.number == "13", "the next after the one before it: " + marks.back().index.number);
+    check(put(K::formed, c, 4000, {.to = "Кедровая"}, other, c).refused.empty() && marks.back().index.number == "13", "written again it stays: " + marks.back().index.number);
+    check(put(K::formed, c, 4000, {.number = "4", .to = "Кедровая"}, other, c).refused.empty() && marks.back().index.number == "4", "one that is given is that one");
+    marks.erase(marks.begin());
     // Of one moment: formed before it departs, broken up after it arrives.
     marks.resize(1);
     marks[0].tick = 1000;

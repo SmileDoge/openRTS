@@ -328,6 +328,15 @@ MarkAnswer put_works(Asked& a, const GraphMark& ask) {
     return index;
 }
 
+// The next consist's number from one station to another: after the highest of those that stand (but for `but`,
+// the mark being changed), 1 after 999.
+[[nodiscard]] std::string next_consist(const GraphBook& book, const TrainIndex& index, const std::uint64_t but) {
+    int last = 0;
+    for (const auto& m : book.marks)
+        if (m.id != but && m.kind == Kind::hand && m.index.from == index.from && m.index.to == index.to && index_number(m.index.number)) last = (std::max)(last, std::atoi(m.index.number.c_str()));
+    return std::to_string(last % 999 + 1);
+}
+
 MarkAnswer put_hand(Asked& a, const GraphMark& ask) {
     const auto& in = a.book.infra;
     if (!known(ask.station, in)) return a.refuse(tr("a mark on the graph: no such station"));
@@ -398,6 +407,7 @@ MarkAnswer put_hand(Asked& a, const GraphMark& ask) {
             auto index = made.index;
             index.from = in.at(ask.station).name;
             made.index = clean_index(a.book, index);
+            if (!made.index.to.empty() && made.index.number.empty()) made.index.number = next_consist(a.book, made.index, before ? before->id : 0);
             if (made.index.empty()) made.index = {};
         } else if (ask.event == Event::reindexed) {
             if (made.index.empty()) return a.refuse(tr("an index needs the consist's number or the station it goes to"));
