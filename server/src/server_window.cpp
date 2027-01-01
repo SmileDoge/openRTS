@@ -340,6 +340,7 @@ struct StartForm {
     int port = 800;
     bool admit = true;
     bool old_versions = false;    // SessionSettings::old_versions (--old-versions)
+    bool continue_last = false;   // SessionSettings::continue_last (--continue)
     char password[64]{}; // the dispatcher's, for a console from another computer
     int places = 16;      // ServerOptions::max_players, 0 no limit
     bool weather_dynamic = false; // openRTS's dynamic weather from the start
@@ -405,6 +406,7 @@ struct StartForm {
                 else if (key == "port") port = std::clamp(std::stoi(value), 0, 65535);
                 else if (key == "admit") admit = value == "1";
                 else if (key == "old_versions") old_versions = value == "1";
+                else if (key == "continue_last") continue_last = value == "1";
                 else if (key == "dispatcher_password") std::snprintf(password, sizeof password, "%s", value.c_str());
                 else if (key == "discord_join") discord = value == "1";
                 else if (key == "places") places = std::clamp(std::stoi(value), 0, 999);
@@ -442,7 +444,7 @@ struct StartForm {
         std::ofstream out(file);
         out << "root=" << root << "\nroute=" << (route >= 0 ? routes[static_cast<std::size_t>(route)] : std::string()) << "\nseason=" << season
             << "\nweather=" << weather << "\ntime=" << time << "\nport=" << port << "\nadmit=" << (admit ? 1 : 0)
-            << "\nold_versions=" << (old_versions ? 1 : 0)
+            << "\nold_versions=" << (old_versions ? 1 : 0) << "\ncontinue_last=" << (continue_last ? 1 : 0)
             << "\ndispatcher_password=" << password << "\nplaces=" << places << "\ndiscord_join=" << (discord ? 1 : 0) << "\npublic_address=" << address
             << "\nweather_dynamic=" << (weather_dynamic ? 1 : 0) << "\nfast_positions=" << (fast_positions ? 1 : 0) 
             << "\nphysical_air=" << (physical_air ? 1 : 0) << "\nderailment=" << (derailment ? 1 : 0) << "\nrelease_delay=" << (release_delay ? 1 : 0) << "\nsignalling_route=" << (signalling_route ? 1 : 0) << "\nsignalling_compare=" << (signalling_compare ? 1 : 0) << "\nsignalling_lights=" << (signalling_lights ? 1 : 0)
@@ -4447,6 +4449,7 @@ bool draw_form(StartForm& form) {
     ImGui::SameLine();
     ImGui::Checkbox(tr("Dynamic (openRTS)"), &form.weather_dynamic);
     ImGui::InputText(tr("Time (HH:MM)"), form.time, sizeof form.time);
+    ui::wrapped_checkbox(tr("Go on with the last session"), &form.continue_last);
     ImGui::InputInt(tr("Port"), &form.port);
     form.port = std::clamp(form.port, 0, 65535); // 0: any free port
     ImGui::Checkbox(tr("Take new players"), &form.admit);
@@ -4638,6 +4641,7 @@ int run_server_window(SessionSettings settings, const std::vector<std::string>& 
         form.port = settings.port;
         form.admit = settings.admit;
         form.old_versions = settings.old_versions;
+        form.continue_last = settings.continue_last;
         std::snprintf(form.password, sizeof form.password, "%s", settings.dispatcher_password.c_str());
         form.discord = settings.discord_join;
         form.fast_positions = settings.fast_positions;
@@ -4677,6 +4681,7 @@ int run_server_window(SessionSettings settings, const std::vector<std::string>& 
         if (!settings.derailment) form.derailment = false; // --no-derail
         if (!settings.release_delay) form.release_delay = false; // --no-release-delay
         if (settings.old_versions) form.old_versions = true;     // --old-versions
+        if (settings.continue_last) form.continue_last = true;   // --continue
         if (settings.native_modules) form.native_modules = true;
         if (!settings.mods.empty()) {
             std::string ids;
@@ -4800,6 +4805,7 @@ int run_server_window(SessionSettings settings, const std::vector<std::string>& 
                 chosen.port = static_cast<std::uint16_t>(form.port);
                 chosen.admit = form.admit;
                 chosen.old_versions = form.old_versions;
+                chosen.continue_last = form.continue_last;
                 chosen.dispatcher_password = form.password;
                 chosen.discord_join = form.discord;
                 chosen.fast_positions = form.fast_positions;

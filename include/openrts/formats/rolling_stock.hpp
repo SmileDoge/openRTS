@@ -487,6 +487,8 @@ struct WagonDefinition {
     // own cargo"). With it the empty one's file, for what an emptied car is.
     float own_load{};
     std::shared_ptr<const WagonDefinition> empty_pair;
+    // The server's (ServerRoute::cars), of a .wag: an .eng lies in its folder, a locomotive's or a unit's.
+    bool engine_beside = false;
     float wheel_radius{};       // m
     std::uint8_t wheels{};      // NumWheels
     // Coupling blocks in file order; the second is a copy of the first when

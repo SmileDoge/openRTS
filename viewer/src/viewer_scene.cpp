@@ -648,6 +648,7 @@ public:
         post_digits_ = std::make_unique<renderer::ScreenQuadRenderer>(gpu.device, gpu.target_format);
         if (!post_digits_->ready()) post_digits_.reset();
         post_textures_.clear();
+        plate_texture_.reset();
         train_glows_ = std::make_unique<renderer::GlowSpriteRenderer>(gpu.device, gpu.target_format);
         if (!train_glows_->ready()) train_glows_.reset();
         train_glow_textures_.clear();
@@ -2135,6 +2136,7 @@ public:
         renderer.set_moving(true);
         if (train_) {
             renderer.set_train(true);
+            train_->show_wagon_plates(effects_.wagon_plates);
             train_->submit(renderer, *library_,
                            {.frustum = culling_ ? &frustum : nullptr, .eye = frame.eye, .draw_distance = culling_ ? draw_distance_now() : 0.0f,
                             .shadow_range = frame.shadow_range});
@@ -2563,21 +2565,31 @@ public:
         screens_set_ = false;
     }
 
-    // The numbers on the speed and kilometre posts near the eye, lit as the
-    // scene (the sun's and the sky's light, a flash), never brighter.
+    // The numbers on the speed and kilometre posts near the eye and the
+    // wagons' number plates, lit as the scene (the sun's and the sky's light,
+    // a flash), never brighter.
     void draw_post_digits(const WGPURenderPassEncoder pass, const FrameView& frame) {
-        if (!post_digits_ || !posts_ || !streamer_) return;
-        if (library_) scene_lists_.refresh(*streamer_, *library_);
-        const auto batches = posts_->collect(streamer_->visible_instances(), scene_lists_.posts(), frame.eye);
-        if (batches.empty()) return;
+        if (!post_digits_) return;
         const std::uint32_t colour = scene_light_colour();
         std::vector<renderer::ScreenQuadVertex> vertices;
         std::vector<renderer::ScreenQuadDraw> draws;
-        for (const auto& batch : batches) {
-            const auto texture = post_texture(batch.texture);
-            if (texture == 0 || batch.vertices.empty()) continue;
-            draws.push_back({texture, true, static_cast<std::uint32_t>(vertices.size()), static_cast<std::uint32_t>(batch.vertices.size()), 0});
-            for (const auto& v : batch.vertices) vertices.push_back({v.position, {v.u, v.v}, colour, {}});
+        if (posts_ && streamer_) {
+            if (library_) scene_lists_.refresh(*streamer_, *library_);
+            for (const auto& batch : posts_->collect(streamer_->visible_instances(), scene_lists_.posts(), frame.eye)) {
+                const auto texture = post_texture(batch.texture);
+                if (texture == 0 || batch.vertices.empty()) continue;
+                draws.push_back({texture, true, static_cast<std::uint32_t>(vertices.size()), static_cast<std::uint32_t>(batch.vertices.size()), 0});
+                for (const auto& v : batch.vertices) vertices.push_back({v.position, {v.u, v.v}, colour, {}});
+            }
+        }
+        if (train_ && !train_->wagon_plates().empty()) {
+            if (!plate_texture_) {
+                const auto picture = wagon_plate_picture();
+                plate_texture_ = post_digits_->add_texture({.width = picture.width, .height = picture.height, .pixels = &picture.pixels, .mips = &picture.mips});
+            }
+            const auto& plates = train_->wagon_plates();
+            draws.push_back({*plate_texture_, false, static_cast<std::uint32_t>(vertices.size()), static_cast<std::uint32_t>(plates.size()), 0});
+            for (const auto& v : plates) vertices.push_back({v.position, v.uv, colour, {}});
         }
         if (draws.empty()) return;
         post_digits_->set(std::move(vertices), std::move(draws), {});
@@ -3588,6 +3600,11 @@ public:
         if (ImGui::Checkbox(tr("Rain and snow"), &effects_.precipitation)) remember("world_precipitation", effects_.precipitation ? "1" : "0");
         ImGui::SameLine();
         if (ImGui::Checkbox(tr("Diesel smoke"), &effects_.smoke)) remember("world_smoke", effects_.smoke ? "1" : "0");
+        {
+            const char* label = tr("Number plates on the wagons");
+            ui::same_line_if_fits(ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize(label).x);
+            if (ImGui::Checkbox(label, &effects_.wagon_plates)) remember("world_wagon_plates", effects_.wagon_plates ? "1" : "0");
+        }
         ImGui::SameLine();
         {
             const char* levels[] = {tr("Snow from the wheels: off"), tr("Snow from the wheels: little"), tr("Snow from the wheels: normal")};
@@ -5733,6 +5750,7 @@ private:
     std::unique_ptr<CargoView> cargo_; // pickups and the cars' cargo (docs/cargo.md)
     std::unique_ptr<SpeedPostView> posts_;                        // the speed posts' numbers
     std::unique_ptr<renderer::ScreenQuadRenderer> post_digits_;
+    std::optional<std::uint32_t> plate_texture_; // the wagons' plates' figures, in post_digits_
     std::unordered_map<std::string, std::uint32_t> post_textures_; // ACE path key -> texture (0: failed)
     std::unique_ptr<RoadTraffic> roads_;
     std::unique_ptr<PersonModels> people_; // the figures of people, for those below
@@ -5761,6 +5779,7 @@ private:
         bool traffic = true;
         bool precipitation = true;
         bool smoke = true;
+        bool wagon_plates = true; // the wagons' number plates (docs/server.md, "The cars' index")
         int snow_dust = 2; // the snow from under the wheels: 0 none, 1 little, 2 normal
         bool body_snow = true; // the snow maps' snow on the trains' bodies (docs/pbr-materials.md)
         bool rain_glass = true; // raindrops on the cab's glass, the wipers wiping them (openRTS)
@@ -5848,6 +5867,7 @@ private:
         effects.traffic = remembered("world_traffic").value_or("1") != "0";
         effects.precipitation = remembered("world_precipitation").value_or("1") != "0";
         effects.smoke = remembered("world_smoke").value_or("1") != "0";
+        effects.wagon_plates = remembered("world_wagon_plates").value_or("1") != "0";
         effects.snow_dust = std::clamp(std::atoi(remembered("world_snow_dust").value_or("2").c_str()), 0, 2);
         effects.body_snow = remembered("world_body_snow").value_or("1") != "0";
         effects.rain_glass = remembered("world_rain_glass").value_or("1") != "0";

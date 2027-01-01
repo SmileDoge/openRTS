@@ -18,14 +18,21 @@
 namespace openrts::signalling {
 
 // What a dispatcher writes for a car: over what the game knows of it, if it knows anything.
-enum class CarField : std::uint8_t { destination, consignee, oversize, dangerous, note, cargo };
-inline constexpr std::size_t car_fields = 6;
+// `state`: loaded or empty, by the words below, of a car the game does not know it of; a server of 0.82.1 or
+// older takes none (TrainPapers::cards).
+enum class CarField : std::uint8_t { destination, consignee, oversize, dangerous, note, cargo, state };
+inline constexpr std::size_t car_fields = 7;
+// A field's word in the messages, the cards and the scripts: "destination".
+[[nodiscard]] std::string_view car_field_word(CarField field) noexcept;
+inline constexpr std::string_view car_loaded = "loaded", car_empty = "empty";
 // The most characters of one such text (code points).
 inline constexpr std::size_t car_text_limit = 60;
 
 struct PaperCar {
     std::uint64_t id = 0; // the car's lasting number in the session: what is written goes with the car
-    std::string number;   // the eight digits its files give it; empty: they give none
+    // Its own for good (net/wagon_number.hpp); of a locomotive, or from a server of 0.82.1 or older: the eight
+    // digits its files give it, empty: they give none.
+    std::string number;
     std::string name;     // as its file calls it
     std::string kind;     // a word of car_kinds (train_sheets.hpp), "gondola"; empty: not known
     bool traction = false;     // a vehicle with an engine
@@ -48,6 +55,10 @@ struct PaperCar {
     // Its whole weight where tare_kg is not known: a car of one file, loaded or empty, weighs what the file
     // says. -1: not known, or a server of 0.82.1 or older.
     std::int32_t whole_kg = -1;
+    // Written, where the game does not know it: car_loaded or car_empty (that one has load_kg 0). And how far it
+    // has run since it has its number, whole kilometres; -1: it has no card, or an older server.
+    std::string state;
+    std::int32_t km = -1;
     friend bool operator==(const PaperCar&, const PaperCar&) = default;
 };
 
@@ -91,6 +102,8 @@ struct TrainPapers {
     // No number, no codes: not written, or a server of 0.82.1 or older.
     std::string from, to;
     std::string number, from_code, to_code;
+    // The server keeps the cars' cards over its runs (server/car_cards.hpp) and takes CarField::state.
+    bool cards = false;
     std::vector<PaperCar> cars; // from the head
     std::vector<PaperLoco> locos;
     std::string error; // why what was asked was not written

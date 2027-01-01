@@ -1,0 +1,21 @@
+// The stations' codes of Kuban_RTS (include/openrts/signalling/station_codes.hpp): `own` are openRTS's, made up, not the
+// railway's: 13 is this map, the last two figures the station's place from the line's beginning. A new station gets the
+// next free one; a code once given is not changed: it is in the train papers.
+{
+  own: {
+    "Краснодар-1": "1301",
+    "Краснодар-2": "1302",
+    "Витаминкомбинат": "1303",
+    "Титаровка": "1304",
+    "Ведмидивка": "1305",
+    "Тимашевский обход": "1306",
+    "Тимашевская-1": "1307",
+    "Брюховецкая": "1308",
+    "Новоминская": "1309",
+    "Придорожная": "1310",
+    "Каневская": "1311",
+    "Деревянковка": "1312",
+    "Албаши": "1313",
+    "Староминская-Тимашевская": "1314",
+  },
+}

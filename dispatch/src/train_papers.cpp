@@ -80,7 +80,7 @@ std::string note_of(const sg::PaperCar& car) {
     return car.tracks.empty() ? std::string(what) : trf("%s, tracks %s", what, car.tracks.c_str());
 }
 
-// Where it goes: the station with its ЕСР code before it, where the route's author has given one.
+// Where it goes: the station with its code before it (signalling/station_codes.hpp).
 std::string station_of(const sg::PaperCar& car) {
     return car.station_code.empty() || car.destination.empty() ? car.destination : car.station_code + " " + car.destination;
 }
@@ -98,7 +98,7 @@ struct Sum {
     bool load_known = true, gross_known = true;
     void add(const sg::PaperCar& car) {
         ++cars;
-        if (car.load_kg > 0) ++loaded;
+        if (car.load_kg > 0 || (car.load_kg < 0 && car.state == sg::car_loaded)) ++loaded;
         if (car.load_kg == 0) ++empty;
         if (car.load_kg >= 0) load += car.load_kg;
         else if (car.kind != "passenger" && car.kind != "motor") load_known = false;
@@ -113,7 +113,7 @@ struct Sum {
     [[nodiscard]] std::string gross_text() const { return text(gross, gross_known); }
 };
 
-constexpr std::array<const char*, sg::car_fields> field_words{"destination", "consignee", "oversize", "dangerous", "note", "cargo"};
+constexpr std::array<const char*, sg::car_fields> field_words{"destination", "consignee", "oversize", "dangerous", "note", "cargo", "state"};
 
 const char* field_name(const sg::CarField field) {
     switch (field) {
@@ -123,8 +123,18 @@ const char* field_name(const sg::CarField field) {
     case sg::CarField::dangerous: return tr("Dangerous cargo (a car's column)");
     case sg::CarField::note: return tr("Note (a car's column)");
     case sg::CarField::cargo: return tr("Cargo (a car's column)");
+    case sg::CarField::state: return tr("State (a car's column)");
     }
     return "";
+}
+
+// A car's state as it is written (CarField::state), and as the sheet has it.
+std::string state_name(const std::string_view state) {
+    return state == sg::car_loaded ? std::string(tr("loaded (a car's state)")) : state == sg::car_empty ? std::string(tr("empty (a car's state)")) : dash;
+}
+std::string state_of(const sg::PaperCar& car) {
+    if (car.traction) return dash;
+    return state_name(car.load_kg > 0 ? sg::car_loaded : car.load_kg == 0 ? sg::car_empty : std::string_view(car.state));
 }
 
 } // namespace
@@ -172,12 +182,12 @@ void GraphDesk::draw_consist(const TrainSheet& s) {
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(tr("Formed at (a train card's column)"));
     ImGui::SameLine();
-    if (station_input("##from", p.from, letter * 11.0f, in, entered)) p.ends_changed = true;
+    if (station_input("##from", p.from, letter * 11.0f, in, client_.station_codes, entered)) p.ends_changed = true;
     beside(ImGui::CalcTextSize(tr("Bound for (a train card's column)")).x + letter * 14.0f);
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(tr("Bound for (a train card's column)"));
     ImGui::SameLine();
-    if (station_input("##to", p.to, letter * 11.0f, in, entered)) p.ends_changed = true;
+    if (station_input("##to", p.to, letter * 11.0f, in, client_.station_codes, entered)) p.ends_changed = true;
     beside(button_width(tr("Write it down")));
     ImGui::BeginDisabled(!p.ends_changed);
     if (ImGui::Button((std::string(tr("Write it down")) + "##ends").c_str()) || (entered && p.ends_changed)) {
@@ -204,6 +214,16 @@ void GraphDesk::draw_consist(const TrainSheet& s) {
         table.rows.push_back({car.traction ? dash : std::to_string(++number), car.number.empty() && car.traction ? or_dash(car.name) : or_dash(car.number), or_dash(kind_name(car.kind)),
                               tonnes_or_dash(car.load_kg), tonnes_or_dash(car.tare_kg), or_dash(station_of(car)), or_dash(car.code), or_dash(cargo_of(car)), or_dash(car.consignee),
                               or_dash(car.oversize), !car.danger.empty() ? car.danger : car.dangerous ? std::string(tr("yes (dangerous cargo)")) : dash, note_of(car)});
+    if (consist->cards) { // a server of 0.82.1 or older knows neither
+        table.titles.insert(table.titles.begin() + 3, field_name(sg::CarField::state));
+        table.titles.push_back(tr("Run, km (a car's column)"));
+        for (std::size_t r = 0; r < table.rows.size(); ++r) {
+            const auto& car = consist->cars[r];
+            table.rows[r].insert(table.rows[r].begin() + 3, state_of(car));
+            table.rows[r].push_back(car.km < 0 ? dash : std::to_string(car.km));
+        }
+        table.right = {0, 4, 5, static_cast<int>(table.titles.size()) - 1};
+    }
     table.marked = [&](const std::size_t r) { return p.marked.contains(consist->cars[r].id); };
     table.click = [&](const std::size_t r) {
         const auto id = consist->cars[r].id;
@@ -256,16 +276,26 @@ void GraphDesk::draw_consist(const TrainSheet& s) {
 
     ImGui::SetNextItemWidth(letter * 13.0f);
     if (ImGui::BeginCombo("##field", field_name(p.field))) {
-        for (std::size_t i = 0; i < sg::car_fields; ++i)
+        for (std::size_t i = 0; i < sg::car_fields; ++i) {
+            if (static_cast<sg::CarField>(i) == sg::CarField::state && !consist->cards) continue;
             if (ImGui::Selectable(field_name(static_cast<sg::CarField>(i)), p.field == static_cast<sg::CarField>(i)) && p.field != static_cast<sg::CarField>(i)) {
                 p.field = static_cast<sg::CarField>(i);
                 p.text.fill('\0');
             }
+        }
         ImGui::EndCombo();
     }
     beside(letter * 18.0f);
     entered = false;
-    if (p.field == sg::CarField::destination) (void)station_input("##value", p.text, letter * 16.0f, in, entered);
+    if (p.field == sg::CarField::destination) (void)station_input("##value", p.text, letter * 16.0f, in, client_.station_codes, entered);
+    else if (p.field == sg::CarField::state) {
+        ImGui::SetNextItemWidth(letter * 16.0f);
+        if (ImGui::BeginCombo("##value", state_name(p.text.data()).c_str())) {
+            for (const auto state : {sg::car_loaded, sg::car_empty, std::string_view{}})
+                if (ImGui::Selectable(state_name(state).c_str(), state == p.text.data())) put(p.text, std::string(state));
+            ImGui::EndCombo();
+        }
+    }
     else {
         ImGui::SetNextItemWidth(letter * 16.0f);
         entered = ImGui::InputText("##value", p.text.data(), p.text.size(), ImGuiInputTextFlags_EnterReturnsTrue);
@@ -547,7 +577,7 @@ bool GraphDesk::perform_papers(const std::string& action) {
             for (const auto& l : consist->locos) depot.ids.push_back(l.id);
         ask(std::move(depot));
     } else if (const auto field = std::find(field_words.begin(), field_words.end(), word); field != field_words.end()) {
-        // graph.paper.<destination, consignee, oversize, dangerous, note or cargo>:<words>, for the cars marked; a cargo's code is its cargo
+        // graph.paper.<destination, consignee, oversize, dangerous, note, cargo or state>:<words>, for the cars marked; a cargo's code is its cargo
         papers_.train = facts->id;
         write_cars(static_cast<sg::CarField>(field - field_words.begin()), rest);
     } else if (word == "find") {

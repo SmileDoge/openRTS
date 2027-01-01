@@ -24,6 +24,7 @@
 #include <openrts/tape/journal.hpp>
 #include <bit>
 #include <openrts/net/placement.hpp>
+#include <openrts/net/wagon_number.hpp>
 #include <openrts/net/world.hpp>
 #include <openrts/core/profile.hpp>
 
@@ -4799,6 +4800,24 @@ void TrainView::number_cars(Unit& unit) {
     for (auto& car : unit.cars) car.number = (train << 18) | (car.uid & 0x3FFu);
 }
 
+void TrainView::add_plates(const Car& car, const glm::mat4& transform, const glm::vec3& eye) {
+    if (!wagon_plates_on_ || car.stand_in || !car.definition) return;
+    const auto number = wagon_numbers_.find(car.key);
+    if (number == wagon_numbers_.end()) return;
+    if (glm::distance(glm::vec3{transform[3]}, eye) > wagon_plate_range + car.definition->length) return;
+    if (!wagon_plates_) wagon_plates_ = std::make_unique<WagonPlates>(vfs_);
+    const auto* places = wagon_plates_->places(car.shape);
+    if (!places) return;
+    for (const auto& place : *places) {
+        if (!place) continue;
+        const glm::vec3 at{transform * glm::vec4{place->at[0], place->at[1], place->at[2], 1.0f}};
+        const glm::vec3 out{transform * glm::vec4{place->out[0], place->out[1], place->out[2], 0.0f}};
+        const auto towards = eye - at;
+        if (glm::dot(out, towards) <= 0.0f || glm::dot(towards, towards) > wagon_plate_range * wagon_plate_range) continue;
+        add_wagon_plate(plate_vertices_, number->second, *place, transform);
+    }
+}
+
 void TrainView::collect_car_numbers(std::vector<WorldLabel>& labels, const glm::vec3& eye, const float range) const {
     // F7 (RTS 0x408574): the number on both sides of every car body, as
     // 0x45C54C writes it ("AAAA-BBBB-CCCC"), 2.64-2.8 m from the end of the
@@ -5533,6 +5552,10 @@ std::string TrainView::save_game() const {
         // Where its cars go to be worked: car, then the destination (car_works.hpp).
         for (std::size_t k = 0; k < unit.cars.size(); ++k)
             if (const auto line = car_works_.line(unit.cars[k].key); !line.empty()) out << "destination=" << k << ' ' << line << '\n';
+        // The wagons' own numbers.
+        for (std::size_t k = 0; k < unit.cars.size(); ++k)
+            if (const auto own = wagon_numbers_.find(unit.cars[k].key); own != wagon_numbers_.end())
+                out << "wagon=" << k << ' ' << net::wagon_number_text(own->second) << '\n';
         if (unit.activity_id) out << "service=" << unit.activity_id->first << ' ' << unit.activity_id->second << '\n';
         out << "scenario="
             << scenario_line({.traffic = unit.scenario_traffic, .remove_at_end = unit.remove_at_end, .force_removal = unit.force_removal,
@@ -5725,6 +5748,12 @@ std::string TrainView::load_game(const std::string& text, const bool none_allowe
             std::size_t car{};
             std::string line;
             if (fields >> car && std::getline(fields >> std::ws, line)) extra.destinations.emplace_back(car, std::move(line));
+        } else if (key == "wagon") {
+            std::istringstream fields(value);
+            std::size_t car{};
+            std::string number;
+            if (fields >> car >> number)
+                if (const auto own = net::wagon_number_from(number); own != 0) extra.wagons.emplace_back(car, own);
         } else if (key == "service") {
             std::istringstream fields(value);
             std::uint32_t service{}, number{};
@@ -5739,7 +5768,7 @@ std::string TrainView::load_game(const std::string& text, const bool none_allowe
         }
     }
     std::erase_if(trains, [](const PlacedTrain& t) { return t.cars.empty(); });
-    std::erase_if(extras, [](const SavedTrain& e) { return e.first_key == 0 && e.state.empty() && e.cargo.empty() && e.destinations.empty(); });
+    std::erase_if(extras, [](const SavedTrain& e) { return e.first_key == 0 && e.state.empty() && e.cargo.empty() && e.destinations.empty() && e.wagons.empty(); });
     if (trains.empty()) {
         if (!none_allowed) return tr("the save has no trains");
         // The map editor's Stop with no trains at Play: those put on since go.
@@ -6056,6 +6085,7 @@ std::string TrainView::save_placement(const std::string& name) const {
                 out.shoes = std::string(formats::brake_shoe_name(states[i].shoes[0])) + "," + formats::brake_shoe_name(states[i].shoes[1]);
                 if (car.cargo) out.cargo = net::placement_cargo(car.cargo->kept());
                 out.destination = car_works_.line(car.key);
+                if (const auto own = wagon_numbers_.find(car.key); own != wagon_numbers_.end()) out.wagon = own->second;
                 train.cars.push_back(std::move(out));
                 ++cars;
             }
@@ -6103,6 +6133,7 @@ std::string TrainView::preview_placement(const std::filesystem::path& file) {
         std::vector<formats::ConsistEntry> entries;
         std::vector<net::ByteView> loads; // by entries: the "cargo" line of each
         std::vector<std::string> destinations; // and its "destination"
+        std::vector<std::uint32_t> wagons;     // and its "number"
         for (std::size_t i = 0; i < read.cars.size(); ++i) {
             const auto& car = read.cars[i];
             const auto path = net::to_utf8(car.file);
@@ -6126,6 +6157,7 @@ std::string TrainView::preview_placement(const std::filesystem::path& file) {
             entries.push_back(std::move(entry));
             loads.push_back(car.cargo);
             destinations.push_back(car.destination);
+            wagons.push_back(car.wagon);
         }
         auto label = net::to_utf8(read.name);
         if (label.empty()) label = read.number ? "№" + std::to_string(read.number) : std::string(tr("train"));
@@ -6140,6 +6172,8 @@ std::string TrainView::preview_placement(const std::filesystem::path& file) {
             if (auto kept = net::placement_loads(loads[i])) unit.cars[i].restore_cargo(std::move(*kept));
         for (std::size_t i = 0; i < unit.cars.size() && i < destinations.size(); ++i)
             if (!destinations[i].empty()) preview_destinations_.emplace_back(unit.cars[i].key, destinations[i]);
+        for (std::size_t i = 0; i < unit.cars.size() && i < wagons.size(); ++i)
+            if (wagons[i] != 0) wagon_numbers_[unit.cars[i].key] = wagons[i];
         if (!unit.train->place(*network_, read.node, read.offset, read.forward, &error)) {
             std::cout << trf("placement: %s: %s", label.c_str(), error.c_str()) << std::endl;
             ++missing;
@@ -6409,6 +6443,8 @@ void TrainView::apply_saved_game() {
         }
         for (const auto& [car, line] : saved.destinations)
             if (car < unit.cars.size()) car_works_.restore(unit.cars[car].key, line);
+        for (const auto& [car, number] : saved.wagons)
+            if (car < unit.cars.size()) wagon_numbers_[unit.cars[car].key] = number;
         unit.settle();
     }
     pending_game_.clear();
@@ -8984,7 +9020,10 @@ void TrainView::draw_hud() {
                 if (ImGui::BeginPopup("##f5_car_pick")) {
                     if (f5_car_pick_) {
                         const auto [train_id, index] = *f5_car_pick_;
-                        ImGui::TextDisabled("%s", trf("car %zu", index + 1).c_str());
+                        const auto* in_train = find_unit(train_id);
+                        const auto own = in_train && index < in_train->cars.size() ? wagon_numbers_.find(in_train->cars[index].key) : wagon_numbers_.end();
+                        if (own == wagon_numbers_.end()) ImGui::TextDisabled("%s", trf("car %zu", index + 1).c_str());
+                        else ImGui::TextDisabled("%s", trf("car %zu, No. %s", index + 1, net::wagon_number_text(own->second).c_str()).c_str());
                         const auto open = [&](const bool coupling, const bool front) {
                             car_menu_ = CarMenu{.coupling = coupling, .train = train_id, .car = index, .front = front, .remote = true};
                             last_car_menu_ = car_menu_;
@@ -17325,6 +17364,7 @@ void TrainView::submit(renderer::ModelRenderer& renderer, renderer::ModelLibrary
         screen_planes_.clear();
         scene_displays_.clear();
         drawn_cars_.clear();
+        plate_vertices_.clear();
         mirror_cars_.clear();
         cab_mirror_poses_.clear();
         cab_within_outside_ = false;
@@ -17515,6 +17555,7 @@ void TrainView::submit(renderer::ModelRenderer& renderer, renderer::ModelLibrary
         if (model && !second) {
             const auto box = model->bounds();
             drawn_cars_.push_back({.key = car.key, .transform = transform, .low = box.min, .high = box.max});
+            add_plates(car, transform, view.eye);
             if (mirrors) mirror_cars_.push_back({static_cast<std::size_t>(&unit - units_.data()), i, car.key});
         }
         const auto* inside = engineer_here ? engineer_cab() : nullptr;

@@ -27,6 +27,7 @@ add_library(openrts_assets STATIC
     src/tail_disc.cpp
     src/terrain_holes.cpp
     src/terrain_tile.cpp
+    src/wagon_plate.cpp
     src/world_scene.cpp
     src/texture.cpp)
 openrts_configure_target(openrts_assets)

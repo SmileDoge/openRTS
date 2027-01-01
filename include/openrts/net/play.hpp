@@ -605,6 +605,9 @@ struct ConsoleCar {
     // none, which win over the blocks.
     std::vector<ConsoleFreight> freight;
     Bytes cargo;
+    // The wagon's own number a placement kept (net/wagon_number.hpp), 0 none;
+    // on the wire only with `numbers`, below.
+    std::uint32_t wagon{};
 };
 struct ConsolePlace {
     std::u16string consist;  // its name, for the log
@@ -628,8 +631,10 @@ struct ConsolePlace {
 // `loads`: each car's loads after the notes (ConsoleCar::freight, cargo).
 // Only to a server of protocol v2 revision 5 (v2::place_loads_revision): an
 // older one drops a place with anything after its notes. Without them the
-// bytes are as before.
-[[nodiscard]] Bytes encode_console_place(const ConsolePlace& place, bool loads = false);
+// bytes are as before. `numbers`: the wagons' own after the loads
+// (ConsoleCar::wagon), which go with them then, the same way from revision 9
+// (v2::wagon_numbers_revision).
+[[nodiscard]] Bytes encode_console_place(const ConsolePlace& place, bool loads = false, bool numbers = false);
 
 // 0x45FA openrts_weather (openRTS's own, 2026-11-21): the game's weather, as
 // the server sets it while it runs. `dynamic` 0: `weather` stands (0 clear,

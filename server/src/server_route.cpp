@@ -28,6 +28,7 @@
 #include <openrts/simulation/pneumatic_devices.hpp>
 #include <openrts/simulation/track_traveller.hpp>
 #include <openrts/ui/cargo_text.hpp>
+#include <openrts/simulation/electronic_map.hpp>
 #include <openrts/ui/text.hpp>
 
 namespace openrts::server {
@@ -427,6 +428,38 @@ std::filesystem::path ServerRoute::industry_folder() const {
     return data_ / "server" / std::filesystem::path(net::from_utf8(folder_)) / "industry";
 }
 
+std::filesystem::path ServerRoute::cars_file() const {
+    return data_ / "server" / std::filesystem::path(net::from_utf8(folder_)) / "cars.json5";
+}
+
+std::string ServerRoute::track_place(const std::uint32_t node, const double offset) {
+    if (!track_places_) {
+        auto& places = track_places_.emplace();
+        const simulation::ElectronicMap map(network(), route_database(), {}, &station_routes_);
+        for (const auto& track : map.tracks())
+            for (const auto& span : track.spans) places[span.node].push_back({span.from, span.to, trf("%s, track %s", track.station.c_str(), track.name.c_str())});
+        // The named sidings whose two ends lie on one node; not the labels that are marks ("%3 ...").
+        const auto& items = network().database().items;
+        for (std::uint32_t n = 0; n <= network().node_count(); ++n) {
+            const auto* vector_node = network().node(n);
+            if (!vector_node || vector_node->kind != formats::TrackNodeKind::vector) continue;
+            for (const auto& entry : vector_node->items) {
+                if (entry.item >= items.size()) continue;
+                const auto& item = items[entry.item];
+                if (item.kind != formats::TrackItemKind::siding || item.name.empty() || item.name[0] == '%' || item.linked <= entry.item) continue;
+                for (const auto& other : vector_node->items)
+                    if (other.item == item.linked)
+                        places[vector_node->index].push_back({(std::min)(entry.offset, other.offset), (std::max)(entry.offset, other.offset), item.name});
+            }
+        }
+    }
+    const auto here = track_places_->find(node);
+    if (here == track_places_->end()) return {};
+    for (const auto& place : here->second)
+        if (offset >= place.from && offset <= place.to) return place.name;
+    return {};
+}
+
 industry::WorksStocks ServerRoute::works(std::vector<std::string>* problems) const {
     if (!industries_ || works_plan_.works.empty()) return {};
     return industry::WorksStocks(industry::set_up_works(works_plan_, *industries_, problems));
@@ -708,6 +741,14 @@ ConsistTrain ServerRoute::cars(const std::vector<formats::ConsistEntry>& entries
             out.error = file + ": " + definition->error;
             out.cars.clear();
             return out;
+        }
+        if (!entry.engine) {
+            const auto [folder, first] = engine_folders_.try_emplace(lower(entry.folder), false);
+            if (first) {
+                const auto path = formats::wagon_path(entry.folder, entry.name, false).parent();
+                for (const auto& beside : vfs_.list(path)) folder->second = folder->second || (!beside.directory && lower(beside.path.extension()) == ".eng");
+            }
+            definition->engine_beside = folder->second;
         }
         const float handbrake = entry.handbrake ? std::clamp(*entry.handbrake / 100.0f, 0.0f, 1.0f) : 0.0f;
         out.cars.push_back({.definition = definition.get(), .flipped = entry.flipped, .handbrake = handbrake});

@@ -31,6 +31,7 @@ struct RemoteLink::Impl {
     std::uint32_t me = 0;
     std::string my_name;
     bool trainer_open = false;
+    std::map<std::string, std::string> station_codes;
     std::vector<wire::Person> people;
     TrainerState trainer;
     std::vector<LineTrain> trains;
@@ -186,6 +187,7 @@ void RemoteLink::pump() {
             m.me = offer.you;
             m.my_name = std::move(offer.your_name);
             m.trainer_open = offer.trainer;
+            m.station_codes = std::move(offer.station_codes);
             continue;
         }
         if (!m.line) continue;
@@ -289,6 +291,10 @@ std::uint32_t RemoteLink::me() const {
 
 const std::string& RemoteLink::my_name() const {
     return impl_->my_name;
+}
+
+const std::map<std::string, std::string>& RemoteLink::station_codes() const {
+    return impl_->station_codes;
 }
 
 bool RemoteLink::trainer_open() const {

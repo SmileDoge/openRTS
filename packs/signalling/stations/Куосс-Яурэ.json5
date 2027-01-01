@@ -1,0 +1,15 @@
+// The stations' codes of Куосс-Яурэ (include/openrts/signalling/station_codes.hpp): `own` are openRTS's, made up, not the
+// railway's: 20 is this map, the last two figures the station's place from the line's beginning. A new station gets the
+// next free one; a code once given is not changed: it is in the train papers.
+{
+  own: {
+    "Кятковара": "2001",
+    "Саримяги": "2002",
+    "Разъезд 53км": "2003",
+    "Хирватсари": "2004",
+    "Питкакоски": "2005",
+    "Лапинярви": "2006",
+    "Талвилампи": "2007",
+    "Логикоски": "2008",
+  },
+}

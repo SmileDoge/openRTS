@@ -3161,6 +3161,8 @@ struct Workplace::Impl {
         const bool tells = remote && on_line && line && !line->route.empty() && client->hello().knows(8);
         if (tells && !client->ask_papers) client->ask_papers = [this](const sg::PapersAsk& ask) { if (remote) remote->ask_papers(ask); };
         else if (!tells) client->ask_papers = nullptr;
+        if (tells) client->station_codes = remote->station_codes();
+        else client->station_codes.clear();
         if (remote)
             for (auto& consist : remote->take_papers()) client->take(std::move(consist));
         std::vector<dispatch::TrainFacts> facts;

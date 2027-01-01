@@ -47,6 +47,7 @@ add_library(openrts_viewer_core STATIC
     src/console_bell.cpp
     src/radio_call.cpp
     src/speed_post_view.cpp
+    src/wagon_plates.cpp
     src/signal_view.cpp
     src/missing_models.cpp
     src/track_control.cpp

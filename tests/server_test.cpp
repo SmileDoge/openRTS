@@ -46,6 +46,7 @@
 #include <openrts/net/play.hpp>
 #include <openrts/net/snapshot.hpp>
 #include <openrts/net/voice.hpp>
+#include <openrts/net/wagon_number.hpp>
 #include <openrts/net/world.hpp>
 #include <openrts/server/console.hpp>
 #include <openrts/server/forms.hpp>
@@ -1091,6 +1092,16 @@ void game() {
             auto many = loaded;
             many.cars[1].freight.assign(net::console_freight_most + 1, net::ConsoleFreight{.cargo_type = "coal", .mass = 1.0f});
             check(!net::decode_console_place(net::encode_console_place(many, true)), "console_place with too many blocks for a car: no place");
+        }
+        {
+            // The wagons' own numbers after the loads (revision 9): an older server is sent none.
+            auto numbered = loaded;
+            numbered.cars[1].wagon = 61234567;
+            check(net::encode_console_place(numbered, true) == with_loads, "console_place to a server of revision 8: no numbers");
+            const auto with_numbers = net::encode_console_place(numbered, true, true);
+            const auto read = net::decode_console_place(with_numbers);
+            check(read && read->cars.size() == 2 && read->cars[0].wagon == 0 && read->cars[1].wagon == 61234567 && read->cars[1].freight == loaded.cars[1].freight, "console_place with them");
+            check(!net::decode_console_place(net::Bytes(with_numbers.begin(), with_numbers.end() - 1)), "console_place's numbers cut short: no place");
         }
         std::size_t placed = 0;
         std::optional<net::ConsolePlace> last;
@@ -6005,9 +6016,87 @@ void session(const std::filesystem::path& root) {
         const auto loaded = s->command("placement load сгенерировано", quit);
         check(s->game().standing_trains().size() == generated_count, "the generated placement saved and loaded: " + loaded);
         (void)s->command("placement clear", quit);
+
+        // The wagons' own numbers and the cars' index (car_cards.hpp): an old placement, without them, gets them into
+        // its file as it is put, the same each time; the server started again with --continue has the cars with
+        // everything known of them.
+        const auto rakes = s->command("generate 3 freight length 50-400 seed 5", quit);
+        (void)s->command("placement save вагоны", quit);
+        (void)s->command("placement clear", quit);
+        auto was = placement_text(s->route(), "вагоны").value_or("");
+        std::string plain;
+        for (std::istringstream in(was); std::getline(in, was);)
+            if (!was.starts_with("number ")) plain += was + "\n";
+        {
+            std::ofstream out(s->route().placements_folder() / std::filesystem::path(u8"старая.placement"), std::ios::binary);
+            out << plain;
+        }
+        const auto numbers_here = [&] {
+            std::vector<std::uint32_t> out;
+            for (const auto& t : s->game().trains())
+                for (const auto n : s->game().wagon_numbers(t.id))
+                    if (n != 0) out.push_back(n);
+            std::sort(out.begin(), out.end());
+            return out;
+        };
+        const auto old_put = s->command("placement load старая", quit);
+        const auto given = numbers_here();
+        const auto numbered = placement_text(s->route(), "старая").value_or("");
+        std::size_t lines_with = 0;
+        std::string rest;
+        for (std::istringstream in(numbered); std::getline(in, was);) {
+            if (was.starts_with("number ")) ++lines_with;
+            else rest += was + "\n";
+        }
+        check(!given.empty() && std::set<std::uint32_t>(given.begin(), given.end()).size() == given.size() && lines_with == given.size() && rest == plain,
+              "an old placement: its wagons have numbers, written into it and nothing else changed (" + std::to_string(given.size()) + ", " + std::to_string(lines_with) + "): " + old_put + "\n" + rakes);
+        if (given.empty()) return;
+        (void)s->command("placement clear", quit);
+        check(s->game().cards().find(given.front()) != nullptr, "a car taken off the map stays in the index");
+        (void)s->command("placement load старая", quit);
+        check(numbers_here() == given && placement_text(s->route(), "старая").value_or("") == numbered, "put again: the same cars");
+        const auto in_index = s->game().cards().cards().size();
+        (void)s->command("placement load старая", quit); // over themselves: refused, no car made
+        check(numbers_here() == given && s->game().cards().cards().size() == in_index, "what is not put makes no cars");
+        s->game().cards().write(given.front(), "destination", "Каневская");
+        s->game().cards().ran(given.front(), 2500.0);
+        const auto its = net::wagon_number_text(given.front());
+        check(s->command("cars " + its, quit).find("destination: Каневская") != std::string::npos && s->command("cars", quit).find(std::to_string(in_index)) != std::string::npos &&
+                  server::is_error_answer(s->command("cars 1", quit)),
+              "the console's cars: " + s->command("cars " + its, quit));
+        (void)s->command("quit", quit);
+        check(quit, "quit stops a session's console");
+        s.reset();
+        const auto index = std::filesystem::path(data) / "server" / "Kuban_RTS" / "cars.json5";
+        check(std::filesystem::exists(index), "the index is written at the stop");
+
+        quit = false;
+        lines.clear();
+        s = server::ServerSession::start({.root = root, .route = "Kuban_RTS", .data = data, .port = 0, .local = true, .continue_last = true}, error, lines);
+        check(s != nullptr, "the server started again: " + error);
+        if (s) {
+            check(numbers_here() == given, "--continue: the last session's cars are on the track, by their numbers");
+            const auto* card = s->game().cards().find(given.front());
+            check(card && card->metres >= 2500.0 && s->game().cards().word(given.front(), "destination") == "Каневская" && s->game().cards().cards().size() == in_index,
+                  "what was written of a car and how far it has run are there");
+        }
+        s.reset();
+        // A damaged index is put aside, and what is whole in it taken.
+        std::string whole;
+        {
+            std::ifstream in(index, std::ios::binary);
+            whole.assign(std::istreambuf_iterator<char>(in), {});
+        }
+        {
+            std::ofstream out(index, std::ios::binary | std::ios::trunc);
+            out << whole.substr(0, whole.size() - 40);
+        }
+        lines.clear();
+        s = server::ServerSession::start({.root = root, .route = "Kuban_RTS", .data = data, .port = 0, .local = true}, error, lines);
+        std::size_t aside = 0;
+        for (const auto& entry : std::filesystem::directory_iterator(index.parent_path())) aside += entry.path().filename().string().starts_with("cars-broken-") ? 1 : 0;
+        check(s && aside == 1 && s->game().cards().cards().size() + 1 >= in_index && s->game().trains().empty(), "a damaged index: put aside, its whole lines taken, and by default no trains");
     }
-    (void)s->command("quit", quit);
-    check(quit, "quit stops a session's console");
     s.reset();
     std::error_code fs_error;
     std::filesystem::remove_all(data, fs_error);
@@ -6298,6 +6387,126 @@ void car_identity() {
     for (const auto id : game.car_ids(game.trains().front().id))
         for (const auto old : joined) reused = reused || id == old || id.value <= before;
     check(!reused, "ids: a new train's cars never take an old id");
+}
+
+// The wagons' own numbers (car_cards.hpp) through a coupling, a cut and a train taken off the track, and how far
+// each car has run.
+void wagon_numbers() {
+    auto network = simulation::straight_test_track(2000.0);
+    auto car = car_definition();
+    car.kind = formats::WagonKind::freight;
+    auto loco = car_definition();
+    loco.engine.emplace();
+    Recorder rec;
+    server::ServerOptions options;
+    options.route_id = "testroute";
+    server::GameServer game(rec, options, *network, nullptr);
+    std::string error;
+    double now = 0.0;
+    game.tick(now);
+    auto first = new_train(car, 1, 500.0, 101);
+    first.records[0].wagon = 61234567;
+    check(game.add_train(std::move(first), error) == 1u && game.add_train(new_train(car, 1, 460.0, 102), error) == 2u, "numbers: two trains: " + error);
+    const auto a = game.wagon_numbers(1), b = game.wagon_numbers(2);
+    check(a.size() == 2 && b.size() == 2 && a[0] == 61234567 && std::set<std::uint32_t>{a[0], a[1], b[0], b[1]}.size() == 4 && net::wagon_number_ok(a[1]) && game.cards().cards().size() == 4,
+          "numbers: the placement's kept, the others new, no two the same");
+
+    // Alice drives the first one 300 m, then it is coupled to the second: its cars have run, the other's not.
+    game.connected(1, "127.0.0.1:1");
+    game.received(1, P(Package::login), login(u"Alice"));
+    take_reply(rec, 1);
+    game.received(1, P(Package::openrts_hello), net::encode_openrts_hello());
+    game.received(1, P(Package::snapshot), {});
+    check(game.assign(1, "Alice", error), "numbers: Alice drives it: " + error);
+    simulation::Train ghost({{.definition = &car}, {.definition = &car}});
+    std::string why;
+    check(ghost.place(*network, 1, 500.0, true, &why), "numbers: a place: " + why);
+    auto pos = net::position_of(ghost);
+    if (!pos) return check(false, "numbers: a position");
+    pos->speed = 10.0f;
+    for (int step = 0; step < 60; ++step) {
+        if (step % 2 == 0) game.received(1, P(Package::train_pos), net::encode_train_pos(1, *pos));
+        game.tick(now += 0.5);
+    }
+    game.received(1, P(Package::train_stands), net::encode_train_id(1));
+    game.tick(now += 0.5);
+    check(game.couple(1, 2, error), "numbers: coupled: " + error);
+    const auto metres = [&](const std::uint32_t n) { return game.cards().find(n) ? game.cards().find(n)->metres : -1.0; };
+    game.look_at_cards();
+    check(std::abs(metres(a[0]) - 300.0) < 6.0 && metres(a[0]) == metres(a[1]) && metres(b[0]) == 0.0, "numbers: each car has its own run (" + std::to_string(metres(a[0])) + ")");
+    std::uint32_t whole = 0;
+    for (const auto& t : game.trains()) whole = t.id;
+    const auto joined = game.wagon_numbers(whole);
+    check(joined.size() == 4 && std::set<std::uint32_t>(joined.begin(), joined.end()) == std::set<std::uint32_t>{a[0], a[1], b[0], b[1]}, "numbers: coupled, each its own");
+    check(game.cut(whole, 1, error), "numbers: cut: " + error);
+    std::vector<std::uint32_t> parts;
+    for (const auto& t : game.trains())
+        for (const auto n : game.wagon_numbers(t.id)) parts.push_back(n);
+    std::sort(parts.begin(), parts.end());
+    auto sorted = joined;
+    std::sort(sorted.begin(), sorted.end());
+    check(game.trains().size() == 2 && game.wagon_numbers(whole) == std::vector<std::uint32_t>{joined[0]} && parts == sorted, "numbers: cut, each its own still");
+    game.cards().write(joined[3], "note", "в голову");
+    for (const auto& t : game.trains()) (void)game.remove_train(t.id, error);
+    check(game.trains().empty() && game.cards().cards().size() == 4 && game.cards().word(joined[3], "note") == "в голову" && game.cards().find(joined[3])->node == 1,
+          "numbers: off the map, in the index still, with where they were seen last");
+
+    // A locomotive has none.
+    auto engine = new_train(loco, 1, 900.0, 103);
+    const auto id = game.add_train(std::move(engine), error);
+    check(id && game.wagon_numbers(*id) == std::vector<std::uint32_t>{0, 0} && game.cards().cards().size() == 4, "numbers: a locomotive has none: " + error);
+}
+
+// The players are told them, for the plates on the wagons (protocol v2, revision 9): who comes in every one, the
+// others what changed; one of revision 8 nothing.
+void wagon_numbers_told() {
+    namespace v2 = net::v2;
+    auto network = simulation::straight_test_track(2000.0);
+    auto car = car_definition();
+    car.kind = formats::WagonKind::freight;
+    Recorder rec;
+    server::ServerOptions options;
+    options.route_id = "testroute";
+    server::GameServer game(rec, options, *network, nullptr);
+    std::string error;
+    double now = 0.0;
+    game.tick(now);
+    check(game.add_train(new_train(car, 1, 500.0, 101), error).has_value(), "numbers told: a train: " + error);
+    game.tick(now += 1.5);
+    const auto join = [&](const server::ConnectionId c, const std::string& nick, const std::uint32_t newest) {
+        game.connected(c, "127.0.0.1:" + std::to_string(c));
+        game.received_message(c, static_cast<std::uint32_t>(v2::MessageType::hello), v2::encode(v2::Hello{.oldest = 1, .newest = newest, .program = "test", .nick = nick}));
+        game.received(c, P(Package::openrts_hello), net::encode_openrts_hello(net::openrts_player_features));
+        game.received(c, P(Package::snapshot), {});
+        game.tick(now += 0.25);
+    };
+    const auto told = [&](const server::ConnectionId c) {
+        std::vector<v2::WagonNumbers> out;
+        for (const auto& m : rec.messages[c])
+            if (m.type == static_cast<std::uint32_t>(v2::MessageType::wagon_numbers))
+                if (auto read = v2::decode_wagon_numbers(m.body)) out.push_back(std::move(*read));
+        rec.messages[c].clear();
+        return out;
+    };
+    join(1, "Ann", v2::revision);
+    join(2, "Bob", 8);
+    const auto ids = game.car_numbers(1);
+    const auto numbers = game.wagon_numbers(1);
+    auto got = told(1);
+    check(got.size() == 1 && got[0].whole && got[0].cars.size() == 2 && ids.size() == 2 && v2::value(got[0].cars[0].car) == ids[0] &&
+              got[0].cars[0].number == numbers[0] && got[0].cars[1].number == numbers[1],
+          "numbers told: Ann has the train's with the world");
+    game.tick(now += 1.5);
+    check(told(1).empty(), "numbers told: nothing new, nothing told");
+    check(game.add_train(new_train(car, 1, 300.0, 102), error).has_value(), "numbers told: another train: " + error);
+    game.tick(now += 1.5);
+    got = told(1);
+    check(got.size() == 1 && !got[0].whole && got[0].cars.size() == 2 && got[0].cars[0].number == game.wagon_numbers(2)[0], "numbers told: the new train's alone");
+    (void)game.remove_train(2, error);
+    game.tick(now += 1.5);
+    got = told(1);
+    check(got.size() == 1 && got[0].cars.size() == 2 && got[0].cars[0].number == 0 && got[0].cars[1].number == 0, "numbers told: those gone");
+    check(told(2).empty(), "numbers told: Bob of revision 8: not told");
 }
 
 // The other way round (testers 2026-12-07, a double traction cut): the part
@@ -9792,6 +10001,8 @@ int main(int argc, char** argv) {
     owners();
     fast_positions();
     car_identity();
+    wagon_numbers();
+    wagon_numbers_told();
     car_data_on_server();
     station_segments();
     segment_waits();

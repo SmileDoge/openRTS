@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <array>
+#include <map>
 #include <string>
 
 #include <imgui.h>
@@ -31,17 +32,30 @@ template <std::size_t N> void put(std::array<char, N>& to, const std::string& te
     to[n] = '\0';
 }
 
-// Words of the dispatcher's own, or the name of a station of the line from the list beside. True: changed.
-template <std::size_t N> bool station_input(const char* id, std::array<char, N>& text, const float width, const signalling::Infrastructure& in, bool& entered) {
+// Words of the dispatcher's own, or the name of a station of the line from the list beside, its code before it
+// (`codes`, by the names); a code typed is that station's name. True: changed.
+template <std::size_t N>
+bool station_input(const char* id, std::array<char, N>& text, const float width, const signalling::Infrastructure& in, const std::map<std::string, std::string>& codes, bool& entered) {
     ImGui::PushID(id);
     // A long name is seen whole.
     ImGui::SetNextItemWidth(std::clamp(ImGui::CalcTextSize(text.data()).x + ImGui::GetStyle().FramePadding.x * 2.0f + 2.0f, width, width * 2.0f));
     const std::string was = text.data();
     if (ImGui::InputText("##text", text.data(), text.size(), ImGuiInputTextFlags_EnterReturnsTrue)) entered = true;
+    if (!ImGui::IsItemActive())
+        for (const auto& [name, code] : codes)
+            if (code == text.data()) {
+                put(text, name);
+                break;
+            }
     ImGui::SameLine(0.0f, 0.0f);
     if (ImGui::BeginCombo("##stations", "", ImGuiComboFlags_NoPreview | ImGuiComboFlags_HeightLarge)) {
-        for (const auto& station : in.stations)
-            if (ImGui::Selectable(station.name.c_str(), station.name == text.data())) put(text, station.name);
+        for (std::size_t i = 0; i < in.stations.size(); ++i) {
+            const auto& name = in.stations[i].name;
+            const auto code = codes.find(name);
+            ImGui::PushID(static_cast<int>(i));
+            if (ImGui::Selectable((code == codes.end() ? name : code->second + "  " + name).c_str(), name == text.data())) put(text, name);
+            ImGui::PopID();
+        }
         ImGui::EndCombo();
     }
     ImGui::PopID();

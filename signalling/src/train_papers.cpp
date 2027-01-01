@@ -21,7 +21,7 @@ using ui::trf;
 namespace {
 
 constexpr std::array<std::string_view, 5> asks{"cars", "locos", "write_cars", "write_ends", "write_depot"};
-constexpr std::array<std::string_view, car_fields> fields{"destination", "consignee", "oversize", "dangerous", "note", "cargo"};
+constexpr std::array<std::string_view, car_fields> fields{"destination", "consignee", "oversize", "dangerous", "note", "cargo", "state"};
 constexpr std::size_t most_cars = 2000; // of a message: a train has some hundred at most
 
 Value read(const std::string_view text, std::string& error) {
@@ -44,11 +44,13 @@ std::int32_t amount(const Value* v, const std::int64_t least) {
 
 } // namespace
 
+std::string_view car_field_word(const CarField field) noexcept { return fields[static_cast<std::size_t>(field)]; }
+
 CarsLoad cars_load(const std::vector<PaperCar>& cars) {
     CarsLoad out;
     for (const auto& car : cars) {
         if (car.traction || car.kind == "passenger" || car.kind == "motor") continue;
-        ++(car.load_kg > 0 ? out.loaded : car.load_kg == 0 ? out.empty : out.unknown);
+        ++(car.load_kg > 0 || (car.load_kg < 0 && car.state == car_loaded) ? out.loaded : car.load_kg == 0 ? out.empty : out.unknown);
     }
     return out;
 }
@@ -110,6 +112,8 @@ std::string papers_ask_from(const std::string_view text, PapersAsk& out) {
         ask.field = static_cast<CarField>(field - fields.begin());
     }
     ask.text = car_text(canon::string(v.find("text")));
+    if (ask.what == PapersAsk::What::write_cars && ask.field == CarField::state && !ask.text.empty() && ask.text != car_loaded && ask.text != car_empty)
+        return "sig_papers: loaded or empty?";
     if (auto code = canon::string(v.find("code")); code.size() == 6 && code.find_first_not_of("0123456789") == std::string::npos) ask.code = std::move(code);
     ask.from = car_text(canon::string(v.find("from")));
     ask.to = car_text(canon::string(v.find("to")));
@@ -135,6 +139,7 @@ std::string papers_text(const TrainPapers& c) {
     if (!c.number.empty()) canon::put(v, "number", canon::text(c.number));
     if (!c.from_code.empty()) canon::put(v, "from_code", canon::text(c.from_code));
     if (!c.to_code.empty()) canon::put(v, "to_code", canon::text(c.to_code));
+    if (c.cards) canon::put(v, "cards", canon::boolean(true));
     Value rows = canon::array();
     if (c.part == TrainPapers::Part::cars) {
         for (const auto& car : c.cars) {
@@ -155,10 +160,14 @@ std::string papers_text(const TrainPapers& c) {
                          canon::text(car.danger),
                          canon::text(car.note)};
             // An older console passes them over.
-            const bool whole_too = car.whole_kg >= 0;
+            const bool card_too = car.km >= 0 || !car.state.empty(), whole_too = card_too || car.whole_kg >= 0;
             if (!car.code.empty() || !car.station_code.empty() || whole_too) row.items.push_back(canon::text(car.code));
             if (!car.station_code.empty() || whole_too) row.items.push_back(canon::text(car.station_code));
             if (whole_too) row.items.push_back(canon::number(car.whole_kg));
+            if (card_too) {
+                row.items.push_back(canon::text(car.state));
+                row.items.push_back(canon::number(car.km));
+            }
             rows.items.push_back(std::move(row));
         }
         canon::put(v, "cars", std::move(rows));
@@ -194,6 +203,7 @@ std::string papers_from(const std::string_view text, TrainPapers& out) {
     c.number = canon::string(v.find("number"));
     c.from_code = canon::string(v.find("from_code"));
     c.to_code = canon::string(v.find("to_code"));
+    c.cards = canon::flag(v.find("cards"));
     if (const Value* rows = v.find("cars"); rows && rows->is_array())
         for (std::size_t i = 0; i < rows->items.size() && i < most_cars; ++i) {
             const auto& row = rows->items[i];
@@ -218,7 +228,9 @@ std::string papers_from(const std::string_view text, TrainPapers& out) {
                               .note = word(14),
                               .code = row.items.size() > 15 ? word(15) : std::string(),
                               .station_code = row.items.size() > 16 ? word(16) : std::string(),
-                              .whole_kg = row.items.size() > 17 ? amount(&row.items[17], -1) : -1});
+                              .whole_kg = row.items.size() > 17 ? amount(&row.items[17], -1) : -1,
+                              .state = row.items.size() > 18 ? word(18) : std::string(),
+                              .km = row.items.size() > 19 ? amount(&row.items[19], -1) : -1});
         }
     if (const Value* rows = v.find("locos"); rows && rows->is_array())
         for (std::size_t i = 0; i < rows->items.size() && i < most_cars; ++i) {

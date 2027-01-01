@@ -563,6 +563,7 @@ private:
     // on this game's cars of the trains whose structure is the server's.
     std::map<std::uint32_t, net::v2::WorkPlace> work_places_;
     std::map<std::uint64_t, net::v2::CarDestination> car_destinations_;
+    std::map<std::uint64_t, std::uint32_t> wagon_numbers_; // the wagons' own, as told: by the cars' lasting numbers
     bool car_works_changed_ = false;
     std::map<std::uint32_t, std::vector<std::uint32_t>> crossing_items_; // by the server's number for a crossing
     simulation::CrossingSystem::Commands level_crossings_;

@@ -651,9 +651,40 @@ the server: there is no file of it beside the programs.
 
 Checked by `tests/etsng_test.cpp`: each code, the search, the code of each kind and of each object of openRTS's.
 
-## The stations' ЕСР codes
+## The stations' codes
 
-**openRTS's own** (2026-12-28, the testers' request; for the time being,
+**The directory** (2027-01-01, dispatchers among the testers): every station
+of the server's line has a code, and the consoles show it beside the name:
+in the lists where a station is chosen («1311  Каневская»), in the consist
+list, in a train's index. A code typed where a station is asked for is that
+station. Whose code it is, the first that is there:
+1. the map author's: `esr` in `signalling.json5` (`signalling-file.md`);
+2. a platform's marker, below;
+3. the directory's file for the map, `GLOBAL/OPENRTS/SIGNALLING/STATIONS/
+   <route's folder>.json5`, in openRTS's pack (`packs/signalling/stations`),
+   in the route's or in a mod: `codes`, the railway's own, then `own`,
+   openRTS's;
+4. none of them has it: 9 and three figures made of the station's name, the
+   same in every session.
+
+```
+{
+  codes: { "Берёзово": "523108" },
+  own: { "Сосновка": "1001" },
+}
+```
+- openRTS's own are made up, not the railway's, and the files say so. One
+  rule: four figures as the railway's, the first two of a map (from 10), the
+  last two the station's place from the line's beginning; no two are the same
+  over all the maps. Once given a code is not changed, a new station gets the
+  next free one: it is in the train papers.
+- No installed map's markers have real ones (2027-01-01). A real one added to
+  `codes` goes before `own`.
+
+Checked by `openrts.car_cards`: what is no code and what is another station's
+is left out and told, the made up ones do not meet, the pack's files are whole.
+
+**On a platform's marker** (2026-12-28, the testers' request; for the time being,
 until the editor has a field of its own for it): a station's code is
 written after its name on a platform's marker, in square brackets:
 `Station ( "Берёзово [523108]" )`, four to six figures (1520,
@@ -665,7 +696,8 @@ platform's field "The station".
 - The wagon list shows it before the destination station, «523108
   Берёзово», among the cars and in the sums by destination. The station is
   found by its name, however the dispatcher has written it (case, spaces).
-- No code: what is written stays, a name or a short form.
+- A station that is not on the line, or a server without the interlocking: what
+  is written stays, a name or a short form.
 - One marker of a station is enough; where several have different ones, the
   first in the track database counts.
 - The original RTS does not know the brackets and shows the name whole.

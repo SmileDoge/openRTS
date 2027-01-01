@@ -76,7 +76,12 @@ namespace openrts::net::v2 {
 // And the station radio's channel beside the train radio's (net/voice.hpp, RadioChannel): a
 // client says which it hears (RadioChannels), a talk and a radio call go on
 // one of them; an older peer has the train radio's alone, as before.
-inline constexpr std::uint32_t revision = 8;
+// Revision 9 (2027-01-01): a consist put on the track by its cars has each
+// wagon's own number (net/wagon_number.hpp) after their loads, where a
+// placement kept it; an older server takes nothing after the loads, so it
+// gets none and gives new ones. And the cars' numbers are told to the
+// players (WagonNumbers), for the plates on the wagons.
+inline constexpr std::uint32_t revision = 9;
 inline constexpr std::uint32_t oldest_revision = 1;
 // The revision from which the server alone couples and cuts trains.
 inline constexpr std::uint32_t structure_by_server_revision = 2;
@@ -117,6 +122,9 @@ inline constexpr std::uint32_t player_body_revision = 8;
 inline constexpr double player_body_reach = 2000.0;
 // The revision from which there is the station radio's channel (RadioChannels).
 inline constexpr std::uint32_t station_channel_revision = 8;
+// The revision from which console_place carries its wagons' numbers
+// (net/play.hpp), and the server tells everyone's (WagonNumbers).
+inline constexpr std::uint32_t wagon_numbers_revision = 9;
 
 enum class MessageType : std::uint32_t {
     hello = 1,   // client -> server, first
@@ -181,6 +189,8 @@ enum class MessageType : std::uint32_t {
     player_body = 81,       // both ways
     // Revision 8: which of the radio's channels the client hears.
     radio_channels = 82,    // client -> server
+    // Revision 9: the wagons' own numbers of eight figures.
+    wagon_numbers = 83,     // server -> client
 };
 
 [[nodiscard]] std::string_view message_name(std::uint32_t type) noexcept;
@@ -609,6 +619,19 @@ struct CarDestinations {
     std::vector<CarDestination> cars;
 };
 
+// The wagons' own numbers (net/wagon_number.hpp, revision 9): to a joiner
+// every car's that has one, then those given since and, as 0, those of cars
+// no longer there.
+struct WagonNumberOf {
+    CarId car{};
+    std::uint32_t number{};
+};
+
+struct WagonNumbers {
+    bool whole = false; // all of them: forget what was told before
+    std::vector<WagonNumberOf> cars;
+};
+
 // The level crossings the server's interlocking runs (revision 7): to a
 // joiner all of them, then those that changed. A crossing is known by its
 // items of the track database, which its world objects name; one not among
@@ -820,6 +843,8 @@ struct PlayerAt {
 // None for a place that is not finite or a stance there is not.
 [[nodiscard]] std::optional<PlayerBody> decode_player_body(ByteView body);
 [[nodiscard]] std::optional<CarDestinations> decode_car_destinations(ByteView body);
+[[nodiscard]] Bytes encode(const WagonNumbers& m);
+[[nodiscard]] std::optional<WagonNumbers> decode_wagon_numbers(ByteView body);
 [[nodiscard]] std::optional<LevelCrossings> decode_level_crossings(ByteView body);
 [[nodiscard]] std::optional<RailCodes> decode_rail_codes(ByteView body);
 [[nodiscard]] std::optional<Stores> decode_stores(ByteView body);

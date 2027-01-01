@@ -10,6 +10,7 @@
 
 #include <openrts/net/packages.hpp>
 #include <openrts/net/play.hpp>
+#include <openrts/net/wagon_number.hpp>
 
 namespace openrts::net {
 
@@ -2394,7 +2395,7 @@ void take_console_standing(ConsoleNext& answer, ConsoleNext standing) {
     answer.onward = std::move(standing.onward);
 }
 
-Bytes encode_console_place(const ConsolePlace& p, const bool loads) {
+Bytes encode_console_place(const ConsolePlace& p, const bool loads, const bool numbers) {
     WireWriter w;
     w.text_u32(p.consist);
     w.f32(p.max_velocity);
@@ -2414,7 +2415,7 @@ Bytes encode_console_place(const ConsolePlace& p, const bool loads) {
     w.u16(p.kind);
     w.u8(p.state);
     w.text_u32(p.notes);
-    if (!loads) return w.take();
+    if (!loads && !numbers) return w.take();
     // Revision 5: each car's loads, by car.
     w.u32(static_cast<std::uint32_t>(p.cars.size()));
     for (const auto& car : p.cars) {
@@ -2431,6 +2432,10 @@ Bytes encode_console_place(const ConsolePlace& p, const bool loads) {
         w.u32(static_cast<std::uint32_t>(car.cargo.size()));
         w.bytes(car.cargo);
     }
+    if (!numbers) return w.take();
+    // Revision 9: each wagon's own number, by car; 0 none.
+    w.u32(static_cast<std::uint32_t>(p.cars.size()));
+    for (const auto& car : p.cars) w.u32(car.wagon);
     return w.take();
 }
 
@@ -2571,6 +2576,12 @@ std::optional<ConsolePlace> decode_console_place(const ByteView body) {
                 car.cargo.assign(bytes.begin(), bytes.end());
                 if (!r.ok()) return;
             }
+        }
+        // Revision 9: the wagons' own numbers; for other cars than those above: broken.
+        if (r.ok() && !r.at_end()) {
+            if (r.u32() != p.cars.size()) return r.fail();
+            for (auto& car : p.cars)
+                if (car.wagon = r.u32(); car.wagon >= wagon_number_end) return r.fail();
         }
     });
     if (!ok || p.cars.empty()) return std::nullopt;

@@ -25,6 +25,7 @@
 #include <openrts/ui/text.hpp>
 #include <openrts/formats/signal_config.hpp>
 #include <openrts/net/placement.hpp>
+#include <openrts/net/wagon_number.hpp>
 #include <openrts/net/wire.hpp>
 #include <openrts/server/packet_dump.hpp>
 #ifdef OPENRTS_SERVER_SIGNALLING
@@ -122,6 +123,7 @@ constexpr const char* help_text =
     "  stores [<n> <percent>]         the open stores and how full they are; with a number: store n filled so far\n"
     "  works [<n> <cargo> <t>]        the works, what they make and have in stock; with numbers: so many tonnes of its cargo\n"
     "  works places                   the route's places by the names a works' file calls them\n"
+    "  cars [<number>]                the index of the route's cars; with a wagon's number: what it has of it\n"
     "  destination [<train>]          where the cars go to be loaded and unloaded: the route's places by number, or a train's\n"
     "                                 cars and the places that suit them\n"
     "  destination <train> [car <n>] <place>|none|auto  send the train's cars (or one, from 1) to a place by its number,\n"
@@ -254,6 +256,7 @@ constexpr const char* help_text_ru =
     "  stores [<n> <percent>]         открытые склады и сколько в них груза; с числом: заполнить склад n настолько\n"
     "  works [<n> <груз> <т>]         заводы: что из чего делают и что у них есть; с числами: столько тонн этого груза\n"
     "  works places                   места маршрута под теми именами, какими их называют в файле заводов\n"
+    "  cars [<номер>]                 картотека вагонов маршрута; с номером вагона: что в ней о нём есть\n"
     "  destination [<train>]          куда идут вагоны на погрузку и выгрузку: места маршрута по номерам или вагоны поезда\n"
     "                                 и места, которые им подходят\n"
     "  destination <train> [car <n>] <place>|none|auto  послать вагоны поезда (или один, с 1) на место по его номеру,\n"
@@ -642,7 +645,11 @@ std::string place_cars(GameServer& server, ServerRoute& route, const net::Consol
     }
     // The cars' lasting numbers a placement kept (add_train gives new ones
     // where another car has them).
-    for (std::size_t i = 0; i < train->records.size() && i < place.cars.size(); ++i) train->records[i].lasting = place.cars[i].lasting;
+    // And its wagons' own ones (car_cards.hpp).
+    for (std::size_t i = 0; i < train->records.size() && i < place.cars.size(); ++i) {
+        train->records[i].lasting = place.cars[i].lasting;
+        train->records[i].wagon = place.cars[i].wagon;
+    }
     // What the placement kept set for a car alone (its "data" line).
     for (std::size_t i = 0; i < train->records.size() && i < place.cars.size(); ++i) {
         if (place.cars[i].data.empty()) continue;
@@ -695,6 +702,7 @@ net::PlacementTrain placement_of(const StandingTrain& t) {
         if (i < t.cargo.size()) p.cars.back().cargo = t.cargo[i];
         if (i < t.data.size()) p.cars.back().data = t.data[i];
         if (i < t.destinations.size()) p.cars.back().destination = t.destinations[i];
+        p.cars.back().wagon = car.wagon;
     }
     p.owner = net::to_utf8(t.owner);
     p.own_state = t.own_state;
@@ -1113,6 +1121,59 @@ std::string save_industry(const GameServer& server, ServerRoute& route) {
     return write_industry(server, route, "statistics");
 }
 
+std::string load_cards(GameServer& server, ServerRoute& route) {
+    auto& cards = server.cards();
+    const auto file = route.cars_file();
+    std::error_code error;
+    if (!std::filesystem::exists(file, error)) return {};
+    std::string text, problem = tr("it does not open");
+    if (std::ifstream in(file, std::ios::binary); in) {
+        text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        problem.clear();
+        if (cards.read(text, problem)) return trf("the cars' index: %zu cars", cards.cards().size());
+    }
+    auto aside = file;
+    aside.replace_filename("cars-broken-" + local_time_text("%Y-%m-%d-%H%M%S") + ".json5");
+    if (std::filesystem::rename(file, aside, error); error) {
+        cards.file_locked = true;
+        return std::string(tr("error: ")) + trf("the cars' index %s does not read (%s) and could not be put aside: it stays as it is, this session's is not written",
+                                                shown_path(file).c_str(), problem.c_str());
+    }
+    return std::string(tr("error: ")) + trf("the cars' index does not read (%s): the file is now %s, cars taken from it: %zu", problem.c_str(), shown_path(aside).c_str(), cards.cards().size());
+}
+
+std::string save_cards(const GameServer& server, ServerRoute& route) {
+    const auto& cards = server.cards();
+    if (cards.file_locked) return {};
+    const auto file = route.cars_file();
+    std::error_code error;
+    std::filesystem::create_directories(file.parent_path(), error);
+    return write_whole(file, cards.text(route.folder())) ? std::string() : trf("could not write %s", shown_path(file).c_str());
+}
+
+std::string cards_text(GameServer& server, const std::string_view number) {
+    const auto& cards = server.cards();
+    std::map<std::uint32_t, std::uint32_t> on_track; // the wagons there and their trains
+    for (const auto& t : server.trains())
+        for (const auto wagon : server.wagon_numbers(t.id))
+            if (wagon != 0) on_track[wagon] = t.id;
+    if (number.empty()) return trf("cars in the index: %zu, on the track: %zu", cards.cards().size(), on_track.size());
+    const auto wanted = net::wagon_number_from(number);
+    const auto here = on_track.find(wanted);
+    if (here != on_track.end()) server.look_at_cards(here->second);
+    const auto* card = cards.find(wanted);
+    if (!card) return std::string(tr("error: ")) + trf("no car %s in the index", std::string(number).c_str());
+    std::string out = std::string(number) + ": " + card->file;
+    out += "\n  " + (here != on_track.end() ? trf("in train %u", static_cast<unsigned>(here->second)) : trf("seen last %s", card->seen.c_str()));
+    if (!card->place.empty()) out += ", " + card->place;
+    out += "\n  " + trf("run: %.1f km", card->metres / 1000.0);
+    if (!card->cargo.empty()) out += "\n  " + trf("cargo: %s", card->cargo.c_str());
+    if (card->load_kg >= 0) out += card->load_kg > 0 ? ", " + trf("%.1f t", card->load_kg / 1000.0) : "\n  " + std::string(tr("empty (a car)"));
+    if (!card->destination.empty()) out += "\n  " + trf("goes to: %s", card->destination.c_str());
+    for (const auto& [field, text] : card->words) out += "\n  " + field + ": " + text;
+    return out;
+}
+
 std::string load_stores_file(GameServer& server, ServerRoute& route) {
     if (server.stores().empty()) return {};
     const auto file = route.industry_folder() / "stores.json";
@@ -1362,6 +1423,13 @@ std::optional<std::string> placement_text(ServerRoute& route, const std::string&
     return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
 }
 
+std::string continue_last_session(GameServer& server, ServerRoute& route) {
+    // With the autosave on the last run's is already put aside (keep_previous_autosave).
+    for (const char* name : {autosave_name, autosave_previous_name})
+        if (placement_text(route, name)) return trf("the last session goes on: %s", load_placement(server, route, name, false).c_str());
+    return tr("no last session to go on with: nothing is saved of it");
+}
+
 std::size_t clear_trains(GameServer& server) {
     std::string error;
     std::size_t removed = 0;
@@ -1384,10 +1452,37 @@ std::string load_placement(GameServer& server, ServerRoute& route, const std::st
     std::size_t put = 0;
     std::string problems;
     for (const auto& m : missing) problems += "\n  " + m;
+    // The wagons given their numbers here because the file had none of theirs, or the same one twice: into it, by
+    // the files' names, their trains and cars. One whose number another car on the track has keeps it in the file.
+    std::map<std::string, std::vector<std::vector<std::uint32_t>>> numbered;
+    std::set<std::uint32_t> in_files;
     for (const auto& t : saved) {
-        const auto answer = place_back(server, route, t, nullptr);
+        std::uint32_t id = 0;
+        const auto answer = place_back(server, route, t, &id);
         if (is_error_answer(answer)) problems += "\n  №" + std::to_string(t.number) + (t.from.empty() ? "" : " (" + t.from + ")") + ": " + answer;
         else ++put;
+        const auto given = server.wagon_numbers(id);
+        for (std::size_t i = 0; i < t.cars.size(); ++i) {
+            const auto kept = t.cars[i].wagon;
+            const auto* card = server.cards().find(kept);
+            // Another car's by the index: it has a new one for good.
+            const bool others = card && core::fold_case(card->file) != core::fold_case(net::to_utf8(t.cars[i].file));
+            const bool fresh = kept == 0 || !in_files.insert(kept).second || others;
+            if (!fresh || given.size() != t.cars.size() || given[i] == 0) continue;
+            auto& trains = numbered[t.file];
+            if (trains.size() <= t.file_index) trains.resize(t.file_index + 1);
+            trains[t.file_index].resize(t.cars.size());
+            trains[t.file_index][i] = given[i];
+        }
+    }
+    for (const auto& [file, numbers] : numbered) {
+        std::size_t cars = 0;
+        for (const auto& t : numbers) cars += static_cast<std::size_t>(std::count_if(t.begin(), t.end(), [](const std::uint32_t n) { return n != 0; }));
+        const auto before = placement_text(route, file);
+        if (before && write_whole(placement_file(route, file), net::number_cars(*before, numbers)))
+            server.log_line(trf("placement %s: %zu cars have their own numbers now, written into it", file.c_str(), cars));
+        else
+            server.log_line(trf("could not write %s", shown_path(placement_file(route, file)).c_str()));
     }
     std::string result = trf("placement %s: %zu of %zu trains put", name.c_str(), put, saved.size());
     if (!add) result += trf(" (%zu removed first)", removed);
@@ -1747,6 +1842,7 @@ static std::string run_command_unchecked(GameServer& server, ServerRoute& route,
         return done(server.set_way(*train, backing, error), trf("train %u's way: %s", static_cast<unsigned>(*train), std::string(arg(2)).c_str()));
     }
     // Placements: every train on the track saved, and put back.
+    if (command == "cars") return cards_text(server, arg(1));
     if (command == "placement") {
         const auto what = lower(arg(1));
         if (what == "save" && words.size() >= 3) return save_placement(server, route, std::string(arg(2)));

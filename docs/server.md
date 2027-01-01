@@ -38,6 +38,7 @@ openrts-server --route Kuban_RTS --root D:\Games\MDDRTS --port 800 --season summ
 | `--old-versions` | openRTS and the dispatchers' АРМ older than this server are let in too; without it they are refused and told which version to have (2026-12-27; `net.md`, "Which versions are let in") |
 | `--max-players <n>` | places: a new player beyond so many connected is refused (`0x4702`, as with `--no-admit`); one coming back under his nick and the dispatcher's consoles are not counted against it; 0 (the default): no limit |
 | `--autosave <minutes>` | every train on the track saved as the placement `autosave` so often and at the stop (2 by default, 0 never); at the start the last run's kept as `autosave-previous` (Placements) |
+| `--continue` | the last session goes on: the last run's autosave is put on the track at the start; the box «Продолжить прошлый сеанс» of the window's start form. Off by default: the track is empty |
 | `--discord-join`, `--public-address <host:port>` | openRTS players' Discord profiles get "Join" with that address (none given: the one each player connected to); net.md, "Joining from Discord" |
 | `--server-runs-trains` | the server runs the trains it gives openRTS players. Off by default again since 2026-12-23 (on in v0.74.0–v0.76.1: the trains' DLLs run on the server gave many bugs; the window's checkbox is off at every start, not remembered): each openRTS player's game runs the train given to him (`--client-runs-trains` still accepted). With it (their physics and DLLs here, the players their engineers at the controls; the train menu's "Runs it: its player's openRTS" gives the train to the player at its controls at once, 2026-12-13; car-architecture.md, step 5 part 6; the window's "The server runs the players' trains", the console's `serverruns on\|off`; a dispatcher's console sees the player at such a train's controls as its driver, one of its owners first, and giving it to him again changes nothing, 2026-12-12) |
 | `--no-derail` | no train the server runs comes off the rails (2026-12-20): its own and the players' it runs, its TRAFFIC, nobody's cars; not on a curve too fast, not at a hard hit, not past the end of the track (the train stops there). For routes whose speed limits do not match their curves (the routes converted from ZDSim). The server decides it for its trains: the players' own setting is single player's only (train.md, "Derailment"). The start form's "Сход с рельсов" the same, remembered; the console's `derail on\|off` at any time; one line in the journal at the start says which. Known limit: with `--client-runs-trains` a train a player's openRTS runs derails as before (the protocol carries no such setting) |
@@ -1014,6 +1015,9 @@ last run's is kept as `autosave-previous`: after a crash or a restart
 trains stand as they stood. Written whole, then put in place of the old
 file: a crash while saving leaves the last one.
 
+`--continue` does that at the start by itself. The wagons come back with
+their own numbers, and with everything the cars' index has of them (below).
+
 **The placement generator** (2026-11-29, testers): `generate [n]
 [any|passenger|freight|engines] [mass A-B] [length A-B] [at <text>]
 [nodepots] [anyline] [noengine] [seed N]`, the window's "Поезда" tab
@@ -1064,6 +1068,92 @@ upload's lines back to the text. The generator: on Kuban 8 trains within
 saved, cleared and loaded back; on Pavlovsk the "ТЧэ" sidings got engines
 alone (diesels on the "[Н/Э]" ones), "отстой лок" engines, "МВПС" / "ДМВ"
 multiple units, every electric one under the AC line.
+
+## The cars' index
+
+Dispatchers among the testers, 2027-01-01: a wagon is written down once, with
+its cargo and where it goes, and is the same wagon at the next session.
+
+**The number.** Each wagon has a number of its own, eight figures, for good:
+given as it first comes onto the track (a consist put, a point where trains
+appear, a player's train, a placement), kept through couplings and cuts, in
+every placement (the line `number`, `placements.md`) and over the server's
+runs. It is not the number drawn on the car by its files, which all cars of a
+model share.
+- The first figure is the kind, as on the railway: 2 a boxcar, 4 a flat car,
+  6 a gondola, 7 a tank car, 8 a refrigerator car, 9 a hopper, a dump car and
+  any other, 0 a passenger and a mail car. The second is 9 for a car of eight
+  axles. The last is the check figure: the seven before it times 2, 1, 2, 1,
+  2, 1, 2, the figures of the products added up, and what is missing to a whole
+  number of tens. The rest is at random; no number is twice in the index.
+- The kind comes from the car's files (`native-signalling-implementation.md`,
+  "The cars' windows"), from no list of models.
+- A locomotive, a motor car and a tender have none: they go by their names. Nor
+  has a locomotive towed as a wagon (an `.eng` lies beside its `.wag`).
+- A placement's number that another car has by now (on the track, or another
+  file's in the index) is not taken: the car gets a new one, the journal says
+  so. An old placement, without numbers, gets them written into its file as it
+  is put for the first time, the rest of it untouched.
+
+**The file**: `<data>/server/<route>/cars.json5`, a car a line:
+
+```
+"61234567": { file: "tsrfr_gondola\\tsrfr_gondola-0035e.wag", kind: "gondola",
+  given: "2027-01-01 18:50", seen: "2027-01-01 21:10", place: "Каневская, путь 4",
+  node: 1273, offset: 789.9, km: 48.2, mass_t: 92.5, load_t: 68, state: "loaded",
+  cargo: "Уголь каменный", code: "161005", destination: "ТЭЦ",
+  written: { consignee: "Склад 4", destination: "Каневская" } }
+```
+- `cargo`, `code`, `load_t`, `state`, `destination` are as the game had them;
+  `written` is what the dispatchers wrote in the consist list (destination,
+  consignee, out of gauge, dangerous, note, cargo with `cargo_code`, `state`
+  where the game does not know it). `km` is the run since the number was given:
+  the server counts it for every train that moves, whoever drives it.
+- Written once a minute where something has changed, and at the stop; whole,
+  then put in place of the old one. A car taken off the map stays in it with
+  where it was last.
+- Read at the start. A file that does not read is put aside as
+  `cars-broken-<when>.json5`, what is whole in it is taken, line by line, and
+  the journal says so; it is never written over.
+- The console: `cars` says how many there are, `cars <number>` what is known of
+  one. 20 000 cars are a file of 8 MB, read in 0.1 s; a minute's writing takes
+  some 10 ms.
+
+**On the wagon** (2027-01-01): a plate with the number, white on black, on both
+sides, over whatever the car's own paint says; every player sees the same one.
+- 0.74 by 0.17 m, drawn from 60 m on. Its place is found on the car's model
+  (`assets/wagon_plate.hpp`), the same rule for every car: the side is looked at
+  from beside, the outermost surface every 2.5 cm, and the plate goes where all
+  under it is one flat upright wall within 12 mm that stays still with the body.
+  Glass and nets are none (by the image's alpha: most bodies are drawn by it
+  whole), nor is what moves (doors, hatches, bogies), ribs, ladders. Of such
+  places, the nearest to 1.75 m over the rails and to 2.7 m from the left end of
+  that side (where RTS writes its own number, F7). Where the whole plate does
+  not fit, one of 0.8 or 0.6 of it. A car without a flat place has none.
+- The server tells the numbers by the cars' lasting ids (`wagon_numbers`, type
+  83, `net.md`): all to who comes in, then what changed, once a second at most.
+- The figures are one picture, all the plates of a frame one draw (with the
+  kilometre posts' figures, `viewer/src/wagon_plates.cpp`). A shape is looked
+  over once, aside of the frame (0.1 s on average with its images read).
+- F5, a right click on a car: its number is over the menu.
+- In single player a car has a number if its placement or its saved game keeps
+  one; openRTS gives none there, for there is no index.
+- "Number plates on the wagons" in the viewer panel's "World" turns them off.
+
+Older programs: a server of 0.82.1 puts a placement with numbers as any other
+and leaves them out as it saves one; an older game and an older dispatcher's
+console run as before (a game of 0.82.1 shows no plates). Protocol v2's revision 9
+has the numbers in `console_place` (a placement kept at the dispatcher's) and in
+`wagon_numbers`.
+
+Checked: `openrts.car_cards` (the check figure, no number twice, the kinds, the
+file there and back, a file cut off in the middle and other damage, the numbers
+in a placement), `openrts.server` (a coupling, a cut, a car taken off, the
+run), `openrts.train_sheets` (what is written is there after a restart),
+`openrts.content.server_kuban` (an old placement numbered, the server started
+again with `--continue`, a damaged index), `openrts.wagon_plate` (the plate's
+place: not on glass, a door, a rib, a ladder; over letters; smaller where it
+does not fit).
 
 ## What it does
 
@@ -2154,6 +2244,7 @@ Code: `server/src/signalling_cases.cpp`, `dispatch/src/case_desk.cpp`,
 | `server/src/game_server.cpp` | users, login, snapshot, the relays, junctions, signals, trains, couplings, the dispatcher's actions; no sockets |
 | `server/src/tcp_server.cpp` | TCP: an accepting thread, a reader and a sender per connection; RTS's limits (a login of 64 bytes, packages of `0x3C00`) |
 | `server/src/console.cpp` | the commands |
+| `server/src/car_cards.cpp` | the wagons' own numbers and the index of the route's cars, its file |
 | `server/src/industry_stats.cpp` | the industry's statistics: loading, unloading, the loaded cars' runs; JSON and CSV |
 | `server/src/freight_maker.cpp` | a freight train made of what is installed for a place of the route: the cars by its industries, the engine by the line and the load |
 | `server/src/exit_points.cpp` | the points where trains leave: their file, the route's own labels, the trains taken off, the `despawn` command |

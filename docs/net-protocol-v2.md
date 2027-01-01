@@ -392,6 +392,12 @@ user's PC).
    hears; bit 5 of a voice frame's flags and a radio call's channel 1 are the
    station radio's, only between peers of revision 8. An older peer has the
    train radio's alone, as before.
+
+   **Revision 9** (2027-01-01) has the wagons' own numbers (`server.md`,
+   "The cars' index"): after the cars' loads in `console_place`, a count and
+   a u32 a car (0: none), sent to a server of revision 9 only; and
+   `wagon_numbers` (83), by which the server tells the players each car's, for
+   the plates on the wagons.
 3. All motion on the server: the driver's client sends its hands, moves
    them at once and draws its own train smoothly from the server's state;
    couplings, contacts, nobody's cars and handovers on the server (6–8). It

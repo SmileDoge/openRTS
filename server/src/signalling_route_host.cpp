@@ -137,7 +137,8 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
     std::vector<std::uint32_t> tail_first;        // those that run with their first car behind
     std::map<std::uint32_t, std::vector<sim::TrainWork>> works; // by train: where its cars go
     TrainSheets sheets; // the trains' cars and locomotives, for the consoles' cards
-    std::map<std::string, std::string> station_codes; // the ЕСР codes on the platforms' markers and of the map's author, by sg::station_key
+    // The stations' codes by sg::station_key: those on the platforms' markers and of the map's author, then the directory's.
+    std::map<std::string, std::string> station_codes;
     std::map<std::uint32_t, std::size_t> sheet_cars; // by train: how many cars it had when `sheets` looked at it last
     double sheets_at = -1.0; // when they all were, seconds after the session's start
     double clock = 0.0, people_at = 0.0; // real seconds
@@ -1794,10 +1795,11 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
         const auto definitions = game.car_definitions(train);
         const auto names = game.car_names(train);
         const auto loads = game.car_loads(train);
+        const auto wagons = game.wagon_numbers(train);
         std::vector<TrainSheets::Car> cars;
         if (numbers.size() != definitions.size() || numbers.size() != names.size()) return cars;
         for (std::size_t i = 0; i < numbers.size(); ++i) {
-            TrainSheets::Car car{.id = numbers[i], .definition = definitions[i], .file = names[i]};
+            TrainSheets::Car car{.id = numbers[i], .definition = definitions[i], .file = names[i], .wagon = i < wagons.size() ? wagons[i] : 0};
             if (i < loads.size())
                 for (const auto& load : loads[i]) {
                     const bool unnamed = load.cargo == IndustryStats::unnamed_cargo;
@@ -1843,6 +1845,7 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
     void papers(const sim::Room::PapersAsked& asked) {
         using What = sg::PapersAsk::What;
         const auto& ask = asked.ask;
+        game.look_at_cards(static_cast<std::uint32_t>(ask.train)); // what its cars have run
         auto cars = cars_of(static_cast<std::uint32_t>(ask.train));
         std::string error;
         index_of(ask.train);
@@ -1876,9 +1879,11 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
             if (!error.empty()) game.log_line(trf("signalling: %s: not written for train %llu (%s)", asked.name.c_str(), train, error.c_str()));
             else if (ask.what == What::write_ends)
                 game.log_line(trf("signalling: %s: train %llu goes from «%s» to «%s»", asked.name.c_str(), train, ask.from.c_str(), ask.to.c_str()));
-            else
+            else {
+                if (ask.what == What::write_cars && ask.field == sg::CarField::state) words.text = ask.text == sg::car_loaded ? tr("loaded (a car)") : ask.text == sg::car_empty ? tr("empty (a car)") : "";
                 game.log_line(trf("signalling: %s: train %llu, cars %zu: «%s» written", asked.name.c_str(), train, ask.ids.size(),
                                   (words.code.empty() ? words.text : words.code + " " + words.text).c_str()));
+            }
         }
         sg::TrainPapers answer;
         if (ask.what == What::locos || ask.what == What::write_depot) {
@@ -2629,6 +2634,7 @@ std::unique_ptr<SignallingRouteHost> SignallingRouteHost::start(GameServer& game
     host->impl_ = std::make_unique<Impl>(game, network);
     auto& impl = *host->impl_;
     impl.signals = signals;
+    impl.sheets.set_cards(&game.cards());
     impl.data = data;
     impl.route = route;
     impl.line = built.line;
@@ -2758,6 +2764,29 @@ void SignallingRouteHost::set_zones(const sg::SignallingFile& file, const bool o
     impl.coding->settings = std::move(coded);
     impl.find_coded_sections();
     lines.push_back(impl.lights->status());
+}
+
+void SignallingRouteHost::set_station_codes(const sg::StationCodeFile& file) {
+    auto& impl = *impl_;
+    sg::add_station_codes(impl.station_codes, file);
+    std::vector<std::string> names;
+    for (const auto& station : impl.infra().stations) names.push_back(station.name);
+    sg::make_station_codes(impl.station_codes, names);
+    std::map<std::string, std::string> told;
+    for (const auto& name : names) told.emplace(name, impl.code_of(name));
+    impl.room->set_station_codes(std::move(told));
+    impl.code_humps();
+}
+
+std::string SignallingRouteHost::track_place(const std::uint32_t tdb_node, const double offset) const {
+    const auto& in = impl_->infra();
+    const auto edge = impl_->line->binding.edge_at(tdb_node, offset);
+    if (edge >= in.edges.size() || in.edges[edge].section == sg::SectionId::none) return {};
+    const auto& section = in.at(in.edges[edge].section);
+    if (section.stretch != sg::StretchId::none) return in.at(section.stretch).name;
+    if (section.station == sg::StationId::none) return {};
+    const auto& station = in.at(section.station).name;
+    return section.track.empty() ? station : trf("%s, track %s", station.c_str(), section.track.c_str());
 }
 
 std::string SignallingRouteHost::light_zones(const bool ours, const std::optional<std::size_t> zone) {

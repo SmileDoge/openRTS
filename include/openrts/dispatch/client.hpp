@@ -126,6 +126,7 @@ struct Client {
     void want(std::uint64_t train, signalling::TrainPapers::Part part, double time);
     void take(signalling::TrainPapers consist);
     [[nodiscard]] const signalling::TrainPapers* papers(std::uint64_t train, signalling::TrainPapers::Part part) const; // the last told; null: none
+    std::map<std::string, std::string> station_codes; // by the workplace: the stations' codes by their names; empty: the server tells none
     std::string papers_refusal; // why the server did not write what it was last asked to
     // What the trains did, with the marks put by hand among it (graph_marks.hpp, with_hand_marks).
     [[nodiscard]] const std::vector<signalling::GraphEvent>& events() const;

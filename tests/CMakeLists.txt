@@ -150,6 +150,10 @@ add_executable(openrts_mirror_faces_test mirror_faces_test.cpp)
 openrts_configure_target(openrts_mirror_faces_test)
 target_link_libraries(openrts_mirror_faces_test PRIVATE openrts_assets openrts_formats)
 add_test(NAME openrts.car_mirror_faces COMMAND openrts_mirror_faces_test)
+add_executable(openrts_wagon_plate_test wagon_plate_test.cpp)
+openrts_configure_target(openrts_wagon_plate_test)
+target_link_libraries(openrts_wagon_plate_test PRIVATE openrts_viewer_core)
+add_test(NAME openrts.wagon_plate COMMAND openrts_wagon_plate_test)
 
 add_executable(openrts_side_mirror_view_test side_mirror_view_test.cpp)
 openrts_configure_target(openrts_side_mirror_view_test)
@@ -396,6 +400,14 @@ add_test(NAME openrts.car_destinations COMMAND openrts_car_destinations_test)
 if(OPENRTS_TEST_ROOT)
     add_test(NAME openrts.content.car_destinations COMMAND openrts_car_destinations_test "${OPENRTS_TEST_ROOT}")
 endif()
+
+# The wagons' own numbers and the index of a route's cars (docs/server.md,
+# "The cars' index"), the numbers in the placements, the stations' codes.
+add_executable(openrts_car_cards_test car_cards_test.cpp)
+openrts_configure_target(openrts_car_cards_test)
+target_link_libraries(openrts_car_cards_test PRIVATE openrts_server openrts_signalling_derive)
+target_compile_definitions(openrts_car_cards_test PRIVATE OPENRTS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+add_test(NAME openrts.car_cards COMMAND openrts_car_cards_test)
 
 # The points where freight trains appear (docs/server.md): the train made of
 # what is installed, the track it is put on, how many are kept, their file;

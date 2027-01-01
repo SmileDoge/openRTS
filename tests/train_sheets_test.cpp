@@ -7,6 +7,7 @@
 // cars' files, what a dispatcher writes over it, the locomotives' runs, and
 // the texts of it all there and back.
 
+#include <openrts/net/wagon_number.hpp>
 #include <openrts/server/train_sheets.hpp>
 
 #include <cstdio>
@@ -317,9 +318,12 @@ void test_texts() {
                .tracks = "4", .action = 2, .consignee = "п", .oversize = "Н", .danger = "3", .note = "«к»", .code = "201005"},
               {.id = 2, .traction = true},
               {.id = 3, .destination = "Берёзово", .station_code = "523108"},
-              {.id = 4, .name = "Полувагон", .whole_kg = 60000}};
+              {.id = 4, .name = "Полувагон", .whole_kg = 60000},
+              {.id = 5, .number = "61234567", .km = 0},
+              {.id = 6, .number = "61234568", .tare_kg = 24000, .load_kg = 0, .state = "empty", .km = 1204}};
+    c.cards = true;
     sg::TrainPapers back;
-    check(sg::papers_from(sg::papers_text(c), back).empty() && back.train == 7 && back.revision == 42 && back.from == "А" && back.to == "Б" && back.cars == c.cars && !back.same,
+    check(sg::papers_from(sg::papers_text(c), back).empty() && back.train == 7 && back.revision == 42 && back.from == "А" && back.to == "Б" && back.cars == c.cars && back.cards && !back.same,
           "the cars there and back");
     // What the programs before the codes read and write: fifteen things of a car.
     const auto text = sg::papers_text(c);
@@ -329,7 +333,7 @@ void test_texts() {
               back.cars.size() == 1 && back.cars[0].cargo == "Уголь" && back.cars[0].code.empty(),
           "a server's that knows no codes");
     check(sg::papers_from("{what: \"cars\", train: 7, revision: 1, cars: [[5, \"\", \"Вагон\", \"gondola\", 0, 1, 2, \"Уголь\", \"\", \"\", 0, \"\", \"\", \"\", \"\", \"161005\"]]}", back).empty() &&
-              back.cars.size() == 1 && back.cars[0].code == "161005" && back.cars[0].station_code.empty(),
+              back.cars.size() == 1 && back.cars[0].code == "161005" && back.cars[0].station_code.empty() && back.cars[0].km == -1 && !back.cards,
           "a server's that knows no stations' codes");
     sg::TrainPapers l{.train = 7, .part = sg::TrainPapers::Part::locos, .revision = 43};
     l.locos = {{.id = 1, .name = "ЛОК-1", .depot = "ТЧ-1", .metres = 5000000000ll, .trips = {{"2001", "А", "Б", 300, 900, 12500}}}};
@@ -340,11 +344,64 @@ void test_texts() {
     check(!sg::papers_from("{what: \"write_cars\"}", back).empty() && !sg::papers_from("[]", back).empty(), "not one: an error");
 }
 
+// What is written of a wagon with its own number goes into its card: it is there when the train's sheets are made
+// anew, as a server started again makes them.
+void test_cards() {
+    const auto heavy = freight(60000.0f), empty = freight(24000.0f, 68000.0f), loco = engine("ЛОК-1");
+    server::CarCards cards(1);
+    const auto one = cards.number(0, heavy, "gondola", "gondola-1", {}), two = cards.number(0, empty, "gondola", "gondola-2", {});
+    const std::vector<TrainSheets::Car> cars{{.id = 1, .definition = &loco, .file = "l"},
+                                             {.id = 2, .definition = &heavy, .file = "gondola-12345678", .wagon = one},
+                                             {.id = 3, .definition = &empty, .file = "gondola-12345678", .wagon = two},
+                                             {.id = 4, .definition = &heavy, .file = "gondola-12345678"}};
+    using What = sg::PapersAsk::What;
+    const auto write = [&](TrainSheets& sheets, std::vector<std::uint64_t> ids, const sg::CarField field, const std::string& text, const std::string& code = {}) {
+        return sheets.write({.train = 7, .what = What::write_cars, .ids = std::move(ids), .field = field, .text = text, .code = code}, cars, 1.0);
+    };
+    TrainSheets sheets;
+    sheets.set_cards(&cards);
+    sheets.look(7, "2001", {1}, 0.0);
+    check(write(sheets, {2, 3, 4}, sg::CarField::destination, "Берёзово").empty() && write(sheets, {2}, sg::CarField::cargo, "Щебень", "232463").empty() &&
+              write(sheets, {2, 3}, sg::CarField::consignee, "Склад").empty(),
+          "written for cars with a number and without");
+    cards.ran(one, 12700.0);
+    auto c = sheets.cars(7, cars);
+    check(c.cards && c.cars.size() == 4 && c.cars[1].number == net::wagon_number_text(one) && c.cars[2].number == net::wagon_number_text(two) && c.cars[3].number == "12345678" &&
+              c.cars[0].number.empty(),
+          "a wagon's own number; the one its files draw where it has none");
+    check(c.cars[1].km == 12 && c.cars[2].km == 0 && c.cars[3].km == -1 && c.cars[0].km == -1, "how far each has run");
+    check(c.cars[3].destination == "Берёзово", "one with no number: kept in the session");
+
+    // Loaded or empty: where the game does not know it.
+    check(write(sheets, {1, 2}, sg::CarField::state, "empty").empty(), "empty, by the dispatcher's word");
+    c = sheets.cars(7, cars);
+    check(c.cars[1].state == "empty" && c.cars[1].load_kg == 0 && c.cars[1].tare_kg == 60000 && c.cars[1].whole_kg == -1 && c.cars[0].state.empty(), "it weighs its tare then");
+    check(write(sheets, {2}, sg::CarField::state, "loaded").empty(), "loaded");
+    c = sheets.cars(7, cars);
+    check(c.cars[1].state == "loaded" && c.cars[1].load_kg == -1 && c.cars[1].whole_kg == 60000 && sg::cars_load(c.cars) == sg::CarsLoad{.loaded = 1, .empty = 1, .unknown = 1},
+          "loaded with how much nobody knows");
+    check(!write(sheets, {3}, sg::CarField::state, "loaded").empty(), "not over what the game knows");
+
+    // Another run of the server: the index from its file, the sheets new.
+    server::CarCards later(2);
+    std::string error;
+    check(later.read(cards.text("Test_RTS"), error), "the index read again: " + error);
+    TrainSheets anew;
+    anew.set_cards(&later);
+    anew.look(7, "2001", {1}, 0.0);
+    c = anew.cars(7, cars);
+    check(c.cars[1].destination == "Берёзово" && c.cars[1].cargo == "Щебень" && c.cars[1].code == "232463" && c.cars[1].consignee == "Склад" && c.cars[1].state == "loaded" && c.cars[1].km == 12 &&
+              c.cars[2].destination == "Берёзово" && c.cars[3].destination.empty(),
+          "everything written is there after the server's restart");
+    check(write(anew, {2}, sg::CarField::destination, "").empty() && later.word(one, "destination").empty(), "taken off again");
+}
+
 } // namespace
 
 int main() {
     test_names();
     test_cars();
+    test_cards();
     test_runs();
     test_texts();
     if (failures) {

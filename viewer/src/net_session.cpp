@@ -449,7 +449,9 @@ void NetSession::send_place(const net::ConsolePlace& place) {
     // The cars' loads only to a server that takes them (protocol v2 revision
     // 5): an older one drops a place with anything after its notes.
     const bool loads = connection_->protocol() == 2 && connection_->revision() >= net::v2::place_loads_revision;
-    connection_->send(net::id(net::Package::console_place), net::encode_console_place(place, loads));
+    // And the wagons' own numbers the same way (revision 9).
+    const bool numbers = connection_->protocol() == 2 && connection_->revision() >= net::v2::wagon_numbers_revision;
+    connection_->send(net::id(net::Package::console_place), net::encode_console_place(place, loads, numbers));
     console_log_.push_back(trf("> %s: %zu cars", net::to_utf8(place.consist).c_str(), place.cars.size()));
 }
 
@@ -915,14 +917,16 @@ void NetSession::update(simulation::TrackNetwork& network, simulation::SignalSys
     }
 }
 
-// Each destination on the car here that is the server's: by the trains'
-// structures, whose cars stand in the order of this game's records. Once a
-// second (couplings, cuts, trains coming into view) and when told.
+// Each destination and each wagon's own number on the car here that is the
+// server's: by the trains' structures, whose cars stand in the order of this
+// game's records. Once a second (couplings, cuts, trains coming into view)
+// and when told.
 void NetSession::show_car_works(TrainView& trains, const double t) {
-    if (!car_works_changed_ && (car_destinations_.empty() || t - car_works_shown_at_ < 1.0)) return;
+    if (!car_works_changed_ && ((car_destinations_.empty() && wagon_numbers_.empty()) || t - car_works_shown_at_ < 1.0)) return;
     car_works_changed_ = false;
     car_works_shown_at_ = t;
     std::map<std::uint64_t, CarWorks::Work> told;
+    std::map<std::uint32_t, std::uint32_t> numbers;
     for (const auto& [sid, s] : structures_) {
         if (!matched_.contains(sid)) continue;
         const net::SnapshotTrain* record = nullptr;
@@ -930,8 +934,11 @@ void NetSession::show_car_works(TrainView& trains, const double t) {
         else if (const auto remote = remotes_.find(sid); remote != remotes_.end()) record = &remote->second.record;
         if (!record) continue;
         for (std::size_t i = 0; i < s.cars.size() && i < record->cars.size(); ++i) {
+            if (record->cars[i].key == 0) continue;
+            if (const auto number = wagon_numbers_.find(net::v2::value(s.cars[i].id)); number != wagon_numbers_.end())
+                numbers[record->cars[i].key] = number->second;
             const auto it = car_destinations_.find(net::v2::value(s.cars[i].id));
-            if (it == car_destinations_.end() || record->cars[i].key == 0) continue;
+            if (it == car_destinations_.end()) continue;
             CarWorks::Work work{.action = it->second.action, .by_hand = it->second.by_hand};
             if (const auto place = work_places_.find(it->second.place); place != work_places_.end()) {
                 work.name = place->second.name;
@@ -944,6 +951,7 @@ void NetSession::show_car_works(TrainView& trains, const double t) {
         }
     }
     trains.car_works().tell(std::move(told));
+    trains.tell_wagon_numbers(std::move(numbers));
 }
 
 // Which structure version our cars of each train match (net.md, "Stamped
@@ -1123,6 +1131,16 @@ void NetSession::v2_messages(const double t) {
                 for (const auto& car : told->cars) {
                     if (car.action == 0 && !car.by_hand) car_destinations_.erase(net::v2::value(car.car));
                     else car_destinations_[net::v2::value(car.car)] = car;
+                }
+                car_works_changed_ = true;
+            }
+            break;
+        case MessageType::wagon_numbers:
+            if (const auto told = net::v2::decode_wagon_numbers(message.body)) {
+                if (told->whole) wagon_numbers_.clear();
+                for (const auto& car : told->cars) {
+                    if (car.number == 0) wagon_numbers_.erase(net::v2::value(car.car));
+                    else wagon_numbers_[net::v2::value(car.car)] = car.number;
                 }
                 car_works_changed_ = true;
             }

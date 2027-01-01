@@ -28,9 +28,11 @@
 #include <set>
 
 #include <openrts/core/core.hpp>
+#include <openrts/etsng/etsng.hpp>
 #include <openrts/core/virtual_path.hpp>
 #include <openrts/net/packages.hpp>
 #include <openrts/net/play.hpp>
+#include <openrts/net/wagon_number.hpp>
 #include <openrts/net/world.hpp>
 #include <openrts/simulation/joint_items.hpp>
 #include <openrts/simulation/track_traveller.hpp>
@@ -523,6 +525,7 @@ struct GameServer::Train {
     std::uint32_t number{};
     bool category_by_hand = false;          // record.subtype set by hand (set_category), not by its number and cars
     double placed_at = -1.0;                // when record.pos last came (server clock)
+    double run_metres = 0.0;                // since its cars' cards were last told (Impl::tell_runs)
     double stood_at = -1.0;                 // when it last came to a stand
     // Its owner's connection lost while it ran: its speed then and when
     // (owner_back_reach), -1 none; any position after it ends that.
@@ -741,6 +744,8 @@ struct GameServer::Impl {
     // The industry's statistics, and the cargo kinds that name the codes
     // of the cars' loads (RTS's, then openRTS's own from the content).
     IndustryStats industry;
+    CarCards cards;
+    std::function<std::string(std::uint32_t, double)> track_name; // set_track_namer
     formats::CargoKinds cargo_kinds;
     std::vector<formats::CargoObject> cargo_objects;
     [[nodiscard]] const formats::CargoObject* cargo_object(const std::string& id) const {
@@ -752,6 +757,8 @@ struct GameServer::Impl {
     // second and after an order.
     std::unique_ptr<CarDestinations> destinations;
     double destinations_at = -1.0;
+    std::map<std::uint64_t, std::uint32_t> wagons_told; // the players': by the cars' lasting numbers
+    double wagons_at = -1.0;
     std::shared_ptr<const industry::RouteIndustries> industries; // the route's, with no exits
     std::vector<simulation::TrafficExit> exits;                  // the places of set_exits
     bool random_destinations = false;
@@ -2255,12 +2262,74 @@ struct GameServer::Impl {
         }
         return {};
     }
+    // How far the train has run since the last time, into its cars' cards: before its cars change, and as they are looked at.
+    void tell_runs(Train& t) {
+        if (t.run_metres < 1.0) return;
+        for (const auto& car : t.record.cars) cards.ran(car.wagon, t.run_metres);
+        t.run_metres = 0.0;
+    }
+    // Its cars' cards as they stand now (GameServer::look_at_cards).
+    void look_at_cards(const GameServer& server, Train& t, const std::uint32_t id, const bool seen) {
+        if (!t.run.train || t.run.train->cars().size() != t.record.cars.size()) return;
+        tell_runs(t);
+        // From the front back: where each car's middle is.
+        const auto front = t.run.train->placed() ? t.run.train->front_end() : std::nullopt;
+        std::optional<simulation::TrackTraveller> back;
+        if (front) back.emplace(network, front->node(), front->offset(), !front->forward());
+        double behind = 0.0; // how far back from the last middle
+        const auto now = card_time();
+        for (std::uint32_t i = 0; i < t.record.cars.size(); ++i) {
+            const auto& record = t.record.cars[i];
+            const double half = record.length * 0.5;
+            if (back) back->move(behind + half);
+            behind = half;
+            if (record.wagon == 0) continue;
+            const auto* file = file_definition(record.lasting, t.run.train->cars()[i].definition);
+            if (!file) continue;
+            auto name = utf8(record.file);
+            name = name.substr(name.find_last_of("\\/") + 1);
+            std::string cargo, codes;
+            double loaded = 0.0;
+            bool own = false, coded = false;
+            for (const auto& load : kept_loads(t, id, i)) {
+                loaded += load.mass_kg;
+                own = own || load.own;
+                if (load.mass_kg <= 0.0 || load.cargo == IndustryStats::unnamed_cargo) continue;
+                const auto called = server.cargo_name(load.cargo);
+                if (cargo.find(called) != std::string::npos) continue;
+                auto code = server.cargo_code(load.cargo); // an object's own, else its kind's
+                if (!etsng::is_code(code)) code = etsng::code_of_kind(load.cargo);
+                coded = coded || !code.empty();
+                codes += (cargo.empty() ? "" : ", ") + (code.empty() ? std::string("\xE2\x80\x94") : code);
+                cargo += (cargo.empty() ? "" : ", ") + called;
+            }
+            const auto weight = car_weight(*file, std::string_view(name).substr(0, name.rfind('.')), loaded, own);
+            std::string going;
+            if (destinations)
+                for (const auto& place : destinations->going(destination_train(id, t), i))
+                    if (place.action != industry::Action::none) going = place.name;
+            cards.change(record.wagon, [&](CarCards::Card& card) {
+                const auto before = card;
+                card.cargo = cargo;
+                card.code = coded ? codes : std::string();
+                card.destination = going;
+                card.load_kg = weight.load_kg;
+                card.mass_kg = weight.tare_kg >= 0 ? weight.tare_kg + (std::max)(0, weight.load_kg) : weight.whole_kg;
+                if (back && (card.node != back->node() || std::abs(card.offset - back->offset()) >= 0.5)) {
+                    card.node = back->node();
+                    card.offset = back->offset();
+                    card.place = track_name ? track_name(card.node, card.offset) : std::string();
+                }
+                if (seen || card != before) card.seen = now;
+            });
+        }
+    }
     // The loaded cars' runs this tick (`dt` real seconds; the trains the
     // server runs step `pace` times faster): each moving train's speed,
     // as its owner's openRTS last told it (stale after 3 s: no run).
     void count_runs(const double dt, const double pace) {
         std::vector<std::uint32_t> ids;
-        for (const auto& [id, t] : trains) {
+        for (auto& [id, t] : trains) {
             if (!t.run.train || !t.run.train->placed()) continue;
             double speed = 0.0;
             double seconds = dt;
@@ -2273,6 +2342,7 @@ struct GameServer::Impl {
                 speed = t.record.pos->speed;
             }
             if (std::abs(speed) < 0.01) continue;
+            t.run_metres += std::abs(speed) * seconds; // its cars' own, whoever drives it
             const auto who = driver_of(id, t);
             if (who.empty()) continue;
             const auto car_list = t.run.train->car_ids();
@@ -3248,6 +3318,12 @@ void GameServer::send_world(User& user_ref) {
     if (user->connection && has_destinations() && user->revision >= net::v2::car_destinations_revision)
         transport_.send_message(user->connection, static_cast<std::uint32_t>(net::v2::MessageType::car_destinations),
                                 net::v2::encode(impl.destinations->whole()));
+    if (user->connection && !impl.wagons_told.empty() && user->revision >= net::v2::wagon_numbers_revision) {
+        net::v2::WagonNumbers all{.whole = true};
+        all.cars.reserve(impl.wagons_told.size());
+        for (const auto& [car, number] : impl.wagons_told) all.cars.push_back({static_cast<net::v2::CarId>(car), number});
+        transport_.send_message(user->connection, static_cast<std::uint32_t>(net::v2::MessageType::wagon_numbers), net::v2::encode(all));
+    }
     if (user->connection && !impl.level_crossings.empty() && user->revision >= net::v2::level_crossings_revision)
         transport_.send_message(user->connection, static_cast<std::uint32_t>(net::v2::MessageType::level_crossings),
                                 net::v2::encode(net::v2::LevelCrossings{.whole = true, .crossings = impl.level_crossings}));
@@ -4780,6 +4856,10 @@ void GameServer::tick(const double now) {
         if (impl.destinations && now - impl.destinations_at >= 1.0) {
             impl.destinations_at = now;
             tend_destinations();
+        }
+        if (now - impl.wagons_at >= 1.0) {
+            impl.wagons_at = now;
+            tend_wagon_numbers();
         }
         if ((!impl.works.empty() || !impl.works_whole_told) && now - impl.works_at >= 1.0) {
             tend_works(impl.works_at < 0.0 ? 0.0 : now - impl.works_at);
@@ -6948,9 +7028,29 @@ std::optional<std::uint32_t> GameServer::add_train(NewTrain made, std::string& e
     // And where a placement kept them going.
     for (std::size_t car = 0; impl.destinations && car < made.destinations.size() && car < t.record.cars.size(); ++car)
         impl.destinations->restore(t.record.cars[car].lasting, made.destinations[car]);
+    // Each wagon's own number (car_cards.hpp): its placement's, else a new one; only a train that is made has them.
+    {
+        std::set<std::uint32_t> held;
+        for (const auto& [_, other] : impl.trains)
+            for (const auto& car : other.record.cars) held.insert(car.wagon);
+        for (std::size_t i = 0; i < t.record.cars.size(); ++i) {
+            auto& car = t.record.cars[i];
+            const auto* file = made.cars[i].definition;
+            const auto path = utf8(car.file);
+            const auto name = std::string_view(path).substr(path.find_last_of("\\/") + 1);
+            const auto kind = car_kind(file, name.substr(0, name.rfind('.')));
+            const auto kept = car.wagon;
+            car.wagon = car_has_card(file, kind) ? impl.cards.number(kept, *file, kind, path, held) : 0;
+            if (kept != 0 && car.wagon != 0 && car.wagon != kept)
+                impl.note(trf("car %s has another number now, %s: the one its placement kept is another car's", net::wagon_number_text(kept).c_str(),
+                              net::wagon_number_text(car.wagon).c_str()));
+            held.insert(car.wagon);
+        }
+    }
     const auto bytes = train_packages(t.record);
     impl.train_id_taken(id);
     impl.trains.emplace(id, std::move(t));
+    look_at_cards(id);
     for (auto& [_, user] : impl.users) {
         if (user.playing && user.connection) transport_.send(user.connection, bytes);
     }
@@ -7717,6 +7817,25 @@ std::vector<std::uint64_t> GameServer::car_numbers(const std::uint32_t train) co
     return out;
 }
 
+CarCards& GameServer::cards() noexcept { return impl_->cards; }
+
+const CarCards& GameServer::cards() const noexcept { return impl_->cards; }
+
+std::vector<std::uint32_t> GameServer::wagon_numbers(const std::uint32_t train) const {
+    std::vector<std::uint32_t> out;
+    const auto it = impl_->trains.find(train);
+    if (it == impl_->trains.end() || !it->second.run.train || it->second.run.train->cars().size() != it->second.record.cars.size()) return out;
+    for (const auto& car : it->second.record.cars) out.push_back(car.wagon);
+    return out;
+}
+
+void GameServer::look_at_cards(const std::optional<std::uint32_t> train, const bool seen) {
+    for (auto& [id, t] : impl_->trains)
+        if (!train || *train == id) impl_->look_at_cards(*this, t, id, seen);
+}
+
+void GameServer::set_track_namer(std::function<std::string(std::uint32_t, double)> name) { impl_->track_name = std::move(name); }
+
 void GameServer::keep_car_numbers(const std::uint64_t highest) { impl_->car_numbers.seen(static_cast<net::v2::CarId>(highest)); }
 
 std::vector<const formats::WagonDefinition*> GameServer::car_definitions(const std::uint32_t train) const {
@@ -7934,6 +8053,27 @@ void GameServer::tend_destinations() {
     }
 }
 
+void GameServer::tend_wagon_numbers() {
+    auto& impl = *impl_;
+    std::map<std::uint64_t, std::uint32_t> now;
+    for (const auto& [_, t] : impl.trains)
+        for (const auto& car : t.record.cars)
+            if (car.wagon != 0) now.emplace(car.lasting, car.wagon);
+    net::v2::WagonNumbers changes;
+    for (const auto& [car, number] : now)
+        if (const auto told = impl.wagons_told.find(car); told == impl.wagons_told.end() || told->second != number)
+            changes.cars.push_back({static_cast<net::v2::CarId>(car), number});
+    for (const auto& [car, _] : impl.wagons_told)
+        if (!now.contains(car)) changes.cars.push_back({static_cast<net::v2::CarId>(car), 0});
+    if (changes.cars.empty()) return;
+    impl.wagons_told = std::move(now);
+    const auto body = net::v2::encode(changes);
+    for (const auto& [_, user] : impl.users) {
+        if (user.v2 && user.connection && user.playing && user.revision >= net::v2::wagon_numbers_revision)
+            transport_.send_message(user.connection, static_cast<std::uint32_t>(net::v2::MessageType::wagon_numbers), body);
+    }
+}
+
 void GameServer::set_stores(std::shared_ptr<const std::vector<industry::Store>> stores) {
     impl_->stores = industry::StoreStocks(std::move(stores));
     impl_->stores_told.assign(impl_->stores.stores().size(), 0xFFFFFFFFu);
@@ -8131,6 +8271,7 @@ bool GameServer::remove_train(const std::uint32_t train, std::string& error) {
     // The owner is told first: rts1.exe crashed when its own train was taken
     // off the track under it (live capture 2026-11-05).
     if (t->owner) unassign(train, error);
+    impl.look_at_cards(*this, *t, train, true); // where its cars were seen last
     if (t->run.train) {
         t->run.train->vacate();
         // Deleted: its cars are gone for good.
@@ -8251,6 +8392,8 @@ bool GameServer::couple_trains(const std::uint32_t a_id, const std::uint32_t b_i
             transport_.send(it->second.connection, assign_package(b_id, false, b->number, b->record.subtype, b->record.kind));
         }
     }
+    impl.tell_runs(*a);
+    impl.tell_runs(*b);
     a->record.cargo = net::coupled_cargo(a->record.cargo, a_id, a->record.cars.size(), b->record.cargo, b->record.cars.size(), end_a, end_b);
     a->record.cars = net::coupled_cars(a->record.cars, b->record.cars, end_a, end_b);
     // Its own state kept is of the train before (2026-12-12: put back over
@@ -8351,6 +8494,7 @@ std::optional<std::uint32_t> GameServer::cut_train(const std::uint32_t train, co
             if (uid != except && user.playing && user.connection) transport_.send(user.connection, bytes);
         }
     };
+    impl.tell_runs(*t);
     auto [stay, part_cars] = net::cut_cars(t->record.cars, car, side);
     // The part keeps the kind, the owner, the number and the state of its
     // train (rts_server.exe 0x44FE34 -> 0x456958).

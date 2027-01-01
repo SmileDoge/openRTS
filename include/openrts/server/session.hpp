@@ -79,6 +79,8 @@ struct SessionSettings {
     // and when the server stops (0: never); at the start the last run's is
     // kept as "autosave-previous" (docs/server.md, "Placements").
     double autosave_minutes = 2.0;
+    // The last session gone on with: its autosave put on the track at the start (--continue).
+    bool continue_last = false;
     // The packet dump (packet_dump.hpp) written from the start: into
     // packet_dump_file, or <data>/packet_dumps/<the start>.mpdump.
     bool packet_dump = false;
@@ -220,6 +222,9 @@ private:
     // The industry's statistics: their changes when last written, and when.
     std::uint64_t industry_saved_ = 0;
     double industry_saved_at_ = 0.0;
+    // The cars' index: its changes when last written, and when; when all its cars on the track were last seen.
+    std::uint64_t cards_saved_ = 0;
+    double cards_saved_at_ = 0.0, cards_seen_at_ = 0.0;
     // The open stores' stocks as last written, and when.
     std::string stores_saved_;
     double stores_saved_at_ = 0.0;

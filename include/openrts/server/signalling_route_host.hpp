@@ -5,6 +5,7 @@
 #pragma once
 
 #include <openrts/signalling/route_line.hpp>
+#include <openrts/signalling/station_codes.hpp>
 
 #include <cstdint>
 #include <filesystem>
@@ -112,6 +113,11 @@ public:
     // not by the map's scripts (server/src/signalling_lights.hpp). `ours`: from now on, else the map lights them until
     // light_zones. What is said of it goes to `lines`. Without a call everything is as it was.
     void set_zones(const signalling::SignallingFile& file, bool ours, std::vector<std::string>& lines);
+    // The directory of the stations' codes (signalling/station_codes.hpp), for the stations that have none by the
+    // map itself: after set_zones. From then on each station of the line has a code, and the consoles are told them.
+    void set_station_codes(const signalling::StationCodeFile& file);
+    // What the place is called: a station and its track, or a stretch and its; empty off the line.
+    [[nodiscard]] std::string track_place(std::uint32_t tdb_node, double offset) const;
     // Who lights them, of one zone (its number from 1) or of all: openRTS or the map. A zone with a train on it or a
     // route set stays as it is, and the answer says why.
     [[nodiscard]] std::string light_zones(bool ours, std::optional<std::size_t> zone);

@@ -132,6 +132,15 @@ inline constexpr const char* autosave_name = "autosave";
 inline constexpr const char* autosave_previous_name = "autosave-previous";
 std::string autosave_placement(GameServer& server, ServerRoute& route);
 void keep_previous_autosave(ServerRoute& route);
+// The last session gone on with (--continue, the start form's box): the last run's autosave put on the track.
+std::string continue_last_session(GameServer& server, ServerRoute& route);
+// The index of the route's cars (car_cards.hpp) read at the start: what is to be said of it, empty: nothing. A
+// file that does not read is put aside as cars-broken-<when>.json5, what could be read of it taken; one that
+// cannot be put aside is not written over. And written: empty, or why it is not.
+std::string load_cards(GameServer& server, ServerRoute& route);
+std::string save_cards(const GameServer& server, ServerRoute& route);
+// The console's "cars": how many the index has; with a number: what it has of that car.
+[[nodiscard]] std::string cards_text(GameServer& server, std::string_view number);
 
 // The industry's statistics (docs/server.md, "Industry statistics"):
 // <data>/server/<route>/industry/statistics.json and .csv. Read at the

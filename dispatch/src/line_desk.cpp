@@ -1136,6 +1136,8 @@ void GraphDesk::draw(const Fonts& fonts, const double time) {
         if (panels().mini_placed && !docked_beside("###graph_mini", "###graph")) draw_mini(context, false);
         take(context);
         draw_operations();
+        // In front of the graph: a consist list opened from there is over it.
+        for (std::size_t i = 0; operations_.seen && i < pages_.size(); ++i) draw_sheet_page(static_cast<SheetPage>(i));
         return;
     }
     draw_graph_tools(view_, context);
@@ -1440,7 +1442,7 @@ void GraphDesk::draw_sheet(const Fonts& fonts) {
             const float w = ImGui::CalcTextSize(text.c_str()).x + style.FramePadding.x * 2.0f;
             if (x > 0.0f && x + w <= width) ImGui::SameLine(left + x);
             else x = 0.0f;
-            if (ImGui::Button((text + "###page" + std::to_string(i)).c_str())) open_page(page);
+            if (ImGui::Button((text + "###page" + std::to_string(i)).c_str())) open_page(page, sheet_);
             x += w + style.ItemSpacing.x;
         }
         // Where it ends, by what it holds: the window itself takes a few frames to fit it.
@@ -1451,10 +1453,10 @@ void GraphDesk::draw_sheet(const Fonts& fonts) {
     if (!open) sheet_.clear();
 }
 
-void GraphDesk::open_page(const SheetPage page) {
+void GraphDesk::open_page(const SheetPage page, const std::string& train) {
     if (page == SheetPage::consist && pages_[static_cast<std::size_t>(page)].empty()) fit_consist_ = true;
     client_.papers_refusal.clear(); // of what was written before
-    pages_[static_cast<std::size_t>(page)] = sheet_;
+    pages_[static_cast<std::size_t>(page)] = train;
     raise_page_ = page;
 }
 
@@ -1845,7 +1847,7 @@ void GraphDesk::perform(const std::string& action) {
     } else if (perform_papers(action)) {
     } else if (action.starts_with("graph.page:")) {
         for (std::size_t i = 0; i < sheet_pages; ++i)
-            if (!sheet_.empty() && action.substr(11) == sheet_page_names[i]) open_page(static_cast<SheetPage>(i));
+            if (!sheet_.empty() && action.substr(11) == sheet_page_names[i]) open_page(static_cast<SheetPage>(i), sheet_);
     } else if (action.starts_with("graph.span:")) {
         span_ = std::clamp(std::atof(action.c_str() + 11), 10.0, 24.0 * 60.0);
     } else if (action.starts_with("graph.height:")) {

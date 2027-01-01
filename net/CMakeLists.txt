@@ -10,6 +10,7 @@ add_library(openrts_net STATIC
     src/player_figures.cpp
     src/snapshot.cpp
     src/voice.cpp
+    src/wagon_number.cpp
     src/wire.cpp
     src/v2/clock.cpp
     src/v2/codec.cpp

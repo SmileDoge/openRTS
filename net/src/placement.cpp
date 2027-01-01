@@ -10,6 +10,7 @@
 #include <set>
 #include <sstream>
 
+#include <openrts/net/wagon_number.hpp>
 #include <openrts/net/wire.hpp>
 
 namespace openrts::net {
@@ -122,6 +123,7 @@ std::string write_placement(const Placement& placement) {
             if (car.handbrake) std::snprintf(head, sizeof head, "car %u %.3f ", car.flags, *car.handbrake);
             else std::snprintf(head, sizeof head, "car %u - ", car.flags);
             out += head + to_utf8(car.file) + "\n";
+            if (car.wagon != 0) out += "number " + wagon_number_text(car.wagon) + "\n";
             if (!car.shoes.empty()) out += "shoes " + car.shoes + "\n";
             if (!car.cargo.empty()) out += "cargo " + to_base64(car.cargo) + "\n";
             if (car.id != 0) out += "id " + std::to_string(car.id) + "\n";
@@ -203,6 +205,7 @@ Placement parse_placement(const std::string_view text, std::string& error) {
             std::getline(words >> std::ws, file);
             if (file.empty()) continue;
             car.file = from_utf8(file);
+            car.text_end = in.eof() ? text.size() : static_cast<std::size_t>(in.tellg());
             out.trains.back().cars.push_back(std::move(car));
         } else if (line.rfind("shoes ", 0) == 0 && !out.trains.back().cars.empty()) {
             out.trains.back().cars.back().shoes = trimmed(line.substr(6));
@@ -210,6 +213,8 @@ Placement parse_placement(const std::string_view text, std::string& error) {
             out.trains.back().cars.back().cargo = from_base64(std::string_view(line).substr(6));
         } else if (line.rfind("id ", 0) == 0 && !out.trains.back().cars.empty()) {
             out.trains.back().cars.back().id = std::strtoull(line.c_str() + 3, nullptr, 10);
+        } else if (line.rfind("number ", 0) == 0 && !out.trains.back().cars.empty()) {
+            out.trains.back().cars.back().wagon = wagon_number_from(trimmed(line.substr(7)));
         } else if (line.rfind("data ", 0) == 0 && !out.trains.back().cars.empty()) {
             out.trains.back().cars.back().data = trimmed(line.substr(5));
         } else if (line.rfind("destination ", 0) == 0 && !out.trains.back().cars.empty()) {
@@ -224,6 +229,10 @@ std::vector<PlacementTrain> read_placement(const std::string_view text, std::str
 std::vector<PlacementTrain> resolve_placement(const Placement& placement, const std::string_view self, const PlacementOpener& open,
                                               std::vector<std::string>& problems) {
     std::vector<PlacementTrain> out = placement.trains;
+    for (std::size_t i = 0; i < out.size(); ++i) {
+        out[i].file = self;
+        out[i].file_index = i;
+    }
     std::set<std::string> seen;
     if (!self.empty()) seen.insert(std::string(self));
     for (const auto& t : out)
@@ -249,14 +258,46 @@ std::vector<PlacementTrain> resolve_placement(const Placement& placement, const 
                 problems.push_back(name + ": " + error);
                 continue;
             }
-            for (auto& t : inner.trains) {
+            for (std::size_t i = 0; i < inner.trains.size(); ++i) {
+                auto& t = inner.trains[i];
                 if (t.from.empty()) t.from = name;
+                t.file = name;
+                t.file_index = i;
                 out.push_back(std::move(t));
             }
             include(inner.includes, depth + 1);
         }
     };
     include(placement.includes, 1);
+    return out;
+}
+
+std::string number_cars(const std::string_view text, const std::vector<std::vector<std::uint32_t>>& numbers) {
+    std::string error;
+    auto placement = parse_placement(text, error);
+    if (!error.empty()) return std::string(text);
+    std::string out;
+    out.reserve(text.size() + text.size() / 8);
+    std::size_t copied = 0;
+    bool anew = false;
+    for (std::size_t t = 0; t < placement.trains.size() && t < numbers.size(); ++t) {
+        auto& cars = placement.trains[t].cars;
+        for (std::size_t i = 0; i < cars.size() && i < numbers[t].size(); ++i) {
+            const auto number = numbers[t][i];
+            if (number == 0 || number == cars[i].wagon) continue;
+            if (cars[i].wagon != 0 || cars[i].text_end < copied || cars[i].text_end == 0) anew = true;
+            cars[i].wagon = number;
+            if (anew) continue;
+            out.append(text.substr(copied, cars[i].text_end - copied));
+            copied = cars[i].text_end;
+            // As the file's lines end; its last line may not.
+            const bool windows = copied >= 2 && text[copied - 2] == '\r';
+            if (copied > 0 && text[copied - 1] != '\n') out += '\n';
+            out += "number " + wagon_number_text(number) + (windows ? "\r\n" : "\n");
+        }
+    }
+    if (anew) return write_placement(placement);
+    out.append(text.substr(copied));
     return out;
 }
 
@@ -297,7 +338,8 @@ ConsolePlace place_of(const PlacementTrain& train) {
                               .lasting = car.id,
                               .data = car.data,
                               .destination = car.destination,
-                              .cargo = car.cargo});
+                              .cargo = car.cargo,
+                              .wagon = car.wagon});
     }
     return place;
 }

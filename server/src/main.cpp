@@ -59,7 +59,7 @@ constexpr const char* usage =
     "usage: openrts-server [--route <folder>] [--root <RTS installation>] [--port 800]\n"
     "                      [--season spring|summer|autumn|winter] [--weather clear|snow|rain|storm] [--time HH:MM]\n"
     "                      [--no-admit] [--old-versions] [--data <folder>] [--dispatcher-password <text>]\n"
-    "                      [--discord-join] [--public-address <host:port>] [--max-players <n>] [--autosave <minutes>]\n"
+    "                      [--discord-join] [--public-address <host:port>] [--max-players <n>] [--autosave <minutes>] [--continue]\n"
     "                      [--no-fast-positions] [--udp-positions] [--server-runs-trains] [--physical-air] [--no-derail] [--no-release-delay] [--tick-threads <n>|auto] [--no-voice] [--record-voice] [--no-tapes] [--run <seconds>] [--command \"<line>\"]... [--no-window]\n"
     "                      [--protocol 1|2] [--mod <id>]... [--no-mod-watch] [--mods-folder <folder>]\n"
     "                      [--silence-limit <seconds>] [--packet-dump-keep <n>] [--proxy-protocol <address>[,<address>...]]\n"
@@ -126,6 +126,7 @@ constexpr const char* usage =
     "              their signals, openRTS (the default) or the map's scripts (console: signalling lights)\n"
     "  --autosave  every train saved as the placement autosave so often (2 minutes by default, 0 never)\n"
     "              and at the stop; the last run's kept as autosave-previous\n"
+    "  --continue  go on with the last session: the last run's autosave put on the track at the start\n"
     "  --run      stop after so many seconds (tests); --command runs a console line at start\n"
     "  players get their trains from the dispatcher at the server's console\n"
     "  the journal: <data>/server_logs/server_<date>_<time>.log, a crash's report in it and crash_<date>_<time>.dmp beside it\n"
@@ -260,6 +261,7 @@ int main(int argc, char** argv) {
     std::string public_address;
     std::uint32_t max_players = 0;
     double autosave_minutes = 2.0;
+    bool continue_last = false; // --continue
     double run_for = -1.0;
     std::vector<std::string> commands;
     bool no_window = false;
@@ -343,6 +345,8 @@ int main(int argc, char** argv) {
             public_address = args[++i];
         } else if (a == "--autosave" && has_value) {
             autosave_minutes = std::clamp(std::stod(args[++i]), 0.0, 24.0 * 60.0);
+        } else if (a == "--continue") {
+            continue_last = true;
         } else if (a == "--max-players" && has_value) {
             max_players = static_cast<std::uint32_t>(std::clamp(std::stoi(args[++i]), 0, 65535));
         } else if (a == "--dispatcher-password" && has_value) {
@@ -428,7 +432,7 @@ int main(int argc, char** argv) {
                                      .dispatcher_password = dispatcher_password, .discord_join = discord_join,
                                      .public_address = public_address, .max_players = max_players,
                                      .fast_positions = fast_positions, .udp_positions = udp_positions, .server_runs_trains = server_runs_trains, .physical_air = physical_air, .derailment = derailment, .release_delay = release_delay, .tick_threads = tick_threads,
-                                     .voice = voice, .record_voice = voice && record_voice, .tapes = tapes, .autosave_minutes = autosave_minutes,
+                                     .voice = voice, .record_voice = voice && record_voice, .tapes = tapes, .autosave_minutes = autosave_minutes, .continue_last = continue_last,
                                      .packet_dump = packet_dump, .packet_dump_file = packet_dump_file,
                                      .packet_dump_keep = packet_dump_keep, .silence_limit = silence_limit, .protocol = protocol,
                                      .mods = mods, .mods_watch = mods_watch, .mods_folder = mods_folder,

@@ -24,6 +24,7 @@
 #include <openrts/net/v2/messages.hpp>
 #include <openrts/net/voice.hpp>
 #include <openrts/net/wire.hpp>
+#include <openrts/server/car_cards.hpp>
 #include <openrts/server/car_destinations.hpp>
 #include <openrts/server/industry_stats.hpp>
 #include <openrts/industry/stores.hpp>
@@ -616,6 +617,16 @@ public:
     // The numbers up to this one were cars' in an earlier run and are still
     // known by them (spawn_points.hpp): a new car gets a higher one.
     void keep_car_numbers(std::uint64_t highest);
+    // The index of the route's cars (car_cards.hpp): each wagon's own number, given where its train is made, its
+    // card kept as it runs. `wagon_numbers`: a train's in car_ids' order, 0 a locomotive's.
+    [[nodiscard]] CarCards& cards() noexcept;
+    [[nodiscard]] const CarCards& cards() const noexcept;
+    [[nodiscard]] std::vector<std::uint32_t> wagon_numbers(std::uint32_t train) const;
+    // The cards of the cars on the track, or of one train's, brought up to date: what they carry, where they are,
+    // how far they have run. When each was seen goes with a change; `seen`: of them all.
+    void look_at_cards(std::optional<std::uint32_t> train = {}, bool seen = false);
+    // A track's name by its node and the metres along it, for the cards (ServerRoute::track_place).
+    void set_track_namer(std::function<std::string(std::uint32_t, double)> name);
     // A train's cars' definitions in car_ids' order (null where a car has
     // none): the mods' car components read theirs (docs/mods-api.md §6.4).
     [[nodiscard]] std::vector<const formats::WagonDefinition*> car_definitions(std::uint32_t train) const;
@@ -1250,6 +1261,9 @@ private:
     // The trains' cars given their destinations, the changes told to the
     // players (protocol v2, revision 5).
     void tend_destinations();
+    // The wagons' own numbers given since the last time, told to the players
+    // (protocol v2, revision 9).
+    void tend_wagon_numbers();
     // The open stores back to their usual level by themselves, and those
     // whose stock moved told to the players (protocol v2, revision 8).
     void tend_stores(double seconds);

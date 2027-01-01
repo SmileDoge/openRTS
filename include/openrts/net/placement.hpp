@@ -33,6 +33,8 @@
 //   cargo <base64>   (optional, the car before: its loads, 0x461C's body
 //                    past the train and the car; 2026-12-12)
 //   id <number>      (optional, the car before: its lasting number)
+//   number <eight figures>   (optional, the car before: the wagon's own
+//                    number, its for good; net/wagon_number.hpp; 2027-01-01)
 //   data <JSON5>     (optional, the car before: the fields of its data set
 //                    for it alone over its file's, one object on the line:
 //                    { mass: 61000, "brakes.max_brake_force": 90000 };
@@ -63,6 +65,10 @@ struct PlacementCar {
     std::uint64_t id{};  // its lasting number on the server (protocol v2, "id" line), 0: none kept
     std::string data;    // the fields set for it alone ("data" line), empty: none
     std::string destination; // where it goes to be worked ("destination" line, industry::destination_line), empty: none kept
+    std::uint32_t wagon{};   // the wagon's own number ("number" line), 0: none kept
+    // Where a "number" line goes in the text it was read from: just past its
+    // "car" line (number_cars); 0: not read from one, or an old file's.
+    std::size_t text_end{};
     [[nodiscard]] std::uint8_t chocks() const noexcept { return static_cast<std::uint8_t>((flags >> 8) & 3u); }
 };
 
@@ -77,6 +83,9 @@ struct PlacementTrain {
     bool forward = true;
     std::vector<PlacementCar> cars;
     std::string from; // the included placement it came from, empty: its own
+    // Which file resolve_placement took it from, and its place among that file's trains.
+    std::string file;
+    std::size_t file_index{};
     std::string owner; // the player's nick (UTF-8) it goes back to, empty: nobody's
     Bytes own_state;   // its state as its owner's openRTS sent it (0x45FB), empty: none
     // A train lifted off the track and kept to be put again (the server's
@@ -107,6 +116,11 @@ struct Placement {
 using PlacementOpener = std::function<std::optional<std::string>(const std::string& name)>;
 [[nodiscard]] std::vector<PlacementTrain> resolve_placement(const Placement& placement, std::string_view self, const PlacementOpener& open,
                                                             std::vector<std::string>& problems);
+// The text with the wagons' numbers written into it, `numbers` by its trains
+// and their cars (0: left as it is; fewer of them: those left too): a line
+// after each car's own, the rest as it was. A car with another number there,
+// or an old file, and the text is written anew (write_placement).
+[[nodiscard]] std::string number_cars(std::string_view text, const std::vector<std::vector<std::uint32_t>>& numbers);
 // The route a placement is for against the one here (folder names, any
 // case); one not given fits any.
 [[nodiscard]] bool placement_route_fits(std::string_view placement_route, std::string_view route);

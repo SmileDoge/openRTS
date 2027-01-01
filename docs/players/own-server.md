@@ -72,6 +72,11 @@ What the dispatcher does: [for dispatchers](dispatchers.md).
 The server saves every train on the track as the situation `autosave`
 by itself (every 2 minutes by default, and when it stops). At the next
 start the previous one is kept as `autosave-previous` and can be put back.
+With "Continue the last session" ticked in the server's window the trains are
+put back at the start, with what was written about the cars.
+
+Each wagon has a number of its own, which stays with it from session to
+session; the players see it on a plate on the wagon's side.
 
 ## Updating the server
 

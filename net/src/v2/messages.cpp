@@ -54,6 +54,7 @@ std::string_view message_name(const std::uint32_t type) noexcept {
     case MessageType::rail_codes: return "rail_codes";
     case MessageType::player_body: return "player_body";
     case MessageType::radio_channels: return "radio_channels";
+    case MessageType::wagon_numbers: return "wagon_numbers";
     case MessageType::tape_part: return "tape_part";
     case MessageType::tape_answer: return "tape_answer";
     }
@@ -1088,6 +1089,47 @@ std::optional<PlayerBody> decode_player_body(const ByteView body) {
         if (!std::isfinite(v)) return std::nullopt;
     if (stance > static_cast<std::uint64_t>(PlayerBody::Stance::seated)) return std::nullopt;
     m.stance = static_cast<PlayerBody::Stance>(stance);
+    return done(r, std::move(m));
+}
+
+// WagonNumbers: 1 whole, 2 a car (repeated) { 1 its lasting number, 2 its
+// own, absent: gone }.
+Bytes encode(const WagonNumbers& m) {
+    Writer w;
+    if (m.whole) w.boolean(1, true);
+    for (const auto& car : m.cars) {
+        Writer c;
+        c.uint(1, value(car.car));
+        c.uint_if(2, car.number);
+        w.message(2, c);
+    }
+    return w.take();
+}
+
+std::optional<WagonNumbers> decode_wagon_numbers(const ByteView body) {
+    WagonNumbers m;
+    Reader r(body);
+    while (r.next()) {
+        switch (r.field()) {
+        case 1: m.whole = r.boolean(); break;
+        case 2: {
+            WagonNumberOf car;
+            Reader c = r.message();
+            while (c.next()) {
+                switch (c.field()) {
+                case 1: car.car = static_cast<CarId>(c.uint()); break;
+                // More than eight figures: none.
+                case 2: car.number = [&] { const auto n = c.uint(); return static_cast<std::uint32_t>(n <= 99'999'999u ? n : 0u); }(); break;
+                default: break;
+                }
+            }
+            if (!c.ok()) return std::nullopt;
+            m.cars.push_back(car);
+            break;
+        }
+        default: break;
+        }
+    }
     return done(r, std::move(m));
 }
 

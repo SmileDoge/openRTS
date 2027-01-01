@@ -96,6 +96,11 @@ end
   again, the car goes there; a place the route has not: chosen anew.
 - `id` (the server's): the car's lasting number (protocol v2's WagonId);
   put again, the car keeps it when no car on the track has it.
+- `number` (the server's, 2027-01-01): the wagon's own number for good, eight
+  figures (docs/server.md, "The cars' index"); put again, it is the same
+  wagon. A file without them gets them as the server first puts it. In single
+  player it is kept and shown on the wagon's plate, none is given there.
+  Programs of 0.82.1 and older pass the line over.
 - `data` (the server's, 2026-12-19): what is set for this car alone over
   its file's values (docs/mods-api.md §1.18, `car:SetData`), one JSON5
   object on the line, the fields' paths to their values:

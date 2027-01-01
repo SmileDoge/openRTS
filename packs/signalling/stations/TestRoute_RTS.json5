@@ -1,0 +1,10 @@
+// The stations' codes of TestRoute_RTS (include/openrts/signalling/station_codes.hpp): `own` are openRTS's, made up, not the
+// railway's: 21 is this map, the last two figures the station's place from the line's beginning. A new station gets the
+// next free one; a code once given is not changed: it is in the train papers.
+{
+  own: {
+    "Пологая станция": "2101",
+    "Кривая станция": "2102",
+    "Какая-то станция": "2103",
+  },
+}

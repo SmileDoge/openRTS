@@ -471,6 +471,11 @@ std::string line_text(const LineOffer& offer) {
     canon::put(v, "you", canon::number(offer.you));
     canon::put(v, "name", canon::text(offer.your_name));
     canon::put(v, "trainer", canon::boolean(offer.trainer));
+    if (!offer.station_codes.empty()) {
+        Value codes = canon::object();
+        for (const auto& [station, code] : offer.station_codes) canon::put(codes, station, canon::text(code));
+        canon::put(v, "station_codes", std::move(codes));
+    }
     return core::json5::write(v);
 }
 
@@ -487,6 +492,8 @@ std::string line_from(const std::string_view text, LineOffer& out) {
     offer.you = static_cast<std::uint32_t>(canon::integer(v.find("you")));
     offer.your_name = canon::string(v.find("name"));
     offer.trainer = canon::flag(v.find("trainer"));
+    if (const Value* codes = v.find("station_codes"); codes && codes->is_object())
+        for (const auto& [station, code] : codes->members) offer.station_codes.emplace(station, canon::string(&code));
     out = std::move(offer);
     return {};
 }
@@ -584,6 +591,7 @@ struct Room::Impl {
     std::vector<Braked> braked;
     std::vector<Uncouple> uncouples;
     std::vector<std::optional<StationPlace>> places; // by StationId (Room::set_places)
+    std::map<std::string, std::string> station_codes; // by the stations' names
 
     Impl(Room& r, std::shared_ptr<const Line> l, Options o) : room(r), line(std::move(l)), options(o) { fresh(); }
 
@@ -925,6 +933,7 @@ struct Room::Impl {
             offer.you = m.user;
             offer.your_name = m.name;
             offer.trainer = options.trainer;
+            offer.station_codes = station_codes;
             send(m, T::line, line_text(offer));
             send(m, T::people, people_words(m.level));
             if (options.trainer) send(m, T::trainer, trainer_text(trainer_state(*sim), in()));
@@ -1403,6 +1412,10 @@ void Room::console_lost(const std::uint32_t user) {
 
 void Room::set_places(std::vector<std::optional<StationPlace>> places) {
     impl_->places = std::move(places);
+}
+
+void Room::set_station_codes(std::map<std::string, std::string> codes) {
+    impl_->station_codes = std::move(codes);
 }
 
 std::string Room::name_of(const std::uint32_t user) const {

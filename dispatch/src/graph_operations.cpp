@@ -199,8 +199,9 @@ std::optional<sg::GraphMark> GraphDesk::operation_mark(std::string& problem) con
 
 void GraphDesk::draw_operations() {
     auto& shown = panels().operations;
-    if (!shown) return;
     auto& o = operations_;
+    o.seen = false;
+    if (!shown) return;
     // A tab of the graph's own place the first time, wherever the dispatcher has put it after that.
     if (const auto* graph = ImGui::FindWindowByID(ImHashStr("###graph")); graph && graph->DockId != 0) ImGui::SetNextWindowDockID(graph->DockId, ImGuiCond_FirstUseEver);
     else ImGui::SetNextWindowPos(work_centre(), ImGuiCond_FirstUseEver, {0.5f, 0.5f});
@@ -208,6 +209,7 @@ void GraphDesk::draw_operations() {
     if (o.raise) ImGui::SetNextWindowFocus();
     o.raise = false;
     if (begin_panel((std::string(tr("Operations (a window)")) + "###graph_operations").c_str(), shown)) {
+        o.seen = true;
         if (!client_.hello().knows(5)) {
             ui::wrapped_text(tr("The server is of an older version: it takes no operations by hand."));
         } else if (may_operate()) {
@@ -281,6 +283,15 @@ void GraphDesk::draw_operation_form() {
         ImGui::EndCombo();
     }
     ImGui::EndDisabled();
+    // Its cars, where what each carries and where it goes is written.
+    if (client_.ask_papers) {
+        const auto on_line = std::find_if(client_.state().trains.begin(), client_.state().trains.end(), [&](const auto& t) { return t.id == o.train; });
+        const auto text = std::string(tr("Consist list (a train card's tab)")) + "...";
+        beside(button_width(text.c_str()));
+        ImGui::BeginDisabled(on_line == client_.state().trains.end() || on_line->number.empty());
+        if (ImGui::Button(text.c_str())) open_page(SheetPage::consist, on_line->number);
+        ImGui::EndDisabled();
+    }
 
     const std::string station = here == places.end() ? dash : here->name;
     const float wide = places.size() == 1 ? ImGui::CalcTextSize(station.c_str()).x : em * 11.0f;
@@ -338,12 +349,12 @@ void GraphDesk::draw_operation_form() {
     if (with_index(o.event)) {
         named(tr("Formed at (a train card's column)"), o.event == Event::formed ? ImGui::CalcTextSize(station.c_str()).x : em * 11.0f + ImGui::GetFrameHeight(), true);
         if (o.event == Event::formed) ImGui::TextUnformatted(station.c_str()); // it is formed where it is formed
-        else station_input("##from", o.from, em * 11.0f, in, entered);
+        else station_input("##from", o.from, em * 11.0f, in, client_.station_codes, entered);
         named(tr("Consist No. (of a train's index)"), em * 3.0f);
         ImGui::SetNextItemWidth(em * 3.0f);
         if (ImGui::InputText("##number", o.number.data(), o.number.size(), ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CharsDecimal)) entered = true;
         named(tr("Bound for (a train card's column)"), em * 11.0f + ImGui::GetFrameHeight());
-        station_input("##to", o.to, em * 11.0f, in, entered);
+        station_input("##to", o.to, em * 11.0f, in, client_.station_codes, entered);
     }
 
     std::string problem;
@@ -470,6 +481,11 @@ bool GraphDesk::perform_operations(const std::string& action) {
     if (action == "graph.operations" || action.starts_with("graph.operations:")) {
         open_operations(nullptr);
         if (action.size() > 17) operations_.filter = action.substr(17);
+        return true;
+    }
+    if (action == "graph.operations.cars") { // the button beside its train
+        for (const auto& train : client_.state().trains)
+            if (train.id == operations_.train && !train.number.empty()) open_page(SheetPage::consist, train.number);
         return true;
     }
     if (!action.starts_with("graph.hand.")) return false;

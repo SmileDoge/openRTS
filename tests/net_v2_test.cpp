@@ -589,11 +589,36 @@ void tapes() {
     check(!decode_tape_part(broken) && !decode_tape_answer(broken), "the tape's messages: a cut one is not read");
 }
 
+// The wagons' own numbers (revision 9): there and back, a change small, one gone, more than eight figures none.
+void wagon_numbers() {
+    check(wagon_numbers_revision == 9 && static_cast<std::uint32_t>(MessageType::wagon_numbers) == 83 && message_name(83) == "wagon_numbers",
+          "revision 9, wagon_numbers");
+    const auto back = decode_wagon_numbers(encode(WagonNumbers{.whole = true, .cars = {{static_cast<CarId>(7001), 61234567}, {static_cast<CarId>(7), 1234563}}}));
+    check(back && back->whole && back->cars.size() == 2 && back->cars[0].car == static_cast<CarId>(7001) && back->cars[0].number == 61234567 &&
+              back->cars[1].number == 1234563,
+          "wagon_numbers: there and back");
+    const WagonNumbers one{.cars = {{static_cast<CarId>(7001), 61234567}}};
+    check(encode(one).size() <= 10, "wagon_numbers: a car in " + std::to_string(encode(one).size()) + " bytes");
+    const auto gone = decode_wagon_numbers(encode(WagonNumbers{.cars = {{static_cast<CarId>(7001), 0}}}));
+    check(gone && !gone->whole && gone->cars.size() == 1 && gone->cars[0].car == static_cast<CarId>(7001) && gone->cars[0].number == 0, "wagon_numbers: one gone");
+    Writer car;
+    car.uint(1, 5);
+    car.uint(2, 100'000'000);
+    car.uint(9, 1);
+    Writer later;
+    later.message(2, car);
+    later.uint(8, 1);
+    const auto read = decode_wagon_numbers(later.data());
+    check(read && read->cars.size() == 1 && read->cars[0].number == 0, "wagon_numbers: what is not known left");
+    const Bytes broken{0x12, 0x7F, 0x08};
+    check(!decode_wagon_numbers(broken), "wagon_numbers: a cut one is not read");
+}
+
 // The level crossings the interlocking runs (revision 7): there and back, a change small, what a newer server
 // adds left.
 void level_crossings() {
-    check(revision == 8 && level_crossings_revision == 7 && message_name(static_cast<std::uint32_t>(MessageType::level_crossings)) == "level_crossings",
-          "revision 8, level_crossings");
+    check(revision >= 7 && level_crossings_revision == 7 && message_name(static_cast<std::uint32_t>(MessageType::level_crossings)) == "level_crossings",
+          "revision 7, level_crossings");
     const LevelCrossings m{.whole = true, .crossings = {{.id = 0, .items = {17, 40210}}, {.id = 3, .state = 2, .items = {9}}}};
     const auto back = decode_level_crossings(encode(m));
     check(back && back->whole && back->crossings.size() == 2 && back->crossings[0].id == 0 && back->crossings[0].state == 0 &&
@@ -767,6 +792,7 @@ int main() {
     player_place();
     player_body();
     car_destinations();
+    wagon_numbers();
     level_crossings();
     rail_codes();
     stores();

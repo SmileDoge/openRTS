@@ -3596,8 +3596,8 @@ decide; nothing is drawn before his photos of ДУ-61 and ДУ-50 come.
     that the game does not know. A script: `graph.card:<number>`, then
     `graph.page:<schedule, warnings, locomotive, destinations, consist or
     cargo>`; for a real train's `graph.paper.mark:<from>-<to>`,
-    `graph.paper.<destination, consignee, oversize, dangerous, note or
-    cargo>:<words>` (a cargo's code too), `graph.paper.find:<words>` (a
+    `graph.paper.<destination, consignee, oversize, dangerous, note,
+    cargo or state>:<words>` (a cargo's code too; loaded, empty), `graph.paper.find:<words>` (a
     cargo typed and not yet written), `graph.paper.ends:<from>|<to>`,
     `graph.paper.depot:<words>`.
 
@@ -3612,8 +3612,13 @@ decide; nothing is drawn before his photos of ДУ-61 and ДУ-50 come.
       «Номер вагона», «Род вагона», «Вес груза, т», «Тара, т», «Станция
       назначения», «Код», «Груз», «Получатель», «Негабаритность», «Опасный
       груз», «Примечание»; a locomotive has no number in the train and is named in
-      the number's place. The number is the eight figures in the car's
-      file or name, where there are any. The kind: a vehicle's own type,
+      the number's place. The number is the wagon's own, for good
+      (2027-01-01; `server.md`, "The cars' index"); a server of 0.82.1 or
+      older tells the eight figures in the car's file or name, where there
+      are any. Since then there are also «Состояние» (loaded or empty)
+      after the kind and «Пробег, км» at the end, from a server that keeps
+      the cars' cards. «Операции» opens the list of its train too: «Натурный
+      лист...». The kind: a vehicle's own type,
       then for a freight car the word in its file (hopper, gondola,
       boxcar, tanker, flatcar, dumpcar, isothermic, mail), its model
       (`13-401`) or its number's first figure. The tare and the load come
@@ -3641,15 +3646,24 @@ decide; nothing is drawn before his photos of ДУ-61 and ДУ-50 come.
       the dispatcher's own and have no code. The train's stations of
       formation and destination are written above the table. What is
       written is the server's, all the consoles see it, it goes with the
-      car into another train, and it lasts as long as the session, as the
-      graph's marks do; a car away from the track for 10 minutes loses it.
+      car into another train. Of a wagon with its own number it is kept in
+      its card, over the server's runs too, until it is taken off; the
+      rest (the train's stations, the depots) lasts as long as the
+      session, as the graph's marks do. «Состояние» is chosen, loaded or
+      empty, for the cars the game does not know it of: of an empty one
+      the whole weight is its tare, of a loaded one the cargo's weight
+      stays «—»; where the game knows it the server says so and writes
+      nothing.
       The journal has a line of each.
     - Over the network a cargo's code goes beside the words, the sixteenth
       thing of a car's row and `code` in what is written, and the console
       takes the name (up to 150 characters) from the classifier in itself;
       the words are the name's first 60 characters. Programs of 0.80.1 and
       older read and write the words as they did, with no code, so the
-      console's level is the same (8). A code typed there as words is one to
+      console's level is the same (8). The state and the run are the
+      nineteenth and the twentieth thing, `cards` in the answer says that the
+      server takes the state; the stations' codes come with the line
+      (`station_codes`, `cargo.md`, "The stations' codes"). A code typed there as words is one to
       a newer server.
     - «Назначение вагонов» and «Груз» add the same cars up: by station, by
       cargo (the empty ones apart), how many, the cargo's weight and the

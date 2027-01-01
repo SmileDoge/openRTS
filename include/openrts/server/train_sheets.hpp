@@ -7,10 +7,13 @@
 // What the dispatchers' consoles are told of a train's cars and locomotives
 // for its card (signalling/train_papers.hpp): the game's own knowledge of each car,
 // what a dispatcher wrote over it, and the locomotives' runs in this session.
-// Kept in memory as the graph's marks are: a server started anew has none.
+// What is written of a wagon goes into its card in the route's index
+// (car_cards.hpp) and stays there; the rest is kept in memory as the graph's
+// marks are: a server started anew has none.
 // It knows no game: signalling_route_host.cpp gives it what the server has.
 
 #include <openrts/formats/rolling_stock.hpp>
+#include <openrts/server/car_cards.hpp>
 #include <openrts/signalling/train_papers.hpp>
 #include <openrts/signalling/session.hpp>
 
@@ -23,15 +26,6 @@
 
 namespace openrts::server {
 
-// A car's kind by its files: "locomotive", "motor", "tender", "passenger", and
-// for a freight car the loading type the content's names carry (RTSCargo.dat's
-// WagonTypes go by the same words: *Hopper*, *Gondola*): "hopper", "gondola",
-// "boxcar", "tanker", "flatcar", "dumpcar", "isothermic", "mail". Empty: the
-// files do not say. By the word in the car's file, else by its model (13-401)
-// or its number of eight figures.
-[[nodiscard]] std::string car_kind(const formats::WagonDefinition* definition, std::string_view file);
-// A car's number: the eight digits that stand by themselves in one of its names (its file's first).
-[[nodiscard]] std::string car_number(std::string_view file, std::string_view name);
 // A cargo that is dangerous whatever is carried under that name: oil and what is made of it, spirit, gas.
 [[nodiscard]] bool dangerous_cargo(std::string_view cargo);
 
@@ -49,6 +43,7 @@ public:
         std::uint64_t id = 0;
         const formats::WagonDefinition* definition = nullptr;
         std::string file;
+        std::uint32_t wagon = 0; // its own number (net/wagon_number.hpp), 0 none: what is written of it is the session's
         std::vector<Load> loads;
         std::string destination, tracks; // where it goes to be worked
         std::uint8_t action = 0;
@@ -57,6 +52,9 @@ public:
         std::uint64_t id = 0;
         std::string name;
     };
+
+    // The route's index; without one everything written is the session's.
+    void set_cards(CarCards* cards) noexcept { cards_ = cards; }
 
     // A train as it stands, with its locomotives. `at_s`: seconds after the session's start.
     void look(std::uint64_t train, const std::string& number, const std::vector<std::uint64_t>& locos, double at_s);
@@ -75,11 +73,14 @@ public:
     [[nodiscard]] signalling::TrainPapers locos(std::uint64_t train, const std::vector<Loco>& locos) const;
 
 private:
-    struct Written {
+    struct Written { // of a car with no number of its own
         std::array<std::string, signalling::car_fields> texts;
         std::string code; // of the cargo written, if it was by a code
         double seen_s = 0.0;
     };
+    // What is written in this field for the car; its cargo's code.
+    [[nodiscard]] const std::string& word(const Car& car, signalling::CarField field) const;
+    [[nodiscard]] const std::string& cargo_word_code(const Car& car) const;
     struct Engine {
         std::string depot;
         double metres = 0.0;
@@ -96,6 +97,7 @@ private:
         signalling::TrainIndex operations; // the index they gave last
         double seen_s = 0.0;
     };
+    CarCards* cards_ = nullptr;
     std::map<std::uint64_t, Written> written_;
     std::map<std::uint64_t, Engine> engines_;
     std::map<std::uint64_t, Train> trains_;

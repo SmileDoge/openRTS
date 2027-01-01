@@ -95,6 +95,7 @@
 #include "savpe_voice.hpp"
 #include <openrts/simulation/savpe_panel.hpp>
 #include "viewer_scene.hpp"
+#include "wagon_plates.hpp"
 
 namespace openrts::viewer {
 
@@ -1330,6 +1331,13 @@ public:
     [[nodiscard]] bool seated_in_cab() const noexcept { return engineer_.mode() == Engineer::Mode::seated && car_view_ == CarView::off; }
     // F3: the camera orbits the train's first car, then its last, then back.
     void car_view_key(ViewerCamera& camera);
+    // The wagons' own numbers of eight figures (net/wagon_number.hpp), by the
+    // cars' keys: a network game's as its server tells them, every one anew.
+    void tell_wagon_numbers(std::map<std::uint32_t, std::uint32_t> numbers) { wagon_numbers_ = std::move(numbers); }
+    // The plates with them on the wagons near the eye (wagon_plates.hpp).
+    void show_wagon_plates(const bool on) noexcept { wagon_plates_on_ = on; }
+    // This frame's, in the scene: triangles of one picture.
+    [[nodiscard]] const std::vector<PlateVertex>& wagon_plates() const noexcept { return plate_vertices_; }
     // F7: car numbers on the side of each car facing `eye`, within `range`.
     void collect_car_numbers(std::vector<WorldLabel>& labels, const glm::vec3& eye, float range) const;
     // Gives train `id` this path (built on the network); an error text on failure.
@@ -1611,6 +1619,7 @@ private:
         // Cargo loaded at pickups, by car (cargo_view.hpp).
         std::vector<std::pair<std::size_t, simulation::CarLoad>> cargo;
         std::vector<std::pair<std::size_t, std::string>> destinations; // by car: CarWorks::line
+        std::vector<std::pair<std::size_t, std::uint32_t>> wagons;     // by car: its own number
     };
     std::vector<SavedTrain> pending_game_;
     // Placements: the picked cars by train id (their keys); the preview of a
@@ -2139,6 +2148,11 @@ private:
     std::uint32_t savpe_display_car_ = 0;
     std::optional<std::uint32_t> savpe_display_;
     std::vector<renderer::MovingCar> drawn_cars_; // this frame's cars as drawn (drawn_cars())
+    std::map<std::uint32_t, std::uint32_t> wagon_numbers_; // by Car::key (tell_wagon_numbers; a placement's, a saved game's)
+    std::unique_ptr<WagonPlates> wagon_plates_;
+    std::vector<PlateVertex> plate_vertices_;
+    bool wagon_plates_on_ = true;
+    void add_plates(const Car& car, const glm::mat4& transform, const glm::vec3& eye);
     // The cars' side mirrors, by the shape and what the car's companion says
     // of them (its marks are found in the shape read again, on a worker).
     struct CarMirrors {

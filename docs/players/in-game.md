@@ -85,6 +85,10 @@ In a network game the dispatcher is in charge of the trains and switches.
 
 All the keys are in [controls](controls.md).
 
+On a server the wagons carry plates with their numbers, white on black; they are
+seen from 60 m. The viewer panel, "World", turns them off: "Number plates on the
+wagons".
+
 ## RTS scenarios
 
 A scenario is chosen in the start menu, in "Scenario". Its traffic trains

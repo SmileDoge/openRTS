@@ -29,6 +29,7 @@
 #include <openrts/signalling/wire.hpp>
 
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -172,6 +173,7 @@ struct LineOffer {
     std::uint32_t you = 0;  // the console's user number
     std::string your_name;
     bool trainer = false;   // the trainer's menu and its time are open to this console
+    std::map<std::string, std::string> station_codes; // by the station's name (signalling/station_codes.hpp); a server of 0.82.1 or older: none
 };
 [[nodiscard]] std::string line_text(const LineOffer& offer);
 [[nodiscard]] std::string line_from(std::string_view text, LineOffer& out);
@@ -328,6 +330,8 @@ public:
     void console_lost(std::uint32_t user);
     // Where the line's stations are in the world (by StationId; none where not known): told to a seat.
     void set_places(std::vector<std::optional<StationPlace>> places);
+    // The stations' codes by their names: told to a console with the line (before any is here).
+    void set_station_codes(std::map<std::string, std::string> codes);
 
 private:
     [[nodiscard]] std::string name_of(std::uint32_t user) const override;

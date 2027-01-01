@@ -155,7 +155,7 @@ private:
     void mark_windows();
     void show_station(const std::string& name);
     void draw_sheet(const Fonts& fonts);
-    void open_page(SheetPage page);
+    void open_page(SheetPage page, const std::string& train);
     void draw_sheet_page(SheetPage page);
     // train_papers.cpp: the windows of its cars and locomotives.
     [[nodiscard]] const signalling::TrainPapers* told_of(const TrainSheet& sheet, signalling::TrainPapers::Part part);
@@ -219,6 +219,7 @@ private:
     // the list of them all, those the automaton has written too.
     struct Operations {
         bool raise = false, keys = false; // just asked for: to the front, the keyboard at its time
+        bool seen = false;                // its tab is the one shown
         signalling::GraphEvent::Kind event = signalling::GraphEvent::Kind::arrived;
         signalling::TrainId train = signalling::TrainId::none;
         signalling::StationId station = signalling::StationId::none;

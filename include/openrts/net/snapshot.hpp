@@ -85,6 +85,10 @@ struct TrainCar {
     // protocol v2's train_structure carries it), kept through couplings,
     // cuts and saved placements. 0: none yet.
     std::uint64_t lasting{};
+    // openRTS's own, never on RTS's wire: the wagon's number of eight figures
+    // (net/wagon_number.hpp), its own for good; in a train not yet made, the
+    // one a placement kept. 0: none, as a locomotive's.
+    std::uint32_t wagon{};
     [[nodiscard]] bool flipped() const noexcept { return (flags & 1u) != 0; }
 };
 

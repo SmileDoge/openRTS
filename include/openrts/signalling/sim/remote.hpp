@@ -23,6 +23,7 @@
 #include <openrts/signalling/sim/room.hpp>
 
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -60,6 +61,8 @@ public:
     [[nodiscard]] const std::string& my_name() const;
     // The trainer's menu and its time are open to this console.
     [[nodiscard]] bool trainer_open() const;
+    // The stations' codes by their names; an older server's: none.
+    [[nodiscard]] const std::map<std::string, std::string>& station_codes() const;
     [[nodiscard]] const std::vector<wire::Person>& people() const;
     [[nodiscard]] const TrainerState& trainer() const;
     // A real route's line (Line::route): its trains as the server tells them.

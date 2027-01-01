@@ -1216,6 +1216,7 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"This server sets no rain and snow strength or wind (an older openRTS server).",
          "Этот сервер не задаёт силу дождя и снега и ветер (старый сервер openRTS)."},
         {"Diesel smoke", "Дым тепловозов"},
+        {"Number plates on the wagons", "Таблички с номерами на вагонах"},
         {"Snow from the wheels: off", "Снег из-под колёс: нет"},
         {"Snow from the wheels: little", "Снег из-под колёс: немного"},
         {"Snow from the wheels: normal", "Снег из-под колёс: обычно"},
@@ -3719,6 +3720,7 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"done", "готово"},
         // Found missing by the test's scan of viewer/src (2026-12-03).
         {"car %zu", "вагон %zu"},
+        {"car %zu, No. %s", "вагон %zu, № %s"},
         {"block_state %d, route_set %d%s", "block_state %d, route_set %d%s"},
         {"XYZ: %.1f, %.1f, %.1f", "XYZ: %.1f, %.1f, %.1f"},
         {"Enter", "Enter"},

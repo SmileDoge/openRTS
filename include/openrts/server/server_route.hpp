@@ -210,6 +210,11 @@ public:
     [[nodiscard]] std::filesystem::path placements_folder() const;
     // The industry's statistics of this route: <data>/server/<route>/industry.
     [[nodiscard]] std::filesystem::path industry_folder() const;
+    // The index of its cars (car_cards.hpp): <data>/server/<route>/cars.json5.
+    [[nodiscard]] std::filesystem::path cars_file() const;
+    // What track a place is on: the station's and its name ("Берёзово, track 3"), else a siding's name by the
+    // map; empty: neither there.
+    [[nodiscard]] std::string track_place(std::uint32_t node, double offset);
     // rts_server.exe's "Сохранить всё" for the signals (0x448914): the route
     // database with every signal unit's defaults (UnitFlags bits 2 and 4,
     // DefaultAspect, the name and the other flags as they were) and the
@@ -255,6 +260,12 @@ private:
     float speed_limit_ = 0.0f;
     std::vector<formats::TrainPath> paths_;
     std::map<std::string, std::unique_ptr<formats::WagonDefinition>> wagons_; // by folder\name.ext, lower case
+    std::map<std::string, bool> engine_folders_; // whether a TRAINSET folder has an .eng, lower case
+    struct TrackPlace { // a platform's or a siding's stretch of a node
+        double from{}, to{};
+        std::string name;
+    };
+    std::optional<std::map<std::uint32_t, std::vector<TrackPlace>>> track_places_; // by the node, made when first asked
     std::vector<std::pair<std::string, std::uint32_t>> signal_names_;           // name, TDB item; by name
     std::map<std::uint32_t, std::string> signal_item_names_;                     // TDB item -> name
     std::string signal_modes_;

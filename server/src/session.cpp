@@ -11,6 +11,7 @@
 #include <openrts/signalling/author.hpp>
 #include <openrts/signalling/route_corrections.hpp>
 #include <openrts/signalling/signalling_file.hpp>
+#include <openrts/signalling/station_codes.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -248,6 +249,10 @@ std::unique_ptr<ServerSession> ServerSession::start(SessionSettings settings, st
     // The industry's statistics go on from the last run on this route.
     if (const auto line = load_industry(game, route); !line.empty()) lines.push_back(line);
     s.industry_saved_ = game.industry().changes();
+    // So do its cars, each by its own number.
+    game.set_track_namer([&route](const std::uint32_t node, const double offset) { return route.track_place(node, offset); });
+    if (const auto line = load_cards(game, route); !line.empty()) lines.push_back(line);
+    s.cards_saved_ = game.cards().changes();
     if (const auto line = load_stores_file(game, route); !line.empty()) lines.push_back(line);
     s.stores_saved_ = game.stores().text();
     if (const auto line = load_works_file(game, route); !line.empty()) lines.push_back(line);
@@ -297,6 +302,12 @@ std::unique_ptr<ServerSession> ServerSession::start(SessionSettings settings, st
                     lines.push_back(std::string(tr("error: ")) + tr("signalling.json5 is not taken, the map's signalling lights every signal:"));
                     for (const auto& what : wrong) lines.push_back("  " + what);
                 }
+                s.signalling_route_->set_station_codes(signalling::load_station_codes(route.vfs(), settings.route, &lines));
+                game.set_track_namer([&route, host = std::weak_ptr(s.signalling_route_)](const std::uint32_t node, const double offset) {
+                    const auto line = host.lock();
+                    auto place = line ? line->track_place(node, offset) : std::string();
+                    return place.empty() ? route.track_place(node, offset) : place;
+                });
                 if (settings.signalling_compare) lines.push_back(s.signalling_route_->compare(true));
                 s.hump_trains_ = std::make_shared<HumpTrains>(game, route, *s.signalling_route_);
             }
@@ -307,6 +318,7 @@ std::unique_ptr<ServerSession> ServerSession::start(SessionSettings settings, st
     } else if (settings.signalling_compare) {
         lines.push_back(std::string(tr("error: ")) + tr("--signalling-compare is left out: it compares the interlocking on the route, which is off (--signalling-route)"));
     }
+    if (settings.continue_last) lines.push_back(continue_last_session(game, route));
     lines.push_back(trf("listening on port %u", static_cast<unsigned>(s.tcp_->port())));
     return session;
 }
@@ -796,6 +808,11 @@ ServerSession::~ServerSession() {
     server_activity(ServerActivity::saving);
     if (game_ && route_ && settings_.autosave_minutes > 0.0) (void)autosave_placement(*game_, *route_);
     if (game_ && route_ && game_->industry().changes() != industry_saved_) (void)save_industry(*game_, *route_);
+    if (game_ && route_) {
+        game_->look_at_cards({}, true);
+        if (game_->cards().changes() != cards_saved_)
+            if (const auto problem = save_cards(*game_, *route_); !problem.empty()) server_log(problem);
+    }
     if (game_ && route_ && game_->stores().text() != stores_saved_) (void)save_stores_file(*game_, *route_);
     if (game_ && route_ && game_->works().text() != works_saved_) (void)save_works_file(*game_, *route_);
     // Protocol v2's goodbye, a moment to go out before the sockets shut.
@@ -898,6 +915,21 @@ void ServerSession::step(const double now) {
         if (const auto problem = save_industry(*game_, *route_); !problem.empty()) {
             std::cout << problem << std::endl;
             server_log(problem);
+        }
+    }
+    // The cars' index once a minute; when they were seen, where nothing else of them has changed, every ten.
+    if (now - cards_saved_at_ >= 60.0) {
+        cards_saved_at_ = now;
+        const bool seen = now - cards_seen_at_ >= 600.0;
+        if (seen) cards_seen_at_ = now;
+        game_->look_at_cards({}, seen);
+        if (game_->cards().changes() != cards_saved_) {
+            cards_saved_ = game_->cards().changes();
+            server_activity(ServerActivity::saving);
+            if (const auto problem = save_cards(*game_, *route_); !problem.empty()) {
+                std::cout << problem << std::endl;
+                server_log(problem);
+            }
         }
     }
     // The open stores' and the works' stocks, at most once a minute.

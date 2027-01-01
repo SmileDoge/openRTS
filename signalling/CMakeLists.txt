@@ -75,6 +75,7 @@ target_include_directories(openrts_signalling PRIVATE "${CMAKE_CURRENT_BINARY_DI
 # openrts_signalling, which links no simulation.
 add_library(openrts_signalling_derive STATIC
     src/derive_stations.cpp
-    src/route_corrections.cpp)
+    src/route_corrections.cpp
+    src/station_codes.cpp)
 openrts_configure_target(openrts_signalling_derive)
 target_link_libraries(openrts_signalling_derive PUBLIC openrts_core PRIVATE openrts_simulation openrts_formats openrts_text)

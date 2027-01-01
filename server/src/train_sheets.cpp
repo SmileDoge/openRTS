@@ -6,6 +6,7 @@
 
 #include <openrts/core/core.hpp>
 #include <openrts/etsng/etsng.hpp>
+#include <openrts/net/wagon_number.hpp>
 #include <openrts/ui/text.hpp>
 
 #include <algorithm>
@@ -21,76 +22,22 @@ namespace {
 
 constexpr std::size_t most_trips = 200; // of a locomotive, the latest
 constexpr double least_trip_m = 100.0;  // under it a locomotive has not gone anywhere
+constexpr std::string_view cargo_code_word = "cargo_code"; // in a car's card, the code of the cargo written
 
-[[nodiscard]] bool digit(const char c) { return c >= '0' && c <= '9'; }
-
-// By the car's model (11-066, 12-119, 13-401, 15-1548...): its two first figures are the kind.
-[[nodiscard]] std::string_view kind_of_model(const std::string_view file) {
-    for (std::size_t at = 0; at + 6 <= file.size(); ++at) {
-        if (file[at] != '1' || !digit(file[at + 1]) || file[at + 2] != '-' || (at > 0 && digit(file[at - 1])) || (at > 1 && file[at - 1] == '-' && digit(file[at - 2]))) continue;
-        std::size_t end = at + 3;
-        while (end < file.size() && digit(file[end])) ++end;
-        if (end - at - 3 < 3 || end - at - 3 > 4) continue;
-        switch (file[at + 1]) {
-        case '1': return "boxcar";
-        case '2': return "gondola";
-        case '3': return "flatcar";
-        case '5': return "tanker";
-        case '6': return "isothermic";
-        default: break;
-        }
+// What a car weighs by the game.
+[[nodiscard]] CarWeight weight_of(const TrainSheets::Car& car) {
+    double loaded = 0.0;
+    bool own_told = false; // what is left of the loaded file's own cargo is among the loads
+    for (const auto& load : car.loads) {
+        loaded += load.mass_kg;
+        own_told = own_told || load.own;
     }
-    return {};
-}
-
-// By its number of eight figures: the first is the kind, the second of a private owner's car (5).
-[[nodiscard]] std::string_view kind_of_number(const std::string_view number) {
-    if (number.size() != 8) return {};
-    switch (number[0] == '5' ? number[1] : number[0]) {
-    case '2': return "boxcar";
-    case '4': return "flatcar";
-    case '6': return "gondola";
-    case '7': return "tanker";
-    case '8': return "isothermic";
-    default: return {};
-    }
+    return car.definition ? car_weight(*car.definition, car.file, loaded, own_told) : CarWeight{};
 }
 
 [[nodiscard]] std::int32_t kilograms(const double kg) { return static_cast<std::int32_t>(std::lround(std::clamp(kg, 0.0, 2.0e9))); }
 
 } // namespace
-
-std::string car_kind(const formats::WagonDefinition* const definition, const std::string_view file) {
-    if (!definition) return {};
-    if (definition->engine) return definition->passenger_train ? "motor" : "locomotive";
-    switch (definition->kind) {
-    case formats::WagonKind::engine: return "locomotive";
-    case formats::WagonKind::tender: return "tender";
-    case formats::WagonKind::passenger: return "passenger";
-    case formats::WagonKind::freight:
-    case formats::WagonKind::unknown: break;
-    }
-    const auto name = core::fold_case(std::string(file));
-    for (const char* word : {"isothermic", "hopper", "gondola", "boxcar", "tanker", "flatcar", "dumpcar", "mail"})
-        if (name.find(word) != std::string::npos) return word;
-    if (const auto kind = kind_of_model(file); !kind.empty()) return std::string(kind);
-    return std::string(kind_of_number(car_number(file, {})));
-}
-
-std::string car_number(const std::string_view file, const std::string_view name) {
-    for (const auto text : {file, name})
-        for (std::size_t at = 0; at < text.size();) {
-            if (!digit(text[at])) {
-                ++at;
-                continue;
-            }
-            std::size_t end = at;
-            while (end < text.size() && digit(text[end])) ++end;
-            if (end - at == 8) return std::string(text.substr(at, 8));
-            at = end;
-        }
-    return {};
-}
 
 bool dangerous_cargo(const std::string_view cargo) {
     // openRTS's own kinds are written as their file has them: KEROSENE.
@@ -199,39 +146,50 @@ std::string TrainSheets::write(const sg::PapersAsk& ask, const std::vector<Car>&
         known->second.to = ask.to;
         return {};
     }
-    bool done = false;
+    bool done = false, known_load = false;
     for (const auto id : ask.ids) {
         if (ask.what == What::write_depot) {
             if (std::find(known->second.locos.begin(), known->second.locos.end(), id) == known->second.locos.end()) continue;
             engines_[id].depot = ask.text;
             done = true;
-        } else if (std::any_of(cars.begin(), cars.end(), [&](const Car& c) { return c.id == id; })) {
-            auto& w = written_[id];
-            w.texts[static_cast<std::size_t>(ask.field)] = ask.text;
-            if (ask.field == sg::CarField::cargo) w.code = ask.text.empty() ? std::string() : ask.code;
-            w.seen_s = at_s;
+        } else if (const auto car = std::find_if(cars.begin(), cars.end(), [&](const Car& c) { return c.id == id; }); car != cars.end()) {
+            const auto code = ask.text.empty() ? std::string() : ask.code;
+            if (ask.field == sg::CarField::state && !ask.text.empty() && weight_of(*car).load_kg >= 0) {
+                known_load = true; // what the game knows is not written over
+                continue;
+            }
+            if (cards_ && cards_->find(car->wagon)) {
+                cards_->write(car->wagon, sg::car_field_word(ask.field), ask.text);
+                if (ask.field == sg::CarField::cargo) cards_->write(car->wagon, cargo_code_word, code);
+            } else {
+                auto& w = written_[id];
+                w.texts[static_cast<std::size_t>(ask.field)] = ask.text;
+                if (ask.field == sg::CarField::cargo) w.code = code;
+                w.seen_s = at_s;
+            }
             done = true;
         }
     }
-    return done ? std::string() : std::string(tr("the train has no such cars any more"));
+    if (done) return {};
+    return known_load ? tr("the game knows itself whether these cars are loaded") : tr("the train has no such cars any more");
 }
 
-namespace {
-// "...-0035e", "..._1_E": by the name of an empty car's file (formats::loaded_pair_name), not by a word that ends so.
-bool called_empty(const std::string_view file) {
-    if (formats::loaded_pair_name(file).empty()) return false;
-    const char before = file[file.size() - 2];
-    return before == '-' || before == '_' || (before >= '0' && before <= '9');
+const std::string& TrainSheets::word(const Car& car, const sg::CarField field) const {
+    static const std::string none;
+    if (cards_ && cards_->find(car.wagon)) return cards_->word(car.wagon, sg::car_field_word(field));
+    const auto it = written_.find(car.id);
+    return it == written_.end() ? none : it->second.texts[static_cast<std::size_t>(field)];
 }
-// As the hump tells an empty one: to 7.5 t on an axle.
-bool light(const formats::WagonDefinition& car) {
-    const int axles = car.wheels >= 8 ? car.wheels / 2 : car.wheels > 0 ? car.wheels : 4;
-    return car.mass <= 7500.0f * static_cast<float>(axles);
+
+const std::string& TrainSheets::cargo_word_code(const Car& car) const {
+    static const std::string none;
+    if (cards_ && cards_->find(car.wagon)) return cards_->word(car.wagon, cargo_code_word);
+    const auto it = written_.find(car.id);
+    return it == written_.end() ? none : it->second.code;
 }
-} // namespace
 
 sg::TrainPapers TrainSheets::cars(const std::uint64_t train, const std::vector<Car>& cars) const {
-    sg::TrainPapers out{.train = train, .part = sg::TrainPapers::Part::cars};
+    sg::TrainPapers out{.train = train, .part = sg::TrainPapers::Part::cars, .cards = cards_ != nullptr};
     if (const auto it = trains_.find(train); it != trains_.end()) {
         out.from = it->second.from;
         out.to = it->second.to;
@@ -241,15 +199,12 @@ sg::TrainPapers TrainSheets::cars(const std::uint64_t train, const std::vector<C
         const auto* d = car.definition;
         sg::PaperCar row{.id = car.id, .kind = car_kind(d, car.file), .destination = car.destination, .tracks = car.tracks, .action = car.action};
         const std::string display = d ? (d->display_name.empty() ? d->name : d->display_name) : std::string();
-        row.number = car_number(car.file, display);
+        // Its own, for good; of one that has none the number drawn on it.
+        row.number = car.wagon != 0 ? net::wagon_number_text(car.wagon) : car_number(car.file, display);
         row.name = display.empty() ? car.file : display;
         row.traction = d && d->engine;
-        double loaded = 0.0;
-        bool own_told = false; // what is left of the loaded file's own cargo is among the loads
         bool coded = false;
         for (const auto& load : car.loads) {
-            loaded += load.mass_kg;
-            own_told = own_told || load.own;
             if (load.mass_kg <= 0.0) continue;
             row.dangerous = row.dangerous || dangerous_cargo(load.cargo);
             if (load.name.empty() || row.cargo.find(load.name) != std::string::npos) continue;
@@ -259,46 +214,32 @@ sg::TrainPapers TrainSheets::cars(const std::uint64_t train, const std::vector<C
             row.cargo += (row.cargo.empty() ? "" : ", ") + load.name;
         }
         if (!coded) row.code.clear();
-        if (d && d->mass > 0.0f) {
-            // Its tare: its file's mass; the empty one's of the pair where the file is the loaded one,
-            // which carries the difference. A freight car of no pair and with no load told may be
-            // either: what it weighs is known then, and no more. But one that calls itself empty as
-            // those of a pair do ("gondola-0035e") and is as light as that is empty.
-            const bool freight = !d->engine && (d->kind == formats::WagonKind::freight || d->kind == formats::WagonKind::unknown);
-            if (d->empty_pair_mass > 0.0f) {
-                row.tare_kg = kilograms(d->empty_pair_mass);
-                row.load_kg = kilograms((own_told ? 0.0 : static_cast<double>(d->mass) - d->empty_pair_mass) + loaded);
-            } else if (loaded > 0.0) {
-                row.tare_kg = kilograms(d->mass);
-                row.load_kg = kilograms(loaded);
-            } else if (d->pair_load > 0.0f) {
-                row.tare_kg = kilograms(d->mass);
+        const auto weight = weight_of(car);
+        row.tare_kg = weight.tare_kg;
+        row.load_kg = weight.load_kg;
+        row.whole_kg = weight.whole_kg;
+        if (const auto& w = word(car, sg::CarField::destination); !w.empty()) {
+            row.destination = w;
+            row.tracks.clear();
+            row.action = 0;
+        }
+        if (const auto& w = word(car, sg::CarField::cargo); !w.empty()) {
+            row.cargo = w;
+            row.code = cargo_word_code(car);
+        }
+        row.consignee = word(car, sg::CarField::consignee);
+        row.oversize = word(car, sg::CarField::oversize);
+        row.danger = word(car, sg::CarField::dangerous);
+        row.note = word(car, sg::CarField::note);
+        // Loaded or empty by a dispatcher's word, where the game does not know it: an empty one weighs its tare.
+        if (row.load_kg < 0 && !row.traction) {
+            row.state = word(car, sg::CarField::state);
+            if (row.state == sg::car_empty && row.whole_kg >= 0) {
+                row.tare_kg = std::exchange(row.whole_kg, -1);
                 row.load_kg = 0;
-            } else if (!freight) {
-                row.tare_kg = kilograms(d->mass);
-            } else if (called_empty(car.file) && light(*d)) {
-                row.tare_kg = kilograms(d->mass);
-                row.load_kg = 0;
-            } else {
-                row.whole_kg = kilograms(d->mass);
             }
         }
-        if (const auto it = written_.find(car.id); it != written_.end()) {
-            const auto text = [&](const sg::CarField f) -> const std::string& { return it->second.texts[static_cast<std::size_t>(f)]; };
-            if (const auto& w = text(sg::CarField::destination); !w.empty()) {
-                row.destination = w;
-                row.tracks.clear();
-                row.action = 0;
-            }
-            if (const auto& w = text(sg::CarField::cargo); !w.empty()) {
-                row.cargo = w;
-                row.code = it->second.code;
-            }
-            row.consignee = text(sg::CarField::consignee);
-            row.oversize = text(sg::CarField::oversize);
-            row.danger = text(sg::CarField::dangerous);
-            row.note = text(sg::CarField::note);
-        }
+        if (const auto* card = cards_ ? cards_->find(car.wagon) : nullptr) row.km = static_cast<std::int32_t>(std::min(card->metres / 1000.0, 2.0e9));
         out.cars.push_back(std::move(row));
     }
     return out;
