@@ -72,6 +72,7 @@ struct Slice {
         // A trap switch: which of its ways, 1 or 2 of `edges`, is the dead end it normally stands into
         // (signalling::RouteTrack::Node::trap). The drawing's shape goes by `edges`, its plus is that way.
         std::uint8_t trap = 0;
+        bool turned = false; // ... and one whose plus is its second way: a scissors' (RouteTrack::Node::turned)
         friend bool operator==(const Node&, const Node&) = default;
     };
     struct Edge {

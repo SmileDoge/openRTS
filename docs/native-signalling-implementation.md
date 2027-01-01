@@ -3789,7 +3789,9 @@ game and the consoles behave as before.
   edits rename them; several under one name become one section.
 - *Switches.* Numbered by the diagrams (the files hold no numbers);
   crossovers are found as pairs by their diverging ways meeting (no longer
-  than 150 m together).
+  than 150 m together). One that crosses another track on a diamond has its
+  rails cut there, and its pair is found by the diamond instead (2027-01-01,
+  "A scissors crossover's switches in pairs").
 - *Stretches.* The track outside every station's area, between two stations
   or a station and the line's end, cut into blocks at its signals. Tracks
   «I» (odd by default: by its block signals, else by the entry signal it
@@ -5780,6 +5782,38 @@ numbers and the infrastructure hash stay as they were.
   (`Work::sides_after`), so none of theirs was ever kept at some stations; and
   a turn within a switch's own section got a joint that is not there
   (Бекасово-1).
+- *A scissors crossover's switches in pairs* (2027-01-01; a dispatcher among
+  the testers, of Успенская's four before the hump: «они переводятся только
+  вместе»). The joints of a diamond crossing cut a crossover's track, so its
+  two diverging ways never met and each switch was thrown by itself, on every
+  map. `find_crossovers` (`derive_stations.cpp`) takes each diamond's pieces of
+  150 m at the most that lie between the side branches of two switches: those
+  two are a pair (`RouteTrack::crossovers`, `Infrastructure::crossovers`, the
+  word `crossovers` of the line's text). Not a track that runs straight on at
+  both its switches, nor a double slip.
+  *A switch turned.* In nine such places one of the four has its MSTS main way
+  over the crossing, not along its track as the other three (Успенская's 186).
+  Where all the other three lie along their tracks, its plus and its minus are
+  exchanged (`RouteTrack::Node::turned`): all four stand on plus with both
+  tracks through. Its rails stay, so a train along the track turns off there as
+  before (`Switch::straight_minus`). The server starts with the turned switch
+  laid as its pair is.
+  *What the maps have.* 133 crossovers over a diamond: Kievskij_hod 67,
+  Chernyshevsk 21, Novokuznetsk 13, Pavlovsk 12, Kuban 10, Uspensk 6,
+  TestRoute 4; turned switches: Чернышевск 182 and 210, Зеленогорск 64,
+  Тимасовская 71, Новокузнецк-Восточный 54, Новокузнецк-Северный 56,
+  Междуреченск 105, Малохитовка 59, Успенская 186. The routes and which of them
+  stand together are the same as before on every map.
+  `openrts-signalling --route "*" --crossovers [--list]` lists them.
+  *Their numbers.* Two switches of one row with their plus ways toward one
+  another stand a column or two apart, and the number of one slid past the
+  other: on the hump's console «192» stood right of 188, and the pairs were read
+  wrong by it. Such numbers keep each to its own half of the piece between the
+  two (`Layout::faces`, `SwitchGlyph::facing_most`).
+  *Versions.* A console of v0.82.1 does not get onto a newer server's line on
+  Uspensk, Pavlovsk and Kievskij_hod, even with `--old-versions` ("the server's
+  line was built by another version"); on Kuban it does. A new console on a
+  server of v0.82.1 works (checked on Uspensk).
 - *A scissors crossover's tracks straight through it* (2026-12-31; a
   dispatcher among the testers, on Успенская's 186, 188, 190 and 192: «это 4
   стрелки и глухое между ними»). Four switches whose two crossovers cross on

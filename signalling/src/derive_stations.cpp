@@ -715,7 +715,60 @@ RouteTrack route_track(const simulation::TrackNetwork& network, const formats::R
         rd.items = d.items;
         t.diamonds.push_back(rd);
     }
+    find_crossovers(t);
     return t;
+}
+
+void find_crossovers(RouteTrack& t) {
+    constexpr double longest = 150.0;
+    t.crossovers.clear();
+    for (auto& n : t.nodes) n.turned = false;
+    // Which of a switch's branches a piece is, 1 or 2; 0: none of them, or both.
+    const auto branch = [&](const std::uint32_t v, const std::uint32_t p) {
+        if (v >= t.nodes.size()) return 0;
+        const auto& n = t.nodes[v];
+        if (!n.junction || n.count != 3 || n.pieces[0] >= t.pieces.size() || n.pieces[1] >= t.pieces.size() || n.pieces[2] >= t.pieces.size()) return 0;
+        return n.pieces[1] == n.pieces[2] ? 0 : n.pieces[1] == p ? 1 : n.pieces[2] == p ? 2 : 0;
+    };
+    // Does a train turn off there by its branch k: is the other one the straighter.
+    const auto turns = [&](const std::uint32_t v, const int k) {
+        const auto& n = t.nodes[v];
+        const auto way = [&](const std::uint32_t piece) {
+            const auto& p = t.pieces[piece];
+            const double along = std::min(25.0, p.length);
+            const auto q = p.a == v ? t.point(piece, along) : t.point(piece, p.length - along);
+            const double dx = q[0] - n.x, dz = q[1] - n.z, l = std::max(1e-9, std::hypot(dx, dz));
+            return std::array<double, 2>{dx / l, dz / l};
+        };
+        const auto stem = way(n.pieces[0]), by = way(n.pieces[k]), other = way(n.pieces[3 - k]);
+        return stem[0] * by[0] + stem[1] * by[1] > stem[0] * other[0] + stem[1] * other[1]; // -1: straight on
+    };
+    std::set<std::uint32_t> done; // the pieces: one may lie over two diamonds
+    for (const auto& d : t.diamonds) {
+        if (d.piece[0] >= t.pieces.size() || d.piece[1] >= t.pieces.size() || d.piece[0] == d.piece[1]) continue;
+        for (int side = 0; side < 2; ++side) {
+            const auto p = d.piece[side], across = d.piece[1 - side];
+            const auto& way = t.pieces[p];
+            const auto& other = t.pieces[across];
+            const int ka = branch(way.a, p), kb = branch(way.b, p);
+            if (ka == 0 || kb == 0 || way.a == way.b || way.length > longest || done.contains(p)) continue;
+            if (!turns(way.a, ka) && !turns(way.b, kb)) continue; // the track itself, or a double slip's
+            auto turned = no_piece;
+            if (ka == 1 && kb == 1) continue;
+            if (ka != kb) {
+                // The scissors: its other three lie along their tracks, and the fourth's other way joins its track's.
+                turned = ka == 1 ? way.a : way.b;
+                if (branch(other.a, across) != 2 || branch(other.b, across) != 2 || other.length > longest) continue;
+                const auto along = t.nodes[turned].pieces[2];
+                const auto& piece = t.pieces[along];
+                const auto there = piece.a == turned ? piece.b : piece.a;
+                if (piece.length > longest || (there != other.a && there != other.b) || branch(there, along) != 1) continue;
+            }
+            done.insert(p);
+            if (turned != no_piece) t.nodes[turned].turned = true;
+            t.crossovers.push_back({way.a, way.b});
+        }
+    }
 }
 
 namespace {

@@ -1126,9 +1126,10 @@ void emit(Work& w, Layout& layout, LayoutSource& source, const bool finished = f
         };
         g.stem = way(n.ports[0]);
         const auto trap = trap_of(v);
+        const bool other = trap == 2 || (n.slice_node != none && sl.nodes[n.slice_node].turned); // its plus is its second way
         g.trap = trap != 0;
-        g.plus = way(n.ports[trap == 2 ? 2 : 1]);
-        g.minus = way(n.ports[trap == 2 ? 1 : 2]);
+        g.plus = way(n.ports[other ? 2 : 1]);
+        g.minus = way(n.ports[other ? 1 : 2]);
         layout.switches.push_back(g);
         LayoutSource::Switch s;
         s.node = n.slice_node;

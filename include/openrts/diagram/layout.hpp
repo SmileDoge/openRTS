@@ -14,6 +14,7 @@
 // No ImGui here (openrts_diagram); the drawing is draw.hpp
 // (openrts_diagram_ui).
 
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <map>
@@ -68,6 +69,15 @@ struct SwitchGlyph {
     // line. u, m: the plus's and the minus's directions as drawn; off: the number's middle off the plus's line; half: half
     // the number's box; all in one unit.
     [[nodiscard]] static double clear_of_minus(Point u, Point m, double off, Point half) noexcept;
+    // Two switches with their plus ways toward one another (Layout::faces): the most the number's middle stands along its
+    // plus, for the two to be side by side as the switches are, neither past the other's. apart: the two's points; half:
+    // half the number's width; in one unit. Under zero: over the stem.
+    [[nodiscard]] static double facing_most(double apart, double half) noexcept { return apart / 2.0 - half; }
+    // ... and where it is tried, one place after another, while another label stands there: from that place, along its plus.
+    // Toward the other switch only while that one's number is not placed yet (`first`): it then goes the other way.
+    [[nodiscard]] static std::array<double, 4> facing_tries(const bool first) noexcept {
+        return first ? std::array{0.0, 0.75, -0.75, -1.5} : std::array{0.0, -0.75, -1.5, -2.25};
+    }
 };
 
 enum class SignalKind : std::uint8_t { entry, exit, block, shunt, route };
@@ -213,6 +223,9 @@ struct Layout {
     // switches have theirs along the plus one as far as the slip's middle, to no side of it: there the other
     // line's switch at the same end, so that each number stands in one of the two wide angles.
     [[nodiscard]] Point number_away_from(const SwitchGlyph& sw) const noexcept;
+    // The switch its plus way leads straight to on its row, a few columns off, whose own leads back to it: a scissors' two
+    // on one track. Their numbers have no room between them (SwitchGlyph::facing_most).
+    [[nodiscard]] const SwitchGlyph* faces(const SwitchGlyph& sw) const noexcept;
     // A double slip's switch: the other line's switch at the same end of it; else none.
     [[nodiscard]] const SwitchGlyph* slip_partner(const SwitchGlyph& sw) const noexcept;
     // Which way of switch `sw` a piece from `from` (its point) towards `to` takes.

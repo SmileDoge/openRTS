@@ -74,6 +74,13 @@ const SwitchGlyph* Layout::slip_partner(const SwitchGlyph& sw) const noexcept {
     return nullptr;
 }
 
+const SwitchGlyph* Layout::faces(const SwitchGlyph& sw) const noexcept {
+    constexpr double most = 6.0; // columns: farther apart both numbers have their places
+    if (sw.between || sw.other_side || std::abs(sw.plus.y - sw.at.y) > 1e-6 || std::abs(sw.plus.x - sw.at.x) > most) return nullptr;
+    const auto* other = switch_at(sw.plus);
+    return other && other != &sw && !other->between && !other->other_side && same(other->plus, sw.at) ? other : nullptr;
+}
+
 Point Layout::number_away_from(const SwitchGlyph& sw) const noexcept {
     const auto* other = slip_partner(sw);
     return other ? other->at : sw.minus;

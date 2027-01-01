@@ -896,21 +896,34 @@ Geometry draw(ImDrawList* list, const ImRect& rect, const Layout& layout, const 
             to += more;
         }
         const float side = s.other_side ? -1.0f : 1.0f; // the number mirrored through the point (the builder)
-        for (int attempt = 0; attempt < 3; ++attempt) {
-            const ImVec2 ctr = at + (u * (U * (from + to) * 0.5f) + n * (off + reach)) * side;
+        float along = (from + to) * 0.5f; // the number's middle
+        const auto clashes = [&] {
+            const ImVec2 ctr = at + (u * (U * along) + n * (off + reach)) * side;
             const ImRect nb{{ctr.x - size.x / 2 - 2, ctr.y - cap / 2 - 2}, {ctr.x + size.x / 2 + 2, ctr.y + cap / 2 + 2}};
-            bool clash = false;
-            for (const auto& b : placed_numbers) clash = clash || b.Overlaps(nb);
-            if (!clash) break;
-            from += 0.75f;
-            to += 0.75f;
+            return std::any_of(placed_numbers.begin(), placed_numbers.end(), [&](const ImRect& b) { return b.Overlaps(nb); });
+        };
+        const auto* facing = layout.faces(s);
+        const float most = facing ? static_cast<float>(SwitchGlyph::facing_most(lp, size.x / 2 + 2.0)) / U : along;
+        if (facing && along > most) { // the number and the stroke each on its own half of the piece between the two
+            for (const double by : SwitchGlyph::facing_tries(&s < facing)) {
+                along = most + static_cast<float>(by);
+                if (!clashes()) break;
+            }
+            to = std::min(to, std::max(lp / U * 0.5f - 0.08f, 0.2f));
+            from = std::min(from, to - std::min(0.35f, to * 0.6f));
+        } else {
+            for (int attempt = 0; attempt < 3 && clashes(); ++attempt) {
+                from += 0.75f;
+                to += 0.75f;
+                along += 0.75f;
+            }
         }
         const ImVec2 sa = at + u * (U * from) + n * off;
         const ImVec2 sb = at + u * (U * to) + n * off;
         list->AddLine(sa, sb, named("stroke"), 2.2f);
         mark(sa, sb, 1.5f);
         mark(at, at, LW * 2.4f); // where a click is the switch's (object_box)
-        const ImVec2 mid = (sa + sb) * 0.5f;
+        const ImVec2 mid = at + u * (U * along) + n * off;
         const ImRect tb = text(list, f_sw, at + (mid - at + n * reach) * side, "mm", col, number);
         backing(tb);
         placed_numbers.push_back(tb);

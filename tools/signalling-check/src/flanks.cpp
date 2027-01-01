@@ -64,6 +64,23 @@ void clearance_report(const sg::Infrastructure& in, const sg::RouteReport& repor
                     in.at(j.section).kind == sg::SectionKind::track ? " (a track)" : in.at(j.section).kind == sg::SectionKind::block ? " (a block)" : "");
 }
 
+void crossovers_report(const sg::Infrastructure& in, const std::string& name, const bool list) {
+    std::size_t pairs = 0, turned = 0;
+    for (std::size_t i = 0; i < in.switches.size(); ++i) {
+        const auto& one = in.switches[i];
+        if (one.pair == sg::SwitchId::none || static_cast<std::size_t>(one.pair) < i) continue;
+        const auto& two = in.at(one.pair);
+        const bool over = std::any_of(in.crossovers.begin(), in.crossovers.end(), [&](const auto& c) { return c[0] == static_cast<sg::SwitchId>(i) && c[1] == one.pair; });
+        std::string word;
+        for (const auto* w : {&one, &two})
+            if (w->straight_minus && !w->trap) word += ", the plus of " + w->number + " is its turning way";
+        ++pairs;
+        turned += word.empty() ? 0 : 1;
+        if (list) std::printf("  %s: %s/%s%s%s\n", in.at(one.station).name.c_str(), one.number.c_str(), two.number.c_str(), over ? ", over a diamond crossing" : "", word.c_str());
+    }
+    std::printf("%s: switches %zu, crossovers %zu, over a diamond crossing %zu, with a switch turned %zu\n", name.c_str(), in.switches.size(), pairs, in.crossovers.size(), turned);
+}
+
 void four_aspects_report(const std::shared_ptr<const sg::Infrastructure>& infra, const sg::RouteReport& report, const std::string& name, const bool list) {
     const auto& in = *infra;
     std::size_t masts = 0, lit = 0, partly = 0, without = 0;

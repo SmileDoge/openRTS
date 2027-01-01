@@ -1153,7 +1153,8 @@ void same_graph(const sg::Infrastructure& in, const sg::RouteSearch& search, con
         same = a.key == b.key && a.ahead == b.ahead && a.behind == b.behind && a.approach == b.approach && a.next == b.next && a.lenses == b.lenses &&
                a.through == b.through && a.block == b.block && a.block_next == b.block_next;
     }
-    for (std::size_t i = 0; same && i < in.switches.size(); ++i) same = in.switches[i].pair == back->switches[i].pair && in.switches[i].key == back->switches[i].key;
+    for (std::size_t i = 0; same && i < in.switches.size(); ++i)
+        same = in.switches[i].pair == back->switches[i].pair && in.switches[i].key == back->switches[i].key && in.switches[i].straight_minus == back->switches[i].straight_minus;
     for (std::size_t i = 0; same && i < in.stations.size(); ++i)
         same = in.stations[i].routes == back->stations[i].routes && in.stations[i].left == back->stations[i].left && in.stations[i].right == back->stations[i].right &&
                in.stations[i].at_mm == back->stations[i].at_mm;
@@ -4652,6 +4653,18 @@ void block_posts(const std::filesystem::path& root) {
         return;
     }
     const auto& in = *loaded.line->infra;
+    // The scissors before the hump: 190 is thrown with 188, 192 with 186 (a dispatcher among the testers, 2027-01-01).
+    if (const auto yard = in.station("Успенская"); yard != sg::StationId::none) {
+        const auto named = [&](const std::string& name) {
+            for (const auto id : in.at(yard).switches)
+                if (in.at(id).number == name) return id;
+            return sg::SwitchId::none;
+        };
+        for (const auto& [one, other] : {std::pair{"190", "188"}, std::pair{"192", "186"}}) {
+            const auto a = named(one), b = named(other);
+            check(a != sg::SwitchId::none && b != sg::SwitchId::none && in.at(a).pair == b && in.at(b).pair == a, std::string("Успенская: switches ") + one + " and " + other + " are one crossover's");
+        }
+    }
     std::size_t posts = 0;
     for (const auto& st : in.stations) {
         if (st.name.rfind("Путевой пост ", 0) != 0) continue;
@@ -5143,6 +5156,129 @@ SignalTypes ( 6
           "the invitation's light by the letters: there, not there, not refused where no letters were read");
 }
 
+// A scissors crossover: two crossovers between two tracks that cross each other on a diamond. Its joints cut the track
+// between a crossover's two switches, and they were thrown each by itself (Успенская's 186, 188, 190, 192; a dispatcher
+// among the testers, 2027-01-01). `over`: the plus of the fourth switch goes over the crossing, as one of them may on a
+// map; it stands along its track all the same. `slip`: the two ways across are the tracks' own, no crossovers.
+//
+//   ─Н───<one>──<three>──Ч1─[1П]─Н1──Ч─
+//             ╲╱
+//             ╱╲
+//   ─НД──<two>──<four>───Ч2─[2П]─Н2──ЧД─
+void test_scissors() {
+    using F = sg::SignalFunction;
+    struct Made {
+        Maker m;
+        std::array<std::uint32_t, 4> sw{};
+        std::uint32_t along = 0; // the lower track's piece between its two switches
+    };
+    const auto make = [](const bool over, const double apart = 50.0) {
+        Made out;
+        auto& m = out.m;
+        const auto one = m.sw(1000, 0), two = m.sw(1000, 5), three = m.sw(1000 + apart, 0), four = m.sw(1000 + apart, 5);
+        out.sw = {one, two, three, four};
+        const auto p_w1 = m.piece(m.end(0, 0), 0, one, 0), p_w2 = m.piece(m.end(0, 5), 0, two, 0);
+        const auto a = m.piece(one, 1, three, 1), b = out.along = m.piece(two, 1, four, over ? 2 : 1);
+        const auto c = m.piece(one, 2, four, over ? 1 : 2), d = m.piece(two, 2, three, 2);
+        const auto p_e1 = m.piece(three, 0, m.end(4000, 0), 0), p_e2 = m.piece(four, 0, m.end(4000, 5), 0);
+        sg::RouteTrack::Diamond cross;
+        cross.piece[0] = c;
+        cross.piece[1] = d;
+        for (int k = 0; k < 2; ++k) {
+            cross.at[k] = apart / 2;
+            cross.from[k] = apart / 2 - 10.0;
+            cross.to[k] = apart / 2 + 10.0;
+        }
+        cross.angle_deg = 11.0;
+        m.t.diamonds.push_back(cross);
+        const auto st = m.station("Т");
+        for (const auto& [west, east, h, ch, track] : {std::tuple{p_w1, p_e1, "Н", "Ч", "1"}, std::tuple{p_w2, p_e2, "НД", "ЧД", "2"}}) {
+            m.signal(west, 900, +1, h, F::entry);
+            m.signal(east, 100, -1, std::string("Ч") + track, F::exit);
+            m.signal(east, 900, +1, std::string("Н") + track, F::exit);
+            m.signal(east, 1200, -1, ch, F::entry);
+            m.area(st, west, 900, 1000);
+            m.area(st, east, 0, 1200);
+            m.track(st, track, east, 100, 900);
+        }
+        for (const auto p : {a, b, c, d}) m.whole(st, p);
+        sg::find_crossovers(m.t);
+        return out;
+    };
+    for (const bool over : {false, true}) {
+        const std::string what = over ? "scissors, a plus over the crossing: " : "scissors: ";
+        const auto x = make(over);
+        check(x.m.t.crossovers.size() == 2, what + "its two crossovers found (" + std::to_string(x.m.t.crossovers.size()) + ")");
+        for (std::size_t k = 0; k < 4; ++k) check(x.m.t.nodes[x.sw[k]].turned == (over && k == 3), what + "only the switch with its plus over the crossing is turned");
+        const auto built = sg::build_route(x.m.t, x.m.rs);
+        check(built.ok(), what + "builds: " + built.error);
+        if (!built.ok()) continue;
+        const auto& in = *built.infra;
+        std::array<sg::SwitchId, 4> id{};
+        id.fill(sg::SwitchId::none);
+        for (std::size_t i = 0; i < in.switches.size(); ++i)
+            for (std::size_t k = 0; k < 4; ++k)
+                if (built.binding.switch_junction[i] == x.m.t.nodes[x.sw[k]].tdb) id[k] = static_cast<sg::SwitchId>(i);
+        if (std::find(id.begin(), id.end(), sg::SwitchId::none) != id.end()) {
+            check(false, what + "the switches are there");
+            continue;
+        }
+        check(in.crossings.size() == 1 && in.crossovers.size() == 2, what + "its crossing and its crossovers in the interlocking");
+        check(in.at(id[0]).pair == id[3] && in.at(id[3]).pair == id[0] && in.at(id[1]).pair == id[2] && in.at(id[2]).pair == id[1], what + "each crossover's two switches are a pair");
+        check(built.binding.switch_ways[ix(id[3])][0] == x.m.t.pieces[x.along].tdb, what + "the fourth's plus is along its track, in the game too");
+        // A turned switch's rails stay as they lie: its straight way is the one over the crossing, a train along the track
+        // turns off at it, as it did before.
+        for (std::size_t k = 0; k < 4; ++k) {
+            const bool turned = over && k == 3;
+            check(in.diverges(id[k], true) == !turned && in.diverges(id[k], false) == turned, what + "a train turns off where the rails do");
+        }
+        const auto *straight = in.find_route(in.signal("Т:Н"), sg::SignalId::none, in.section("Т:1П"), sg::RouteKind::train), *off = in.find_route(in.signal("Т:Н"), sg::SignalId::none, in.section("Т:2П"), sg::RouteKind::train);
+        const auto *beside = in.find_route(in.signal("Т:НД"), sg::SignalId::none, in.section("Т:2П"), sg::RouteKind::train);
+        check(straight && !straight->diverging && beside && beside->diverging == over, what + "along the tracks no train turns off but at the turned switch");
+        check(off && off->diverging, what + "over the crossover it does");
+        same_graph(in, {}, what + "its text");
+        std::shared_ptr<sg::Infrastructure> back;
+        const auto value = sg::infrastructure_value(in, {});
+        check(sg::infrastructure_from(value, back).empty() && back && back->crossovers == in.crossovers, what + "its crossovers read back");
+        for (const int wrong : {0, 1}) {
+            auto broken = value;
+            for (auto& [key, list] : broken.members)
+                if (key == "crossovers") {
+                    if (wrong == 0) list.items[0].items.resize(1);
+                    else list.items[0].items[1] = list.items[0].items[0];
+                }
+            std::shared_ptr<sg::Infrastructure> none;
+            check(!sg::infrastructure_from(broken, none).empty() && !none, what + "a broken crossover is refused");
+        }
+        // Thrown by hand: both go over, the other crossover stays.
+        sg::World world(built.infra, sg::game_settings(), 7);
+        world.set_control(in.station("Т"), sg::Control::dsp, 1);
+        sg::Field field;
+        sg::TickOutput out;
+        world.tick(field, out);
+        sg::Command c;
+        c.id = 1;
+        c.actor = sg::Actor{1, 1, sg::Role::dsp};
+        c.body = sg::ThrowSwitch{id[0], true, false};
+        world.submit(c);
+        world.tick(field, out);
+        check(!out.replies.empty() && out.replies[0].outcome == sg::Outcome::done, what + "the first switch is thrown by hand");
+        for (int i = 0; i < 200; ++i) world.tick(field, out);
+        const auto stands = [&](const sg::SwitchId s) { return world.state().switches[ix(s)].position; };
+        check(stands(id[0]) == sg::Position::minus && stands(id[3]) == sg::Position::minus, what + "the other end of its crossover goes with it");
+        check(stands(id[1]) == sg::Position::plus && stands(id[2]) == sg::Position::plus, what + "the other crossover stays");
+    }
+    // None of these is a crossover's: its tracks too far apart along the line, or a track itself over the crossing.
+    check(make(false, 400.0).m.t.crossovers.empty() && make(true, 400.0).m.t.crossovers.empty(), "scissors: two switches 400 m apart are no crossover");
+    {
+        auto x = make(false);
+        for (const auto s : x.sw) std::swap(x.m.t.nodes[s].pieces[1], x.m.t.nodes[s].pieces[2]);
+        sg::find_crossovers(x.m.t);
+        check(x.m.t.crossovers.empty() && std::none_of(x.m.t.nodes.begin(), x.m.t.nodes.end(), [](const auto& n) { return n.turned; }),
+              "scissors: with every plus over the crossing its switches are left as they are");
+    }
+}
+
 int main(int argc, char** argv) {
     core::Utf8CommandLine command_line(argc, argv);
     core::utf8_console();
@@ -5185,6 +5321,7 @@ int main(int argc, char** argv) {
     test_trap_switches();
     test_plain_sections();
     test_diamond();
+    test_scissors();
     test_rules5();
     test_variants();
     test_wye();

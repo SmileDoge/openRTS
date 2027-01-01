@@ -112,7 +112,7 @@ struct Switch {
     // puts it back by itself (Settings::trap_return). Its minus is then the way on, which may well be the straight
     // one of its track: over it a train does not turn off (Infrastructure::diverges).
     bool trap = false;
-    bool straight_minus = false;
+    bool straight_minus = false; // ... and that of a scissors' switch turned so (RouteTrack::Node::turned)
     bool gentle = false; // 1/18 and flatter: trains turn off over it fast, and the way over it is coded (coding.hpp)
 };
 
@@ -546,6 +546,9 @@ struct Infrastructure {
     std::vector<Station> stations;
     std::vector<Stretch> stretches;
     std::vector<Crossing> crossings;
+    // The crossovers over a diamond crossing (RouteTrack::crossovers): their two switches, thrown together as any
+    // crossover's. find_routes makes them pairs; the others it finds by the track between them.
+    std::vector<std::array<SwitchId, 2>> crossovers;
     std::string hash; // of everything above; a recording and a login check it
     // The receptions with three yellows. Not in the hash: a console before rules 18 does not read them, and its
     // login would be refused; it is shown two yellows instead (session.hpp, level 7).

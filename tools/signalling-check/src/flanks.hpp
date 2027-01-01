@@ -4,7 +4,7 @@
 
 #pragma once
 
-// openrts-signalling --flanks and --clearance: what the interlocking takes of the flank switches and of the joints that
+// openrts-signalling --crossovers, --flanks and --clearance: the pairs of switches thrown together, what the interlocking takes of the flank switches and of the joints that
 // do not clear, and what it only offers (include/openrts/signalling/flanks.hpp, Infrastructure::tight).
 
 #include <openrts/signalling/infrastructure.hpp>
@@ -15,6 +15,7 @@
 
 namespace openrts::tools {
 
+void crossovers_report(const signalling::Infrastructure& infra, const std::string& name, bool list);
 void flanks_report(const signalling::Infrastructure& infra, const std::string& name, bool list);
 void clearance_report(const signalling::Infrastructure& infra, const signalling::RouteReport& report, const std::string& name, bool list);
 

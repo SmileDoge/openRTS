@@ -209,6 +209,14 @@ struct Finder {
             in.switches[i].pair = SwitchId::none;
             if (in.switches[i].minus != no_edge) meeting[far_of_minus(in.switches[i])].push_back(static_cast<std::uint32_t>(i));
         }
+        // Those over a diamond crossing are told by the builder: its joints cut the track between the two.
+        for (const auto& [one, two] : in.crossovers) {
+            auto &a = in.switches[ix(one)], &b = in.switches[ix(two)];
+            if (one == two || a.pair != SwitchId::none || b.pair != SwitchId::none) continue;
+            a.pair = two;
+            b.pair = one;
+            if (report) ++report->pairs;
+        }
         // In the switches' order, each with the first later one it meets: as a search of every two finds them.
         for (std::size_t i = 0; i < in.switches.size(); ++i) {
             auto& a = in.switches[i];

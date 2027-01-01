@@ -252,6 +252,15 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
             // The points lie where the game has them (a trap switch goes to its normal position by itself in a minute).
             if (const auto minus = game_minus(p)) room->simulator().set_switch(static_cast<sg::SwitchId>(i), *minus);
         }
+        // A crossover's two switches lie alike: the map has a scissors' turned one over the crossing at first, the other
+        // along its track (RouteTrack::Node::turned). Not one the game does not let go over, under a train.
+        for (const auto& [one, two] : in.crossovers) {
+            const auto turned = in.at(one).straight_minus ? one : two, other = turned == one ? two : one;
+            auto& p = points[ix(turned)];
+            const auto now = game_minus(p), wanted = game_minus(points[ix(other)]);
+            if (!in.at(turned).straight_minus || in.at(turned).trap || !now || !wanted || *now == *wanted) continue;
+            if (set_game(p, *wanted)) room->simulator().set_switch(turned, *wanted);
+        }
         for (const auto& h : in.humps)
             for (const auto& t : h.tracks)
                 for (const auto& w : t.way) points[ix(w.sw)].on_hump = true;

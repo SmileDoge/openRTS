@@ -68,6 +68,10 @@ struct RouteTrack {
         // A trap switch (route_corrections.hpp): which of its pieces, 1 or 2, is the short dead end its normal
         // position leads into; 0: an ordinary one. Its pieces stay as the track's shape has them.
         std::uint8_t trap = 0;
+        // A switch of a scissors crossover whose plus leads over the crossing, not along its track as the other three's
+        // (find_crossovers): it stands normally along its track, so that way is its plus, though a train turns off over it
+        // (Switch::straight_minus). Its pieces stay as they are.
+        bool turned = false;
         // Where its switch stands in the world (a junction's key with its number).
         std::int32_t tile_x = 0, tile_z = 0;
         std::uint32_t uid = 0;
@@ -133,6 +137,8 @@ struct RouteTrack {
     std::vector<Signal> signals;
     std::vector<Mark> marks;
     std::vector<Diamond> diamonds;
+    // The crossovers that cross another track, or each other, on a diamond: their two switches (find_crossovers).
+    std::vector<std::array<std::uint32_t, 2>> crossovers;
     std::vector<std::string> notes; // what was odd (a junction with three branches, a mark with no other end)
 
     // A piece's point at `offset` (metres from a), on its line.
@@ -251,6 +257,10 @@ struct RouteStations {
 
 // The route's track, from its network and route database.
 [[nodiscard]] RouteTrack route_track(const simulation::TrackNetwork& network, const formats::RouteDatabase& database);
+// Of its diamonds (route_track calls it), the crossovers over them: a piece of 150 m at the most between the side
+// branches of two switches, as a scissors' two (a dispatcher among the testers, 2027-01-01). Not a track that runs
+// straight on over the crossing at both its switches, nor a double slip.
+void find_crossovers(RouteTrack& track);
 // Its stations, tracks and parks.
 [[nodiscard]] RouteStations derive_stations(const RouteTrack& track, const simulation::TrackNetwork& network,
                                             const formats::RouteDatabase& database);

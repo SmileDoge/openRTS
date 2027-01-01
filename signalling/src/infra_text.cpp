@@ -342,6 +342,18 @@ Value infrastructure_value(const Infrastructure& in, const RouteSearch& search) 
             if (in.switches[i].gentle) list.items.push_back(id_value(static_cast<SwitchId>(i)));
         canon::put(root, "gentle", std::move(list));
     }
+    // The crossovers over a diamond crossing: the two switches, is the first one's minus its straight way, the second's.
+    // A program before 2027-01-01 passes the word over.
+    if (!in.crossovers.empty()) {
+        Value list = canon::array();
+        for (const auto& [one, two] : in.crossovers) {
+            const auto straight = [&](const SwitchId id) { return canon::number(!in.at(id).trap && in.at(id).straight_minus ? 1 : 0); };
+            Value r = canon::array();
+            r.items = {id_value(one), id_value(two), straight(one), straight(two)};
+            list.items.push_back(std::move(r));
+        }
+        canon::put(root, "crossovers", std::move(list));
+    }
     // The joints that do not clear: the switch, is it on its minus way, the section past the joint, its first edge, the
     // way out over that. A program before rules 28 passes the word over.
     if (!in.tight.empty()) {
@@ -681,6 +693,19 @@ namespace {
             const auto id = r.id<SwitchId>(n_switches);
             if (!r.ok || id == SwitchId::none) return bad("gentle switch", i);
             in.switches[ix(id)].gentle = true;
+            ++i;
+        }
+    i = 0;
+    if (const auto* list = root.find("crossovers"); list && list->is_array())
+        for (const auto& item : list->items) {
+            Row r(item);
+            std::array<SwitchId, 2> both{};
+            for (auto& id : both) id = r.id<SwitchId>(n_switches);
+            const std::array<bool, 2> straight{r.whole() != 0, r.whole() != 0};
+            if (!r.ok || both[0] == SwitchId::none || both[1] == SwitchId::none || both[0] == both[1]) return bad("crossover", i);
+            for (int k = 0; k < 2; ++k)
+                if (straight[static_cast<std::size_t>(k)]) in.switches[ix(both[static_cast<std::size_t>(k)])].straight_minus = true;
+            in.crossovers.push_back(both);
             ++i;
         }
     i = 0;

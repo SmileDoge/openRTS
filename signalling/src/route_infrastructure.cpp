@@ -244,7 +244,7 @@ struct Builder {
                 is_switch[v] = legs[v][0].ok() && legs[v][1].ok() && legs[v][2].ok();
                 if (!is_switch[v]) ++report.bad_junctions;
                 // A trap switch stands normally into its dead end: that way is its plus, whatever the track's shape says.
-                if (n.trap == 2) std::swap(legs[v][1], legs[v][2]);
+                if (n.trap == 2 || turned(v)) std::swap(legs[v][1], legs[v][2]);
             }
         }
         works_on.assign(t.pieces.size(), {});
@@ -1345,7 +1345,7 @@ struct Builder {
             sw.minus = leg_edge(legs[v][2]);
             sw.station = m.station;
             sw.trap = t.nodes[v].trap != 0;
-            sw.straight_minus = t.nodes[v].trap == 2;
+            sw.straight_minus = t.nodes[v].trap == 2 || turned(v);
             sw.gentle = t.nodes[v].gentle;
             if (sw.trap) ++report.traps;
             const auto id = static_cast<SwitchId>(in.switches.size());
@@ -1391,7 +1391,21 @@ struct Builder {
             in.crossings.push_back(std::move(c));
             ++report.diamonds;
         }
+        // The crossovers over them, each by the minus of both its switches.
+        for (const auto& c : t.crossovers) {
+            if (c[0] >= t.nodes.size() || c[1] >= t.nodes.size() || !is_switch[c[0]] || !is_switch[c[1]]) continue;
+            const auto& one = legs[c[0]][2];
+            const auto& two = legs[c[1]][2];
+            if (one.piece != two.piece || one.end == two.end) continue;
+            const auto a = in.nodes[node_of[c[0]]].sw, b = in.nodes[node_of[c[1]]].sw;
+            if (a == SwitchId::none || b == SwitchId::none || in.at(a).station != in.at(b).station) continue;
+            in.crossovers.push_back({std::min(a, b), std::max(a, b)});
+        }
+        std::sort(in.crossovers.begin(), in.crossovers.end());
     }
+
+    // A scissors' switch whose normal way is the other one (RouteTrack::Node::turned); a trap one has its own.
+    [[nodiscard]] bool turned(const std::uint32_t v) const { return opt.diamonds && t.nodes[v].turned && t.nodes[v].trap == 0; }
 
     // ---------------------------------------------------------------- joints that do not clear
 

@@ -287,8 +287,9 @@ void label_items(Work& w) {
         };
         // A trap switch's plus is its dead end, whichever way of the track's that is.
         const auto trap = n.slice_node != none ? sl.nodes[n.slice_node].trap : std::uint8_t{0};
-        const auto plus = first_step(n.ports[trap == 2 ? 2 : 1]);
-        const auto minus = first_step(n.ports[trap == 2 ? 1 : 2]);
+        const bool other = trap == 2 || (n.slice_node != none && sl.nodes[n.slice_node].turned); // its plus is its second way
+        const auto plus = first_step(n.ports[other ? 2 : 1]);
+        const auto minus = first_step(n.ports[other ? 1 : 2]);
         const std::string number = trap != 0 ? n.number + "СС" : n.number; // SwitchGlyph::text
         // Screen px, y down.
         double ux = plus[0] * UX, uy = -plus[1] * UY;
@@ -690,20 +691,28 @@ void LabelBoard::read(const bool switches, const bool tracks) {
                 to += more;
             }
             const double sd = s.other_side ? -1.0 : 1.0; // mirrored through the point
-            for (int attempt = 0; attempt < 3; ++attempt) {
-                const double cx = at[0] + sd * (ux * (U * (from + to) * 0.5) + nx * (off + reach));
-                const double cy = at[1] + sd * (uy * (U * (from + to) * 0.5) + ny * (off + reach));
+            double along = (from + to) * 0.5; // the number's middle
+            const auto clashes = [&] {
+                const double cx = at[0] + sd * (ux * (U * along) + nx * (off + reach));
+                const double cy = at[1] + sd * (uy * (U * along) + ny * (off + reach));
                 const Box nb{cx - wpx / 2 - 2, cy - cap / 2 - 2, cx + wpx / 2 + 2, cy + cap / 2 + 2};
-                bool clash = false;
-                for (std::size_t r = shelves.row(nb.y0), last = shelves.row(nb.y1); r <= last && !clash; ++r)
-                    clash = std::any_of(placed_[r].begin(), placed_[r].end(), [&](const Box& b) { return b.overlaps(nb, 0.0); });
-                if (!clash) break;
-                from += 0.75f;
-                to += 0.75f;
+                for (std::size_t r = shelves.row(nb.y0), last = shelves.row(nb.y1); r <= last; ++r)
+                    if (std::any_of(placed_[r].begin(), placed_[r].end(), [&](const Box& b) { return b.overlaps(nb, 0.0); })) return true;
+                return false;
+            };
+            const auto* facing = layout.faces(s);
+            const double most = facing ? SwitchGlyph::facing_most(p.lp, wpx / 2 + 2.0) / U : along;
+            if (facing && along > most) {
+                for (const double by : SwitchGlyph::facing_tries(&s < facing)) {
+                    along = most + by;
+                    if (!clashes()) break;
+                }
+            } else {
+                for (int attempt = 0; attempt < 3 && clashes(); ++attempt) along += 0.75;
             }
-            if (s.between && U * (from + to) * 0.5 > p.lp) ++count_.past_branch;
-            const double mx = at[0] + sd * (ux * (U * (from + to) * 0.5) + nx * off + nx * reach);
-            const double my = at[1] + sd * (uy * (U * (from + to) * 0.5) + ny * off + ny * reach);
+            if (s.between && U * along > p.lp) ++count_.past_branch;
+            const double mx = at[0] + sd * (ux * (U * along) + nx * off + nx * reach);
+            const double my = at[1] + sd * (uy * (U * along) + ny * off + ny * reach);
             const Box tb = ink(p.size.em, p.size.descends, f_sw_, mx, my, "mm");
             const double size_y = f_sw_;
             const Box stands{mx - wpx / 2, my - size_y / 2, mx + wpx / 2, my + size_y / 2};

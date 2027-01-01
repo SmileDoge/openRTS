@@ -1420,6 +1420,28 @@ void synthetic() {
         const auto read = diagram::parse_layout(diagram::write_layout(l)).layout;
         check(read && read->switches.size() == 1 && read->switches[0].between && !read->switches[0].other_side, "a number between its plus and its minus, written and read back");
     }
+    // Two switches of one row with their plus ways toward one another, a column apart: their numbers side by side, neither
+    // past the other switch.
+    {
+        diagram::Layout l;
+        const auto put = [&](const char* number, const double x, const double dir) {
+            diagram::SwitchGlyph s;
+            s.number = number;
+            s.at = {x, 0.0};
+            s.stem = {x - dir, 0.0};
+            s.plus = {x + dir, 0.0};
+            s.minus = {x + dir, 1.0};
+            l.switches.push_back(s);
+        };
+        put("192", 10.0, 1.0);
+        put("188", 11.0, -1.0);
+        check(l.faces(l.switches[0]) == &l.switches[1] && l.faces(l.switches[1]) == &l.switches[0], "two switches that face one another");
+        check(diagram::count_labels(l, {}).overlaps == 0, "their numbers do not overlap");
+        check(diagram::SwitchGlyph::facing_most(30.0, 10.0) == 5.0 && diagram::SwitchGlyph::facing_most(30.0, 20.0) < 0.0, "a number ends by the middle between the two");
+        check(diagram::SwitchGlyph::facing_tries(false)[1] < 0.0, "the second one's goes away from the first's");
+        l.switches[1].plus = {13.0, 0.0};
+        check(!l.faces(l.switches[0]) && !l.faces(l.switches[1]), "one facing another that does not");
+    }
     for (const bool over : {false, true}) {
         const auto m = scissors_station(over);
         const auto built = diagram::build(m.s, {}, diagram::console_spacing);
@@ -1510,9 +1532,9 @@ void uspensk_consoles(const signalling::RouteTrack& track, const signalling::Rou
         check(u->report.extra_crossings == 0 && u->report.bad_switches == 0,
               "Усть-Богородск: its double slips along their X, no extra crossing, no bad switch (" + std::to_string(u->report.extra_crossings) + ", " +
                   std::to_string(u->report.bad_switches) + ")");
-    // Its scissors crossover 186, 188, 190, 192: 186's plus goes over the crossing («это 4 стрелки и глухое между
-    // ними»). The two tracks straight through it, the crossovers across, each switch's plus and minus its own; past 186
-    // the line goes off to track 27's row.
+    // Its scissors crossover 186, 188, 190, 192 («это 4 стрелки и глухое между ними»): the map has 186's plus over the
+    // crossing, the switch is turned (signalling::find_crossovers). The two tracks straight through it, the crossovers
+    // across; past 186 the line goes off to track 27's row.
     if (const auto u = console("Успенская")) {
         within_effort("Успенская", u->report, {7, 123, 2547, 393377944, 3117948});
         const auto& l = u->layout;
@@ -1521,8 +1543,8 @@ void uspensk_consoles(const signalling::RouteTrack& track, const signalling::Rou
         if (s186 && s188 && s190 && s192) {
             check(s186->at.y == s190->at.y && s188->at.y == s192->at.y && s186->at.y != s188->at.y, "Успенская: 190 and 186 on one row, 192 and 188 on the other");
             const double over = s188->at.y - s186->at.y;
-            check((s186->plus.y - s186->at.y) * over > 0.0 && s186->minus.y == s186->at.y, "Успенская: 186's plus over the crossing, its minus along the track");
-            check((s190->minus.y - s190->at.y) * over > 0.0 && s190->plus.y == s190->at.y, "Успенская: 190's plus along the track, its minus over the crossing");
+            for (const auto* s : {s186, s190})
+                check((s->minus.y - s->at.y) * over > 0.0 && s->plus.y == s->at.y, "Успенская: " + s->number + "'s plus along the track, its minus over the crossing");
             check(s186->stem.y == s186->at.y, "Успенская: the line level past 186");
             const auto on_row = [&](const char* track, const diagram::Point& at) { // it has another 50 and 51 elsewhere
                 return std::any_of(l.track_labels.begin(), l.track_labels.end(), [&](const auto& t) { return t.text == track && std::abs(t.at.y - at.y) < 1.0 && std::abs(t.at.x - at.x) < 30.0; });
