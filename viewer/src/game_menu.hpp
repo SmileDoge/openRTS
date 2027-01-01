@@ -23,6 +23,7 @@
 
 #include "brake_settings_ui.hpp"
 #include "graphics_settings.hpp"
+#include "weather_cycle.hpp"
 #include "window_mode.hpp"
 
 namespace openrts::audio {
@@ -92,6 +93,10 @@ struct MenuEnvironment {
     int weather = 0;                    // RTS's order: clear, snow, rain; then 3, a thunderstorm
     bool networked = false;             // the server sets them: shown, not changed
     bool fixed_light = false;           // the route has no environment: the time changes no light
+    bool native_sky = true;             // openRTS's own sky (clouds apply only when on)
+    bool cloud_cover_weather = true;    // clouds follow weather, else cloud_cover
+    float cloud_cover = 42.0f;          // % (0..100)
+    SceneWeatherSettings effects;       // precipitation, glass drops, fog, wind
 };
 
 struct GameMenuFrame {
@@ -110,6 +115,8 @@ struct GameMenuResult {
     bool graphics = false; // frame.graphics changed: apply and remember
     bool screen = false;   // frame.screen changed
     bool environment = false; // frame.environment changed
+    bool cloud_cover = false; // frame.environment cloud cover changed
+    bool weather_effects = false; // frame.environment.effects changed
     std::optional<BrakeSettings> brakes; // for the driven train (remembered already)
     std::string save;      // a name to save as
     std::optional<std::filesystem::path> load;

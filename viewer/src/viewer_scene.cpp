@@ -2664,6 +2664,50 @@ public:
     void apply_brake_settings(const BrakeSettings& settings) override {
         if (train_) train_->take_brake_settings(settings);
     }
+    [[nodiscard]] SceneWeatherSettings weather_settings() const override {
+        const auto now = weather_effects_now();
+        std::string env_wind;
+#ifdef OPENRTS_HAS_IMGUI
+        if (const auto blows = environment_wind_now())
+            env_wind = ui::wind_words(blows->speed, blows->from);
+        else if (environment_)
+            env_wind = tr("calm");
+#endif
+        return {.precipitation = effects_.precipitation,
+                .rain_glass = effects_.rain_glass,
+                .strength = now.strength,
+                .strength_custom = now.amount,
+                .fog = effects_.fog,
+                .fog_reach = effects_.fog_reach,
+                .wind_by_hand = now.wind_by_hand,
+                .wind_speed = now.wind_speed,
+                .wind_from = now.wind_from,
+                .server_effects = net_ && net_->server_weather_effects(),
+                .environment_wind = std::move(env_wind)};
+    }
+    void apply_weather_settings(const SceneWeatherSettings& s) override {
+        effects_.precipitation = s.precipitation;
+        effects_.rain_glass = s.rain_glass;
+        effects_.fog = s.fog;
+        effects_.fog_reach = std::clamp(s.fog_reach, 0.5f, 4.0f);
+        remember("world_precipitation", effects_.precipitation ? "1" : "0");
+        remember("world_rain_glass", effects_.rain_glass ? "1" : "0");
+        remember("world_precipitation_fog", effects_.fog ? "1" : "0");
+        remember("world_precipitation_fog_reach", std::to_string(effects_.fog_reach));
+        if (!(net_ && net_->server_weather_effects())) {
+            effects_.strength = std::clamp(s.strength, 0, 5);
+            effects_.strength_custom = std::clamp(s.strength_custom, 0.1f, 3.0f);
+            effects_.wind.by_hand = s.wind_by_hand;
+            effects_.wind.speed = std::clamp(s.wind_speed, 0.0f, 30.0f);
+            effects_.wind.from = std::clamp(s.wind_from, 0.0f, 360.0f);
+            remember("world_precipitation_strength", std::to_string(effects_.strength));
+            remember("world_precipitation_custom", std::to_string(effects_.strength_custom));
+            remember("world_wind", effects_.wind.by_hand ? "1" : "0");
+            remember("world_wind_speed", std::to_string(effects_.wind.speed));
+            remember("world_wind_from", std::to_string(effects_.wind.from));
+            refresh_wind();
+        }
+    }
     void draw_train_panel() const override {
 #ifdef OPENRTS_HAS_IMGUI
         if (train_) {

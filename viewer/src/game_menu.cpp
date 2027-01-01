@@ -18,10 +18,13 @@
 #include <cfloat>
 #include <cmath>
 #include <functional>
+#include <random>
 
 #include <imgui.h>
 
 #include <openrts/audio/audio_engine.hpp>
+#include <openrts/ui/layout.hpp>
+#include <openrts/ui/weather_controls.hpp>
 
 #include "discord_status.hpp"
 #include "graphics_quality.hpp"
@@ -1330,8 +1333,7 @@ void draw_settings(GameMenuState& state, GameMenuFrame& frame, GameMenuResult& r
 }
 
 // The time of day, its pace, the season and the weather; the dynamic
-// weather and the lightning (the full panel's "Time and weather", in the
-// menu's rows; changing the weather at once and the test strike stay there).
+// weather, clouds, precipitation, fog, wind and lightning.
 void draw_environment(GameMenuState& state, GameMenuFrame& frame, GameMenuResult& result) {
     if (back_header(tr("Environment"))) state.page = GameMenuPage::main;
     auto& e = frame.environment;
@@ -1339,7 +1341,12 @@ void draw_environment(GameMenuState& state, GameMenuFrame& frame, GameMenuResult
         dim_text(tr("In a network game the server sets the time, its speed, the season and the weather."));
         ImGui::Spacing();
     }
-    auto& s = weather_cycle().settings;
+    const auto strip_id = [](const char* text) {
+        const std::string_view view(text);
+        return std::string(view.substr(0, view.find("##")));
+    };
+    auto& cycle = weather_cycle();
+    auto& s = cycle.settings;
     int& focus = state.focus[static_cast<std::size_t>(state.page)];
     std::vector<Row> rows;
     {
@@ -1454,6 +1461,145 @@ void draw_environment(GameMenuState& state, GameMenuFrame& frame, GameMenuResult
         change.locked = e.networked;
         rows.push_back(std::move(change));
     }
+    // Clouds (openRTS's own sky).
+    {
+        Row row = on_off(tr("Cloud cover by the weather"), e.cloud_cover_weather,
+                         {tr("Off: set your own cloud cover below."),
+                          tr("On: clear 42 %, snow 95 %, rain 92 %, thunderstorm 97 %.")},
+                         [&e, &result](const Row& r) {
+                             e.cloud_cover_weather = r.level == 1;
+                             result.cloud_cover = true;
+                         });
+        row.group = tr("Clouds");
+        row.greyed = !e.native_sky;
+        if (!e.native_sky) row.note = tr("openRTS's own sky is off: these settings apply when it is enabled.");
+        rows.push_back(std::move(row));
+        if (!e.cloud_cover_weather) {
+            Row cover = value_row(tr("Cloud cover"), std::round(e.cloud_cover), 0.0f, 100.0f, 5.0f, "%.0f %%",
+                                  tr("How much of the sky the clouds cover (0 %: clear, 100 %: overcast)."),
+                                  [&e, &result](const Row& r) {
+                                      e.cloud_cover = r.value;
+                                      result.cloud_cover = true;
+                                  });
+            cover.greyed = !e.native_sky;
+            if (!e.native_sky) cover.note = tr("openRTS's own sky is off: these settings apply when it is enabled.");
+            rows.push_back(std::move(cover));
+        }
+    }
+    // Rain and snow (particles, strength, cab glass).
+    {
+        const bool server_locked = e.effects.server_effects;
+        const char* server_note = tr("In a network game the server sets the rain's and snow's strength and the wind (its window or a dispatcher).");
+        Row precip = on_off(tr("Rain and snow"), e.effects.precipitation,
+                            {tr("Off: falling rain and snow are hidden."),
+                             tr("Show falling raindrops or snowflakes around the camera.")},
+                            [&e, &result](const Row& r) {
+                                e.effects.precipitation = r.level == 1;
+                                result.weather_effects = true;
+                            });
+        precip.group = tr("Rain and snow");
+        rows.push_back(std::move(precip));
+
+        Row strength;
+        strength.label = tr("Rain and snow strength");
+        strength.levels = {strip_id(tr("as the weather")), strip_id(tr("drizzle")), strip_id(tr("rain##strength")),
+                           strip_id(tr("downpour")), strip_id(tr("my own##strength")), strip_id(tr("blizzard"))};
+        strength.level = std::clamp(e.effects.strength, 0, 5);
+        strength.about = {tr("How hard the rain or snow falls, or follows the weather.")};
+        strength.locked = server_locked;
+        if (server_locked) strength.note = server_note;
+        strength.apply = [&e, &result](const Row& r) {
+            e.effects.strength = std::clamp(r.level, 0, 5);
+            result.weather_effects = true;
+        };
+        rows.push_back(std::move(strength));
+
+        if (e.effects.strength == 4) {
+            Row custom = value_row(tr("Custom precipitation strength"), e.effects.strength_custom, 0.1f, 3.0f, 0.1f, "%.1f",
+                                   tr("Multiplier of RTS's precipitation density (0.1 light to 3.0 blizzard)."),
+                                   [&e, &result](const Row& r) {
+                                       e.effects.strength_custom = r.value;
+                                       result.weather_effects = true;
+                                   });
+            custom.locked = server_locked;
+            if (server_locked) custom.note = server_note;
+            rows.push_back(std::move(custom));
+        }
+
+        Row glass = on_off(tr("Raindrops on the cab's glass"), e.effects.rain_glass,
+                           {tr("Off: cab windows stay dry."),
+                            tr("Drops and snow sticking to the cab windows, cleared by the wipers.")},
+                           [&e, &result](const Row& r) {
+                               e.effects.rain_glass = r.level == 1;
+                               result.weather_effects = true;
+                           });
+        rows.push_back(std::move(glass));
+    }
+    // Fog in precipitation.
+    {
+        Row fog = on_off(tr("Fog in rain and snow"), e.effects.fog,
+                         {tr("Off: no extra fog while it rains or snows."),
+                          tr("Adds mist and shortens visibility while it rains or snows.")},
+                         [&e, &result](const Row& r) {
+                             e.effects.fog = r.level == 1;
+                             result.weather_effects = true;
+                         });
+        fog.group = tr("Fog");
+        rows.push_back(std::move(fog));
+        if (e.effects.fog) {
+            rows.push_back(value_row(tr("How far one sees in rain and snow"), e.effects.fog_reach, 0.5f, 4.0f, 0.1f, "x%.1f",
+                                     tr("Visibility distance multiplier in rain or snow (lower is denser fog)."),
+                                     [&e, &result](const Row& r) {
+                                         e.effects.fog_reach = r.value;
+                                         result.weather_effects = true;
+                                     }));
+        }
+    }
+    // Wind near the ground.
+    {
+        const bool server_locked = e.effects.server_effects;
+        const char* server_note = tr("In a network game the server sets the rain's and snow's strength and the wind (its window or a dispatcher).");
+        Row wind;
+        wind.label = tr("Wind");
+        wind.levels = {strip_id(tr("as the route's environment##wind")), strip_id(tr("set by hand##wind"))};
+        wind.level = e.effects.wind_by_hand ? 1 : 0;
+        wind.about = {tr("Where the wind near the ground comes from: the route's environment or set by hand.")};
+        wind.group = tr("Wind");
+        wind.locked = server_locked;
+        if (server_locked) {
+            wind.note = server_note;
+        } else if (!e.effects.wind_by_hand && !e.effects.environment_wind.empty()) {
+            wind.note = trf("in the route's environment: %s", e.effects.environment_wind.c_str());
+        }
+        wind.apply = [&e, &result](const Row& r) {
+            e.effects.wind_by_hand = r.level == 1;
+            result.weather_effects = true;
+        };
+        rows.push_back(std::move(wind));
+
+        if (e.effects.wind_by_hand) {
+            const std::string words = ui::wind_words(e.effects.wind_speed, e.effects.wind_from);
+            Row speed = value_row(tr("Wind speed, m/s"), std::round(e.effects.wind_speed), 0.0f, 30.0f, 1.0f, tr("%.0f m/s"),
+                                  tr("How strong the wind blows near the ground (0 calm to 30 m/s)."),
+                                  [&e, &result](const Row& r) {
+                                      e.effects.wind_speed = r.value;
+                                      result.weather_effects = true;
+                                  });
+            speed.locked = server_locked;
+            speed.note = server_locked ? server_note : trf("Current wind: %s", words.c_str());
+            rows.push_back(std::move(speed));
+
+            Row from = value_row(tr("Blows from, degrees"), std::round(e.effects.wind_from), 0.0f, 360.0f, 15.0f, "%.0f°",
+                                 tr("(0 from the north, 90 from the east, 180 from the south, 270 from the west)"),
+                                 [&e, &result](const Row& r) {
+                                     e.effects.wind_from = r.value;
+                                     result.weather_effects = true;
+                                 });
+            from.locked = server_locked;
+            from.note = server_locked ? server_note : trf("Current wind: %s", words.c_str());
+            rows.push_back(std::move(from));
+        }
+    }
     if (e.weather == 3 || s.dynamic) {
         Row strikes = value_row(tr("Lightning strikes a minute"), renderer::lightning_rate(), 0.0f, 30.0f, 1.0f, "%.0f",
                                 tr("On average, near the train: some minutes more, some fewer."), [](const Row& r) {
@@ -1473,12 +1619,50 @@ void draw_environment(GameMenuState& state, GameMenuFrame& frame, GameMenuResult
                                      remember("thunder_volume", std::to_string(r.value));
                                  }));
     }
+    // Quick dynamic weather status and instant change buttons below the rows.
+    const auto after = [&cycle, &e, &s] {
+        if (!s.dynamic) return;
+        ImGui::Spacing();
+        if (cycle.shown_valid) {
+            const auto& m = cycle.shown;
+            ImGui::Text(tr("Now: clouds %.0f %%, %s %.0f %%, thunderstorm %.0f %%"), m.cloud * 100.0f, m.snow ? tr("snow") : tr("rain"),
+                        m.precipitation * 100.0f, m.storm * 100.0f);
+            if (const auto next = cycle.next_change()) {
+                ImGui::SameLine();
+                ImGui::TextDisabled(tr("(the next weather begins to come in %.0f game minutes)"), *next / 60.0);
+            } else if (cycle.forced) {
+                ImGui::SameLine();
+                ImGui::TextDisabled("%s", tr("(changed by hand: it holds a spell, then the weather goes on by itself)"));
+            }
+        }
+        if (e.networked) return;
+        const bool winter = e.season == static_cast<int>(renderer::rts::Season::winter);
+        ImGui::TextUnformatted(tr("Change now to:"));
+        push_buttons(plain, plain_hovered, plain_active);
+        const auto button = [&](const char* label, const WeatherMix& mix) {
+            ui::same_line_if_fits(ImGui::CalcTextSize(label, nullptr, true).x + ImGui::GetStyle().FramePadding.x * 2.0f);
+            if (ImGui::SmallButton(label)) cycle.force(mix);
+        };
+        button(tr("clear##now"), {.cloud = 0.15f, .precipitation = 0.0f, .storm = 0.0f, .snow = winter});
+        button(tr("cloudy##now"), {.cloud = 0.8f, .precipitation = 0.0f, .storm = 0.0f, .snow = winter});
+        button(winter ? tr("snow##now") : tr("rain##now"), {.cloud = 0.92f, .precipitation = 0.6f, .storm = 0.0f, .snow = winter});
+        if (!winter) button(tr("thunderstorm##now"), {.cloud = 0.97f, .precipitation = 0.9f, .storm = 0.9f, .snow = false});
+        {
+            const char* label = tr("another weather##now");
+            ui::same_line_if_fits(ImGui::CalcTextSize(label, nullptr, true).x + ImGui::GetStyle().FramePadding.x * 2.0f);
+            if (ImGui::SmallButton(label)) {
+                cycle.seed = static_cast<std::uint64_t>(std::random_device{}()) << 32 | std::random_device{}();
+                cycle.forced.reset();
+            }
+        }
+        ImGui::PopStyleColor(3);
+    };
     // The hint under the box takes its lines from the rows, so "Done" keeps
     // its place at the bottom as on the other pages (it was pushed to the
     // window's edge, 2026-12-18).
-    const char* more = tr("More (changing the weather at once, a test lightning strike): the full panel, Shift+Esc, the General tab.");
+    const char* more = tr("More (a test lightning strike, atmosphere air): the full panel, Shift+Esc.");
     const float more_height = ImGui::CalcTextSize(more, nullptr, false, ImGui::GetContentRegionAvail().x).y + ImGui::GetStyle().ItemSpacing.y;
-    const int shown = draw_rows(rows, focus, rows_height() - more_height);
+    const int shown = draw_rows(rows, focus, rows_height() - more_height, after);
     ImGui::Spacing();
     if (shown >= 0) about_box(rows[static_cast<std::size_t>(shown)], about_height);
     dim_text(more);

@@ -17,6 +17,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <string>
 #include <vector>
 
 #include <openrts/formats/environment.hpp>
@@ -133,5 +134,22 @@ struct WindAt {
 [[nodiscard]] std::optional<WindAt> layer_wind(const formats::EnvWindLayer& layer);
 // The environment's lowest layer that blows: none when all are still.
 [[nodiscard]] std::optional<WindAt> environment_wind(const std::vector<formats::EnvWindLayer>& environment);
+
+// Scene weather effects shared between the Esc -> Environment menu, the
+// frame loop and RouteScene (mirrors ViewerScene's effects_ and the
+// server's openrts_weather_effects while networked).
+struct SceneWeatherSettings {
+    bool precipitation = true;
+    bool rain_glass = true;
+    int strength = 0;             // 0 as weather, 1 drizzle, 2 rain, 3 downpour, 4 custom, 5 blizzard
+    float strength_custom = 1.0f; // 0.1..3.0
+    bool fog = true;
+    float fog_reach = 1.0f;       // 0.5..4.0
+    bool wind_by_hand = false;
+    float wind_speed = 5.0f;      // 0..30 m/s
+    float wind_from = 270.0f;     // 0..360 deg (0 north, 90 east)
+    bool server_effects = false;  // true while server controls strength & wind
+    std::string environment_wind; // formatted words of route's environment wind
+};
 
 } // namespace openrts::viewer

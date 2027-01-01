@@ -20,7 +20,8 @@ channel is drawn to the ground.
 Where it is chosen: the start menu's weather («Гроза»), the viewer panel's
 («Погода»), the Esc menu's «Окружение» (2026-12-18: the time of day, its
 pace, the season, the weather, the dynamic weather and the lightning, in
-the menu's rows; a tester could not find the time in the new menu),
+the menu's rows; expanded with clouds, rain/snow strength, cab glass drops,
+fog, wind and quick dynamic weather switching),
 `--weather storm` (the game and the viewer), and the server's
 `--weather storm` (docs/server.md). A scenario's weather is RTS's (0..2).
 
