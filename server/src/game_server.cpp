@@ -4713,6 +4713,23 @@ bool GameServer::set_retarder(const std::uint32_t retarder, const int point, con
         return false;
     }
     const float value = std::clamp(setting, 0.0f, 100.0f);
+    // Nobody's cars it has brought to a stand fall asleep after a while: let go, they wake, or have all that while before
+    // them again, and on a fall they roll on.
+    for (auto& [_, t] : impl.trains) {
+        if (!t.loose_here || !t.run.train || !t.run.train->placed()) continue;
+        const auto centres = t.run.train->car_centres();
+        const bool held = std::any_of(centres.begin(), centres.end(), [&](const simulation::TrackTraveller& c) {
+            for (std::size_t k = 0; k < r->count; ++k) {
+                const auto& p = retarders->points()[r->first + k];
+                if ((point >= 0 && k != static_cast<std::size_t>(point)) || value >= p.setting) continue;
+                if (const auto d = retarders->distance(r->first + k, c.node(), c.offset()); d && simulation::Retarders::force_at_distance(p, *d) > 0.0f) return true;
+            }
+            return false;
+        });
+        if (!held) continue;
+        t.run.still = 0.0f;
+        t.run.train->set_asleep(false);
+    }
     for (std::uint32_t k = 0; k < r->count; ++k) {
         if (point >= 0 && k != static_cast<std::uint32_t>(point)) continue;
         retarders->set(retarder, k, value);

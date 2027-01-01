@@ -1673,6 +1673,20 @@ void retarders() {
     take(rec, 1);
     take(rec, 2);
     check(!game.set_retarder(5, 0, 10.0f, error) && !game.set_retarder(4, 2, 10.0f, error), "no such retarder or point");
+    {
+        // Nobody's cars asleep on it wake as it lets them go (2027-01-01: held for a while on a hump, they stayed there).
+        const auto car = car_definition();
+        const auto held = game.add_train(new_train(car, 1, 310.0, 7), error), apart = game.add_train(new_train(car, 1, 900.0, 8), error);
+        check(held && apart, "the cars on the retarder and away from it: " + error);
+        game.tick(0.1);
+        const auto asleep = [&](const std::optional<std::uint32_t> id) { return id && game.train_body(*id) && game.train_body(*id)->asleep(); };
+        check(asleep(held) && asleep(apart), "both stand asleep");
+        check(game.set_retarder(4, -1, 100.0f, error) && asleep(held), "held as it was: they sleep on");
+        check(game.set_retarder(4, -1, 50.0f, error) && !asleep(held) && asleep(apart), "let go by half: the held ones wake, the others sleep");
+        check(game.remove_train(*held, error) && game.remove_train(*apart, error) && game.set_retarder(4, -1, 100.0f, error), "taken off: " + error);
+        take(rec, 1);
+        take(rec, 2);
+    }
     // The console's hand (RTS's 0x464B), a player's refused.
     game.received(2, P(Package::track_object_value), net::encode_track_object_value({.object = 4, .index = 1, .value = 30.0f}));
     check(setting(1) == 30.0f && told(take(rec, 1), 1, 30.0f), "the console's 0x464B set and sent on");
