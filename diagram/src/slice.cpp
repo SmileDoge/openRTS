@@ -98,6 +98,7 @@ Slice slice(const signalling::RouteTrack& t, const signalling::DerivedStation& s
         sn.uid = n.uid;
         sn.trap = n.junction ? n.trap : std::uint8_t{0};
         sn.turned = n.junction && n.trap == 0 && n.turned;
+        if (n.junction) sn.number = n.number;
         sn.line_junction = n.junction && std::find(station.line_junctions.begin(), station.line_junctions.end(), rn) != station.line_junctions.end();
         out.nodes.push_back(sn);
         node_of[rn] = static_cast<std::uint32_t>(out.nodes.size() - 1);

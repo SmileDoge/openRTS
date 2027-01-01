@@ -915,6 +915,21 @@ void synthetic() {
         const auto again = diagram::build(m.s);
         check(diagram::write_layout(again.layout) == diagram::write_layout(built.layout), "through station: built twice, the same layout");
 
+        // A number the route's file gives (signalling::RouteCorrections::switch_numbers): the two switches change theirs over.
+        {
+            auto given = m.s;
+            const auto& first = built.source.switches.front();
+            const std::string one = built.layout.switches.front().number, other = built.layout.switches.back().number;
+            for (auto& n : given.nodes)
+                if (n.kind == diagram::Slice::Node::Kind::switch_ && n.tdb == first.tdb) n.number = other;
+            const auto renumbered = diagram::build(given);
+            std::map<std::uint32_t, std::string> before, after;
+            for (std::size_t k = 0; k < built.layout.switches.size(); ++k) before[built.source.switches[k].tdb] = built.layout.switches[k].number;
+            for (std::size_t k = 0; k < renumbered.layout.switches.size(); ++k) after[renumbered.source.switches[k].tdb] = renumbered.layout.switches[k].number;
+            std::swap(before[first.tdb], before[built.source.switches.back().tdb]);
+            check(one != other && after == before, "through station: a number given to a switch, the one that had it takes the other's");
+        }
+
         // Edits: track 3 one row down, the first switch two columns along.
         std::vector<diagram::Edit> edits;
         edits.push_back({"track:3", diagram::EditKind::row, -1, {}, {}});

@@ -116,8 +116,24 @@ std::optional<RouteCorrections> parse_route_corrections(const std::string_view t
             if (!parse_group_signals(value, out.group_signals, wrong)) return fail(std::move(wrong));
             continue;
         }
+        if (key == "switch_numbers") {
+            if (!value.is_object()) return fail(key + ": not an object (" + value.where() + ")");
+            for (const auto& [station, numbers] : value.members) {
+                const auto what = key + ": station \"" + station + "\" (" + numbers.where() + ")";
+                if (!numbers.is_object() || numbers.members.empty()) return fail(what + ": an object of \"<number>\": \"tile x,tile z,uid\"");
+                auto& list = out.switch_numbers[station];
+                for (const auto& [number, where] : numbers.members) {
+                    const auto place = where.is_string() ? place_from(where.string) : std::nullopt;
+                    if (number.empty() || !place) return fail(what + ": \"" + number + "\": a junction's \"tile x,tile z,uid\"");
+                    if (std::any_of(list.begin(), list.end(), [&](const auto& other) { return other.first == number || other.second == *place; }))
+                        return fail(what + ": \"" + number + "\": the number or the switch is given twice");
+                    list.emplace(number, *place);
+                }
+            }
+            continue;
+        }
         if (key != "trap_switches" && key != "ordinary_switches")
-            return fail("\"" + key + "\" (" + value.where() + ") is not known (trap_switches, ordinary_switches, semi_automatic_block, automatic_block, four_aspect_block, three_aspect_block, humps, group_signals)");
+            return fail("\"" + key + "\" (" + value.where() + ") is not known (trap_switches, ordinary_switches, switch_numbers, semi_automatic_block, automatic_block, four_aspect_block, three_aspect_block, humps, group_signals)");
         if (!value.is_object()) return fail(key + ": not an object (" + value.where() + ")");
         for (const auto& [station, places] : value.members) {
             const auto what = key + ": station \"" + station + "\" (" + places.where() + ")";
@@ -173,6 +189,28 @@ std::vector<std::string> mark_trap_switches(RouteTrack& t, const RouteCorrection
             }
             found->trap = way;
         }
+    return notes;
+}
+
+std::vector<std::string> give_switch_numbers(RouteTrack& t, const RouteStations& rs, const RouteCorrections& corrections) {
+    std::vector<std::string> notes;
+    for (const auto& [station, numbers] : corrections.switch_numbers) {
+        // Another version of the map may have the same junctions with other stations and other numbers.
+        if (std::none_of(rs.stations.begin(), rs.stations.end(), [&](const DerivedStation& s) { return s.name == station; })) {
+            notes.push_back(trf("the switch numbers of «%s»: there is no such station on this map", station.c_str()));
+            continue;
+        }
+        for (const auto& [number, place] : numbers) {
+            const auto found = std::find_if(t.nodes.begin(), t.nodes.end(), [&](const RouteTrack::Node& n) {
+                return n.junction && n.tile_x == place.tile_x && n.tile_z == place.tile_z && n.uid == place.uid;
+            });
+            if (found == t.nodes.end()) {
+                notes.push_back(trf("the switch numbers of «%s»: the switch %s (%s) is not on this map", station.c_str(), number.c_str(), text_of(place).c_str()));
+                continue;
+            }
+            found->number = number;
+        }
+    }
     return notes;
 }
 

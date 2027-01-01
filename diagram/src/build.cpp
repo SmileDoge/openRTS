@@ -82,6 +82,17 @@ void number_switches(Work& w) {
         if (w.nodes[v].kind == Node::Kind::switch_) w.nodes[v].number = std::to_string(even);
         even += 2;
     }
+    // Those the route's file gives; the switch that had such a number takes the other's.
+    if (!w.slice) return;
+    for (const auto v : sw) {
+        const auto& n = w.nodes[v];
+        if (n.slice_node == none) continue;
+        const auto& given = w.slice->nodes[n.slice_node].number;
+        if (given.empty() || given == n.number) continue;
+        const auto had = std::find_if(sw.begin(), sw.end(), [&](const auto other) { return w.nodes[other].number == given; });
+        if (had != sw.end()) w.nodes[*had].number = n.number;
+        w.nodes[v].number = given;
+    }
 }
 
 void set_stubs(Work& w) {

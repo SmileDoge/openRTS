@@ -24,6 +24,8 @@ std::span<const TextPair> diagram_texts() {
         {"the edit of «%s» is not applied: the station has no such object now", "правка «%s» не применена: такого объекта на станции больше нет"},
         {"track %s has no piece of its own on the diagram", "у пути %s нет своего отрезка на схеме"},
         {"the trap switch of «%s» (%s) is not on this map", "сбрасывающей стрелки станции «%s» (%s) на этой карте нет"},
+        {"the switch numbers of «%s»: there is no such station on this map", "номера стрелок «%s»: такой станции на этой карте нет"},
+        {"the switch numbers of «%s»: the switch %s (%s) is not on this map", "номера стрелок «%s»: стрелки %s (%s) на этой карте нет"},
         {"the group signals of «%s»: there is no such station on this map", "групповые светофоры «%s»: такой станции на этой карте нет"},
         {"the group signals of «%s»: there is no signal %s", "групповые светофоры «%s»: нет светофора %s"},
         {"the group signals of «%s»: no two tracks with no signal of their own lead to signal %s",

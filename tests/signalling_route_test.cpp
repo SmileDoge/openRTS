@@ -2385,6 +2385,22 @@ void test_trap_switches() {
     if (!file) return;
     for (const char* wrong : {"{ traps: {} }", "{ trap_switches: { \"Т\": [] } }", "{ trap_switches: { \"Т\": [\"1,2\"] } }", "{ trap_switches: { \"Т\": [3] } }", "[]"})
         check(!sg::parse_route_corrections(wrong, &error) && !error.empty(), std::string("traps: refused: ") + wrong);
+    {
+        const auto numbers = sg::parse_route_corrections("{ switch_numbers: { \"Т\": { \"7\": \"-6159,14840,26\" } } }", &error);
+        check(numbers && !numbers->empty() && numbers->switch_numbers.at("Т").at("7").uid == 26, "switch numbers: the corrections file reads: " + error);
+        for (const char* wrong : {"{ switch_numbers: [] }", "{ switch_numbers: { \"Т\": {} } }", "{ switch_numbers: { \"Т\": { \"7\": \"1,2\" } } }",
+                                  "{ switch_numbers: { \"Т\": { \"7\": \"1,2,3\", \"9\": \"1,2,3\" } } }"})
+            check(!sg::parse_route_corrections(wrong, &error) && !error.empty(), std::string("switch numbers: refused: ") + wrong);
+        auto x = make(true, 2);
+        check(numbers && sg::give_switch_numbers(x.m.t, x.m.rs, *numbers).empty() && x.m.t.nodes[x.t].number == "7", "switch numbers: given by the place");
+        auto other = make(true, 2);
+        other.m.t.nodes[other.t].uid = 27;
+        check(numbers && sg::give_switch_numbers(other.m.t, other.m.rs, *numbers).size() == 1, "switch numbers: one that is not on the map is said");
+        auto renamed = make(true, 2);
+        for (auto& s : renamed.m.rs.stations) s.name = "Д";
+        check(numbers && sg::give_switch_numbers(renamed.m.t, renamed.m.rs, *numbers).size() == 1 && renamed.m.t.nodes[renamed.t].number.empty(),
+              "switch numbers: none where the map has no such station");
+    }
     check(sg::route_corrections_path("ROUTES/Pavlovsk_RTS") == "GLOBAL/OPENRTS/SIGNALLING/Pavlovsk_RTS.json5", "traps: the route's file");
     {
         auto x = make(true, 2, true);
@@ -4653,14 +4669,15 @@ void block_posts(const std::filesystem::path& root) {
         return;
     }
     const auto& in = *loaded.line->infra;
-    // The scissors before the hump: 190 is thrown with 188, 192 with 186 (a dispatcher among the testers, 2027-01-01).
+    // The scissors before the hump: 190 is thrown with 192, 186 with 188, by the numbers of the route's file (a dispatcher
+    // among the testers, 2027-01-01).
     if (const auto yard = in.station("Успенская"); yard != sg::StationId::none) {
         const auto named = [&](const std::string& name) {
             for (const auto id : in.at(yard).switches)
                 if (in.at(id).number == name) return id;
             return sg::SwitchId::none;
         };
-        for (const auto& [one, other] : {std::pair{"190", "188"}, std::pair{"192", "186"}}) {
+        for (const auto& [one, other] : {std::pair{"190", "192"}, std::pair{"186", "188"}}) {
             const auto a = named(one), b = named(other);
             check(a != sg::SwitchId::none && b != sg::SwitchId::none && in.at(a).pair == b && in.at(b).pair == a, std::string("Успенская: switches ") + one + " and " + other + " are one crossover's");
         }

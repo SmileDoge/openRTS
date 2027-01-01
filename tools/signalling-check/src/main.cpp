@@ -2280,6 +2280,7 @@ int main(int argc, char** argv) {
     if (const auto lamps = formats::load_signal_config(vfs, *route); lamps.ok()) signalling::add_white_lenses(track, network->database(), lamps);
     const auto stations = signalling::derive_stations(track, *network, database);
     for (const auto& note : signalling::find_trap_switches(track, stations, corrections)) std::printf("  corrections: %s\n", note.c_str());
+    for (const auto& note : signalling::give_switch_numbers(track, stations, corrections)) std::printf("  corrections: %s\n", note.c_str());
     const auto t2 = std::chrono::steady_clock::now();
     std::printf("%s: %zu pieces, %zu switches and ends, %zu named signals of %zu; loaded in %.0f ms, derived in %.0f ms\n", o.route.c_str(),
                 track.pieces.size(), track.nodes.size(),

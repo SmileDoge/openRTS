@@ -9,6 +9,11 @@
     // Track 11, «предохр. тупик».
     "Успенская-II": ["-4678,15581,10252"],
   },
+  // The four switches before the hump are two crossovers, and a crossover's switches have neighbouring numbers: 186 with
+  // 188, 190 with 192 (a dispatcher among the testers, 2027-01-01). By their places alone 188 and 192 come the other way.
+  switch_numbers: {
+    "Успенская": { "188": "-4678,15578,463", "192": "-4678,15578,2204" },
+  },
   // The hump yard of Успенская ("The hump" there): its signals (Г1, Г2), its switches, its tracks and its retarders
   // are found by the rule. With the retarders' automatic braking a cut leaves the 2nd position at 12 km/h, faster where it
   // would stop short or the next one catches up with it; from the 3rd it goes as fast as it takes to come to the cars on

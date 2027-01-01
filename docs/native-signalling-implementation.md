@@ -5810,6 +5810,15 @@ numbers and the infrastructure hash stay as they were.
   other: on the hump's console «192» stood right of 188, and the pairs were read
   wrong by it. Such numbers keep each to its own half of the piece between the
   two (`Layout::faces`, `SwitchGlyph::facing_most`).
+  A crossover's two switches have neighbouring numbers on a real station. The
+  diagram numbers by the distance from the station's end (`number_switches`), so
+  Успенская's pairs came as 190 with 188 and 192 with 186. The route's file says
+  which switch has which number: `switch_numbers: { "<station>": { "<number>":
+  "<tile x,tile z,uid>" } }` (`give_switch_numbers`); the switch that had that
+  number takes the other's. So 188 and 192 have changed places: 190 is thrown
+  with 192, 186 with 188. A saved layout finds a switch by its place, not by
+  its number. The other crossovers keep their numbers: the dispatchers know
+  them.
   *Versions.* A console of v0.82.1 does not get onto a newer server's line on
   Uspensk, Pavlovsk and Kievskij_hod, even with `--old-versions` ("the server's
   line was built by another version"); on Kuban it does. A new console on a
@@ -6855,6 +6864,7 @@ and the login are what remains of this stage.
   {
     trap_switches: { "Немцово": ["-6159,14840,26"] },   // tile x, tile z, uid of the TDB's junction
     ordinary_switches: { "Нара": ["…"] },               // not a trap one, whatever the rule says
+    switch_numbers: { "Успенская": { "188": "-4678,15578,463" } }, // a switch's number ("A scissors crossover's switches in pairs")
   }
   ```
 

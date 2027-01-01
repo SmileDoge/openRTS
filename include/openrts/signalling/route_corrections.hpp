@@ -31,6 +31,9 @@
 // word on one the masts do not tell. So is a block of four aspects told from one of
 // three (four_aspects there; RouteBuildOptions::four_aspects turns such blocks on).
 //
+// `switch_numbers`: a switch's number where the diagram's, by its place from the station's end, is not the one the
+// switch has: the two switches of a crossover have neighbouring numbers (a dispatcher among the testers, 2027-01-01).
+//
 // `humps`: the stations with a hump yard; what of it the map does not tell (hump_data.hpp).
 // `group_signals`: the masts that stand for several tracks with none of their own (group_signals.hpp).
 
@@ -59,6 +62,7 @@ struct RouteCorrections {
     // By station: the name is for the reader and the notes.
     std::map<std::string, std::vector<Place>> trap_switches;
     std::map<std::string, std::vector<Place>> ordinary_switches; // not trap ones, whatever the rule says
+    std::map<std::string, std::map<std::string, Place>> switch_numbers; // by the number
     std::vector<std::string> semi_automatic_block; // the stretches, "Сосновка — Берёзово"
     std::vector<std::string> automatic_block;
     std::vector<std::string> four_aspect_block, three_aspect_block;
@@ -66,7 +70,7 @@ struct RouteCorrections {
     GroupFile group_signals;               // (group_signals.hpp)
     std::string hash; // of the file's text; empty: no file
     [[nodiscard]] bool empty() const noexcept {
-        return trap_switches.empty() && ordinary_switches.empty() && semi_automatic_block.empty() && automatic_block.empty() &&
+        return trap_switches.empty() && ordinary_switches.empty() && switch_numbers.empty() && semi_automatic_block.empty() && automatic_block.empty() &&
                four_aspect_block.empty() && three_aspect_block.empty() && humps.empty() && group_signals.empty();
     }
 };
@@ -85,6 +89,9 @@ inline constexpr double bare_trap = 30.0;
 // Marks the switches it names on the track (RouteTrack::Node::trap): one whose one way is a dead end with no named
 // signal, no longer than longest_trap. What is not so on this map is said, one line each, and left as it is.
 [[nodiscard]] std::vector<std::string> mark_trap_switches(RouteTrack& track, const RouteCorrections& corrections);
+// Gives the switches of `switch_numbers` their numbers (RouteTrack::Node::number), at the stations of this map alone. One
+// that had such a number in the diagram takes the other's. What is not on this map is said, one line each.
+[[nodiscard]] std::vector<std::string> give_switch_numbers(RouteTrack& track, const RouteStations& stations, const RouteCorrections& corrections);
 // Marks the others the track itself tells (the dispatchers among the testers, 2026-12-30: a dead end with no signal out
 // of it is a safety one). Of a station's switches, not thrown on foot, with a named signal toward its stem (else no
 // route could throw it), whose one way is a dead end as above:

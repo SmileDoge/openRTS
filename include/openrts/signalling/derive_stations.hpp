@@ -72,6 +72,9 @@ struct RouteTrack {
         // (find_crossovers): it stands normally along its track, so that way is its plus, though a train turns off over it
         // (Switch::straight_minus). Its pieces stay as they are.
         bool turned = false;
+        // Its number, where the corrections file gives one (route_corrections.hpp, `switch_numbers`); empty: the
+        // diagram's own (diagram/src/build.cpp, number_switches).
+        std::string number;
         // Where its switch stands in the world (a junction's key with its number).
         std::int32_t tile_x = 0, tile_z = 0;
         std::uint32_t uid = 0;

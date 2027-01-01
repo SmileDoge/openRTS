@@ -73,6 +73,7 @@ struct Slice {
         // (signalling::RouteTrack::Node::trap). The drawing's shape goes by `edges`, its plus is that way.
         std::uint8_t trap = 0;
         bool turned = false; // ... and one whose plus is its second way: a scissors' (RouteTrack::Node::turned)
+        std::string number;  // a switch's, where the route's file gives it (RouteTrack::Node::number)
         friend bool operator==(const Node&, const Node&) = default;
     };
     struct Edge {
