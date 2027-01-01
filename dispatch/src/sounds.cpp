@@ -135,6 +135,11 @@ std::vector<float> bell_samples(const Bell bell, const std::uint32_t rate) {
         tone(out, rate, 0.80, 0.7, 532.0, 0.30);
         tone(out, rate, 1.55, 0.9, 632.0, 0.30);
         break;
+    case Bell::radio:
+        // The radio's call: the high tone, then the lower one.
+        tone(out, rate, 0.05, 0.5, 1400.0, 0.28);
+        tone(out, rate, 0.57, 0.4, 900.0, 0.28);
+        break;
     }
     // The gongs die out before the period's end; what is left is taken to silence, and the peak kept under 1.
     const std::size_t tail = static_cast<std::size_t>(0.05 * rate);
@@ -149,16 +154,28 @@ std::vector<float> bell_samples(const Bell bell, const std::uint32_t rate) {
 }
 
 std::string sound_settings_text(const SoundSettings& s) {
-    char text[128];
-    std::snprintf(text, sizeof text, "sound=%d\nvolume=%d\nvoice_volume=%d\nmicrophone_gain=%d\n", s.on ? 1 : 0,
-                  static_cast<int>(std::lround(std::clamp(s.volume, 0.0f, 1.0f) * 100.0f)),
-                  static_cast<int>(std::lround(std::clamp(s.voice_volume, 0.0f, 2.0f) * 100.0f)),
-                  static_cast<int>(std::lround(std::clamp(s.microphone_gain, 0.0f, 3.0f) * 100.0f)));
+    std::string text;
+    const auto number = [&](const char* key, const int value) { text += std::string(key) + "=" + std::to_string(value) + "\n"; };
+    const auto percent = [&](const char* key, const float value, const float most) {
+        number(key, static_cast<int>(std::lround(std::clamp(value, 0.0f, most) * 100.0f)));
+    };
+    number("sound", s.on ? 1 : 0);
+    percent("volume", s.volume, 1.0f);
+    percent("voice_volume", s.voice_volume, 2.0f);
+    percent("microphone_gain", s.microphone_gain, 3.0f);
+    number("open_line", s.open_line ? 1 : 0);
+    number("radio_train", s.radio_train ? 1 : 0);
+    number("radio_station", s.radio_station ? 1 : 0);
+    percent("radio_train_volume", s.radio_train_volume, 2.0f);
+    percent("radio_station_volume", s.radio_station_volume, 2.0f);
+    number("radio_dispatchers", s.radio_dispatchers ? 1 : 0);
+    for (const auto& [key, value] : {std::pair{"key_selector", &s.key_selector}, std::pair{"key_train", &s.key_train}, std::pair{"key_station", &s.key_station}})
+        text += std::string(key) + "=" + *value + "\n";
     // The microphone's name last: one line, as the system gives it.
     std::string name = s.microphone;
     std::replace(name.begin(), name.end(), '\n', ' ');
     std::replace(name.begin(), name.end(), '\r', ' ');
-    return std::string(text) + "microphone=" + name + "\n";
+    return text + "microphone=" + name + "\n";
 }
 
 SoundSettings sound_settings_from(const std::string_view text) {
@@ -172,12 +189,22 @@ SoundSettings sound_settings_from(const std::string_view text) {
         const auto eq = line.find('=');
         if (eq == std::string_view::npos) continue;
         const auto key = line.substr(0, eq);
-        const int value = std::atoi(std::string(line.substr(eq + 1)).c_str());
+        const std::string word(line.substr(eq + 1));
+        const int value = std::atoi(word.c_str());
         if (key == "sound") s.on = value != 0;
         else if (key == "volume") s.volume = static_cast<float>(std::clamp(value, 0, 100)) / 100.0f;
         else if (key == "voice_volume") s.voice_volume = static_cast<float>(std::clamp(value, 0, 200)) / 100.0f;
         else if (key == "microphone_gain") s.microphone_gain = static_cast<float>(std::clamp(value, 0, 300)) / 100.0f;
-        else if (key == "microphone") s.microphone = std::string(line.substr(eq + 1));
+        else if (key == "microphone") s.microphone = word;
+        else if (key == "open_line") s.open_line = value != 0;
+        else if (key == "radio_train") s.radio_train = value != 0;
+        else if (key == "radio_station") s.radio_station = value != 0;
+        else if (key == "radio_train_volume") s.radio_train_volume = static_cast<float>(std::clamp(value, 0, 200)) / 100.0f;
+        else if (key == "radio_station_volume") s.radio_station_volume = static_cast<float>(std::clamp(value, 0, 200)) / 100.0f;
+        else if (key == "radio_dispatchers") s.radio_dispatchers = value != 0;
+        else if (key == "key_selector") s.key_selector = word;
+        else if (key == "key_train") s.key_train = word;
+        else if (key == "key_station") s.key_station = word;
     }
     return s;
 }

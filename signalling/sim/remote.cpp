@@ -73,6 +73,7 @@ public:
         hello_.voice = seated.voice;
         hello_.people = true;
         hello_.level = seated.level;
+        hello_.place = seated.place;
         up_ = link.wire->up();
     }
 

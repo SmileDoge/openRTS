@@ -25,6 +25,7 @@
 // (docs/signalling-recordings.md).
 
 #include <openrts/dispatch/console.hpp>
+#include <openrts/dispatch/phone_desk.hpp>
 #include <openrts/dispatch/sounds.hpp>
 #include <openrts/signalling/sim/line.hpp>
 #include <openrts/signalling/sim/remote.hpp>
@@ -58,11 +59,21 @@ public:
     [[nodiscard]] virtual std::unique_ptr<signalling::sim::Wire> wire() = 0;
     // The server's answer time, ms (below zero: not measured).
     [[nodiscard]] virtual double round_trip_ms() const = 0;
-    // The selector's voice (dispatch/sounds.hpp): a frame of this console's
-    // talk to the server, and the frames of the others' talks it relayed
-    // here. A connection that carries none sends nothing and has nothing.
+    // The voice of the selector and of the radio (dispatch/sounds.hpp): a
+    // frame of this console's talk to the server, and the frames of the
+    // others' talks it relayed here. A connection that carries none sends
+    // nothing and has nothing.
     virtual void send_voice(const VoicePacket&) {}
     [[nodiscard]] virtual std::vector<VoicePacket> take_voice() { return {}; }
+    // The radio with the drivers (phone_desk.hpp, RadioDesk): what the server
+    // has of it; which radios this console hears, its zone (none: the whole
+    // route), told when they change; a call, to one name or (empty) to
+    // everybody within reach; the calls that came. None: no radio.
+    [[nodiscard]] virtual RadioMeans radio() const { return {}; }
+    virtual void hear_radio(bool /*train*/, bool /*station*/) {}
+    virtual void set_radio_zone(const std::optional<RadioZone>&) {}
+    virtual void call_radio(Air, const std::string& /*to*/) {}
+    [[nodiscard]] virtual std::vector<RadioCall> take_radio_calls() { return {}; }
 };
 
 struct WorkplaceOptions {

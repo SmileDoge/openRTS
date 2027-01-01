@@ -1057,6 +1057,91 @@ void test_calls(const std::shared_ptr<const sim::Line>& line) {
     check(line_to(a, lipovaya) && line_to(a, lipovaya)->call == CallState::none, "she has left her seat: the call is over");
 }
 
+// A neighbours' line with the microphones open all the while (dispatch/talk.hpp: to the server a button held
+// from the line's coming up): whoever ends it and however, both microphones go nowhere from that moment.
+void test_open_line(const std::shared_ptr<const sim::Line>& line) {
+    const auto& in = *line->infra;
+    Rig rig(line);
+    rig.room.set_voice(true);
+    std::vector<std::optional<StationPlace>> places(in.stations.size());
+    const auto berezovo = in.station("Берёзово"), lipovaya = in.station("Липовая");
+    places[ix(lipovaya)] = StationPlace{-6100, 14931, -512, 900, 1400, 12300};
+    rig.room.set_places(places);
+    Console a(41, "Иванов"), b(42, "Петрова"), d(43, "Сидоров");
+    rig.add(a);
+    rig.add(b);
+    rig.add(d);
+    rig.talk();
+    a.link->ask_seat(dsp_at(berezovo));
+    b.link->ask_seat(dsp_at(lipovaya));
+    d.link->ask_seat(dnc_of({line->sections[0].name}));
+    rig.run(3);
+    check(a.link->session() && b.link->session() && d.link->session(), "open line: three people are seated");
+    if (!a.link->session() || !b.link->session() || !d.link->session()) return;
+    check(b.link->session()->hello().place == places[ix(lipovaya)], "a seat is told where its station is");
+    check(!a.link->session()->hello().place && !d.link->session()->hello().place, "... and is told nothing where that is not known, as is the ДНЦ");
+    const auto hears = [&](const Console& c) { return rig.room.hears(c.user); };
+    const std::vector<std::uint32_t> nobody;
+    const auto line_to = [](const Console& c, const StationId station) {
+        if (!c.voice.empty())
+            for (const auto& n : c.voice.back().neighbours)
+                if (n.station == station) return n;
+        return VoiceNeighbour{};
+    };
+    const auto say = [&](Console& c, const VoiceAction::Kind kind, const StationId station, const bool on = true) {
+        c.link->session()->voice(VoiceAction{kind, station, on});
+        rig.run(2);
+    };
+    using K = VoiceAction::Kind;
+    const auto raise = [&] {
+        say(a, K::call, lipovaya);
+        say(b, K::answer, berezovo);
+        say(a, K::talk, lipovaya, true);
+        say(b, K::talk, berezovo, true);
+        check(hears(a) == std::vector<std::uint32_t>{42} && hears(b) == std::vector<std::uint32_t>{41}, "an open line: both hear each other at once, and nobody else does");
+    };
+    const auto over = [&](const char* how) {
+        check(line_to(a, lipovaya).call == CallState::none && hears(a) == nobody && hears(b) == nobody, std::string("the line is over at both ends: ") + how);
+    };
+    raise();
+    say(a, K::hang_up, lipovaya);
+    over("he has hung up");
+    raise();
+    say(b, K::hang_up, berezovo);
+    over("she has hung up");
+    // The talk flags of the line before are not the next one's.
+    say(a, K::call, lipovaya);
+    say(b, K::answer, berezovo);
+    check(hears(a) == nobody && hears(b) == nobody, "a new line begins with both microphones off");
+    say(a, K::hang_up, lipovaya);
+    // Her console's link is lost: the seat is kept for it, the line is not.
+    raise();
+    rig.room.console_lost(b.user);
+    rig.run(3);
+    over("her console is lost");
+    // She is there again and leaves her seat in the middle of a talk.
+    raise();
+    wire::SeatAsk leave;
+    leave.leave = true;
+    b.link->ask_seat(leave);
+    rig.run(3);
+    over("she has left her seat");
+    b.link->ask_seat(dsp_at(lipovaya));
+    rig.run(3);
+    check(line_to(a, lipovaya).call == CallState::none && hears(a) == nobody, "she takes it again: the line does not come back by itself");
+    // ... and another person who takes the seat does not come into the talk of the one before.
+    raise();
+    rig.drop(b);
+    Console c(44, "Кузнецова");
+    rig.add(c);
+    rig.talk();
+    c.link->ask_seat(dsp_at(lipovaya));
+    rig.run(3);
+    check(c.link->session() != nullptr, "another person takes the seat");
+    over("the person is another one");
+    check(hears(c) == nobody, "... and their microphone goes nowhere");
+}
+
 // A request or a directive does not outlive the console it is about, and a
 // request is not left without an answer when the ДНЦ goes.
 void test_leavers(const std::shared_ptr<const sim::Line>& line) {
@@ -1775,6 +1860,7 @@ int main() {
     test_room(loaded.line);
     test_sections(loaded.line);
     test_calls(loaded.line);
+    test_open_line(loaded.line);
     test_leavers(loaded.line);
     test_papers(loaded.line);
     test_rubbish(loaded.line);

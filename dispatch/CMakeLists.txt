@@ -23,7 +23,11 @@ add_library(openrts_dispatch STATIC
     src/line_desk.cpp
     src/graph_forms.cpp
     src/sorting_list.cpp
+    src/selector_desk.cpp
+    src/radio_desk.cpp
+    src/phone_panel.cpp
     src/sounds.cpp
+    src/talk.cpp
     src/train_card.cpp
     src/object_window.cpp
     src/queue_journal.cpp

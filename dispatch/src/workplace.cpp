@@ -216,7 +216,10 @@ struct Workplace::Impl {
     std::unique_ptr<dispatch::GraphDesk> graph;
     std::string graph_train; // the train last chosen on the graph
     std::uint64_t graph_note = 0; // ... and the mark last clicked there (GraphDesk::note_serial)
+    // The apparatuses for talking, and what they share: the keys, the one microphone (phone_desk.hpp).
+    dispatch::TalkBoard talk;
     std::unique_ptr<dispatch::SelectorDesk> selector;
+    std::unique_ptr<dispatch::RadioDesk> radio;
     dispatch::CaseDesk cases; // the cases of wrong signals: reported, fetched, looked at
     sg::Role role = sg::Role::dsp;
     sg::StationId station = sg::StationId::none; // the ДСП's or the ДСПГ's seat, or the station the ДНЦ has opened
@@ -246,6 +249,7 @@ struct Workplace::Impl {
     std::map<ImGuiID, int> tab_order; // the file's order of the tabs, by window
     int resort_at = -1;               // the frame after which the tabs are put in that order
     bool selector_open = false;
+    bool radio_open = false;
     // The trainer's timetable: the plan, the forecast and the alarms told to the consoles; its windows.
     dispatch::TimetableDesk timetable;
     bool timetable_open = false;
@@ -258,7 +262,8 @@ struct Workplace::Impl {
     dispatch::SoundSettings sound; // «Вид»: the bells on or off, their loudness (kept in the layouts' folder)
     dispatch::Bells bells_ringing; // the bells that ring now
     dispatch::ApproachWatch approach_watch; // the approach bell: once for each train that comes
-    bool script_talk = false; // a capture's script holds a talk button ("sim.voice:talk:…" until "sim.voice:release")
+    // A capture's script holds a talk button ("sim.voice:talk:…" until "sim.voice:release", "sim.radio:train:on").
+    bool script_blue = false, script_train = false, script_station = false;
     std::vector<std::string> front; // tabs to show once laid out
     std::vector<std::string> script; // a capture's: what the mouse would do, one a frame
     std::size_t script_at = 0;
@@ -391,6 +396,7 @@ struct Workplace::Impl {
         hump.reset();
         graph.reset();
         selector.reset();
+        radio.reset();
         client.reset();
     }
 
@@ -412,7 +418,8 @@ struct Workplace::Impl {
         } else if (r == sg::Role::dsp) desk = make_desk(station);
         else line_desk = std::make_unique<dispatch::LineDesk>(*client);
         graph = std::make_unique<dispatch::GraphDesk>(*client);
-        selector = std::make_unique<dispatch::SelectorDesk>(*client);
+        selector = std::make_unique<dispatch::SelectorDesk>(*client, talk);
+        radio = std::make_unique<dispatch::RadioDesk>(*client, talk);
         relayout = true;
         use_saved = true;
         // The last one gets the focus.
@@ -721,25 +728,76 @@ struct Workplace::Impl {
             bells_ringing.approach = coming.approach;
             bells_ringing.home = coming.home;
         }
+        bells_ringing.radio = radio && radio->rang();
         if (options.sound) options.sound->play(bells_ringing, sound);
     }
-    // The selector's voice, once a frame: the microphone while a talk button
-    // is held, to the server; the others' talks the server relayed, to the
+    // The voice, once a frame: where the microphone goes now (talk.hpp), its
+    // frames to the server; the others' talks the server relayed, to the
     // sound. Only on a server that carries the voice (Hello::voice): a
     // trainer's bots say nothing and hear nothing.
     void carry_voice(const double time) {
-        if (selector) {
-            if (!selector_open && selector->speaking()) selector->release();
-            selector->sound = options.sound ? std::optional<dispatch::VoiceSound>(options.sound->voice_sound()) : std::nullopt;
-        }
-        if (!options.sound) return;
         const bool up = on_line && remote && server && server->state() == ServerConnection::State::up;
-        const bool carried = up && client && client->hello().people && client->hello().voice;
-        const auto in = up ? server->take_voice() : std::vector<dispatch::VoicePacket>{};
-        const bool talking = carried && ((selector && selector->speaking()) || script_talk);
-        const auto out = options.sound->voice(talking, carried ? in : std::vector<dispatch::VoicePacket>{}, sound, time);
+        const bool linked = client && client->link && (simulator || (up && client->mirror.valid));
+        const bool people = client && client->hello().people;
+        const bool carried = up && people && client->hello().voice;
+        talk.sound = options.sound ? std::optional<dispatch::VoiceSound>(options.sound->voice_sound()) : std::nullopt;
+        talk.settings = &sound;
+        const bool speaks = talk.sound && talk.sound->speaks;
+        const auto means = up && people ? server->radio() : dispatch::RadioMeans{};
+
+        // A window closed is an apparatus put away: its open microphone is shut, the line stays.
+        if (!selector_open) talk.keys.shut();
+        using B = dispatch::TalkBoard::Button;
+        dispatch::TalkKeys::Now now;
+        now.voice = linked && selector && client->voice.available ? &client->voice : nullptr;
+        now.dnc = role == sg::Role::dnc;
+        now.selector = !people || !carried || speaks;
+        now.train = carried && speaks && means.there;
+        now.station = carried && speaks && means.station;
+        now.open_line = sound.open_line && carried && speaks;
+        // The buttons in the windows, their own keys, a script's.
+        now.blue = talk.blue || script_blue || (selector_open && talk.key_down(B::selector));
+        now.train_held = talk.train || script_train || talk.key_down(B::train);
+        now.station_held = talk.station || script_station || talk.key_down(B::station);
+        talk.blue = talk.train = talk.station = false;
+        for (const auto& action : talk.keys.step(now)) client->session.voice(action);
+        if (talk.settings_changed) {
+            talk.settings_changed = false;
+            write_sound();
+        }
+
+        // The radio: what is heard of it, and where, from a seat taken.
+        if (up) {
+            const bool seated = people && options.sound != nullptr;
+            server->hear_radio(seated && sound.radio_train, seated && sound.radio_station);
+            if (seated) server->set_radio_zone(client->hello().place ? std::optional(dispatch::radio_zone_of(*client->hello().place)) : std::nullopt);
+            for (const auto& call : server->take_radio_calls())
+                if (radio && seated && (!call.dispatcher || call.echo || sound.radio_dispatchers)) radio->take(call, time);
+            if (radio)
+                for (const auto& ask : std::exchange(radio->asked, {})) server->call_radio(ask.air, ask.to);
+        }
+
+        if (!options.sound) return;
+        auto in = up ? server->take_voice() : std::vector<dispatch::VoicePacket>{};
+        // The selector's talks go to who is in them: a frame for a line that is down here is not played. Of the
+        // radio's, the other dispatchers' only where they are asked for.
+        const bool listens = now.voice && (now.dnc || now.voice->channel.joined ||
+                                           std::any_of(now.voice->neighbours.begin(), now.voice->neighbours.end(), [](const sg::VoiceNeighbour& n) { return n.call == sg::CallState::talking; }));
+        std::erase_if(in, [&](const dispatch::VoicePacket& p) {
+            if (p.air == dispatch::Air::selector) return !listens && !p.last;
+            return p.dispatcher && !sound.radio_dispatchers;
+        });
+        if (!carried) in.clear();
+        if (radio)
+            for (const auto& packet : in) radio->hear(packet, time);
+        const auto out = options.sound->voice(carried ? talk.keys.use() : dispatch::MicrophoneUse{}, in, sound, time);
         if (carried)
             for (const auto& packet : out) server->send_voice(packet);
+    }
+    // The microphone is open on a neighbour's line with no button held: said over every window.
+    [[nodiscard]] bool microphone_open() const {
+        const auto& use = talk.keys.use();
+        return client && use.on() && use.open && options.sound != nullptr;
     }
 
     // The last server's address and the name used there (never the password).
@@ -1299,20 +1357,51 @@ struct Workplace::Impl {
             selector_open = true;
         } else if (what == "voice") {
             // voice:call:<station>, voice:answer:<station>|dnc, voice:join, voice:all;
-            // voice:talk:<station>|dnc holds the talk button until voice:release:<station>|dnc;
-            // voice:tone:on|off puts a tone in place of the microphone.
+            // voice:talk:<station>|dnc holds the blue key for that line or the channel until
+            // voice:release:<station>|dnc; voice:key:<station>|dnc presses the selector's key,
+            // voice:red the red one; voice:mode:open|button: how one speaks on a neighbour's line;
+            // voice:tone:on|off puts a tone in place of the microphone; voice:window:off closes the window.
             const auto second = rest.find(':');
             const std::string verb = rest.substr(0, second), where = second == std::string::npos ? std::string() : rest.substr(second + 1);
             const auto at = where.empty() || where == "dnc" ? sg::StationId::none : in.station(where);
             using K = sg::VoiceAction::Kind;
+            const auto say = [&](const dispatch::TalkKeys::Actions& actions) {
+                for (const auto& action : actions) client->session.voice(action);
+            };
+            const bool dnc = role == sg::Role::dnc;
             if (verb == "tone") {
                 if (options.sound) options.sound->test_tone(where != "off");
-            } else {
-                const K k = verb == "call" ? K::call : verb == "answer" ? K::answer : verb == "join" ? K::join_channel : verb == "all" ? K::call_all : K::talk;
-                if (k == K::talk) script_talk = verb != "release";
-                if (client) client->session.voice(sg::VoiceAction{k, at, verb != "release"});
+            } else if (verb == "mode") {
+                sound.open_line = where == "open";
+            } else if (verb == "red") {
+                if (client) say(talk.keys.press_red(client->voice, dnc));
+            } else if (verb == "key") {
+                if (client) say(at == sg::StationId::none ? talk.keys.press_channel(client->voice) : talk.keys.press_line(client->voice, at, dnc));
+            } else if (verb == "release") {
+                script_blue = false;
+            } else if (verb == "talk") {
+                // The line (the channel) that stands is chosen by its key, then the blue one is held.
+                script_blue = true;
+                if (client && !dnc && at != sg::StationId::none) say(talk.keys.press_line(client->voice, at, dnc));
+                else if (client && !dnc && client->voice.channel.joined) say(talk.keys.press_channel(client->voice));
+            } else if (verb != "window") {
+                const K k = verb == "call" ? K::call : verb == "answer" ? K::answer : verb == "join" ? K::join_channel : K::call_all;
+                if (client) client->session.voice(sg::VoiceAction{k, at});
             }
-            selector_open = true;
+            selector_open = !(verb == "window" && where == "off");
+        } else if (what == "radio") {
+            // radio:train:on|off and radio:station:on|off hold and let go a radio's talk button;
+            // radio:call:train|station[:<a driver's name>] calls.
+            const auto second = rest.find(':');
+            const std::string verb = rest.substr(0, second), where = second == std::string::npos ? std::string() : rest.substr(second + 1);
+            if (verb == "train") script_train = where != "off";
+            else if (verb == "station") script_station = where != "off";
+            else if (verb == "call" && radio) {
+                const auto third = where.find(':');
+                radio->call(where.starts_with("station") ? dispatch::Air::station : dispatch::Air::train, third == std::string::npos ? std::string() : where.substr(third + 1),
+                            ImGui::GetTime());
+            }
+            radio_open = true;
         } else if (what == "save") {
             save(rest == "snapshot");
         } else if (what == "seat") {
@@ -1662,7 +1751,7 @@ struct Workplace::Impl {
                     if (ImGui::SliderInt("##voice_volume", &voices, 0, 200, tr("Loudness of the selector's voices: %d %%"))) sound.voice_volume = static_cast<float>(voices) / 100.0f;
                     if (ImGui::IsItemDeactivatedAfterEdit()) write_sound();
                 }
-                // The selector's microphone: which one, how loud; without one the console hears and cannot speak.
+                // The microphone: which one, how loud; without one the console hears and cannot speak.
                 const auto voice = options.sound->voice_sound();
                 if (voice.microphones.empty()) {
                     ImGui::BeginDisabled();
@@ -1696,6 +1785,8 @@ struct Workplace::Impl {
             }
             ImGui::Separator();
             if (ImGui::MenuItem(tr("Selector"), "F6", selector_open)) selector_open = !selector_open;
+            // The game's own window has the radio of its chat: none here beside it.
+            if (options.sound && ImGui::MenuItem(tr("Radio with the drivers"), nullptr, radio_open)) radio_open = !radio_open;
             if (ImGui::MenuItem(tr("Train graph (ГИД)"))) front = {"###graph"};
             if (!embedded && simulator) {
                 if (ImGui::MenuItem(tr("Timetable"), nullptr, timetable_open)) timetable_open = !timetable_open;
@@ -2752,6 +2843,7 @@ struct Workplace::Impl {
         pump_server(time);
         // The time.
         const auto& io = ImGui::GetIO();
+        (void)talk.choose_key();
         if (!io.WantTextInput && key_pressed(ImGuiKey_Space)) set_time(speed, !paused, 0);
         if (!io.WantTextInput && key_pressed(ImGuiKey_F6) && role == sg::Role::dsp && client) selector_open = !selector_open;
         if (simulator) {
@@ -2949,6 +3041,8 @@ struct Workplace::Impl {
         std::vector<dispatch::StatusItem> status = diagram_desk() ? diagram_desk()->console.status : line_desk ? line_desk->status : std::vector<dispatch::StatusItem>{};
         if (selector)
             if (const auto ringing = selector->ringing(); !ringing.empty()) status.push_back({ringing, Tone::warn, false});
+        if (radio)
+            if (const auto ringing = radio->ringing(time); !ringing.empty()) status.push_back({ringing, Tone::info, false});
         if (!playing.empty()) status.push_back({tr("A recording is being played"), Tone::info, false});
         if (server) {
             const auto link = server->state();
@@ -2987,6 +3081,7 @@ struct Workplace::Impl {
                         continue;
                     }
                     if (id == "selector") selector_open = true;
+                    else if (id == "radio") radio_open = true;
                     else if (id == "timetable") timetable_open = true;
                     else if (id == "routedata") route_data_open = true;
                     else if (!id.empty()) front.push_back("###" + id);
@@ -3065,6 +3160,15 @@ struct Workplace::Impl {
         sim_window(time);
         if (!embedded) timetable.draw(&timetable_open, &route_data_open);
         if (selector_open) selector->draw(fonts, time, &selector_open);
+        if (radio_open && options.sound) {
+            const bool up = on_line && remote && server && server->state() == ServerConnection::State::up;
+            radio->draw(fonts, time, &radio_open, up ? server->radio() : dispatch::RadioMeans{}, client->hello().voice);
+        }
+        if (microphone_open()) {
+            const auto& use = talk.keys.use();
+            if (dispatch::open_microphone_sign(fonts, trf("%s hears you", infra().at(use.station).name.c_str())))
+                for (const auto& action : talk.keys.press_red(client->voice, role == sg::Role::dnc)) client->session.voice(action);
+        }
         help_window();
         // «Вернуться к тренажёру» in one of these makes the simulator's windows anew: nothing of the old ones is used after.
         const auto before = windows_serial;
@@ -3329,6 +3433,8 @@ bool Workplace::script_done() const { return impl_->script_at >= impl_->script.s
 int Workplace::settle_frames() const { return 12 + static_cast<int>(impl_->script.size()) * 2; }
 
 std::string Workplace::title() const {
+    // First of all, for the taskbar too: the console may be minimised.
+    if (impl_->microphone_open()) return std::string(tr("The microphone is on")) + " · openRTS · АРМ";
     if (!impl_->line) return tr("Console (АРМ) of the DSP and the DNC");
     const auto& in = impl_->infra();
     if (impl_->on_line) {

@@ -12,8 +12,7 @@
 //                 right; the trains and the line's journal below.
 //   GraphDesk     the ГИД (sheets 25, 50, 51): the threads write themselves
 //                 from what the trains did (signalling::GraphEvent).
-//   SelectorDesk  the selector (sheets 52, 53): the ДНЦ's channel, the calls
-//                 and the neighbours' lines.
+// The selector's and the radio's are in phone_desk.hpp.
 
 #include <openrts/dispatch/client.hpp>
 #include <openrts/dispatch/console.hpp>
@@ -265,26 +264,6 @@ private:
         std::string depot_known; // the server's when `depot` was last filled in
     };
     LocoPapers loco_papers_;
-};
-
-class SelectorDesk {
-public:
-    explicit SelectorDesk(Client& client);
-    void draw(const Fonts& fonts, double time, bool* open);
-    // In words for the status line: «Селектор: вызывает Липовая»; empty: quiet.
-    [[nodiscard]] std::string ringing() const;
-    // The user holds a talk button now (the channel's or a neighbour's line's): the microphone is on.
-    [[nodiscard]] bool speaking() const { return talking_ || line_talking_ != signalling::StationId::none; }
-    // The window is not drawn any more: a button held in it is let go.
-    void release();
-    // What this console's sound can do on the selector (sounds.hpp), told
-    // every frame by the workplace; none: the console has no sound of its own.
-    std::optional<VoiceSound> sound;
-
-private:
-    Client& client_;
-    bool talking_ = false;
-    signalling::StationId line_talking_ = signalling::StationId::none;
 };
 
 } // namespace openrts::dispatch

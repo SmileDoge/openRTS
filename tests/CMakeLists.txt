@@ -967,6 +967,12 @@ if(TARGET openrts_dispatch)
     target_link_libraries(openrts_signalling_sound_test PRIVATE openrts_dispatch openrts_signalling_sim openrts_audio openrts_text)
     target_compile_definitions(openrts_signalling_sound_test PRIVATE OPENRTS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
     add_test(NAME openrts.signalling_sound COMMAND openrts_signalling_sound_test)
+    # The АРМ's radio with the drivers (arm/src/server_link.cpp) against a server on the loopback.
+    add_executable(openrts_arm_radio_test arm_radio_test.cpp "${PROJECT_SOURCE_DIR}/arm/src/server_link.cpp")
+    openrts_configure_target(openrts_arm_radio_test)
+    target_include_directories(openrts_arm_radio_test PRIVATE "${PROJECT_SOURCE_DIR}/arm/src")
+    target_link_libraries(openrts_arm_radio_test PRIVATE openrts_dispatch openrts_signalling_sim openrts_server openrts_net openrts_core openrts_text)
+    add_test(NAME openrts.arm_radio COMMAND openrts_arm_radio_test)
     # The ГИД's rows and the mini-diagram beside it on them (dispatch/graph.hpp): rows apart,
     # «по окну» scrolling, plates on the rows at every height, block sections and badges clear.
     add_executable(openrts_dispatch_graph_layout_test dispatch_graph_layout_test.cpp)

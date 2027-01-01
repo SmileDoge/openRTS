@@ -286,9 +286,11 @@ void LocalSession::refresh_voice() {
         VoiceNeighbour n;
         for (const auto& old : voice_.neighbours)
             if (old.station == station) n = old;
+        const auto before = n.who.user;
         n.station = station;
         n.who = holder(station);
-        if (people_ && n.who.user == 0 && n.call != CallState::none) {
+        // Nobody there any more, or another person than the call was with: it was not their call.
+        if (people_ && n.call != CallState::none && (n.who.user == 0 || (before != 0 && before != n.who.user))) {
             n.call = CallState::none;
             n.incoming = n.speaking = false;
             talk_since_.erase(station);
@@ -328,8 +330,27 @@ std::vector<std::uint32_t> LocalSession::listeners() const {
     for (const auto station : talking_lines_)
         for (const auto& n : voice_.neighbours)
             if (n.station == station && n.call == CallState::talking)
-                if (const auto* other = person_at(station)) add(other->hello_.you.user);
+                if (const auto* other = person_at(station); other && other->talks_with(hello_.station)) add(other->hello_.you.user);
     return users;
+}
+
+bool LocalSession::talks_with(const StationId station) const {
+    return std::any_of(voice_.neighbours.begin(), voice_.neighbours.end(),
+                       [&](const VoiceNeighbour& n) { return n.station == station && n.call == CallState::talking; });
+}
+
+void LocalSession::leave_selector() {
+    if (hello_.you.role == Role::hump) return;
+    using K = VoiceAction::Kind;
+    const auto lines = voice_.neighbours; // the actions change it
+    for (const auto& n : lines) {
+        if (n.call == CallState::talking) voice({K::hang_up, n.station});
+        else if (n.call == CallState::ringing) voice({n.incoming ? K::decline : K::cancel, n.station});
+    }
+    if (talking_channel_) voice({K::talk, StationId::none, false});
+    if (voice_.channel.incoming) voice({K::decline});
+    if (!voice_.channel.ringing.empty()) voice({K::cancel});
+    if (voice_.channel.joined) voice({K::leave_channel});
 }
 
 LocalSession* LocalSession::person_at(const StationId station) const {

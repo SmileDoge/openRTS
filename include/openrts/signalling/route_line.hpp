@@ -23,6 +23,7 @@
 #include <openrts/signalling/route_crossings.hpp>
 #include <openrts/signalling/route_infrastructure.hpp>
 #include <openrts/signalling/route_wire.hpp>
+#include <openrts/signalling/session.hpp>
 #include <openrts/signalling/signalling_file.hpp>
 
 #include <atomic>
@@ -122,6 +123,10 @@ struct LineExtras {
 // `cancel` was set meanwhile.
 [[nodiscard]] RouteLine::Diagram draw_station(const RouteLine& line, std::size_t station, std::span<const diagram::Edit> edits = {},
                                               const std::atomic<bool>* cancel = nullptr);
+
+// Where its stations are in the game's world (by StationId; none: no track of the network under it): told to a console
+// for its radio (session.hpp, StationPlace).
+[[nodiscard]] std::vector<std::optional<StationPlace>> station_places(const RouteLine& line, const simulation::TrackNetwork& network);
 
 // The names the diagrams and the author's edits give: each station's
 // switches by their junctions, its sections renamed («section:NAME» with a

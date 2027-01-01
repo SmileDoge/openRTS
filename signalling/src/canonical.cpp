@@ -2176,6 +2176,16 @@ std::string seated_text(const Seated& s, const Infrastructure& infra) {
         canon::put(v, "simulator", canon::boolean(s.simulator));
         canon::put(v, "voice", canon::boolean(s.voice));
         canon::put(v, "level", canon::number(static_cast<double>(s.level)));
+        if (s.place) {
+            Value p = canon::object();
+            canon::put(p, "tile_x", canon::number(static_cast<double>(s.place->tile_x)));
+            canon::put(p, "tile_z", canon::number(static_cast<double>(s.place->tile_z)));
+            canon::put(p, "x", canon::number(static_cast<double>(s.place->x)));
+            canon::put(p, "z", canon::number(static_cast<double>(s.place->z)));
+            canon::put(p, "reach_m", canon::number(static_cast<double>(s.place->reach_m)));
+            canon::put(p, "next_m", canon::number(static_cast<double>(s.place->next_m)));
+            canon::put(v, "place", std::move(p));
+        }
     }
     return core::json5::write(v);
 }
@@ -2198,6 +2208,19 @@ std::string seated_from(const std::string_view text, const Infrastructure& infra
     out.voice = canon::flag(v.find("voice"));
     // A server that does not say it is of the builds before level 5.
     out.level = static_cast<int>(std::clamp<std::int64_t>(canon::integer(v.find("level"), 4), 1, 1000));
+    if (const Value* p = v.find("place"); p && p->is_object()) {
+        StationPlace at;
+        const auto whole = [&](const char* name, const std::int64_t least, const std::int64_t most) {
+            return static_cast<std::int32_t>(std::clamp<std::int64_t>(canon::integer(p->find(name)), least, most));
+        };
+        at.tile_x = whole("tile_x", -32768, 32767);
+        at.tile_z = whole("tile_z", -32768, 32767);
+        at.x = whole("x", -2048, 2048);
+        at.z = whole("z", -2048, 2048);
+        at.reach_m = whole("reach_m", 0, 1000000);
+        at.next_m = whole("next_m", 0, 1000000);
+        out.place = at;
+    }
     return c.error;
 }
 

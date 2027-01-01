@@ -36,10 +36,18 @@ public:
     [[nodiscard]] std::unique_ptr<signalling::sim::Wire> wire() override;
     // The server's answer time, ms (below zero: not measured yet).
     [[nodiscard]] double round_trip_ms() const override;
-    // The selector's voice: the game's voice package (net/voice.hpp) with
-    // its selector's mark, by UDP when the connection has it, else TCP.
+    // The voice: the game's voice package (net/voice.hpp), with its
+    // selector's mark or the radio's channel, by UDP when the connection
+    // has it, else TCP.
     void send_voice(const dispatch::VoicePacket& packet) override;
     [[nodiscard]] std::vector<dispatch::VoicePacket> take_voice() override;
+    // The radio, by the messages of the server's map console (net/voice.hpp,
+    // net/v2/messages.hpp: RadioChannels, RadioCall, the radio zone).
+    [[nodiscard]] dispatch::RadioMeans radio() const override;
+    void hear_radio(bool train, bool station) override;
+    void set_radio_zone(const std::optional<dispatch::RadioZone>& zone) override;
+    void call_radio(dispatch::Air air, const std::string& to) override;
+    [[nodiscard]] std::vector<dispatch::RadioCall> take_radio_calls() override;
 
     struct Shared;
 

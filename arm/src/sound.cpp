@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <iostream>
 #include <numbers>
 
@@ -25,7 +26,7 @@ namespace {
 
 constexpr std::uint32_t rate = 48000;
 constexpr std::size_t talk_preroll = audio::voice_frame * 3; // a talk starts with the 60 ms before the button
-constexpr std::size_t talks_most = 5;                        // talks mixed at once (the game's voice has as many)
+constexpr std::size_t talks_most = 8;                        // talks mixed at once: the radio's (five at most, net/voice.hpp) and the selector's
 constexpr double talk_hold = 0.2;                            // s the microphone goes on after the button
 
 std::shared_ptr<const audio::AudioClip> clip_of(const dispatch::Bell bell) {
@@ -45,6 +46,10 @@ struct DeviceSound::Voice {
         audio::AudioEngine::StreamId stream = 0;
         std::unique_ptr<audio::VoicePlayout> playout; // evened out against the link (voice_playout.hpp)
         audio::VoiceLeveler leveler;
+        audio::RadioVoice radio;
+        dispatch::Air air = dispatch::Air::selector;
+        std::string nick;                // of the radio's talks
+        float gain = 1.0f, signal = 1.0f; // ... how this console hears them
         double heard = 0.0;
     };
     std::map<std::uint32_t, Talk> talks;
@@ -59,18 +64,24 @@ struct DeviceSound::Voice {
     audio::VoiceEncoder encoder;
     std::vector<float> captured;
     bool fed = false; // a test's microphone
+    bool fed_taken = false; // ... and would be open now
     bool tone = false; // ... its tone (test_tone)
     double tone_at = -1.0;
     std::uint64_t tone_phase = 0;
     double now = 0.0; // the last frame's (talks())
     bool talking = false;
-    std::uint16_t sequence = 0;
+    dispatch::MicrophoneUse use; // the talk's way, while talking
+    bool for_line = false;       // the microphone was opened for an open line (or kept for one): closed with it
+    std::uint16_t sequence = 0;  // wraps in 22 minutes of an open line; so do the server and the listener
+    std::uint32_t said = 0;      // the talk's frames
     double hold_until = 0.0;
     float level = 0.0f;
 };
 
 DeviceSound::DeviceSound(const bool wanted, const bool device) : wanted_(wanted), real_(device), voice_(std::make_unique<Voice>()) {
     if (!wanted_) return;
+    // NOLINTNEXTLINE(concurrency-mt-unsafe): read once, at the start
+    if (std::getenv("OPENRTS_VOICE_TONE")) test_tone(true);
     audio::AudioEngineOptions options;
     options.device = device;
     options.max_voices = 8;
@@ -78,7 +89,7 @@ DeviceSound::DeviceSound(const bool wanted, const bool device) : wanted_(wanted)
     engine_ = std::make_unique<audio::AudioEngine>(options);
     if (!engine_->ok()) return;
     clips_ = {clip_of(dispatch::Bell::approach), clip_of(dispatch::Bell::neighbour), clip_of(dispatch::Bell::dnc), clip_of(dispatch::Bell::circular),
-              clip_of(dispatch::Bell::home)};
+              clip_of(dispatch::Bell::home), clip_of(dispatch::Bell::radio)};
 }
 
 DeviceSound::~DeviceSound() = default;
@@ -115,6 +126,7 @@ void DeviceSound::play(const dispatch::Bells& bells, const dispatch::SoundSettin
     };
     once(dispatch::Bell::approach, bells.approach);
     once(dispatch::Bell::home, bells.home);
+    once(dispatch::Bell::radio, bells.radio);
     // The selector's calls: each rings while it is there.
     for (const auto& [bell, ring] : {std::pair{dispatch::Bell::neighbour, bells.neighbour}, std::pair{dispatch::Bell::dnc, bells.dnc},
                                      std::pair{dispatch::Bell::circular, bells.circular}}) {
@@ -130,11 +142,11 @@ void DeviceSound::play(const dispatch::Bells& bells, const dispatch::SoundSettin
     engine_->update();
 }
 
-// --- The selector's voice
+// --- The voice
 
 void DeviceSound::find_microphones() {
     auto& v = *voice_;
-    v.names = wanted_ && real_ ? audio::Microphone::devices() : std::vector<std::string>{};
+    v.names = wanted_ && real_ && !v.fed ? audio::Microphone::devices() : std::vector<std::string>{};
     v.listed = true;
     // Another try with what is there now.
     v.tried = v.failed = false;
@@ -162,126 +174,164 @@ dispatch::VoiceSound DeviceSound::voice_sound() const {
     s.microphones = v.names;
     s.level = v.level;
     if (!wanted_) {
-        s.note = tr("The sound is switched off by --no-sound: no voice on the selector");
+        s.note = tr("The sound is switched off by --no-sound: no voice");
     } else if (v.fed) {
         s.speaks = true;
     } else if (!real_) {
         s.note = tr("A capture opens no microphone");
     } else if (v.listed && v.names.empty()) {
-        s.note = tr("No microphone: you hear the selector, you cannot speak");
+        s.note = tr("No microphone: you hear, you cannot speak");
     } else if (v.failed) {
-        s.note = tr("The microphone did not open: you hear the selector, you cannot speak");
+        s.note = tr("The microphone did not open: you hear, you cannot speak");
     } else {
         s.speaks = true;
     }
     return s;
 }
 
-std::vector<dispatch::VoicePacket> DeviceSound::voice(const bool talking, const std::vector<dispatch::VoicePacket>& in, const dispatch::SoundSettings& settings,
-                                                      const double now) {
+void DeviceSound::take_microphone(const std::string& name) {
+    auto& v = *voice_;
+    v.tried = true;
+    v.opened = name;
+    if (v.fed) v.fed_taken = true; // a test's: no device behind it
+    else if (real_) v.failed = !v.microphone.open(name);
+}
+
+void DeviceSound::free_microphone() {
+    auto& v = *voice_;
+    v.microphone.close();
+    v.tried = v.failed = v.fed_taken = false;
+    v.captured.clear();
+}
+
+bool DeviceSound::microphone_taken() const { return voice_->microphone.opened() || voice_->fed_taken; }
+
+void DeviceSound::hear(const std::vector<dispatch::VoicePacket>& in, const dispatch::SoundSettings& settings, const bool deaf) {
+    auto& v = *voice_;
+    const double now = v.now;
+    if (!(device() && settings.on)) {
+        for (auto& [speaker, t] : v.talks)
+            if (engine_ && t.stream != 0) engine_->close_stream(t.stream);
+        v.talks.clear();
+        return;
+    }
+    // What came of a talk into its stream; when it is over, its line in the log: who, how long, how much
+    // of it was lost on the way.
+    const auto play = [&](const std::uint32_t speaker, Voice::Talk& t) {
+        const bool radio = t.air != dispatch::Air::selector;
+        const bool over = t.playout->feed(*engine_, t.stream, now, [&](float* heard) {
+            if (!deaf) t.leveler.process(heard, audio::voice_frame);
+            if (deaf) std::fill(heard, heard + audio::voice_frame, 0.0f);
+            else if (radio) t.radio.process(heard, audio::voice_frame, t.signal, true);
+            else audio::plain_voice(heard, audio::voice_frame);
+        });
+        if (!over) return;
+        if (radio && !deaf) {
+            const auto tail = t.radio.squelch_tail(t.signal);
+            engine_->push_stream(t.stream, tail.data(), tail.size());
+        }
+        const auto& count = t.playout->count();
+        std::cout << (radio ? trf("radio's voice: a talk of %s is over, %.1f s (%u frames lost)", t.nick.c_str(), count.frames * 0.02, static_cast<unsigned>(count.lost))
+                            : trf("selector's voice: a talk of user %u is over, %.1f s (%u frames lost)", static_cast<unsigned>(speaker), count.frames * 0.02,
+                                  static_cast<unsigned>(count.lost)))
+                  << trf("; %u frames restored, reserve %d ms", static_cast<unsigned>(count.restored), t.playout->reserve_ms()) << std::endl;
+    };
+    for (const auto& f : in) {
+        auto it = v.talks.find(f.speaker);
+        if (it == v.talks.end()) {
+            if (f.last || f.opus.empty()) continue;
+            // The talk that has played out longest ago makes room; else the new one is not heard.
+            if (v.talks.size() >= talks_most) {
+                auto idle = v.talks.end();
+                for (auto other = v.talks.begin(); other != v.talks.end(); ++other) {
+                    if (other->second.playout->going() || engine_->stream_queued(other->second.stream) != 0) continue;
+                    if (idle == v.talks.end() || other->second.heard < idle->second.heard) idle = other;
+                }
+                if (idle == v.talks.end()) continue;
+                engine_->close_stream(idle->second.stream);
+                v.talks.erase(idle);
+            }
+            Voice::Talk t{.radio = audio::RadioVoice(f.speaker * 2654435761u + 1u)};
+            t.stream = engine_->open_stream(audio::voice_rate, audio::VoicePlayout::stream_prime);
+            if (t.stream == 0) continue;
+            t.playout = std::make_unique<audio::VoicePlayout>();
+            it = v.talks.emplace(f.speaker, std::move(t)).first;
+        }
+        auto& t = it->second;
+        if (f.last && !t.playout->going()) continue;
+        if (f.begins) {
+            // The end of the talk before it was lost: that one plays out.
+            if (t.playout->going()) {
+                t.playout->cut();
+                play(f.speaker, t);
+            }
+            t.playout->begin(now);
+            t.air = f.air;
+            t.nick = f.nick;
+        }
+        t.gain = f.gain;
+        t.signal = f.signal;
+        t.heard = now;
+        t.playout->put(f.sequence, f.opus, f.restored, now);
+        if (f.last) {
+            t.playout->end(f.sequence);
+            play(f.speaker, t);
+        }
+    }
+    for (auto it = v.talks.begin(); it != v.talks.end();) {
+        auto& t = it->second;
+        play(it->first, t);
+        // Silent for a while: their place is another's, their link's reserve forgotten.
+        if (!t.playout->going() && now - t.heard > audio::VoicePlayout::remembered && engine_->stream_queued(t.stream) == 0) {
+            engine_->close_stream(t.stream);
+            it = v.talks.erase(it);
+            continue;
+        }
+        const float loud = t.air == dispatch::Air::train     ? t.gain * settings.radio_train_volume
+                           : t.air == dispatch::Air::station ? t.gain * settings.radio_station_volume
+                                                             : settings.voice_volume;
+        engine_->set_stream_volume(t.stream, std::clamp(loud, 0.0f, 2.0f));
+        ++it;
+    }
+    engine_->update();
+}
+
+std::vector<dispatch::VoicePacket> DeviceSound::voice(const dispatch::MicrophoneUse& use, const std::vector<dispatch::VoicePacket>& in,
+                                                      const dispatch::SoundSettings& settings, const double now) {
     auto& v = *voice_;
     std::vector<dispatch::VoicePacket> out;
     if (!wanted_) return out;
     if (!v.listed) find_microphones();
     v.now = now;
 
-    // --- Hearing. Under one's own button the others play on in silence: their talks go on where they are.
-    const bool hear = device() && settings.on;
-    const bool deaf = v.talking || talking;
-    float samples[audio::voice_frame];
-    // What came of a talk into its stream; when it is over, its line in the log: who, how long, how much
-    // of it was lost on the way.
-    const auto play = [&](const std::uint32_t speaker, Voice::Talk& t) {
-        const bool over = t.playout->feed(*engine_, t.stream, now, [&](float* heard) {
-            if (deaf) {
-                std::fill(heard, heard + audio::voice_frame, 0.0f);
-            } else {
-                t.leveler.process(heard, audio::voice_frame);
-                audio::plain_voice(heard, audio::voice_frame);
-            }
-        });
-        if (!over) return;
-        const auto& count = t.playout->count();
-        std::cout << trf("selector's voice: a talk of user %u is over, %.1f s (%u frames lost)", static_cast<unsigned>(speaker), count.frames * 0.02,
-                         static_cast<unsigned>(count.lost))
-                  << trf("; %u frames restored, reserve %d ms", static_cast<unsigned>(count.restored), t.playout->reserve_ms()) << std::endl;
+    // Under one's own button the others play on in silence: their talks go on where they are. Not on an open line.
+    hear(in, settings, (v.talking && !v.use.open) || (use.on() && !use.open));
+
+    // The talk going on ends here: its last frame, by what carried it.
+    const auto end_talk = [&] {
+        std::cout << (v.use.radio() ? trf("radio's voice: you talked %.1f s", v.said * 0.02) : trf("selector's voice: you talked %.1f s", v.said * 0.02)) << std::endl;
+        out.push_back({.sequence = v.sequence++, .last = true, .air = v.use.air()});
+        v.talking = false;
     };
-    if (!hear) {
-        for (auto& [speaker, t] : v.talks)
-            if (engine_ && t.stream != 0) engine_->close_stream(t.stream);
-        v.talks.clear();
-    } else {
-        for (const auto& f : in) {
-            auto it = v.talks.find(f.speaker);
-            if (it == v.talks.end()) {
-                if (f.last || f.opus.empty()) continue;
-                // The talk that has played out longest ago makes room; else the new one is not heard.
-                if (v.talks.size() >= talks_most) {
-                    auto idle = v.talks.end();
-                    for (auto other = v.talks.begin(); other != v.talks.end(); ++other) {
-                        if (other->second.playout->going() || engine_->stream_queued(other->second.stream) != 0) continue;
-                        if (idle == v.talks.end() || other->second.heard < idle->second.heard) idle = other;
-                    }
-                    if (idle == v.talks.end()) continue;
-                    engine_->close_stream(idle->second.stream);
-                    v.talks.erase(idle);
-                }
-                Voice::Talk t;
-                t.stream = engine_->open_stream(audio::voice_rate, audio::VoicePlayout::stream_prime);
-                if (t.stream == 0) continue;
-                t.playout = std::make_unique<audio::VoicePlayout>();
-                it = v.talks.emplace(f.speaker, std::move(t)).first;
-            }
-            auto& t = it->second;
-            if (f.last && !t.playout->going()) continue;
-            if (f.begins) {
-                // The end of the talk before it was lost: that one plays out.
-                if (t.playout->going()) {
-                    t.playout->cut();
-                    play(f.speaker, t);
-                }
-                t.playout->begin(now);
-            }
-            t.heard = now;
-            t.playout->put(f.sequence, f.opus, f.restored, now);
-            if (f.last) {
-                t.playout->end(f.sequence);
-                play(f.speaker, t);
-            }
-        }
-        for (auto it = v.talks.begin(); it != v.talks.end();) {
-            auto& t = it->second;
-            play(it->first, t);
-            // Silent for a while: his place is another's, his link's reserve forgotten.
-            if (!t.playout->going() && now - t.heard > audio::VoicePlayout::remembered && engine_->stream_queued(t.stream) == 0) {
-                engine_->close_stream(t.stream);
-                it = v.talks.erase(it);
-                continue;
-            }
-            engine_->set_stream_volume(t.stream, std::clamp(settings.voice_volume, 0.0f, 2.0f));
-            ++it;
-        }
-        engine_->update();
+    // Another way than a moment ago, or an open line that is over: cut at once. What the microphone has taken
+    // and not sent was not said there.
+    if (v.talking && v.use != use && (use.on() || v.use.open)) {
+        end_talk();
+        v.captured.clear();
+    }
+    // An open line is over (and with it the talks by a button held over it): the device is closed.
+    if (v.for_line && !use.on() && !v.talking) {
+        free_microphone();
+        v.for_line = false;
     }
 
-    // --- Talking. The microphone opens at the first talk and stays open; nothing of it goes out but under the button.
-    if (real_ && !v.fed) {
-        if (v.tried && v.opened != settings.microphone) {
-            // Another microphone chosen.
-            v.microphone.close();
-            v.tried = v.failed = false;
-            v.captured.clear();
-        }
-        if (talking && !v.tried) {
-            v.tried = true;
-            v.opened = settings.microphone;
-            v.failed = !v.microphone.open(settings.microphone);
-        }
-        if (v.microphone.opened()) {
-            const auto at = v.captured.size();
-            v.captured.resize(at + v.microphone.available());
-            v.captured.resize(at + v.microphone.read(v.captured.data() + at, v.captured.size() - at));
-        }
+    // The microphone opens at the first talk and stays open; nothing of it goes out but while it is in use.
+    if (v.tried && !v.fed && v.opened != settings.microphone) free_microphone(); // another one chosen
+    if (use.on() && !v.tried) take_microphone(settings.microphone);
+    if (v.microphone.opened()) {
+        const auto at = v.captured.size();
+        v.captured.resize(at + v.microphone.available());
+        v.captured.resize(at + v.microphone.read(v.captured.data() + at, v.captured.size() - at));
     }
     if (v.tone) {
         // The script's tone: its samples since the last frame.
@@ -291,14 +341,18 @@ std::vector<dispatch::VoicePacket> DeviceSound::voice(const bool talking, const 
         for (std::size_t i = 0; i < count; ++i, ++v.tone_phase)
             v.captured.push_back(0.3f * static_cast<float>(std::sin(2.0 * std::numbers::pi * 440.0 * static_cast<double>(v.tone_phase) / audio::voice_rate)));
     }
-    const bool can = v.fed || v.microphone.opened();
     const float gain = std::clamp(settings.microphone_gain, 0.0f, 3.0f);
-    if (talking && can) {
+    if (use.on() && (v.fed || v.microphone.opened())) {
         if (!v.talking) {
             v.talking = true;
+            v.use = use;
             v.sequence = 0;
+            v.said = 0;
             v.encoder.reset();
+            // Before an open line came up nobody had asked for the microphone.
+            if (use.open) v.captured.clear();
         }
+        v.for_line = v.for_line || use.open;
         v.hold_until = now + talk_hold;
     }
     if (!v.talking) {
@@ -307,6 +361,7 @@ std::vector<dispatch::VoicePacket> DeviceSound::voice(const bool talking, const 
         if (v.captured.size() > talk_preroll) v.captured.erase(v.captured.begin(), v.captured.end() - static_cast<std::ptrdiff_t>(talk_preroll));
         return out;
     }
+    float samples[audio::voice_frame];
     std::size_t used = 0;
     while (v.captured.size() - used >= audio::voice_frame) {
         for (std::size_t i = 0; i < audio::voice_frame; ++i) samples[i] = std::clamp(v.captured[used + i] * gain, -1.0f, 1.0f);
@@ -314,14 +369,11 @@ std::vector<dispatch::VoicePacket> DeviceSound::voice(const bool talking, const 
         v.level = (std::max)(v.level * 0.8f, (std::min)(audio::voice_peak(samples, audio::voice_frame), 1.0f));
         auto opus = v.encoder.encode(samples);
         if (opus.empty()) continue;
-        out.push_back({0, v.sequence++, false, std::move(opus)});
+        ++v.said;
+        out.push_back({.sequence = v.sequence++, .opus = std::move(opus), .air = v.use.air()});
     }
     v.captured.erase(v.captured.begin(), v.captured.begin() + static_cast<std::ptrdiff_t>(used));
-    if (!talking && now >= v.hold_until) {
-        std::cout << trf("selector's voice: you talked %.1f s", v.sequence * 0.02) << std::endl;
-        out.push_back({0, v.sequence++, true, {}});
-        v.talking = false;
-    }
+    if (!use.on() && now >= v.hold_until) end_talk();
     return out;
 }
 

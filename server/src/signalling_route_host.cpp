@@ -1712,6 +1712,7 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
                     room->leave(person.user);
                     gone.erase(person.user);
                 } else if (fresh) {
+                    room->console_lost(person.user);
                     game.log_line(trf("signalling: the console of %s is gone; its seat is kept for %d s", person.name.c_str(), static_cast<int>(seat_kept_s)));
                 } else if (clock - at->second >= seat_kept_s) {
                     game.log_line(trf("signalling: %s has not come back in %d s, the seat is free", person.name.c_str(), static_cast<int>(seat_kept_s)));
@@ -2451,6 +2452,7 @@ std::unique_ptr<SignallingRouteHost> SignallingRouteHost::start(GameServer& game
     game.set_selector_hears([self = host->impl_.get(), alive = impl.alive](const std::uint32_t user) {
         return *alive ? self->room->hears(user) : std::vector<std::uint32_t>{};
     });
+    impl.room->set_places(sg::station_places(*impl.line, network));
     impl.occupancy = std::make_unique<sg::OccupancyBuilder>(in, impl.line->binding);
     if (world && !in.road_crossings.empty()) {
         // A player's game knows a crossing by the track items its objects name.

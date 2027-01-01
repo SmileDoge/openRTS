@@ -20,6 +20,7 @@
 #include <openrts/core/json5.hpp>
 #include <openrts/signalling/canonical.hpp>
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -626,6 +627,60 @@ std::set<std::pair<std::int32_t, std::int32_t>> signal_tiles(const AuthorEdits& 
     std::set<std::pair<std::int32_t, std::int32_t>> out;
     for (const auto& [key, edit] : edits.signals) out.emplace(key.tile_x, key.tile_z);
     for (const auto& [key, edit] : edits.groups) out.emplace(key.tile_x, key.tile_z);
+    return out;
+}
+
+std::vector<std::optional<StationPlace>> station_places(const RouteLine& line, const simulation::TrackNetwork& network) {
+    const auto& in = *line.infra;
+    constexpr double tile = 2048.0;
+    using Point = std::array<double, 2>; // metres east and north of the world's tile 0
+    const auto ends_of = [&](const std::vector<RouteTrack::Span>& spans, std::vector<Point>& out) {
+        for (const auto& s : spans) {
+            if (s.piece >= line.track.pieces.size()) continue;
+            for (const double at : {s.from, s.to})
+                if (const auto p = network.point(line.track.pieces[s.piece].tdb, at)) out.push_back({p->tile_x * tile + p->x, p->tile_z * tile + p->z});
+        }
+    };
+    std::vector<std::optional<Point>> middles(in.stations.size());
+    std::vector<double> reaches(in.stations.size(), 0.0);
+    for (std::size_t i = 0; i < line.stations.stations.size() && i < line.binding.stations.size(); ++i) {
+        const auto id = line.binding.stations[i];
+        if (id == StationId::none || ix(id) >= in.stations.size()) continue;
+        const auto& station = line.stations.stations[i];
+        std::vector<Point> tracks, area;
+        for (const auto& t : station.tracks) ends_of(t.spans, tracks);
+        ends_of(station.area, area);
+        if (tracks.empty()) tracks = area; // a block post
+        if (tracks.empty()) continue;
+        auto low = tracks.front(), high = low;
+        for (const auto& p : tracks)
+            for (int k = 0; k < 2; ++k) {
+                low[static_cast<std::size_t>(k)] = std::min(low[static_cast<std::size_t>(k)], p[static_cast<std::size_t>(k)]);
+                high[static_cast<std::size_t>(k)] = std::max(high[static_cast<std::size_t>(k)], p[static_cast<std::size_t>(k)]);
+            }
+        const Point middle{(low[0] + high[0]) / 2.0, (low[1] + high[1]) / 2.0};
+        middles[ix(id)] = middle;
+        for (const auto* points : {&tracks, &area})
+            for (const auto& p : *points) reaches[ix(id)] = std::max(reaches[ix(id)], std::hypot(p[0] - middle[0], p[1] - middle[1]));
+    }
+    std::vector<std::optional<StationPlace>> out(in.stations.size());
+    for (std::size_t i = 0; i < out.size(); ++i) {
+        if (!middles[i]) continue;
+        const auto& m = *middles[i];
+        StationPlace p;
+        p.tile_x = static_cast<std::int32_t>(std::floor(m[0] / tile + 0.5));
+        p.tile_z = static_cast<std::int32_t>(std::floor(m[1] / tile + 0.5));
+        p.x = static_cast<std::int32_t>(std::lround(m[0] - p.tile_x * tile));
+        p.z = static_cast<std::int32_t>(std::lround(m[1] - p.tile_z * tile));
+        p.reach_m = static_cast<std::int32_t>(std::lround(reaches[i]));
+        double next = 0.0;
+        for (const auto stretch : in.stretches_of(static_cast<StationId>(i)))
+            for (const auto end : {in.at(stretch).a, in.at(stretch).b})
+                if (end != StationId::none && ix(end) != i && middles[ix(end)])
+                    next = std::max(next, std::hypot((*middles[ix(end)])[0] - m[0], (*middles[ix(end)])[1] - m[1]));
+        p.next_m = static_cast<std::int32_t>(std::lround(next));
+        out[i] = p;
+    }
     return out;
 }
 

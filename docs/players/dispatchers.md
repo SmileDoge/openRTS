@@ -120,6 +120,28 @@ line. "Файл" → "Ошибки СЦБ: случаи…" lists them and opens
 back and forward by a tenth of a second. The file can be sent to Discord: it
 has no names in it.
 
+**The selector** ("Вид" → "Селектор", or F6). It looks like a
+console's desk set: a display, a key for each neighbouring station, the
+ДНЦ's key, the blue "Микрофон", the red "Отбой".
+
+- A station's key calls it; the same key answers when it rings.
+- The ДНЦ's channel: press its key to be in it, hold the blue key to speak.
+- A neighbour's line: hold the blue key, or choose "микрофон открыт весь
+  разговор". Then both speak as by a telephone, from the answer to the
+  hang-up. A red sign "Микрофон включён" stays over the windows all that
+  time. Use headphones: through loudspeakers the other end hears itself.
+- "Отбой" ends the talk and shuts the microphone at once. With no talk it
+  leaves the ДНЦ's channel.
+
+**The radio with the drivers** ("Вид" → "Радиосвязь"), on a server's line on
+a real route. Two radios, each with its own talk button: the train radio (КВ)
+and the station radio (УКВ). Players near your station hear you, and you hear
+them; the ДНЦ has the whole route. "Прямой вызов" calls one driver or
+everybody in the zone.
+
+"Назначить" beside a talk button gives it a key of the keyboard. Two talk
+buttons at once: the first one speaks.
+
 The АРМ speaks Russian only, like the real ones.
 
 **Where to get it.** From the release after v0.74.2 on,
@@ -129,8 +151,8 @@ that, the trainer comes as trial builds in
 
 **Not there yet.** openRTS's own signals and interlocking on RTS routes,
 real stations' diagrams in the АРМ, players' trains on the АРМ's line,
-orders to drivers, voice on the selector (the other end in the trainer is
-a bot). How it is meant to be: [In plain words: signals and the
+orders to drivers. In the trainer the selector's other end is a bot, without
+a voice. How it is meant to be: [In plain words: signals and the
 АРМ](../plain/signals.md).
 
 Technical details: [openRTS's server](../server.md),

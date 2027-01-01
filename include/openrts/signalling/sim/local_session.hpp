@@ -90,10 +90,15 @@ public:
     void refresh() { refresh_voice(); }
     // The people who hear this console's microphone now, by the selector's
     // rules (session.hpp): the button held in the ДНЦ's channel, everybody
-    // else in that channel; held on a neighbour's line that is up, the person
-    // at its other end. Nobody: the words go nowhere. A server relays the
-    // console's voice to these alone.
+    // else in that channel; its talk said on a neighbour's line that is up at
+    // both ends, the person at the other one. Nobody: the words go nowhere. A
+    // server relays the console's voice to these alone.
     [[nodiscard]] std::vector<std::uint32_t> listeners() const;
+    // The person goes from the selector (the seat is given up or taken anew,
+    // the console's connection is gone): each line that is up is hung up at
+    // its other end too, each call dropped, the channel left. Else the other
+    // one's microphone would stay on for nobody, or for who sits there next.
+    void leave_selector();
 
     [[nodiscard]] const Hello& hello() const override { return hello_; }
     [[nodiscard]] bool connected() const override;
@@ -116,6 +121,8 @@ private:
     [[nodiscard]] LocalSession* person_at(StationId station) const;
     // Whose channel this console's is: its ДНЦ's user number (0: none sits).
     [[nodiscard]] std::uint32_t channel_user() const;
+    // Its line to that station is up.
+    [[nodiscard]] bool talks_with(StationId station) const;
 
     Simulator& sim_;
     People* people_ = nullptr;

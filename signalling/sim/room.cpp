@@ -583,6 +583,7 @@ struct Room::Impl {
     std::vector<HumpOf> humps;
     std::vector<Braked> braked;
     std::vector<Uncouple> uncouples;
+    std::vector<std::optional<StationPlace>> places; // by StationId (Room::set_places)
 
     Impl(Room& r, std::shared_ptr<const Line> l, Options o) : room(r), line(std::move(l)), options(o) { fresh(); }
 
@@ -712,6 +713,7 @@ struct Room::Impl {
     // What a person leaves is nobody's again: the automation runs it.
     void unseat(Member& m) {
         if (!m.seated) return;
+        if (m.session) m.session->leave_selector();
         const auto& st = sim->world().state();
         const auto free_station = [&](const std::size_t i) {
             SimAction a;
@@ -779,6 +781,7 @@ struct Room::Impl {
         m.asks.clear();
         m.clock.reset();
         m.hump.reset();
+        if (m.session) m.session->leave_selector(); // a console back on its link: the calls of before are over at their other ends too
         m.session = std::make_unique<LocalSession>(*sim, m.role, m.role != Role::dnc ? m.station : StationId::none, std::move(seat));
         wire::Seated answer;
         answer.ok = true;
@@ -791,6 +794,7 @@ struct Room::Impl {
         answer.start_s = m.start_s = hello.start_s;
         answer.simulator = true;
         answer.voice = options.voice;
+        if (m.role != Role::dnc && ix(m.station) < places.size()) answer.place = places[ix(m.station)];
         send(m, wire::Type::seated, wire::seated_text(answer, in()));
     }
 
@@ -1383,6 +1387,14 @@ std::vector<std::uint32_t> Room::hears(const std::uint32_t user) const {
 
 void Room::set_voice(const bool on) {
     impl_->options.voice = on;
+}
+
+void Room::console_lost(const std::uint32_t user) {
+    if (auto* m = impl_->find(user); m && m->seated && m->session) m->session->leave_selector();
+}
+
+void Room::set_places(std::vector<std::optional<StationPlace>> places) {
+    impl_->places = std::move(places);
 }
 
 std::string Room::name_of(const std::uint32_t user) const {

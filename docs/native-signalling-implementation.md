@@ -2095,7 +2095,7 @@ numbers if a big line asks for it.
 |---|---|---|---|
 | 48 | `sig_line` | s→c | the line's files (its diagrams), the infrastructure's hash, the console's user number and name, whether the trainer's menu is open to it |
 | 49 | `sig_people` | s→c | who is on the line and at which seat |
-| 50 | `sig_seated` | s→c | the seat given (the session's hello: role, station or sections, the rules, the clock's start) or why not |
+| 50 | `sig_seated` | s→c | the seat given (the session's hello: role, station or sections, the rules, the clock's start; of a real route's line, where its station is in the world, `place`: an older console passes it by) or why not |
 | 51 | `sig_snapshot` | s→c | the whole state |
 | 52 | `sig_changes` | s→c | the tick's sorted change list (epoch, `prev`, seq) |
 | 53 | `sig_digest` | s→c | every 5 s: the tick and the state's hash |
@@ -2776,23 +2776,70 @@ link"), a leveller at the listener.
   (`Room::hears`) and relays the frame to those consoles alone: no
   radio zone, no distance, no player ever. A talk's last words (the
   console sends on for 0.2 s after the button) reach those who heard
-  it, for half a second. A console's talk on the radio is as before.
+  it, for half a second.
+- *The keys* (2027-01-01, a dispatcher among the testers about the real
+  apparatus: red ends a call or leaves the channel; blue is the
+  microphone, «press and talk» for the ДНЦ's channel; the right vertical
+  row is the direct line, with no pressing, as between stations): the
+  window is such an apparatus. A display, a column of direct-line keys
+  (the ДНЦ first, then the neighbours), the blue «Микрофон» and the red
+  «Отбой». A station's key calls it, answers it, and chooses its line;
+  the ДНЦ's key answers him and enters the channel; the red one ends the
+  chosen talk, one's own call, a call that rings here, and with none of
+  them leaves the channel. Which key does what and where the microphone
+  goes is `dispatch/src/talk.cpp` (`TalkKeys`), with no window and no
+  device in it. The ДНЦ has a key for each station of his section, his
+  own channel under the blue one, and «Циркуляр».
+- *A neighbour's line: by the button or open.* The person's own choice in
+  that window, kept in `arm/sound.txt` (`open_line`). «Говорить по
+  кнопке» is the default. «Микрофон открыт весь разговор»: once the line
+  is up at both ends the microphone is on till its end, and both speak as
+  by a telephone. For the server it is the same talk button, said once at
+  the line's coming up (`sig_voice_action`, talk) and let go at its end:
+  no new message, and a console of v0.82.1 at the other end or a server
+  of v0.82.1 in between need not know which it is (checked both ways).
+- *An open microphone is never a surprise.* It opens by the person's own
+  key alone: their call answered, their answer, the line's key pressed
+  again; a line left when another one ends stays shut. While it is on:
+  a red plate «Микрофон включён» with who hears it in the window, a red
+  frame round the whole console with the same words and «Отбой» over
+  every window, and the words in the title for the taskbar. It is shut by
+  «Отбой», by the other side's hanging up, by the link's loss, by leaving
+  the seat or another seat, by closing the selector's window (the line
+  stays) and by closing the program. Its end is at once: what the
+  microphone had caught and not sent is thrown away and the capture
+  device closed (under a button the device stays open between talks and
+  the last 0.2 s are sent, as before).
+- *The line's other end.* A person who leaves the seat, whose console is
+  gone or whose seat another one takes goes from the selector at once
+  (`LocalSession::leave_selector`, `Room::console_lost`): their lines are
+  hung up at the other ends too, their calls dropped. Before 2027-01-01 a
+  neighbour's line stayed up through a lost link, and with an open
+  microphone would have gone on to whoever sat there next.
 - *The console* (`arm/src/sound.cpp`, `DeviceSound`): the microphone
-  opens at the first talk and is read only while a talk button is held;
-  the others' talks play through the bells' mixer, at most five at
-  once. While one's own button is held the others are not heard (a
-  selector's loudspeaker is off under the pedal; no howl from one's own
-  speakers either). A talk whose frames stop plays out in half a second
-  and ends by itself in two (2026-12-27: a stalled link's talk goes on).
+  opens at the first talk and is read only while it goes somewhere; the
+  others' talks play through the bells' mixer, at most eight at once.
+  While one's own button is held the others are not heard (a selector's
+  loudspeaker is off under the pedal; no howl from one's own speakers
+  either). On an open line they are heard all along, or there would be no
+  talk: with loudspeakers the other end can hear themselves, so such a
+  line is for headphones, and that is why the button is the default. A
+  talk whose frames stop plays out in half a second and ends by itself in
+  two (2026-12-27: a stalled link's talk goes on).
+- *One microphone, one way at a time.* Of the talk buttons held together
+  (the blue key, the two radios' below) the first has it and the others
+  nothing until it is let go; an open line is silent while any of them is
+  held and goes on after. The blue key has a key of the keyboard of one's
+  own («Клавиша: … Назначить»).
 - *«Вид»*, beside the sound's lines: «Громкость голосов селектора: N %»
   (0 to 200), «Микрофон: …» with the microphones found and «тот, что
   выбран в системе», «Громкость микрофона: N %» (0 to 300), «Найти
   микрофоны заново». Kept in `arm/sound.txt`.
 - *Without a microphone* the console hears and cannot speak, and says
   so in three places: the menu's line, the selector's title («голос:
-  слушать можно, говорить нельзя») with a banner, and the talk buttons
-  themselves («Говорить в канал: нет микрофона», disabled). With a
-  microphone the window shows its level while the button is held.
+  слушать можно, говорить нельзя») with a banner, and the blue key
+  itself («нет микрофона», disabled). With a microphone the window shows
+  its level while it is on.
 - *Where no voice is carried*: the server's voice is off (`--no-voice`,
   `voice off`): calls only, as before, and the window says so; the
   trainer: the other side is a bot; the console in the game's window:
@@ -2807,10 +2854,58 @@ link"), a leveller at the listener.
   without a room, nothing from a player, the radio untouched),
   `openrts.signalling_sound` (a talk from one console's microphone to
   another's mixer without devices; silence under one's own button; a
-  talk's end), `openrts.net` (the frame's bit); and a run of a server
-  with three consoles of openrts-arm, a tone in place of the microphone
-  (`sim.voice:tone:on`, `sim.voice:talk:<station>|dnc`,
+  talk's end; the open line: heard meanwhile, cut at once, its device
+  let go; the keys: two buttons together, a hang-up from either side, a
+  closed window, a lost link), `openrts.net` (the frame's bit); and a run
+  of a server with three consoles of openrts-arm, a tone in place of the
+  microphone (`sim.voice:tone:on`, or `OPENRTS_VOICE_TONE=1` for the whole
+  run: no microphone is opened; `sim.voice:talk:<station>|dnc`,
   `sim.voice:release:…` in a script).
+
+**The radio with the drivers** (built 2027-01-01; the dispatchers among
+the testers: a window of its own beside the selector, a panel with the
+train radio, КВ, and the station radio, УКВ). «Вид» → «Радиосвязь» in
+openrts-arm; the same radio as the server's map console has (net.md, "The
+voice", "The station channel", "The radio call"): its messages and its
+rights, no new ones.
+
+- *An apparatus for each radio*, side by side: a display with the time,
+  the radio, who speaks and who calls; a big talk key, held; a key of the
+  keyboard for it; «Слушать» and a loudness of its own; «Прямой вызов»: a
+  key that calls everybody in the zone and a key for each driver there
+  (the train's number, the name, the distance along the line), the
+  nearest first. Under them «Слышать других диспетчеров» (off, as on the
+  map console) and the journal: who called, how many heard one's own
+  call, who spoke and how long. A call rings once and stands in the
+  status line for half a minute; the server takes one in four seconds.
+- *Where one is heard*: round the seat's station. The server tells a seat
+  where its station is (`sig_seated`, `place`: the middle of its tracks,
+  how far they reach, how far the farthest neighbour is), and the console
+  sends the zones a map console draws by hand: the station radio over the
+  station's tracks and 2 km more, 4 km at the least; the train radio to
+  the farthest neighbour, 10 to 30 km (`radio_zone_of`). A ДНЦ, and a ДСП
+  on a server before this one, has the whole route. Without a seat
+  nothing of the radio is heard.
+- *The sound* is the selector's path with the radio's own voice at the
+  listener (narrow, with the hiss of a weak signal: `audio/voice.hpp`),
+  by the gain and the signal the server gives with each talk. The talk
+  keys work with the window closed, while the console has the keyboard
+  and nobody types in a field. Under a talk key nobody is heard, and an
+  open selector line hears nothing.
+- *Where there is none*: the trainer says «Только на линии сервера»;
+  with the server's voice off the talk keys are dark, «на сервере голоса
+  нет», and the calls work; a server with no radio for consoles: «Нет
+  радиосвязи». The console in the game's window has no such window: the
+  game's own chat and radio are beside it. Where the server records the
+  voice, the window says so: a talk on the radio is recorded as the map
+  console's is, the selector never.
+- *Checked*: `openrts.arm_radio` (the АРМ's connection against a real
+  server on the loopback: voice both ways on each radio, in the zone and
+  outside it, a radio switched off, a call to one and to all with how
+  many heard, a driver's call, no seat, the whole route),
+  `openrts.signalling_sound` (the zones, the keys), and a run on Kuban
+  with three headless drivers and two consoles, a tone in place of the
+  microphones. Not checked: a real microphone and headphones.
 
 ### The route queue
 
@@ -2929,7 +3024,9 @@ How a talk goes, the dispatcher's answers (2026-12-18): «ДСП вызывае�
   это вызвать всех ДСП»); answering does not put a ДСП in the channel, he
   presses «В канал ДНЦ» himself («Должен нажать»); a talk between two
   neighbours is theirs alone;
-- every talk is push to talk, the button held, as the radio call;
+- every talk is push to talk, the button held, as the radio call (since
+  2027-01-01 a neighbour's line can be open instead, by the person's own
+  choice: "The selector's voice" above);
 - the journal has who called whom, who joined and left the channel, when
   and for how long (the words are not recorded).
 
@@ -2949,7 +3046,9 @@ relays) as a channel of its own, not the train radio ("The selector's
 voice" above, built 2026-12-18); with the server's voice off the window
 says so and the calls only ring. The window came with stage 4a. In the
 АРМ's simulator a call to a bot's station gets a line «тренажёр:
-собеседник — бот».
+собеседник — бот». Since 2027-01-01 both windows are an apparatus with a
+display, direct-line keys, a blue and a red key ("The selector's voice");
+the sheets keep the first look.
 
 **The selector's wishes** (testers, 2026-12-18; later, not planned
 yet): sounds as on a real selector — the tone signals of a circular and a

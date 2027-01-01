@@ -321,6 +321,11 @@ public:
     // (LocalSession::listeners); nobody when he holds no button or has no seat.
     [[nodiscard]] std::vector<std::uint32_t> hears(std::uint32_t user) const;
     void set_voice(bool on);
+    // That person's console is gone, the seat is kept for it: the selector's
+    // calls are over at once (LocalSession::leave_selector).
+    void console_lost(std::uint32_t user);
+    // Where the line's stations are in the world (by StationId; none where not known): told to a seat.
+    void set_places(std::vector<std::optional<StationPlace>> places);
 
 private:
     [[nodiscard]] std::string name_of(std::uint32_t user) const override;

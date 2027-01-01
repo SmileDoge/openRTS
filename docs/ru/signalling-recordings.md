@@ -592,8 +592,16 @@ openrts-arm --play файл.json5 --until-tick 3900 --capture out.png
 состояние места. Время линии — у сервера и идёт само: `sleep:S` ждёт S
 секунд настоящего времени, `wait:N` — N кадров (`step:N`, `speed:` и
 `pause:` просят сервер, если он оставил своё время пультам).
-`sim.voice:call|answer|join|talk|all[:<станция>|dnc]` нажимает кнопки
-селектора. `--linger S` оставляет пульт на сервере ещё на S секунд после
+`sim.voice:call|answer|join|all[:<станция>|dnc]` говорит это самому
+селектору; `sim.voice:key:<станция>|dnc` и `sim.voice:red` нажимают его
+клавиши; `sim.voice:talk:<станция>|dnc` держит синюю клавишу до
+`sim.voice:release`; `sim.voice:mode:open|button` выбирает, как говорят на
+линии соседа; `sim.voice:window:off` закрывает окно.
+`sim.radio:train:on|off` и `sim.radio:station:on|off` держат и отпускают
+клавишу разговора радиосвязи, `sim.radio:call:train|station[:<машинист>]`
+вызывает; `--show radio` открывает её окно. Снимок микрофон не открывает:
+`sim.voice:tone:on` (или `OPENRTS_VOICE_TONE=1` для любого запуска) ставит
+на его место тон 440 Гц. `--linger S` оставляет пульт на сервере ещё на S секунд после
 его картинки, чтобы на картинках нескольких пультов было видно друг
 друга.
 

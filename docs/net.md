@@ -1348,7 +1348,10 @@ for shunting. A talk and a radio call go on the one their speaker chose.
   rectangles". The game's: "net: the radio: the station channel heard".
 
 For a hump's console the channel needs nothing more: it is a console's
-choice like any other. openrts-arm has the selector alone, no radio.
+choice like any other. openrts-arm has both channels since 2027-01-01, in a
+window of its own, with the seat's station's zones
+(native-signalling-implementation.md, "The radio with the drivers"); before
+that it had the selector alone.
 
 ### The radio call (2026-12-13, testers)
 

@@ -121,6 +121,7 @@ struct Seated {
     bool simulator = false;
     bool voice = false;
     int level = console_level; // the server's; a text that does not say it is of level 4
+    std::optional<StationPlace> place; // the seat's station in the world; an older console passes it over
 };
 
 struct Person {

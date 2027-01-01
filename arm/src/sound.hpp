@@ -11,15 +11,22 @@
 // bell is played once for each train that comes; a selector's call is
 // looped from when it begins to ring until it ends.
 //
-// The selector's voice, by the game's own voice path (audio/voice.hpp: the
-// microphone, Opus at 48 kHz in 20 ms frames, a leveller at the listener):
-// the microphone opens at the first talk and is read only while a talk
-// button is held; the others' talks play as streams of the same mixer.
-// While the button is held the others are not heard (the selector's
-// loudspeaker is off under the pedal: no howl from one's own speakers).
+// The voice of the selector and of the radio, by the game's own voice path
+// (audio/voice.hpp: the microphone, Opus at 48 kHz in 20 ms frames, a
+// leveller at the listener, the radio's sound on the radio's talks): the
+// microphone opens at the first talk; the others' talks play as streams of
+// the same mixer. Under a talk button it is read while the button is held,
+// and the others are not heard (the selector's loudspeaker is off under the
+// pedal: no howl from one's own speakers). On an open line (talk.hpp) it is
+// read till the line's end and the others are heard all the while, as by a
+// telephone: for headphones, or the speakers come back into it. At the end
+// of such a line not a frame more goes out and the device is closed, so that
+// the system's own mark of a microphone in use goes out with ours.
 //
 // Without a device, or with --no-sound, nothing is opened and the console
-// works silently; without a microphone it hears and cannot speak.
+// works silently; without a microphone it hears and cannot speak. With the
+// variable OPENRTS_VOICE_TONE set a tone stands in for the microphone and no
+// capture device is opened or looked for (a test run's).
 
 #include <openrts/dispatch/sounds.hpp>
 
@@ -46,7 +53,7 @@ public:
     void play(const dispatch::Bells& bells, const dispatch::SoundSettings& settings) override;
     [[nodiscard]] bool device() const override;
     [[nodiscard]] std::string note() const override;
-    std::vector<dispatch::VoicePacket> voice(bool talking, const std::vector<dispatch::VoicePacket>& in, const dispatch::SoundSettings& settings,
+    std::vector<dispatch::VoicePacket> voice(const dispatch::MicrophoneUse& use, const std::vector<dispatch::VoicePacket>& in, const dispatch::SoundSettings& settings,
                                              double now) override;
     [[nodiscard]] dispatch::VoiceSound voice_sound() const override;
     void find_microphones() override;
@@ -58,9 +65,14 @@ public:
     void feed_microphone(const float* samples, std::size_t count);
     // The talks heard now (a frame of each in the last half a second).
     [[nodiscard]] std::size_t talks() const;
+    // The microphone is taken: its device is open, or a test's would be.
+    [[nodiscard]] bool microphone_taken() const;
 
 private:
     struct Voice;
+    void hear(const std::vector<dispatch::VoicePacket>& in, const dispatch::SoundSettings& settings, bool deaf);
+    void take_microphone(const std::string& name);
+    void free_microphone();
     bool wanted_ = true;
     bool real_ = true;
     std::unique_ptr<audio::AudioEngine> engine_;

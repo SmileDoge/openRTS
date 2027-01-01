@@ -10,6 +10,7 @@
 #include <openrts/net/connection.hpp>
 #include <openrts/net/datagram.hpp>
 #include <openrts/net/packages.hpp>
+#include <openrts/net/v2/messages.hpp>
 #include <openrts/net/v2/signalling.hpp>
 #include <openrts/net/voice.hpp>
 #include <openrts/ui/text.hpp>
@@ -35,11 +36,19 @@ struct ServerLink::Shared {
     std::atomic<int> state = static_cast<int>(State::connecting);
     std::mutex mutex;
     std::string error;
-    // The selector's talks that came (the window's thread alone: the wire fills it, the workplace takes it),
-    // each speaker's put together from the datagrams; whether they come and go by UDP.
+    // The talks that came (the window's thread alone: the wire fills it, the workplace takes it), each
+    // speaker's put together from the datagrams; whether they come and go by UDP.
     std::vector<dispatch::VoicePacket> voice_in;
     std::map<std::uint32_t, net::VoiceCollector> voices;
     bool voice_by_udp = false;
+    // The radio: the calls that came; the channels heard (a bit each) and what the server was told of them and
+    // of the zone; whether it has said that it records.
+    std::vector<dispatch::RadioCall> calls_in;
+    std::uint32_t radio_heard = 0;
+    std::optional<std::uint32_t> radio_heard_told;
+    std::optional<std::optional<dispatch::RadioZone>> radio_zone_told;
+    bool recorded = false;
+    [[nodiscard]] bool station_channel() const { return connection.protocol() == 2 && connection.revision() >= net::v2::station_channel_revision; }
 };
 
 namespace {
@@ -89,29 +98,60 @@ public:
 
     [[nodiscard]] bool receive(std::uint32_t& type, std::string& text) override {
         if (queue_.empty()) {
-            // What the game sends a console besides (its map's state, the chat, the radio's talks) is not the
-            // АРМ's: left. The selector's talks are, and the UDP they may go by.
+            // What the game sends a console besides (its map's state, the chat) is not the АРМ's: left. The
+            // talks of the selector and of the radio are, and the UDP they may go by.
             for (const auto& package : shared_->connection.receive()) {
                 if (package.id == net::id(net::Package::openrts_udp_offer)) {
                     if (const auto offer = net::decode_openrts_udp_offer(package.body))
                         (void)shared_->connection.open_datagrams(offer->token, offer->port);
                     continue;
                 }
+                if (package.id == net::id(net::Package::openrts_chat)) {
+                    // The one line of the chat that is the radio's: the server says it records the voice.
+                    constexpr const char* notice = "This server records the voice of the game.";
+                    if (const auto line = net::decode_chat(package.body); line && line->kind == net::ChatKind::server)
+                        if (const auto text = net::to_utf8(line->text); text == notice || text == tr("This server records the voice of the game.")) shared_->recorded = true;
+                    continue;
+                }
                 if (package.id != net::id(net::Package::openrts_voice)) continue;
                 auto frame = net::decode_voice(package.body);
-                if (!frame || !frame->selector) continue;
+                if (!frame) continue;
+                // A server of an older revision sends the train radio whatever is switched off here.
+                if (!frame->selector && (shared_->radio_heard & net::radio_channel_bit(frame->channel)) == 0) continue;
                 auto& in = shared_->voice_in;
                 if (in.size() > 500) in.erase(in.begin(), in.begin() + 100); // nobody takes them: the oldest go
                 const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
                 auto& voice = shared_->voices[frame->speaker];
                 for (auto& one : voice.take(std::move(*frame), now))
-                    in.push_back({one.speaker, one.sequence, one.last, std::move(one.opus), one.begins, one.restored});
+                    in.push_back({.speaker = one.speaker,
+                                  .sequence = one.sequence,
+                                  .last = one.last,
+                                  .opus = std::move(one.opus),
+                                  .begins = one.begins,
+                                  .restored = one.restored,
+                                  .air = one.selector ? dispatch::Air::selector : one.channel == net::RadioChannel::station ? dispatch::Air::station : dispatch::Air::train,
+                                  .nick = net::to_utf8(one.nick),
+                                  .dispatcher = one.dispatcher,
+                                  .gain = one.gain,
+                                  .signal = one.signal});
             }
             if (const bool live = shared_->connection.datagrams_live(); live != shared_->voice_by_udp) {
                 shared_->voice_by_udp = live;
                 std::cout << (live ? tr("net: the voice by UDP") : tr("net: the voice by TCP (no UDP answer)")) << std::endl;
             }
             for (auto& message : shared_->connection.messages()) {
+                if (message.type == static_cast<std::uint32_t>(net::v2::MessageType::radio_call)) {
+                    const auto call = net::v2::decode_radio_call(message.body);
+                    if (!call) continue;
+                    if (shared_->calls_in.size() >= 50) shared_->calls_in.erase(shared_->calls_in.begin());
+                    shared_->calls_in.push_back({.air = call->channel == net::RadioChannel::station ? dispatch::Air::station : dispatch::Air::train,
+                                                 .nick = call->nick,
+                                                 .dispatcher = call->dispatcher,
+                                                 .train = call->number != 0 ? std::to_string(call->number) : call->train_name,
+                                                 .echo = call->echo,
+                                                 .heard = call->heard});
+                    continue;
+                }
                 if (!net::v2::is_signalling(message.type)) continue;
                 if (auto decoded = net::v2::decode_signalling(message.body)) queue_.emplace_back(message.type, std::move(*decoded));
             }
@@ -177,13 +217,53 @@ void ServerLink::send_voice(const dispatch::VoicePacket& packet) {
     net::VoiceFrame frame;
     frame.sequence = packet.sequence;
     frame.last = packet.last;
-    frame.selector = true;
+    frame.selector = packet.air == dispatch::Air::selector;
+    if (packet.air == dispatch::Air::station) {
+        if (!shared_->station_channel()) return; // the server would take it for the train radio's
+        frame.channel = net::RadioChannel::station;
+    }
     frame.opus = packet.opus;
     shared_->connection.send_voice(std::move(frame));
 }
 
 std::vector<dispatch::VoicePacket> ServerLink::take_voice() {
     return std::exchange(shared_->voice_in, {});
+}
+
+dispatch::RadioMeans ServerLink::radio() const {
+    const bool up = state() == State::up;
+    return {.there = up, .station = up && shared_->station_channel(), .recorded = up && shared_->recorded};
+}
+
+void ServerLink::hear_radio(const bool train, const bool station) {
+    const auto bits = (train ? net::radio_channel_bit(net::RadioChannel::train) : 0u) | (station ? net::radio_channel_bit(net::RadioChannel::station) : 0u);
+    shared_->radio_heard = bits;
+    if (state() != State::up || !shared_->station_channel() || shared_->radio_heard_told == bits) return;
+    if (shared_->connection.send_message(net::v2::MessageType::radio_channels, net::v2::encode(net::v2::RadioChannels{.heard = bits}), 1)) shared_->radio_heard_told = bits;
+}
+
+void ServerLink::set_radio_zone(const std::optional<dispatch::RadioZone>& zone) {
+    if (state() != State::up || (shared_->radio_zone_told && *shared_->radio_zone_told == zone)) return;
+    net::RadioZone train, station;
+    if (zone) {
+        const auto circle = [&](const float radius) {
+            return net::RadioCircle{.tile_x = static_cast<std::int16_t>(zone->tile_x), .tile_z = static_cast<std::int16_t>(zone->tile_z), .x = zone->x, .z = zone->z, .radius = radius};
+        };
+        train.circles.push_back(circle(zone->train_m));
+        if (shared_->station_channel()) station.circles.push_back(circle(zone->station_m));
+    }
+    if (shared_->connection.send(net::id(net::Package::openrts_radio_zone), net::encode_radio_zone(train, station))) shared_->radio_zone_told = zone;
+}
+
+void ServerLink::call_radio(const dispatch::Air air, const std::string& to) {
+    const bool station = air == dispatch::Air::station;
+    if (state() != State::up || (station && !shared_->station_channel())) return;
+    (void)shared_->connection.send_message(net::v2::MessageType::radio_call,
+                                           net::v2::encode(net::v2::RadioCall{.channel = station ? net::RadioChannel::station : net::RadioChannel::train, .to = to}));
+}
+
+std::vector<dispatch::RadioCall> ServerLink::take_radio_calls() {
+    return std::exchange(shared_->calls_in, {});
 }
 
 double ServerLink::round_trip_ms() const {

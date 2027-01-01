@@ -5,8 +5,8 @@
 #pragma once
 
 // A console's sound: its bells (which of them ring now, what each sounds
-// like), the selector's voice as the console sees it, and the user's
-// setting. No device here: the АРМ plays and records through openrts_audio
+// like), the voice of the selector and of the radio as the console sees it,
+// and the user's setting. No device here: the АРМ plays and records through openrts_audio
 // (arm/src/sound.cpp); a workplace in the game's window and the tests have
 // no player and stay silent.
 //
@@ -24,17 +24,22 @@
 //              not answered yet.
 //   dnc        the ДНЦ's call of this one station rings here.
 //   circular   the ДНЦ's «Циркуляр» rings here: his call of every ДСП at once.
+//   radio      somebody calls by the radio (a driver; another dispatcher):
+//              one burst for each call.
 //
 // The sounds are synthesized (no recordings): an electric bell with a hammer
 // (one burst) for the approach, a telephone's two gongs for a neighbour, the
 // selector's tone calls for the ДНЦ (two tones for one station, three
-// rising tones, each longer, for the circular).
+// rising tones, each longer, for the circular), a high tone and a lower one
+// for the radio.
 //
-// The voice (signalling/session.hpp, the selector): a console's microphone
-// is on only while a talk button is held; its 20 ms Opus frames go to the
-// server, which relays them to the people in the same talk (the ДНЦ's
-// channel: everybody in it; a line of two neighbours: the other one).
+// The voice: where a console's microphone goes is talk.hpp's to say (a talk
+// button held, or an open line with a neighbour); its 20 ms Opus frames go
+// to the server, which relays them to the people in the same talk (the
+// ДНЦ's channel: everybody in it; a line of two neighbours: the other one;
+// the radio: who hears this console by it, net/voice.hpp).
 
+#include <openrts/dispatch/talk.hpp>
 #include <openrts/signalling/session.hpp>
 
 #include <cstdint>
@@ -60,7 +65,8 @@ struct Bells {
     bool dnc = false;
     bool circular = false;
     bool home = false; // a train has just taken the section right before the entry signal: one burst, of its own sound
-    [[nodiscard]] bool any() const noexcept { return approach || neighbour || dnc || circular || home; }
+    bool radio = false; // a call by the radio has just come: one burst
+    [[nodiscard]] bool any() const noexcept { return approach || neighbour || dnc || circular || home || radio; }
     friend bool operator==(const Bells&, const Bells&) = default;
 };
 // The selector's calls that ring at a console now.
@@ -95,8 +101,8 @@ private:
     std::vector<Coming> coming_; // the trains on the approach (kept a few seconds after: a train lost for a moment is the same train)
 };
 
-enum class Bell : std::uint8_t { approach, neighbour, dnc, circular, home };
-inline constexpr std::size_t bell_count = 5;
+enum class Bell : std::uint8_t { approach, neighbour, dnc, circular, home, radio };
+inline constexpr std::size_t bell_count = 6;
 // One period of a bell, to be looped: mono samples at `rate`, within ±1;
 // it begins and ends in silence.
 [[nodiscard]] std::vector<float> bell_samples(Bell bell, std::uint32_t rate);
@@ -108,13 +114,21 @@ struct SoundSettings {
     float voice_volume = 1.0f;    // the others' voices, 0..2
     std::string microphone;       // its device's name; empty: the system's own
     float microphone_gain = 1.0f; // 0..3
+    // A neighbour's line with no button to hold (talk.hpp): the person's own choice, never the program's.
+    bool open_line = false;
+    // The radio with the drivers: which one is heard, how loud (0..2); the other dispatchers on it.
+    bool radio_train = true, radio_station = true;
+    float radio_train_volume = 1.0f, radio_station_volume = 1.0f;
+    bool radio_dispatchers = false;
+    // The talk buttons' keys by their names (ImGui::GetKeyName); empty: none.
+    std::string key_selector, key_train, key_station;
     friend bool operator==(const SoundSettings&, const SoundSettings&) = default;
 };
 [[nodiscard]] std::string sound_settings_text(const SoundSettings& settings);
 [[nodiscard]] SoundSettings sound_settings_from(std::string_view text);
 
-// One 20 ms Opus frame of a selector's talk, as a console sends and gets it
-// (net::VoiceFrame without the radio's fields).
+// One 20 ms Opus frame of a talk, as a console sends and gets it
+// (net::VoiceFrame).
 struct VoicePacket {
     std::uint32_t speaker = 0; // the server's user; 0 on the way out
     std::uint16_t sequence = 0; // by talk, from 0
@@ -124,18 +138,23 @@ struct VoicePacket {
     // talk; brought back by a datagram after it.
     bool begins = false;
     bool restored = false;
+    // What carries it; of the radio's, as it came: who speaks, how this console hears them (the server's).
+    Air air = Air::selector;
+    std::string nick;
+    bool dispatcher = false;
+    float gain = 1.0f, signal = 1.0f;
 };
 
-// What the console's sound can do on the selector, for the menu and the selector's window.
+// What the console's sound can do, for the menu and the windows of the selector and the radio.
 struct VoiceSound {
     bool hears = false;                   // a sound device plays the others' voices
     bool speaks = false;                  // a microphone is there (and opened, once tried)
     std::string note;                     // why it cannot speak, as a line for the user; empty: it can
     std::vector<std::string> microphones; // the microphones' names
-    float level = 0.0f;                   // the microphone's level while the button is held, 0..1
+    float level = 0.0f;                   // the microphone's level while it is on, 0..1
 };
 
-// What plays the bells and carries the selector's voice.
+// What plays the bells and carries the voice.
 class ConsoleSound {
 public:
     virtual ~ConsoleSound() = default;
@@ -145,10 +164,13 @@ public:
     [[nodiscard]] virtual bool device() const = 0;
     // Why there is no sound, for the menu; empty with a device.
     [[nodiscard]] virtual std::string note() const = 0;
-    // The selector's voice, once a frame. `talking`: the user holds a talk
-    // button and the server carries the voice: the microphone's frames are
-    // returned, to be sent. `in`: the frames that came, played. `now`: s.
-    virtual std::vector<VoicePacket> voice(bool talking, const std::vector<VoicePacket>& in, const SoundSettings& settings, double now) = 0;
+    // The voice, once a frame. `use`: where the microphone goes (nowhere on
+    // a server that carries none): its frames are returned, to be sent, each
+    // with what carries it. `in`: the frames that came, played. `now`: s.
+    // Under a button the others are not heard (no howl from one's own
+    // speakers); on an open line they are. Such a line's end is the
+    // microphone's at once: nothing more of it goes out, its device is closed.
+    virtual std::vector<VoicePacket> voice(const MicrophoneUse& use, const std::vector<VoicePacket>& in, const SoundSettings& settings, double now) = 0;
     [[nodiscard]] virtual VoiceSound voice_sound() const = 0;
     // The microphones looked for again (one was plugged in).
     virtual void find_microphones() = 0;

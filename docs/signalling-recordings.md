@@ -585,8 +585,16 @@ state has come. The line's time is the server's and runs by itself:
 `sleep:S` waits S seconds of real time and `wait:N` N frames (`step:N`,
 `speed:` and `pause:` ask the server, where it leaves its time to the
 consoles).
-`sim.voice:call|answer|join|talk|all[:<station>|dnc]` presses the
-selector's buttons. `--linger S` keeps the console on the server for S
+`sim.voice:call|answer|join|all[:<station>|dnc]` says it to the selector
+itself; `sim.voice:key:<station>|dnc` and `sim.voice:red` press its keys;
+`sim.voice:talk:<station>|dnc` holds the blue key until `sim.voice:release`;
+`sim.voice:mode:open|button` chooses how one speaks on a neighbour's line;
+`sim.voice:window:off` closes the window. `sim.radio:train:on|off` and
+`sim.radio:station:on|off` hold and let go a radio's talk key,
+`sim.radio:call:train|station[:<driver>]` calls; `--show radio` opens its
+window. A capture opens no microphone: `sim.voice:tone:on` (or
+`OPENRTS_VOICE_TONE=1` for any run) puts a 440 Hz tone in its place.
+`--linger S` keeps the console on the server for S
 seconds after its picture, so that the pictures of several consoles show
 each other.
 

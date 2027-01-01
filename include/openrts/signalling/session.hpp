@@ -32,6 +32,17 @@
 
 namespace openrts::signalling {
 
+// Where the seat's station is in the game's world: the train radio's zone of
+// its console (docs/native-signalling-implementation.md, "The radio with the
+// drivers"). Of a real route's line alone.
+struct StationPlace {
+    std::int32_t tile_x = 0, tile_z = 0;
+    std::int32_t x = 0, z = 0; // the middle of its tracks in the tile; metres, as the others
+    std::int32_t reach_m = 0;  // from there to the farthest end of its tracks
+    std::int32_t next_m = 0;   // ... to the middle of its farthest neighbour; 0: it has none
+    friend bool operator==(const StationPlace&, const StationPlace&) = default;
+};
+
 // What a console learns when it connects.
 struct Hello {
     std::shared_ptr<const Infrastructure> infra;
@@ -47,6 +58,7 @@ struct Hello {
     // trains may still be a trainer's: `simulator`).
     bool people = false;
     int level = 0; // the server's level of the wire's words (console_level); 0: this program's own, no wire between
+    std::optional<StationPlace> place; // the seat's station; none: a ДНЦ's seat, a line of no route, an older server
     [[nodiscard]] bool knows(const int words) const noexcept { return level == 0 || level >= words; }
 };
 
@@ -190,8 +202,11 @@ inline constexpr std::size_t graph_mark_text_limit = 200; // characters (code po
 // ДСП, his «Циркуляр» at every ДСП of the section at once, and the answer
 // only stops the ringing (it does not put the ДСП into the channel; there is
 // no talk of the ДНЦ with one station alone). A ДСП's call of a neighbour,
-// once answered, is a line of the two of them, heard by nobody else. Every
-// talk is push to talk.
+// once answered, is a line of the two of them, heard by nobody else. A talk
+// into the channel is push to talk. On a neighbour's line a console says the
+// same `talk`, either while a button is held or, where its person chose so,
+// from the line's coming up to its end (an open line, dispatch/talk.hpp): the
+// server and the other end need not know which.
 
 struct VoiceParty {
     StationId station = StationId::none; // none: the ДНЦ
