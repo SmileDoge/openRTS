@@ -1476,9 +1476,10 @@ speed of the light by itself, 3, 5 and 7 km/h on Uspensk; the buttons have it
 beside their names. The owner's `traffic <train> speed` is stronger. A player is
 not held to it. «Стоп» stops a TRAFFIC train at once: the signal stands some 40 m
 past the crest, and up to it the train would push out two or three cars more.
-Such a train is not pushed evenly: behind each cut let go it waits till that is
-10 m away, as it stops short of any cars, so at 5 km/h a single car goes every
-18.5 s and not every 10.5 s. `even: true` has it pushed evenly. It starts again
+On Uspensk it is pushed evenly, as a driver does (`even: true`; a hump's
+dispatcher, 2027-01-01): at 5 km/h a single car goes every 10.5 s. Without that
+word it waits behind each cut let go till that is 10 m away, as it stops short of
+any cars: every 18.5 s. It starts again
 gently, at 0.2 m/s² and no more (slowing down at 0.3), as a long train does: at the
 0.4 and 0.5 it has on the line 37 cuts instead of 6 went astray at 7 km/h. The
 owner's `traffic <train> speed` with rates of its own is stronger here too, and
@@ -1589,7 +1590,8 @@ between cuts the switch would not be thrown and the second one would follow the
 first.
 
 *On Uspensk* (twelve humpings, 135 cuts of 1 to 6 cars, empty and loaded, pushed
-by the server's train; before these rules and with them):
+by the server's train that waits behind each cut; before these rules and with
+them):
 
 | | 3 km/h | 5 km/h | 7 km/h |
 |---|---|---|---|
@@ -1601,8 +1603,9 @@ by the server's train; before these rules and with them):
 With a ДСПГ who closes the signal 3 s after the plate none goes astray at
 5 or at 7 km/h. Pushed evenly, as a driver would, 3 go astray at 3 km/h, 44 at
 5 and 64 at 7, and one of these runs into the one it follows at 12 km/h on the 3rd
-position; with the plate heeded none at 5 and none at 7. So single cars want
-3 km/h, 5 and 7 are for groups. The section of the head switch is 86 m long and
+position; with the plate heeded none at 5 and none at 7. So it is now with the
+server's train too: the ДСПГ watches the humping and stops it in time, and which
+light to give, single cars or groups, is theirs to choose. The section of the head switch is 86 m long and
 has the 1st and the 2nd position on it: a switch is not thrown while the one
 ahead is on it. A stronger 1st position does not help there: with 130, 150 and 200 % of the map's force 8 cuts go astray at 7 km/h
 instead of 6, so it is as the map has it: 2 × 30 kN, some 0.85 m of energy height

@@ -13,10 +13,10 @@
   // are found by the rule. With the retarders' automatic braking a cut leaves the 2nd position at 12 km/h, faster where it
   // would stop short or the next one catches up with it; from the 3rd it goes as fast as it takes to come to the cars on
   // its track at 3 km/h, 5 at the most. A train is pushed at 7 km/h under the green light, 5 under the yellow and green, 3
-  // under the yellow (a hump's dispatcher, 2026-12-31, 2027-01-01). From the 1st one at 23: of 15 to 25 the cuts keep the
+  // under the yellow, and evenly, as a driver does (a hump's dispatcher, 2026-12-31, 2027-01-01). From the 1st one at 23: of 15 to 25 the cuts keep the
   // interval best at 23 to 25 (twelve humpings of 9 to 12 cuts); slower ones are longer on the head switch.
   humps: {
-    "Успенская": { exit: { "1": 23, "2": 12 }, join: { most: 3, limit: 5 }, push: { slow: 3, normal: 5, fast: 7 }, interval: 3 },
+    "Успенская": { exit: { "1": 23, "2": 12 }, join: { most: 3, limit: 5 }, push: { slow: 3, normal: 5, fast: 7, even: true }, interval: 3 },
   },
   // The group signals ("Group signals" there): each stands for several tracks of the yard that have none of their own
   // that way (the dispatchers among the testers, 2026-12-31); which tracks, and the ways from them, the rule finds.
