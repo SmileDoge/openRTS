@@ -67,6 +67,7 @@ void object_panel(Console& console, const Fonts& fonts, const double time, const
         }
     }
     ImGui::Spacing();
+    if (console.under_name) console.under_name();
     if (!panel.blocks.empty()) {
         Context context;
         context.fonts = &fonts;

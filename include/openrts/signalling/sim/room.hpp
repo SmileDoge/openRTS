@@ -131,11 +131,15 @@ struct LineTrain {
 // console that joins and when it changes; a text without it leaves what was told before.
 [[nodiscard]] std::string trains_text(const std::vector<LineTrain>& trains, const Infrastructure& infra, const diagram::CrossingStates& crossings = {}, const CodedLine* coding = nullptr);
 [[nodiscard]] std::string trains_from(std::string_view text, const Infrastructure& infra, std::vector<LineTrain>& out, diagram::CrossingStates* crossings = nullptr, CodedLine* coding = nullptr);
-// A train's number asked by a ДНЦ's console.
+// A train's number asked by a console: a ДНЦ's for any, a ДСП's for those at his station. The server's answer
+// is the same, `error` why it was not given; to a console of level 15 or above.
 struct NumberAsk {
     std::uint64_t train = 0;
     std::string number;
+    std::string error;
 };
+// Is a part of it on the station's own sections?
+[[nodiscard]] bool at_station(const LineTrain& train, const State& state, const Infrastructure& infra, StationId station);
 [[nodiscard]] std::string number_ask_text(const NumberAsk& ask);
 [[nodiscard]] std::string number_ask_from(std::string_view text, NumberAsk& out);
 // Where a train's cars go, from a seated console (a ДСП's, a ДНЦ's): the
@@ -256,13 +260,14 @@ public:
     void set_crossings(diagram::CrossingStates crossings);
     // The part of it whose codes in the rails are openRTS's.
     void set_coding(CodedLine coding);
-    // The numbers the ДНЦs' consoles gave to trains; taken by the call.
+    // The numbers the consoles gave to trains; taken by the call, answered by answer().
     struct NumberGiven {
         std::uint32_t user = 0;
         std::string name;
         NumberAsk ask;
     };
     [[nodiscard]] std::vector<NumberGiven> take_numbers();
+    void answer(std::uint32_t user, const NumberAsk& ask);
     // What the consoles asked and ordered of the cars' destinations (seated
     // ones; another's is left); taken by the call, answered by offer().
     struct DestinationAsked {

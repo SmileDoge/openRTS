@@ -2288,7 +2288,7 @@ numbers if a big line asks for it.
 | 72 | `sig_set_clock` | c→s | the trainer's time: speed, pause, single steps |
 | 73 | `sig_save` | c→s | a recording or a snapshot asked of the server |
 | 74 | `sig_trains` | s→c | a real route's line: its trains, whose they are and where; then what each is made of (length, mass, vehicles, axles, locomotive: for the train's card), where its cars go to be loaded and unloaded, and its place along the line |
-| 75 | `sig_train_number` | c→s | a ДНЦ's console: a train's number |
+| 75 | `sig_train_number` | c→s, s→c | a console: a train's number; the server: given, or why not (`error`, level 15) |
 | 76 | `sig_mark` | s→c | a mark of the train graph: new, changed or taken off |
 | 77 | `sig_mark_ask` | c→s | a mark to put (id 0), to end now (its id) or to take off (its id, `removed`) |
 | 78 | `sig_destinations` | c→s, s→c | where a train's cars go to be loaded and unloaded (`cargo.md`, "Destinations"): the places that suit them asked, or an order, from a seat; the answer: those places, why an order was not carried out |
@@ -4404,7 +4404,11 @@ Built, not yet released. Only with `openrts-server --signalling-route`.
   <name>`.
 - *Trains.* The host's list to every console (number, who drives, where
   and what it does): the window «Линия» shows it. «Задать номер поезда»
-  is the ДНЦ's and changes the number alone.
+  is there and in «Объект» of a train chosen on the diagram: the ДНЦ gives
+  any train its number, a ДСП those with a part at their station
+  (`at_station`, 2027-01-01, asked for by a tester; a server of 0.82.1 or
+  older: the ДНЦ alone). It changes the number alone; one that another
+  train has is not given, and the console says so.
 - *The console.* The same desk as the trainer's; «Линия» in place of
   «Тренажёр» (the server's time, the trains, the faults that happened in
   the game, the seats). The server's map console has «Централизация: …»

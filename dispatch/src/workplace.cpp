@@ -292,7 +292,10 @@ struct Workplace::Impl {
     std::string chosen_train;
     // A real route's line: the train chosen in «Линия» (its id on the server), the number typed for it.
     std::uint64_t chosen_real = 0;
-    char real_number[16] = "";
+    struct NumberTyped { std::string of, text; };
+    std::map<std::uint64_t, NumberTyped> numbers_typed; // by train: for the number it had, and what is typed
+    std::optional<std::pair<std::uint64_t, std::string>> number_asked; // the train, and the number it had
+    std::pair<std::uint64_t, std::string> train_followed; // the one chosen on the diagram, by its number
     std::string picked_real; // the train chosen on the diagram, as last seen
     // A new train's form.
     char number[16] = "2501";
@@ -1488,6 +1491,11 @@ struct Workplace::Impl {
             a.control = holder == "nobody" ? sg::Control::nobody : holder == "dc" ? sg::Control::dc : sg::Control::dsp;
             a.user = holder == "bot" ? sim::dsp_bot_user + static_cast<std::uint32_t>(ix(id)) : holder == "you" ? sim::player_user : 0;
             act(std::move(a));
+        } else if (what == "number") { // number:<a train's>:<its new one>
+            const auto of = rest.find(':');
+            if (of == std::string::npos || !remote || !gives_numbers()) return;
+            for (const auto& t : remote->trains())
+                if (t.number == rest.substr(0, of)) return give_number(t, rest.substr(of + 1));
         } else if (what == "request") {
             sim::SimAction a;
             a.kind = sim::SimAction::Kind::bot_request;
@@ -2701,7 +2709,6 @@ struct Workplace::Impl {
             const bool same = std::any_of(trains.begin(), trains.end(), [&](const sim::LineTrain& t) { return t.id == chosen_real && t.number == picked; });
             if (!picked.empty() && it != trains.end() && !same) {
                 chosen_real = it->id;
-                std::snprintf(real_number, sizeof real_number, "%s", it->number.c_str());
             }
         }
         // Three columns for a narrow window: the number over its kind, who drives, where over what it does.
@@ -2721,7 +2728,6 @@ struct Workplace::Impl {
                 const std::string name = (t.dir > 0 ? "\xE2\x86\x92 " : t.dir < 0 ? "\xE2\x86\x90 " : "") + (t.number.empty() ? std::string(tr("no number")) : t.number);
                 if (ImGui::Selectable(name.c_str(), chosen_real == t.id, ImGuiSelectableFlags_SpanAllColumns)) {
                     chosen_real = t.id;
-                    std::snprintf(real_number, sizeof real_number, "%s", t.number.c_str());
                     // The same train on the diagram.
                     if (desk && !t.number.empty()) desk->select({diagram::PickKind::train, t.number});
                 }
@@ -2758,27 +2764,79 @@ struct Workplace::Impl {
         const auto of_id = std::find_if(trains.begin(), trains.end(), [&](const sim::LineTrain& t) { return t.id == chosen_real; });
         const sim::LineTrain* chosen = of_id != trains.end() ? &*of_id : nullptr;
         if (chosen) destinations_part(*chosen);
-        // A number is the ДНЦ's to give.
-        if (role == sg::Role::dnc) {
-            ImGui::BeginDisabled(!chosen);
-            ImGui::SetNextItemWidth(90.0f);
-            ImGui::InputText("##real_number", real_number, sizeof real_number, ImGuiInputTextFlags_CharsDecimal);
-            ImGui::SameLine();
-            const bool typed = real_number[0] != 0;
-            ImGui::BeginDisabled(!typed);
-            if (ImGui::Button(tr("Give the train this number"), {ImGui::GetContentRegionAvail().x, 0.0f}) && chosen) {
-                sim::NumberAsk ask;
-                ask.train = chosen->id;
-                ask.number = real_number;
-                remote->give_number(ask);
-                say(trf("The number %s is asked of the server for the train", real_number));
-            }
-            ImGui::EndDisabled();
-            ImGui::EndDisabled();
-            if (!chosen) ui::wrapped_hint(tr("Choose a train in the table to give it a number."));
-        } else {
-            ui::wrapped_hint(tr("A train's number is given by the DNC."));
+        if (chosen) number_part(*chosen);
+        else if (gives_numbers()) ui::wrapped_hint(tr("Choose a train in the table to give it a number."));
+    }
+
+    // A ДНЦ gives any train its number, a ДСП those at his station (of a server older than that: none).
+    [[nodiscard]] bool gives_numbers() const {
+        return remote && remote->session() && client && (role == sg::Role::dnc || (role == sg::Role::dsp && client->hello().knows(15)));
+    }
+
+    void give_number(const sim::LineTrain& train, const std::string& number) {
+        remote->give_number({.train = train.id, .number = number, .error = {}});
+        number_asked = {train.id, train.number};
+        say(trf("The number %s is asked of the server for the train", number.c_str()));
+    }
+
+    void number_part(const sim::LineTrain& train) {
+        if (!gives_numbers() && client && client->hello().knows(15)) return ui::wrapped_hint(tr("A train's number is given by its station's DSP or the DNC."));
+        if (!gives_numbers()) return ui::wrapped_hint(tr("A train's number is given by the DNC."));
+        if (role == sg::Role::dsp && !sim::at_station(train, state(), infra(), station)) return ui::wrapped_hint(tr("The train is not at your station: its number is given by that one's DSP or the DNC."));
+        auto& typed = numbers_typed[train.id];
+        if (typed.of != train.number) typed = {train.number, train.number};
+        char text[10];
+        std::snprintf(text, sizeof text, "%s", typed.text.c_str());
+        ImGui::PushID("number");
+        ImGui::SetNextItemWidth(90.0f);
+        bool give = ImGui::InputText("##number", text, sizeof text, ImGuiInputTextFlags_CharsDecimal | ImGuiInputTextFlags_EnterReturnsTrue);
+        typed.text = text;
+        std::erase_if(typed.text, [](const char c) { return c < '0' || c > '9'; });
+        ImGui::SameLine();
+        ImGui::BeginDisabled(typed.text.empty() || typed.text == train.number);
+        give = ImGui::Button(tr("Give the train this number"), {ImGui::GetContentRegionAvail().x, 0.0f}) || give;
+        ImGui::EndDisabled();
+        ImGui::PopID();
+        if (give && !typed.text.empty() && typed.text != train.number) give_number(train, typed.text);
+        if (const auto& answer = remote->number_answer(); answer && answer->train == train.id && !answer->error.empty()) {
+            ImGui::PushStyleColor(ImGuiCol_Text, dispatch::tone_colour(Tone::warn));
+            ui::wrapped_text(answer->error.c_str());
+            ImGui::PopStyleColor();
         }
+    }
+
+    // The train chosen on the diagram: its number is given in its card too, and it stays chosen under the new one.
+    void look_at_numbers() {
+        const auto* pick = desk && desk->selected() && desk->selected()->kind == diagram::PickKind::train ? &*desk->selected() : nullptr;
+        const auto of = [&](const auto& is) -> const sim::LineTrain* {
+            if (!remote || !real_line()) return nullptr;
+            const auto it = std::find_if(remote->trains().begin(), remote->trains().end(), is);
+            return it == remote->trains().end() ? nullptr : &*it;
+        };
+        if (number_asked && remote && remote->number_answer() && remote->number_answer()->train == number_asked->first) {
+            const auto& answer = *remote->number_answer();
+            if (answer.error.empty()) say(trf("Train %s is No. %s now", number_asked->second.c_str(), answer.number.c_str()));
+            else say(answer.error, Tone::warn);
+            number_asked.reset();
+        }
+        if (!desk) return;
+        const sim::LineTrain* train = nullptr;
+        if (pick) {
+            train = of([&](const sim::LineTrain& t) { return t.number == pick->key; });
+            if (train) train_followed = {train->id, train->number};
+            else if (train_followed.second == pick->key)
+                if (const auto* now = of([&](const sim::LineTrain& t) { return t.id == train_followed.first; });
+                    now && std::any_of(state().trains.begin(), state().trains.end(), [&](const sg::TrainMark& m) { return m.number == now->number; })) {
+                    desk->select({diagram::PickKind::train, now->number});
+                    train_followed.second = now->number;
+                    train = now;
+                }
+        }
+        if (train) desk->console.under_name = [this, id = train->id] {
+            const auto it = std::find_if(remote->trains().begin(), remote->trains().end(), [&](const sim::LineTrain& t) { return t.id == id; });
+            if (it != remote->trains().end()) number_part(*it);
+        };
+        else desk->console.under_name = nullptr;
     }
 
     // A real line's faults: what has happened in the game. None is switched on from a console.
@@ -3111,6 +3169,7 @@ struct Workplace::Impl {
             }
             tell_trains();
             place_trains();
+            look_at_numbers();
             look_at_crossings();
             look_at_coding();
             if (desk) desk->update();

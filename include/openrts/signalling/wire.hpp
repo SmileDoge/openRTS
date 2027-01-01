@@ -55,7 +55,7 @@ enum class Type : std::uint32_t {
     save = 73,
     // A real route's line (sim::Line::route).
     trains = 74,       // the server: the line's trains, whose they are and where
-    train_number = 75, // a ДНЦ's console: a train's number
+    train_number = 75, // a console: a train's number; the server: given, or why not
     // The graph's marks (session.hpp, GraphMark).
     mark = 76,     // the server: a mark, new, changed or taken off
     mark_ask = 77, // a console: a mark to put, to end or to take off

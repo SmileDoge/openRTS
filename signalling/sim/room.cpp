@@ -376,6 +376,7 @@ std::string number_ask_text(const NumberAsk& ask) {
     Value v = canon::object();
     canon::put(v, "train", canon::number(static_cast<double>(ask.train)));
     canon::put(v, "number", canon::text(ask.number));
+    if (!ask.error.empty()) canon::put(v, "error", canon::text(ask.error));
     return core::json5::write(v);
 }
 
@@ -385,7 +386,16 @@ std::string number_ask_from(const std::string_view text, NumberAsk& out) {
     if (!error.empty()) return error;
     out.train = static_cast<std::uint64_t>(canon::integer(v.find("train")));
     out.number = canon::string(v.find("number"));
+    out.error = canon::string(v.find("error"));
     return {};
+}
+
+bool at_station(const LineTrain& train, const State& state, const Infrastructure& infra, const StationId station) {
+    const auto on = [&](const SectionId id) { return id != SectionId::none && ix(id) < infra.sections.size() && infra.at(id).station == station; };
+    if (station == StationId::none) return false;
+    if (on(train.section)) return true;
+    const auto mark = std::find_if(state.trains.begin(), state.trains.end(), [&](const TrainMark& m) { return static_cast<std::uint64_t>(m.id) == train.id; });
+    return mark != state.trains.end() && std::any_of(mark->sections.begin(), mark->sections.end(), on);
 }
 
 std::string destination_ask_text(const DestinationAsk& ask) {
@@ -951,8 +961,12 @@ struct Room::Impl {
         if (kind == T::train_number) {
             NumberAsk ask;
             if (!options.outside || !number_ask_from(text, ask).empty()) return;
-            if (!m.seated || m.role != Role::dnc) {
-                say(trf("signalling: %s: a train's number is the DNC's to give", m.name.c_str()));
+            const auto its = std::find_if(real_trains.begin(), real_trains.end(), [&](const LineTrain& t) { return t.id == ask.train; });
+            const bool may = m.seated && (m.role == Role::dnc || (m.role == Role::dsp && its != real_trains.end() && at_station(*its, sim->world().state(), in(), m.station)));
+            if (!may) {
+                say(trf("signalling: %s: a train's number is for its station's DSP or the DNC to give", m.name.c_str()));
+                ask.error = tr("The train is not at your station");
+                if (m.level >= 15) send(m, T::train_number, number_ask_text(ask));
                 return;
             }
             numbers.push_back({m.user, m.name, std::move(ask)});
@@ -1306,6 +1320,10 @@ void Room::set_coding(CodedLine coding) {
 
 std::vector<Room::NumberGiven> Room::take_numbers() {
     return std::exchange(impl_->numbers, {});
+}
+
+void Room::answer(const std::uint32_t user, const NumberAsk& ask) {
+    if (auto* m = impl_->find(user); m && m->joined && m->level >= 15) impl_->send(*m, wire::Type::train_number, number_ask_text(ask));
 }
 
 std::vector<Room::DestinationAsked> Room::take_destination_asks() {

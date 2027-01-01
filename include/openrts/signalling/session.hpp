@@ -380,7 +380,8 @@ public:
 //      and its reasons; what a hump does beside the interlocking (hump.hpp), sent to its own console. An older
 //      console has the hump signal closed and the ДСПГ's routes as the ДСП's;
 //   15 the operations with a train (GraphEvent: formed, broken_up, reindexed) and its index. Not sent to an older
-//      console: its graph has the other marks, and each train's thread as its own rule has it. Nothing of the state.
+//      console: its graph has the other marks, and each train's thread as its own rule has it. And a ДСП gives the
+//      trains at his station their numbers, as a ДНЦ does any train. Nothing of the state.
 // To a console of an older level the server writes the nearest of what that
 // console knows, in the state, in its changes and in the hash it checks its
 // copy against: such a console works as it did, without the new words. (A

@@ -696,10 +696,15 @@ void run(const std::filesystem::path& root) {
                     for (const auto sec : t.sections) on_track = on_track || sec == r.destination;
         check(on_track, "and the train on the track it was received onto");
 
-        // A number is the ДНЦ's to give.
-        dsp.link.give_number(sg::sim::NumberAsk{id, "6010"});
+        // The ДСП gives the trains at his station their numbers (a tester, 2027-01-01).
+        const auto numbered = [&](const std::string& as) { return std::any_of(dsp.link.trains().begin(), dsp.link.trains().end(), [&](const auto& t) { return t.id == id && t.number == as; }); };
+        check(listed() != nullptr, "the train is in the list");
+        dsp.link.give_number({.train = id, .number = "4401", .error = {}});
+        talk(1.5);
+        check(numbered("4401") && dsp.link.number_answer() && dsp.link.number_answer()->train == id && dsp.link.number_answer()->error.empty(), "the DSP gives the train at his station its number");
+        dsp.link.give_number({.train = id, .number = "44-01", .error = {}});
         talk(1.0);
-        check(rig.logged("the DNC's to give") && listed() != nullptr, "a DSP's console gives a train no number");
+        check(numbered("4401") && dsp.link.number_answer() && !dsp.link.number_answer()->error.empty(), "what is no number is refused, in words");
         Console dnc(22, "Петров");
         dnc.attach(*host);
         talk(1.0, &dnc);
@@ -717,6 +722,15 @@ void run(const std::filesystem::path& root) {
                 return {};
             };
             check(!works().empty() && works()[0].action != 0 && !works()[0].name.empty() && !works()[0].by_hand, "the console's list says where the train's cars go");
+            dsp.link.give_number({.train = id, .number = "2002", .error = {}});
+            talk(1.0, &dnc);
+            check(numbered("4401") && dsp.link.number_answer() && dsp.link.number_answer()->error == ui::trf("Number %u is another train's", 2002u), "another train's number is refused");
+            dsp.link.give_number({.train = *freight, .number = "2004", .error = {}});
+            talk(1.0, &dnc);
+            check(std::any_of(dsp.link.trains().begin(), dsp.link.trains().end(), [&](const auto& t) { return t.id == *freight && t.number == "2002"; }) && dsp.link.number_answer() && dsp.link.number_answer()->error == ui::tr("The train is not at your station"), "a train that is not at his station is not the DSP's to number");
+            dnc.link.give_number({.train = id, .number = "6010", .error = {}});
+            talk(1.0, &dnc);
+            check(numbered("4401") && dnc.link.number_answer() && !dnc.link.number_answer()->error.empty(), "a console without a seat gives none");
             using Ask = sg::sim::DestinationAsk;
             dnc.link.ask_destinations({.train = *freight, .what = Ask::What::nowhere});
             talk(1.0, &dnc);
@@ -819,7 +833,7 @@ void run(const std::filesystem::path& root) {
         dnc.link.ask_seat(chair);
         talk(1.0, &dnc);
         check(dnc.link.session() != nullptr, "the DNC's seat is taken: " + dnc.link.seat_refusal());
-        dnc.link.give_number(sg::sim::NumberAsk{id, "6010"});
+        dnc.link.give_number({.train = id, .number = "6010", .error = {}});
         talk(1.5, &dnc);
         bool renumbered = false;
         for (const auto& t : dsp.link.trains()) renumbered = renumbered || t.number == "6010";

@@ -1935,14 +1935,18 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
         for (auto& given : room->take_numbers()) {
             const auto number = static_cast<std::uint32_t>(std::strtoul(given.ask.number.c_str(), nullptr, 10));
             std::string error;
-            if (number == 0 || given.ask.number.find_first_not_of("0123456789") != std::string::npos) error = tr("a train's number is digits");
+            if (number == 0 || given.ask.number.size() > 9 || given.ask.number.find_first_not_of("0123456789") != std::string::npos) error = tr("a train's number is digits");
+            else if (std::any_of(trains.begin(), trains.end(), [&](const sg::sim::LineTrain& t) { return t.id != given.ask.train && t.number == std::to_string(number); }))
+                error = trf("Number %u is another train's", static_cast<unsigned>(number));
             else (void)game.set_number(static_cast<std::uint32_t>(given.ask.train), number, error);
             if (error.empty())
-                game.log_line(trf("signalling: DNC %s gives train %llu the number %u", given.name.c_str(), static_cast<unsigned long long>(given.ask.train),
+                game.log_line(trf("signalling: %s gives train %llu the number %u", given.name.c_str(), static_cast<unsigned long long>(given.ask.train),
                                   static_cast<unsigned>(number)));
             else
-                game.log_line(trf("signalling: DNC %s: the number %s is not given to train %llu (%s)", given.name.c_str(), given.ask.number.c_str(),
+                game.log_line(trf("signalling: %s: the number %s is not given to train %llu (%s)", given.name.c_str(), given.ask.number.c_str(),
                                   static_cast<unsigned long long>(given.ask.train), error.c_str()));
+            given.ask.error = std::move(error);
+            room->answer(given.user, given.ask);
         }
         for (const auto& asked : room->take_destination_asks()) destinations(asked);
         for (const auto& asked : room->take_papers_asks()) papers(asked);

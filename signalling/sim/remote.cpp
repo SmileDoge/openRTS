@@ -38,6 +38,7 @@ struct RemoteLink::Impl {
     diagram::CrossingStates crossings;
     CodedLine coding;
     std::optional<DestinationOffer> destinations;
+    std::optional<NumberAsk> number_answer;
     std::vector<TrainPapers> papers; // not yet taken
     std::vector<CaseAnswer> case_answers;
     std::optional<HumpView> hump; // the seat's, a ДСПГ's
@@ -202,6 +203,12 @@ void RemoteLink::pump() {
         case T::trains:
             if (!trains_from(text, in, m.trains, &m.crossings, &m.coding).empty()) ++m.counts.broken;
             break;
+        case T::train_number: {
+            NumberAsk answer;
+            if (number_ask_from(text, answer).empty()) m.number_answer = std::move(answer);
+            else ++m.counts.broken;
+            break;
+        }
         case T::destinations: {
             DestinationOffer offer;
             if (destination_offer_from(text, offer).empty()) m.destinations = std::move(offer);
@@ -322,7 +329,12 @@ const CodedLine& RemoteLink::coding() const {
 }
 
 void RemoteLink::give_number(const NumberAsk& ask) {
+    impl_->number_answer.reset();
     impl_->send(wire::Type::train_number, number_ask_text(ask));
+}
+
+const std::optional<NumberAsk>& RemoteLink::number_answer() const {
+    return impl_->number_answer;
 }
 
 void RemoteLink::ask_destinations(const DestinationAsk& ask) {

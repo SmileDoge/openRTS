@@ -136,6 +136,8 @@ struct Console {
     // More of the toolbar's items, after its scale, and who takes what they ask for.
     std::vector<Item> bar_items;
     std::function<void(const std::string& action)> bar_action;
+    // «Объект»: what the workplace puts between the object's name and what is said of it (a train's number).
+    std::function<void()> under_name;
     std::vector<StretchCells> cells;
     std::vector<LegendItem> legend; // the line under the diagram; empty: the usual one
     // What the dispatcher did on the diagram this frame, and where it drew its objects.
