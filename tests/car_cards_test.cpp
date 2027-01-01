@@ -12,10 +12,12 @@
 #include <openrts/server/car_cards.hpp>
 #include <openrts/signalling/station_codes.hpp>
 
+#include <algorithm>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -73,9 +75,34 @@ void test_made() {
     check(ok, "each begins with its car's kind and ends with the check figure");
     check(!same && cards.cards().size() == 20000, "no number twice");
     for (const auto& [kind, figure] : {std::pair{"boxcar", '2'}, std::pair{"flatcar", '4'}, std::pair{"gondola", '6'}, std::pair{"tanker", '7'}, std::pair{"isothermic", '8'}, std::pair{"hopper", '9'},
-                                       std::pair{"dumpcar", '9'}, std::pair{"", '9'}, std::pair{"passenger", '0'}, std::pair{"mail", '0'}})
+                                       std::pair{"dumpcar", '3'}, std::pair{"", '9'}, std::pair{"passenger", '0'}, std::pair{"mail", '0'}})
         check(net::wagon_number_text(cards.number(0, car, kind, "b", held))[0] == figure, std::string("the first figure: ") + kind);
     check(net::wagon_number_text(cards.number(0, freight(16), "tanker", "c", held)).substr(0, 2) == "79", "a tank car of eight axles");
+    // By the railways' ranges: the axles and the length tell more than the kind.
+    struct Real {
+        const char* kind;
+        int wheels;
+        float length;
+        int first, last; // the first four figures
+    };
+    for (const auto& r : {Real{"gondola", 8, 13.92f, 6000, 6799}, Real{"hopper", 8, 14.72f, 9500, 9599}, Real{"hopper", 8, 11.92f, 9300, 9369}, Real{"flatcar", 8, 19.62f, 9450, 9493},
+                          Real{"flatcar", 8, 14.62f, 4200, 4699}, Real{"boxcar", 8, 17.0f, 2800, 2899}, Real{"dumpcar", 6, 15.7f, 3690, 3699}, Real{"tanker", 16, 21.25f, 7940, 7979}}) {
+        auto one = freight(r.wheels);
+        one.length = r.length;
+        bool in = true;
+        for (int i = 0; i < 200; ++i) {
+            const int four = std::stoi(net::wagon_number_text(cards.number(0, one, r.kind, "r", held)).substr(0, 4));
+            in = in && four >= r.first && four <= r.last;
+        }
+        check(in, std::string("a number of its range: ") + r.kind + " " + std::to_string(r.length));
+    }
+    // A range full: its kind's figure still, no number twice.
+    auto big = freight();
+    big.length = 25.62f;
+    std::set<std::uint32_t> full;
+    bool again = false;
+    for (int i = 0; i < 3700; ++i) again = !full.insert(cards.number(0, big, "flatcar", "f", full)).second || again;
+    check(!again && !full.contains(0) && std::any_of(full.begin(), full.end(), [](const std::uint32_t n) { return net::wagon_number_text(n)[0] == '4'; }), "its range full, a number by its kind");
 
     // Who has one: wagons; what has an engine or stands for one goes by its name.
     auto cold = freight();

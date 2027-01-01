@@ -1080,10 +1080,16 @@ appear, a player's train, a placement), kept through couplings and cuts, in
 every placement (the line `number`, `placements.md`) and over the server's
 runs. It is not the number drawn on the car by its files, which all cars of a
 model share.
-- The first figure is the kind, as on the railway: 2 a boxcar, 4 a flat car,
-  6 a gondola, 7 a tank car, 8 a refrigerator car, 9 a hopper, a dump car and
-  any other, 0 a passenger and a mail car. The second is 9 for a car of eight
-  axles. The last is the check figure: the seven before it times 2, 1, 2, 1,
+- The first figures go by the reference book of the 1520 mm railways (2005, the
+  testers gave it): the kind, the axles and the length between the couplers'
+  axes. A gondola begins with 60–67, one of eight axles with 690; a boxcar with
+  20–27, a long one with 28; a tank car with 71–74, one of eight axles with 79; a
+  flat car with 40–46, one for containers with 94; a dump car with 32–35; a
+  hopper by its length: for grain 95, for cement 93, for fertilizers 90, for
+  pellets 91, for ballast 30–31. What the files do not tell (what a tank car or a
+  hopper carries) the length decides. A kind the table has not is 9, a passenger
+  and a mail car 0. Numbers given before stay. The last figure is the check
+  figure: the seven before it times 2, 1, 2, 1,
   2, 1, 2, the figures of the products added up, and what is missing to a whole
   number of tens. The rest is at random; no number is twice in the index.
 - The kind comes from the car's files (`native-signalling-implementation.md`,

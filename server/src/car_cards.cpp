@@ -210,6 +210,7 @@ bool car_has_card(const formats::WagonDefinition* const definition, const std::s
 
 std::uint32_t kind_figure(const std::string_view kind) noexcept {
     if (kind == "boxcar") return 2;
+    if (kind == "dumpcar") return 3;
     if (kind == "flatcar") return 4;
     if (kind == "gondola") return 6;
     if (kind == "tanker") return 7;
@@ -217,6 +218,59 @@ std::uint32_t kind_figure(const std::string_view kind) noexcept {
     if (kind == "passenger" || kind == "mail") return 0;
     return 9;
 }
+
+// The first four figures of a freight car's number, by its kind, its axles and its length between the couplers' axes:
+// the railways' own ranges (the reference book of the 1520 mm gauge's freight cars, 2005, the railways' own park).
+// Where the files do not tell what a range is for (a tank car's liquid, a hopper's cargo) the length decides, or the
+// commonest stands. Of a kind and axles: the rows of the greatest `from` the car is not shorter than.
+struct Range {
+    std::string_view kind;
+    int axles;
+    float from; // m
+    std::uint32_t first, last;
+};
+constexpr Range ranges[] = {
+    {"boxcar", 4, 0.0f, 2000, 2799},
+    {"boxcar", 4, 16.0f, 2800, 2899},
+    {"boxcar", 4, 20.0f, 9250, 9259}, // for light cargoes
+    {"flatcar", 4, 0.0f, 4000, 4099},
+    {"flatcar", 4, 14.3f, 4200, 4699},
+    {"flatcar", 4, 17.0f, 9450, 9453}, // for containers, as the next four
+    {"flatcar", 4, 17.0f, 9460, 9463},
+    {"flatcar", 4, 17.0f, 9470, 9473},
+    {"flatcar", 4, 17.0f, 9480, 9483},
+    {"flatcar", 4, 17.0f, 9490, 9493},
+    {"flatcar", 4, 21.5f, 9150, 9154}, // for timber
+    {"flatcar", 4, 24.5f, 9418, 9418}, // for large containers
+    {"flatcar", 4, 24.5f, 9494, 9496},
+    {"gondola", 4, 0.0f, 6000, 6799},
+    {"gondola", 6, 0.0f, 3660, 3669},
+    {"gondola", 8, 0.0f, 6900, 6909},
+    {"tanker", 4, 0.0f, 7100, 7499}, // for oil and its products
+    {"tanker", 4, 15.0f, 7650, 7659}, // for chemicals
+    {"tanker", 6, 0.0f, 3670, 3679},
+    {"tanker", 8, 0.0f, 7900, 7919},
+    {"tanker", 8, 20.0f, 7940, 7959},
+    {"tanker", 8, 20.0f, 7970, 7979},
+    {"isothermic", 4, 0.0f, 8100, 8109}, // cooled by ice
+    {"isothermic", 4, 15.5f, 8140, 8149},
+    {"isothermic", 4, 19.0f, 8310, 8319}, // with a machine of its own
+    {"isothermic", 4, 19.0f, 8330, 8349},
+    {"isothermic", 4, 21.5f, 8000, 8019}, // a thermos,
+    {"isothermic", 4, 21.5f, 8720, 8769}, // one of a section
+    {"isothermic", 8, 0.0f, 8900, 8909},
+    {"hopper", 4, 0.0f, 9100, 9109}, // for pellets
+    {"hopper", 4, 10.5f, 3050, 3079}, // for ballast
+    {"hopper", 4, 10.5f, 3150, 3189},
+    {"hopper", 4, 11.5f, 9300, 9369}, // for cement
+    {"hopper", 4, 11.96f, 9120, 9149}, // for pellets
+    {"hopper", 4, 12.7f, 9030, 9059}, // for fertilizers
+    {"hopper", 4, 14.0f, 9500, 9599}, // for grain
+    {"dumpcar", 4, 0.0f, 3200, 3209},
+    {"dumpcar", 4, 11.6f, 3300, 3399},
+    {"dumpcar", 4, 11.78f, 3400, 3599},
+    {"dumpcar", 6, 0.0f, 3690, 3699},
+};
 
 std::string card_time() {
     const std::time_t now = std::time(nullptr);
@@ -231,15 +285,36 @@ std::string card_time() {
     return text;
 }
 
-// As real ones are made up: the kind, then 9 for a car of eight axles, less than that for the others; the seventh
-// figure is not 9 (a car with a platform for its guard). The rest at random, or a car's number would tell how many
-// cars were made before it.
+// As real ones are made up: the ranges above for the first four figures, a car they have no row for its kind's figure
+// and no 9 after it (that is eight axles); the seventh figure is not 9 (a car with a platform for its guard). The rest
+// at random, or a car's number would tell how many cars were made before it.
 std::uint32_t CarCards::fresh(const formats::WagonDefinition& car, const std::string_view kind, const std::set<std::uint32_t>& held) {
     const auto figure = [&](const std::uint32_t last) { return std::uniform_int_distribution<std::uint32_t>(0, last)(random_); };
+    // The files count wheels, some of them axles.
+    const int axles = car.wheels >= 16 ? 8 : car.wheels == 12 || car.wheels == 6 ? 6 : 4;
+    const auto its = [&](const Range& r) { return r.kind == kind && r.axles == axles && r.from <= car.length; };
+    float from = 0.0f;
+    std::uint32_t many = 0;
+    for (const auto& r : ranges)
+        if (its(r)) from = (std::max)(from, r.from);
+    for (const auto& r : ranges)
+        if (its(r) && r.from == from) many += r.last - r.first + 1;
     for (std::size_t tries = 0;; ++tries) {
-        std::uint32_t seven = kind_figure(kind) * 10 + (car.wheels >= 16 ? 9u : figure(8));
-        for (int i = 0; i < 4; ++i) seven = seven * 10 + figure(9);
-        seven = seven * 10 + figure(8);
+        std::uint32_t seven = 0;
+        if (many > 0 && tries < 10000) { // after that its ranges are as good as full
+            auto which = figure(many - 1);
+            for (const auto& r : ranges) {
+                if (!its(r) || r.from != from) continue;
+                if (which <= r.last - r.first) {
+                    seven = r.first + which;
+                    break;
+                }
+                which -= r.last - r.first + 1;
+            }
+        } else {
+            seven = ((kind_figure(kind) * 10 + (axles == 8 ? 9u : figure(8))) * 10 + figure(9)) * 10 + figure(9);
+        }
+        seven = ((seven * 10 + figure(9)) * 10 + figure(9)) * 10 + figure(8);
         const std::uint32_t number = seven * 10 + net::wagon_check_figure(seven);
         if (number != 0 && !cards_.contains(number) && !held.contains(number)) return number;
         // A hundred thousand and more of each kind: none of them is free only if something is wrong.
