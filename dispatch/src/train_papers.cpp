@@ -93,23 +93,23 @@ std::string cargo_of(const sg::PaperCar& car) {
 // Cars counted together: how many, what they carry and weigh, and whether some of that is not known.
 struct Sum {
     int cars = 0, loaded = 0, empty = 0;
-    double load = 0.0, tare = 0.0;
-    bool load_known = true, tare_known = true;
+    double load = 0.0, gross = 0.0;
+    bool load_known = true, gross_known = true;
     void add(const sg::PaperCar& car) {
         ++cars;
         if (car.load_kg > 0) ++loaded;
         if (car.load_kg == 0) ++empty;
         if (car.load_kg >= 0) load += car.load_kg;
         else if (car.kind != "passenger" && car.kind != "motor") load_known = false;
-        if (car.tare_kg >= 0) tare += car.tare_kg;
-        else tare_known = false;
+        if (const auto whole = sg::gross_kg(car); whole >= 0) gross += whole;
+        else gross_known = false;
     }
     [[nodiscard]] static std::string text(const double kg, const bool known) {
         if (known) return tonnes(kg);
         return kg > 0.0 ? trf("over %s", tonnes(kg).c_str()) : dash;
     }
     [[nodiscard]] std::string load_text() const { return text(load, load_known); }
-    [[nodiscard]] std::string gross_text() const { return text(load + tare, load_known && tare_known); }
+    [[nodiscard]] std::string gross_text() const { return text(gross, gross_known); }
 };
 
 // The next of a row of controls: beside the last one where it fits, else under it.

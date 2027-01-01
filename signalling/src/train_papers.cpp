@@ -117,6 +117,8 @@ std::string papers_ask_from(const std::string_view text, PapersAsk& out) {
     return {};
 }
 
+std::int32_t gross_kg(const PaperCar& car) { return car.tare_kg >= 0 ? car.tare_kg + (std::max)(0, car.load_kg) : car.whole_kg; }
+
 std::string papers_text(const TrainPapers& c) {
     Value v = canon::object();
     canon::put(v, "what", canon::text(std::string(asks[static_cast<std::size_t>(c.part)])));
@@ -149,8 +151,10 @@ std::string papers_text(const TrainPapers& c) {
                          canon::text(car.danger),
                          canon::text(car.note)};
             // An older console passes them over.
-            if (!car.code.empty() || !car.station_code.empty()) row.items.push_back(canon::text(car.code));
-            if (!car.station_code.empty()) row.items.push_back(canon::text(car.station_code));
+            const bool whole_too = car.whole_kg >= 0;
+            if (!car.code.empty() || !car.station_code.empty() || whole_too) row.items.push_back(canon::text(car.code));
+            if (!car.station_code.empty() || whole_too) row.items.push_back(canon::text(car.station_code));
+            if (whole_too) row.items.push_back(canon::number(car.whole_kg));
             rows.items.push_back(std::move(row));
         }
         canon::put(v, "cars", std::move(rows));
@@ -206,7 +210,8 @@ std::string papers_from(const std::string_view text, TrainPapers& out) {
                               .danger = word(13),
                               .note = word(14),
                               .code = row.items.size() > 15 ? word(15) : std::string(),
-                              .station_code = row.items.size() > 16 ? word(16) : std::string()});
+                              .station_code = row.items.size() > 16 ? word(16) : std::string(),
+                              .whole_kg = row.items.size() > 17 ? amount(&row.items[17], -1) : -1});
         }
     if (const Value* rows = v.find("locos"); rows && rows->is_array())
         for (std::size_t i = 0; i < rows->items.size() && i < most_cars; ++i) {

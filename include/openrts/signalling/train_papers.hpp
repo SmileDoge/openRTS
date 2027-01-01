@@ -45,8 +45,14 @@ struct PaperCar {
     // The destination station's ЕСР code, where the route's author has written it on its platform's marker
     // (formats::take_station_code). Empty: not written, or a server of 0.80.1 or older.
     std::string station_code;
+    // Its whole weight where tare_kg is not known: a car of one file, loaded or empty, weighs what the file
+    // says. -1: not known, or a server of 0.82.1 or older.
+    std::int32_t whole_kg = -1;
     friend bool operator==(const PaperCar&, const PaperCar&) = default;
 };
+
+// What a car weighs with its cargo, kg; -1: not known.
+[[nodiscard]] std::int32_t gross_kg(const PaperCar& car);
 
 // Which of a train's cars are loaded, by what each is told to carry. Neither its locomotives nor what
 // carries passengers are among them.

@@ -1637,8 +1637,11 @@ where its cars stand (a pale band; a yellow one, while they roll), over it how
 many they are and how long, in metres (`HumpView::lying`, `metres`: to 5 m, so
 that a cut that rolls does not send a message every tick); the window «Роспуск»;
 the tab «Сортировочный лист». The list is made from the train's cars by a
-button: a cut for each run of cars to one place. A car whose tare the server
-does not know has no weight, and its cut «—».
+button: a cut for each run of cars to one place. A car weighs what its file
+says with what was loaded into it. Whether one of a single file (no empty and
+full pair beside each other) is loaded, the server does not know: then only its
+whole weight is shown (`PaperCar::whole_kg`), its cargo is «—». One that is called
+empty («…-0035e») and is as light as that, to 7.5 t on an axle, is empty.
 
 A retarder's sign on a yard track has its place by the drawing, and a track
 820 m long is drawn short. So the cars before a retarder were drawn past its sign

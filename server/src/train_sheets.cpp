@@ -199,6 +199,20 @@ std::string TrainSheets::write(const sg::PapersAsk& ask, const std::vector<Car>&
     return done ? std::string() : std::string(tr("the train has no such cars any more"));
 }
 
+namespace {
+// "...-0035e", "..._1_E": by the name of an empty car's file (formats::loaded_pair_name), not by a word that ends so.
+bool called_empty(const std::string_view file) {
+    if (formats::loaded_pair_name(file).empty()) return false;
+    const char before = file[file.size() - 2];
+    return before == '-' || before == '_' || (before >= '0' && before <= '9');
+}
+// As the hump tells an empty one: to 7.5 t on an axle.
+bool light(const formats::WagonDefinition& car) {
+    const int axles = car.wheels >= 8 ? car.wheels / 2 : car.wheels > 0 ? car.wheels : 4;
+    return car.mass <= 7500.0f * static_cast<float>(axles);
+}
+} // namespace
+
 sg::TrainPapers TrainSheets::cars(const std::uint64_t train, const std::vector<Car>& cars) const {
     sg::TrainPapers out{.train = train, .part = sg::TrainPapers::Part::cars};
     if (const auto it = trains_.find(train); it != trains_.end()) {
@@ -230,7 +244,8 @@ sg::TrainPapers TrainSheets::cars(const std::uint64_t train, const std::vector<C
         if (d && d->mass > 0.0f) {
             // Its tare: its file's mass; the empty one's of the pair where the file is the loaded one,
             // which carries the difference. A freight car of no pair and with no load told may be
-            // either: neither is known then.
+            // either: what it weighs is known then, and no more. But one that calls itself empty as
+            // those of a pair do ("gondola-0035e") and is as light as that is empty.
             const bool freight = !d->engine && (d->kind == formats::WagonKind::freight || d->kind == formats::WagonKind::unknown);
             if (d->empty_pair_mass > 0.0f) {
                 row.tare_kg = kilograms(d->empty_pair_mass);
@@ -243,6 +258,11 @@ sg::TrainPapers TrainSheets::cars(const std::uint64_t train, const std::vector<C
                 row.load_kg = 0;
             } else if (!freight) {
                 row.tare_kg = kilograms(d->mass);
+            } else if (called_empty(car.file) && light(*d)) {
+                row.tare_kg = kilograms(d->mass);
+                row.load_kg = 0;
+            } else {
+                row.whole_kg = kilograms(d->mass);
             }
         }
         if (const auto it = written_.find(car.id); it != written_.end()) {

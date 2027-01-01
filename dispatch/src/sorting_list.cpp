@@ -261,7 +261,7 @@ void HumpDesk::take_train() {
         if (c.traction) continue;
         SortingList::Car car;
         car.number = c.number.empty() ? c.name : c.number;
-        car.weight_kg = c.tare_kg > 0 ? c.tare_kg + std::max(0, c.load_kg) : 0;
+        car.weight_kg = std::max(0, sg::gross_kg(c));
         car.load_kg = c.load_kg;
         car.to = c.destination;
         car.code = c.station_code;

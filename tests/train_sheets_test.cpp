@@ -109,6 +109,18 @@ void test_cars() {
     check(c.cars[2].destination == "Завод" && c.cars[2].action == 2 && c.cars[2].tracks == "4", "where it goes to be unloaded");
     check(c.cars[3].tare_kg == 24000 && c.cars[3].load_kg == 68000 && c.cars[3].cargo.empty() && !c.cars[3].dangerous, "a loaded one of a pair: how much, not what");
     check(c.cars[4].tare_kg == -1 && c.cars[4].load_kg == -1, "a car of no pair with no load told: neither is known");
+    check(c.cars[4].whole_kg == 60000 && sg::gross_kg(c.cars[4]) == 60000, "... but what it weighs whole is");
+    check(sg::gross_kg(c.cars[2]) == 59000 && sg::gross_kg(c.cars[3]) == 92000 && sg::gross_kg(c.cars[0]) == 92000 && c.cars[2].whole_kg == -1, "the others with their cargo");
+    {
+        // No full one beside it, called empty: light it is, heavy nobody knows. A word that ends in e says nothing.
+        const auto light = freight(23500.0f), heavy = freight(70000.0f);
+        const auto r = sheets.cars(7, {{.id = 11, .definition = &light, .file = "tsrFr_Gondola-0035e"},
+                                       {.id = 12, .definition = &heavy, .file = "tsrFr_Gondola-0105e"},
+                                       {.id = 13, .definition = &light, .file = "flat_narrowgauge"}});
+        check(r.cars.size() == 3 && r.cars[0].tare_kg == 23500 && r.cars[0].load_kg == 0, "a light car called empty is empty");
+        check(r.cars.size() == 3 && r.cars[1].tare_kg == -1 && r.cars[1].load_kg == -1 && r.cars[1].whole_kg == 70000, "a heavy one called so: its weight alone");
+        check(r.cars.size() == 3 && r.cars[2].load_kg == -1 && r.cars[2].whole_kg == 23500, "a name that ends in e and is no mark");
+    }
 
     // The loaded one's own cargo as the game tells it: the file's, once.
     cars[3].loads = {{"unnamed", "", 68000.0, true}};
@@ -276,7 +288,8 @@ void test_texts() {
     c.cars = {{.id = 4000000000000ull, .number = "12345678", .name = "Цистерна", .kind = "tanker", .dangerous = true, .tare_kg = 24000, .load_kg = 35000, .cargo = "Нефть", .destination = "Завод",
                .tracks = "4", .action = 2, .consignee = "п", .oversize = "Н", .danger = "3", .note = "«к»", .code = "201005"},
               {.id = 2, .traction = true},
-              {.id = 3, .destination = "Берёзово", .station_code = "523108"}};
+              {.id = 3, .destination = "Берёзово", .station_code = "523108"},
+              {.id = 4, .name = "Полувагон", .whole_kg = 60000}};
     sg::TrainPapers back;
     check(sg::papers_from(sg::papers_text(c), back).empty() && back.train == 7 && back.revision == 42 && back.from == "А" && back.to == "Б" && back.cars == c.cars && !back.same,
           "the cars there and back");
