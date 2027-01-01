@@ -31,6 +31,9 @@ ImVec2 add(const ImVec2 a, const ImVec2 b) { return {a.x + b.x, a.y + b.y}; }
 // The stretches' cells folded to one line (a 1280×720 window leaves the diagram ~100 px under
 // them otherwise): kept in the windows' layout file, as the dispatcher left it.
 bool stretches_folded = false;
+// Unfolded, the share of the room under the strips they take by the dispatcher's hand, the line between them and
+// the diagram dragged (testers 2027-01-01); 0: as much as they need, the diagram keeping over half the room. Kept there too.
+float stretches_share = 0.0f;
 
 void* settings_open(ImGuiContext*, ImGuiSettingsHandler*, const char* name) {
     return std::string_view(name) == "station" ? &stretches_folded : nullptr;
@@ -39,6 +42,10 @@ void* settings_open(ImGuiContext*, ImGuiSettingsHandler*, const char* name) {
 void settings_line(ImGuiContext*, ImGuiSettingsHandler*, void*, const char* line) {
     const std::string_view text(line);
     if (constexpr std::string_view key = "StretchesFolded="; text.starts_with(key)) stretches_folded = text.substr(key.size()) == "1";
+    if (constexpr std::string_view key = "StretchesShare="; text.starts_with(key)) {
+        const float share = std::strtof(line + key.size(), nullptr);
+        stretches_share = share > 0.0f && share < 1.0f ? share : 0.0f;
+    }
     auto& p = panels();
     for (const auto& [key, shown] : {std::pair<std::string_view, bool*>{"LineTrains=", &p.line_trains}, {"LineJournal=", &p.line_journal}, {"Journal=", &p.journal}, {"Legend=", &p.legend}, {"GraphMini=", &p.mini}})
         if (text.starts_with(key)) *shown = text.substr(key.size()) != "0";
@@ -49,6 +56,7 @@ void settings_write(ImGuiContext*, ImGuiSettingsHandler* handler, ImGuiTextBuffe
     const auto& p = panels();
     out->appendf("[%s][station]\nStretchesFolded=%d\nLineTrains=%d\nLineJournal=%d\nJournal=%d\nLegend=%d\n", handler->TypeName, stretches_folded ? 1 : 0,
                  p.line_trains ? 1 : 0, p.line_journal ? 1 : 0, p.journal ? 1 : 0, p.legend ? 1 : 0);
+    if (stretches_share > 0.0f) out->appendf("StretchesShare=%.3f\n", stretches_share);
     // Not before it has its place: a seat that never opened the graph keeps none.
     if (p.mini_placed || !p.mini) out->appendf("GraphMini=%d\n", p.mini ? 1 : 0);
     out->append("\n");
@@ -217,6 +225,9 @@ void station_diagram(Console& console, const Fonts& fonts, const double time, co
         for (const auto& t : c.tracks) consent_asked = consent_asked || t.pending == "consent";
     const bool folded = stretches_folded && !consent_asked;
     float cells_box = 0.0f;
+    float cells_least = 0.0f, cells_most = 0.0f; // what the line over them may be dragged to
+    // The line to drag them by stands in the gap over them.
+    const float gap = folded ? ImGui::GetStyle().ItemSpacing.y : std::max(ImGui::GetStyle().ItemSpacing.y, 9.0f);
     if (folded && !console.cells.empty()) {
         const ImVec2 line = cells_line_size(console.cells, context);
         cells_box = line.y + (line.x > avail.x ? ImGui::GetStyle().ScrollbarSize : 0.0f);
@@ -224,9 +235,12 @@ void station_diagram(Console& console, const Fonts& fonts, const double time, co
         const float cells_full = cells_height(console.cells, avail.x - ImGui::GetStyle().ScrollbarSize, context);
         const float one_row = ImGui::GetTextLineHeight() + 5.0f + 28.0f + 6.0f;
         const float diagram_min = std::min(room, std::max(220.0f, room * 0.55f));
-        cells_box = std::min(cells_full, std::max(room - diagram_min - ImGui::GetStyle().ItemSpacing.y, one_row));
+        cells_least = std::min(cells_full, one_row);
+        cells_most = std::max(cells_least, std::min(cells_full, room - std::min(room, 120.0f) - gap));
+        cells_box = stretches_share > 0.0f ? std::clamp(std::round(room * stretches_share), cells_least, cells_most)
+                                           : std::min(cells_full, std::max(room - diagram_min - gap, one_row));
     }
-    const float cells_h = console.cells.empty() ? 0.0f : cells_box + ImGui::GetStyle().ItemSpacing.y;
+    const float cells_h = console.cells.empty() ? 0.0f : cells_box + gap;
     const ImVec2 size{avail.x, std::max(80.0f, room - cells_h)};
     const auto& view = console.layout->view;
     // A layout with its own spacing (a real route's station: diagram/builder.hpp, BuildOptions) is drawn by it.
@@ -346,6 +360,28 @@ void station_diagram(Console& console, const Fonts& fonts, const double time, co
 
     // The stretches' cells (in their box, scrolling where they need more), then the legend.
     if (!console.cells.empty()) {
+        const ImVec2 under{ImGui::GetItemRectMin().x, ImGui::GetItemRectMax().y};
+        if (!folded && cells_most > cells_least) {
+            ImGui::SetCursorScreenPos(under);
+            ImGui::InvisibleButton("##cells_height", {avail.x, gap});
+            const bool held = ImGui::IsItemActive();
+            const bool lit = held || ImGui::IsItemHovered();
+            if (lit) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
+            if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+                stretches_share = 0.0f; // as much as they need again
+                ImGui::MarkIniSettingsDirty();
+            } else if (held && ImGui::GetIO().MouseDelta.y != 0.0f && room > 0.0f) {
+                const float bottom = under.y + cells_h;
+                stretches_share = std::clamp(bottom - ImGui::GetIO().MousePos.y - gap / 2, cells_least, cells_most) / room;
+                ImGui::MarkIniSettingsDirty();
+            }
+            auto* draw = ImGui::GetWindowDrawList();
+            const float y = std::floor(under.y + gap / 2);
+            draw->AddLine({under.x, y}, {under.x + avail.x, y}, ImGui::GetColorU32(lit ? ImGuiCol_SeparatorHovered : ImGuiCol_Separator));
+            const float middle = std::floor(under.x + avail.x / 2);
+            draw->AddRectFilled({middle - 24.0f, y - 2.0f}, {middle + 24.0f, y + 3.0f}, ImGui::GetColorU32(held ? ImGuiCol_SeparatorActive : lit ? ImGuiCol_SeparatorHovered : ImGuiCol_TextDisabled), 2.0f);
+        }
+        ImGui::SetCursorScreenPos({under.x, under.y + gap});
         ImGui::BeginChild("##cells", {avail.x, cells_box}, ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar);
         if (folded) draw_cells_line(console.cells, context);
         else draw_cells(console.cells, context);
