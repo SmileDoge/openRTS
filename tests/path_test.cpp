@@ -744,6 +744,21 @@ void test_traffic() {
               "it stands at its end point (within 1 m short of it)");
         for (const auto& car : a.cars()) check(car.velocity == 0.0f, "its cars stand as one");
 
+        // Pushed up a hump it changes its speed gently; told to stand there, as hard as it can.
+        const auto after_a_second = [&](const simulation::TrafficOrders& orders) {
+            for (int i = 0; i < static_cast<int>(1.0 / simulation::train_step); ++i) {
+                driver.step(simulation::train_step, a, orders);
+                a.step();
+            }
+            return a.speed();
+        };
+        const double up = after_a_second({.limit = 2.0f, .gently = true});
+        check(std::abs(up - 0.2) < 0.03, "up a hump it speeds up at 0.2 m/s^2: " + std::to_string(up));
+        const double more = after_a_second({.limit = 2.0f});
+        check(std::abs(more - up - 0.5) < 0.06, "elsewhere at its own: " + std::to_string(more));
+        const double down = after_a_second({.limit = 0.0f, .gently = true});
+        check(std::abs(more - down - 0.3) < 0.04, "and slows down at 0.3: " + std::to_string(down));
+
         // The same run as the simulation's step (train_run.hpp, the viewer's
         // and the server's): step_traffic then step_physics, the same speeds
         // and end (docs/car-architecture.md step 5).

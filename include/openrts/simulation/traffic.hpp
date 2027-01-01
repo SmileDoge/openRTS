@@ -74,6 +74,7 @@ struct TrafficOrders {
     // phase, not from the train's (docs/net-protocol-v2.md, "State
     // ownership").
     bool pass_mark = false;
+    bool gently = false; // it speeds up and slows down no quicker than a train pushed up a hump (traffic.cpp)
 };
 
 class TrafficDriver {
@@ -149,6 +150,7 @@ struct TrafficLine {
     std::span<const TrafficExit> exits;
     bool pushes = false;       // it does not slow down for the cars it has let go down a hump
     std::optional<float> most; // m/s, by the hump signal it is pushed under (GameServer::hump_speed)
+    bool gently = false;       // ... and it changes its speed as a long train there does: TrafficOrders::gently
 };
 // What such a train keeps to this step: it stands while not going, or held
 // by chocks or a handbrake (RTS's server braked a train with them at its

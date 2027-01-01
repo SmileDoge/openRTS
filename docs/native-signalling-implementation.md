@@ -1478,7 +1478,11 @@ not held to it. «Стоп» stops a TRAFFIC train at once: the signal stands so
 past the crest, and up to it the train would push out two or three cars more.
 Such a train is not pushed evenly: behind each cut let go it waits till that is
 10 m away, as it stops short of any cars, so at 5 km/h a single car goes every
-18.5 s and not every 10.5 s. `even: true` has it pushed evenly.
+18.5 s and not every 10.5 s. `even: true` has it pushed evenly. It starts again
+gently, at 0.2 m/s² and no more (slowing down at 0.3), as a long train does: at the
+0.4 and 0.5 it has on the line 37 cuts instead of 6 went astray at 7 km/h. The
+owner's `traffic <train> speed` with rates of its own is stronger here too, and
+«Стоп» stops it with its own braking.
 
 **The hump's switches** are thrown in 0.6 s and are not locked in a route.
 One with no control of its position a second after the throw goes back by
@@ -1589,13 +1593,13 @@ by the server's train; before these rules and with them):
 
 | | 3 km/h | 5 km/h | 7 km/h |
 |---|---|---|---|
-| the fastest joining, km/h | 2.5 → 1.6 | 2.4 → 1.8 | 2.3 → 2.9 |
+| the fastest joining, km/h | 2.5 → 1.6 | 2.4 → 1.8 | 2.3 → 1.9 |
 | gone to a track not theirs | 0 → 0 | 21 → 2 | 46 → 6 |
 | pairs under 1 s apart | 2 → 0 | 31 → 3 | 66 → 11 |
 | stopped on the 4th position | 64 → 107 | 54 → 103 | 44 → 101 |
 
 With a ДСПГ who closes the signal 3 s after the plate none goes astray at
-5 km/h and one at 7. Pushed evenly, as a driver would, 3 go astray at 3 km/h, 44 at
+5 or at 7 km/h. Pushed evenly, as a driver would, 3 go astray at 3 km/h, 44 at
 5 and 64 at 7, and one of these runs into the one it follows at 12 km/h on the 3rd
 position; with the plate heeded none at 5 and none at 7. So single cars want
 3 km/h, 5 and 7 are for groups. The section of the head switch is 86 m long and

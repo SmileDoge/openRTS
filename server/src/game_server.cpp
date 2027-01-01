@@ -7321,6 +7321,7 @@ void GameServer::drive_traffic() {
         line.exits = impl.exits;
         line.pushes = t.hump_even;
         line.most = t.hump_most && (*t.hump_most <= 0.0f || t.traffic_top <= 0.0f) ? t.hump_most : std::nullopt;
+        line.gently = t.hump_most && *t.hump_most > 0.0f && t.traffic_acceleration <= 0.0f && t.traffic_deceleration <= 0.0f;
         t.run.tuning.couple = t.traffic_couples();
     }
 }

@@ -37,6 +37,12 @@ std::string TrafficSettings::problem() const {
 
 TrafficDriver::TrafficDriver(TrafficSettings settings) : settings_(std::move(settings)) {}
 
+namespace {
+// m/s^2, of a train pushed up a hump: it stands behind each cut it lets go, and as quick as on the line it would be
+// close behind that again before it has cleared the first switch.
+constexpr float pushed_acceleration = 0.2f, pushed_deceleration = 0.3f;
+} // namespace
+
 // RTS 0x424488, the TRAFFIC branch. `v` is the speed along the way it runs;
 // the speed it may run at is the least of the route's limit, its maximum
 // and the limits here; of the targets below that, the one needing the
@@ -46,8 +52,8 @@ TrafficDriver::TrafficDriver(TrafficSettings settings) : settings_(std::move(set
 void TrafficDriver::step(const double dt_, Train& train, const TrafficOrders& orders) {
     const auto dt = static_cast<float>(dt_);
     const auto& s = settings_;
-    const float acc = s.acceleration;
-    const float dec = s.braking();
+    const float acc = orders.gently ? (std::min)(s.acceleration, pushed_acceleration) : s.acceleration;
+    const float dec = orders.gently ? (std::min)(s.braking(), pushed_deceleration) : s.braking();
     const float direction = orders.direction >= 0 ? 1.0f : -1.0f;
     const float v = static_cast<float>(train.speed()) * direction;
 
@@ -365,6 +371,7 @@ TrafficOrders traffic_line_orders(const Train& train, const TrafficLine& line, c
             orders.targets.push_back({0.0f, contact->gap - traffic_stop_margin, true});
     }
     if (line.most && (orders.limit < 0.0f || *line.most < orders.limit)) orders.limit = *line.most;
+    orders.gently = line.gently;
     return orders;
 }
 
