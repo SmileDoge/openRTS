@@ -103,7 +103,7 @@ void usage() {
     std::set<std::string> folders;
     std::size_t with = 0, faces = 0;
     for (const auto& path : shapes) {
-        const auto loaded = assets::load_msts_shape(vfs, path);
+        auto loaded = assets::load_msts_shape(vfs, path);
         if (!loaded.model.ok()) {
             if (one) std::cerr << "openrts-shape: " << loaded.model.error << '\n';
             continue;
@@ -119,6 +119,7 @@ void usage() {
                           face.normal[1], face.normal[2], face.area, face.points.size() / 3, face.own_node ? "part" : "glass alone");
             std::cout << path.str() << '\t' << face.name << line << '\n';
         }
+        if (const auto parted = assets::part_mirrors(loaded.model, found)) std::cout << path.str() << "\t" << parted << " of these nodes hold more than mirrors: the rest goes to a node of its own\n";
     }
     std::cout << shapes.size() << " shapes, " << with << " with mirrors, " << faces << " faces, " << folders.size() << " folders\n";
     return 0;

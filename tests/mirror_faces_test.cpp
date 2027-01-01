@@ -7,6 +7,7 @@
 // called so (a mirrored half of a body, a lamp's reflector) or only looks so
 // (a window) is none; a part that moves; the marks by hand of a car's
 // companion (formats::CarMirror), and those marks read and written.
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -168,6 +169,52 @@ void moving_part() {
     check(most < 0.3f, "its points in its own node's space");
 }
 
+// A node with the wipers beside its mirrors (the 2ЭС6's): they go to a node of
+// their own, the mirror with its housing and arm stays, and nothing of the
+// model is lost or moved.
+void wipers_beside() {
+    const auto drawn = [](const assets::Model& model, const std::int32_t node) {
+        std::size_t count = 0;
+        for (const auto& draw : model.draws)
+            if (draw.node == node && draw.level == 0) count += draw.index_count / 3;
+        return count;
+    };
+    auto alone = car();
+    add_mirror(alone, add_node(alone, "MIRROR_L"), {-1.6f, 3.0f, 7.0f});
+    const auto before = alone.draws.size();
+    check(assets::part_mirrors(alone, assets::mirror_faces(alone)) == 0 && alone.draws.size() == before && alone.nodes.size() == 2, "a mirror with its arm alone stays one node");
+
+    auto model = car();
+    const auto node = add_node(model, "cabzerk", 0, {0.0f, 0.5f, 0.0f});
+    const auto first = model.draws.size();
+    add_plate(model, node, {-0.8f, 2.5f, 7.6f}, 0.03f, 0.9f, 1.0f); // the wipers, before and after the mirrors
+    for (const float x : {-1.6f, 1.6f}) add_mirror(model, node, {x, 2.5f, 7.0f});
+    add_plate(model, node, {0.8f, 2.5f, 7.6f}, 0.03f, 0.9f, 1.0f);
+    // In one draw, as a shape has a material's.
+    model.draws[first].index_count = static_cast<std::uint32_t>(model.indices.size()) - model.draws[first].first_index;
+    model.draws.resize(first + 1);
+    add_plate(model, node, {-0.8f, 2.5f, 7.6f}, 0.03f, 0.9f, 1.0f, 1); // a farther level's
+    const auto after = add_node(model, "roof");
+    add_plate(model, after, {0.0f, 4.0f, 0.0f}, 1.0f, 1.0f, 1.0f);
+    const auto was = model;
+
+    const auto faces = assets::mirror_faces(model);
+    check(faces.size() == 2, "the two mirrors of one node: " + std::to_string(faces.size()));
+    check(assets::part_mirrors(model, faces) == 1, "parted");
+    const auto rest = static_cast<std::int32_t>(model.nodes.size() - 1);
+    check(model.nodes.size() == was.nodes.size() + 1 && model.parents.back() == node && model.nodes.back().name == "cabzerk#rest", "a node of its own, on that one");
+    check(assets::mirror_rest_of(model, rest) == node && assets::mirror_rest_of(model, node) == -1 && assets::mirror_rest_of(model, -1) == -1, "and it is known what it was parted from");
+    check(drawn(model, node) == 12 && drawn(model, rest) == 4, "mirrors, housings and arms stay, the wipers go: " + std::to_string(drawn(model, node)) + ", " + std::to_string(drawn(model, rest)));
+    check(drawn(model, after) == 2 && model.draws.back().node == after && model.draws[model.draws.size() - 2].node == node, "the other nodes' draws and the farther level's as they were");
+    auto a = model.indices, b = was.indices;
+    std::sort(a.begin(), a.end());
+    std::sort(b.begin(), b.end());
+    check(a == b && model.vertices.size() == was.vertices.size(), "no triangle lost");
+    const auto again = assets::mirror_faces(model);
+    check(again.size() == 2 && near(again[0].centre, faces[0].centre) && again[0].node == node, "the mirrors are found where they were");
+    check(assets::part_mirrors(model, again) == 0, "a second time there is nothing to part");
+}
+
 void marks() {
     auto model = car();
     const auto left = add_node(model, "MIRROR_L"), plain = add_node(model, "Box07");
@@ -238,6 +285,7 @@ int main() {
     no_mirrors();
     over_another();
     moving_part();
+    wipers_beside();
     marks();
     names();
     words();

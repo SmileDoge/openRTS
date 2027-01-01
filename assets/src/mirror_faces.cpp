@@ -8,7 +8,9 @@
 #include <cctype>
 #include <cmath>
 #include <cstddef>
+#include <map>
 #include <optional>
+#include <set>
 #include <utility>
 
 #include <openrts/core/virtual_path.hpp>
@@ -40,6 +42,7 @@ struct Triangle {
     std::array<Point, 3> local, at; // in its node's space, in the model's
     Point normal{};
     float area{};
+    std::uint32_t first{}; // its first index in Model::indices
 };
 
 // A node's triangles of the nearest level, at rest. `held`: those of bones
@@ -77,6 +80,7 @@ std::vector<Triangle> node_triangles(const Model& model, const std::int32_t node
             if (!(size > 1e-7f) || !std::isfinite(size)) continue;
             t.normal = {product[0] / size, product[1] / size, product[2] / size};
             t.area = 0.5f * size;
+            t.first = draw.first_index + k;
             found.push_back(t);
         }
     }
@@ -210,6 +214,56 @@ bool called_mirror(const Model& model, std::int32_t node) {
     return false;
 }
 
+// A part of a mirror touches it or stands this near to it (m), and no corner of
+// it is farther from the glass's middle than an arm reaches.
+constexpr float part_gap = 0.15f, part_reach = 1.0f;
+
+struct Box {
+    Point low{}, high{};
+    void add(const Point& p) {
+        for (std::size_t a = 0; a < 3; ++a) low[a] = (std::min)(low[a], p[a]), high[a] = (std::max)(high[a], p[a]);
+    }
+    [[nodiscard]] bool by(const Box& other, const float gap) const {
+        for (std::size_t a = 0; a < 3; ++a)
+            if (low[a] - other.high[a] > gap || other.low[a] - high[a] > gap) return false;
+        return true;
+    }
+    [[nodiscard]] float reach(const Point& from) const {
+        Point far_corner{};
+        for (std::size_t a = 0; a < 3; ++a) far_corner[a] = (std::max)(std::fabs(low[a] - from[a]), std::fabs(high[a] - from[a]));
+        return length(far_corner);
+    }
+};
+
+// The triangles by what they hang together in, corner to corner: each one's
+// group, and the groups' boxes in the model at rest.
+std::vector<std::size_t> hang_together(const std::vector<Triangle>& triangles, std::vector<Box>& boxes) {
+    std::vector<std::size_t> up(triangles.size());
+    for (std::size_t i = 0; i < up.size(); ++i) up[i] = i;
+    const auto top = [&](std::size_t i) {
+        while (up[i] != i) i = up[i] = up[up[i]];
+        return i;
+    };
+    std::map<std::array<std::int32_t, 3>, std::size_t> corners; // by the millimetre
+    for (std::size_t i = 0; i < triangles.size(); ++i)
+        for (const auto& p : triangles[i].at) {
+            const auto mm = [](const float v) { return static_cast<std::int32_t>(std::lround(v * 1000.0f)); };
+            const auto [at, fresh] = corners.try_emplace({mm(p[0]), mm(p[1]), mm(p[2])}, i);
+            if (!fresh) up[top(i)] = top(at->second);
+        }
+    std::vector<std::size_t> group(triangles.size()), number(triangles.size(), triangles.size());
+    for (std::size_t i = 0; i < triangles.size(); ++i) {
+        auto& n = number[top(i)];
+        if (n == triangles.size()) {
+            n = boxes.size();
+            boxes.push_back({triangles[i].at[0], triangles[i].at[0]});
+        }
+        group[i] = n;
+        for (const auto& p : triangles[i].at) boxes[n].add(p);
+    }
+    return group;
+}
+
 constexpr float at_point = 0.5f;            // m: a mark's point off a face
 constexpr std::size_t most_faces = 16;      // of a car: more is no car's mirrors
 constexpr std::size_t most_triangles = 4096; // of a mirror's node
@@ -288,6 +342,80 @@ std::vector<MirrorFace> mirror_faces(const Model& model, const std::span<const f
         }
     }
     return out;
+}
+
+std::size_t part_mirrors(Model& model, const std::span<const MirrorFace> faces) {
+    std::size_t made = 0;
+    const auto nodes = model.nodes.size();
+    for (std::size_t node = 0; node < nodes; ++node) {
+        std::vector<Point> glasses;
+        for (const auto& face : faces)
+            if (face.own_node && face.node == static_cast<std::int32_t>(node)) glasses.push_back(face.centre);
+        if (glasses.empty()) continue;
+        const auto triangles = node_triangles(model, static_cast<std::int32_t>(node));
+        std::vector<Box> boxes;
+        const auto group = hang_together(triangles, boxes);
+        // What holds a glass, then what is by that, and so on along its arm.
+        std::vector<char> of_mirror(boxes.size(), 0);
+        for (const auto& glass : glasses) {
+            std::vector<std::size_t> found;
+            for (std::size_t b = 0; b < boxes.size(); ++b)
+                if (boxes[b].by({glass, glass}, part_gap) && boxes[b].reach(glass) <= part_reach) found.push_back(b);
+            std::vector<char> seen(boxes.size(), 0);
+            for (const auto b : found) seen[b] = 1;
+            for (std::size_t done = 0; done < found.size(); ++done) {
+                of_mirror[found[done]] = 1;
+                for (std::size_t b = 0; b < boxes.size(); ++b) {
+                    if (seen[b] || !boxes[b].by(boxes[found[done]], part_gap) || boxes[b].reach(glass) > part_reach) continue;
+                    seen[b] = 1;
+                    found.push_back(b);
+                }
+            }
+        }
+        std::set<std::uint32_t> rest; // the other triangles' first indices
+        for (std::size_t i = 0; i < triangles.size(); ++i)
+            if (!of_mirror[group[i]]) rest.insert(triangles[i].first);
+        if (rest.empty()) continue;
+
+        const auto own = static_cast<std::int32_t>(model.nodes.size());
+        NodeMatrix still{};
+        still.name = model.nodes[node].name + std::string(mirror_rest);
+        still.values[0] = still.values[4] = still.values[8] = 1.0f;
+        model.parents.resize(model.nodes.size(), -1);
+        model.nodes.push_back(std::move(still));
+        model.parents.push_back(static_cast<std::int32_t>(node));
+        ++made;
+        // Each of its draws in two, the mirror's first, both in their own order.
+        for (std::size_t d = 0; d < model.draws.size(); ++d) {
+            const auto draw = model.draws[d];
+            if (draw.level != 0 || draw.node != static_cast<std::int32_t>(node) || held_by_bones(model, draw)) continue;
+            const auto end = (std::min)(std::size_t{draw.first_index} + draw.index_count, model.indices.size());
+            std::vector<std::uint32_t> kept, moved;
+            for (std::size_t k = draw.first_index; k < end; k += 3) {
+                auto& to = rest.contains(static_cast<std::uint32_t>(k)) ? moved : kept;
+                for (std::size_t c = k; c < (std::min)(k + 3, end); ++c) to.push_back(model.indices[c]);
+            }
+            if (moved.empty()) continue;
+            std::copy(moved.begin(), moved.end(), std::copy(kept.begin(), kept.end(), model.indices.begin() + draw.first_index));
+            if (kept.empty()) {
+                model.draws[d].node = own;
+                continue;
+            }
+            model.draws[d].index_count = static_cast<std::uint32_t>(kept.size());
+            auto other = draw;
+            other.first_index = draw.first_index + static_cast<std::uint32_t>(kept.size());
+            other.index_count = static_cast<std::uint32_t>(moved.size());
+            other.node = own;
+            model.draws.insert(model.draws.begin() + static_cast<std::ptrdiff_t>(d) + 1, other);
+            ++d;
+        }
+    }
+    return made;
+}
+
+std::int32_t mirror_rest_of(const Model& model, const std::int32_t node) {
+    if (node < 0 || static_cast<std::size_t>(node) >= model.nodes.size() || static_cast<std::size_t>(node) >= model.parents.size()) return -1;
+    return model.nodes[static_cast<std::size_t>(node)].name.ends_with(mirror_rest) ? model.parents[static_cast<std::size_t>(node)] : -1;
 }
 
 } // namespace openrts::assets

@@ -31,6 +31,7 @@
 #include <glm/vec4.hpp>
 
 #include <openrts/assets/car_model.hpp>
+#include <openrts/assets/mirror_faces.hpp>
 #include <openrts/assets/model.hpp>
 #include <openrts/core/load_budget.hpp>
 #include <openrts/core/virtual_path.hpp>
@@ -1396,6 +1397,8 @@ struct ConsistStudio::Impl {
             std::vector<std::uint8_t> keep(count, 0);
             for (const auto node : kept)
                 if (node >= 0 && static_cast<std::size_t>(node) < count) keep[static_cast<std::size_t>(node)] = 1;
+            for (std::size_t n = 0; n < count; ++n) // what a mirror's node was parted of: with it
+                if (const auto from = assets::mirror_rest_of(*model.rig(), static_cast<std::int32_t>(n)); from >= 0) keep[n] = keep[static_cast<std::size_t>(from)];
             for (std::size_t n = 0; n < count; ++n)
                 if (!keep[n]) adjustments.push_back({.matrix = static_cast<std::int32_t>(n), .hidden = true});
         };

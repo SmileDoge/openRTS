@@ -48,6 +48,18 @@ struct MirrorFace {
 // companion says is one, or is not.
 [[nodiscard]] std::vector<MirrorFace> mirror_faces(const Model& model, std::span<const formats::CarMirror> marks = {});
 
+// A mirror's node may hold more than its mirrors: the 2ЭС6's "cabzerk" has the
+// outer wipers and the handrails as well, and from the cab, which has wipers of
+// its own, both were seen (testers 2027-01-01). Of each node of `faces` drawn
+// for its mirrors (MirrorFace::own_node) what does not hang together with a
+// glass goes to a node of its own, the last ones of the model: it hangs on that
+// node, still to it, and is called after it with `mirror_rest` at the end. The
+// nodes' numbers stay as they were. Returns how many were made.
+std::size_t part_mirrors(Model& model, std::span<const MirrorFace> faces);
+inline constexpr std::string_view mirror_rest = "#rest";
+// The node `node` was parted from (part_mirrors); -1: it is one of the shape's own.
+[[nodiscard]] std::int32_t mirror_rest_of(const Model& model, std::int32_t node);
+
 // The flat face of `node` nearest to `at` (the model's space, at rest), any
 // size and way: what the car editor marks at a click. Empty points: none
 // within half a metre.

@@ -219,6 +219,13 @@ for being mirrored, a headlight's reflector and a window are none. The tree
 has them under "Side mirrors". Over the whole installation:
 `openrts-shape mirrors <a .s file or the game's folder>`.
 
+From the cab the car's outside is not drawn, its mirrors are, with their
+housing and arm. A node may hold more than them (the 2ЭС6's has the outer
+wipers too): what does not touch a mirror or its arm is parted from the node
+when the model is loaded (`assets::part_mirrors`) and is drawn with the
+outside alone. A mirror marked by hand in a node where none was found by
+itself brings its whole node into the cab.
+
 - One not found: click its glass in the Studio and press "This is a mirror";
   the flat face under the click is one from then on. A node chosen in the
   tree, with no click: every such face of it that looks back along the car.
