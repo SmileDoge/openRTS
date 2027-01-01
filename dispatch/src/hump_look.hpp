@@ -27,6 +27,7 @@ inline constexpr ImU32 amber = IM_COL32(255, 176, 32, 255);
 inline constexpr ImU32 ink = IM_COL32(24, 26, 28, 255);            // the inscriptions
 inline constexpr ImU32 chosen = IM_COL32(0, 112, 214, 255);        // what the mouse has chosen and may choose
 inline constexpr ImU32 steel = IM_COL32(82, 88, 92, 255);
+inline constexpr ImU32 hand = IM_COL32(24, 138, 78, 255);          // worked by hand
 
 // While it lives, what is drawn stands on a light plate: the style's colours are the plate's, the buttons keys.
 class Plates {
@@ -43,6 +44,8 @@ public:
 // A key: an ImGui item (IsItemActive() and the like work after it), dark, lit in its colour. Its label is made
 // smaller where it does not fit.
 bool key(const char* label, bool lit, ImU32 colour, ImVec2 size);
+// The hump console's button, lit in its colour while it stands pressed: a key on a plate.
+bool lit_button(const char* label, bool lit, ImU32 colour, ImVec2 size);
 // A lever for a retarder, up while it is raised: what it works over it, its key under it, there too the arrow that
 // would work it now, or a word on it (`note`). An ImGui item as key().
 void lever(const char* id, const char* name, const char* key, const char* arrow, const char* note, bool up, bool stays, ImVec2 size, ImFont* bold);

@@ -29,6 +29,7 @@ namespace sg = signalling;
 using sg::ix;
 using ui::tr;
 using ui::trf;
+using hump_look::lit_button;
 
 namespace {
 
@@ -44,20 +45,6 @@ ImRect text_at(ImDrawList* list, ImFont* font, const float size, const ImVec2 ce
     const ImVec2 p{std::floor(centre.x - s.x / 2), std::floor(centre.y - s.y / 2)};
     list->AddText(font, size, p, colour, text.c_str());
     return {p, {p.x + s.x, p.y + s.y}};
-}
-
-// A button that is lit in its colour while it stands pressed.
-bool lit_button(const char* label, const bool lit, const ImU32 colour, const ImVec2 size) {
-    if (hump_look::on_plates()) return hump_look::key(label, lit, colour, size);
-    const ImU32 ground = window_colour();
-    if (lit) {
-        ImGui::PushStyleColor(ImGuiCol_Button, diagram::mix(colour, ground, 0.35f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, diagram::mix(colour, ground, 0.25f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonActive, diagram::mix(colour, ground, 0.15f));
-    }
-    const bool pressed = ImGui::Button(label, size);
-    if (lit) ImGui::PopStyleColor(3);
-    return pressed;
 }
 
 ImU32 aspect_colour(const sg::Aspect a) {
@@ -142,7 +129,7 @@ HumpDesk::HumpDesk(Client& client, const sg::Hump& hump, const diagram::Layout& 
     desk.shapes = &diagram_.shapes;
     desk.console.over = [this](const diagram::Geometry& g, const ImRect& rect, const bool hovered) {
         const bool taken = by_blocks_ ? over_blocks(g, rect, hovered) : over(g, rect, hovered);
-        warning_plate(rect);
+        back_plates(g, rect, warning_plate(rect));
         return taken;
     };
     desk.console.bar_action = [this](const std::string& action) {
@@ -320,11 +307,15 @@ void HumpDesk::replace(const bool down) {
 }
 
 void HumpDesk::grab(const std::size_t brake) {
+    card_ = brake;
     if (const auto lower = hump_pressed(seen(), brake)) send(What::lower, {}, *lower, static_cast<std::int32_t>(brake));
     else pressed_ = brake;
 }
 
-void HumpDesk::latch(const std::size_t brake) { send(What::latch, {}, !latched(brake), static_cast<std::int32_t>(brake)); }
+void HumpDesk::latch(const std::size_t brake) {
+    card_ = brake;
+    send(What::latch, {}, !latched(brake), static_cast<std::int32_t>(brake));
+}
 
 void HumpDesk::light(const sg::Hump::Approach& approach, const sg::Aspect aspect) { desk.give(sg::LightHump{approach.signal, aspect}, true); }
 
@@ -389,6 +380,13 @@ void HumpDesk::perform(const std::string& action) {
         stop();
     } else if (verb == "hump.automatic") {
         send(What::automatic, {}, word(1) == "1");
+    } else if (verb == "hump.manual" || verb == "hump.off") {
+        if (const auto b = number(1); b >= 1 && b <= hump_.brakes.size()) {
+            card_ = b - 1;
+            send(verb == "hump.off" ? What::off : What::manual, {}, word(2) == "1", static_cast<std::int32_t>(b - 1));
+        }
+    } else if (verb == "hump.give_back") {
+        send(What::give_back, word(1));
     } else if (verb == "hump.press") {
         if (const auto b = number(1); b >= 1 && b <= hump_.brakes.size() && b <= seen().brakes.size() && live()) grab(b - 1);
     } else if (verb == "hump.latch") {
@@ -435,6 +433,7 @@ void HumpDesk::perform(const std::string& action) {
 void HumpDesk::update() {
     desk.update();
     if (!view) return;
+    desk.thrown_by_hand = view->by_hand;
     // The list as the server keeps it: another console's of before this one, or this one's own come back.
     if (list_.heard(view->list, view->paper, time_)) {
         track_texts_.clear();
@@ -446,16 +445,16 @@ void HumpDesk::update() {
 // --- Over the diagram
 
 // What the ДСПГ is to do, large, and why: in the corner over the approach tracks, which is free in both looks.
-void HumpDesk::warning_plate(const ImRect& rect) {
+ImRect HumpDesk::warning_plate(const ImRect& rect) {
     using Kind = sg::HumpView::Warning::Kind;
     const auto& w = seen().warning;
-    if (!view || w.kind == Kind::none || !fonts_) return;
+    if (!view || w.kind == Kind::none || !fonts_) return {};
     const std::string does = w.kind == Kind::soon ? trf("Stop humping after cut %u", static_cast<unsigned>(w.ahead)) : w.kind == Kind::stop ? std::string(tr("Stop humping")) : w.kind == Kind::wait ? std::string(tr("Wait, do not hump yet")) : std::string(tr("A cut is catching up"));
     const std::string why = w.ahead == 0 || w.behind == 0 ? w.where : trf("cut %u will catch up with cut %u, %s", static_cast<unsigned>(w.behind), static_cast<unsigned>(w.ahead), w.where.c_str());
     ImFont* const bold = fonts_->diagram.sans_bold ? fonts_->diagram.sans_bold : ImGui::GetFont();
     constexpr float large = 26.0f, small = 18.0f, side = 14.0f, edge = 12.0f;
     const float most = rect.GetWidth() - 2 * (side + edge);
-    if (most < 120.0f) return;
+    if (most < 120.0f) return {};
     const ImVec2 a = bold->CalcTextSizeA(large, FLT_MAX, most, does.c_str()), b = bold->CalcTextSizeA(small, FLT_MAX, most, why.c_str());
     const ImVec2 size{std::max(a.x, b.x) + 2 * side, a.y + b.y + 16.0f};
     const float x = drawn().leftwards ? rect.Max.x - edge - size.x : rect.Min.x + edge;
@@ -470,6 +469,7 @@ void HumpDesk::warning_plate(const ImRect& rect) {
     list->AddRect(box.Min, box.Max, ink, 5.0f, 0, 2.0f);
     list->AddText(bold, large, {box.Min.x + side, box.Min.y + 7.0f}, ink, does.c_str(), nullptr, most);
     list->AddText(bold, small, {box.Min.x + side, box.Min.y + 8.0f + a.y}, ink, why.c_str(), nullptr, most);
+    return box;
 }
 
 bool HumpDesk::over(const diagram::Geometry& g, const ImRect& rect, const bool hovered) {
@@ -536,20 +536,27 @@ bool HumpDesk::over(const diagram::Geometry& g, const ImRect& rect, const bool h
             if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)) latch(b);
         }
         const bool up = raised(b), stays = latched(b);
-        const ImU32 ink = up ? diagram::colour("blocked") : diagram::colour("track");
+        const ImU32 ink = up ? diagram::colour("blocked") : worked_by(b).value_or(diagram::colour("track"));
         list->AddRectFilled(box.Min, box.Max, up ? diagram::mix(ink, window_colour(), 0.25f) : diagram::mix(ink, window_colour(), 0.8f), 2.0f);
         list->AddRect(box.Min, box.Max, here || pressed_ == b ? diagram::colour("selected") : ink, 2.0f, 0, 2.0f);
         for (const float k : {-0.22f, 0.22f}) list->AddLine({box.Min.x + 3, c.y + bh * k}, {box.Max.x - 3, c.y + bh * k}, up ? IM_COL32(20, 14, 8, 255) : ink, 1.5f);
+        retarder_marks(list, b, box);
         if (stays) diagram::draw_icon(list, "lock", {box.Max.x + 9.0f, c.y}, 12.0f, diagram::colour("blocked"), window_colour());
         if (unit >= 17.0f && !hump_.brakes[b].rest) {
             // The arrow that would work it now after the word: that stays in its place.
             const float size = std::clamp(unit * 0.36f, 10.0f, 14.0f);
-            const std::string word = up ? tr("raised (a retarder)") : lowered(b) ? tr("lowered by hand (a retarder)") : tr("released (a retarder)");
-            const ImU32 colour = up ? diagram::colour("blocked") : lowered(b) ? diagram::colour("error") : aimed_[b].empty() ? diagram::colour("section_label") : diagram::colour("selected");
+            const std::string word = off(b) ? tr("switched off (a retarder's state)") : up ? tr("raised (a retarder)") : manual(b) ? tr("by hand (the retarders)") : lowered(b) ? tr("lowered by hand (a retarder)") : tr("released (a retarder)");
+            const ImU32 colour = off(b) ? diagram::colour("callout") : up ? diagram::colour("blocked") : manual(b) ? diagram::colour("error") : lowered(b) ? diagram::colour("ok") : aimed_[b].empty() ? diagram::colour("section_label") : diagram::colour("selected");
             text_at(list, sans, size, {c.x, box.Max.y + unit * 0.24f}, colour, word);
             if (!aimed_[b].empty()) text_at(list, sans, size, {c.x + sans->CalcTextSizeA(size, FLT_MAX, 0.0f, word.c_str()).x / 2 + size * 0.8f, box.Max.y + unit * 0.24f}, colour, aimed_[b]);
         }
     }
+
+    switch_marks(list, g, rect, small + 1.0f);
+    const auto speeds = speed_lines(list, g, rect, std::max(small + 1.0f, 15.0f), [&](const std::size_t b) {
+        const ImVec2 c = g.to_screen(diagram_.brakes[b]);
+        return ImVec2{c.x, c.y - bh / 2 - 4.0f};
+    });
 
     // The cuts on their way: the track each goes to and its cars.
     std::map<std::pair<int, int>, int> stacked;
@@ -569,7 +576,9 @@ bool HumpDesk::over(const diagram::Geometry& g, const ImRect& rect, const bool h
         for (std::size_t t = 0; t < hump_.tracks.size() && t < diagram_.tracks.size(); ++t)
             if (hump_.tracks[t].section == cut.at)
                 p.x = std::max(p.x, g.to_screen(diagram_.tracks[t]).x + unit * 0.75f + sans->CalcTextSizeA(small, FLT_MAX, 0.0f, trf("%d cars (on a track of the hump)", 99).c_str()).x + 14.0f + s.x / 2);
-        const ImRect box{{p.x - s.x / 2 - 6, p.y - s.y / 2 - 3}, {p.x + s.x / 2 + 6, p.y + s.y / 2 + 3}};
+        ImRect box{{p.x - s.x / 2 - 6, p.y - s.y / 2 - 3}, {p.x + s.x / 2 + 6, p.y + s.y / 2 + 3}};
+        keep_off(box, speeds);
+        p = box.GetCenter();
         const ImU32 ink = alarm ? diagram::colour("error") : diagram::colour("other");
         list->AddRectFilled(box.Min, box.Max, IM_COL32(12, 13, 16, 255), 4.0f);
         list->AddRect(box.Min, box.Max, ink, 4.0f, 0, 2.0f);
@@ -749,6 +758,7 @@ void HumpDesk::route_part(const Fonts& fonts) {
     std::string rest;
     for (std::size_t i = 2; i < v.queue.size(); ++i) rest += (rest.empty() ? "" : "  ") + v.queue[i].track;
     if (!rest.empty()) ui::wrapped_hint(trf("Then: %s", rest.c_str()).c_str());
+    hand_switches();
     if (!wrong_.empty() && time_ < wrong_until_) {
         ImGui::PushStyleColor(ImGuiCol_Text, tone_colour(Tone::error));
         ui::wrapped_text(wrong_.c_str());
@@ -779,13 +789,14 @@ void HumpDesk::brake_part() {
         std::string label = wide ? brake_name(b) : brake.tracks.empty() ? brake_name(b) : hump_.tracks[brake.tracks.front()].number;
         if (const auto key = key_of("hump.brake:" + std::to_string(b + 1)); !key.empty()) label += " " + key;
         if (!aimed_[b].empty()) label += " " + aimed_[b];
-        if (wide) label += std::string(": ") + (latched(b) ? tr("left raised (a retarder)") : raised(b) ? tr("raised (a retarder)") : lowered(b) ? tr("by hand (the retarders)") : tr("released (a retarder)"));
+        if (wide) label += std::string(": ") + (latched(b) ? tr("left raised (a retarder)") : raised(b) ? tr("raised (a retarder)") : lowered(b) || manual(b) ? tr("by hand (the retarders)") : tr("released (a retarder)"));
         else if (latched(b)) label += " •";
-        else if (lowered(b)) label += std::string(" ") + tr("by hand (on a retarder's lever)");
+        else if (lowered(b) || manual(b)) label += std::string(" ") + tr("by hand (on a retarder's lever)");
         ImGui::PushID(static_cast<int>(b));
         const bool alone = wide && (b + 1 >= hump_.brakes.size() || hump_.brakes[b + 1].position != brake.position) && column == 0;
         const float w = alone ? width : std::floor((width - gap * static_cast<float>(per_row - 1)) / static_cast<float>(per_row));
-        (void)lit_button(label.c_str(), raised(b) || lowered(b), diagram::colour(lowered(b) ? "error" : "blocked"), {w, 0.0f});
+        (void)lit_button(label.c_str(), raised(b) || lowered(b), diagram::colour(lowered(b) ? "ok" : "blocked"), {w, 0.0f});
+        retarder_marks(ImGui::GetWindowDrawList(), b, {ImGui::GetItemRectMin(), ImGui::GetItemRectMax()});
         if (ImGui::IsItemActivated() && b < seen().brakes.size()) grab(b);
         if (ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) latch(b);
         ImGui::PopID();
@@ -806,6 +817,7 @@ void HumpDesk::braking_part() {
     ImGui::SameLine();
     if (lit_button(tr("automatic (the retarders)"), v.automatic, diagram::colour("ok"), {half, 0.0f}) && !v.automatic) send(What::automatic, {}, true);
     ImGui::EndDisabled();
+    retarder_card();
     if (!v.automatic) return;
     // A retarder somebody has taken from the automation, and how it is given back; else what the automation goes by.
     for (std::size_t b = 0; b < hump_.brakes.size(); ++b) {

@@ -90,6 +90,7 @@ struct HumpSheetData {
     std::string park;             // where the cuts go: "Чётный с/п"; empty: not known
     std::vector<signalling::HumpCut> cuts;
     signalling::HumpPaper paper;  // its cars, as many as the cuts have; else none is known
+    std::vector<std::pair<std::int32_t, std::string>> went; // by cut: the track it went to, where not its own (HumpView::went)
     friend bool operator==(const HumpSheetData&, const HumpSheetData&) = default;
 };
 [[nodiscard]] SheetDocument hump_sheet(HumpSheet kind, const HumpSheetData& data, const SheetFont& font);

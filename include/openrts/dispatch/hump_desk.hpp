@@ -131,6 +131,7 @@ public:
     // "hump.mode:1|0", "hump.clear", "hump.light:<signal>:slow|normal|fast|back|stop", "hump.consent:<track>:1|0",
     // "hump.pull:<track>:1|0", "hump.stop" (every hump signal that is open), "hump.brake:<number from 1>:1|0",
     // "hump.position:<position>:1|0" (the retarder there a cut is over or comes to), "hump.latch:<number>:1|0",
+    // "hump.manual:<number>:1|0", "hump.off:<number>:1|0" (a retarder's card), "hump.give_back[:<switch>]",
     // "hump.automatic:1|0" (who works the retarders), "hump.press:<number>" (the mouse on one), "hump.uncouple:1|0",
     // "hump.list:take|turn|add|clear|program", "hump.list:track:<row>:<track>", "hump.list:cars:<row>:<cars>",
     // "hump.list:mark:<row>:<text>", "hump.list:roll|marks|note:<car from 1>:<text>", "hump.list:by:cuts|cars",
@@ -152,6 +153,18 @@ private:
     [[nodiscard]] bool raised(std::size_t brake) const;
     [[nodiscard]] bool latched(std::size_t brake) const;
     [[nodiscard]] bool lowered(std::size_t brake) const; // by hand, against the automation
+    // Of both looks (hump_marks.cpp).
+    [[nodiscard]] bool manual(std::size_t brake) const;
+    [[nodiscard]] bool off(std::size_t brake) const;
+    [[nodiscard]] std::string retarder_name(std::size_t brake) const;
+    [[nodiscard]] std::optional<ImU32> worked_by(std::size_t brake) const;
+    std::vector<ImRect> speed_lines(ImDrawList* list, const diagram::Geometry& geometry, const ImRect& rect, float size, const std::function<ImVec2(std::size_t)>& foot) const;
+    static void keep_off(ImRect& tag, const std::vector<ImRect>& lines);
+    void retarder_marks(ImDrawList* list, std::size_t brake, const ImRect& box) const;
+    void switch_marks(ImDrawList* list, const diagram::Geometry& geometry, const ImRect& rect, float size) const;
+    void back_plates(const diagram::Geometry& geometry, const ImRect& rect, const ImRect& warning) const;
+    void retarder_card();
+    void hand_switches();
     [[nodiscard]] int throwing() const; // the hump's switches on their way now
     void find_aims();
     void stop(); // the hump signals that are open
@@ -175,7 +188,7 @@ private:
     bool over(const diagram::Geometry& geometry, const ImRect& rect, bool hovered);
     void lay_tiles();
     diagram::Geometry paint_blocks(ImDrawList* list, const ImRect& rect, const diagram::DrawOptions& options, diagram::Interaction* interaction);
-    void warning_plate(const ImRect& rect); // on the diagram, whichever the look: HumpView::warning
+    ImRect warning_plate(const ImRect& rect); // where it is; an empty one: nothing to say // on the diagram, whichever the look: HumpView::warning
     bool over_blocks(const diagram::Geometry& geometry, const ImRect& rect, bool hovered);
     void shelf_window(const Fonts& fonts);
     void route_shelf(const Fonts& fonts);
@@ -196,6 +209,7 @@ private:
     void cuts_table(float height);
     void cars_table(float height);
     [[nodiscard]] HumpSheetData sheet_data() const;
+    [[nodiscard]] std::string went_to(std::int32_t row) const; // the track a cut of the list went to, not its own; empty: no such
     // A text corrected in a table's cell; true when it has been, `text` is the new one then.
     bool typed_cell(const char* id, std::string& text);
 
@@ -231,6 +245,7 @@ private:
     std::vector<std::string> aimed_;                        // ... and that key's name by retarder, empty at the others
     std::vector<double> beat_;    // when each was last said to be held
     std::optional<std::size_t> pressed_; // held by the mouse
+    std::size_t card_ = 0;               // the retarder whose card is open
 
     SortingList list_;
     std::uint64_t list_train_ = 0;

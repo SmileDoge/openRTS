@@ -26,6 +26,10 @@
 //   circular   the ДНЦ's «Циркуляр» rings here: his call of every ДСП at once.
 //   radio      somebody calls by the radio (a driver; another dispatcher):
 //              one burst for each call.
+//   hump_fast  the hump's console: a cut has left a retarder faster than
+//              it was reckoned for it. Once for each.
+//   hump_back  ... cars on a track of the yard go back up the hump
+//              («Движение назад»). Once for each case.
 //
 // The sounds are synthesized (no recordings): an electric bell with a hammer
 // (one burst) for the approach, a telephone's two gongs for a neighbour, the
@@ -40,6 +44,7 @@
 // the radio: who hears this console by it, net/voice.hpp).
 
 #include <openrts/dispatch/talk.hpp>
+#include <openrts/signalling/hump.hpp>
 #include <openrts/signalling/session.hpp>
 
 #include <cstdint>
@@ -66,7 +71,8 @@ struct Bells {
     bool circular = false;
     bool home = false; // a train has just taken the section right before the entry signal: one burst, of its own sound
     bool radio = false; // a call by the radio has just come: one burst
-    [[nodiscard]] bool any() const noexcept { return approach || neighbour || dnc || circular || home || radio; }
+    bool hump_fast = false, hump_back = false; // on the hump just now (HumpWatch): once each
+    [[nodiscard]] bool any() const noexcept { return approach || neighbour || dnc || circular || home || radio || hump_fast || hump_back; }
     friend bool operator==(const Bells&, const Bells&) = default;
 };
 // The selector's calls that ring at a console now.
@@ -101,8 +107,25 @@ private:
     std::vector<Coming> coming_; // the trains on the approach (kept a few seconds after: a train lost for a moment is the same train)
 };
 
-enum class Bell : std::uint8_t { approach, neighbour, dnc, circular, home, radio };
-inline constexpr std::size_t bell_count = 6;
+// What the ДСПГ is to hear of the hump, each once, as it begins; what is there when their console first sees it is silent.
+class HumpWatch {
+public:
+    struct Rings {
+        bool fast = false, back = false;
+    };
+    // Once a frame; null: this seat has no hump, or nothing is known of it yet.
+    Rings step(const signalling::HumpView* view);
+
+private:
+    bool primed_ = false;
+    std::vector<signalling::HumpView::Speed> fast_;
+    std::vector<std::uint16_t> back_;
+};
+
+enum class Bell : std::uint8_t { approach, neighbour, dnc, circular, home, radio, hump_fast, hump_back };
+inline constexpr std::size_t bell_count = 8;
+// The name of the user's own file for it, without its ending: «hump_back» (arm/src/sound.hpp).
+[[nodiscard]] const char* bell_file(Bell bell) noexcept;
 // One period of a bell, to be looped: mono samples at `rate`, within ±1;
 // it begins and ends in silence.
 [[nodiscard]] std::vector<float> bell_samples(Bell bell, std::uint32_t rate);

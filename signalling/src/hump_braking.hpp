@@ -36,6 +36,7 @@ struct HumpControl::Braking {
         // By Way::brakes: what each is to leave it with; the norm it is let go faster than, m/s, 0: it is not.
         std::vector<HumpRun::Goal> goals;
         std::vector<double> norms;
+        std::vector<HumpRun::Goal> advice; // with the retarders worked by hand: what they would be to leave it with
         HumpRun::Trace trace;
         double after = 0.0; // s till `trace` begins: one still pushed is let go then
         double wall = never; // the cars it is to come to on its track

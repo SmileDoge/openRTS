@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <iterator>
 #include <utility>
 
 namespace openrts::dispatch {
@@ -67,6 +68,41 @@ Bells calls_now(const sg::VoiceState& voice) {
     for (const auto& n : voice.neighbours)
         if (n.incoming && n.call == sg::CallState::ringing) b.neighbour = true;
     return b;
+}
+
+HumpWatch::Rings HumpWatch::step(const sg::HumpView* const view) {
+    Rings rings;
+    if (!view) {
+        primed_ = false;
+        fast_.clear();
+        back_.clear();
+        return rings;
+    }
+    std::vector<sg::HumpView::Speed> fast;
+    std::copy_if(view->speeds.begin(), view->speeds.end(), std::back_inserter(fast), [](const auto& s) { return s.fast; });
+    const auto had = [](const auto& list, const auto& one) { return std::find(list.begin(), list.end(), one) != list.end(); };
+    if (primed_) {
+        rings.fast = std::any_of(fast.begin(), fast.end(), [&](const auto& s) { return !had(fast_, s); });
+        rings.back = std::any_of(view->back.begin(), view->back.end(), [&](const auto t) { return !had(back_, t); });
+    }
+    fast_ = std::move(fast);
+    back_ = view->back;
+    primed_ = true;
+    return rings;
+}
+
+const char* bell_file(const Bell bell) noexcept {
+    switch (bell) {
+    case Bell::approach: return "approach_bell";
+    case Bell::home: return "approach_bell_home";
+    case Bell::neighbour: return "neighbour_call";
+    case Bell::dnc: return "dnc_call";
+    case Bell::circular: return "circular";
+    case Bell::radio: return "radio_call";
+    case Bell::hump_fast: return "hump_fast";
+    case Bell::hump_back: return "hump_back";
+    }
+    return "";
 }
 
 namespace {
@@ -139,6 +175,17 @@ std::vector<float> bell_samples(const Bell bell, const std::uint32_t rate) {
         // The radio's call: the high tone, then the lower one.
         tone(out, rate, 0.05, 0.5, 1400.0, 0.28);
         tone(out, rate, 0.57, 0.4, 900.0, 0.28);
+        break;
+    case Bell::hump_fast:
+        // Short: two quick high beeps.
+        for (int k = 0; k < 2; ++k) tone(out, rate, 0.02 + k * 0.17, 0.11, 1180.0, 0.28);
+        break;
+    case Bell::hump_back:
+        // Nothing else here sounds so: a tone that swings between two, six times.
+        for (int k = 0; k < 6; ++k) {
+            tone(out, rate, 0.02 + k * 0.42, 0.22, 920.0, 0.34);
+            tone(out, rate, 0.02 + k * 0.42 + 0.21, 0.22, 640.0, 0.34);
+        }
         break;
     }
     // The gongs die out before the period's end; what is left is taken to silence, and the peak kept under 1.

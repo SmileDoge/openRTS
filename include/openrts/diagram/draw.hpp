@@ -31,8 +31,11 @@ namespace openrts::diagram {
 
 enum class SwitchPosition : std::uint8_t { plus, minus, moving, no_control, trailed };
 
+// Who throws a hump's switch: its number is of that colour; `lost`: nobody knows how it lies.
+enum class NumberTone : std::uint8_t { usual, by_program, by_hand, lost };
 struct SwitchState {
     SwitchPosition position = SwitchPosition::plus;
+    NumberTone number = NumberTone::usual;
     bool in_route = false; // locked by a route (no sign of its own: the route's band)
     bool blocked = false;  // locked by the ДСП: an empty red square on its point
     bool local = false;    // under local control: a key by its number

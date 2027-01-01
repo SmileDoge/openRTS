@@ -317,6 +317,24 @@ void picture(const std::filesystem::path& folder, const bool keep) {
 }
 #endif
 
+// A cut that has gone to another track: its actual one among its marks; in the cars' sheet in its first car's note.
+void gone_elsewhere() {
+    auto data = data_of({1, 2, 1, 3, 1, 4, 2, 1, 1, 2, 3, 1});
+    data.went = {{1, "28"}, {2, "31"}, {5, "32"}};
+    for (const auto kind : {HumpSheet::cuts, HumpSheet::cars}) {
+        const auto d = dispatch::hump_sheet(kind, data, font());
+        const std::string what = kind == HumpSheet::cuts ? "the sorting list with actual tracks" : "the cars' sheet with actual tracks";
+        layout_of(d, what);
+        for (const auto& [cut, track] : data.went) {
+            const auto words = ui::trf("went to %s (a printed sheet)", track.c_str());
+            std::size_t n = 0;
+            for (const auto& page : d.pages)
+                for (const auto& t : page.texts) n += t.text.starts_with(words) ? 1u : 0u;
+            check(n == 1, what + ": " + words + " " + std::to_string(n) + " times");
+        }
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -334,6 +352,7 @@ int main(int argc, char** argv) {
     short_sheet();
     long_sheet();
     bare_sheets();
+    gone_elsewhere();
     files(folder);
 #ifdef _WIN32
     picture(folder, keep);

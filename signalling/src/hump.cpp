@@ -34,7 +34,7 @@ template <class T> [[nodiscard]] bool has(const std::vector<T>& list, const T& v
     return std::find(list.begin(), list.end(), value) != list.end();
 }
 
-constexpr const char* ask_words[] = {"watch", "mode", "add", "clear", "replace_down", "replace_up", "brake", "latch", "list", "program", "uncouple", "automatic", "lower"};
+constexpr const char* ask_words[] = {"watch", "mode", "add", "clear", "replace_down", "replace_up", "brake", "latch", "list", "program", "uncouple", "automatic", "lower", "give_back", "manual", "off"};
 
 [[nodiscard]] Value cuts_value(const std::vector<HumpCut>& cuts) {
     Value list = canon::array();
@@ -208,6 +208,29 @@ std::string hump_view_text(const HumpView& h, const Infrastructure& in, const bo
     if (!h.exits.empty()) canon::put(v, "exits", numbers(h.exits));
     if (!h.aims.empty()) canon::put(v, "aims", numbers(h.aims));
     if (!h.push.empty()) canon::put(v, "push", numbers(h.push));
+    const auto rows = [&](const char* key, const auto& list, const auto& row_of) {
+        if (list.empty()) return;
+        Value all = canon::array();
+        for (const auto& one : list) {
+            Value row = canon::array();
+            row.items = row_of(one);
+            all.items.push_back(std::move(row));
+        }
+        canon::put(v, key, std::move(all));
+    };
+    rows("speeds", h.speeds, [](const HumpView::Speed& s) {
+        std::vector<Value> row{canon::number(s.brake), canon::number(s.cut), canon::number(s.aim), canon::number(s.now)};
+        if (s.fast) row.push_back(canon::boolean(true));
+        return row;
+    });
+    if (!h.by_hand.empty()) {
+        Value row = canon::array();
+        for (const auto sw : h.by_hand) row.items.push_back(canon::text(in.at(sw).key));
+        canon::put(v, "by_hand", std::move(row));
+    }
+    rows("went", h.went, [](const auto& w) { return std::vector<Value>{canon::number(w.first), canon::text(w.second)}; });
+    if (!h.back.empty()) canon::put(v, "back", numbers(h.back));
+    rows("fouls", h.fouls, [&](const HumpView::Foul& f) { return std::vector<Value>{canon::text(in.at(f.sw).key), canon::number(f.cut), canon::text(f.track)}; });
     if (h.warning.kind != HumpView::Warning::Kind::none) {
         Value row = canon::array();
         row.items = {canon::number(static_cast<int>(h.warning.kind)), canon::number(h.warning.ahead), canon::number(h.warning.behind), canon::text(h.warning.where)};
@@ -270,6 +293,23 @@ std::string hump_view_from(const std::string_view text, const Infrastructure& in
     numbers("exits", h.exits);
     numbers("aims", h.aims);
     numbers("push", h.push);
+    const auto rows = [&](const char* key, const std::size_t least, const auto& read) {
+        if (const Value* list = v.find(key); list && list->is_array())
+            for (const auto& row : list->items)
+                if (row.is_array() && row.items.size() >= least) read(row.items);
+    };
+    const auto count = [](const Value& n) { return static_cast<std::uint32_t>(std::max(0, whole(&n))); };
+    rows("speeds", 4, [&](const std::vector<Value>& r) {
+        h.speeds.push_back({.brake = static_cast<std::uint16_t>(std::min(count(r[0]), 65535u)), .cut = count(r[1]), .aim = std::max(0, whole(&r[2], 10000)), .now = std::max(0, whole(&r[3], 10000)), .fast = r.size() > 4 && canon::flag(&r[4])});
+    });
+    if (const Value* list = v.find("by_hand"); list && list->is_array())
+        for (const auto& key : list->items)
+            if (const auto sw = in.sw(canon::string(&key)); sw != SwitchId::none) h.by_hand.push_back(sw);
+    rows("went", 2, [&](const std::vector<Value>& r) { h.went.emplace_back(whole(&r[0], 1000), short_text(&r[1], 16)); });
+    numbers("back", h.back);
+    rows("fouls", 3, [&](const std::vector<Value>& r) {
+        if (const auto sw = in.sw(canon::string(&r[0])); sw != SwitchId::none) h.fouls.push_back({.sw = sw, .cut = count(r[1]), .track = short_text(&r[2], 16)});
+    });
     if (const Value* row = v.find("warning"); row && row->is_array() && row->items.size() >= 4)
         h.warning = {.kind = static_cast<HumpView::Warning::Kind>(std::clamp(whole(&row->items[0], 4), 0, 4)),
                      .ahead = static_cast<std::uint32_t>(std::max(0, whole(&row->items[1], 1'000'000))),
@@ -348,8 +388,12 @@ void HumpControl::feed() {
 
 void HumpControl::ask(const HumpAsk& a, const Tick now) {
     using W = HumpAsk::What;
-    // The far retarders have no button.
-    if ((a.what == W::brake || a.what == W::latch || a.what == W::lower) && a.brake >= 0 && static_cast<std::size_t>(a.brake) < brakes_.size() && hump().brakes[static_cast<std::size_t>(a.brake)].rest) return;
+    // The far retarders have no button; one switched off answers none.
+    if (a.what == W::brake || a.what == W::latch || a.what == W::lower || a.what == W::manual || a.what == W::off) {
+        if (a.brake < 0 || static_cast<std::size_t>(a.brake) >= brakes_.size()) return;
+        const auto i = static_cast<std::size_t>(a.brake);
+        if (hump().brakes[i].rest || (brakes_[i].off && a.what != W::off && a.what != W::manual)) return;
+    }
     const auto known = [&] {
         if (track(a.track)) return true;
         tell(trf("There is no track %s on this hump", a.track.empty() ? "?" : a.track.c_str()));
@@ -377,6 +421,7 @@ void HumpControl::ask(const HumpAsk& a, const Tick now) {
         view_.queue.clear();
         feeding_ = false;
         front_tries_.clear();
+        give_back(false);
         break;
     case W::replace_down:
         view_.replacing = true;
@@ -467,7 +512,36 @@ void HumpControl::ask(const HumpAsk& a, const Tick now) {
         b.lowered_for = a.on && o != over_.end() ? o->lead : 0;
         break;
     }
+    case W::give_back: {
+        if (a.track.empty()) give_back(true);
+        else std::erase_if(hand_, [&](const Hand& m) { return in_.at(m.sw).number == a.track; });
+        break;
+    }
+    case W::manual: {
+        auto& b = brakes_[static_cast<std::size_t>(a.brake)];
+        if (b.manual == a.on) break;
+        b.manual = a.on;
+        b.works = b.lowered = false;
+        const auto name = retarder_name(static_cast<std::size_t>(a.brake));
+        say(false, a.on ? trf("Work retarder %s by hand", name.c_str()) : trf("Retarder %s works by itself again", name.c_str()));
+        break;
+    }
+    case W::off: {
+        auto& b = brakes_[static_cast<std::size_t>(a.brake)];
+        if (b.off == a.on) break;
+        b.off = a.on;
+        b.works = b.lowered = b.latched = b.held = false;
+        braking_->next_plan = 0;
+        const auto name = retarder_name(static_cast<std::size_t>(a.brake));
+        say(false, a.on ? trf("Retarder %s is switched off", name.c_str()) : trf("Retarder %s is switched on", name.c_str()));
+        break;
+    }
     case W::list:
+        // Where a cut has gone is said of its row as long as that is the same cut, with the same task.
+        std::erase_if(view_.went, [&](const auto& w) {
+            const auto row = static_cast<std::size_t>(w.first);
+            return row >= a.cuts.size() || row >= view_.list.size() || a.cuts[row].cars != view_.list[row].cars || a.cuts[row].track != view_.list[row].track || a.cuts[row].last != view_.list[row].last;
+        });
         view_.list = a.cuts;
         view_.paper = a.paper;
         fed_ = std::min(fed_, view_.list.size());
@@ -480,6 +554,7 @@ void HumpControl::ask(const HumpAsk& a, const Tick now) {
         view_.program = true;
         view_.queue.clear();
         fed_ = std::min(static_cast<std::size_t>(a.row), view_.list.size());
+        std::erase_if(view_.went, [&](const auto& w) { return w.first >= a.row; }); // they are to go again
         feeding_ = true;
         front_tries_.clear();
         feed();
@@ -490,12 +565,13 @@ void HumpControl::ask(const HumpAsk& a, const Tick now) {
 
 void HumpControl::vacate() {
     for (auto& b : brakes_) b.latched = b.held = b.lowered = false; // the automation goes on
+    give_back(false);
     view_.replacing = false;
     view_.uncouple = false;
 }
 
 std::int32_t HumpControl::force(const std::size_t brake) const {
-    if (brake >= brakes_.size() || !brakes_[brake].raised) return 0;
+    if (brake >= brakes_.size() || !brakes_[brake].raised || brakes_[brake].off) return 0;
     const auto& b = brakes_[brake];
     const bool hand = b.latched || (hump().brakes[brake].held && b.held);
     return static_cast<std::int32_t>(std::lround(hump().brakes[brake].force * air_share() * (hand ? 1.0 : b.grade)));
@@ -509,7 +585,7 @@ const Hump::Track* HumpControl::goes_to(const HumpCars::Body& body) const {
         if (has(body.sections, t.section)) return &t;
     if (const auto c = std::find_if(cuts_.begin(), cuts_.end(), [&](const Cut& cut) { return cut.lead == body.lead; }); c != cuts_.end()) return track(c->track);
     if (const auto c = std::find(coming_.begin(), coming_.end(), body.lead); c != coming_.end())
-        if (const auto n = static_cast<std::size_t>(c - coming_.begin()); n < view_.queue.size()) return track(view_.queue[n].track);
+        if (const auto n = static_cast<std::size_t>(c - coming_.begin()); n < queue_to_.size()) return queue_to_[n].to;
     return nullptr;
 }
 
@@ -528,6 +604,69 @@ bool HumpControl::comes_to(const State& state, const HumpCars::Body& body, const
     });
 }
 
+// The switches somebody has thrown by hand.
+void HumpControl::hands(const State& state, const std::vector<SwitchId>& thrown) {
+    const auto& tree = hump().tree;
+    const bool first = lay_.size() != tree.size();
+    lay_.resize(tree.size());
+    for (std::size_t k = 0; k < tree.size(); ++k) {
+        const auto& s = state.switches[ix(tree[k])];
+        const bool other = !first && s.minus != lay_[k] && has(thrown, tree[k]);
+        lay_[k] = s.minus;
+        const bool route = s.locked_by != RouteInstanceId::none || flank_holder(in_, state, tree[k]);
+        // Thrown back it lies as it did before: the program's again.
+        if (std::erase_if(hand_, [&](const Hand& m) { return m.sw == tree[k] && (m.minus != s.minus || route); }) > 0 || !other || route) continue;
+        if (in_.at(tree[k]).trap) continue; // it goes back by itself
+        hand_.push_back({tree[k], s.minus});
+    }
+}
+
+void HumpControl::give_back(const bool all) {
+    std::erase_if(hand_, [&](const Hand& m) {
+        const auto passes = [&](const Hump::Track* to, const std::size_t from) {
+            for (std::size_t k = from; to && k < to->way.size(); ++k)
+                if (to->way[k].sw == m.sw) return true;
+            return false;
+        };
+        if (all) return true;
+        for (std::size_t i = 0; i < std::min(coming_.size(), queue_to_.size()); ++i)
+            if (passes(queue_to_[i].to, 0)) return false;
+        return std::none_of(cuts_.begin(), cuts_.end(), [&](const Cut& c) { return !c.arrived && passes(track(c.track), c.passed); });
+    });
+}
+
+HumpControl::Led HumpControl::led(const State& state, const Hump::Track* to, const std::size_t passed, const bool loose, const std::vector<SwitchId>& taken) const {
+    if (!to) return {};
+    auto from = passed;
+    if (!loose)
+        for (; from < to->way.size(); ++from) {
+            const auto& w = to->way[from];
+            if (state.switches[ix(w.sw)].minus != w.minus && !has(taken, w.sw) && std::any_of(hand_.begin(), hand_.end(), [&](const Hand& m) { return m.sw == w.sw; })) break;
+        }
+    if (from >= to->way.size()) return {to, to->way.size()};
+    for (const auto& t : hump().tracks) {
+        if (t.way.size() < from || !std::equal(t.way.begin(), t.way.begin() + static_cast<std::ptrdiff_t>(from), to->way.begin())) continue;
+        if (std::all_of(t.way.begin() + static_cast<std::ptrdiff_t>(from), t.way.end(), [&](const SwitchSetting& w) { return state.switches[ix(w.sw)].minus == w.minus; })) return {&t, from};
+    }
+    return {to, from};
+}
+
+// One line of a cut that has come to another track than its task's, when it is there.
+void HumpControl::arrive(Cut& c, const Hump::Track& there) {
+    c.arrived = true;
+    c.track = there.number;
+    c.passed = there.way.size();
+    const bool elsewhere = !c.task.empty() && c.task != there.number;
+    if (c.row >= 0) {
+        std::erase_if(view_.went, [&](const auto& w) { return w.first == c.row; });
+        if (elsewhere) view_.went.emplace_back(c.row, there.number);
+    }
+    if (!elsewhere) return;
+    auto text = trf("Cut %u has gone to track %s instead of track %s", static_cast<unsigned>(c.number), there.number.c_str(), c.task.c_str());
+    if (!c.why.empty()) text += ": " + c.why;
+    say(!c.by_hand, std::move(text)); // what the ДСПГ has done by hand is no alarm
+}
+
 // Where the cuts are, the new ones, those that have come to their tracks.
 void HumpControl::follow(const State& state, const HumpCars& cars) {
     const auto& h = hump();
@@ -539,15 +678,27 @@ void HumpControl::follow(const State& state, const HumpCars& cars) {
         const auto it = std::find_if(cars.bodies.begin(), cars.bodies.end(), [&](const HumpCars::Body& b) { return b.lead == lead; });
         return it != cars.bodies.end() ? &*it : nullptr;
     };
-    const auto name = [](const Cut& c) { return c.track.empty() ? std::string(tr("(no track)")) : c.track; };
+    std::vector<SwitchId> taken; // by the cuts before: a switch thrown by hand is so for the first that comes to it
+    const auto take = [&](const Hump::Track* to, const std::size_t from) {
+        for (std::size_t k = from; to && k < to->way.size(); ++k) taken.push_back(to->way[k].sw);
+    };
+    // Where it goes now.
+    const auto lead = [&](Cut& c) {
+        const auto way = led(state, track(c.loose ? c.track : c.to), c.passed, c.loose, taken);
+        if (!way.to) return;
+        c.track = way.to->number;
+        c.own = way.own;
+    };
     for (std::size_t i = 0; i < cuts_.size();) {
         auto& c = cuts_[i];
         const auto* body = body_of(c.lead);
         const auto drop = [&] { cuts_.erase(cuts_.begin() + static_cast<std::ptrdiff_t>(i)); };
         if (!body) {
             // Its first car is behind another one now: it has run up to standing cars and coupled to them.
-            if (!c.arrived && c.passed < (track(c.track) ? track(c.track)->way.size() : 0))
-                say(true, trf("The cut to track %s has run into the cars before it on the hump", name(c).c_str()));
+            if (const auto* to = track(c.track); !c.arrived) {
+                if (to && c.passed >= to->way.size()) arrive(c, *to);
+                else if (to) say(true, trf("Cut %u to track %s has run into the cars before it on the hump", static_cast<unsigned>(c.number), c.track.c_str()));
+            }
             drop();
             continue;
         }
@@ -556,24 +707,19 @@ void HumpControl::follow(const State& state, const HumpCars& cars) {
             const Hump::Track* there = nullptr;
             for (const auto& t : h.tracks)
                 if (on(t.section)) there = &t;
-            if (there) {
-                c.arrived = true;
-                if (const auto& meant = c.meant.empty() ? c.track : c.meant; !meant.empty() && meant != there->number)
-                    say(true, trf("The cut to track %s has gone to track %s", meant.c_str(), there->number.c_str()));
-                c.track = there->number;
-                c.passed = there->way.size();
-            }
+            if (there) arrive(c, *there);
         }
         const bool on_hump = std::any_of(body->sections.begin(), body->sections.end(), [&](const SectionId sec) { return on_tree(sec); });
         if (!on_hump) {
             if (!c.arrived && c.passed == 0) {
                 // Drawn back to the approach track: its task is the next one again.
-                if (!c.track.empty() && view_.queue.size() < hump_program_most) view_.queue.insert(view_.queue.begin(), {c.meant.empty() ? c.track : c.meant, c.row});
+                if (const auto& task = c.task.empty() ? c.track : c.task; !task.empty() && view_.queue.size() < hump_program_most) view_.queue.insert(view_.queue.begin(), {task, c.row});
                 if (view_.gone > 0) --view_.gone;
             }
             drop();
             continue;
         }
+        if (!c.arrived) lead(c);
         // The switches its first car has come onto.
         while (!c.arrived) {
             const auto* to = track(c.track);
@@ -583,11 +729,15 @@ void HumpControl::follow(const State& state, const HumpCars& cars) {
             const auto& s = state.switches[ix(w.sw)];
             if (s.position == Position::moving || s.position == Position::lost) break; // how it lies is seen in a moment
             if (s.position == (w.minus ? Position::minus : Position::plus)) {
+                const bool by_hand = std::erase_if(hand_, [&](const Hand& m) { return m.sw == w.sw; }) > 0;
+                if (by_hand && !c.loose && c.passed == c.own) {
+                    c.loose = c.by_hand = true;
+                    c.why = trf("switch %s is thrown by hand (why a cut went so)", in_.at(w.sw).number.c_str());
+                }
                 ++c.passed;
                 continue;
             }
             // It lies the other way: the cut follows the last one that has gone so, or goes as the switches lie.
-            const auto meant = c.meant.empty() ? c.track : c.meant;
             const Cut* ahead = nullptr;
             std::size_t place = 0;
             for (std::size_t k = 0; k < i; ++k) {
@@ -599,18 +749,30 @@ void HumpControl::follow(const State& state, const HumpCars& cars) {
                         place = n;
                     }
             }
-            c.stray = true;
-            c.meant = meant;
+            const auto& number = in_.at(w.sw).number;
+            c.by_hand = false;
             if (ahead) {
-                say(true, trf("The cut to track %s has caught up with the one to track %s at switch %s and follows it", meant.c_str(), name(*ahead).c_str(), in_.at(w.sw).number.c_str()));
+                tell(trf("Cut %u has caught up with cut %u at switch %s and follows it", static_cast<unsigned>(c.number), static_cast<unsigned>(ahead->number), number.c_str()));
+                c.why = trf("it has caught up with cut %u at switch %s (why a cut went so)", static_cast<unsigned>(ahead->number), number.c_str());
                 c.track = ahead->track;
+                c.to = ahead->to;
+                c.loose = ahead->loose;
                 c.passed = place + 1;
             } else {
-                say(true, trf("The cut to track %s has gone the wrong way at switch %s", meant.c_str(), in_.at(w.sw).number.c_str()));
-                c.track.clear();
-                c.passed = 0;
+                tell(trf("Cut %u has gone the wrong way at switch %s", static_cast<unsigned>(c.number), number.c_str()));
+                c.why = trf("switch %s lay the other way (why a cut went so)", number.c_str());
+                c.loose = true;
+                const auto other = std::find_if(h.tracks.begin(), h.tracks.end(), [&](const Hump::Track& t) {
+                    return t.way.size() > c.passed && std::equal(t.way.begin(), t.way.begin() + static_cast<std::ptrdiff_t>(c.passed), to->way.begin()) && t.way[c.passed] == SwitchSetting{w.sw, !w.minus};
+                });
+                if (other != h.tracks.end()) c.track = other->number, ++c.passed;
+                else c.track.clear(), c.passed = 0;
             }
+            lead(c);
         }
+        if (!c.arrived) take(track(c.track), c.passed);
+        // One with no task takes what was thrown by hand as it is, too.
+        if (c.track.empty()) std::erase_if(hand_, [&](const Hand& m) { return on(in_.at(m.sw).section); });
         // A cut that stands on the switches: the next one runs into it. One still coupled to a locomotive may stand there.
         c.stands = body->standing && !body->engine ? c.stands + 1 : 0;
         if (c.stands == 0) c.alarmed = false;
@@ -620,8 +782,8 @@ void HumpControl::follow(const State& state, const HumpCars& cars) {
         }
         ++i;
     }
-    std::erase_if(coming_, [&](const std::uint64_t lead) {
-        const auto* body = body_of(lead);
+    std::erase_if(coming_, [&](const std::uint64_t first) {
+        const auto* body = body_of(first);
         return !body || body->engine;
     });
     for (const auto& a : h.approaches) {
@@ -644,7 +806,7 @@ void HumpControl::follow(const State& state, const HumpCars& cars) {
             c.lead = body.lead;
             c.number = ++view_.gone;
             if (!view_.queue.empty()) {
-                c.track = view_.queue.front().track;
+                c.track = c.task = c.to = view_.queue.front().track;
                 c.row = view_.queue.front().row;
                 view_.queue.erase(view_.queue.begin());
                 feed();
@@ -652,32 +814,42 @@ void HumpControl::follow(const State& state, const HumpCars& cars) {
             } else {
                 say(true, tr("A cut has gone with no track in the program: it goes as the switches lie"));
             }
+            lead(c);
+            take(track(c.track), 0);
             ++shifts_;
             zero_until_ = state.tick + zero_ticks;
             front_tries_.clear();
             cuts_.push_back(std::move(c));
         }
+    queue_to_.clear();
+    for (std::size_t i = 0; i < std::min(view_.queue.size(), coming_.size() + 2); ++i) {
+        queue_to_.push_back(led(state, track(view_.queue[i].track), 0, false, taken));
+        take(queue_to_.back().to, 0);
+    }
     view_.cuts.clear();
     for (const auto& c : cuts_) {
         const auto* body = body_of(c.lead);
         if (!body) continue;
-        view_.cuts.push_back({.number = c.number, .track = c.track, .meant = c.meant != c.track ? c.meant : std::string(), .row = c.row, .at = body->sections.front(), .cars = body->cars,
+        view_.cuts.push_back({.number = c.number, .track = c.track, .meant = c.task != c.track ? c.task : std::string(), .row = c.row, .at = body->sections.front(), .cars = body->cars,
                               .speed_kmh = body->speed_kmh, .standing = c.stands >= stood_ticks});
     }
+    view_.by_hand.clear();
+    for (const auto& m : hand_) view_.by_hand.push_back(m.sw);
 }
 
 // Each switch before the cut that comes to it first: the whole way of a cut at once, as far as no cut before it still
-// has to pass a switch of it.
+// has to pass a switch of it. From the switch on that the ДСПГ has thrown against it, or behind which it has gone off its
+// way, they are left as they lie: for the cuts behind it too, till it has passed.
 void HumpControl::switches(const State& state, const bool lit, Step& out) {
     std::vector<SwitchId> claimed;
-    const auto claim = [&](const Hump::Track& to, const std::size_t from, Tries& tries) {
-        for (std::size_t k = from; k < to.way.size(); ++k) {
-            const auto& w = to.way[k];
+    const auto claim = [&](const Led& way, const std::size_t from, Tries& tries) {
+        for (std::size_t k = from; way.to && k < way.to->way.size(); ++k) {
+            const auto& w = way.to->way[k];
             const auto sec = in_.at(w.sw).section;
             if (has(claimed, w.sw)) continue;
             claimed.push_back(w.sw);
             const auto& s = state.switches[ix(w.sw)];
-            if (s.minus == w.minus || s.position == Position::moving || s.position == Position::lost || s.blocked || s.local) continue;
+            if (k >= way.own || s.minus == w.minus || s.position == Position::moving || s.position == Position::lost || s.blocked || s.local) continue;
             const auto& at = state.sections[ix(sec)];
             if (at.occupancy != Occupancy::free || at.locked_by != RouteInstanceId::none || s.locked_by != RouteInstanceId::none || flank_holder(in_, state, w.sw)) continue;
             auto tried = std::find_if(tries.begin(), tries.end(), [&](const auto& t) { return t.first == w.sw; });
@@ -691,10 +863,9 @@ void HumpControl::switches(const State& state, const bool lit, Step& out) {
     for (auto& c : cuts_) {
         if (c.arrived) continue;
         if (c.passed == 0) before_head = true;
-        if (const auto* to = track(c.track)) claim(*to, c.passed, c.tries);
+        claim({track(c.track), c.own}, c.passed, c.tries);
     }
-    if ((lit || !coming_.empty()) && !before_head && !view_.queue.empty())
-        if (const auto* to = track(view_.queue.front().track)) claim(*to, 0, front_tries_);
+    if ((lit || !coming_.empty()) && !before_head && !queue_to_.empty()) claim(queue_to_.front(), 0, front_tries_);
 }
 
 void HumpControl::brakes(const State& state, const HumpCars& cars, Step& out) {
@@ -703,11 +874,11 @@ void HumpControl::brakes(const State& state, const HumpCars& cars, Step& out) {
     for (std::size_t i = 0; i < brakes_.size(); ++i) {
         auto& b = brakes_[i];
         if (h.brakes[i].held && b.held && state.tick > b.beat + beat_ticks) b.held = false;
-        const bool raised = b.latched || (h.brakes[i].held && b.held) || b.works;
+        const bool raised = !b.off && (b.latched || (h.brakes[i].held && b.held) || b.works);
         if (raised && !b.raised) air_ = std::max(0.0, air_ - static_cast<double>(h.air.lift) * static_cast<double>(h.brakes[i].retarders.size()));
         b.raised = raised;
         view_.brakes[i] = static_cast<std::uint8_t>((view_.brakes[i] & HumpView::under) | (raised ? HumpView::raised : 0) | (b.latched ? HumpView::stays : 0) | (b.works ? HumpView::works : 0) |
-                                                    (b.lowered ? HumpView::lowered : 0));
+                                                    (b.lowered ? HumpView::lowered : 0) | (b.manual ? HumpView::manual : 0) | (b.off ? HumpView::off : 0));
     }
     if (air_ <= h.air.starts) view_.compressor = true;
     if (view_.compressor) air_ += static_cast<double>(h.air.refill) / 10.0;
@@ -765,8 +936,9 @@ std::vector<std::size_t> hump_aim(const Hump& hump, const HumpView& view, const 
     return under.empty() ? next : under;
 }
 
-HumpControl::Step HumpControl::step(const State& state, const HumpCars& cars) {
+HumpControl::Step HumpControl::step(const State& state, const HumpCars& cars, const std::vector<SwitchId>& thrown) {
     Step out;
+    hands(state, thrown);
     follow(state, cars);
     const auto& h = hump();
     const Hump::Approach* open = nullptr;
@@ -775,6 +947,7 @@ HumpControl::Step HumpControl::step(const State& state, const HumpCars& cars) {
     switches(state, open != nullptr, out);
     brakes(state, cars, out);
     aim(state, cars);
+    watch(state, cars);
     view_.zero = state.tick < zero_until_;
     if (cars.on_track.size() == view_.on_track.size()) view_.on_track = cars.on_track;
     if (cars.metres.size() == view_.metres.size()) view_.metres = cars.metres;

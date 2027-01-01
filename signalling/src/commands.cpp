@@ -1125,6 +1125,7 @@ void World::Impl::execute(const Command& command, Reply& reply) {
                 const auto& def = in.at(c.sw);
                 start_throw(c.sw, c.minus);
                 if (def.pair != SwitchId::none) start_throw(def.pair, c.minus);
+                if (command.actor.user != 0) out->thrown.push_back(c.sw);
                 const auto numbers = def.pair == SwitchId::none ? def.number : def.number + "/" + in.at(def.pair).number;
                 if (c.auxiliary)
                     say(JournalKind::responsible, def.station,

@@ -443,6 +443,8 @@ SheetDocument hump_sheet(const HumpSheet kind, const HumpSheetData& data, const 
         at += n;
         Block block;
         block.cut = i;
+        const auto gone = std::find_if(data.went.begin(), data.went.end(), [&](const auto& w) { return w.first == static_cast<std::int32_t>(i); });
+        const auto went = gone == data.went.end() ? std::string() : trf("went to %s (a printed sheet)", gone->second.c_str());
         if (kind == HumpSheet::cuts) {
             const auto marks = c.mark ? *c.mark : joined_marks(own);
             // Of cars for several stations: each of them.
@@ -464,7 +466,7 @@ SheetDocument hump_sheet(const HumpSheet kind, const HumpSheetData& data, const 
                     }
             }
             block.rows.push_back({{one(std::to_string(i + 1)), one(c.track), one(std::to_string(c.cars)), one(car_text(own.empty() ? c.last : own.back().number, page.cell(3), size, font)),
-                                   one(tonnes(c.weight_t)), one(whole_cars(c.length)), std::move(goes), wrapped(marks, 7, 3)}});
+                                   one(tonnes(c.weight_t)), one(whole_cars(c.length)), std::move(goes), wrapped(went.empty() || marks.empty() ? went + marks : went + " " + marks, 7, 3)}});
         } else {
             for (std::size_t k = 0; k < n; ++k) {
                 Row row;
@@ -488,6 +490,11 @@ SheetDocument hump_sheet(const HumpSheet kind, const HumpSheetData& data, const 
                     row.cells[12] = wrapped(car.consignee, 12, 1);
                     row.cells[13] = wrapped(car.marks, 13, 3);
                     row.cells[14] = wrapped(car.note, 14, car.note == car.cargo ? 1 : 2); // the cargo's name is no reason for a second line
+                }
+                if (k == 0 && !went.empty()) { // before what is written of its first car
+                    auto note = one(went);
+                    note.insert(note.end(), row.cells[14].begin(), row.cells[14].end());
+                    row.cells[14] = std::move(note);
                 }
                 block.rows.push_back(std::move(row));
             }

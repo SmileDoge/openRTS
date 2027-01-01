@@ -7,6 +7,7 @@
 #include "sound.hpp"
 
 #include <openrts/audio/audio_engine.hpp>
+#include <openrts/audio/sound_bank.hpp>
 #include <openrts/audio/voice.hpp>
 #include <openrts/audio/voice_playout.hpp>
 #include <openrts/ui/text.hpp>
@@ -14,7 +15,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <fstream>
 #include <iostream>
+#include <iterator>
 #include <numbers>
 
 namespace openrts::arm {
@@ -29,7 +32,18 @@ constexpr std::size_t talk_preroll = audio::voice_frame * 3; // a talk starts wi
 constexpr std::size_t talks_most = 8;                        // talks mixed at once: the radio's (five at most, net/voice.hpp) and the selector's
 constexpr double talk_hold = 0.2;                            // s the microphone goes on after the button
 
-std::shared_ptr<const audio::AudioClip> clip_of(const dispatch::Bell bell) {
+std::shared_ptr<const audio::AudioClip> clip_of(const dispatch::Bell bell, const std::filesystem::path& own) {
+    for (const char* ending : {".wav", ".ogg", ".mp3", ".flac"}) {
+        if (own.empty()) break;
+        const auto file = own / (std::string(dispatch::bell_file(bell)) + ending);
+        std::ifstream in(file, std::ios::binary);
+        if (!in) continue;
+        const std::string bytes{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+        std::string error;
+        if (auto clip = audio::decode_clip(bytes, &error)) return clip;
+        const auto name = file.u8string();
+        std::cout << trf("%s is not played: %s", std::string(name.begin(), name.end()).c_str(), error.c_str()) << std::endl;
+    }
     auto clip = std::make_shared<audio::AudioClip>();
     clip->samples = dispatch::bell_samples(bell, rate);
     clip->channels = 1;
@@ -78,7 +92,7 @@ struct DeviceSound::Voice {
     float level = 0.0f;
 };
 
-DeviceSound::DeviceSound(const bool wanted, const bool device) : wanted_(wanted), real_(device), voice_(std::make_unique<Voice>()) {
+DeviceSound::DeviceSound(const bool wanted, const bool device, const std::filesystem::path& own) : wanted_(wanted), real_(device), voice_(std::make_unique<Voice>()) {
     if (!wanted_) return;
     // NOLINTNEXTLINE(concurrency-mt-unsafe): read once, at the start
     if (std::getenv("OPENRTS_VOICE_TONE")) test_tone(true);
@@ -88,8 +102,7 @@ DeviceSound::DeviceSound(const bool wanted, const bool device) : wanted_(wanted)
     options.max_held_voices = 16;
     engine_ = std::make_unique<audio::AudioEngine>(options);
     if (!engine_->ok()) return;
-    clips_ = {clip_of(dispatch::Bell::approach), clip_of(dispatch::Bell::neighbour), clip_of(dispatch::Bell::dnc), clip_of(dispatch::Bell::circular),
-              clip_of(dispatch::Bell::home), clip_of(dispatch::Bell::radio)};
+    for (std::size_t b = 0; b < clips_.size(); ++b) clips_[b] = clip_of(static_cast<dispatch::Bell>(b), own);
 }
 
 DeviceSound::~DeviceSound() = default;
@@ -109,7 +122,7 @@ std::string DeviceSound::note() const {
 
 void DeviceSound::play(const dispatch::Bells& bells, const dispatch::SoundSettings& settings) {
     if (!device()) return;
-    // The approach's two bells: one burst for a train that has come, played to its end.
+    // The approach's two bells and the hump's: one burst for a train that has come, played to its end.
     const bool heard = settings.on && settings.volume > 0.0f;
     const auto once = [&](const dispatch::Bell bell, const bool came) {
         const auto b = static_cast<std::size_t>(bell);
@@ -127,6 +140,8 @@ void DeviceSound::play(const dispatch::Bells& bells, const dispatch::SoundSettin
     once(dispatch::Bell::approach, bells.approach);
     once(dispatch::Bell::home, bells.home);
     once(dispatch::Bell::radio, bells.radio);
+    once(dispatch::Bell::hump_fast, bells.hump_fast);
+    once(dispatch::Bell::hump_back, bells.hump_back);
     // The selector's calls: each rings while it is there.
     for (const auto& [bell, ring] : {std::pair{dispatch::Bell::neighbour, bells.neighbour}, std::pair{dispatch::Bell::dnc, bells.dnc},
                                      std::pair{dispatch::Bell::circular, bells.circular}}) {

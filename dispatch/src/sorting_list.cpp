@@ -377,7 +377,11 @@ void HumpDesk::cuts_table(const float height) {
             if (on != v.cuts.end()) ImGui::TextUnformatted(on->standing ? tr("has stopped (a cut)") : tr("rolls (a cut)"));
             else if (queued == v.queue.begin() && queued != v.queue.end()) ImGui::TextUnformatted(tr("the next one (a cut)"));
             else if (queued != v.queue.end()) ImGui::TextUnformatted(tr("in the program (a cut)"));
-            else if (past) ImGui::TextDisabled("%s", tr("gone (a cut)"));
+            else if (const auto went = went_to(n); !went.empty()) {
+                ImGui::PushStyleColor(ImGuiCol_Text, tone_colour(Tone::error));
+                ui::wrapped_text(trf("went to %s (a cut)", went.c_str()).c_str());
+                ImGui::PopStyleColor();
+            } else if (past) ImGui::TextDisabled("%s", tr("gone (a cut)"));
             ImGui::TableNextColumn();
             if (ImGui::Button(list_.cars_known() ? tr("Merge up") : tr("Remove (a cut)"), {-FLT_MIN, 0.0f})) gone = i;
             ImGui::PopID();
@@ -409,7 +413,7 @@ void HumpDesk::cars_table(const float height) {
     if (!ImGui::BeginTable("##cars", 11, table_flags, {0.0f, height})) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn(tr("Cut (a car's column)"), ImGuiTableColumnFlags_WidthFixed, 52.0f);
-    ImGui::TableSetupColumn(tr("Track (a sorting list)"), ImGuiTableColumnFlags_WidthFixed, 44.0f);
+    ImGui::TableSetupColumn(tr("Track (a sorting list)"), ImGuiTableColumnFlags_WidthFixed, 64.0f);
     ImGui::TableSetupColumn(tr("No. (a cut)"), ImGuiTableColumnFlags_WidthFixed, 30.0f);
     ImGui::TableSetupColumn(tr("Car (a sorting list)"), ImGuiTableColumnFlags_WidthFixed, 170.0f);
     ImGui::TableSetupColumn(tr("Weight, t (a sorting list)"), ImGuiTableColumnFlags_WidthFixed, 54.0f);
@@ -438,7 +442,10 @@ void HumpDesk::cars_table(const float height) {
             if (i % 2 != 0) ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, ImGui::GetColorU32(ImGuiCol_TableRowBgAlt, 2.0f));
             else ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, ImGui::GetColorU32(ImGuiCol_TableRowBg));
             cell_text(k == 0 ? std::to_string(i + 1) : std::string());
-            cell_text(k == 0 ? cut.track : std::string());
+            const auto went = k == 0 ? went_to(static_cast<std::int32_t>(i)) : std::string();
+            if (!went.empty()) ImGui::PushStyleColor(ImGuiCol_Text, tone_colour(Tone::error));
+            cell_text(k != 0 ? std::string() : went.empty() ? cut.track : cut.track + " → " + went);
+            if (!went.empty()) ImGui::PopStyleColor();
             cell_text(std::to_string(k + 1));
             cell_text(c.number);
             cell_text(c.weight_kg > 0 ? kilograms(c.weight_kg) : std::string("—"));
@@ -462,8 +469,14 @@ void HumpDesk::cars_table(const float height) {
     }
 }
 
+std::string HumpDesk::went_to(const std::int32_t row) const {
+    for (const auto& [at, track] : seen().went)
+        if (at == row) return track;
+    return {};
+}
+
 HumpSheetData HumpDesk::sheet_data() const {
-    return {.station = client_.infra().at(hump_.station).name, .code = seen().code, .park = {}, .cuts = list_.cuts(), .paper = list_.paper()};
+    return {.station = client_.infra().at(hump_.station).name, .code = seen().code, .park = {}, .cuts = list_.cuts(), .paper = list_.paper(), .went = seen().went};
 }
 
 void HumpDesk::list_window(const Fonts& fonts) {

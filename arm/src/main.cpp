@@ -311,7 +311,7 @@ int run(const Options& o) {
             }
             options.connector = [](const dispatch::ServerAsk& ask) -> std::unique_ptr<dispatch::ServerConnection> { return std::make_unique<arm::ServerLink>(ask); };
             // A capture (an automatic run) opens no sound device: its bells ring into a mixer nobody hears.
-            bells = std::make_unique<arm::DeviceSound>(o.sound, o.capture.empty());
+            bells = std::make_unique<arm::DeviceSound>(o.sound, o.capture.empty(), options.layouts.empty() ? options.layouts : options.layouts / "sounds");
             options.sound = bells.get();
             {
                 std::error_code ignored;

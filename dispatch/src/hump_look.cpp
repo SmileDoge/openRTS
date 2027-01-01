@@ -33,6 +33,12 @@ constexpr std::pair<ImGuiCol, ImU32> plate_colours[] = {
     {ImGuiCol_TableBorderLight, tile_dark},
     {ImGuiCol_TableRowBg, IM_COL32(241, 234, 216, 255)},
     {ImGuiCol_TableRowBgAlt, IM_COL32(234, 225, 204, 255)},
+    {ImGuiCol_FrameBg, IM_COL32(248, 249, 244, 255)},
+    {ImGuiCol_FrameBgHovered, IM_COL32(255, 255, 255, 255)},
+    {ImGuiCol_FrameBgActive, IM_COL32(255, 255, 255, 255)},
+    {ImGuiCol_PopupBg, IM_COL32(241, 234, 216, 255)},
+    {ImGuiCol_Button, IM_COL32(213, 200, 170, 255)},
+    {ImGuiCol_ButtonHovered, IM_COL32(222, 211, 186, 255)},
     {ImGuiCol_ScrollbarBg, tile_beside},
     {ImGuiCol_ScrollbarGrab, IM_COL32(150, 134, 104, 255)},
     {ImGuiCol_ScrollbarGrabHovered, IM_COL32(128, 112, 84, 255)},
@@ -57,6 +63,19 @@ Plates::~Plates() {
     --plates;
 }
 bool on_plates() noexcept { return plates > 0; }
+
+bool lit_button(const char* label, const bool lit, const ImU32 colour, const ImVec2 size) {
+    if (on_plates()) return key(label, lit, colour, size);
+    const ImU32 ground = ImGui::GetColorU32(ImGuiCol_WindowBg);
+    if (lit) {
+        ImGui::PushStyleColor(ImGuiCol_Button, diagram::mix(colour, ground, 0.35f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, diagram::mix(colour, ground, 0.25f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, diagram::mix(colour, ground, 0.15f));
+    }
+    const bool pressed = ImGui::Button(label, size);
+    if (lit) ImGui::PopStyleColor(3);
+    return pressed;
+}
 
 ImU32 tone_ink(const Tone tone) { return on_plates() ? diagram::mix(tone_colour(tone), IM_COL32(0, 0, 0, 255), 0.45f) : tone_colour(tone); }
 

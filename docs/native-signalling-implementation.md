@@ -1501,6 +1501,22 @@ comes onto the gate takes the first; «00» is shown for half a second and the
 next moves up. Its switches are thrown as soon as the cuts before are past
 them. A cut that catches up with the one ahead (нагон) follows it, and that is
 told; so is one that has stopped on the switches or gone with no track.
+- **Another track than its own**: one line, when the cut is there, and why:
+  «Отцеп 4 ушёл на путь 28, вместо пути 29: нагнал отцеп 3 у стрелки 168»
+  (`HumpControl::arrive`). The sorting list has the actual track by its row
+  (`HumpView::went`), the printed sheets too: among the cut's marks, and in the
+  note of its first car. It is forgotten when the row changes or goes into the
+  program again.
+- **A switch thrown by hand** by the ДСПГ is not for the program until one cut
+  has passed it (`HumpView::by_hand`). That cut goes as the switch lies, and the
+  switches behind it lie as they lie: the program throws none of them for it. The
+  retarders brake it for the track it goes to now. The next cut has the switch by
+  the program again. Thrown back by hand, it is the program's at once. One no cut
+  has come to stays by hand, in a line of «Маршрут» with «Вернуть программе»
+  beside it; «Сброс программы» gives back those no cut under way is to pass. Under
+  a cut it is not thrown, as before. «Заблокировать» is another thing and holds
+  for every cut. Only a throw from a console counts
+  (`TickOutput::thrown`): not the game's, a route's or the server's own.
 - **«М» and «П»**: one cut or the program. **«Замена»**: a track typed while it
   is held takes the place of the first one's (in its row of the sorting list
   too); with nothing typed the first is taken out; pressed while «00» is
@@ -1580,6 +1596,44 @@ where it should, as fast as it should, and when it is at every switch.
 - *The console* has the exit speeds in one line: what is reckoned for the cut
   that comes to a position next, the norm beside it where it is let go faster;
   with none coming the norm, or «по сцепке».
+- *Over a position a cut is on* both looks have a line: what it is to leave with
+  (cyan) and its speed now (white) (`HumpView::speeds`); with nobody there, no
+  line. It is told every 0.3 s: on Uspensk some 4 messages and 4 KB a second
+  while cuts roll, a tenth more than without it. With
+  «Торможение: вручную» the first of them is an advice. One that has left more
+  than 1 km/h faster has its speed on red for 3 s more, and a short sound.
+
+**A retarder the automation cannot work** is outlined in red, «Замедлителем 31
+управлять вручную», and lies until the ДСПГ raises it; the others go on by
+themselves (`HumpView::manual`). There are three ways to that, none by chance:
+- the game does not do what the retarder is told (`HumpControl::no_answer`);
+- a cut has left it too fast, and the raised retarder has taken under 35 % of
+  what it should have (`HumpControl::leaves`): the slope and the rolling
+  resistance are reckoned with. Low air is not that: the force is less then, and
+  so is what it should take;
+- by hand, to train: the button «Управлять вручную» of the retarder's card in
+  «Роспуск», or `signalling retarder <station> <track> [<position>]
+  hand|auto|off|on` in the server's console.
+
+«Выключен» is the same card's: a lilac cross, the retarder does not rise
+whatever is asked, and the speeds are reckoned without it. Both stay until
+they are taken back.
+
+**Moving back** («Движение назад»): cars on a track of the yard that go up to the
+hump, by themselves or with a locomotive, as far as the 3rd position and on
+(`HumpControl::watch`). Large and red over the field «Внимание! Движение назад с
+пути 20», where it covers the least of the tracks; one line in the journal and
+one sound for each case. It begins when the cars have gone 2 m up from the
+farthest they have been, at 0.3 m/s or more: the swing of the couplers is less.
+It ends when they have not moved so for 3 s.
+
+**«ГАБ»**: cars have stood for 2 s past a switch with their end where a cut by its
+other way would touch them. That is known by the tracks' own shape on the ground:
+from the points to where the axes are as far apart as at a fouling post
+(`HumpGround::Way::clear`; on Uspensk 29 to 33 m past the points). A red «ГАБ» is by the
+switch. If a cut under way or one of the next two is to go by that other way, the
+ДСПГ is warned with its number and its track before it is let go. The signal and
+the program stay as they are: whether to stop is the ДСПГ's to decide.
 
 **The far retarders** work by themselves, with «Торможение: вручную» too: they
 stop the cut that comes to its place on them and hold the cars that stand there.
@@ -1658,6 +1712,13 @@ unevenly: each retarder's own over its sign (`HumpDiagram::scales`, `drawn`,
 lengths in figures are the real ones. From a server that does not tell the
 places the metres are even, as before. `openrts-signalling --humps` prints them.
 
+*The colours* of the work on both looks. A released retarder is white (steel in
+the block look) while the automation works it, green while a hand does; a raised
+one amber; one to be worked by hand has a red outline, one switched off a lilac
+cross. The numbers of the hump's switches are cyan while the program throws them,
+green where the ДСПГ has (in the block look black, and white on green). A switch
+with no control has a red ring, and its number is red.
+
 **The block look** of the same console («Вид: схема / блочный» over the
 diagram; remembered, the diagram by default) stands for a console built of
 equal cells (`dispatch/hump_blocks.hpp`): the diagram's own places put on whole
@@ -1726,7 +1787,9 @@ tab, the «сортировочный листок» (a row a cut) and the «н�
 
 **The wire**: the lights and the consents are the interlocking's commands. The
 program, the retarders and the list go inside the message 79 (`HumpAsk`,
-`HumpView`), to the hump's console only. Level 14.
+`HumpView`), to the hump's console only. Level 14. The words of 2027-01-01
+(`speeds`, `by_hand`, `went`, `back`, `fouls`; `give_back`, `manual`, `off`) are
+left out while there is nothing to say; an older console or server skips them.
 
 Checks: `openrts.signalling_hump` (a made-up yard), `openrts.dispatch_hump`
 (its diagram, the list), `openrts.dispatch_hump_sheets` (both sheets with
@@ -2727,7 +2790,7 @@ because retrofitting it means finding every place that assumed one screen:
     disabled, reconnecting.
 
 **The bells** (built 2026-12-18; testers: «the АРМ is silent»). The
-program rings five bells (`dispatch/sounds.hpp`: when each rings and
+program rings seven bells (`dispatch/sounds.hpp`: when each rings and
 what it sounds like; `arm/src/sound.cpp`: the device, through
 `openrts_audio`, which is miniaudio and nothing of the renderer):
 
@@ -2750,10 +2813,17 @@ what it sounds like; `arm/src/sound.cpp`: the device, through
   selector's tone call, two tones twice;
 - *the ДНЦ's circular* (his call of every ДСП at once): three rising
   tones, each longer than a call's, while it rings. The console is told
-  that the call is the circular (`VoiceChannel::circular`).
+  that the call is the circular (`VoiceChannel::circular`);
+- *too fast from a retarder* (2027-01-01), on the hump's console: two quick
+  high beeps, once a cut and position;
+- *moving back* (2027-01-01), on the hump's console: a tone that
+  swings between two, six times, once a case.
 
 All of them are synthesized by the program: there are no recordings in
-them. «Вид» has «Звук: включён / выключен» (the state is in the line
+them. One's own clip takes the place of any: a file with the bell's name in
+`arm/sounds` of the user's folder (`approach_bell`, `approach_bell_home`,
+`neighbour_call`, `dnc_call`, `circular`, `radio_call`, `hump_fast`, `hump_back`; `.wav`,
+`.ogg`, `.mp3` or `.flac`), read when the console starts. «Вид» has «Звук: включён / выключен» (the state is in the line
 itself) and «Громкость звонков: N %» under it; the setting is kept in
 the user's folder (`arm/sound.txt`). A paused trainer is silent.
 Without a sound device the console works silently and the menu says

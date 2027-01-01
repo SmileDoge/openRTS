@@ -6,7 +6,10 @@
 
 #include <openrts/signalling/hump_ground.hpp>
 
+#include <openrts/signalling/route_infrastructure.hpp>
+
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <map>
@@ -16,7 +19,11 @@ namespace openrts::signalling {
 
 namespace {
 
+template <class T> [[nodiscard]] bool has(const std::vector<T>& list, const T& value) { return std::find(list.begin(), list.end(), value) != list.end(); }
+
 constexpr double approach_most = 600.0; // m of the approach track that belong to a way
+constexpr int fork_most = 150;          // m past a switch's points its ways are still looked at together
+constexpr int fork_done = 5;            // m: so long apart they part for good
 
 } // namespace
 
@@ -68,6 +75,7 @@ HumpGround::HumpGround(const Infrastructure& in, const Hump& hump, const std::sp
             if (at >= mm) return list;
         }
     };
+    std::vector<std::vector<std::array<double, 2>>> plans; // by way: where it runs, each metre from its `begin`; empty: not known
     for (std::size_t a = 0; a < hump.approaches.size(); ++a)
         for (std::size_t t = 0; t < hump.tracks.size(); ++t) {
             const auto& approach = hump.approaches[a];
@@ -132,6 +140,8 @@ HumpGround::HumpGround(const Infrastructure& in, const Hump& hump, const std::sp
             }
             way.end = from;
             std::size_t k = 0;
+            std::vector<std::array<double, 2>> plan;
+            bool planned = true;
             for (double s = way.begin; s <= way.end + 1.0; s += 1.0) {
                 while (k + 1 < way.edges.size() && way.edges[k + 1].second <= s) ++k;
                 const auto& list = shapes_of(way.edges[k].first);
@@ -143,13 +153,19 @@ HumpGround::HumpGround(const Infrastructure& in, const Hump& hump, const std::sp
                 const double part = std::clamp((in_edge - static_cast<double>(i)) / step, 0.0, 1.0);
                 way.height.push_back(static_cast<float>(list[i].height + (list[j].height - list[i].height) * part));
                 way.curve.push_back(list[part < 0.5 ? i : j].curve);
+                planned = planned && list[i].plan && list[j].plan;
+                if (planned) plan.push_back({(*list[i].plan)[0] + ((*list[j].plan)[0] - (*list[i].plan)[0]) * part, (*list[i].plan)[1] + ((*list[j].plan)[1] - (*list[i].plan)[1]) * part});
             }
+            plans.push_back(planned ? std::move(plan) : std::vector<std::array<double, 2>>{});
             for (const auto& w : track.way) {
                 Way::Span span{way.end, way.begin};
                 for (const auto& [edge, start] : way.edges)
                     if (in.edges[edge].section == in.at(w.sw).section) span = {std::min(span.from, start), std::max(span.to, start + length(edge))};
-                if (const auto it = points.find(w.sw); held && it != points.end()) span.to = std::max(span.to, it->second - head + held(w.sw));
+                const auto it = points.find(w.sw);
+                if (held && it != points.end()) span.to = std::max(span.to, it->second - head + held(w.sw));
                 way.switches.push_back(span);
+                way.points.push_back(it != points.end() ? it->second - head : span.from);
+                way.clear.push_back(0.0);
             }
             for (const auto& p : points_) {
                 const auto on = std::find_if(way.edges.begin(), way.edges.end(), [&](const auto& e) { return e.first == p.edge; });
@@ -161,6 +177,30 @@ HumpGround::HumpGround(const Infrastructure& in, const Hump& hump, const std::sp
             std::sort(way.brakes.begin(), way.brakes.end(), [](const Way::Brake& x, const Way::Brake& y) { return x.points.front().at < y.points.front().at; });
             ways_.push_back(std::move(way));
         }
+    // How far past each switch its two ways run too close together: from the cars on the one to the nearest of the other's.
+    const double spacing = RouteBuildOptions{}.spacing_m;
+    for (std::size_t i = 0; i < ways_.size(); ++i) {
+        auto& way = ways_[i];
+        const auto& passed = hump.tracks[way.track].way;
+        for (std::size_t k = 0; k < passed.size(); ++k) {
+            std::vector<std::size_t> others;
+            for (std::size_t j = 0; j < ways_.size(); ++j)
+                if (ways_[j].approach == way.approach && has(hump.tracks[ways_[j].track].way, SwitchSetting{passed[k].sw, !passed[k].minus}) && !plans[j].empty()) others.push_back(j);
+            if (plans[i].empty() || others.empty()) continue;
+            const auto at = [&](const std::size_t of, const int metre) { return static_cast<std::size_t>(std::max(0.0, std::round(way.points[k] - ways_[of].begin))) + static_cast<std::size_t>(metre); };
+            int close = 0; // the last metre they are
+            for (int s = 1; s <= fork_most && at(i, s) < plans[i].size() && s <= close + fork_done; ++s) {
+                const auto& p = plans[i][at(i, s)];
+                for (const auto j : others)
+                    for (int n = std::max(0, s - 30); n <= s + 30 && at(j, n) < plans[j].size(); ++n)
+                        if (std::hypot(plans[j][at(j, n)][0] - p[0], plans[j][at(j, n)][1] - p[1]) < spacing) {
+                            close = s;
+                            n = s + 30;
+                        }
+            }
+            if (close > 0 && close < fork_most) way.clear[k] = way.points[k] + close + 1.0;
+        }
+    }
 }
 
 std::optional<double> HumpGround::place(const Way& way, const std::uint32_t edge, const std::int32_t at) const {

@@ -28,6 +28,7 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -185,13 +186,16 @@ void test_calls(const std::shared_ptr<const sim::Line>& line) {
 
 void test_samples() {
     constexpr std::uint32_t rate = 48000;
-    for (const auto bell : {dispatch::Bell::approach, dispatch::Bell::home, dispatch::Bell::neighbour, dispatch::Bell::dnc, dispatch::Bell::circular}) {
+    for (const auto bell : {dispatch::Bell::approach, dispatch::Bell::home, dispatch::Bell::neighbour, dispatch::Bell::dnc, dispatch::Bell::circular, dispatch::Bell::radio, dispatch::Bell::hump_fast, dispatch::Bell::hump_back}) {
         const auto s = dispatch::bell_samples(bell, rate);
         const std::string name = bell == dispatch::Bell::approach    ? "the approach bell"
                                  : bell == dispatch::Bell::home      ? "the bell right before the entry signal"
                                  : bell == dispatch::Bell::neighbour ? "a neighbour's call"
                                  : bell == dispatch::Bell::dnc       ? "the ДНЦ's call"
-                                                                     : "the ДНЦ's circular";
+                                 : bell == dispatch::Bell::circular  ? "the ДНЦ's circular"
+                                 : bell == dispatch::Bell::radio     ? "a call by the radio"
+                                 : bell == dispatch::Bell::hump_fast ? "a cut too fast"
+                                                                     : "cars that go back";
         check(s.size() >= 2 * rate && s.size() <= 8 * rate, name + ": a loop of some seconds");
         if (s.empty()) continue;
         float peak = 0.0f;
@@ -239,6 +243,64 @@ void test_samples() {
         check(openrts::viewer::make_approach_bell()->samples == far_bell->samples, "the same every time");
     }
     check(dispatch::bell_samples(dispatch::Bell::dnc, 48000) != dispatch::bell_samples(dispatch::Bell::circular, 48000), "the circular is not the call of one station");
+}
+
+// The hump's two: each once as it begins, what is there at the first look never.
+void test_hump() {
+    dispatch::HumpWatch watch;
+    HumpView view;
+    const auto rings = [&] {
+        const auto r = watch.step(&view);
+        return std::string(r.fast ? "fast" : "") + (r.back ? "back" : "");
+    };
+    view.back = {3};
+    check(rings().empty(), "what is there when the console first sees the hump does not ring");
+    view.speeds = {{.brake = 2, .cut = 4, .aim = 120, .now = 118, .fast = false}};
+    check(rings().empty(), "a cut over a retarder does not ring");
+    view.speeds.front().now = 140;
+    view.speeds.front().fast = true;
+    check(rings() == "fast" && rings().empty(), "left too fast: once");
+    view.speeds.push_back({.brake = 5, .cut = 4, .aim = 120, .now = 151, .fast = true});
+    check(rings() == "fast", "... and the next time by another retarder");
+    view.back = {3, 7};
+    check(rings() == "back" && rings().empty(), "cars go back from another track: once");
+    view.back.clear();
+    check(rings().empty(), "over: silence");
+    view.back = {7};
+    check(rings() == "back", "the next case");
+    (void)watch.step(nullptr);
+    check(rings().empty(), "another seat and back: nothing anew");
+}
+
+// A clip of the user's own in place of a bell, by its name.
+void test_own_clip() {
+    const auto folder = std::filesystem::temp_directory_path() / "openrts-own-bells";
+    std::error_code ec;
+    std::filesystem::create_directories(folder, ec);
+    const auto level = [&](const dispatch::Bells& ring) {
+        openrts::arm::DeviceSound player(true, false, folder);
+        player.play(ring, {});
+        std::vector<float> out(48000 * 2, 0.0f);
+        player.render(out.data(), out.size() / 2);
+        double sum = 0.0;
+        for (const float v : out) sum += static_cast<double>(v) * v;
+        return std::sqrt(sum / static_cast<double>(out.size()));
+    };
+    dispatch::Bells back, fast;
+    back.hump_back = fast.hump_fast = true;
+    const double made = level(back);
+    {
+        // A second of silence, 8 kHz, 8 bits.
+        std::string wav = "RIFF";
+        const auto le = [&](const std::uint32_t v, const int bytes) {
+            for (int i = 0; i < bytes; ++i) wav += static_cast<char>(v >> (8 * i) & 0xFF);
+        };
+        le(36 + 8000, 4), wav += "WAVEfmt ", le(16, 4), le(1, 2), le(1, 2), le(8000, 4), le(8000, 4), le(1, 2), le(8, 2), wav += "data", le(8000, 4), wav.append(8000, static_cast<char>(0x80));
+        std::ofstream(folder / (std::string(dispatch::bell_file(dispatch::Bell::hump_back)) + ".wav"), std::ios::binary) << wav;
+    }
+    check(made > 0.02 && level(back) < 0.005, "the user's own clip sounds in its place: " + std::to_string(made) + ", " + std::to_string(level(back)));
+    check(level(fast) > 0.01, "... and the others stay as made");
+    std::filesystem::remove_all(folder, ec);
 }
 
 // The АРМ's player, mixed without a device: a bell is heard while it rings and the sound is on.
@@ -712,6 +774,8 @@ int main(int argc, char** argv) {
     test_calls(loaded.line);
     test_samples();
     test_player();
+    test_hump();
+    test_own_clip();
     test_voice();
     test_open_microphone();
     test_talk_keys();

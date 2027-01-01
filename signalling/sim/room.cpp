@@ -1162,9 +1162,9 @@ struct Room::Impl {
     }
 
     // The hump's program, its switches and retarders, after the World's tick (hump.hpp).
-    void step_hump(const std::size_t index) {
+    void step_hump(const std::size_t index, const std::vector<SwitchId>& thrown) {
         auto& h = humps[index];
-        auto done = h.control->step(sim->world().state(), h.cars);
+        auto done = h.control->step(sim->world().state(), h.cars, thrown);
         for (auto& body : done.commands) (void)sim->submit(Actor{0, 0, Role::server}, std::move(body));
         for (auto& note : done.notes) sim->say(note.alarm ? JournalKind::alarm : JournalKind::event, in().humps[index].station, std::move(note.text));
         if (done.uncouple) uncouples.push_back({index, *done.uncouple});
@@ -1189,7 +1189,7 @@ struct Room::Impl {
         const auto& output = sim->step();
         for (auto& m : members)
             if (m->seated && m->session) m->session->on_step(output);
-        for (std::size_t h = 0; h < humps.size(); ++h) step_hump(h);
+        for (std::size_t h = 0; h < humps.size(); ++h) step_hump(h, output.world.thrown);
         flush();
     }
 };
@@ -1341,6 +1341,14 @@ void Room::set_hump_ground(const std::size_t hump, std::shared_ptr<const HumpGro
 
 void Room::set_hump_code(const std::size_t hump, std::string code) {
     if (hump < impl_->humps.size()) impl_->humps[hump].control->set_code(std::move(code));
+}
+
+void Room::hump_no_answer(const std::uint32_t retarder) {
+    for (auto& h : impl_->humps) h.control->no_answer(retarder);
+}
+
+void Room::hump_ask(const std::size_t hump, const HumpAsk& ask) {
+    if (hump < impl_->humps.size()) impl_->humps[hump].control->ask(ask, impl_->sim->world().state().tick);
 }
 
 const HumpControl* Room::hump(const std::size_t index) const {

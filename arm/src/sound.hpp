@@ -9,7 +9,9 @@
 //
 // The bells: the synthesized sounds of dispatch/sounds.hpp. The approach
 // bell is played once for each train that comes; a selector's call is
-// looped from when it begins to ring until it ends.
+// looped from when it begins to ring until it ends. The user's own clip in
+// place of one: a sound file named after it in the folder given (the user's
+// arm/sounds: hump_back.wav, or .ogg, .mp3, .flac; dispatch::bell_file).
 //
 // The voice of the selector and of the radio, by the game's own voice path
 // (audio/voice.hpp: the microphone, Opus at 48 kHz in 20 ms frames, a
@@ -32,6 +34,7 @@
 
 #include <array>
 #include <cstdint>
+#include <filesystem>
 #include <map>
 #include <memory>
 #include <string>
@@ -48,7 +51,8 @@ class DeviceSound final : public dispatch::ConsoleSound {
 public:
     // wanted: false with --no-sound.
     // device: false for a capture and a test: no device is opened (no microphone either), the mix goes nowhere (or to render()).
-    explicit DeviceSound(bool wanted, bool device = true);
+    // own: the folder of the user's own clips, empty: none.
+    explicit DeviceSound(bool wanted, bool device = true, const std::filesystem::path& own = {});
     ~DeviceSound() override;
     void play(const dispatch::Bells& bells, const dispatch::SoundSettings& settings) override;
     [[nodiscard]] bool device() const override;

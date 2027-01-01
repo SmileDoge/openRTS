@@ -264,6 +264,7 @@ struct Workplace::Impl {
     dispatch::ApproachWatch approach_watch; // the approach bell: once for each train that comes
     // A capture's script holds a talk button ("sim.voice:talk:…" until "sim.voice:release", "sim.radio:train:on").
     bool script_blue = false, script_train = false, script_station = false;
+    dispatch::HumpWatch hump_watch;         // the hump's: a cut too fast, cars that go back
     std::vector<std::string> front; // tabs to show once laid out
     std::vector<std::string> script; // a capture's: what the mouse would do, one a frame
     std::size_t script_at = 0;
@@ -729,6 +730,9 @@ struct Workplace::Impl {
             bells_ringing.home = coming.home;
         }
         bells_ringing.radio = radio && radio->rang();
+        const auto of_hump = hump_watch.step(known && hump && hump->view ? &*hump->view : nullptr);
+        bells_ringing.hump_fast = of_hump.fast;
+        bells_ringing.hump_back = of_hump.back;
         if (options.sound) options.sound->play(bells_ringing, sound);
     }
     // The voice, once a frame: where the microphone goes now (talk.hpp), its

@@ -15,6 +15,7 @@ add_library(openrts_dispatch STATIC
     src/hump_block_desk.cpp
     src/hump_blocks.cpp
     src/hump_desk.cpp
+    src/hump_marks.cpp
     src/hump_layout.cpp
     src/hump_look.cpp
     src/hump_sheets.cpp

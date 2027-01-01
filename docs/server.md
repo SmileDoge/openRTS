@@ -1903,6 +1903,11 @@ the server changes. It cannot be given together with `--signalling-line`
   - **a seat waits 60 s** for a console that lost its link: the station
     stays its ДСП's, and he comes back to it. `signalling seats` shows
     who sits where, `signalling free <name>` frees a seat at once;
+  - **a retarder of a hump** out of the automation, to train its ДСПГ:
+    `signalling retarder <station> <track> [<position>] hand` (`auto`: it
+    works by itself again; `off`, `on`: switched off and on). The track
+    alone means its own retarder; with a position, the one of that
+    position its cuts go over;
   - **the diagrams** are built from the route, with their own spacing for
     a console; a station larger than the window scrolls and opens at its
     main tracks;

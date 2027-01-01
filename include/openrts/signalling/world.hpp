@@ -114,6 +114,7 @@ struct TickOutput {
     ChangeLog changes;
     std::vector<Reply> replies;
     std::vector<JournalEntry> journal;
+    std::vector<SwitchId> thrown; // by somebody at a console, one by one: not by a route, the server or the game itself
 };
 
 // What is set in the world by its owner's own hand, outside the commands (World::set_*).

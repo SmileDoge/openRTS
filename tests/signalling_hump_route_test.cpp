@@ -58,6 +58,8 @@ struct Yard {
     std::uint64_t asks = 1;
     bool tell = false;
     std::vector<std::string> journal;
+    std::size_t views = 0, bytes = 0, plain_views = 0, plain_bytes = 0; // of the hump's view, as they come to the console, and without `speeds`
+    std::string plain;
 
     Yard(const std::filesystem::path& root, const std::string& id, const std::filesystem::path& data, const std::function<void(sg::HumpFile&)>& change = {}) {
         route = server::ServerRoute::load(root, id, error, data);
@@ -80,7 +82,18 @@ struct Yard {
                                                   &route->level_crossings(), route->speed_limit(), &corrections);
         if (!host || in().humps.empty()) return;
         host->attach_console(console, "ДСПГ", [this](const std::uint32_t type, const std::string& text) {
-            if (type == static_cast<std::uint32_t>(sg::wire::Type::papers) && sg::is_hump_message(text)) (void)sg::hump_view_from(text, in(), view);
+            if (type == static_cast<std::uint32_t>(sg::wire::Type::papers) && sg::is_hump_message(text)) {
+                (void)sg::hump_view_from(text, in(), view);
+                ++views;
+                bytes += text.size();
+                auto bare = view;
+                bare.speeds.clear();
+                if (auto line = sg::hump_view_text(bare, in(), false); line != plain) {
+                    ++plain_views;
+                    plain_bytes += line.size();
+                    plain = std::move(line);
+                }
+            }
             if (type == static_cast<std::uint32_t>(sg::wire::Type::seated)) {
                 sg::wire::Seated s;
                 (void)sg::wire::seated_from(text, in(), s);
@@ -210,12 +223,21 @@ struct Rolling {
     std::vector<std::pair<std::size_t, double>> told; // a cut told of as too close to the one before it: s from there till it was let go
     int stops = 0;                                     // by Options::stop
     int raised = 0, least_air = 9999;
+    struct Left { // a retarder, as the console showed it last over it: tenths of km/h
+        int position = 0, aim = 0, now = 0;
+        unsigned cut = 0;
+    };
+    std::vector<Left> left;
+    int fast = 0; // ... shown as too fast
+    double seconds = 0.0;
+    std::size_t views = 0, bytes = 0, plain_views = 0, plain_bytes = 0;
     std::pair<double, double> step_ms; // of the interlocking's host: the mean, the longest
     std::vector<std::string> gaps; // a pair a line
     double least_gap = 1e9;
     // A locomotive that comes for the cars on Options::locomotive: whether the far retarder held them, was raised with it there, its speed with them.
     bool held = false, against = false;
     double drawn = 0.0;
+    std::size_t back_before = 0, back_after = 0; // «Движение назад» told of: before it came, and since, of that track
 };
 struct Options {
     double first = 23.0;   // km/h from the first position
@@ -314,6 +336,9 @@ Rolling roll(const std::filesystem::path& root, const std::string& id, const std
     const auto cut_of = [&](const std::uint64_t car) { return std::find_if(r.cuts.begin(), r.cuts.end(), [&](const Rolled& cut) { return std::find(cut.ids.begin(), cut.ids.end(), car) != cut.ids.end(); }); };
     std::map<std::size_t, double> warned, let_go; // by the cut: s
     std::size_t read = 0;                         // of the journal
+    std::vector<sg::HumpView::Speed> seen;
+    const auto views = y.views, bytes = y.bytes, plain_views = y.plain_views, plain_bytes = y.plain_bytes;
+    const double begun = y.now;
     double asked_from = -1.0, quiet_from = -1.0; // the ДСПГ's console asks for the signal closed, does not any more
     bool closed = false;
     const auto light = [&](const bool on) {
@@ -344,6 +369,12 @@ Rolling roll(const std::filesystem::path& root, const std::string& id, const std
                 closed = false;
             }
         }
+        // What stands over the retarders on the console.
+        for (const auto& was : seen)
+            if (!was.fast && std::none_of(y.view.speeds.begin(), y.view.speeds.end(), [&](const sg::HumpView::Speed& s) { return !s.fast && s.brake == was.brake && s.cut == was.cut; })) r.left.push_back({hump.brakes[was.brake].position, was.aim, was.now, was.cut});
+        for (const auto& s : y.view.speeds)
+            if (s.fast && std::none_of(seen.begin(), seen.end(), [&](const sg::HumpView::Speed& was) { return was == s; })) ++r.fast;
+        seen = y.view.speeds;
         const auto before = r.cuts;
         std::vector<bool> now(hump.brakes.size(), false), fresh(hump.brakes.size(), false);
         for (std::size_t b = 0; b < hump.brakes.size(); ++b) {
@@ -453,6 +484,8 @@ Rolling roll(const std::filesystem::path& root, const std::string& id, const std
             return brake != hump.brakes.end() && std::any_of(brake->retarders.begin(), brake->retarders.end(), [&](const std::uint32_t rid) { return retarders->point(rid, 0)->setting > 0.0f; });
         };
         r.held = up_now();
+        const auto told_back = [&](const std::string& words) { return static_cast<std::size_t>(std::count_if(y.journal.begin(), y.journal.end(), [&](const std::string& l) { return l.find(words) != std::string::npos; })); };
+        r.back_before = told_back("Движение назад");
         auto put = server::made_train(y.route->cars({formats::ConsistEntry{.engine = true, .name = "RRT_TD_CHME3-4423", .folder = "RRT_TD_CHME3-4423"}}, 0.0f, 2700), 2700);
         const auto edge = in.at(there->section).edges.back();
         for (const auto& [node, spans] : binding.pieces)
@@ -472,6 +505,7 @@ Rolling roll(const std::filesystem::path& root, const std::string& id, const std
             for (const auto& p : y.game->train_places())
                 if (p.id == *loco && p.cars > p.engines) r.drawn = std::max(r.drawn, std::abs(p.speed) * 3.6);
         }
+        r.back_after = told_back("Движение назад с пути " + there->number);
     }
     // One after another: how long the switch where their ways part was free between them.
     for (std::size_t i = 0; i + 1 < r.cuts.size(); ++i)
@@ -494,11 +528,16 @@ Rolling roll(const std::filesystem::path& root, const std::string& id, const std
         }
     for (const auto& l : y.journal) {
         const auto any = [&](const std::initializer_list<const char*> parts) { return std::any_of(parts.begin(), parts.end(), [&](const char* part) { return l.find(part) != std::string::npos; }); };
-        if (any({"можно не больше", "остановился на замедлителе", "Мало интервала", "Нагон", "не остановится", "тоит на горке", "не туда"})) r.alarms.push_back(l);
+        if (any({"можно не больше", "остановился на замедлителе", "Мало интервала", "вместо пути", "не остановится", "остановился на горке", "Движение назад", "ГАБ", "управлять вручную"})) r.alarms.push_back(l);
         else if (any({"скорость сцепки", "порожний", "воздух", "закрывается"})) r.notes.push_back(l);
     }
     for (const auto& [i, at] : warned) r.told.emplace_back(i, (let_go.contains(i) ? let_go.at(i) : y.now) - at);
     r.step_ms = y.host->step_ms();
+    r.views = y.views - views;
+    r.bytes = y.bytes - bytes;
+    r.plain_views = y.plain_views - plain_views;
+    r.plain_bytes = y.plain_bytes - plain_bytes;
+    r.seconds = y.now - begun;
     r.ok = true;
     return r;
 }
@@ -526,6 +565,15 @@ void print(const Rolling& r) {
     for (const auto& g : r.gaps) std::printf("  %s\n", g.c_str());
     std::printf("  raised %d times, the least air %.2f, the least time between two %.1f s; a step of the host %.2f ms, the longest %.1f\n", r.raised, r.least_air / 100.0, r.least_gap, r.step_ms.first, r.step_ms.second);
     for (const auto& [i, s] : r.told) std::printf("  cut %zu was told of %.1f s before it was let go\n", i + 1, s);
+    for (int p = 1; p <= 3; ++p) {
+        std::printf("  over position %d, km/h more than reckoned:", p);
+        for (const auto& l : r.left)
+            if (l.position == p && l.aim > 0) std::printf(" %.1f", (l.now - l.aim) / 10.0);
+        std::printf("\n");
+    }
+    for (const auto& l : r.left)
+        if (l.aim > 0 && l.now > l.aim + 10) std::printf("  over position %d cut %u was to have %.1f km/h and had %.1f\n", l.position, l.cut, l.aim / 10.0, l.now / 10.0);
+    std::printf("  shown as too fast %d; the console was told %zu times, %zu KB, in %.0f s (without the speeds %zu, %zu KB)\n", r.fast, r.views, r.bytes / 1024, r.seconds, r.plain_views, r.plain_bytes / 1024);
     if (r.stops > 0) std::printf("  the signal was closed %d times\n", r.stops);
     for (const auto& a : r.alarms) std::printf("  ! %s\n", a.c_str());
     for (const auto& a : r.notes) std::printf("    %s\n", a.c_str());
@@ -709,7 +757,7 @@ int main(int argc, char** argv) {
         check(std::abs(speed()) < 0.1, "«Стоп» stops it at once: " + std::to_string(speed()) + " km/h");
         y.step(54.0, hand);
         check(on("38") == 6, "«Замена»: six cars on 38 and not on 29: " + std::to_string(on("38")));
-        const bool told_so = std::any_of(y.journal.begin(), y.journal.end(), [](const std::string& l) { return l.find("Нагон") != std::string::npos; });
+        const bool told_so = std::any_of(y.journal.begin(), y.journal.end(), [](const std::string& l) { return l.find("вместо пути 32") != std::string::npos; });
         check(on("35") + on("32") == 2, "the two single cars are on their tracks or one behind the other: " + std::to_string(on("35")) + ", " + std::to_string(on("32")));
         check((on("32") == 0) == told_so, "a cut that has caught up with the one before it is told of");
         const auto places = y.game->train_places();
@@ -737,7 +785,10 @@ int main(int argc, char** argv) {
             if (!others) check(c.rests, what(c) + "it rests on the far retarder, " + std::to_string(c.to_end) + " m to the end");
         }
         check(r.least_gap > 1.0, "no cut has caught up with the one before it: " + std::to_string(r.least_gap) + " s");
-        check(r.alarms.empty(), "nothing to tell of: " + (r.alarms.empty() ? std::string() : r.alarms.front()));
+        // The locomotive pushes the cars of track 28 up to the hump: that is told of once, and nothing else.
+        check(r.back_before == 0 && r.back_after == 1, "the cars go back with the locomotive, not before it: told " + std::to_string(r.back_before) + " and " + std::to_string(r.back_after) + " times");
+        const auto other = std::find_if(r.alarms.begin(), r.alarms.end(), [](const std::string& l) { return l.find("Движение назад") == std::string::npos; });
+        check(other == r.alarms.end(), "nothing else to tell of: " + (other == r.alarms.end() ? std::string() : *other));
         check(r.least_air >= 550, "there is air enough: " + std::to_string(r.least_air));
         check(r.held && !r.against && r.drawn > 4.0, "the far retarder holds the cars and lets them go with a locomotive: " + std::string(r.held ? "held" : "not held") + (r.against ? ", raised against it" : "") + ", " + std::to_string(r.drawn) + " km/h");
         if (failures > 0) print(r);

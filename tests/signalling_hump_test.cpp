@@ -250,7 +250,7 @@ struct Yard {
             world.tick(field, out);
             for (const auto& j : out.journal) journal.push_back(j.text);
             for (const auto& r : out.replies) replies.push_back(r);
-            const auto step = control.step(st(), seen);
+            const auto step = control.step(st(), seen, out.thrown);
             for (const auto& body : step.commands) {
                 if (const auto* t = std::get_if<sg::ThrowSwitch>(&body)) thrown.push_back(*t);
                 world.submit({.id = number++, .actor = {0, 0, sg::Role::server, {}}, .body = body, .reason = {}});
@@ -284,6 +284,12 @@ struct Yard {
     }
     [[nodiscard]] bool told(const std::string& part) const {
         return std::any_of(journal.begin(), journal.end(), [&](const std::string& line) { return line.find(part) != std::string::npos; });
+    }
+    [[nodiscard]] std::ptrdiff_t times(const std::string& line) const { return std::count(journal.begin(), journal.end(), line); }
+    [[nodiscard]] std::string all() const {
+        std::string text;
+        for (const auto& line : journal) text += " [" + line + "]";
+        return text;
     }
     [[nodiscard]] sg::Aspect shown(const char* name) const { return st().signals[ix(signal(name))].shown; }
 };
@@ -383,7 +389,7 @@ void program() {
     same_text(y.queue(), "2", "two are gone from the queue");
     check(zero >= 8 && zero <= 12, "«00» was lit for half a second twice: " + std::to_string(zero));
     check(y.control.view().gone == 2 && y.control.view().cuts.empty(), "both are off the hump");
-    check(!y.told(ui::trf("The cut to track %s has caught up with the one to track %s at switch %s and follows it", "4", "1", "3")), "nothing has caught up");
+    check(!y.told(ui::trf("Cut %u has gone to track %s instead of track %s", 2u, "1", "4")), "nothing has caught up");
     // Back to the approach track before the head: its task is the next again.
     y.cars.clear();
     y.put(103, 28, 0, 5'000, 0).cars = 3;
@@ -465,8 +471,8 @@ void catch_up() {
     });
     check(!before.minus, "switch 5 lay in plus");
     same_text(y.where(2), "1П", "the one behind has followed the one ahead");
-    check(y.told(ui::trf("The cut to track %s has caught up with the one to track %s at switch %s and follows it", "2", "1", "5")), "... and it is told of");
-    check(!y.told(ui::trf("The cut to track %s has gone to track %s", "1", "2")), "the one ahead went where it was to");
+    const auto line = ui::trf("Cut %u has gone to track %s instead of track %s", 2u, "1", "2") + ": " + ui::trf("it has caught up with cut %u at switch %s (why a cut went so)", 1u, "5");
+    check(y.times(line) == 1 && y.journal.size() == 2, "... and it is told of once, in one line:" + y.all());
     // A cut that stops on the switches.
     Yard s;
     s.add({"1"});
@@ -723,6 +729,7 @@ struct Rolls {
         double at = 0.0;    // its lower end, m down the way
         double speed = 0.0; // m/s
         bool engine = false;
+        std::optional<double> towed; // m/s, whatever the slope; less than 0: back to the hump
         std::size_t own = 0;        // the cars it began with
         std::map<int, double> left; // the speed it left a position at, km/h
         double least = 1e9;         // the slowest it was before the last of them, km/h
@@ -743,6 +750,7 @@ struct Rolls {
     std::vector<std::string> alarms, notes;
     std::map<std::size_t, int> raised; // times
     std::vector<std::int32_t> forces;
+    std::vector<bool> broken; // brakes that rise and do not brake
 
     static sg::HumpFile file_of(const std::function<void(sg::HumpFile&)>& change) {
         sg::HumpFile file;
@@ -758,7 +766,7 @@ struct Rolls {
         return built.infra;
     }
     explicit Rolls(const std::function<void(sg::HumpFile&)>& change = {}, const double slope = 0.5, const bool automatic = true)
-        : per_mille(slope), infra(long_yard(file_of(change))), world(infra, sg::game_settings(), 7), control(*infra, 0), retarders(openrts::tests::strong_places(*infra)), forces(hump().brakes.size(), 0) {
+        : per_mille(slope), infra(long_yard(file_of(change))), world(infra, sg::game_settings(), 7), control(*infra, 0), retarders(openrts::tests::strong_places(*infra)), forces(hump().brakes.size(), 0), broken(hump().brakes.size(), false) {
         ground = std::make_shared<sg::HumpGround>(*infra, hump(), retarders, [&](const std::uint32_t edge, const std::int32_t at) { return shape(edge, at / 1000.0); });
         control.set_ground(ground);
         world.set_control(infra->station("Горка"), sg::Control::dsp, 1);
@@ -774,7 +782,8 @@ struct Rolls {
         double h = 0.0;
         if (m < crest) h = (m - crest) * 0.008;
         else h = -0.025 * (std::min(m, 0.0) - crest) - 0.010 * std::clamp(m, 0.0, 80.0) - per_mille / 1000.0 * std::max(0.0, m - 80.0);
-        return {static_cast<float>(10.0 * h), a.y != b.y ? 0.03f : 0.0f};
+        const double part = at * 1000.0 / infra->edges[edge].length_mm;
+        return {static_cast<float>(10.0 * h), a.y != b.y ? 0.03f : 0.0f, std::array<double, 2>{10.0 * (a.x + (b.x - a.x) * part), 10.0 * (a.y + (b.y - a.y) * part)}};
     }
     [[nodiscard]] const sg::HumpGround::Way& way(const Cut& c) const {
         const auto& all = ground->ways();
@@ -816,13 +825,15 @@ struct Rolls {
         return std::abs(off) <= full ? 1.0 : std::abs(off) >= reach ? 0.0 : (reach - std::abs(off)) / (reach - full);
     }
 
+    [[nodiscard]] static bool rolls(const Cut& c) { return c.towed ? *c.towed != 0.0 : c.speed > 0.0; }
+
     void step() {
         sg::Field field;
         sg::HumpCars seen;
         seen.on_track.assign(hump().tracks.size(), 0);
         for (const auto& c : cuts) {
             const auto& w = way(c);
-            sg::HumpCars::Body b{.lead = c.lead, .sections = {}, .standing = c.speed <= 0.0, .engine = c.engine, .cars = static_cast<std::int32_t>(c.loaded.size()), .speed_kmh = static_cast<int>(c.speed * 3.6)};
+            sg::HumpCars::Body b{.lead = c.lead, .sections = {}, .standing = !rolls(c), .engine = c.engine, .cars = static_cast<std::int32_t>(c.loaded.size()), .speed_kmh = static_cast<int>(c.speed * 3.6)};
             b.speed = c.speed;
             sg::TrainExtent e;
             e.train = static_cast<sg::TrainId>(c.lead);
@@ -850,7 +861,7 @@ struct Rolls {
             seen.bodies.push_back(std::move(b));
         }
         world.tick(field, out);
-        const auto step = control.step(world.state(), seen);
+        const auto step = control.step(world.state(), seen, out.thrown);
         for (const auto& body : step.commands) world.submit({.id = number++, .actor = {0, 0, sg::Role::server, {}}, .body = body, .reason = {}});
         for (const auto& n : step.notes) (n.alarm ? alarms : notes).push_back(n.text);
         for (std::size_t k = 0; k < forces.size(); ++k) {
@@ -862,7 +873,8 @@ struct Rolls {
     }
     void move(const double seconds) {
         for (auto& c : cuts) {
-            if (c.speed <= 0.0) continue;
+            if (c.towed) c.speed = *c.towed, c.at += c.speed * seconds;
+            if (c.towed || c.speed <= 0.0) continue;
             const auto& w = way(c);
             const auto ground_at = [&](const double at) {
                 const auto [edge, along] = place(w, at);
@@ -880,7 +892,7 @@ struct Rolls {
                             if (p.id != id) continue;
                             const auto from = std::find_if(w.edges.begin(), w.edges.end(), [&](const auto& e) { return e.first == p.edge; })->second;
                             const double off = centre - from - p.at_mm / 1000.0;
-                            pull -= p.force * forces[w.brakes[k].brake] / 100.0 * share(p, off);
+                            if (!broken[w.brakes[k].brake]) pull -= p.force * forces[w.brakes[k].brake] / 100.0 * share(p, off);
                             const int position = hump().brakes[w.brakes[k].brake].position;
                             before[position] = before[position] || std::abs(off) < p.reach_mm / 1000.0;
                             after[position] = after[position] || std::abs(off + c.speed * seconds) < p.reach_mm / 1000.0;
@@ -1438,6 +1450,356 @@ void room() {
     check(sit(3, sg::Role::hump).ok, "the seat is free");
 }
 
+[[nodiscard]] bool reads_back(const sg::HumpView& view, const sg::Infrastructure& in) {
+    sg::HumpView read;
+    return sg::hump_view_from(sg::hump_view_text(view, in), in, read).empty() && read == view;
+}
+
+// The speed a cut is to leave a position with and its own one, over the retarder.
+void speeds() {
+    {
+        Rolls s;
+        const auto id = s.let_go(2, true, 0).lead;
+        std::map<std::size_t, std::int32_t> last;
+        std::map<std::size_t, std::int64_t> when;
+        bool read = false, steady = true, known = true;
+        const auto each = [&] {
+            for (const auto& v : s.control.view().speeds) {
+                const auto tick = static_cast<std::int64_t>(s.world.state().tick);
+                if (last.contains(v.brake) && last[v.brake] != v.now) {
+                    steady = steady && tick - when[v.brake] >= 3;
+                    when[v.brake] = tick;
+                } else if (!last.contains(v.brake)) {
+                    when[v.brake] = tick;
+                }
+                last[v.brake] = v.now;
+                known = known && v.cut == 1 && v.aim > 0 && v.now > 0 && !v.fast;
+                if (!read) check(reads_back(s.control.view(), *s.infra), "the speeds read back"), read = true;
+            }
+        };
+        s.run(1.0, each);
+        check(last.empty(), "nobody over a position: no speeds");
+        s.run(120.0, each);
+        check(read && known, "over a position: the cut's number, what it is to leave with, its speed");
+        check(steady, "... told no oftener than each 0.3 s");
+        check(last.size() == 3, "at each of the three it has passed, the far ones have none: " + std::to_string(last.size()));
+        for (const auto& [brake, now] : last)
+            check(std::abs(now / 10.0 - s.cut(id).left.at(s.hump().brakes[brake].position)) < 1.5, "the last one shown is about the one it left with: " + std::to_string(now) + s.told());
+        check(s.control.view().speeds.empty() && s.alarms.empty(), "it is past them: nothing any more" + s.told());
+    }
+    // By hand: what it is to leave with is an advice; nobody brakes, it leaves too fast.
+    Rolls s({}, 0.5, false);
+    (void)s.let_go(2, true, 0);
+    int shown = 0;
+    std::int32_t aim = 0, now = 0;
+    s.run(40.0, [&] {
+        for (const auto& v : s.control.view().speeds)
+            if (v.brake == 1) {
+                aim = v.aim;
+                if (v.fast) ++shown, now = v.now;
+            }
+    });
+    check(aim > 0 && now > aim + 10, "it has left the second position faster than it was to: " + std::to_string(now) + " for " + std::to_string(aim) + s.told());
+    check(shown >= 29 && shown <= 31, "... which is shown three seconds: " + std::to_string(shown));
+    check(s.alarms.empty() && !(s.control.view().brakes[1] & sg::HumpView::manual), "the retarder nobody has raised is not to blame" + s.told());
+}
+
+// A switch the ДСПГ has thrown is theirs till a cut has passed it.
+void hands() {
+    using Turn = sg::ThrowSwitch;
+    const auto elsewhere = [](const unsigned cut, const char* to, const char* meant, const char* sw) {
+        return ui::trf("Cut %u has gone to track %s instead of track %s", cut, to, meant) + ": " + ui::trf("switch %s is thrown by hand (why a cut went so)", sw);
+    };
+    const auto mine = [](const Yard& y) {
+        std::string text;
+        for (const auto sw : y.control.view().by_hand) text += (text.empty() ? "" : " ") + y.in().at(sw).number;
+        return text;
+    };
+    const auto lit = [](Yard& y, const std::vector<std::string>& tracks) {
+        y.add(tracks);
+        (void)y.light("Г1", sg::Aspect::yellow_green);
+        y.run(8);
+    };
+    {
+        // Before the first cut: that one goes by it, the next one by the program.
+        Yard y;
+        lit(y, {"1", "1", "4"});
+        same(y.give(y.hump_man(), Turn{y.in().sw("Горка:5"), true, false}), R::none, "the ДСПГ throws switch 5");
+        y.run(40);
+        check(y.sw("5").position == sg::Position::minus, "the program leaves it alone");
+        same_text(mine(y), "5", "... and the console knows of it");
+        check(reads_back(y.control.view(), y.in()), "it reads back");
+        y.put(1, 20, 1, 90'000, 400);
+        y.run(1);
+        int ticks = 0;
+        y.run(850, [&] {
+            if (++ticks == 275) y.put(2, 20, 1, 90'000, 400);
+        });
+        same_text(y.where(1), "2П", "the first cut has gone where the ДСПГ sent it");
+        same_text(y.where(2), "1П", "the next one by the program");
+        same_text(mine(y), "", "nothing is by hand any more");
+        check(y.times(elsewhere(1, "2", "1", "5")) == 1 && !y.told("Отцеп 2 "), "one line says so:" + y.all());
+    }
+    {
+        // Under way: thrown with the cut before it, though not with it on it.
+        Yard y;
+        lit(y, {"1", "1"});
+        y.put(1, 20, 1, 90'000, 400);
+        int guard = 0;
+        while (y.where(1) != "1СП" && guard++ < 200) y.run(1);
+        same(y.give(y.hump_man(), Turn{y.in().sw("Горка:5"), true, false}), R::none, "thrown before a cut under way");
+        y.run(1);
+        check(!y.control.view().cuts.empty() && y.control.view().cuts.front().track == "2" && y.control.view().cuts.front().meant == "1", "the cut goes to track 2 from now on");
+        // «Сброс программы» does not take it from under the cut.
+        y.ask(W::clear);
+        y.run(1);
+        same_text(mine(y), "5", "the program emptied, it waits for its cut");
+        y.run(600);
+        same_text(y.where(1), "2П", "... that goes by it");
+        Yard z;
+        lit(z, {"1"});
+        z.put(1, 20, 1, 90'000, 400);
+        guard = 0;
+        while (z.where(1) != "5СП" && guard++ < 400) z.run(1);
+        check(z.give(z.hump_man(), Turn{z.in().sw("Горка:5"), true, false}) != R::none, "under a cut it is not thrown");
+        z.run(300);
+        same_text(z.where(1), "1П", "... which goes its way");
+        same_text(mine(z), "", "... and nothing is by hand");
+    }
+    {
+        // The head switch: behind it the switches lie as they lie.
+        Yard y;
+        lit(y, {"1", "1"});
+        same(y.give(y.hump_man(), Turn{y.in().sw("Горка:3"), true, false}), R::none, "the ДСПГ throws the head switch");
+        y.run(10);
+        y.thrown.clear();
+        y.put(1, 20, 1, 90'000, 400);
+        int guard = 0;
+        while (y.where(1) != "3П" && guard++ < 700) y.run(1);
+        same_text(y.where(1), "3П", "the cut goes to the other bunch, by switch 7 as it lies");
+        check(std::none_of(y.thrown.begin(), y.thrown.end(), [&](const sg::ThrowSwitch& t) { return t.sw == y.in().sw("Горка:7"); }), "the program does not set the switches behind it");
+        y.run(30);
+        check(y.sw("3").position == sg::Position::plus, "past it the head switch is the program's again");
+    }
+    {
+        // Thrown back; never come to; given back.
+        Yard y;
+        lit(y, {"1"});
+        (void)y.give(y.hump_man(), Turn{y.in().sw("Горка:5"), true, false});
+        y.run(8);
+        (void)y.give(y.hump_man(), Turn{y.in().sw("Горка:5"), false, false});
+        y.run(8);
+        same_text(mine(y), "", "thrown back by hand it is the program's");
+        (void)y.give(y.hump_man(), Turn{y.in().sw("Горка:7"), true, false});
+        y.put(1, 20, 1, 90'000, 400);
+        y.run(700);
+        same_text(y.where(1), "1П", "a cut to another bunch is not touched by it");
+        same_text(mine(y), "7", "the one it has not come to stays by hand, in sight");
+        y.ask(W::give_back, "5");
+        y.run(1);
+        same_text(mine(y), "7", "another one given back is not this one");
+        y.ask(W::give_back, "7");
+        y.add({"3"});
+        y.run(10);
+        same_text(mine(y), "", "given back");
+        check(!y.sw("7").minus, "... it is thrown for the next cut at once");
+        y.put(2, 20, 1, 90'000, 400);
+        y.run(700);
+        same_text(y.where(2), "3П", "... which goes by it");
+        (void)y.give(y.hump_man(), Turn{y.in().sw("Горка:5"), true, false});
+        (void)y.give(y.hump_man(), Turn{y.in().sw("Горка:7"), true, false});
+        y.run(2);
+        same_text(mine(y), "5 7", "two of them");
+        y.ask(W::clear);
+        y.run(1);
+        same_text(mine(y), "", "with nobody under way «Сброс программы» gives them all back");
+    }
+    {
+        // The server's own throws, and the game's, are nobody's hands.
+        Yard y;
+        lit(y, {"1"});
+        y.world.submit({.id = y.number++, .actor = {0, 0, sg::Role::server, {}}, .body = Turn{y.in().sw("Горка:5"), true, false}, .reason = {}});
+        y.run(40);
+        same_text(mine(y), "", "a throw of the server's own is not by hand");
+        y.put(1, 20, 1, 90'000, 400);
+        y.run(700);
+        same_text(y.where(1), "1П", "... the program puts it right");
+    }
+    // The retarders brake for the track it goes to now.
+    Rolls s;
+    auto& c = s.let_go(2, true, 0);
+    const auto id = c.lead;
+    s.run(0.5);
+    s.world.submit({.id = s.number++, .actor = {2, 1, sg::Role::hump, {s.infra->station("Горка")}}, .body = Turn{s.infra->sw("Горка:5"), true, false}, .reason = {}});
+    s.cuts.front().track = 1; // where the rails lead it
+    s.settle();
+    check(s.raised.contains(4) && !s.raised.contains(3) && s.cut(id).speed <= 0.0, "track 2's own retarder has braked it, not track 1's:" + s.told());
+}
+
+// Where the cuts of the list have gone to.
+void went() {
+    Yard y;
+    const std::vector<sg::HumpCut> cuts{{.track = "1", .cars = 2, .weight_t = 80, .length = 10, .note = {}, .last = {}}, {.track = "1", .cars = 2, .weight_t = 80, .length = 10, .note = {}, .last = {}}};
+    y.control.ask({.what = W::list, .track = {}, .cuts = cuts}, 0);
+    y.control.ask({.what = W::program, .track = {}, .row = 0, .cuts = {}}, 0);
+    (void)y.light("Г1", sg::Aspect::yellow_green);
+    y.run(8);
+    (void)y.give(y.hump_man(), sg::ThrowSwitch{y.in().sw("Горка:5"), true, false});
+    y.put(1, 20, 1, 90'000, 400);
+    int ticks = 0;
+    y.run(850, [&] {
+        if (++ticks == 275) y.put(2, 20, 1, 90'000, 400);
+    });
+    const std::vector<std::pair<std::int32_t, std::string>> one{{0, "2"}};
+    check(y.control.view().went == one, "the first cut of the list has gone to track 2, the second one where it was to");
+    check(reads_back(y.control.view(), y.in()), "... it reads back");
+    auto changed = cuts;
+    changed[1].track = "3";
+    y.control.ask({.what = W::list, .track = {}, .cuts = changed}, y.st().tick);
+    check(y.control.view().went == one, "another row changed, it stays");
+    changed[0].track = "4";
+    y.control.ask({.what = W::list, .track = {}, .cuts = changed}, y.st().tick);
+    check(y.control.view().went.empty(), "the row itself changed, it is forgotten");
+}
+
+// «Движение назад»: cars on a yard track that go up to the hump.
+void back() {
+    const auto line = ui::trf("Attention! Moving back from track %s", "1");
+    Rolls s;
+    auto& c = s.stand(5, 0, 100.0);
+    const auto said = [&] { return std::count(s.alarms.begin(), s.alarms.end(), line); };
+    s.run(3.0);
+    c.towed = 1.0;
+    s.run(5.0);
+    for (const double speed : {-0.6, 0.6, -0.2, 0.2, 0.0}) { // the couplers swing
+        c.towed = speed;
+        s.run(1.5);
+    }
+    check(said() == 0 && s.control.view().back.empty(), "down the track, and the swing of the couplers, are not back:" + s.told());
+    c.towed = -1.0;
+    s.run(1.5);
+    check(said() == 0, "a metre and a half are not it yet");
+    s.run(1.5);
+    check(said() == 1 && s.control.view().back == std::vector<std::uint16_t>{0}, "the cars go back: it is told of:" + s.told());
+    check(reads_back(s.control.view(), *s.infra), "... it reads back");
+    s.run(60.0);
+    c.towed = 0.0;
+    s.run(2.0);
+    c.towed = -1.0;
+    s.run(50.0); // off the track, onto its switch
+    check(s.on_track(c) < c.length(), "they are past the track's beginning");
+    check(said() == 1 && s.control.view().back.size() == 1, "one case, one line, a short stop or not:" + s.told());
+    c.towed = 0.0;
+    s.run(4.0);
+    check(s.control.view().back.empty(), "they stand: it is over");
+    c.towed = -0.5;
+    s.run(6.0);
+    check(said() == 2, "once more: another case");
+}
+
+// «ГАБ»: cars stand past a switch, their end over its other way.
+void foul() {
+    const auto make = [](const double from, const double speed = 0.0) {
+        auto s = std::make_unique<Rolls>();
+        s->stand(2, 0, from).towed = speed;
+        s->run(1.0);
+        check(s->control.view().fouls.empty(), "cars that have stood a second may still go on");
+        s->run(2.0);
+        return s;
+    };
+    {
+        const auto s = make(-26.0); // 4 m past the points of switch 5
+        const auto& fouls = s->control.view().fouls;
+        const auto sw = s->infra->sw("Горка:5");
+        check(fouls == std::vector<sg::HumpView::Foul>{{.sw = sw, .cut = 0, .track = {}}}, "the cars stand foul of switch 5:" + s->told());
+        check(s->alarms == std::vector<std::string>{ui::trf("Cars stand foul of switch %s", "5")}, "... it is told of");
+        s->ask({.what = W::add, .track = "1", .cuts = {}});
+        s->ask({.what = W::add, .track = "4", .cuts = {}});
+        s->ask({.what = W::add, .track = "2", .cuts = {}});
+        s->run(1.0);
+        check(fouls.size() == 1 && fouls[0].cut == 0 && s->alarms.size() == 1, "the next two do not go by them");
+        s->ask({.what = W::clear, .track = {}, .cuts = {}});
+        s->ask({.what = W::add, .track = "4", .cuts = {}});
+        s->ask({.what = W::add, .track = "2", .cuts = {}});
+        s->run(1.0);
+        check(fouls.size() == 1 && fouls[0].cut == 2 && fouls[0].track == "2", "the one after the next is to go by the other way");
+        check(s->alarms.size() == 2 && s->alarms[1] == ui::trf("Cars stand foul of switch %s: cut %u to track %s will touch them", "5", 2u, "2"), "... and the ДСПГ is warned before it goes:" + s->told());
+        check(reads_back(s->control.view(), *s->infra), "... it reads back");
+        s->run(10.0);
+        check(s->alarms.size() == 2, "once");
+        check(s->world.state().signals[ix(s->infra->signal("Горка:Г2"))].shown == sg::Aspect::yellow_green, "the signal stays as they have it: the humping is theirs");
+        s->cuts.front().towed = 1.0;
+        s->run(1.0);
+        check(s->control.view().fouls.empty(), "they roll on: no more of it");
+    }
+    check(make(-15.0)->alarms.empty(), "farther in, where the tracks are apart, they are clear");
+    check(make(-26.0, 0.1)->alarms.empty(), "nor are those that still roll");
+}
+
+// A retarder the automation cannot work, and one switched off.
+void manual() {
+    using V = sg::HumpView;
+    constexpr std::size_t own = 3; // track 1's
+    const auto by_hand = ui::trf("Work retarder %s by hand", "1");
+    {
+        Rolls s;
+        s.hand(W::manual, own, true);
+        s.run(0.1);
+        check((s.control.view().brakes[own] & V::manual) && s.alarms.empty() && s.notes.back() == by_hand, "«Управлять вручную»:" + s.told());
+        check(reads_back(s.control.view(), *s.infra), "... it reads back");
+        const auto id = s.let_go(2, true, 0).lead;
+        int held = 0;
+        s.run(100.0, [&] {
+            for (const auto& v : s.control.view().speeds)
+                if (v.brake == own && held++ == 0) s.hand(W::latch, own, true);
+        });
+        check(s.raised[0] > 0 && s.raised[1] > 0, "the others work by themselves");
+        check(s.raised[own] == 1 && held > 0 && s.forces[own] > 0, "this one is worked by the ДСПГ alone:" + s.told());
+        check(s.cut(id).left.size() >= 2, "the cut went on");
+        s.hand(W::latch, own, false);
+        s.hand(W::manual, own, false);
+        s.run(0.1);
+        check(!(s.control.view().brakes[own] & V::manual) && s.notes.back() == ui::trf("Retarder %s works by itself again", "1"), "given back");
+        s.hand(W::off, own, true);
+        s.hand(W::brake, own, true);
+        s.run(0.5);
+        check((s.control.view().brakes[own] & V::off) && s.forces[own] == 0, "switched off it does not rise");
+        s.raised.clear();
+        (void)s.let_go(2, true, 0);
+        s.run(100.0);
+        check(!s.raised.contains(own) && s.raised[0] + s.raised[1] > 0, "... the others work on without it:" + s.told());
+        s.hand(W::off, own, false);
+        s.run(0.1);
+        check(!(s.control.view().brakes[own] & V::off) && s.notes.back() == ui::trf("Retarder %s is switched on", "1"), "switched on");
+    }
+    {
+        // Raised, it does not brake.
+        Rolls s;
+        s.broken[own] = true;
+        (void)s.let_go(3, true, 0);
+        s.run(100.0);
+        check((s.control.view().brakes[own] & V::manual) && s.alarms.size() == 1 && s.alarms[0].ends_with(by_hand), "a cut has left it as if it lay: it is out of the automation:" + s.told());
+        check(s.raised[own] == 1, "... and not raised any more by itself");
+        const auto other = s.let_go(3, true, 1).lead;
+        s.run(100.0);
+        check(s.raised.contains(4) && s.cut(other).left.contains(3) && s.alarms.size() == 1, "the next track's works as before:" + s.told());
+    }
+    // The game does not do what it is told.
+    Rolls s;
+    s.control.no_answer(5);
+    s.control.no_answer(5);
+    s.control.no_answer(9); // a far one: there is no button for it
+    s.control.no_answer(77);
+    s.run(0.1);
+    check((s.control.view().brakes[own] & V::manual) && s.alarms.size() == 1 && s.alarms[0].ends_with(by_hand), "one that does not answer:" + s.told());
+    check(std::count_if(s.control.view().brakes.begin(), s.control.view().brakes.end(), [](const std::uint8_t b) { return (b & V::manual) != 0; }) == 1, "... alone");
+    for (const auto what : {W::manual, W::off, W::give_back}) {
+        const sg::HumpAsk a{.what = what, .track = what == W::give_back ? "5" : "", .brake = what == W::give_back ? -1 : 3, .on = what != W::give_back, .cuts = {}};
+        sg::HumpAsk b;
+        check(sg::hump_ask_from(sg::hump_ask_text(a), b).empty() && b.what == what && b.track == a.track && b.brake == a.brake && b.on == a.on, "a console's word reads back");
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -1446,7 +1808,7 @@ int main(int argc, char** argv) {
     ui::set_ui_language(ui::UiLanguage::russian);
     // One of them alone, by its number.
     const int only = argc > 1 ? std::atoi(argv[1]) : 0;
-    void (*const tests[])() = {data, signal, switch_returns, program, replace, catch_up, list, brakes, aims, automatic, interval, consent, levels, room};
+    void (*const tests[])() = {data, signal, switch_returns, program, replace, catch_up, list, brakes, aims, automatic, interval, consent, levels, room, speeds, hands, went, back, foul, manual};
     for (std::size_t i = 0; i < std::size(tests); ++i)
         if (only == 0 || only == static_cast<int>(i) + 1) tests[i]();
     if (failures == 0) std::printf("the hump: every check has passed\n");

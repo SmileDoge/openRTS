@@ -1388,6 +1388,10 @@ void Desk::build_state() {
         d.in_route = s.locked_by != sg::RouteInstanceId::none;
         d.blocked = s.blocked;
         d.local = s.local;
+        if (hump_ && !in.at(id).trap && std::find(hump_->tree.begin(), hump_->tree.end(), id) != hump_->tree.end())
+            d.number = s.position == sg::Position::lost || s.run_through                                            ? diagram::NumberTone::lost
+                       : std::find(thrown_by_hand.begin(), thrown_by_hand.end(), id) != thrown_by_hand.end() ? diagram::NumberTone::by_hand
+                                                                                                             : diagram::NumberTone::by_program;
         live.switches[in.at(id).number] = d;
     }
     for (const auto id : station.signals) {

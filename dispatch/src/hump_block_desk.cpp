@@ -108,6 +108,7 @@ void HumpDesk::set_blocks(const bool blocks) {
             {"slot", {}, tr("free")},
             {"slotflash", {"occupied"}, tr("switch being thrown or lost: flashes")},
             {"beams", {"blocked"}, tr("retarder raised (the legend)")},
+            {"beams", {"ok"}, tr("retarder by hand (the legend)")},
             {"lamp", {"lamp_green", "lamp_yellow"}, tr("switch: plus, minus")},
         };
     } else {
@@ -272,15 +273,27 @@ diagram::Geometry HumpDesk::paint_blocks(ImDrawList* list, const ImRect& rect, c
             }
             const float turn = uw / uh, lean = thick / 2 * std::sqrt(1.0f + turn * turn) + 2.0f; // half an aslant way, along the row
             const float width = bold->CalcTextSizeA(letters, FLT_MAX, 0.0f, number.c_str()).x;
+            // Thrown by hand: on a green ground till a cut has passed it.
+            const bool hand = std::find(seen().by_hand.begin(), seen().by_hand.end(), own.sw) != seen().by_hand.end();
+            // With no control: on a red one, a red ring round its point.
+            const auto& s = st.switches[ix(own.sw)];
+            const bool lost = s.position == sg::Position::lost || s.run_through, moving = s.position == sg::Position::moving;
+            const float knob = std::clamp(uh * 0.17f, 3.5f, 11.0f), point = std::clamp(uh * 0.075f, 2.0f, 5.0f);
+            if (lost) list->AddCircle(m, knob * 1.3f + 4.0f, look::red, 28, 3.0f);
+            const auto write = [&](const ImVec2 at, const bool left) {
+                const float x = left ? at.x : at.x - width / 2;
+                if (hand || lost) list->AddRectFilled({x - 3.0f, at.y - letters * 0.52f}, {x + width + 3.0f, at.y + letters * 0.52f}, lost ? look::red : look::hand, 3.0f);
+                look::caps(list, bold, letters, at, hand || lost ? IM_COL32_WHITE : look::ink, number.c_str(), left);
+            };
             std::array<std::size_t, 3> rest{}; // the quarters for the lamp, the best first
             if ((free[2] && free[3]) || (free[0] && free[1])) {
                 const bool low = free[2] && free[3];
-                look::caps(list, bold, letters, {m.x, low ? under : over}, look::ink, number.c_str());
+                write({m.x, low ? under : over}, false);
                 rest = low ? std::array<std::size_t, 3>{0, 1, 0} : std::array<std::size_t, 3>{2, 3, 2};
             } else if ((!free[0] && !free[2]) || (!free[1] && !free[3])) {
                 const float off = letters * 0.33f * turn + lean;
                 const bool right_of = !free[1] && !free[3];
-                look::caps(list, bold, letters, {right_of ? m.x + off : m.x - off - width, m.y}, look::ink, number.c_str(), true);
+                write({right_of ? m.x + off : m.x - off - width, m.y}, true);
                 rest = right_of ? std::array<std::size_t, 3>{0, 2, 0} : std::array<std::size_t, 3>{1, 3, 1};
             } else {
                 std::size_t q = 4;
@@ -288,13 +301,10 @@ diagram::Geometry HumpDesk::paint_blocks(ImDrawList* list, const ImRect& rect, c
                     if (free[i] && (q == 4 || !level[i % 2])) q = i;
                 // Off the way that goes aslant over the same half, at the number's nearer side.
                 const float off = ((thick + zone) / 2 - letters * 0.33f) * turn - lean;
-                look::caps(list, bold, letters, {q % 2 == 0 ? m.x + off - width : m.x - off, q < 2 ? over : under}, look::ink, number.c_str(), true);
+                write({q % 2 == 0 ? m.x + off - width : m.x - off, q < 2 ? over : under}, true);
                 rest = {3 - q, q ^ 1u, q ^ 2u};
             }
             // Its handle on the point, the position's lamp beside it.
-            const auto& s = st.switches[ix(own.sw)];
-            const bool lost = s.position == sg::Position::lost || s.run_through, moving = s.position == sg::Position::moving;
-            const float knob = std::clamp(uh * 0.17f, 3.5f, 11.0f), point = std::clamp(uh * 0.075f, 2.0f, 5.0f);
             list->AddCircleFilled({m.x + 1.0f, m.y + 1.5f}, knob + 0.5f, IM_COL32(0, 0, 0, 90), 24);
             list->AddCircleFilled(m, knob, IM_COL32(22, 22, 23, 255), 24);
             list->AddCircle(m, knob * 0.72f, IM_COL32(74, 74, 76, 255), 24, 1.0f);
@@ -491,12 +501,20 @@ bool HumpDesk::over_blocks(const diagram::Geometry& g, const ImRect& rect, const
             const float edge = c.y + s * (thick / 2 + off), far = edge + s * beam;
             const ImVec2 p{c.x - half, std::round(std::min(edge, far))}, q{c.x + half, std::round(std::max(edge, far))};
             if (up) list->AddRectFilled({p.x - 2.5f, p.y - 2.5f}, {q.x + 2.5f, q.y + 2.5f}, faint(look::amber, 80), 3.0f);
-            list->AddRectFilled(p, q, up ? look::amber : look::steel, 1.0f);
-            list->AddRect(p, q, up ? IM_COL32(140, 84, 0, 255) : lowered(b) ? look::red : IM_COL32(52, 56, 58, 255), 1.0f, 0, lowered(b) ? 2.0f : 1.0f);
+            const bool hand = worked_by(b) == diagram::colour("ok");
+            list->AddRectFilled(p, q, up ? look::amber : hand ? look::hand : look::steel, 1.0f);
+            list->AddRect(p, q, up ? IM_COL32(140, 84, 0, 255) : hand ? IM_COL32(10, 70, 40, 255) : IM_COL32(52, 56, 58, 255), 1.0f, 0, 1.0f);
         }
+        retarder_marks(list, b, {{box.Min.x + 3.0f, box.Min.y + 2.0f}, {box.Max.x - 3.0f, box.Max.y - 2.0f}});
         if (latched(b)) diagram::draw_icon(list, "lock", {c.x, c.y}, std::clamp(uh * 0.5f, 11.0f, 18.0f), look::amber, look::slot);
         if (here || pressed_ == b) list->AddRect({box.Min.x + 1, box.Min.y + 1}, box.Max, look::chosen, 2.0f, 0, 2.0f);
     }
+
+    switch_marks(list, g, rect, letters);
+    const auto speeds = speed_lines(list, g, rect, std::clamp(uh * 0.56f, 12.0f, 20.0f), [&](const std::size_t b) {
+        const ImVec2 c = g.to_screen(drawn().brakes[b]);
+        return ImVec2{c.x, c.y - uh / 2 - 1.0f};
+    });
 
     // The cuts on their way: the track each goes to and its cars, in lit digits.
     std::map<std::pair<int, int>, int> stacked;
@@ -528,7 +546,8 @@ bool HumpDesk::over_blocks(const diagram::Geometry& g, const ImRect& rect, const
         p.y -= static_cast<float>(stacked[{static_cast<int>(at->x * 10), static_cast<int>(at->y * 10)}]++) * (height + 4.0f);
         const bool alarm = cut.standing || !cut.meant.empty() || cut.track.empty();
         const ImU32 ink = alarm ? IM_COL32(255, 84, 70, 255) : IM_COL32(255, 206, 72, 255);
-        const ImRect box{{std::round(p.x - width / 2), std::round(p.y - height / 2)}, {std::round(p.x + width / 2), std::round(p.y + height / 2)}};
+        ImRect box{{std::round(p.x - width / 2), std::round(p.y - height / 2)}, {std::round(p.x + width / 2), std::round(p.y + height / 2)}};
+        keep_off(box, speeds);
         list->AddRectFilled({box.Min.x + 1.5f, box.Min.y + 2.0f}, {box.Max.x + 1.5f, box.Max.y + 2.0f}, IM_COL32(0, 0, 0, 90), 3.0f);
         list->AddRectFilled(box.Min, box.Max, IM_COL32(20, 14, 8, 255), 3.0f);
         list->AddRect(box.Min, box.Max, ink, 3.0f, 0, 1.5f);
@@ -626,10 +645,11 @@ void HumpDesk::lever_part(const Fonts& fonts) {
             const std::string name = tracks.empty() ? brake_name(b) : tracks.size() == 1 ? number(tracks.front()) : number(tracks.front()) + "–" + number(tracks.back());
             ImGui::SetCursorPos({x, at.y + words + line});
             ImGui::PushID(static_cast<int>(b));
-            look::lever("##lever", name.c_str(), key_of("hump.brake:" + std::to_string(b + 1)).c_str(), aimed_[b].c_str(), seen().automatic && (lowered(b) || latched(b)) ? tr("by hand (on a retarder's lever)") : "", raised(b), latched(b),
+            look::lever("##lever", name.c_str(), key_of("hump.brake:" + std::to_string(b + 1)).c_str(), aimed_[b].c_str(), off(b) ? tr("off (on a retarder's lever)") : manual(b) || (seen().automatic && (lowered(b) || latched(b))) ? tr("by hand (on a retarder's lever)") : "", raised(b), latched(b),
                         {w, 5.4f * words}, fonts.bold);
             if (ImGui::IsItemActivated() && b < seen().brakes.size()) grab(b);
             if (ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) latch(b);
+            retarder_marks(list, b, {ImGui::GetItemRectMin(), ImGui::GetItemRectMax()});
             ImGui::PopID();
             x += w;
         }
@@ -665,6 +685,7 @@ void HumpDesk::route_shelf(const Fonts& fonts) {
         ImGui::TextUnformatted(v.note.c_str());
         ImGui::PopStyleColor();
     }
+    hand_switches();
     ImGui::PopTextWrapPos();
     ImGui::EndGroup();
     ImGui::SameLine(begins + left + gap * 2);

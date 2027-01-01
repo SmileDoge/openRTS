@@ -48,6 +48,7 @@ constexpr Named palette[] = {
     {"callout", rgb(180, 132, 255)},      {"mast", rgb(150, 156, 166)},          {"label", rgb(214, 220, 230)},
     {"section_label", rgb(126, 134, 146)}, {"switch_number", rgb(190, 196, 206)}, {"trap_number", rgb(255, 84, 76)}, {"stroke", rgb(226, 230, 236)},
     {"platform_edge", rgb(176, 186, 204)}, {"variant", rgb(240, 243, 250)},
+    {"by_program", rgb(96, 212, 230)},
     {"bare", rgb(66, 118, 255)}, // no overhead wire: read on a dark ground and on a light one
 };
 
@@ -873,7 +874,7 @@ Geometry draw(ImDrawList* list, const ImRect& rect, const Layout& layout, const 
         for (const auto& t : layout.tracks)
             if ((distance(t.a, s.at) < 1e-6 || distance(t.b, s.at) < 1e-6) && st.nodata.contains(t.section)) nd = true;
         const std::string number = s.text();
-        ImU32 col = named(s.trap ? "trap_number" : "switch_number");
+        ImU32 col = named(s.trap ? "trap_number" : state.number == NumberTone::by_program ? "by_program" : state.number == NumberTone::by_hand ? "ok" : state.number == NumberTone::lost ? "error" : "switch_number");
         if (nd) col = named("nodata");
         if (state.local) col = named("local");
         const ImVec2 plus = G(s.plus);

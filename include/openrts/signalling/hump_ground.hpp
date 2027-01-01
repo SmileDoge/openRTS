@@ -12,6 +12,7 @@
 #include <openrts/signalling/hump.hpp>
 #include <openrts/signalling/hump_data.hpp>
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -29,6 +30,7 @@ public:
     struct Shape {
         float height = 0.0f; // J/kg: the game's g by the metres
         float curve = 0.0f;  // m/s² a car loses in the curve there
+        std::optional<std::array<double, 2>> plan; // where it is on the ground, m: Way::clear is known by it
     };
     using Shapes = std::function<Shape(std::uint32_t edge, std::int32_t at)>;
     // `held`: m past a switch's points its train must have gone for the game to throw it; the switch's section may be
@@ -56,6 +58,9 @@ public:
         double track_from = 0.0;                             // where the track begins
         std::vector<float> height, curve;                    // Shape each metre from `begin` on
         std::vector<Span> switches;                          // of Hump::Track::way, the section of each (or as far as it is held)
+        // ... its points, and from where on cars stand clear of its other way: the axes are as far apart as at a fouling
+        // post (RouteBuildOptions::spacing_m). 0: that is not known.
+        std::vector<double> points, clear;
         std::vector<Brake> brakes;                           // down the slope
     };
     [[nodiscard]] const std::vector<Way>& ways() const { return ways_; }

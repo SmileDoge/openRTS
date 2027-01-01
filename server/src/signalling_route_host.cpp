@@ -614,7 +614,8 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
             const auto& s = it->second.span;
             const double share = static_cast<double>(at) / std::max(1, infra().edges[edge].length_mm);
             const simulation::TrackTraveller place(network, it->second.node, s.from + (s.to - s.from) * (s.forward ? share : 1.0 - share), true);
-            sg::HumpGround::Shape out{.height = static_cast<float>(10.0 * place.pose().y), .curve = 0.0f};
+            const auto there = place.pose();
+            sg::HumpGround::Shape out{.height = static_cast<float>(10.0 * there.y), .curve = 0.0f, .plan = {{there.x + 2048.0 * there.tile_x, there.z + 2048.0 * there.tile_z}}};
             if (const auto* node = network.node(place.node()); node && place.section() < node->sections.size())
                 if (const auto* definition = node->sections[place.section()].definition; definition && definition->curved && definition->radius > 0.0) out.curve = static_cast<float>(7.0 / definition->radius);
             return out;
@@ -639,7 +640,9 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
     void work_humps() {
         for (const auto& b : room->take_braked()) {
             std::string error;
-            if (!game.set_retarder(b.retarder, -1, static_cast<float>(b.percent), error)) game.log_line(trf("signalling: %s", error.c_str()));
+            if (game.set_retarder(b.retarder, -1, static_cast<float>(b.percent), error)) continue;
+            game.log_line(trf("signalling: %s", error.c_str()));
+            room->hump_no_answer(b.retarder);
         }
         for (const auto& u : room->take_uncouples()) uncouple(u);
         push_trains();
@@ -2022,7 +2025,7 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
         const auto word = words.size() > 1 ? core::fold_case(words[1]) : std::string();
         const auto help = [] {
             return std::string(tr("signalling [stations | trains | routes <station> [<signal>] | route <station> <signal> <end> [shunt] [В1 …] | cancel <station> "
-                                  "<signal> | switch <station> <number> plus|minus | seats | free <name> | auto <station>|all on|off | far <station>|all on|off | snapshot | history [check] | why <station> <signal> | case <station> <signal> [words] | cases | compare [on|off|report] | lights [map|openrts [<zone>] | check] | codes [<station>] | base]: "
+                                  "<signal> | switch <station> <number> plus|minus | retarder <station> <track> [<position>] hand|auto|off|on | seats | free <name> | auto <station>|all on|off | far <station>|all on|off | snapshot | history [check] | why <station> <signal> | case <station> <signal> [words] | cases | compare [on|off|report] | lights [map|openrts [<zone>] | check] | codes [<station>] | base]: "
                                   "the interlocking on the route; a station by its name, its beginning or its number in `signalling stations`"));
         };
         if (word.empty()) return status();
@@ -2261,6 +2264,23 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
             const bool minus = to == "minus" || to == "-";
             (void)submit(sg::ThrowSwitch{sw, minus, false}, trf("%s, switch %s to %s", name.c_str(), words[3].c_str(), minus ? tr("minus") : tr("plus")));
             return trf("%s, switch %s to %s: asked", name.c_str(), words[3].c_str(), minus ? tr("minus") : tr("plus"));
+        }
+        // Of a hump: the retarder on the way to a track, the track's own one or that of the position named.
+        if (word == "retarder" && words.size() >= 5) {
+            const auto hump = std::find_if(in.humps.begin(), in.humps.end(), [&](const sg::Hump& h) { return h.station == station; });
+            if (hump == in.humps.end()) return trf("station %s has no hump", name.c_str());
+            const auto to = core::fold_case(words.back());
+            if (to != "hand" && to != "auto" && to != "off" && to != "on") return help();
+            const auto track = std::find_if(hump->tracks.begin(), hump->tracks.end(), [&](const sg::Hump::Track& t) { return t.number == words[3]; });
+            sg::HumpAsk ask{.what = to == "hand" || to == "auto" ? sg::HumpAsk::What::manual : sg::HumpAsk::What::off, .track = {}, .on = to == "hand" || to == "off", .cuts = {}, .paper = {}};
+            for (std::size_t b = 0; track != hump->tracks.end() && b < hump->brakes.size(); ++b) {
+                const auto& brake = hump->brakes[b];
+                if (brake.rest || std::find(brake.tracks.begin(), brake.tracks.end(), static_cast<std::uint16_t>(track - hump->tracks.begin())) == brake.tracks.end()) continue;
+                if (words.size() == 5 || words[4] == std::to_string(brake.position)) ask.brake = static_cast<std::int32_t>(b);
+            }
+            if (ask.brake < 0) return trf("station %s: the hump has no such retarder", name.c_str());
+            room->hump_ask(static_cast<std::size_t>(hump - in.humps.begin()), ask);
+            return trf("station %s: asked, the journal says what came of it", name.c_str());
         }
         return help();
     }

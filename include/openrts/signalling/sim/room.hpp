@@ -306,6 +306,8 @@ public:
     };
     [[nodiscard]] std::vector<Uncouple> take_uncouples();
     [[nodiscard]] const HumpControl* hump(std::size_t index) const; // null: there is none
+    void hump_no_answer(std::uint32_t retarder);                    // the game has not taken a force told by take_braked()
+    void hump_ask(std::size_t hump, const HumpAsk& ask);            // as its ДСПГ does: the server's console
     // The host frees a person's seat (the server's console): his console stays on the line.
     bool free_seat(std::uint32_t user);
     // What to send, in order; taken by the call.

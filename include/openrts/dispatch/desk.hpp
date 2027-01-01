@@ -99,6 +99,7 @@ public:
     // The desk of the hump yard's duty officer (hump_desk.hpp): the hump's part of the station, its commands alone. A
     // click on a switch of the hump throws it at once. Once, before the first frame.
     void for_hump(const signalling::Hump& hump);
+    std::vector<signalling::SwitchId> thrown_by_hand; // ... its switches the program leaves alone (HumpView::by_hand)
     // Another drawing of the same objects from now on (the hump's two looks): where they lie, and the edges on it.
     void show_layout(const diagram::Layout& layout, const std::map<std::uint32_t, std::vector<diagram::Point>>* on);
     // A command of a window beside this desk's own: the strip over the diagram has its answer. `quiet`: only a refusal.

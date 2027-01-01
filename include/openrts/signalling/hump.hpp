@@ -12,7 +12,9 @@
 // The program («ГАЦ») is a queue of tracks. The cut whose first car comes onto the gate section takes the track that
 // stands first («Очередной»); the display shows «00» for half a second and the next one moves up. The head switch is
 // set to the next cut's bunch as soon as the one before is past it, each switch after it when the cut has passed the
-// one before. An occupied switch is never thrown: a cut that catches up with the one ahead follows it.
+// one before. An occupied switch is never thrown: a cut that catches up with the one ahead follows it. One the ДСПГ has
+// thrown is theirs till a cut has passed it: that cut goes as they have laid its way, and the switches beyond are theirs
+// to throw too.
 
 #include <openrts/signalling/commands.hpp>
 #include <openrts/signalling/infrastructure.hpp>
@@ -144,6 +146,9 @@ struct HumpAsk {
         uncouple,     // on: the server uncouples the cuts by the list, else the shunter does
         automatic,    // on: «Торможение: автоматически», the server works the retarders; off: by hand
         lower,        // ... then: `brake` lies till the cut over it has left it, though the automation would raise it; `on` false: given back
+        give_back,    // the switch with the number `track`, thrown by hand, is the program's again; empty: all of them
+        manual,       // on: `brake` is worked by hand alone though the others work by themselves; off: as they do
+        off,          // on: `brake` is switched off and lies; off: it works again
     } what = What::watch;
     std::string track;
     std::int32_t brake = -1;
@@ -180,9 +185,34 @@ struct HumpView {
     std::uint32_t gone = 0; // cuts gone this turn
     std::vector<Cut> cuts;
     // Of Hump::brakes, bits: raised, left raised; a cut is over it; the nearest cut coming to its position comes to it;
-    // raised by the automation; lowered by hand till the cut over it has left.
-    enum Brake : std::uint8_t { raised = 1, stays = 2, under = 4, next = 8, works = 16, lowered = 32 };
+    // raised by the automation; lowered by hand till the cut over it has left; out of the automation: to be worked by
+    // hand; switched off.
+    enum Brake : std::uint8_t { raised = 1, stays = 2, under = 4, next = 8, works = 16, lowered = 32, manual = 64, off = 128 };
     std::vector<std::uint8_t> brakes;
+    // The cuts over the retarders, whichever way those are worked; tenths of km/h. One that has left faster than it was
+    // to is shown a few seconds more.
+    struct Speed {
+        std::uint16_t brake = 0; // of Hump::brakes
+        std::uint32_t cut = 0;   // its number; 0: it has none
+        std::int32_t aim = 0;    // what it is reckoned to leave it at; 0: nothing is
+        std::int32_t now = 0;
+        bool fast = false;       // it has left it so
+        friend bool operator==(const Speed&, const Speed&) = default;
+    };
+    std::vector<Speed> speeds;
+    std::vector<SwitchId> by_hand; // thrown by the ДСПГ and not passed by a cut yet: the program does not touch them
+    // Rows of the sorting list whose cut has come to another track than theirs, and that track.
+    std::vector<std::pair<std::int32_t, std::string>> went;
+    std::vector<std::uint16_t> back; // of Hump::tracks: cars on it move up to the hump
+    // «ГАБ»: cars stand past a switch with their end over its other way. `cut`: the next one that is to go by that, and
+    // where to; 0: none of those let go, of the next two.
+    struct Foul {
+        SwitchId sw = SwitchId::none;
+        std::uint32_t cut = 0;
+        std::string track;
+        friend bool operator==(const Foul&, const Foul&) = default;
+    };
+    std::vector<Foul> fouls;
     bool automatic = false; // «Торможение: автоматически»
     // Then, of Hump::brakes: the most a cut leaves it at, tenths of km/h, or hump_exit_by_next, hump_exit_by_join,
     // hump_exit_rest; 0: there is nothing to go by, it does not brake. And `aims`: what is reckoned for the nearest cut
@@ -247,9 +277,11 @@ public:
 
     void ask(const HumpAsk& ask, Tick now);
     void vacate(); // nobody sits there any more: the retarders are let go
+    // A retarder of the game's has not done what it was told: its brake is for the ДСПГ to work.
+    void no_answer(std::uint32_t retarder);
     void set_code(std::string code) { view_.code = std::move(code); } // the station's ЕСР code, as the host knows it
-    // After the World's tick, with where the cars were in it.
-    [[nodiscard]] Step step(const State& state, const HumpCars& cars);
+    // After the World's tick, with where the cars were in it and the switches somebody threw by hand (TickOutput::thrown).
+    [[nodiscard]] Step step(const State& state, const HumpCars& cars, const std::vector<SwitchId>& thrown = {});
 
     [[nodiscard]] const HumpView& view() const noexcept { return view_; }
     // The force of Hump::brakes[i], % of its retarders' greatest: with the air there is.
@@ -261,11 +293,16 @@ private:
     struct Cut {
         std::uint64_t lead = 0;
         std::uint32_t number = 0;
-        std::string track, meant;
+        std::string track; // it goes to, as it is seen now
+        std::string task;  // ... by the program; empty: it has none
+        std::string to;    // the switches are thrown for: the task's, or the one's that it follows
         std::int32_t row = -1;
         std::size_t passed = 0; // switches of its way behind its first car
+        std::size_t own = 0;    // ... those of it from this one on lie as they lie: not for the program to throw
         Tries tries; // of those before it
-        bool stray = false;
+        bool loose = false; // off that way: it goes as the switches lie
+        std::string why;    // it went elsewhere, for its line in the journal
+        bool by_hand = false; // ... the ДСПГ has sent it there
         bool arrived = false;
         std::uint32_t stands = 0; // ticks
         bool alarmed = false;
@@ -279,11 +316,14 @@ private:
         double grade = 1.0;   // ... with this share of its force
         bool lowered = false; // by hand, though the automation ...
         std::uint64_t lowered_for = 0; // ... till this one has left it; 0: the next to come
+        bool manual = false; // HumpAsk::What::manual, or it has failed
+        bool off = false;
     };
-    // A cut over a retarder under the automation, by its first car.
+    // A cut over a retarder, by its first car.
     struct Over {
         std::size_t brake = 0;
         std::uint64_t lead = 0;
+        std::uint32_t number = 0; // HumpView::Cut::number, 0: it has none
         double left = 0.0;    // m till it has left it
         double speed = 0.0;   // m/s, last seen
         double limit = 0.0;   // ... it is not to leave faster than: said if it does; 0: nothing is said
@@ -293,6 +333,14 @@ private:
         bool by_hand = false; // the ДСПГ has had a hand in it
         bool braked = false;  // by the automation
         bool stopped = false; // told of
+        double reckoned = 0.0; // the most it was reckoned to leave it at, m/s; 0: nothing was
+        std::int32_t aim = 0;  // ... as the console is told
+        std::int32_t told = 0; // its speed there, tenths of km/h, and when
+        Tick told_at = 0;
+        std::uint32_t stood = 0; // ticks
+        // Whether the retarder brakes at all: the cut's speed as it came and its place at the last look; J/kg the slope has
+        // given it since, less what rolling takes; J/kg the retarder should have taken.
+        double came = 0.0, at = 0.0, given = 0.0, due = 0.0;
     };
     struct Braking; // hump_braking.hpp: the cuts on their ways
 
@@ -301,16 +349,31 @@ private:
     void say(bool alarm, std::string text);
     void tell(std::string text); // to the console alone
     void feed();
+    void hands(const State& state, const std::vector<SwitchId>& thrown);
     void follow(const State& state, const HumpCars& cars);
     void switches(const State& state, bool lit, Step& out);
     void brakes(const State& state, const HumpCars& cars, Step& out);
+    // Where a cut goes, the first `passed` switches of the way to `to` behind it, and from which switch on that way is as
+    // the switches lie: a loose one's from there; else from the first one thrown by hand against it, those of `taken`
+    // left out, which a cut before it passes.
+    struct Led {
+        const Hump::Track* to = nullptr;
+        std::size_t own = 0;
+    };
+    [[nodiscard]] Led led(const State& state, const Hump::Track* to, std::size_t passed, bool loose, const std::vector<SwitchId>& taken) const;
+    void give_back(bool all); // the switches thrown by hand; `all` false: those no cut let go is to pass
+    void arrive(Cut& cut, const Hump::Track& there); // it has come to a track of the yard
     // hump_braking.cpp
     void look(const State& state, const HumpCars& cars); // where the cuts are on their ways; how fast one has come to the cars before it
     void plan(const State& state, const HumpCars& cars); // what each retarder is to leave each cut with
     void automation(const State& state, const HumpCars& cars);
+    void watch(const State& state, const HumpCars& cars); // the cars on the yard's tracks: those that go back, those that stand foul
+    void leaves(const Over& over, const HumpCars& cars, Tick now); // one has left a retarder
+    void fail(std::size_t brake, std::string why); // it cannot be worked by itself
     [[nodiscard]] std::string name_of(std::uint64_t lead) const;
     [[nodiscard]] std::uint32_t number_of(std::uint64_t lead) const; // of a cut let go; 0: it has none
     [[nodiscard]] std::string brake_name(std::size_t brake) const;
+    [[nodiscard]] std::string retarder_name(std::size_t brake) const; // "31": of a track's own one; else the position's
     [[nodiscard]] double air_share() const; // of the retarders' force
     [[nodiscard]] const Hump::Track* goes_to(const HumpCars::Body& body) const; // the track it is on, its task's; null: none is known
     [[nodiscard]] bool comes_to(const State& state, const HumpCars::Body& body, std::size_t brake) const; // on its way, or as the switches lie
@@ -324,8 +387,36 @@ private:
     // The cars let go that have not come to the first switch yet, by their first car: the program's next tasks are
     // theirs, though the signal be closed behind them.
     std::vector<std::uint64_t> coming_;
+    std::vector<Led> queue_to_; // where the first tasks of the program go now: those of `coming_` and two more
+    // The switches of Hump::tree thrown by hand: each with the position it was thrown to; how each of them lay at the last
+    // step.
+    struct Hand {
+        SwitchId sw = SwitchId::none;
+        bool minus = false;
+    };
+    std::vector<Hand> hand_;
+    std::vector<bool> lay_;
     std::vector<Brake> brakes_;
     std::vector<Over> over_;
+    std::vector<std::pair<HumpView::Speed, Tick>> fast_; // those that have left too fast: shown till then
+    // Cars coupled together, as they were: the farthest down their upper end has been, m along their way.
+    struct Lying {
+        std::uint64_t lead = 0;
+        std::int32_t cars = 0;
+        bool engine = false;
+        std::optional<std::uint16_t> track; // of the yard, once they have been on it
+        double deepest = 0.0;
+        std::uint32_t stood = 0; // ticks
+        bool there = true;       // at this step
+    };
+    std::vector<Lying> lying_;
+    std::vector<std::pair<std::uint16_t, Tick>> back_; // the tracks cars go back on, and when they were last seen to
+    struct Fouled { // told of: cars past a switch, `cut`: one that is to go by its other way, 0: none was then
+        SwitchId sw = SwitchId::none;
+        std::uint32_t cut = 0;
+        Tick seen = 0;
+    };
+    std::vector<Fouled> fouled_;
     std::unique_ptr<Braking> braking_;
     std::vector<std::pair<std::uint64_t, std::string>> named_; // the cuts' names for what is said of them, by their first car
     std::vector<Note> notes_;
