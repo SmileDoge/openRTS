@@ -1323,6 +1323,8 @@ private:
     void keep_look(Train& t, std::uint16_t id, net::ByteView body);
     [[nodiscard]] bool looks_whole(const Train& t) const;
     [[nodiscard]] std::vector<std::pair<std::uint16_t, net::Bytes>> kept_looks(const Train& t, const User& to) const;
+    // Of those, a coach's outer doors worked by a hand, as left last.
+    [[nodiscard]] std::vector<std::pair<std::uint16_t, net::Bytes>> doors_by_hand(const Train& t, const User& to) const;
     // The world for a joiner (0x4608 asked): RTS's packages, or for a
     // protocol v2 user of revision 3 one World message.
     void send_world(User& user);

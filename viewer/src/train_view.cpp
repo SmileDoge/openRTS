@@ -2737,6 +2737,7 @@ void TrainView::fit_shapes(renderer::ModelLibrary& library) {
                     break;
                 }
             }
+            doors.take_by_hand();
             add_end_cables(car, rig, node_last_frame, details);
         }
         car.still_nodes.clear();
@@ -6689,10 +6690,14 @@ void TrainView::set_cab_doors(const std::size_t car, const std::vector<std::uint
             for (std::size_t j = 0; j < windows->size() && j < cab->description().windows.size(); ++j)
                 cab->want_window(j, (*windows)[j] != 0, sound);
     };
-    if (car == cab_car_) apply(cab_.get());
-    if (car == engineer_car_) apply(visit_cab_.get());
+    const auto work = [&](CabView* cab) {
+        apply(cab);
+        if (cab) take_salon_doors(0, car, *cab, false);
+    };
+    if (car == cab_car_) work(cab_.get());
+    if (car == engineer_car_) work(visit_cab_.get());
     if (!units_.empty() && car < units_.front().cars.size()) {
-        if (const auto kept = board_cabs_.find(units_.front().cars[car].key); kept != board_cabs_.end()) apply(kept->second.get());
+        if (const auto kept = board_cabs_.find(units_.front().cars[car].key); kept != board_cabs_.end()) work(kept->second.get());
     }
 }
 
@@ -6700,7 +6705,7 @@ std::vector<std::uint8_t> TrainView::door_groups(const std::uint64_t id) const {
     std::vector<std::uint8_t> out;
     const auto* unit = find_unit(id);
     if (!unit || unit->remote) return out;
-    for (const auto& car : unit->cars) out.push_back(doors_of(car).open_groups());
+    for (const auto& car : unit->cars) out.push_back(doors_of(car).told_groups());
     return out;
 }
 
@@ -10874,6 +10879,10 @@ void TrainView::update_engineer(const SceneInput& input, ViewerCamera& camera, c
                 // not climb back in).
                 if (is_player(target->train) || (helping_ && target->train == helping_)) {
                     walk_up_to_cab(target->car, engineer_.feet());
+                } else if (const auto hand = boarded && boarded->remote && !input.engineer_action_ctrl ? coach_door_at(*target) : std::nullopt) {
+                    // Enter alone works a coach's door, whoever runs the train.
+                    work_outer_door(static_cast<std::size_t>(boarded - units_.data()), target->car, *hand);
+                    controls.action = false;
                 } else if (boarded && boarded->remote) {
                     // Another's train: the server says whether he comes aboard.
                     const auto& doors = doors_of(boarded->cars[target->car]);
@@ -10884,6 +10893,22 @@ void TrainView::update_engineer(const SceneInput& input, ViewerCamera& camera, c
                     return;
                 }
                 board_prompt_.clear();
+            }
+        }
+    }
+    // By a coach's outer door (RTS 0x4121BC): Enter opens or shuts it, of any
+    // train (testers 2027-01-01: in a network game no coach's door opened).
+    if (engineer_.mode() == Engineer::Mode::outside && !engineer_.passing() && !at_ladder && !console_ && board_prompt_.empty() && engineer_.prompt().empty()) {
+        const glm::vec3 eye = engineer_.feet() + glm::vec3{0.0f, engineer_.height(), 0.0f};
+        if (const auto at = coach_door_target(eye, camera.forward())) {
+            const auto* door = doors_of(units_[at->unit].cars[at->car]).at_index(at->ladder);
+            board_prompt_ = door && door->open >= 0.6f ? tr("Enter: close the door") : tr("Enter: open the door");
+            if (input.engineer_action) {
+                const auto& definition = units_[at->unit].cars[at->car].definition;
+                if (input.engineer_action_ctrl)
+                    message_ = definition && CabView::has_room(*definition) ? tr("This is not your train.") : tr("This car has no salon: there is nowhere to go in");
+                else work_outer_door(at->unit, at->car, at->ladder);
+                controls.action = false;
             }
         }
     }
@@ -11041,7 +11066,10 @@ std::optional<TrainView::BoardTarget> TrainView::board_target(const glm::vec3& f
             const auto& car = unit.cars[i];
             if (!car.definition) continue;
             const auto* engine = car.definition->engine ? &*car.definition->engine : nullptr;
-            if (!foreign && (!engine || engine->cabin.empty())) continue;
+            // A coach's salon too, of the player's own train (testers 2027-01-01:
+            // no way into one from the ground).
+            const bool coach = !engine && driven && CabView::has_room(*car.definition);
+            if (!foreign && !coach && (!engine || engine->cabin.empty())) continue;
             const auto body = body_pose(unit, i, false);
             if (!body) continue;
             const glm::vec3 centre{body->transform[3]};
@@ -11054,7 +11082,7 @@ std::optional<TrainView::BoardTarget> TrainView::board_target(const glm::vec3& f
             // A driving cab: a CabView, or a driver's chair in its Cabin (the
             // 2ЭС4К's sections have no CabView, testers 2026-11-12); a motor
             // car's Cabin that is its salon has neither.
-            if (!foreign && !engine->cab_view && cab->description().chairs.empty()) continue;
+            if (!foreign && !coach && !engine->cab_view && cab->description().chairs.empty()) continue;
             // Its doors as they are (the shape's nodes read: a door or a doorway).
             cab->poll();
             const auto to_scene = body->transform * cab->placement();
@@ -11305,8 +11333,35 @@ std::unique_ptr<CabView> TrainView::take_cab(const std::size_t car) {
     return make_cab(c);
 }
 
+// OPENRTS_TEST_COACH_DOOR=<train's id>:<car, the first 0>:<door, its place in
+// the .sd> with --capture-hand-switch: by that door instead of a hand switch.
+std::optional<TrainView::LadderTarget> TrainView::test_coach_door() const {
+    const char* asked = std::getenv("OPENRTS_TEST_COACH_DOOR");
+    unsigned train = 0, car = 0, door = 0;
+    if (!asked || std::sscanf(asked, "%u:%u:%u", &train, &car, &door) != 3) return std::nullopt;
+    for (std::size_t u = 0; u < units_.size(); ++u)
+        if (units_[u].train && units_[u].train->id() == train && car < units_[u].cars.size() && units_[u].cars[car].outside
+            && door < units_[u].cars[car].outside->door_details.size())
+            return LadderTarget{u, car, door, 0.0f};
+    std::cout << "test: no such coach door: " << asked << std::endl;
+    return std::nullopt;
+}
+
 void TrainView::stand_at_hand_switch() {
     if (!network_ || !loaded()) return;
+    if (const auto at = test_coach_door()) {
+        const auto body = body_pose(units_[at->unit], at->car, false);
+        const auto& door = units_[at->unit].cars[at->car].outside->door_details[at->ladder];
+        if (!body || !door.has_position) return;
+        const float side = door.position[0] < 0.0f ? -1.0f : 1.0f;
+        set_walking(true, glm::vec3{body->transform * glm::vec4{door.position[0] + side * 1.6f, 1.2f, door.position[2], 1.0f}});
+        // Facing the door.
+        const glm::vec3 door_at{body->transform * glm::vec4{door.position[0], door.position[1], door.position[2], 1.0f}};
+        look_once_ = glm::normalize(door_at - engineer_.feet() - glm::vec3{0.0f, engineer_.height(), 0.0f});
+        std::cout << "test: on foot by door " << door.name << " of train " << units_[at->unit].train->id() << ", car " << at->car + 1
+                  << (units_[at->unit].remote ? ", run by another computer" : "") << std::endl;
+        return;
+    }
     const auto body = body_pose(units_.front(), 0, false);
     if (!body) return;
     (void)junction_at_hand(glm::vec3{0.0f}); // the junctions' places
@@ -11359,6 +11414,19 @@ void TrainView::click_screen(const std::uint32_t display, const std::size_t obje
 }
 
 void TrainView::report_hand_switch() const {
+    if (const auto at = test_coach_door()) {
+        std::cout << "test: coach doors, prompt \"" << board_prompt_ << "\":";
+        for (const auto& door : doors_of(units_[at->unit].cars[at->car]).doors)
+            std::cout << ' ' << door.name << ' ' << door.open << (door.wanted ? *door.wanted ? " (opened)" : " (shut)" : "");
+        const auto& car = units_[at->unit].cars[at->car];
+        const auto kept = board_cabs_.find(car.key);
+        const auto* cab = at->unit == 0 && at->car == engineer_car_ && visit_cab_ ? visit_cab_.get() : kept != board_cabs_.end() ? kept->second.get() : nullptr;
+        if (cab)
+            for (const auto& d : salon_doors(car, *cab)) std::cout << "; the salon's " << cab->description().doors[d.inside].name << ' ' << cab->door_openness(d.inside);
+        if (engineer_.inside()) std::cout << "; inside car " << engineer_car_ + 1;
+        std::cout << std::endl;
+        return;
+    }
     const auto* state = network_ && test_hand_switch_ ? network_->junction(test_hand_switch_) : nullptr;
     if (!state) return;
     std::cout << "test: hand switch " << test_hand_switch_ << " branch " << state->selected << ", prompt \"" << board_prompt_ << "\""
@@ -11548,6 +11616,27 @@ std::optional<TrainView::LadderTarget> TrainView::ladder_target(const glm::vec3&
     return best;
 }
 
+std::optional<TrainView::LadderTarget> TrainView::coach_door_target(const glm::vec3& eye, const glm::vec3& forward) {
+    std::optional<LadderTarget> best;
+    for (std::size_t u = 0; u < units_.size(); ++u) {
+        const auto& unit = units_[u];
+        if (unit.current.empty()) continue;
+        for (std::size_t i = 0; i < unit.cars.size() && i < unit.current.size(); ++i) {
+            const auto& car = unit.cars[i];
+            if (!car.outside || car.outside->door_details.empty() || !car.definition || car.definition->engine) continue;
+            // A salon the player may go into: by its own doors (board_target).
+            if (CabView::has_room(*car.definition) && (aboard(unit, u) || (unit.remote && guest_boarding_))) continue;
+            const auto here = local(unit.current[i].front);
+            if (glm::distance(glm::vec2{here.x, here.z}, glm::vec2{eye.x, eye.z}) > car.definition->length + 8.0f) continue;
+            const auto outside = car_outside(u, i, false);
+            if (!outside) continue;
+            if (const auto door = Engineer::door_in_reach(*outside, eye, forward); door && doors_of(car).at_index(door->first) && (!best || door->second < best->distance))
+                best = LadderTarget{u, i, door->first, door->second};
+        }
+    }
+    return best;
+}
+
 void TrainView::carry_out(const Engineer::Event& event) {
     using Kind = Engineer::Event::Kind;
     if (event.kind == Kind::none) return;
@@ -11704,8 +11793,9 @@ void TrainView::work_outer_door(const std::size_t u, const std::size_t i, const 
     auto& car = units_[u].cars[i];
     if (!car.outside || k >= car.outside->door_details.size()) return;
     const auto name = lower(car.outside->door_details[k].name);
-    // A cab's door: the cab's of the same name (the outer one follows it).
-    if (auto* cab = car_cab(u, i, true)) {
+    // A cab's door: the cab's of the same name (the outer one follows it). A
+    // passenger door goes as the train has it, and by a hand between.
+    if (auto* cab = car.definition && car.definition->engine && car.outside->door_details[k].global_id == 0 ? car_cab(u, i, true) : nullptr) {
         const auto& doors = cab->description().doors;
         for (std::size_t j = 0; j < doors.size(); ++j) {
             if (lower(doors[j].name) != name) continue;
@@ -11713,7 +11803,71 @@ void TrainView::work_outer_door(const std::size_t u, const std::size_t i, const 
             return;
         }
     }
-    if (auto* door = doors_of(car).at_index(k)) door->wanted = !(door->open >= 0.6f);
+    if (const auto* door = doors_of(car).at_index(k)) door_by_hand(u, i, k, !(door->open >= 0.6f));
+}
+
+void TrainView::door_by_hand(const std::size_t u, const std::size_t i, const std::size_t k, const bool open) {
+    const auto& car = units_[u].cars[i];
+    doors_of(car).work(k, open);
+    // The others see it too, whoever runs the train.
+    if (!network_game_ || k >= simulation::doors_worked_most || !car.outside || k >= car.outside->door_details.size()) return;
+    const auto item = simulation::door_item({.index = k, .open = open, .group = car.outside->door_details[k].global_id});
+    car_actions_.push_back({.train = units_[u].train->id(), .car = i, .item = static_cast<int>(item)});
+}
+
+std::vector<TrainView::SalonDoor> TrainView::salon_doors(const Car& car, const CabView& cab) {
+    std::vector<SalonDoor> out;
+    if (!car.outside || !car.definition) return out;
+    const auto& outer = car.outside->door_details;
+    const auto& doors = cab.description().doors;
+    for (std::size_t j = 0; j < doors.size(); ++j) {
+        if (!doors[j].can_be_opened || doors[j].parent >= 0) continue;
+        std::optional<std::size_t> at;
+        const auto name = lower(doors[j].name);
+        for (std::size_t k = 0; k < outer.size() && !at; ++k)
+            if (lower(outer[k].name) == name) at = k;
+        for (int guard = 0; at && outer[*at].parent >= 0 && static_cast<std::size_t>(outer[*at].parent) < outer.size() && guard < 8; ++guard)
+            at = static_cast<std::size_t>(outer[*at].parent);
+        // A salon borrowed from another car, its doors named otherwise: the outer door right by it.
+        if (!at && doors[j].has_position && (lower(doors[j].from) == "exterior" || lower(doors[j].to) == "exterior")) {
+            const glm::vec3 here{cab.placement() * glm::vec4{doors[j].position[0], doors[j].position[1], doors[j].position[2], 1.0f}};
+            float nearest = 1.5f;
+            for (std::size_t k = 0; k < outer.size(); ++k) {
+                if (!outer[k].has_position || outer[k].parent >= 0) continue;
+                const float d = std::hypot(outer[k].position[0] - here.x, outer[k].position[2] - here.z);
+                if (d < nearest) {
+                    nearest = d;
+                    at = k;
+                }
+            }
+        }
+        if (at && (!car.definition->engine || outer[*at].global_id != 0)) out.push_back({j, *at});
+    }
+    return out;
+}
+
+void TrainView::take_salon_doors(const std::size_t u, const std::size_t i, const CabView& cab, const bool tell) {
+    auto& car = units_[u].cars[i];
+    for (const auto& [inside, outer] : salon_doors(car, cab)) {
+        auto* door = doors_of(car).at_index(outer);
+        const bool open = cab.door_wanted(inside);
+        if (!door || !door->inside || *door->inside == open) continue;
+        door->inside = open;
+        if (tell) door_by_hand(u, i, outer, open);
+        else doors_of(car).work(outer, open);
+    }
+}
+
+// The car's outer door that the door at hand leads through, when a hand opens it from outside: a coach's.
+std::optional<std::size_t> TrainView::coach_door_at(const BoardTarget& target) const {
+    const auto* unit = find_unit(target.train);
+    if (!unit || target.car >= unit->cars.size()) return std::nullopt;
+    const auto& car = unit->cars[target.car];
+    const auto cab = board_cabs_.find(car.key);
+    if (!car.definition || car.definition->engine || cab == board_cabs_.end() || !cab->second) return std::nullopt;
+    for (const auto& [inside, outer] : salon_doors(car, *cab->second))
+        if (inside == cab->second->door_root(target.door) && car.outside->door_details[outer].can_be_opened && doors_of(car).at_index(outer)) return outer;
+    return std::nullopt;
 }
 
 const TrainView::CarMeshData* TrainView::car_mesh(const core::VirtualPath& shape) {
@@ -11755,11 +11909,13 @@ void TrainView::outer_door_pointer(const glm::vec3& eye, const glm::vec3& direct
     float nearest = reach;
     for (std::size_t u = 0; u < units_.size(); ++u) {
         const auto& unit = units_[u];
-        if (unit.remote || unit.current.empty()) continue;
+        if (unit.current.empty()) continue;
         for (std::size_t i = 0; i < unit.cars.size() && i < unit.current.size(); ++i) {
             const auto& car = unit.cars[i];
             const auto& car_doors = doors_of(car).doors;
             if (car_doors.empty() || !car.outside || !car.definition) continue;
+            // Of a train another computer or the server runs, the coaches alone: an engine's are its cab's.
+            if (unit.remote && car.definition->engine) continue;
             const auto body = body_pose(unit, i, false);
             if (!body) continue;
             const float length = car.definition->length > 1.0f ? car.definition->length : 20.0f;
@@ -13100,6 +13256,11 @@ void TrainView::do_car_menu_item(const CarMenu& menu, const int id) {
         if (car < unit->cars.size()) sounds_of(unit->cars[car]).triggers.push_back(sound);
     };
     const auto& cars = train.cars();
+    // No item of the menu: an outer door worked by another's hand (work_outer_door).
+    if (const auto worked = menu.coupling || id < 0 ? std::nullopt : simulation::door_worked(static_cast<std::uint32_t>(id))) {
+        if (menu.car < unit->cars.size()) doors_of(unit->cars[menu.car]).work(worked->index, worked->open);
+        return;
+    }
     if (!menu.coupling) {
         const auto i = menu.car;
         switch (id) {
@@ -15437,18 +15598,32 @@ void TrainView::update_exterior_doors(const float elapsed) {
                     if (car_doors.groups[k] == group && out->doors[k].set_state != 0) return true;
                 return false;
             };
-            // The passenger doors seen from inside (the cab's or salon's
-            // InteriorDoors with a GlobalID) open with the train's doors.
+            // A salon's doors that are the car's outer ones: one worked from
+            // inside is worked outside, and all go where those go (below).
+            const auto own = cab ? salon_doors(car, *cab) : std::vector<SalonDoor>{};
+            if (cab) take_salon_doors(u, i, *cab, true);
+            // The other passenger doors seen from inside (the cab's or
+            // salon's InteriorDoors with a GlobalID) open with the train's
+            // doors; one a hand works too, when the train moves them. Shut
+            // again every frame, no coach's door opened (testers 2027-01-01).
             if (cab) {
                 const auto& doors = cab->description().doors;
-                for (std::size_t j = 0; j < doors.size(); ++j)
-                    if (doors[j].global_id != 0) cab->set_door(j, group_open(doors[j].global_id));
+                std::uint8_t told = car_doors.groups_told;
+                for (std::size_t j = 0; j < doors.size(); ++j) {
+                    const auto group = doors[j].global_id;
+                    if (group == 0 || std::any_of(own.begin(), own.end(), [&](const SalonDoor& d) { return d.inside == j && car_doors.at_index(d.outer); })) continue;
+                    const bool open = group_open(group);
+                    const auto bit = static_cast<std::uint8_t>(group <= 8 ? 1u << (group - 1) : 0u);
+                    if (!doors[j].can_be_opened || bit == 0 || ((car_doors.groups_told & bit) != 0) != open) cab->set_door(j, open);
+                    told = static_cast<std::uint8_t>(open ? told | bit : told & ~bit);
+                }
+                car_doors.groups_told = told;
             }
             for (std::size_t k = 0; k < car_doors.doors.size(); ++k) {
                 const auto& door = car_doors.doors[k];
                 bool target = false;
                 bool decided = false;
-                if (cab && door.group == 0) {
+                if (cab && door.group == 0 && std::none_of(own.begin(), own.end(), [&](const SalonDoor& d) { return d.outer == door.index; })) {
                     // A door the engineer works (the cab's DOOR_1 / DOOR_2): the
                     // cab's door of the same name.
                     const auto& doors = cab->description().doors;
@@ -15458,10 +15633,6 @@ void TrainView::update_exterior_doors(const float elapsed) {
                         decided = true;
                         break;
                     }
-                }
-                if (!decided && door.wanted) {
-                    target = *door.wanted;
-                    decided = true;
                 }
                 // Opened by a scenario (OpenDoors) in a car no DLL runs.
                 if (!decided && !out && !unit.remote && door.group != 0 && car_doors.group_sent_open(door.group)) {
@@ -15480,7 +15651,24 @@ void TrainView::update_exterior_doors(const float elapsed) {
                 // way has them swapped).
                 if (!decided && !out && u == 0 && !legacy_ && !native_ && (door.group == 1 || door.group == 2))
                     target = doors_open_[(door.group == 1) != door_side_turned(car) ? 0 : 1];
-                car_doors.step(k, target, elapsed);
+                target = car_doors.aim(k, target);
+                for (const auto& d : own) {
+                    if (d.outer != door.index) continue;
+                    cab->set_door(d.inside, target);
+                    car_doors.doors[k].inside = target;
+                }
+            }
+            // A leaf or a step goes with the door it follows (ParentObject); in a car a DLL runs, as the DLL has it,
+            // but with a door worked by a hand.
+            for (std::size_t k = 0; k < car_doors.doors.size(); ++k) {
+                auto& door = car_doors.doors[k];
+                std::size_t root = door.index;
+                if (car.outside) {
+                    const auto& details = car.outside->door_details;
+                    for (int guard = 0; root < details.size() && details[root].parent >= 0 && guard < 8; ++guard) root = static_cast<std::size_t>(details[root].parent);
+                }
+                const auto* follows = root != door.index ? car_doors.at_index(root) : nullptr;
+                car_doors.step(k, follows && (!out || follows->wanted) ? follows->goal : door.goal, elapsed);
             }
         }
     }
@@ -15781,6 +15969,8 @@ void TrainView::update_sound(const float elapsed, const ViewerCamera& camera, au
         if (car.sound) car.sound->set_random_loop_phase(random_loop_phase_, (static_cast<std::uint64_t>(u + 1) << 32) | (i + 1));
     }
     }
+    if (!couplers_sound_) couplers_sound_ = couplers_have_sound(*vfs_);
+    const bool couplings_heard = *couplers_sound_ && sound_extras().coupler_jerks;
     for (std::size_t u = 0; u < units_.size(); ++u) {
     auto& unit = units_[u];
     const auto& states = unit.train->cars();
@@ -15797,6 +15987,7 @@ void TrainView::update_sound(const float elapsed, const ViewerCamera& camera, au
         inputs.velocity = car_velocity(unit, i);
         // Every car's sound as heard from the engineer's room (0x44AB7C).
         inputs.gain = outside_gain_;
+        inputs.couplings_heard = !unit.remote && states.size() > 1 && unit.train->settings().coupler_model == simulation::CouplerModel::openrts && couplings_heard;
         // RTS 0x44AB7C: the speed without its sign (fabs of the wagon's), the
         // acceleration along the way it moves (speeding up positive). Signed,
         // a turned section or running back gave a speed below 0: the 3СЛ2М's
@@ -15969,8 +16160,6 @@ std::optional<renderer::ModelRainGlass> TrainView::rain_glass(const float amount
         r.side_x = rain_side_.x;
         r.side_y = rain_side_.y;
         const glm::vec2 dir = glm::normalize(way);
-    if (!couplers_sound_) couplers_sound_ = couplers_have_sound(*vfs_);
-    const bool couplings_heard = *couplers_sound_ && sound_extras().coupler_jerks;
         r.side_dir_x = dir.x;
         r.side_dir_y = dir.y;
         // The snow: pushed only on the move (standing it stays where it
@@ -15987,7 +16176,6 @@ std::optional<renderer::ModelRainGlass> TrainView::rain_glass(const float amount
     const auto& room = *cab_room_;
     r.x0 = room.lower.x;
     r.x1 = room.upper.x;
-        inputs.couplings_heard = !unit.remote && states.size() > 1 && unit.train->settings().coupler_model == simulation::CouplerModel::openrts && couplings_heard;
     r.y0 = room.lower.y;
     r.y1 = room.upper.y;
     // The wipers' glass: the room's wall their blades are nearer (kept

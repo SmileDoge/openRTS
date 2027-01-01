@@ -40,6 +40,7 @@
 #include <openrts/simulation/track_network.hpp>
 #include <openrts/simulation/train.hpp>
 #include <openrts/simulation/train_route.hpp>
+#include <openrts/simulation/car_components.hpp>
 #include <openrts/simulation/car_data.hpp>
 #include <openrts/simulation/cargo.hpp>
 #include <openrts/core/json5.hpp>
@@ -868,6 +869,7 @@ struct GameServer::Impl {
         net::Bytes view, state, values, sound;
         std::map<std::uint32_t, net::Bytes> lights;
         std::optional<std::uint8_t> doors;
+        std::map<std::size_t, simulation::DoorWorked> doors_by_hand; // by .sd index, as left last
         bool view_turned = false;
     };
     std::map<std::uint64_t, CarKept> car_kept;
@@ -2994,7 +2996,13 @@ void GameServer::keep_look(Train& t, const std::uint16_t id, const net::ByteView
         // The train's doors, a byte a car: each car's own.
         if (const auto doors = net::decode_openrts_doors(body)) {
             for (std::size_t car = 0; car < doors->groups.size() && car < t.record.cars.size(); ++car) {
-                if (const auto lasting = t.record.cars[car].lasting; lasting != 0) kept[lasting].doors = doors->groups[car];
+                const auto lasting = t.record.cars[car].lasting;
+                if (lasting == 0) continue;
+                auto& k = kept[lasting];
+                // The train has moved a group: what a hand did to its doors counts no more.
+                const unsigned moved = k.doors.value_or(std::uint8_t{0}) ^ doors->groups[car];
+                std::erase_if(k.doors_by_hand, [&](const auto& d) { return d.second.group != 0 && ((moved >> (d.second.group - 1)) & 1u) != 0; });
+                k.doors = doors->groups[car];
             }
         }
         return;
@@ -3095,6 +3103,22 @@ std::vector<std::pair<std::uint16_t, net::Bytes>> GameServer::kept_looks(const T
         all.groups.reserve(cars.size());
         for (const auto* k : kept) all.groups.push_back(k && k->doors ? *k->doors : std::uint8_t{0});
         out.emplace_back(P(Package::openrts_doors), net::encode_openrts_doors(all));
+    }
+    // ... and those a hand has worked, one by one.
+    for (auto& door : doors_by_hand(t, to)) out.push_back(std::move(door));
+    return out;
+}
+
+std::vector<std::pair<std::uint16_t, net::Bytes>> GameServer::doors_by_hand(const Train& t, const User& to) const {
+    std::vector<std::pair<std::uint16_t, net::Bytes>> out;
+    if (!to.openrts) return out;
+    const auto& cars = t.record.cars;
+    for (std::size_t car = 0; car < cars.size(); ++car) {
+        const auto k = impl_->car_kept.find(cars[car].lasting);
+        if (k == impl_->car_kept.end()) continue;
+        for (const auto& [index, door] : k->second.doors_by_hand)
+            out.emplace_back(P(Package::openrts_car_action),
+                             net::encode_openrts_car_action({.train = t.record.id, .car = static_cast<std::uint32_t>(car), .item = simulation::door_item(door)}));
     }
     return out;
 }
@@ -3681,6 +3705,15 @@ void GameServer::handle_package(const ConnectionId connection, const std::uint16
                     if (run) run->set_handbrake(a->car, value);
                 }
             }
+        }
+        // An outer door opened or shut by a hand (a coach's): kept by the car
+        // for those who join later (testers 2027-01-01: in a network game no
+        // coach's door opened, the train run by the server).
+        if (const auto a = net::decode_openrts_car_action(body); a && !a->coupling) {
+            const auto door = simulation::door_worked(a->item);
+            const auto* t = door ? impl.train(a->train) : nullptr;
+            if (t && a->car < t->record.cars.size())
+                if (const auto lasting = t->record.cars[a->car].lasting; lasting != 0) impl.car_kept[lasting].doors_by_hand[door->index] = *door;
         }
         // A coupling's items (the hoses, the EP cable, the end cocks, the
         // cables, the coupler's lock; simulation::apply_joint_item) on a
@@ -4349,6 +4382,9 @@ void GameServer::handle_package(const ConnectionId connection, const std::uint16
             return;
         }
         if (!t->owner) return;
+        // The doors a hand has worked are in no answer of an owner's.
+        if (mode == 2)
+            for (auto& [door, door_body] : doors_by_hand(*t, *user)) send_to(*user, framed(door, door_body));
         if (const auto owner = impl.users.find(t->owner); owner != impl.users.end() && owner->second.playing) {
             std::erase_if(impl.asked, [&](const auto& entry) { return entry.second < impl.now; });
             impl.asked[{t->record.id, user->id}] = impl.now + 15.0;

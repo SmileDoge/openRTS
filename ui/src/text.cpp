@@ -3009,6 +3009,7 @@ const std::unordered_map<std::string_view, const char*>& russian() {
         {"Enter: close the door", "Enter — закрыть дверь"},
         {"Enter: open the door (then walk out)", "Enter — открыть дверь (и выйти стрелками)"},
         {"Enter: open the door", "Enter — открыть дверь"},
+        {"This car has no salon: there is nowhere to go in", "У этого вагона нет салона: входить некуда"},
         {"Locked: the door does not open now", "Заперто: сейчас дверь не открывается"},
         {"Ctrl+Enter: climb in", "Ctrl+Enter — подняться"},
         {"Ctrl+Enter: climb up", "Ctrl+Enter — подняться"},

@@ -59,6 +59,7 @@
 #include <openrts/ui/text.hpp>
 #include <openrts/server/transport.hpp>
 #include <openrts/simulation/joint_items.hpp>
+#include <openrts/simulation/car_components.hpp>
 #include <openrts/simulation/electronic_map.hpp>
 #include <openrts/simulation/retarders.hpp>
 #include <openrts/simulation/signals.hpp>
@@ -8564,6 +8565,28 @@ void chocks_kept() {
     c = newcomer_car(4, u"Dave");
     check(c && (c->flags & 0x300u) == 0, "chocks: taken away, a newcomer gets none");
     check(c && c->handbrake && *c->handbrake < 0.01f, "chocks: and its handbrake off");
+    // A coach's outer doors worked by a hand: relayed, kept for those who come later.
+    take(rec, 2);
+    const auto right = simulation::door_item({.index = 0, .open = true, .group = 1}), left = simulation::door_item({.index = 3, .open = true, .group = 2});
+    const auto end = simulation::door_item({.index = 4, .open = false});
+    act(right);
+    act(left);
+    act(simulation::door_item({.index = 4, .open = true}));
+    act(end);
+    check(relayed() == 4, "doors by hand: each relayed to the other player");
+    const auto told = [&](const ConnectionId c, const std::u16string& nick) {
+        join(c, nick);
+        game.received(c, P(Package::state_request), net::encode_state_request(2, 1)); // the look of a train they see
+        std::vector<std::uint32_t> out;
+        for (const auto& g : take(rec, c))
+            if (g.id == P(Package::openrts_car_action))
+                if (const auto a = net::decode_openrts_car_action(g.body); a && a->train == 1 && a->car == 1 && !a->coupling) out.push_back(a->item);
+        return out;
+    };
+    check(told(5, u"Eve") == std::vector{right, left, end}, "doors by hand: a newcomer gets each as left last");
+    // The train moves the right doors: what a hand did to those counts no more.
+    game.received(1, P(Package::openrts_doors), net::encode_openrts_doors({.train = 1, .groups = {0, 1}}));
+    check(told(6, u"Frank") == std::vector{left, end}, "doors by hand: those the train has moved since are the train's");
 }
 
 void coupling_guards() {

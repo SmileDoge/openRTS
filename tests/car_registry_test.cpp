@@ -171,6 +171,40 @@ void components() {
           "the groups another computer sends");
     check(doors.has_group(2) && doors.has_group(0) && !doors.has_group(3), "the car's GlobalIDs");
     check(doors.at_index(2) == &doors.doors[1] && !doors.at_index(1), "a door by its .sd index; none without a node");
+    // Worked by a hand: a door with a node now, and one whose shape is not read yet.
+    doors.work(2, true);
+    doors.work(5, true);
+    doors.work(5, false);
+    doors.work(7, true);
+    check(doors.doors[1].wanted == true && !doors.doors[0].wanted && doors.by_hand.size() == 3, "a door worked by a hand, the others not");
+    doors.doors.push_back({.name = "door_e", .index = 5});
+    doors.doors.push_back({.name = "door_f", .index = 7});
+    doors.take_by_hand();
+    check(doors.doors[2].wanted == false && doors.doors[3].wanted == true, "the shape read later: as left last");
+    using namespace openrts::simulation;
+    for (const std::size_t index : {0u, 7u, 63u})
+        for (const bool open : {false, true})
+            for (const std::uint32_t group : {0u, 1u, 8u}) check(door_worked(door_item({index, open, group})) == DoorWorked{index, open, group}, "a door's item both ways");
+    check(!door_worked(0) && !door_worked(54) && !door_worked(door_items + 9 * 128), "no menu item is a door's");
+    // The train and a hand at one door: each moves it, the last one counts (testers 2027-01-01: a coach's door opened by a
+    // hand was shut again at once, the train had it shut).
+    {
+        CarDoors coach;
+        coach.doors.push_back({.name = "door_c3", .index = 0, .group = 2});
+        check(!coach.aim(0, false) && coach.told_groups() == 0, "shut, as the train has it");
+        coach.work(0, true);
+        check(coach.aim(0, false) && coach.aim(0, false), "opened by a hand: it stays open");
+        check(coach.told_groups() == 0, "... and the other computers are told of no group");
+        check(coach.aim(0, true) && coach.told_groups() == 0x02u, "the driver opens the group: open");
+        check(!coach.aim(0, false) && coach.by_hand.empty(), "... and shuts it: shut, the hand's forgotten");
+        coach.work(0, true);
+        coach.work(0, false);
+        check(!coach.aim(0, false), "a hand opens and shuts it");
+        check(coach.aim(0, true), "the driver opens it after that");
+        coach.work(0, false);
+        check(!coach.aim(0, true) && coach.told_groups() == 0x02u, "a hand shuts one of the group");
+        check(!coach.aim(7, true), "no such door");
+    }
     check(!cars.find_components(b) && cars.find_components(a) == &cars.components(a), "made only for the car asked");
     // Its lights: what another computer sends, how many shine.
     auto& lights = cars.components(a).lights;

@@ -134,6 +134,9 @@ public:
                                                                                      const glm::vec3& eye,
                                                                                      const glm::vec3& forward);
     // What Ctrl+Enter at that ladder does from where he stands.
+    // A car's outer door a hand may open, within reach from the ground beside
+    // that side of the car (its ExteriorDoor's Position and Radius), and how far.
+    [[nodiscard]] static std::optional<std::pair<std::size_t, float>> door_in_reach(const CarOutside& car, const glm::vec3& eye, const glm::vec3& forward);
     [[nodiscard]] static std::string ladder_prompt(const CarOutside& car, std::size_t ladder, const glm::vec3& feet_car);
     // Up (or down) `ladder` of `car` from the ground (RTS 0x431F88): on the
     // car's outside, going along it.

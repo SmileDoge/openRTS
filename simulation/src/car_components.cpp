@@ -16,6 +16,37 @@ void CarDoors::step(const std::size_t k, const bool target, const float elapsed)
     door.open = goal > door.open ? (std::min)(goal, door.open + step) : (std::max)(goal, door.open - step);
 }
 
+void CarDoors::work(const std::size_t index, const bool open) {
+    const auto at = std::find_if(by_hand.begin(), by_hand.end(), [&](const auto& d) { return d.first == index; });
+    if (at != by_hand.end()) at->second = open;
+    else by_hand.emplace_back(index, open);
+    if (auto* door = at_index(index)) door->wanted = open;
+}
+
+void CarDoors::take_by_hand() {
+    for (const auto& [index, open] : by_hand)
+        if (auto* door = at_index(index)) door->wanted = open;
+}
+
+bool CarDoors::aim(const std::size_t k, const bool told) {
+    if (k >= doors.size()) return false;
+    auto& door = doors[k];
+    if (door.told && *door.told != told && door.wanted) {
+        door.wanted.reset();
+        std::erase_if(by_hand, [&](const auto& d) { return d.first == door.index; });
+    }
+    door.told = told;
+    door.goal = door.wanted.value_or(told);
+    return door.goal;
+}
+
+std::uint8_t CarDoors::told_groups() const noexcept {
+    std::uint8_t out = 0;
+    for (const auto& door : doors)
+        if (door.group >= 1 && door.group <= 8 && door.told.value_or(false)) out |= static_cast<std::uint8_t>(1u << (door.group - 1));
+    return out;
+}
+
 std::uint8_t CarDoors::open_groups() const noexcept {
     std::uint8_t out = 0;
     for (const auto& door : doors)

@@ -6696,13 +6696,19 @@ int run_window_viewer(ViewerScene& scene, const WindowOptions& options) {
                 ++capture_board_step;
             }
         }
-        if (capture && options.capture_hand_switch && capture_hand_step < 4) {
+        // By a coach's door "...:in" goes in after it (OPENRTS_TEST_COACH_DOOR).
+        static const bool capture_hand_in = [] {
+            const char* door = std::getenv("OPENRTS_TEST_COACH_DOOR");
+            return door && std::string_view(door).ends_with(":in");
+        }();
+        if (capture && options.capture_hand_switch && capture_hand_step < (capture_hand_in ? 6 : 4)) {
             const double since = glfwGetTime() - capture_start;
-            static constexpr double at[] = {0.3, 0.45, 0.5, 0.7};
+            static constexpr double at[] = {0.3, 0.45, 0.5, 0.7, 0.72, 0.95};
             if (since >= options.capture_at * at[capture_hand_step]) {
                 switch (capture_hand_step++) {
                 case 0: scene.stand_at_hand_switch(); break;
                 case 2: frame_input.engineer_action = true; break;
+                case 4: frame_input.engineer_action = frame_input.engineer_action_ctrl = true; break;
                 default: scene.report_hand_switch(); break;
                 }
             }

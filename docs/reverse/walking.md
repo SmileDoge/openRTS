@@ -72,6 +72,22 @@ the routes (1508 boxes: footbridges, platforms, buildings).
   (`0x4310B0`): forwards, to its second word. A cab's door to the car's
   outside (Ctrl+Enter, `0x431270`): the car's `ExteriorDoor` of the same
   name (with a trajectory) backwards, to the cab door's other side.
+- openRTS, from the ground (2027-01-01): Enter at a coach's `ExteriorDoor`
+  without `CanBeOpened ( 0 )`, on the walker's side of the car and within its
+  `Radius`, opens or shuts it, of any train; its leaves and steps
+  (`ParentObject`) go with it. Before, only the mouse did, in a train this
+  computer runs. A car with no salon says so at Ctrl+Enter.
+- openRTS, a coach's door and the train (2027-01-01): a passenger door
+  (`GlobalID`) goes as the train last moved its group, and a hand moves it
+  between (`CarDoors::aim`), as RTS's messages and its Enter do. The salon's
+  door and the car's outer one are one door: of the same name, a leaf's by the
+  door it follows, in a salon borrowed from another car the nearest within
+  1.5 m (`TrainView::salon_doors`). Before, the salon's door was put back every
+  frame as the train had it, so a coach's door with a `GlobalID` never opened
+  by a hand, and no salon of the player's own coaches could be entered from the
+  ground (testers, `rz_pass_Ric_02`, `rz_pass_russia-kupe`). Most coaches name
+  their salon in the `.rtswag`'s `Interior ( InteriorFile ... )`, not in the
+  `.wag`.
 - **CONFIRMED** falling (`0x4121BC`): where the place stepped to is lower
   he falls at 9.8 m/s² (`flt_61D418`) until he is there; higher, he is put
   there at once.

@@ -1317,6 +1317,11 @@ public:
     // Car `i` of unit `u`: open or shut its ExteriorDoor `door` (a cab's
     // door: the cab's of the same name, which the outer one follows).
     void work_outer_door(std::size_t u, std::size_t i, std::size_t door);
+    // ... by a hand, for everyone in a network game.
+    void door_by_hand(std::size_t u, std::size_t i, std::size_t door, bool open);
+    // Those a hand has worked from inside since: the outer ones go with them.
+    // `tell`: the other players too (false: it was one of them).
+    void take_salon_doors(std::size_t u, std::size_t i, const CabView& cab, bool tell);
     [[nodiscard]] bool engineer_inside() const noexcept { return engineer_.inside(); }
     // The view from inside his cab or salon: not while the car view has the
     // camera (F3).
@@ -1390,12 +1395,12 @@ public:
         std::size_t unit{};
         std::uint32_t car{}; // the car before the joint
         float speed{};
+        bool bump = false;
         glm::vec3 at{};
     };
     [[nodiscard]] std::vector<CouplerJerk> take_coupler_jerks();
     void update_car_view(ViewerCamera& camera);
     void toggle_limits_panel() noexcept { limits_panel_ = !limits_panel_; }
-        bool bump = false;
     void toggle_stations_panel() noexcept { stations_panel_ = !stations_panel_; }
     // Ctrl+F11 (openRTS): the САВПЭ's timetable while driving (docs/savpe.md).
     void toggle_savpe_timetable();
@@ -1703,6 +1708,16 @@ private:
     // The cab door nearest to his feet: of another car of the driven train
     // (the far end of a multiple unit), or of another train of his.
     [[nodiscard]] std::optional<BoardTarget> board_target(const glm::vec3& feet);
+    // The doors of a car's salon (or cab) that are its outer ones (an
+    // ExteriorDoor, the one its leaves follow) and go with them both ways: a
+    // coach's every one a hand works, an engine's or a motor car's its
+    // passenger doors (GlobalID) such. An engine's others are its cab's own.
+    struct SalonDoor {
+        std::size_t inside{}, outer{};
+    };
+    [[nodiscard]] static std::vector<SalonDoor> salon_doors(const Car& car, const CabView& cab);
+    // The car's outer door that the door at hand is, when a hand works it from outside: a coach's.
+    [[nodiscard]] std::optional<std::size_t> coach_door_at(const BoardTarget& target) const;
     // On the ground at the door of car `car` of the driven train: that car is
     // his, its cab driven from as when he walks into it; the same Enter then
     // climbs in.
@@ -1993,6 +2008,9 @@ private:
         float distance{};
     };
     [[nodiscard]] std::optional<LadderTarget> ladder_target(const glm::vec3& eye, const glm::vec3& forward);
+    // A coach's outer door at hand on the ground, of any train (`ladder` is the door).
+    [[nodiscard]] std::optional<LadderTarget> coach_door_target(const glm::vec3& eye, const glm::vec3& forward);
+    [[nodiscard]] std::optional<LadderTarget> test_coach_door() const;
     void post_cab_sounds();
     void update_aux_sounds(Unit& unit, std::size_t u, std::size_t i, const audio::SoundInputs& exterior, float elapsed,
                            const ViewerCamera& camera, audio::AudioEngine& sound);
@@ -2433,6 +2451,7 @@ private:
     bool free_after_look_ = false; // look_once_then_free
     std::size_t joints_ = 0, junctions_ = 0, coupler_breaks_ = 0, derailments_ = 0;
     std::vector<CouplerJerk> coupler_jerks_; // since the last take_coupler_jerks (`at` set there)
+    std::optional<bool> couplers_sound_;     // couplers_have_sound, asked once
     bool end_of_track_ = false;
     std::unique_ptr<audio::SoundBank> bank_;
     // openRTS's own braking sound (train_extra_sounds.hpp), and which scripts
@@ -2451,7 +2470,6 @@ private:
     std::unique_ptr<TrainExtraSounds> extra_sounds_;
     std::unordered_map<const formats::SoundScript*, bool> script_squeals_;
     [[nodiscard]] bool script_squeals(const formats::SoundScript* script);
-    std::optional<bool> couplers_sound_;     // couplers_have_sound, asked once
     [[nodiscard]] static std::shared_ptr<const formats::SoundScript> epk_alert_script(const formats::SoundScript& script);
     void update_extra_sounds(float elapsed, const ViewerCamera& camera, audio::AudioEngine& sound);
     // openRTS's САВПЭ (docs/savpe.md, stage 2) on the driven train with an

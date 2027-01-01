@@ -692,6 +692,13 @@ again after its 10 s and a coupling's repair (17) done after its 120 s
 there too (2026-12-23: the hoses and the EP cable joined came apart again
 within a second or two and the menu's labels at a coupling did not
 change, as the server's car views carried its run's ends untouched).
+Since 2027-01-01 an outer door a hand opens or shuts goes so too, in any
+train: the item is 1000 + 128 × the door's `GlobalID` + twice its place in the
+`.sd`, one more when it opens (`simulation::door_item`). The server keeps it by
+the car for those who join, till the train moves the doors of that `GlobalID`
+(`openrts_doors`). That package has the groups as the train has them, not what
+a hand opened. An older openRTS passes the item over. Before, no coach's door
+opened by a hand (testers).
 
 ## Fast positions (openRTS's own, 2026-11-26)
 

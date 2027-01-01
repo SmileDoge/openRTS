@@ -1229,6 +1229,20 @@ bool ladder_reverse(const formats::ExteriorLadder& ladder, const glm::vec3& feet
 
 } // namespace
 
+std::optional<std::pair<std::size_t, float>> Engineer::door_in_reach(const CarOutside& car, const glm::vec3& eye, const glm::vec3& forward) {
+    if (!car.details) return std::nullopt;
+    const float side = (glm::inverse(car.transform) * glm::vec4{eye, 1.0f}).x;
+    std::optional<std::pair<std::size_t, float>> best;
+    const auto& doors = car.details->door_details;
+    for (std::size_t i = 0; i < doors.size(); ++i) {
+        if (!doors[i].can_be_opened || !doors[i].has_position || doors[i].parent >= 0) continue;
+        if (side * doors[i].position[0] <= 0.0f) continue; // on the car's other side, or between the cars
+        const glm::vec3 at{car.transform * glm::vec4{vec(doors[i].position), 1.0f}};
+        if (const auto d = in_reach(at, doors[i].radius, eye, forward); d && (!best || *d < best->second)) best = {{i, *d}};
+    }
+    return best;
+}
+
 std::optional<std::pair<std::size_t, float>> Engineer::ladder_in_reach(const CarOutside& car, const glm::vec3& eye,
                                                                        const glm::vec3& forward) {
     if (!car.details) return std::nullopt;

@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <openrts/formats/sound.hpp>
@@ -29,7 +30,10 @@ struct CarDoor {
     std::uint32_t group{};  // GlobalID: 1 the right doors, 2 the left ones, 0 none
     float time = 1.0f;      // seconds from shut to open (AnimTime)
     float open{};           // 0 shut .. 1 open
-    std::optional<bool> wanted; // the engineer opened or shut it from outside (no cab door of its name)
+    std::optional<bool> wanted; // opened or shut by a hand since the train last moved it; set by CarDoors::work
+    std::optional<bool> told;   // as the train has it: its DLL, its keys, its owner (CarDoors::aim)
+    std::optional<bool> inside; // the salon's own door of it, as last set by this one: any other way a hand has worked it there
+    bool goal = false;          // where it goes now (its leaves go with it)
 };
 
 // The car's doors: the outer ones (its shape's), their passenger groups.
@@ -41,11 +45,29 @@ struct CarDoors {
     // Bit n: the doors of GlobalID n + 1 open, as another computer's train
     // sends them (0x45FC) or a test sets them.
     std::uint8_t groups_open{};
+    // Those a hand has worked, by .sd index, each as left last: kept while
+    // the car's shape is not read yet, a door's `wanted` from then on.
+    std::vector<std::pair<std::size_t, bool>> by_hand;
+    // The groups as the train last had them, for a salon's doors that are none of the car's outer ones.
+    std::uint8_t groups_told{};
+
+    // The door of .sd index `index` opened or shut by a hand, here or on
+    // another computer.
+    void work(std::size_t index, bool open);
+    // The shape's doors found: those a hand has worked get their `wanted`.
+    void take_by_hand();
+    // Where door `k` goes: as a hand left it, till the train moves it the
+    // next time. RTS's doors are opened and shut by messages (GM_DOOR_OPEN,
+    // GM_DOOR_CLOSE), and worked by a hand between them (0x438708).
+    bool aim(std::size_t k, bool told);
 
     // A door's leaf moves towards `target` (open or shut) for `elapsed` s.
     void step(std::size_t k, bool target, float elapsed);
     // The groups open as drawn (a door half open or more), bit n GlobalID n + 1.
     [[nodiscard]] std::uint8_t open_groups() const noexcept;
+    // The groups open as the train has them, whatever a hand did: for the
+    // other computers, who are told of each door a hand works by itself.
+    [[nodiscard]] std::uint8_t told_groups() const noexcept;
     // GlobalID `group` is set in groups_open.
     [[nodiscard]] bool group_sent_open(std::uint32_t group) const noexcept;
     [[nodiscard]] bool has_group(std::uint32_t group) const noexcept;
@@ -53,6 +75,30 @@ struct CarDoors {
     [[nodiscard]] const CarDoor* at_index(std::size_t index) const noexcept;
     [[nodiscard]] CarDoor* at_index(std::size_t index) noexcept;
 };
+
+// A door worked by a hand as an item of the car menu's message (net
+// 0x45FE): past the menu's own, 128 for its GlobalID, twice its .sd index,
+// one more when opened. A program from before passes an item it does not know
+// over.
+inline constexpr std::uint32_t door_items = 1000;
+inline constexpr std::size_t doors_worked_most = 64;
+inline constexpr std::uint32_t door_groups_most = 8;
+struct DoorWorked {
+    std::size_t index{};
+    bool open = false;
+    std::uint32_t group{}; // the train moves the doors of a group: what a hand did counts till then
+    friend bool operator==(const DoorWorked&, const DoorWorked&) = default;
+};
+[[nodiscard]] constexpr std::uint32_t door_item(const DoorWorked& door) noexcept {
+    constexpr auto most = static_cast<std::uint32_t>(doors_worked_most);
+    return door_items + (door.group > door_groups_most ? 0u : door.group) * most * 2u + static_cast<std::uint32_t>(door.index) * 2u + (door.open ? 1u : 0u);
+}
+[[nodiscard]] constexpr std::optional<DoorWorked> door_worked(const std::uint32_t item) noexcept {
+    constexpr auto most = static_cast<std::uint32_t>(doors_worked_most);
+    if (item < door_items || item >= door_items + (door_groups_most + 1u) * most * 2u) return std::nullopt;
+    const auto n = item - door_items;
+    return DoorWorked{.index = n / 2u % most, .open = (n & 1u) != 0, .group = n / (most * 2u)};
+}
 
 // The car's lights (its definition's Lights, by LightID).
 struct CarLights {
