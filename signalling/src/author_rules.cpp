@@ -98,7 +98,7 @@ struct Finder {
                     for (const auto id : in.at(station).sections) {
                         if (in.at(id).track != number) continue;
                         if (e.coded && !coding) coding.emplace(in, *AspectTable::built_in());
-                        if (e.coded && !changed && changed_under(e.coded, side_tracks || coding->main_track(id))) {
+                        if (e.coded && !changed && changed_under(e.coded, coding->found_coded(id, side_tracks))) {
                             changed = true;
                             say(AuthorProblem::Kind::track_changed, key, e.coded->set ? tr("you set it coded, and what openRTS finds has changed") : tr("you set it not coded, and what openRTS finds has changed"), station, RouteId::none, id);
                         }

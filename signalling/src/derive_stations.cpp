@@ -667,6 +667,7 @@ RouteTrack route_track(const simulation::TrackNetwork& network, const formats::R
                 s.unit_flags = database.signal_units[static_cast<std::size_t>(it->second)].flags;
         }
         s.lenses = lenses_of(types);
+        s.white_marker = s.lenses.empty() && std::any_of(types.begin(), types.end(), [](const std::string& type) { return starts(core::fold_case(type), "t_always_w"); });
         s.function = classify(s.name, s.unit_flags, s.lenses, s.wrong_track);
         t.signals.push_back(std::move(s));
     }

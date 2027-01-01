@@ -1273,6 +1273,8 @@ it draws; both get the same.
 | of a route set by the invitation signal | none (`invitation`) |
 | of a route onto a track that is not coded | none, the whole way in |
 | of the throat of a route off the straight way, a crossover to another main track or out off a side track too | none (`diverging`); the track or the stretch it leads to is coded. Over gentle switches alone (a side branch of 600 m radius and more, `simulation::switch_speed`) the throat is coded too |
+| a station's track before whose signal the map has its white marker (`T_Always_W`) | none towards that signal, nor the way onto the track; the other way as below. `coded` of the map's author goes before the marker |
+| of a train route with such a marker in the throat | none up to the marker |
 | a station's main track | towards the signal at its end |
 | another track of a station where train routes come or leave | the same, towards the signal at its end (`side_tracks`, `coded`; none until 2027-01-01) |
 | switches with no route over them | none |
@@ -1281,6 +1283,14 @@ it draws; both get the same.
    A main track has a Roman number; at a station that numbers none so, it is
    one with a straight way in and a straight way out. A section taken between
    the train and the signal takes the code: none.
+
+   The white markers (`Section::white`, `Edge::white`, each with the way a train
+   runs) stand a few metres before a joint. On a station's track one in its
+   farther half is the track's, one in its nearer half the throat's. Those of the
+   stretches are left out. A console is told them with the line (`white_sections`,
+   `white_edges`); an older one passes the words over and draws such tracks
+   coded. `openrts-signalling --route "*" --white-markers [--list]` lists them: on
+   Novokuznetsk 400 tracks have no code at least one way, on Chernyshevsk 351.
 
 2. *By what code.* `signalling/data/cis/coding.json5`, a table apart from the
    aspects: what the end of the coded piece lets past, the speed there, the word
@@ -1328,7 +1338,7 @@ Kievskij hod, every station a zone, 30 minutes of traffic each):
 | a joint | the new section's | the old one's | up to a metre: the end is on the section before the signal is passed |
 
 **Checks.** `openrts.signalling_coding`: the table, each line above on the
-training line, the words. `openrts.content.signalling_coding` (the installed
+training line, the white markers, the words. `openrts.content.signalling_coding` (the installed
 Kuban): a train section by section onto the main track, a side track, through,
 out onto the right and the wrong track and behind another train; the code told is
 the function's at every step. By hand: `openrts_signalling_coding_test <game
@@ -6347,8 +6357,8 @@ and the RTS host.
 ### Stage 2a: ALS codes by section over the RTS database
 
 Built otherwise (2026-12-31): by the interlocking's own sections and only where
-openRTS lights the signals, "Codes in the rails" above. What follows is the plan
-of before; its `T_Always_W` heads still count for what reads the signals.
+openRTS lights the signals, "Codes in the rails" above; the `T_Always_W` heads
+count there too. What follows is the plan of before.
 
 A dispatcher among the testers (2026-12-13): no model of the circuit (feed
 and relay ends, shunt, faults), but the ALS coding by insulated sections,

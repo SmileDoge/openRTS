@@ -1841,6 +1841,7 @@ std::span<const TextPair> signalling_texts() {
         {"the route's signal is closed", "светофор маршрута закрыт"},
         {"track %s is not coded", "путь %s не кодируется"},
         {"off the straight way: not coded", "маршрут с отклонением не кодируется"},
+        {"the map has a white marker there: not coded", "на карте маркер белого огня, не кодируется"},
         {"no train signal at its end", "поездного светофора в конце нет"},
         {"section %s before the signal is taken", "секция %s перед светофором занята"},
         {" (train %s)", " (поезд %s)"},

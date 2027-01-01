@@ -670,7 +670,7 @@ void clear_route(AuthorEdits& edits, const Infrastructure& in, const RouteId rou
 }
 
 void set_coded(AuthorEdits& edits, const Infrastructure& in, const SectionId track, const std::optional<bool> coded, const bool side_tracks) {
-    const bool derived = side_tracks || Coding(in, *AspectTable::built_in()).main_track(track);
+    const bool derived = Coding(in, *AspectTable::built_in()).found_coded(track, side_tracks);
     change_track(edits, in, track, [&](AuthorEdits::Track& t) { !coded || *coded == derived ? t.coded.reset() : void(t.coded = AuthorEdits::OneWay{*coded, derived}); });
 }
 

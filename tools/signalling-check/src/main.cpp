@@ -136,6 +136,7 @@
 #include "aspects.hpp"
 #include "flanks.hpp"
 #include "groups.hpp"
+#include "white_markers.hpp"
 #include "hand_switches.hpp"
 #include "journal.hpp"
 #include "raster.hpp"
@@ -224,6 +225,7 @@ struct Options {
     bool four_aspects = false; // the stretches with a four-aspect block
     bool humps = false;        // the hump yards
     bool groups = false;       // the masts for several tracks with no signal of their own
+    bool white_markers = false; // the tracks the map leaves without a code
     std::string together_out, together_against;
     std::optional<std::uint32_t> max_variants, slack; // with --variants: the search's limits, to compare
     std::string from, to;      // with --variants: the ways between two ends
@@ -2050,6 +2052,7 @@ int main(int argc, char** argv) {
         else if (a == "--four-aspects") o.four_aspects = true;
         else if (a == "--humps") o.humps = true;
         else if (a == "--groups") o.groups = true;
+        else if (a == "--white-markers") o.white_markers = true;
         else if (a == "--missed") o.missed = true;
         else if (a == "--max-variants" && more) o.max_variants = static_cast<std::uint32_t>(std::atoi(argv[++i]));
         else if (a == "--slack" && more) o.slack = static_cast<std::uint32_t>(std::atoi(argv[++i]));
@@ -2092,7 +2095,7 @@ int main(int argc, char** argv) {
             return 0;
         }
     }
-    if (o.route.empty() || (!o.aspects && o.journal.empty() && !o.stations && !o.all && !o.diamonds && !o.stretches && !o.platforms && !o.spacing && !o.invitation && !o.variants && !o.lamps && !o.split && !o.idle && !o.blocks && !o.signals && !o.by_hand && !o.together && !o.crossovers && !o.flanks && !o.clearance && !o.four_aspects && !o.humps && !o.groups && !o.wire && !o.inserts && !o.crossings && o.near.empty() && o.station.empty())) {
+    if (o.route.empty() || (!o.aspects && o.journal.empty() && !o.stations && !o.all && !o.diamonds && !o.stretches && !o.platforms && !o.spacing && !o.invitation && !o.variants && !o.lamps && !o.split && !o.idle && !o.blocks && !o.signals && !o.by_hand && !o.together && !o.crossovers && !o.flanks && !o.clearance && !o.four_aspects && !o.humps && !o.groups && !o.white_markers && !o.wire && !o.inserts && !o.crossings && o.near.empty() && o.station.empty())) {
         usage();
         return 2;
     }
@@ -2100,7 +2103,7 @@ int main(int argc, char** argv) {
     core::Vfs vfs;
     core::mount_installation(vfs, o.root, core::load_installation_config(o.root));
     vfs.build_index();
-    if (o.together || o.crossovers || o.flanks || o.clearance || o.four_aspects || o.humps || o.groups) {
+    if (o.together || o.crossovers || o.flanks || o.clearance || o.four_aspects || o.humps || o.groups || o.white_markers) {
         std::set<std::string> routes;
         std::error_code ec;
         if (o.route != "*") routes.insert(o.route);
@@ -2128,6 +2131,7 @@ int main(int argc, char** argv) {
             if (o.clearance) tools::clearance_report(in, built.line->report, name, o.list);
             if (o.humps) humps_report(in, name);
             if (o.groups) tools::groups_report(in, built.line->binding, name, o.list);
+            if (o.white_markers) tools::white_markers_report(in, built.line->report.white_markers, name, o.list);
             if (o.humps && o.list && network->retarders())
                 for (const auto& p : network->retarders()->points())
                     std::printf("  retarder %u point %u: node %u at %.1f m%s\n", static_cast<unsigned>(p.retarder), static_cast<unsigned>(p.index), p.node, p.offset, p.placed ? "" : " (not on the track)");

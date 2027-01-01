@@ -788,7 +788,7 @@ CodingSettings coding_settings(const SignallingFile& file, const Infrastructure&
             for (const auto s : in.at(id).sections)
                 if (in.at(s).track == number) {
                     found = true;
-                    if (!changed_under(track.coded, settings.side_tracks || own.main_track(s))) settings.tracks[s] = track.coded->set;
+                    if (!changed_under(track.coded, own.found_coded(s, settings.side_tracks))) settings.tracks[s] = track.coded->set;
                 }
             if (!found) notes.push_back(trf("stations: station «%s» has no track «%s»", name.c_str(), number.c_str()));
         }

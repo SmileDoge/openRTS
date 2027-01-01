@@ -87,6 +87,7 @@ enum class CodeWhy : std::uint8_t {
     diverging,      // off the straight way
     no_signal,      // the interlocking knows of nothing at the end that tells a train anything (the line's edge): not given
     shunted,        // another train stands between: its wheels take the code
+    marker,         // the map's marker «always white» ahead (Section::white)
 };
 
 struct SectionCode {
@@ -125,12 +126,16 @@ public:
     // A station's main track: by its Roman number; at a station that numbers none so, one with a way straight in and
     // straight out.
     [[nodiscard]] bool main_track(const SectionId section) const { return main_[ix(section)] != 0; }
-    // A station's track with a code: a main one, or as the settings have it.
-    [[nodiscard]] bool coded_track(SectionId section) const;
+    // A station's track with a code for trains running `dir`: a main one, or as the settings have it, without the map's
+    // marker that says it has none; what its author set of this track goes before both.
+    [[nodiscard]] bool coded_track(SectionId section, int dir) const;
+    // The same with nothing set of the track itself: for one of the two ways at least. `side_tracks`: the setting.
+    [[nodiscard]] bool found_coded(SectionId section, bool side_tracks) const;
     // From a place on an edge (mm from its a) to that signal as the switches lie; -1: the way does not come to it.
     [[nodiscard]] std::int64_t distance_mm(const State& state, std::uint32_t edge, std::int64_t at_mm, int dir, SignalId ahead) const;
 
 private:
+    [[nodiscard]] CodeWhy no_code_of(SectionId track, int dir) const;
     [[nodiscard]] static std::size_t place(const SectionId s, const int dir) { return ix(s) * 2 + (dir > 0 ? 1 : 0); }
     [[nodiscard]] std::uint32_t next_edge(const State& state, std::uint32_t edge, int& dir) const; // the way the switches lie; `dir` over it
     [[nodiscard]] SectionId next_section(const State& state, SectionId section, int& dir) const;

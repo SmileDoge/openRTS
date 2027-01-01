@@ -71,9 +71,17 @@ struct Edge {
     std::uint32_t b = 0;
     std::int32_t length_mm = 0;
     SectionId section = SectionId::none;
+    // A marker of the map's «always white» (RouteTrack::Signal::white_marker) stands on it for trains running that way
+    // (way_bit): on a route over it there is no code up to it.
+    std::uint8_t white = 0;
 };
 
 enum class SectionKind : std::uint8_t { track, switch_area, block };
+
+// A bit for each way a train runs: Edge::white, Section::white.
+[[nodiscard]] constexpr std::uint8_t way_bit(const int dir) noexcept {
+    return dir > 0 ? 2 : dir < 0 ? 1 : 0;
+}
 
 struct Section {
     std::string key;  // "Берёзово:9СП": what files and commands name
@@ -92,6 +100,9 @@ struct Section {
     // station's diagram has it («п/п Мебельный комбинат»), empty for any other section. Its switches are none of the
     // interlocking's.
     std::string access;
+    // A station's track without a code by the map, by the way a train runs (way_bit): such a marker stands before the
+    // signal at that end.
+    std::uint8_t white = 0;
     // A part of a throat past its switches' fouling points («К4102», бесстрелочный участок): a route
     // runs over it as over a switch's section, cars standing on it hold no switch.
     [[nodiscard]] bool plain() const noexcept { return kind == SectionKind::switch_area && switches.empty(); }

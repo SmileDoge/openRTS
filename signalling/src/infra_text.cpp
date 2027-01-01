@@ -351,6 +351,19 @@ Value infrastructure_value(const Infrastructure& in, const RouteSearch& search) 
             if (in.switches[i].gentle) list.items.push_back(id_value(static_cast<SwitchId>(i)));
         canon::put(root, "gentle", std::move(list));
     }
+    // Where the map's markers say that there is no code. A program before 2027-01-02 passes the word over.
+    const auto white = [&](const char* name, const auto& all) {
+        Value list = canon::array();
+        for (std::size_t i = 0; i < all.size(); ++i)
+            if (all[i].white != 0) {
+                Value r = canon::array();
+                r.items = {canon::number(static_cast<std::int64_t>(i)), canon::number(all[i].white)};
+                list.items.push_back(std::move(r));
+            }
+        if (!list.items.empty()) canon::put(root, name, std::move(list));
+    };
+    white("white_sections", in.sections);
+    white("white_edges", in.edges);
     // The crossovers over a diamond crossing: the two switches, is the first one's minus its straight way, the second's.
     // A program before 2027-01-01 passes the word over.
     if (!in.crossovers.empty()) {
@@ -704,6 +717,21 @@ namespace {
             in.switches[ix(id)].gentle = true;
             ++i;
         }
+    const auto white = [&](const char* name, auto& all) {
+        i = 0;
+        const auto* list = root.find(name);
+        if (!list || !list->is_array()) return true;
+        for (const auto& item : list->items) {
+            Row r(item);
+            const auto at = r.whole(), ways = r.whole();
+            if (!r.ok || at < 0 || static_cast<std::uint64_t>(at) >= all.size() || ways < 1 || ways > 3) return false;
+            all[static_cast<std::size_t>(at)].white = static_cast<std::uint8_t>(ways);
+            ++i;
+        }
+        return true;
+    };
+    if (!white("white_sections", in.sections)) return bad("section without a code", i);
+    if (!white("white_edges", in.edges)) return bad("white marker", i);
     i = 0;
     if (const auto* list = root.find("crossovers"); list && list->is_array())
         for (const auto& item : list->items) {

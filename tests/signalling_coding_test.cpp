@@ -304,6 +304,57 @@ void side(const std::shared_ptr<const Infrastructure>& line) {
     for (const auto s : leaves.sections) gentle.is(s, dir, CabCode::green, gentle.code(s, dir).why, "off a side track over gentle switches");
 }
 
+// The map's markers «always white»: a track marked before its signal has no code for the trains that see it, nor has the
+// way onto it; one in a throat takes the code up to itself.
+void markers(const std::shared_ptr<const Infrastructure>& line) {
+    const auto three = line->section("Берёзово:3П"), one = line->section("Берёзово:IП");
+    const auto& in_3 = line->at(line->route(Rig::key("Н-3П")));
+    const auto& in_1 = line->at(line->route(Rig::key("Н-IП")));
+    const int dir = in_3.end_dir();
+    check(!in_1.diverging, "the way onto the main track is a straight one");
+
+    auto changed = std::make_shared<Infrastructure>(*line);
+    changed->sections[ix(three)].white = way_bit(dir);
+    // The word goes with the line to a console.
+    RouteSearch search;
+    std::shared_ptr<Infrastructure> told;
+    const auto why = infrastructure_from(infrastructure_value(*changed, search), told);
+    check(told && why.empty(), "a line with white markers is read back: " + why);
+    check(told && told->sections[ix(three)].white == way_bit(dir) && told->sections[ix(one)].white == 0, "... with the track's");
+
+    const char* words = "нет: на карте маркер белого огня, не кодируется";
+    Rig rig(changed);
+    rig.set("Н-3П");
+    for (const auto s : in_3.sections) rig.is(s, dir, CabCode::none, CodeWhy::marker, "the way onto a marked track", words);
+    check(!rig.coding.coded_track(three, dir) && rig.coding.coded_track(three, -dir) && rig.coding.found_coded(three, true), "no code one way, a code the other");
+    // What its author set of the track goes before the marker.
+    rig.coding.settings.tracks[three] = true;
+    rig.is(three, dir, CabCode::red_yellow, CodeWhy::route, "set coded by the author");
+    changed->sections[ix(three)].white = 3;
+    check(!Coding(*changed, *AspectTable::built_in()).found_coded(three, true), "marked at both ends: a track without a code");
+
+    // In the throat of the straight way, before its joint: white up to there, the track as ever.
+    auto throat = std::make_shared<Infrastructure>(*line);
+    std::size_t last = in_1.path.size();
+    while (last > 0 && line->edges[in_1.path[last - 1]].section == one) --last;
+    check(last > 0, "the way has a throat");
+    throat->edges[in_1.path[last - 1]].white = way_bit(in_1.dir_at(last - 1));
+    Rig on(throat);
+    on.set("Н-IП");
+    for (const auto s : in_1.sections)
+        if (s != one) on.is(s, dir, CabCode::none, CodeWhy::marker, "before the throat's marker", words);
+        else on.is(s, dir, CabCode::red_yellow, CodeWhy::route, "past the throat's marker");
+    // The same one for the trains the other way tells these nothing.
+    throat->edges[in_1.path[last - 1]].white = way_bit(-in_1.dir_at(last - 1));
+    for (const auto s : in_1.sections) on.is(s, dir, CabCode::red_yellow, CodeWhy::route, "a marker for the other way");
+    // On the track's beginning: the throat's all the same.
+    throat->edges[in_1.path[last - 1]].white = 0;
+    throat->edges[in_1.path[last]].white = way_bit(in_1.dir_at(last));
+    for (const auto s : in_1.sections)
+        if (s != one) on.is(s, dir, CabCode::none, CodeWhy::marker, "the marker just past the joint", words);
+        else on.is(s, dir, CabCode::red_yellow, CodeWhy::route, "... the track has its code");
+}
+
 // A station's main tracks where they have no Roman number: the ways straight in and out.
 void main_tracks(const std::shared_ptr<const Infrastructure>& line) {
     const auto names = [](const Infrastructure& in) {
@@ -685,7 +736,8 @@ int apart(char** argv, const std::filesystem::path& data) {
                 // By its why, without the names.
                 const auto why = static_cast<int>(coding->code(st, section, it->dir).why);
                 static const char* names[] = {"a block", "a train route", "a track", "against the direction", "the direction changes", "semi-automatic", "no route", "shunting", "invitation", "the route's signal closed",
-                                              "a side track", "diverging", "no signal", "a train between"};
+                                              "a side track", "diverging", "no signal", "a train between", "a white marker"};
+                static_assert(std::size(names) == static_cast<std::size_t>(CodeWhy::marker) + 1);
                 const auto key = std::string("the rails ") + code_text(code) + ", by the signals " + code_text(light_) + ": " + names[why];
                 auto& sum = sums[key];
                 sum.seconds += dt;
@@ -772,6 +824,7 @@ int main(int argc, char** argv) {
             const auto line = loaded.line->infra;
             reception(line);
             side(line);
+            markers(line);
             main_tracks(line);
             other_routes(line);
             stretch(line);

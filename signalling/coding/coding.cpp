@@ -56,9 +56,13 @@ CabCode stricter(const CabCode a, const CabCode b) noexcept {
     return b == CabCode::none ? a : std::min(a, b);
 }
 
-bool Coding::coded_track(const SectionId section) const {
+bool Coding::coded_track(const SectionId section, const int dir) const {
     if (const auto it = settings.tracks.find(section); it != settings.tracks.end()) return it->second;
-    return settings.side_tracks || main_track(section);
+    return (in_.at(section).white & way_bit(dir)) == 0 && (settings.side_tracks || main_track(section));
+}
+
+bool Coding::found_coded(const SectionId section, const bool side_tracks) const {
+    return in_.at(section).white != (way_bit(-1) | way_bit(+1)) && (side_tracks || main_track(section));
 }
 
 Coding::Coding(const Infrastructure& in, const AspectTable& aspects, std::shared_ptr<const CodingTable> table)
@@ -86,6 +90,11 @@ Coding::Coding(const Infrastructure& in, const AspectTable& aspects, std::shared
     }
     for (std::size_t i = 0; i < in.sections.size(); ++i)
         if (const auto& s = in.sections[i]; s.station != StationId::none && !numbered[ix(s.station)] && into[i] && out[i] && !track_number(s).empty()) main_[i] = 1;
+}
+
+// Why such a track has none: by the map's marker, or by the settings.
+CodeWhy Coding::no_code_of(const SectionId track, const int dir) const {
+    return !settings.tracks.contains(track) && (in_.at(track).white & way_bit(dir)) != 0 ? CodeWhy::marker : CodeWhy::side_track;
 }
 
 SectionId Coding::next_section(const State& state, const SectionId section, int& dir) const {
@@ -201,9 +210,10 @@ SectionCode Coding::code(const State& state, const SectionId section, const int 
         }
         const auto here = std::find(r.sections.begin(), r.sections.end(), section);
         int way = r.end_dir();
-        for (std::size_t i = 0; i < r.path.size(); ++i)
-            if (in_.edges[r.path[i]].section == section) {
-                way = r.dir_at(i);
+        std::size_t at = 0; // where the section begins on the way
+        for (; at < r.path.size(); ++at)
+            if (in_.edges[r.path[at]].section == section) {
+                way = r.dir_at(at);
                 break;
             }
         SectionCode out{.why = CodeWhy::route, .dir = static_cast<std::int8_t>(way), .route = inst->id};
@@ -217,11 +227,14 @@ SectionCode Coding::code(const State& state, const SectionId section, const int 
         if (!inst->entered() && !open) return no(CodeWhy::closed);
         // The whole way onto a track without a code goes without one: a code that ends where the track begins would
         // tell the cab of a signal passed closed.
-        if (r.cls == RouteClass::reception && r.destination != SectionId::none && !track_number(in_.at(r.destination)).empty() && !coded_track(r.destination))
-            return no(CodeWhy::side_track);
+        if (r.cls == RouteClass::reception && r.destination != SectionId::none && !track_number(in_.at(r.destination)).empty() && !coded_track(r.destination, r.end_dir()))
+            return no(no_code_of(r.destination, r.end_dir()));
         if (r.diverging && !settings.diverging && of_[ix(section)].stretch == StretchId::none && track_number(sec).empty() &&
             std::any_of(r.switches.begin(), r.switches.end(), sharp))
             return no(CodeWhy::diverging);
+        // Up to the last marker of the throat, one on the track's beginning too: the cab reads it, not the signal past it.
+        for (auto i = at; i < r.path.size(); ++i)
+            if (const auto& e = in_.edges[r.path[i]]; (e.white & way_bit(r.dir_at(i))) != 0 && (e.section != section || section != r.destination)) return no(CodeWhy::marker);
         by_ahead(out, state, r.block_signal != SignalId::none ? r.block_signal : r.next_signal);
         if (here != r.sections.end()) taken(out, std::vector<SectionId>(here + 1, r.sections.end()));
         if (out.why == CodeWhy::route) taken(out, r.block);
@@ -234,7 +247,7 @@ SectionCode Coding::code(const State& state, const SectionId section, const int 
         out.given = routed_[ix(section)] != 0;
         return out;
     }
-    if (!coded_track(section)) return none(CodeWhy::side_track, dir);
+    if (!coded_track(section, dir)) return none(no_code_of(section, dir), dir);
     SectionCode out{.why = CodeWhy::track, .dir = static_cast<std::int8_t>(dir)};
     return by_ahead(out, state, behind_[place(section, dir)]);
 }
@@ -315,6 +328,7 @@ CodeWords code_words(const Infrastructure& in, const Coding& coding, const State
         break;
     }
     case CodeWhy::diverging: why = tr("off the straight way: not coded"); break;
+    case CodeWhy::marker: why = tr("the map has a white marker there: not coded"); break;
     case CodeWhy::no_signal: why = tr("no train signal at its end"); break;
     case CodeWhy::shunted: {
         const auto* train = state.train_in(code.taken);

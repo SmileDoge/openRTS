@@ -175,7 +175,7 @@ void SignallingDetails::update(const TrackFrame& frame, const std::shared_ptr<co
     coded_.clear();
     const sg::Coding coding(now, *sg::AspectTable::built_in());
     for (const auto s : sections_)
-        if (now.at(s).kind == sg::SectionKind::track) coded_[s] = data_.side_tracks() || coding.main_track(s);
+        if (now.at(s).kind == sg::SectionKind::track) coded_[s] = coding.found_coded(s, data_.side_tracks());
     refresh_rows();
 }
 
@@ -435,7 +435,7 @@ json5::Value SignallingDetails::section_value(const sg::Infrastructure& in, cons
     list.clear();
     for (std::size_t i = 0; edit && edit->use && i < std::size(uses); ++i)
         if (*edit->use & uses[i]) list.emplace_back(use_words[i]);
-    const bool found = data_.side_tracks() || sg::Coding(in, *sg::AspectTable::built_in()).main_track(section);
+    const bool found = sg::Coding(in, *sg::AspectTable::built_in()).found_coded(section, data_.side_tracks());
     members.emplace_back("track", mcp::string_value(s.track));
     members.emplace_back("use", strings(list));
     members.emplace_back("coded", mcp::boolean_value(edit && edit->coded ? edit->coded->set : found));

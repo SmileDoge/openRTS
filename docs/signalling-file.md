@@ -125,7 +125,7 @@ told why in the author's words, `text` (one line, up to 200 letters).
 | Word | What it is |
 | --- | --- |
 | `coding` | the codes in the rails (АЛСН) in the zones: `side_tracks` a station's tracks that are not main ones, where train routes come or leave (`true`; with `false` the whole way onto them has none either); `diverging` the throat of a route off the straight way, onto another main track or off a side one too (`false`: white from the signal on; the track and the stretch it leads to are coded, and so is a way that turns off over gentle switches alone, 1/18 and flatter); `invitation` a route set by the invitation signal (`false`); `semi_automatic` stretches with the semi-automatic block (`false`: the cab reads the signals there) |
-| `stations`: `<name>`: `tracks`: `<number>`: `coded` | one track by itself, whatever `side_tracks` says |
+| `stations`: `<name>`: `tracks`: `<number>`: `coded` | one track by itself, whatever `side_tracks` and the map's white markers (`T_Always_W`) say; with no word such a track has no code towards its marker |
 
 **Read strictly.** Anything wrong (a word missing, twice, of another kind, a
 hash that is none) and the file is not taken at all: the journal lists every

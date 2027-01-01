@@ -2397,6 +2397,43 @@ std::uint32_t RouteBinding::edge_at(const std::uint32_t tdb_node, const double o
     return spans.back().edge;
 }
 
+namespace {
+
+// The map's markers «always white». One stands a couple of metres before a joint: a throat's, for the trains on that way
+// over it (Edge::white), or a track's, before the signal at its end (Section::white).
+std::size_t white_markers(const RouteTrack& t, const RouteBinding& binding, Infrastructure& in) {
+    std::size_t taken = 0;
+    for (const auto& m : t.signals) {
+        if (!m.white_marker) continue;
+        const auto it = binding.pieces.find(t.pieces[m.piece].tdb);
+        if (it == binding.pieces.end()) continue;
+        const auto span = std::find_if(it->second.begin(), it->second.end(), [&](const RouteBinding::Span& s) { return m.offset <= s.to; });
+        if (span == it->second.end()) continue;
+        if (in.edges[span->edge].section == SectionId::none) continue;
+        auto& section = in.sections[ix(in.edges[span->edge].section)];
+        // (A stretch's code is by its block: with the semi-automatic one the cab reads the signals and these markers itself.)
+        if (section.station == StationId::none || section.stretch != StretchId::none) continue;
+        int dir = span->forward ? m.dir : -m.dir;
+        const auto bit = way_bit(dir);
+        ++taken;
+        // On a station's track: in its farther half the one before the signal at its end, which a train sees from all of
+        // it; in the nearer half a throat's, the joint between them assumed.
+        std::int64_t whole = 0, left = std::llround((m.dir > 0 ? span->to - m.offset : m.offset - span->from) * 1000.0);
+        for (const auto e : section.edges) whole += in.edges[e].length_mm;
+        auto edge = span->edge;
+        for (std::size_t steps = 0; steps < section.edges.size(); ++steps) {
+            const auto on = in.ways(in.far_node(edge, dir), dir, edge)[0];
+            if (on == no_edge || in.edges[on].section != in.edges[edge].section) break;
+            edge = on;
+            left += in.edges[edge].length_mm;
+        }
+        (section.kind == SectionKind::track && left * 2 < whole ? section.white : in.edges[span->edge].white) |= bit;
+    }
+    return taken;
+}
+
+} // namespace
+
 RouteBuildResult build_route(const RouteTrack& track, const RouteStations& stations, const RouteNames& names, const RouteBuildOptions& options) {
     RouteBuildResult result;
     auto infra = std::make_shared<Infrastructure>();
@@ -2430,6 +2467,7 @@ RouteBuildResult build_route(const RouteTrack& track, const RouteStations& stati
     b.tight();
     infra->finish();
     auto& r = result.report;
+    r.white_markers = white_markers(track, result.binding, *infra);
     r.nodes = infra->nodes.size();
     r.edges = infra->edges.size();
     r.sections = infra->sections.size();
