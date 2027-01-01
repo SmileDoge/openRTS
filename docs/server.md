@@ -1438,7 +1438,8 @@ one goes by the hump signal, at the speed of its light (3, 5 or 7 km/h, which th
 officer may change a little) unless `traffic <train> speed` says another, goes back
 by «Назад», and «Стоп» stops it at once. Its last cut gone, the locomotive stands at
 the hump and waits. The cuts are uncoupled by the shunter in the
-game or by the server, and roll by themselves: the server runs them with the
+game or by the server, by the sorting list: its tracks are loaded into the program
+or typed on the console one by one. They roll by themselves: the server runs them with the
 same model as every car, and the retarders brake them. Which stations have a
 hump and how it works: `native-signalling-implementation.md`, "The hump".
 

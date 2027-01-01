@@ -444,6 +444,7 @@ void HumpDesk::perform(const std::string& action) {
             sg::HumpAsk a;
             a.what = What::program;
             a.row = static_cast<std::int32_t>(row);
+            a.rolled = seen().rolled;
             if (live()) ask(a);
         } else {
             if (what == "turn") list_.turn();
@@ -480,12 +481,17 @@ void HumpDesk::update() {
     desk.update();
     if (!view) return;
     desk.thrown_by_hand = view->by_hand;
-    // The list as the server keeps it: another console's of before this one, or this one's own come back.
-    if (list_.heard(view->list, view->paper, time_)) {
+    // The list as the server keeps it: another console's of before this one, this one's own come back, or with a track
+    // typed on the console: the cut chosen stays chosen then.
+    const auto cuts = list_.cuts().size();
+    if (list_.heard(*view, time_)) {
         track_texts_.clear();
-        list_row_ = -1;
+        if (list_.cuts().size() != cuts) list_row_ = -1;
     }
-    for (const auto& c : view->cuts) rolled_ = std::max(rolled_, c.row + 1);
+    // A server before 2027-01-01 does not say how many have gone.
+    if (view->rolled >= 0) rolled_ = view->rolled;
+    else
+        for (const auto& c : view->cuts) rolled_ = std::max(rolled_, c.row + 1);
 }
 
 // --- Over the diagram

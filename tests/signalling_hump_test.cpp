@@ -657,6 +657,365 @@ void list() {
     check(step.uncouple && step.uncouple->lead == 40 && step.uncouple->cars == 1, "the server does, by the list");
 }
 
+// The tracks typed on the console are rows of the sorting list: written there, uncoupled by it, changed with it.
+[[nodiscard]] bool reads_back(const sg::HumpView& view, const sg::Infrastructure& in);
+struct Listed : Yard {
+    std::uint64_t lead = 1000, cut_lead = 5000;
+    sg::HumpPaper paper;
+
+    // Cars with numbers of their own, or a list written by hand.
+    explicit Listed(const std::vector<std::pair<std::string, int>>& rows, const bool known = true, const std::string& train = {}) {
+        paper.train.number = train;
+        std::vector<sg::HumpCut> cuts;
+        for (const auto& [track, count] : rows) {
+            cuts.push_back(cut(track, count));
+            for (int i = 0; known && i < count; ++i) paper.cars.push_back({.number = std::to_string(60'000'001 + paper.cars.size()), .roll = {}});
+        }
+        take(cuts);
+        ask(W::uncouple, {}, true);
+    }
+    static sg::HumpCut cut(const std::string& track, const int count) { return {.track = track, .cars = count, .weight_t = 0, .length = 0, .note = {}, .last = {}, .mark = {}}; }
+    void take(const std::vector<sg::HumpCut>& cuts) { control.ask({.what = W::list, .track = {}, .cuts = cuts, .paper = paper}, st().tick); }
+    // The list as the console would have it after a change of one row.
+    void change(const std::size_t row, const std::string& track, const int count) {
+        auto cuts = control.view().list;
+        cuts[row].track = track;
+        cuts[row].cars = count;
+        take(cuts);
+    }
+    void divide(const std::size_t row, const int count, const std::string& rest = {}) {
+        auto cuts = control.view().list;
+        const int off = cuts[row].cars - count;
+        cuts[row].cars = count;
+        cuts.insert(cuts.begin() + static_cast<std::ptrdiff_t>(row) + 1, cut(rest, off));
+        take(cuts);
+    }
+    void load(const int row) { control.ask({.what = W::program, .track = {}, .row = row, .cuts = {}}, st().tick); }
+    void strike() {
+        ask(W::replace_down);
+        ask(W::replace_up);
+    }
+    void put_in(const std::string& track) { // under «00»: a cut has just gone
+        check(control.view().zero, "«00» is lit");
+        ask(W::replace_down);
+        ask(W::replace_up, track);
+    }
+    // "1:4 2:2": the program, each track with its row from 1.
+    [[nodiscard]] std::string tasks() const {
+        std::string text;
+        for (const auto& t : control.view().queue) text += (text.empty() ? "" : " ") + (t.row < 0 ? std::string("-") : std::to_string(t.row + 1)) + ":" + t.track;
+        return text;
+    }
+    [[nodiscard]] std::string rows() const { // "4x2 2x3"
+        std::string text;
+        for (const auto& c : control.view().list) text += (text.empty() ? "" : " ") + (c.track.empty() ? std::string("?") : c.track) + "x" + std::to_string(c.cars);
+        return text;
+    }
+    // The train before the hump signal; what the server is to uncouple of it.
+    std::optional<sg::HumpControl::Step::Uncouple> pushed(const int left, const std::vector<sg::HumpCars::Body>& more = {}, const bool on_hump = false) {
+        sg::HumpCars seen;
+        seen.on_track.assign(in().humps.front().tracks.size(), 0);
+        seen.bodies = more;
+        seen.bodies.push_back({.lead = lead, .sections = {on_hump ? in().humps.front().gate : in().section("Горка:10П")}, .standing = false, .engine = true, .cars = left});
+        return control.step(st(), seen).uncouple;
+    }
+    // The cut that goes first, on its own on the gate.
+    void go(const int count) {
+        sg::HumpCars seen;
+        seen.on_track.assign(in().humps.front().tracks.size(), 0);
+        seen.bodies.push_back({.lead = ++cut_lead, .sections = {in().humps.front().gate}, .standing = false, .engine = false, .cars = count});
+        (void)control.step(st(), seen);
+    }
+};
+
+void typed() {
+    const auto say = [](const char* words) { return std::string(ui::tr(words)); };
+    {
+        Listed y({{"1", 2}, {"", 3}, {"3", 1}});
+        y.add({"4", "2"});
+        same_text(y.tasks(), "1:4 2:2", "each track typed takes the next row of the list");
+        same_text(y.rows(), "4x2 2x3 3x1", "... and is written there");
+        (void)y.light("Г1", sg::Aspect::yellow_green);
+        auto cut = y.pushed(6);
+        check(cut && cut->cars == 2, "the server uncouples by it");
+        y.go(2);
+        cut = y.pushed(4);
+        check(cut && cut->cars == 3, "... and the next one");
+        same(y.control.view().rolled, 1, "one has gone");
+        y.load(1);
+        same_text(y.tasks(), "2:2 3:3", "«В программу с отцепа 2» brings no old track back");
+        y.add({"1", "2"});
+        same_text(y.tasks(), "2:2 3:3 -:1 -:2", "past the list's end a track has no row");
+        same_text(y.control.view().note, say("The shunter uncouples: the list has no more cuts"), "... and it is said");
+        const auto notes = y.control.view().notes;
+        y.add({"3"});
+        same(y.control.view().notes, notes, "... once");
+        check(reads_back(y.control.view(), y.in()), "the view reads back");
+    }
+    { // No list, and one that comes after the tracks.
+        Listed y({});
+        y.add({"4", "2"});
+        same_text(y.tasks(), "-:4 -:2", "with no list the tracks are typed as before");
+        same_text(y.control.view().note, say("The shunter uncouples: there is no sorting list"), "... and who uncouples is said");
+        y.take({Listed::cut("", 2), Listed::cut("", 1), Listed::cut("", 1)});
+        same_text(y.tasks(), "1:4 2:2", "a list that comes takes them in");
+        y.add({"1"});
+        same_text(y.rows(), "4x2 2x1 1x1", "the next one goes on from there");
+        y.ask(W::uncouple, {}, false);
+        y.add({"1"});
+        same_text(y.control.view().note, say("The shunter uncouples: there is no sorting list"), "the shunter uncouples anyway: nothing is said of it");
+        y.ask(W::uncouple, {}, true);
+        same_text(y.control.view().note, say("The shunter uncouples: the list has no more cuts"), "... till the server is to");
+    }
+    { // «Сброс программы», the first one struck out, one put in.
+        Listed y({{"", 1}, {"", 2}, {"", 3}, {"", 4}});
+        y.add({"1", "2", "3"});
+        y.ask(W::clear);
+        same_text(y.rows(), "1x1 2x2 3x3 ?x4", "the program emptied, the tracks stay in the list");
+        y.add({"4", "3", "2"});
+        same_text(y.tasks(), "1:4 2:3 3:2", "... and the rows are typed anew from the first");
+        y.strike();
+        same_text(y.tasks(), "1:3 2:2", "the first track struck out, the others move up: the cars of row 1 are still to go");
+        same_text(y.rows(), "3x1 2x2 2x3 ?x4", "... in the list too, the last row is free with the track it has");
+        y.add({"1"});
+        same_text(y.tasks(), "1:3 2:2 3:1", "... for the next one typed");
+        y.ask(W::replace_down);
+        y.run(8);
+        y.ask(W::replace_up, "4");
+        same_text(y.tasks() + " " + y.rows(), "1:4 2:2 3:1 4x1 2x2 1x3 ?x4", "«Замена» changes the row with the program");
+        (void)y.light("Г1", sg::Aspect::yellow_green);
+        (void)y.pushed(10);
+        y.go(1);
+        y.put_in("3");
+        same_text(y.tasks() + " " + y.rows(), "2:3 3:2 4:1 4x1 3x2 2x3 1x4", "one put in under «00»: the others move down");
+        y.put_in("4");
+        same_text(y.tasks(), "2:4 3:3 4:2 -:1", "... the last one past the end of the list");
+        y.run(8);
+        y.strike();
+        same_text(y.tasks(), "2:3 3:2 4:1", "... and back");
+        // Row 2 has gone with the one before it: as many cars are left.
+        (void)y.pushed(7);
+        y.strike();
+        same_text(y.tasks() + " " + y.rows(), "3:2 4:1 4x1 3x2 2x3 1x4", "struck out because its cars have gone already: its row goes with it");
+        y.ask(W::clear);
+        y.ask(W::mode, {}, false);
+        y.add({"1", "2"});
+        same_text(y.tasks(), "3:1", "«М»: one cut, its row");
+        y.go(3);
+        y.add({"2"});
+        same_text(y.tasks(), "4:2", "... and the next");
+        same_text(y.rows(), "4x1 3x2 1x3 2x4", "the rows that have gone have the tracks they went to");
+    }
+    { // A loaded list: as it was.
+        Listed y({{"1", 1}, {"2", 2}, {"3", 3}});
+        y.load(0);
+        y.strike();
+        same_text(y.tasks() + " " + y.rows(), "2:2 3:3 1x1 2x2 3x3", "a loaded cut struck out goes with its row");
+        (void)y.light("Г1", sg::Aspect::yellow_green);
+        (void)y.pushed(5);
+        y.go(2);
+        y.put_in("4");
+        same_text(y.tasks() + " " + y.rows(), "-:4 3:3 1x1 2x2 3x3", "one put in before a loaded one is not of the list");
+        same_text(y.control.view().note, say("The shunter uncouples: a cut of the program is not in the list"), "... as is said");
+        check(!y.pushed(3), "the server does not uncouple it");
+        y.ask(W::clear);
+        y.add({"1"});
+        same_text(y.tasks() + " " + y.rows(), "3:1 1x1 2x2 1x3", "emptied and typed: the row it had");
+    }
+    { // The list changed under the program.
+        Listed y({{"", 4}, {"", 5}, {"", 2}, {"", 3}});
+        y.add({"1", "2", "3"});
+        y.run(20);
+        y.change(1, "4", 5);
+        same_text(y.tasks(), "1:1 2:4 3:3", "a track corrected in the list is so in the program");
+        y.change(1, "77", 5);
+        same_text(y.tasks() + " " + y.rows(), "1:1 2:4 3:3 1x4 4x5 3x2 ?x3", "one the hump has not is not taken");
+        y.divide(1, 3);
+        same_text(y.tasks() + " " + y.rows(), "1:1 2:4 3:4 4:3 1x4 4x3 4x2 3x2 ?x3", "a cut divided: both parts are in the program, to the same track");
+        y.divide(0, 1, "2");
+        same_text(y.tasks() + " " + y.rows(), "1:1 2:2 3:4 4:4 5:3 1x1 2x3 4x3 4x2 3x2 ?x3", "... or to its own");
+        auto cuts = y.control.view().list;
+        cuts[2].cars += cuts[3].cars;
+        cuts.erase(cuts.begin() + 3);
+        y.take(cuts);
+        same_text(y.tasks() + " " + y.rows(), "1:1 2:2 3:4 4:3 1x1 2x3 4x5 3x2 ?x3", "joined again");
+        cuts = y.control.view().list;
+        cuts[3].cars = 1;
+        cuts[4].cars = 4;
+        y.take(cuts);
+        same_text(y.tasks() + " " + y.rows(), "1:1 2:2 3:4 4:3 1x1 2x3 4x5 3x1 ?x4", "cars moved to a cut that is not in the program yet: it is not still");
+        y.add({"2"});
+        same_text(y.tasks(), "1:1 2:2 3:4 4:3 5:2", "the next one typed is its");
+        // The cars of a cut let go stay as they are, whether it has come to the first switch or not.
+        (void)y.light("Г1", sg::Aspect::yellow_green);
+        (void)y.pushed(14);
+        const auto coming = [&] { return sg::HumpCars::Body{.lead = 500, .sections = {y.in().section("Горка:10П")}, .standing = false, .engine = false, .cars = 1}; };
+        (void)y.pushed(13, {coming()});
+        cuts = y.control.view().list;
+        cuts[0].cars = 2;
+        cuts[1].cars = 2;
+        y.take(cuts);
+        same_text(y.rows(), "1x1 2x3 4x5 3x1 2x4", "a cut let go is not divided otherwise");
+        same_text(y.control.view().note, say("Its cars are let go already: the list stays as it was"), "... as is said");
+        // The console has the list it has asked for a moment, so that the server's own is news to it.
+        (void)y.pushed(13, {coming()});
+        check(y.control.view().list == cuts, "what it has asked for");
+        (void)y.pushed(13, {coming()});
+        same_text(y.rows(), "1x1 2x3 4x5 3x1 2x4", "... and what it has got");
+        y.go(1);
+        y.change(0, "4", 1);
+        same_text(y.rows(), "1x1 2x3 4x5 3x1 2x4", "where a cut that has gone was to go stays too");
+        // Its first car on the hump and still coupled: what is left of it goes next.
+        auto cut = y.pushed(13, {}, true);
+        check(cut && cut->cars == 3, "the second one is on the hump, coupled");
+        same_text(y.tasks(), "3:4 4:3 5:2", "its task is taken");
+        y.divide(1, 1);
+        same_text(y.tasks() + " " + y.rows(), "3:2 4:4 5:3 6:2 1x1 2x1 2x2 4x5 3x1 2x4", "divided then: the rest of it is the next cut");
+        cut = y.pushed(13, {}, true);
+        check(cut && cut->cars == 1, "... and it is uncoupled by what is left");
+        same(y.control.view().rolled, 2, "two have gone");
+    }
+    { // Divided where the next track typed had no row: that is the rest's.
+        Listed y({{"", 2}, {"", 6}});
+        y.add({"1", "2", "3"});
+        y.divide(1, 4);
+        same_text(y.tasks() + " " + y.rows(), "1:1 2:2 3:3 1x2 2x4 3x2", "the rest of the last cut has the track typed after it");
+    }
+    { // More than the program has room for.
+        std::vector<std::pair<std::string, int>> rows(26, {"1", 2});
+        Listed y(rows);
+        y.add(std::vector<std::string>(24, "2"));
+        y.divide(0, 1);
+        check(y.control.view().queue.size() == 24 && y.control.view().queue.back().row == 23, "24 and no more");
+        (void)y.light("Г1", sg::Aspect::yellow_green);
+        (void)y.pushed(52);
+        y.go(1);
+        check(y.control.view().queue.size() == 24 && y.control.view().queue.back().row == 24 && y.control.view().queue.back().track == "2", "the one left out comes back");
+        y.go(1);
+        check(y.control.view().queue.size() == 23, "... and no row nobody has typed");
+    }
+    { // A list written by hand: rows, no cars.
+        Listed y({{"", 2}, {"", 3}, {"", 4}}, false);
+        y.add({"1", "2"});
+        y.run(20);
+        y.change(1, "2", 6);
+        same_text(y.tasks() + " " + y.rows(), "1:1 2:2 1x2 2x6 ?x4", "its cars corrected");
+        auto cuts = y.control.view().list;
+        cuts.erase(cuts.begin());
+        y.take(cuts);
+        same_text(y.tasks() + " " + y.rows(), "1:2 2x6 ?x4", "a row taken out goes from the program too");
+        cuts = y.control.view().list;
+        cuts.push_back(Listed::cut("", 1));
+        y.take(cuts);
+        y.add({"3", "4"});
+        same_text(y.tasks() + " " + y.rows(), "1:2 2:3 3:4 2x6 3x4 4x1", "one added takes a track typed after");
+        y.take({});
+        same_text(y.tasks(), "-:2 -:3 -:4", "the list cleared: the program stays");
+    }
+    { // A change of the list that set off before a track just typed was seen.
+        Listed y({{"1", 2}, {"2", 3}, {"3", 4}});
+        const auto before = y.control.view().list;
+        y.add({"4"});
+        auto cuts = before;
+        cuts[1].track = "3";
+        y.take(cuts);
+        same_text(y.tasks() + " " + y.rows(), "1:4 4x2 3x3 3x4", "the track typed holds, the change is taken");
+        y.run(20);
+        y.change(0, "1", 2);
+        same_text(y.tasks() + " " + y.rows(), "1:1 1x2 3x3 3x4", "later it is a correction: the last one wins");
+    }
+    { // A console that says what it has seen of the tracks typed, however late its change comes.
+        Listed y({{"1", 2}, {"2", 3}, {"3", 4}});
+        const auto sends = [&](const std::uint32_t number, const std::uint32_t written, const std::vector<sg::HumpCut>& cuts) {
+            y.control.ask({.what = W::list, .track = {}, .cuts = cuts, .paper = y.paper, .number = number, .written = written}, y.st().tick);
+        };
+        auto cuts = y.control.view().list;
+        y.add({"4"});
+        same(y.control.view().written, 1u, "one track typed is written into the list");
+        y.run(50);
+        cuts[1].track = "3";
+        sends(701, 0, cuts);
+        same_text(y.tasks() + " " + y.rows(), "1:4 4x2 3x3 3x4", "a change made before the track typed was seen does not undo it");
+        same(y.control.view().taken, 701u, "the server says which list it has taken");
+        sends(702, 1, cuts);
+        same_text(y.tasks() + " " + y.rows(), "1:1 1x2 3x3 3x4", "one made after it was seen does");
+        same(y.control.view().taken, 702u, "... and that one");
+    }
+    { // Loaded from a cut that has gone by the time the word comes: not again, if the console had not seen it go.
+        for (const bool says : {true, false}) {
+            Listed y({{"1", 2}, {"2", 3}, {"3", 4}});
+            y.load(0);
+            (void)y.light("Г1", sg::Aspect::yellow_green);
+            (void)y.pushed(9);
+            y.go(2);
+            y.control.ask({.what = W::program, .track = {}, .row = 0, .cuts = {}, .rolled = says ? 0 : -1}, y.st().tick);
+            same_text(y.tasks(), says ? "2:2 3:3" : "1:1 2:2 3:3", says ? "the cut that has just gone is not loaded again" : "an older console: from the row it names");
+        }
+        Listed y({{"1", 2}, {"2", 3}, {"3", 4}});
+        y.load(0);
+        (void)y.light("Г1", sg::Aspect::yellow_green);
+        (void)y.pushed(9);
+        y.go(2);
+        same_text(y.tasks(), "2:2 3:3", "the first has gone");
+        y.control.ask({.what = W::program, .track = {}, .row = 0, .cuts = {}, .rolled = 1}, y.st().tick);
+        same_text(y.tasks(), "1:1 2:2 3:3", "one seen gone and chosen again is loaded");
+    }
+    { // Gone to another track than typed; a cut with no task.
+        Listed y({{"1", 2}, {"1", 2}, {"1", 2}});
+        y.add({"1"});
+        (void)y.light("Г1", sg::Aspect::yellow_green);
+        y.run(8);
+        (void)y.give(y.hump_man(), sg::ThrowSwitch{y.in().sw("Горка:5"), true, false});
+        y.put(1, 20, 1, 90'000, 400);
+        int ticks = 0;
+        y.run(850, [&] {
+            if (++ticks == 275) y.put(2, 20, 1, 90'000, 400);
+        });
+        const auto& went = y.control.view().went;
+        check(!went.empty() && went.front() == std::pair<std::int32_t, std::string>{0, "2"}, "a typed cut that has gone elsewhere is so in the list");
+        same(y.control.view().rolled, 2, "one with no track in the program and as many cars as the next row is that row");
+        y.add({"4"});
+        same_text(y.tasks(), "3:4", "the next track typed is for the cut after it");
+    }
+    { // The list of another train.
+        Listed y({{"", 2}, {"", 3}, {"", 4}}, true, "2001");
+        const auto mark = [&](const int cars) { // on the approach track, as the field sees it: train 40
+            y.cars.clear();
+            auto& c = y.put(40, 20, 1, 90'000, 0);
+            c.engine = true;
+            c.cars = cars;
+            y.run(2);
+        };
+        mark(7);
+        y.add({"1"});
+        same_text(y.tasks() + " " + y.rows(), "-:1 ?x2 ?x3 ?x4", "neither its number nor its cars: the rows are not its");
+        same_text(y.control.view().note, say("The shunter uncouples: the list is another train's"), "... as is said");
+        mark(9);
+        y.add({"2"});
+        same_text(y.tasks(), "1:1 2:2", "as many cars as in the list: the number alone may be another");
+        // The next train's list while the last tracks are still of this one.
+        y.paper.cars.resize(5);
+        for (auto& c : y.paper.cars) c.number = "7" + c.number;
+        y.paper.train.number = "2003";
+        y.take({Listed::cut("", 2), Listed::cut("", 3)});
+        same_text(y.tasks(), "-:1 -:2", "another train's list: the tracks are not of it");
+        same_text(y.control.view().note, say("The shunter uncouples: a cut of the program is not in the list"), "... as is said");
+        y.ask(W::clear);
+        mark(5);
+        y.add({"3"});
+        same_text(y.tasks(), "1:3", "its own train, the tracks typed for it");
+        // The same train's list turned end for end.
+        std::reverse(y.paper.cars.begin(), y.paper.cars.end());
+        y.take({Listed::cut("", 3), Listed::cut("3", 2)});
+        same_text(y.tasks() + " " + y.rows(), "1:3 3x3 3x2", "turned end for end: the first cut's track is the first's");
+    }
+    { // The consoles and servers of before.
+        Listed y({{"", 2}});
+        sg::HumpView old;
+        check(sg::hump_view_from(R"({what: "hump", station: "Горка", queue: [["1", -1]], gone: 1})", y.in(), old).empty() && old.rolled == -1, "a server that does not say how many rows have gone");
+    }
+}
+
 // The retarders, their air.
 void brakes() {
     Yard y;
@@ -1930,7 +2289,7 @@ int main(int argc, char** argv) {
     ui::set_ui_language(ui::UiLanguage::russian);
     // One of them alone, by its number.
     const int only = argc > 1 ? std::atoi(argv[1]) : 0;
-    void (*const tests[])() = {data, signal, beside, pushing, switch_returns, program, replace, catch_up, list, brakes, aims, crest, automatic, interval, consent, levels, room,
+    void (*const tests[])() = {data, signal, beside, pushing, switch_returns, program, replace, catch_up, list, typed, brakes, aims, crest, automatic, interval, consent, levels, room,
                                speeds, hands, went, back, foul, manual};
     for (std::size_t i = 0; i < std::size(tests); ++i)
         if (only == 0 || only == static_cast<int>(i) + 1) tests[i]();

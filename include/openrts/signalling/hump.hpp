@@ -15,6 +15,10 @@
 // one before. An occupied switch is never thrown: a cut that catches up with the one ahead follows it. One the ДСПГ has
 // thrown is theirs till a cut has passed it: that cut goes as they have laid its way, and the switches beyond are theirs
 // to throw too.
+//
+// A task is a row of the sorting list as well: the server uncouples by its number of cars. The list loaded into the
+// program gives its rows; a track typed by the ДСПГ takes the next row that is not in the program and is written there.
+// The rows are the train's cuts in the order they go, so a change of the list changes the program too (hump_list.cpp).
 
 #include <openrts/signalling/commands.hpp>
 #include <openrts/signalling/infrastructure.hpp>
@@ -142,7 +146,7 @@ struct HumpAsk {
         replace_up,   // ... and let go, `track` typed meanwhile, empty: nothing was
         brake,        // retarder `brake` is held raised: repeated while it is; `on` false: let go
         latch,        // ... left raised, or not
-        list,         // the sorting list is `cuts` now, with `paper`
+        list,         // the sorting list is `cuts` now, with `paper`; what is in the program of it changes along
         program,      // the list goes into the program from its row `row` on
         uncouple,     // on: the server uncouples the cuts by the list, else the shunter does
         automatic,    // on: «Торможение: автоматически», the server works the retarders; off: by hand
@@ -159,6 +163,12 @@ struct HumpAsk {
     std::int32_t speed = 0; // tenths of km/h
     std::vector<HumpCut> cuts;
     HumpPaper paper;
+    // Of a list: its number among those of this console, HumpView::taken answers with it; HumpView::written as the console
+    // had it when the list was changed. 0: a console before 2027-01-01 says neither.
+    std::uint32_t number = 0;
+    std::uint32_t written = 0;
+    // Of `program`: HumpView::rolled as the console had it. Rows that had not gone then are not loaded once they have.
+    std::int32_t rolled = -1;
 };
 
 // What it shows.
@@ -186,6 +196,7 @@ struct HumpView {
     bool replacing = false;
     bool uncouple = false;
     std::uint32_t gone = 0; // cuts gone this turn
+    std::int32_t rolled = -1; // the first rows of the list, those whose cuts have gone; -1: the server does not say
     std::vector<Cut> cuts;
     // Of Hump::brakes, bits: raised, left raised; a cut is over it; the nearest cut coming to its position comes to it;
     // raised by the automation; lowered by hand till the cut over it has left; out of the automation: to be worked by
@@ -239,6 +250,8 @@ struct HumpView {
     bool compressor = false;
     std::vector<HumpCut> list;
     HumpPaper paper;         // the list's cars and train
+    std::uint32_t taken = 0;   // HumpAsk::number of the last list a console has sent; 0: none, or the server does not say
+    std::uint32_t written = 0; // how many tracks typed on the console have been written into the list
     std::string code;        // the station's ЕСР code; empty: the map gives none
     std::string note;        // the last thing said to this console
     std::uint32_t notes = 0; // ... and how many there were
@@ -310,6 +323,7 @@ private:
         std::string why;    // it went elsewhere, for its line in the journal
         bool by_hand = false; // ... the ДСПГ has sent it there
         bool arrived = false;
+        bool coupled = false; // still to the train that is pushed
         std::uint32_t stands = 0; // ticks
         bool alarmed = false;
     };
@@ -354,7 +368,34 @@ private:
     [[nodiscard]] bool on_tree(SectionId section) const;
     void say(bool alarm, std::string text);
     void tell(std::string text); // to the console alone
-    void feed();
+    // hump_list.cpp
+    struct Train { // that is pushed, or stands on an approach track
+        std::vector<std::string> numbers; // of the marks where it is
+        std::int32_t cars = 0;
+    };
+    struct Written { // a track typed on the console into a row of the list
+        std::int32_t row = -1;
+        std::string was; // the row's before it
+        std::uint32_t number = 0; // HumpView::written with it, and when
+        Tick at = 0;
+    };
+    void feed();         // the list's next rows go into the program as it empties
+    void lay(Tick now);  // the typed tracks that have no row yet take the list's next ones
+    void write(const HumpView::Task& task, Tick now); // its track into its row
+    void put_in(const std::string& goes, Tick now);   // before the first
+    void strike(Tick now);                            // the first one out
+    void empty();
+    void take_list(const HumpAsk& ask, Tick now);
+    void another_list(const HumpAsk& ask, Tick now);
+    void unlisted(); // told once: what the server will not uncouple
+    void find_trains(const State& state, const HumpCars& cars);
+    void show(); // what the console has asked for and not got, for a step: then the list as it is is news to it
+    void show_no_more();
+    [[nodiscard]] Train train_of(const State& state, const HumpCars::Body& body) const;
+    [[nodiscard]] bool another(const Train& train) const; // not the one the list is made of
+    [[nodiscard]] bool another_train() const;             // none of those at the hump is
+    [[nodiscard]] bool typed(std::int32_t row) const;
+    [[nodiscard]] std::size_t let_go() const; // the first rows of the list whose cars are the train's no more
     void hands(const State& state, const std::vector<SwitchId>& thrown);
     void follow(const State& state, const HumpCars& cars);
     void switches(const State& state, bool lit, Step& out);
@@ -394,6 +435,7 @@ private:
     // The cars let go that have not come to the first switch yet, by their first car: the program's next tasks are
     // theirs, though the signal be closed behind them.
     std::vector<std::uint64_t> coming_;
+    std::vector<std::int32_t> coming_cars_; // ... and how many they are
     std::vector<Led> queue_to_; // where the first tasks of the program go now: those of `coming_` and two more
     // The switches of Hump::tree thrown by hand: each with the position it was thrown to; how each of them lay at the last
     // step.
@@ -427,8 +469,20 @@ private:
     std::unique_ptr<Braking> braking_;
     std::vector<std::pair<std::uint64_t, std::string>> named_; // the cuts' names for what is said of them, by their first car
     std::vector<Note> notes_;
-    std::size_t fed_ = 0; // the rows of the list given to the program
-    bool feeding_ = false;
+    std::size_t fed_ = 0;     // the rows of the list given to the program
+    std::size_t feed_to_ = 0; // ... by itself as far as this one
+    std::size_t done_ = 0;    // the rows whose cuts have gone
+    std::size_t stray_ = 0;   // the first tasks of the program that are of a list before this one: they have no row
+    std::vector<std::int32_t> typed_; // the rows that are in the program, or on the hump, by a track typed
+    std::vector<Written> written_;    // the oldest first
+    std::vector<Train> trains_; // at the last step
+    bool told_ = false;         // unlisted()
+    struct Asked {
+        std::vector<HumpCut> list;
+        HumpPaper paper;
+        bool shown = false; // in the view instead of the server's own, which is here meanwhile
+    };
+    std::optional<Asked> asked_;
     std::uint32_t shifts_ = 0;
     std::uint32_t replace_at_ = 0; // `shifts_` when «Замена» was pressed
     bool insert_ = false;

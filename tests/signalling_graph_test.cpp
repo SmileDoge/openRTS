@@ -1322,6 +1322,7 @@ void test_operations_room(const std::shared_ptr<const sim::Line>& line) {
     const auto* formed = net.seats[11].marks.of(GraphMark::Kind::hand);
     check(formed && formed->event == GraphEvent::Kind::formed && formed->index.number == "12" && formed->index.to_code == "20050" && formed->index.from == in.at(ask.station).name,
           "formed by the ДНЦ: every console of this level has it, with the index");
+    const auto had = formed ? *formed : GraphMark{}; // the marks that come later move the list
     check(net.seats[13].marks.of(GraphMark::Kind::hand) == nullptr, "a console of level 14 is not sent what it has no word for");
     ask.event = GraphEvent::Kind::departed;
     ask.index = {};
@@ -1344,8 +1345,8 @@ void test_operations_room(const std::shared_ptr<const sim::Line>& line) {
     wire::Type type{};
     std::string text;
     Message back;
-    Message whole = *formed;
-    check(wire::encode(whole, in, type, text) && wire::decode(type, text, in, back).empty() && *std::get_if<GraphMark>(&back) == *formed, "an operation comes over the wire whole");
+    Message whole = had;
+    check(wire::encode(whole, in, type, text) && wire::decode(type, text, in, back).empty() && *std::get_if<GraphMark>(&back) == had, "an operation comes over the wire whole");
 }
 
 // The same through a room, with the trainer's trains; and a recording is the same with every mark and without.

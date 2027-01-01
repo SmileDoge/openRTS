@@ -1553,9 +1553,35 @@ told; so is one that has stopped on the switches or gone with no track.
   too); with nothing typed the first is taken out; pressed while «00» is
   shown, the track goes in before the first.
 - **The sorting list**: the cuts with their tracks and cars. Its rows go into
-  the program from any one on.
+  the program from any one on, or one after another by the tracks typed
+  (`signalling/src/hump_list.cpp`): each takes the next row that is free and is
+  written into it at once, the number of cars is the list's. So the tasks of the
+  program are the list's rows in their order, whichever way they came.
+  - «Сброс программы» frees the rows, their tracks stay in the list: the next
+    track typed is for the first of them. «В программу с отцепа N» loads the
+    tracks typed before too; a cut that has gone while the word was on its way is
+    not loaded again (`HumpAsk::rolled`).
+  - «Замена» with nothing typed, and the one under «00», move the typed tracks
+    by a row up or down: the cars of a row are still to go. Loaded rows keep
+    theirs; one put in before them has no row.
+  - The list changed on a console changes the program with it: a track, the
+    number of cars, a cut divided (the rest goes where the whole was to go) or
+    merged. A cut let go stays as it was: a change of its cars is refused in one
+    line. Once all of them have gone the list is free again.
+  - Another train's list: the typed tracks are laid on it from its first row
+    when the train at the hump has as many cars as it.
 - **Uncoupling**: by the shunter in the game, or by the server when a cut's
-  last car is over the crest, by the list.
+  last car is over the crest, by the list, loaded or typed. A cut of the program
+  that has no row is the shunter's: no list, its rows have run out, or it is
+  another train's (its number is not of the train at the hump, nor the cars still
+  to go as many). That is told once, in the block «Маршрут».
+- **A list on its way** (`SortingList::sent`, `heard`): a console sends the whole
+  list with each change, numbered (`HumpAsk::number`), and the server says which
+  one it has taken last (`HumpView::taken`). Until that is the console's last one
+  its own list stands; then it takes the server's, with what another console or a
+  track typed has changed. A change made before the console has seen a track
+  typed does not undo it (`written`). An older server says no number: its answer
+  is known by the list itself, and is waited for 3 s.
 - The rest of the train is a cut too while it has cars; a locomotive alone is
   none.
 

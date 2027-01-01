@@ -4,7 +4,8 @@
 
 // The hump yard's console without its windows (dispatch/hump_layout.hpp, SortingList of dispatch/hump_desk.hpp): the
 // diagram of a made-up hump has all of it, the approach tracks in the middle and the tracks in their order; the sorting
-// list made from a train's cars and corrected.
+// list made from a train's cars and corrected; the list and the program at work, a console and the server's control with
+// what goes between them under way.
 
 #include "made_hump.hpp"
 
@@ -13,11 +14,14 @@
 #include <openrts/dispatch/hump_desk.hpp>
 #include <openrts/dispatch/hump_layout.hpp>
 #include <openrts/signalling/infrastructure.hpp>
+#include <openrts/signalling/world.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <deque>
 #include <map>
+#include <random>
 #include <set>
 #include <string>
 #include <utility>
@@ -422,31 +426,46 @@ void list() {
     list.clear();
     check(list.cuts().empty(), "cleared");
 
-    // Changed faster than the server answers: its answers to the first changes do not undo the later ones.
-    dispatch::SortingList quick;
-    quick.take({car("1", "А", "", 0), car("2", "А", "", 0), car("3", "А", "", 0)}, {.car_mm = 14000});
-    quick.sent(0.0);
-    const auto first = quick.cuts();
-    quick.set_cars(0, 1);
-    quick.sent(0.1);
-    const auto second = quick.cuts();
-    quick.set_track(0, "28");
-    quick.sent(0.2);
-    const auto third = quick.cuts();
-    const auto its = quick.paper();
-    check(!quick.heard(first, its, 0.5) && !quick.heard(third, its, 0.6) && quick.cuts() == third && quick.cars_known(), "its own changes that come back late change nothing");
-    check(quick.heard(second, its, 0.7) && quick.cuts() == second && quick.cars_known(), "a track the server has changed («Замена») is taken, the cars are still known");
-    auto others = second;
-    others[0].cars = 7;
-    check(quick.heard(others, {}, 0.75) && quick.cuts() == others && !quick.cars_known(), "what another console has made of it is taken");
-    check(quick.heard(second, its, 0.77) && quick.cars_known(), "and again, its cars with it");
-    check(!quick.heard(second, its, 0.8), "and once");
-    quick.set_track(0, "29");
-    quick.sent(1.0);
-    const auto lost = quick.cuts();
-    quick.set_track(0, "30");
-    quick.sent(30.0);
-    check(quick.heard(lost, its, 30.1), "a change the server did not answer for long is not waited for");
+    // Changed faster than the server answers: its answers to the first changes do not undo the later ones. A server that
+    // says which list it has taken, and one before 2027-01-01. A car's name and a cut's words are longer than what the
+    // server keeps of them.
+    for (const bool says : {true, false}) {
+        const std::string word = says ? "" : " (an older server)";
+        const char* const name = "вагон с именем длиннее, чем помещается в строке листа";
+        dispatch::SortingList quick;
+        quick.take({car("1", "А", "", 0), car(name, "Станция с длинным названием-Сортировочная, грузовой двор", "уголь каменный марки Д-длиннопламенный", 0), car("3", "А", "", 0)}, {.car_mm = 14000});
+        const auto answer = [&](const sg::HumpAsk& ask) { // what the server has then
+            sg::HumpAsk read;
+            check(sg::hump_ask_from(sg::hump_ask_text(ask), read).empty() && (ask.cuts.size() < 3 || read.cuts != ask.cuts), "it reads, with the long texts cut" + word);
+            sg::HumpView view;
+            view.list = read.cuts;
+            view.paper = read.paper;
+            view.taken = says ? read.number : 0;
+            return view;
+        };
+        const auto first = answer(quick.sent(0.0));
+        quick.set_track(1, "27");
+        const auto second = answer(quick.sent(0.1));
+        quick.set_track(0, "28");
+        const auto third = answer(quick.sent(0.2));
+        const auto own = quick.cuts();
+        check(!quick.heard(first, 0.5) && !quick.heard(second, 0.55) && quick.cuts() == own, "an answer to a change before the last one undoes nothing" + word);
+        auto others = second; // «Замена», or another console, before the last change has come there
+        others.list[0].track = "31";
+        check(!quick.heard(others, 0.58) && quick.cuts() == own, "... nor does what the last one is to write over" + word);
+        (void)quick.heard(third, 0.6);
+        check(quick.cuts() == third.list && quick.cars_known(), "the last one answered: the list is as the server has it" + word);
+        check(!quick.heard(third, 0.65), "... once" + word);
+        others.taken = third.taken;
+        check(quick.heard(others, 0.7) && quick.cuts() == others.list && quick.cars_known(), "what the server or another console has changed then is taken" + word);
+        others.list[0].cars = 7;
+        others.paper = {};
+        check(quick.heard(others, 0.75) && quick.cuts() == others.list && !quick.cars_known(), "... a list with no cars too" + word);
+        quick.set_track(0, "29");
+        (void)quick.sent(1.0);
+        const double long_ago = says ? 21.0 : 4.0;
+        check(!quick.heard(others, long_ago - 0.1) && quick.heard(others, long_ago + 0.1), "a change the server has not answered for long is not waited for" + word);
+    }
 }
 
 // What is written of the cars and the cuts by hand.
@@ -474,6 +493,208 @@ void marks() {
     check(list.cuts().size() == 1 && list.mark(0) == "ЛВ КТС ЗМЧ ДБ НВ", "... and when it is taken in by the number of cars: " + list.mark(0));
 }
 
+// A train humped while its tracks are typed, struck out, put in, and its list corrected, all of it late both ways. What
+// the server uncouples is the rows of the list, one after another, and each cut goes where the list has it. `older`: the
+// console and the server do not number the lists.
+void humped(const unsigned seed, const bool loads, const bool older) {
+    auto built = sg::build(tests::yard_plan());
+    if (!built.ok()) return check(false, "the yard is built: " + built.error);
+    auto& in = *built.infra;
+    in.set_humps(sg::derive_humps({{"Горка", {}}}, in, tests::places(in), nullptr));
+    const auto& hump = in.humps.front();
+    const sg::World world(built.infra, sg::game_settings(), 7);
+    auto state = world.state();
+    state.signals[ix(hump.approaches.front().signal)].hump = sg::Aspect::yellow_green;
+    sg::HumpControl control(in, 0);
+    using W = sg::HumpAsk::What;
+    std::mt19937 random(seed);
+    const auto any = [&](const int from, const int to) { return std::uniform_int_distribution<int>(from, to)(random); };
+    const std::string word = std::string(loads ? "loaded and typed, " : "typed, ") + (older ? "no numbers, " : "") + std::to_string(seed) + ": ";
+
+    // The console.
+    dispatch::SortingList list;
+    sg::HumpView seen;
+    std::optional<sg::HumpView> sent;
+    std::deque<std::pair<int, std::string>> up, down; // the tick it comes at
+    int tick = 0;
+    const auto send = [&](const sg::HumpAsk& a) { up.emplace_back(std::max(up.empty() ? 0 : up.back().first, tick + any(0, 3)), sg::hump_ask_text(a)); };
+    const auto ask = [&](const W what, const std::string& track = {}, const bool on = false) { send({.what = what, .track = track, .on = on, .cuts = {}, .paper = {}}); };
+    const auto send_list = [&] {
+        auto a = list.sent(tick * 0.1);
+        if (older) a.number = a.written = 0;
+        send(a);
+    };
+    const auto track = [&] { return std::to_string(any(1, 4)); };
+
+    // The train: cars with numbers of their own, those at the hump first; a cut let go is on its way for some ticks.
+    const int cars = any(6, 60);
+    std::vector<sg::HumpCar> made;
+    for (int i = 0, to = 0; i < cars; ++i) {
+        if (any(0, 2) == 0) to = any(0, 5);
+        made.push_back({.number = std::to_string(61'000'000 + i), .to = "станция " + std::to_string(to), .roll = {}});
+    }
+    struct Cut {
+        int first = 0, cars = 0, age = 0;
+        std::string track; // it has gone to
+        std::uint32_t number = 0;
+        bool astray = false;
+    };
+    std::vector<Cut> cuts;
+    int gone = 0, head = 0; // the train's first car; for so many ticks it has been so
+    bool on_hump = false, wait = false;
+    const auto body_id = [](const int car) { return static_cast<std::uint64_t>(1000 + car); };
+
+    list.take(made, {.number = "2001", .car_mm = 14000});
+    send_list();
+    ask(W::uncouple, {}, true);
+    const int quiet = any(150, 500); // from then on nobody changes anything but types what is still to go
+    int asked_at = 0;
+    for (; tick < 4000 && (gone < cars || cuts.back().track.empty() || tick < asked_at + 45); ++tick) {
+        ++state.tick;
+        // The console.
+        while (!down.empty() && down.front().first <= tick) {
+            check(sg::hump_view_from(down.front().second, in, seen).empty(), word + "a view reads");
+            down.pop_front();
+            if (any(0, 1) == 0) (void)list.heard(seen, tick * 0.1); // the console looks once a frame: one may be passed over
+        }
+        if (seen.rolled >= 0) (void)list.heard(seen, tick * 0.1);
+        const auto rows = static_cast<int>(list.cuts().size()), rolled = std::max(0, seen.rolled); // -1: nothing heard yet
+        const bool late = tick >= quiet || cars - gone < 12; // all gone, the list is paper: what is changed then is not checked
+        if (!late && any(0, 3) == 0) {
+            asked_at = tick;
+            const int row = any(0, 9) == 0 ? any(0, rows - 1) : std::min(rows - 1, rolled + any(0, 5)); // now and then one that has gone
+            switch (any(0, loads ? 7 : 11)) {
+            case 0:
+            case 1: ask(W::add, track()); break;
+            case 2:
+                list.set_track(static_cast<std::size_t>(row), any(0, 9) == 0 ? "77" : track());
+                send_list();
+                break;
+            case 3:
+                list.set_cars(static_cast<std::size_t>(row), std::max(1, list.cuts()[static_cast<std::size_t>(row)].cars + any(-3, 3)));
+                send_list();
+                break;
+            case 4:
+                if (rows > 1) list.remove(static_cast<std::size_t>(row)), send_list();
+                break;
+            case 5:
+                list.set_mark(static_cast<std::size_t>(row), "ЗМЧ");
+                send_list();
+                break;
+            case 6: ask(W::clear); break;
+            case 7:
+                ask(W::replace_down);
+                ask(W::replace_up, track()); // in the place of the first, or before it under «00»
+                break;
+            case 8:
+                ask(W::replace_down);
+                ask(W::replace_up);
+                break;
+            default: ask(W::add, track()); break;
+            }
+            if (loads && any(0, 15) == 0 && std::all_of(list.cuts().begin() + std::min(rolled, rows), list.cuts().end(), [&](const auto& c) { return !c.track.empty() && c.track != "77"; })) {
+                sg::HumpAsk a;
+                a.what = W::program;
+                a.row = rolled;
+                a.rolled = older ? -1 : rolled;
+                send(a);
+            }
+        }
+        if (late && seen.queue.empty() && up.empty() && down.empty() && gone < cars && any(0, 4) == 0) ask(W::add, track()), asked_at = tick;
+        // What a console says is told between two steps; not in the one in which cars have just been let go.
+        bool told = false;
+        while (!wait && !up.empty() && up.front().first <= tick) {
+            sg::HumpAsk a;
+            check(sg::hump_ask_from(up.front().second, a).empty(), word + "a word reads");
+            up.pop_front();
+            // A loaded cut's «Замена» under «00» puts in one that is not of the list: the shunter's to uncouple.
+            // One with no track on the way: the console has no button for it, as far as it has seen.
+            control.ask({.what = W::watch, .track = {}, .cuts = {}, .paper = {}}, state.tick); // the list is its own again, not the one asked for
+            if (const auto& its = control.view().list; a.what == W::program && std::any_of(its.begin() + std::min<std::ptrdiff_t>(a.row, std::ssize(its)), its.end(), [](const auto& c) { return c.track.empty() || c.track == "77"; })) continue;
+            // An older one does not say what it has seen gone: such a cut would be loaded anew.
+            if (a.what == W::program && a.rolled < 0 && a.row < control.view().rolled) continue;
+            if (loads && a.what == W::replace_up && control.view().zero) a.track.clear(), control.ask({.what = W::watch, .track = {}, .cuts = {}, .paper = {}}, state.tick);
+            else control.ask(a, state.tick);
+            told = true;
+        }
+        wait = false;
+        // The cars.
+        ++head;
+        if (gone < cars && head > 4 && !control.view().queue.empty() && std::all_of(cuts.begin(), cuts.end(), [](const Cut& c) { return c.number != 0; }) && any(0, 9) == 0) on_hump = true;
+        sg::HumpCars there;
+        there.on_track.assign(hump.tracks.size(), 0);
+        for (auto& c : cuts) {
+            if (c.age > 24) continue;
+            sg::HumpCars::Body b{.lead = body_id(c.first), .sections = {}, .standing = false, .engine = false, .cars = c.cars};
+            if (c.age < 4 && c.number == 0) b.sections = {hump.approaches.front().section};
+            else if (c.age < 20 || c.track.empty()) b.sections = {hump.gate};
+            else {
+                const auto to = std::find_if(hump.tracks.begin(), hump.tracks.end(), [&](const auto& t) { return t.number == c.track; });
+                b.sections = {to->section};
+            }
+            ++c.age;
+            there.bodies.push_back(std::move(b));
+        }
+        if (gone < cars) {
+            sg::HumpCars::Body b{.lead = body_id(gone), .sections = {hump.approaches.front().section}, .standing = false, .engine = true, .cars = cars - gone};
+            if (on_hump) b.sections.insert(b.sections.begin(), hump.gate);
+            there.bodies.push_back(std::move(b));
+        }
+        const auto step = control.step(state, there);
+        const auto view = control.view();
+        for (auto& c : cuts)
+            for (const auto& shown_cut : view.cuts)
+                if (c.age > 0 && c.track.empty() && shown_cut.number == static_cast<std::uint32_t>(&c - cuts.data() + 1)) {
+                    c.astray = shown_cut.track.empty(); // the program was emptied before it came
+                    c.track = c.astray ? track() : shown_cut.track;
+                    c.number = shown_cut.number;
+                }
+        // The program is the list's next rows, with their tracks; their first car is the train's.
+        if (!told && view.list.size() > 0) {
+            std::int32_t last = view.rolled - 1;
+            bool good = true;
+            for (const auto& t : view.queue) {
+                if (t.row < 0) continue;
+                good = good && t.row > last && static_cast<std::size_t>(t.row) < view.list.size() && view.list[static_cast<std::size_t>(t.row)].track == t.track;
+                last = t.row;
+            }
+            check(good, word + "the program is not the list's rows at tick " + std::to_string(tick));
+            if (!good) return;
+        }
+        if (step.uncouple && step.uncouple->lead == body_id(gone) && head > 6 && (!on_hump || !view.cuts.empty()) && any(0, 3) == 0) {
+            cuts.push_back({.first = gone, .cars = step.uncouple->cars, .number = on_hump ? 1u : 0u});
+            gone += step.uncouple->cars;
+            head = 0;
+            on_hump = false;
+            wait = true;
+        }
+        if (shown) {
+            std::string cuts_now, tasks;
+            for (const auto& c : view.list) cuts_now += " " + c.track + "x" + std::to_string(c.cars);
+            for (const auto& t : view.queue) tasks += " " + std::to_string(t.row + 1) + ":" + t.track;
+            std::printf("%d: %zu cuts of %d cars gone, number %u, rolled %d; list%s; program%s%s\n", tick, cuts.size(), gone, view.gone, view.rolled, cuts_now.c_str(), tasks.c_str(), told ? "; told" : "");
+        }
+        if (!sent || *sent != view) {
+            const bool whole = !sent || sent->list != view.list || sent->paper != view.paper;
+            auto told_now = view;
+            if (older) told_now.taken = told_now.written = 0;
+            down.emplace_back(std::max(down.empty() ? 0 : down.back().first, tick + any(0, 3)), sg::hump_view_text(told_now, in, whole));
+            sent = view;
+        }
+    }
+    const auto& end = control.view();
+    check(gone == cars && tick < 4000, word + "the whole train has gone: " + std::to_string(gone) + " of " + std::to_string(cars));
+    check(list.cuts() == end.list && list.paper() == end.paper, word + "the console has the server's list");
+    check(end.list.size() == cuts.size(), word + std::to_string(end.list.size()) + " rows, " + std::to_string(cuts.size()) + " cuts");
+    std::vector<std::pair<std::int32_t, std::string>> went;
+    for (std::size_t i = 0; i < std::min(end.list.size(), cuts.size()); ++i)
+        if (cuts[i].astray && end.list[i].track != cuts[i].track) went.emplace_back(static_cast<std::int32_t>(i), cuts[i].track);
+    check(end.went == went, word + "those with no task have gone elsewhere, as the list says: " + std::to_string(end.went.size()) + " of " + std::to_string(went.size()));
+    for (std::size_t i = 0; i < std::min(end.list.size(), cuts.size()); ++i)
+        check(end.list[i].cars == cuts[i].cars && (cuts[i].astray || end.list[i].track == cuts[i].track) && end.list[i].last == made[static_cast<std::size_t>(cuts[i].first + cuts[i].cars - 1)].number,
+              word + "row " + std::to_string(i + 1) + ": " + end.list[i].track + " x" + std::to_string(end.list[i].cars) + ", gone " + cuts[i].track + " x" + std::to_string(cuts[i].cars));
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -491,6 +712,9 @@ int main(int argc, char** argv) {
     presses();
     list();
     marks();
+    const auto last = argc > 3 ? static_cast<unsigned>(std::atoi(argv[3])) : 400u;
+    const auto one = argc > 2 ? static_cast<unsigned>(std::atoi(argv[2])) : 0u; // ... and the humping with this seed
+    for (unsigned seed = one == 0 ? 1 : one; seed <= (one == 0 || argc > 3 ? last : one) && failures < 20; ++seed) humped(seed, seed % 4 == 0, seed % 3 == 0);
     if (failures == 0) std::printf("the hump's console: every check has passed\n");
     return failures == 0 ? 0 : 1;
 }

@@ -15,6 +15,7 @@
 #include <cfloat>
 #include <cmath>
 #include <cstdio>
+#include <random>
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -221,31 +222,41 @@ void SortingList::clear() {
     paper_ = {};
 }
 
-void SortingList::sent(const double now) { sent_.emplace_back(now, Whole{cuts_, paper_}); }
+SortingList::SortingList() : number_(std::random_device{}() % 1'000'000'000u) {}
 
-bool SortingList::heard(const std::vector<sg::HumpCut>& list, const sg::HumpPaper& paper, const double now) {
-    while (!sent_.empty() && now - sent_.front().first > 20.0) sent_.pop_front(); // the server has not taken it
-    if (list == heard_.cuts && paper == heard_.paper) return false;
-    heard_ = {list, paper};
-    const auto own = std::find_if(sent_.begin(), sent_.end(), [&](const auto& s) { return s.second == heard_; });
-    if (own != sent_.end()) {
-        sent_.erase(sent_.begin(), own + 1); // those before it have been passed over
-        return false;
-    }
-    if (list == cuts_ && paper == paper_) return false;
-    sent_.clear();
-    adopt(list, paper);
+sg::HumpAsk SortingList::sent(const double now) {
+    sg::HumpAsk ask;
+    ask.what = sg::HumpAsk::What::list;
+    ask.cuts = cuts_;
+    ask.paper = paper_;
+    ask.number = ++number_;
+    ask.written = written_;
+    sg::HumpAsk read;
+    (void)sg::hump_ask_from(sg::hump_ask_text(ask), read);
+    sent_.push_back({.at = now, .number = ask.number, .read = {std::move(read.cuts), std::move(read.paper)}});
+    return ask;
+}
+
+bool SortingList::heard(const sg::HumpView& view, const double now) {
+    // Which of them the server has answered: it says so; one before 2027-01-01 sends the list back as it has read it, and
+    // nothing where that is the one it had.
+    const bool says = view.taken != 0;
+    while (!sent_.empty() && now - sent_.front().at > (says ? 20.0 : 3.0)) sent_.pop_front(); // it has not taken it
+    const bool other = view.list != heard_.cuts || view.paper != heard_.paper;
+    if (other) heard_ = {view.list, view.paper};
+    const auto last = says || other ? sent_.end() : sent_.begin() + std::min<std::ptrdiff_t>(1, std::ssize(sent_));
+    const auto own = std::find_if(sent_.begin(), last, [&](const Sent& s) { return says ? s.number == view.taken : s.read == heard_; });
+    if (own != last) sent_.erase(sent_.begin(), own + 1); // those before it have been passed over
+    if (!sent_.empty()) return false;
+    written_ = view.written;
+    if (view.list == cuts_ && view.paper == paper_) return false;
+    adopt(view.list, view.paper);
     return true;
 }
 
 void HumpDesk::send_list() {
     if (!live() || !ask) return;
-    sg::HumpAsk a;
-    a.what = sg::HumpAsk::What::list;
-    a.cuts = list_.cuts();
-    a.paper = list_.paper();
-    list_.sent(time_);
-    ask(a);
+    ask(list_.sent(time_));
 }
 
 // The chosen train's cars, asked for by its button: made into cuts when they have come.
@@ -334,12 +345,17 @@ void HumpDesk::cuts_table(const float height) {
         std::optional<std::pair<std::size_t, std::int32_t>> new_cars;
         std::optional<std::pair<std::size_t, std::string>> new_mark;
         std::optional<std::size_t> gone;
+        bool before_parted = false;
+        // While the list is being humped the cuts that have gone stay as they are; all gone, it is paper.
+        const bool rolling = rolled_ < static_cast<std::int32_t>(list_.cuts().size()) || !v.cuts.empty();
         for (std::size_t i = 0; i < list_.cuts().size(); ++i) {
             const auto& c = list_.cuts()[i];
             const auto n = static_cast<std::int32_t>(i);
             const auto on = std::find_if(v.cuts.begin(), v.cuts.end(), [&](const auto& cut) { return cut.row == n; });
             const auto queued = std::find_if(v.queue.begin(), v.queue.end(), [&](const auto& t) { return t.row == n; });
             const bool past = on == v.cuts.end() && queued == v.queue.end() && n < rolled_;
+            const bool sent = rolling && queued == v.queue.end() && n < rolled_;
+            const bool parted = sent && (on == v.cuts.end() || on->cars <= c.cars); // else the train still has hold of it
             ImGui::PushID(n);
             ImGui::TableNextRow();
             if (on != v.cuts.end()) ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg1, diagram::mix(diagram::colour("other"), IM_COL32(0, 0, 0, 0), 0.75f));
@@ -353,6 +369,7 @@ void HumpDesk::cuts_table(const float height) {
             std::snprintf(text.data(), text.size(), "%s", typing != track_texts_.end() ? typing->second.c_str() : c.track.c_str());
             if (!good) ImGui::PushStyleColor(ImGuiCol_FrameBg, diagram::mix(diagram::colour("warn"), ImGui::GetColorU32(ImGuiCol_WindowBg), 0.7f));
             ImGui::SetNextItemWidth(-FLT_MIN);
+            ImGui::BeginDisabled(sent);
             if (ImGui::InputText("##track", text.data(), text.size(), ImGuiInputTextFlags_CharsNoBlank | ImGuiInputTextFlags_AutoSelectAll)) track_texts_[n] = text.data();
             if (!good) ImGui::PopStyleColor();
             if (ImGui::IsItemDeactivatedAfterEdit()) {
@@ -360,10 +377,13 @@ void HumpDesk::cuts_table(const float height) {
                 track_texts_.erase(n);
                 send_list();
             }
+            ImGui::EndDisabled();
             ImGui::TableNextColumn();
             int cars = c.cars;
             ImGui::SetNextItemWidth(-FLT_MIN);
+            ImGui::BeginDisabled(parted);
             if (ImGui::InputInt("##cars", &cars, 1, 5) && cars != c.cars) new_cars = {i, cars};
+            ImGui::EndDisabled();
             ImGui::TableNextColumn();
             ImGui::AlignTextToFramePadding();
             ImGui::TextUnformatted(tonnes(c.weight_t).c_str());
@@ -385,7 +405,10 @@ void HumpDesk::cuts_table(const float height) {
                 ImGui::PopStyleColor();
             } else if (past) ImGui::TextDisabled("%s", tr("gone (a cut)"));
             ImGui::TableNextColumn();
+            ImGui::BeginDisabled(parted || (before_parted && list_.cars_known()));
             if (ImGui::Button(list_.cars_known() ? tr("Merge up") : tr("Remove (a cut)"), {-FLT_MIN, 0.0f})) gone = i;
+            ImGui::EndDisabled();
+            before_parted = parted;
             ImGui::PopID();
         }
         ImGui::EndTable();

@@ -44,6 +44,7 @@ namespace openrts::dispatch {
 class SortingList {
 public:
     using Car = signalling::HumpCar;
+    SortingList();
     // From a train's cars, the ones at the hump first: together those that go to one place. `train.car_mm`: a car's length.
     void take(std::vector<Car> cars, signalling::HumpTrain train);
     void turn();                                    // the train's other end goes first
@@ -60,10 +61,11 @@ public:
     void remove(std::size_t row); // its cars join the cut before it
     void add();
     void clear();
-    // The list goes to the server and comes back from it; more changes may be made meanwhile, so what comes back is the
-    // server's own (another console's) only when it is none of those sent. heard: whether it has been adopted.
-    void sent(double now);
-    bool heard(const std::vector<signalling::HumpCut>& list, const signalling::HumpPaper& paper, double now);
+    // The list goes to the server as a whole and comes back from it, and more changes are made meanwhile: till the server
+    // has answered the last of them this console's own list stands. Then the server's does, with what it has changed in it,
+    // what another console has, the tracks typed. heard: whether it has been adopted.
+    [[nodiscard]] signalling::HumpAsk sent(double now);
+    bool heard(const signalling::HumpView& view, double now);
 
     [[nodiscard]] const std::vector<signalling::HumpCut>& cuts() const noexcept { return cuts_; }
     [[nodiscard]] const signalling::HumpPaper& paper() const noexcept { return paper_; }
@@ -76,13 +78,20 @@ private:
         signalling::HumpPaper paper;
         friend bool operator==(const Whole&, const Whole&) = default;
     };
+    struct Sent { // not answered yet
+        double at = 0.0;
+        std::uint32_t number = 0;
+        Whole read; // as the server reads it: the long texts cut
+    };
     void count(); // the cuts' weights, lengths and last cars by their cars
     void join_marks(std::size_t into, std::size_t from); // what is written of a cut goes with it into another
 
     std::vector<signalling::HumpCut> cuts_;
     signalling::HumpPaper paper_; // the cars cut after cut, or none
     Whole heard_;                 // the server's last
-    std::deque<std::pair<double, Whole>> sent_; // not come back yet, and when they went
+    std::deque<Sent> sent_;
+    std::uint32_t number_;        // of the last one sent: other numbers than the console's before this one had
+    std::uint32_t written_ = 0;   // HumpView::written of the server's list this one is
 };
 
 // A printed sheet before it is printed: its pages as they will be, and what to do with them.
