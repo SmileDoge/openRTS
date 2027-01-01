@@ -5,16 +5,22 @@
 // Cargo formats: RTSCargo.dat's WagonTypes, RTSObjects.dat, a .sd's
 // ESD_Pickup_Object, a world Pickup, the cargo kinds (docs/reverse/cargo.md).
 
+#include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <set>
 #include <string>
 #include <vector>
 
+#include <openrts/core/vfs.hpp>
 #include <openrts/formats/cargo.hpp>
 #include <openrts/formats/route_world.hpp>
 #include <openrts/formats/shape_description.hpp>
+
+#include "test_temp.hpp"
 
 namespace {
 
@@ -258,7 +264,7 @@ void shipped_kinds() {
     const std::string bytes{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
     CargoKinds kinds;
     std::string error;
-    check(kinds.add_own(bytes, &error) == 38 && error.empty(), "openRTSCargo.dat: thirty-eight kinds (" + error + ")");
+    check(kinds.add_own(bytes, &error) == 39 && error.empty(), "openRTSCargo.dat: thirty-nine kinds (" + error + ")");
     const auto* oilcake = kinds.find("OILCAKE");
     check(oilcake && oilcake->russian_name == "Жмых" && near(oilcake->density, 600.0f) && oilcake->loading == cargo_pile &&
               oilcake->texture == "oRTSCargo_oilcake",
@@ -269,7 +275,7 @@ void shipped_kinds() {
     for (const char* id : {"ASH", "CLAY", "GYPSUM", "SHALE", "GLASSSHARDS", "WOODCHIPS", "SALT", "PORODA", "COKE", "SLAG", "CASTIRON", "SINTER", "OILCAKE",
                            "KEROSENE", "BITUMEN", "LIQUIDNITROGEN", "METHANOL", "RESIN", "VEGETABLEOIL", "SYRUP", "MILK", "WINE", "AMMONIA",
                            "PELLETS", "STONE", "SUGARBEET", "BEETPULP", "LIMESTONE", "CLINKER",
-                           "WHEAT", "RYE", "BARLEY", "CORN", "PEAS", "OILMEAL", "BRAN", "SUNFLOWER", "RAPESEED"}) {
+                           "WHEAT", "RYE", "BARLEY", "CORN", "PEAS", "OILMEAL", "BRAN", "SUNFLOWER", "RAPESEED", "SCRAP"}) {
         const auto* kind = kinds.find(id);
         check(kind && kind->code == code, std::string(id) + " keeps its number");
         ++code;
@@ -291,10 +297,93 @@ void shipped_kinds() {
         check(kind && kind->texture.starts_with("oRTSCargo_") && kind->texture_instead == "RTSCargo_grain", std::string(id) + ": its texture, RTS's grain till there is one");
     }
     check(kinds.find("grain") && kinds.find("grain")->code == 51 && kinds.find("CLINKER")->texture_instead.empty(), "RTS's grain as it was; no second texture where none is named");
+    const auto* scrap = kinds.find("scrap");
+    check(scrap && scrap->russian_name == "Стальной лом" && near(scrap->density, 700.0f) && scrap->loading == cargo_pile && scrap->texture == "oRTSCargo_scrap",
+          "steel scrap: 700 kg/m³, a pile, its own texture");
+    check(std::ifstream(OPENRTS_SOURCE_DIR "/packs/cargo/GLOBAL/TEXTURES/oRTSCargo_scrap1.ace").good(), "the scrap's texture is there");
     const auto* kerosene = kinds.find("kerosene");
     const auto* ammonia = kinds.find("ammonia");
     check(kerosene && kerosene->loading == (cargo_liquid | cargo_tank_oil) && near(kerosene->density, 800.0f) && kerosene->russian_name == "Керосин", "kerosene: a liquid, 800 kg/m³");
     check(ammonia && ammonia->loading == (cargo_gas | cargo_tank_gas) && near(ammonia->density, 610.0f) && ammonia->russian_name == "Аммиак", "ammonia: a gas, 610 kg/m³");
+}
+
+std::string shipped_objects_file() {
+    std::ifstream file(OPENRTS_SOURCE_DIR "/packs/cargo/TRAINS/TRAINSET/DEFAULT/openRTSObjects.dat", std::ios::binary);
+    return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+}
+
+// The cargo objects openRTS ships, for covered cars (testers' list, 2026-12-31).
+void shipped_objects() {
+    using namespace openrts::formats;
+    std::vector<CargoObject> objects;
+    std::string error;
+    parse_cargo_objects(shipped_objects_file(), objects, &error);
+    check(objects.size() == 18 && error.empty(), "openRTSObjects.dat: eighteen objects, " + std::to_string(objects.size()) + " (" + error + ")");
+    std::set<std::string> ids, codes;
+    for (const auto& o : objects) {
+        ids.insert(o.id);
+        codes.insert(o.code);
+        check(o.id.starts_with("oRTS_") && !o.name.empty() && !o.russian_name.empty() && o.name != o.russian_name, o.id + ": an ID of openRTS's, its two names");
+        check(o.loading == cargo_box && o.shape == "gruz0.s" && o.size && o.stackable == 0, o.id + ": a box without a look, as RTS's flour");
+        check(o.carload && near(o.mass, 60000.0f) && o.mass_maximum == 0.0f, o.id + ": a carload, 60 t where the car has no pair");
+        check(o.code.size() == 6 && !o.label_words.empty(), o.id + ": its code, its words on a label");
+    }
+    check(ids.size() == 18 && codes.size() == 18, "no ID and no code twice");
+    const auto code = [&](const char* id) {
+        for (const auto& o : objects)
+            if (o.id == id) return o.code;
+        return std::string("none");
+    };
+    check(code("oRTS_copper") == "332146" && code("oRTS_feed") == "541024" && code("oRTS_enamels") == "466552", "rolled copper by its own code, not sheet steel's");
+}
+
+// One with a model and a weight of its own (the flat cars' cargoes to come), and RTS's beside it.
+void object_fields() {
+    using namespace openrts::formats;
+    std::vector<CargoObject> objects;
+    parse_cargo_objects(R"(CargoObjects (
+	CargoObject ( ID ( oRTS_billets ) Name ( "Steel billets" ) RussianName ( "Заготовки стальные" ) LoadingType ( STACK ) Shape ( billets.s )
+		Size ( -1.2 0 -3 1.2 0.5 3 ) Stackable ( 2 ) Mass ( 11.5t ) MassMaximum ( 20t ) EtsngCode ( 314059 ) LabelWords ( Заготов "стальн" ) )
+	CargoObject ( ID ( muka ) Name ( мешки-мука ) LoadingType ( CONTAINER ) LoadingType ( BOX ) Shape ( gruz0.s ) Size ( -0.1 -0.1 -0.1 0.1 0.1 0.1 ) Mass ( 50.5t ) )
+))",
+                        objects);
+    check(objects.size() == 2, "two objects");
+    if (objects.size() != 2) return;
+    const auto& billets = objects[0];
+    check(!billets.carload && near(billets.mass, 11500.0f) && near(billets.mass_maximum, 20000.0f) && billets.stackable == 2 && billets.code == "314059"
+              && near(billets.extent()[2], 6.0f) && billets.label_words == std::vector<std::string>{"заготов", "стальн"},
+          "a model, a size, a stack, a weight of its own and a code; its words in small letters");
+    const auto& flour = objects[1];
+    check(!flour.carload && flour.code.empty() && flour.russian_name.empty() && flour.label_words.empty() && flour.name == "мешки-мука", "RTS's own has none of openRTS's fields");
+}
+
+// What an installation, openRTS and a route each say of an object.
+void objects_of_the_content() {
+    using namespace openrts;
+    const auto root = tests::test_temp_folder("openrts_cargo_objects_test");
+    std::error_code ignored;
+    std::filesystem::remove_all(root, ignored);
+    const auto write = [&](const std::filesystem::path& file, const std::string& text) {
+        std::filesystem::create_directories((root / file).parent_path());
+        std::ofstream(root / file, std::ios::binary) << text;
+    };
+    const auto one = [](const char* id, const char* mass) { return std::string("CargoObjects ( CargoObject ( ID ( ") + id + " ) LoadingType ( BOX ) Mass ( " + mass + " ) ) )"; };
+    write("TRAINS/OBJECTS/RTSObjects.dat", one("ORTS_Feed", "5t"));
+    write("TRAINS/TRAINSET/DEFAULT/openRTSObjects.dat", shipped_objects_file());
+    write("ROUTES/Here/RTSObjects.dat", one("orts_slate", "7t"));
+    core::Vfs vfs;
+    vfs.mount_directory(root);
+    vfs.build_index();
+    const auto find = [](const std::vector<formats::CargoObject>& objects, const std::string& id) {
+        const auto it = std::find_if(objects.begin(), objects.end(), [&](const auto& o) { return core::fold_case(o.id) == core::fold_case(id); });
+        return it == objects.end() ? formats::CargoObject{} : *it;
+    };
+    const auto all = formats::load_cargo_objects(vfs, std::nullopt);
+    check(all.size() == 18 && near(find(all, "oRTS_feed").mass, 5000.0f) && !find(all, "oRTS_feed").carload, "one the installation has is the installation's");
+    check(find(all, "oRTS_slate").carload, "the others are openRTS's");
+    const auto here = formats::load_cargo_objects(vfs, core::VirtualPath::parse("ROUTES/Here"));
+    check(here.size() == 18 && near(find(here, "oRTS_slate").mass, 7000.0f) && !find(here, "oRTS_slate").carload, "a route's goes over openRTS's");
+    std::filesystem::remove_all(root, ignored);
 }
 
 // Tank cars by what they are for (a tester's request, 2026-12-28): the shipped
@@ -369,6 +458,9 @@ int main() {
     world_pickup();
     kinds();
     shipped_kinds();
+    shipped_objects();
+    object_fields();
+    objects_of_the_content();
     if (failures) std::cerr << failures << " failure(s)\n";
     return failures == 0 ? 0 : 1;
 }

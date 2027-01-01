@@ -187,10 +187,11 @@ void parse_cargo_descriptions(std::string_view bytes, CargoDescriptions& into);
 // A .wag's own WagonCargoDescription block (none in the build's cars).
 [[nodiscard]] std::optional<WagonCargoDescription> parse_wagon_cargo_description(std::string_view wag_bytes);
 
-// A CargoObject of RTSObjects.dat: a piece loaded onto cars.
+// A CargoObject of RTSObjects.dat, or openRTS's own of openRTSObjects.dat: a
+// piece loaded onto cars.
 struct CargoObject {
     std::string id; // as written
-    std::string name;
+    std::string name; // openRTS's own: English
     std::string description;
     std::uint32_t loading{}; // LoadingType bits
     std::string cargo;       // CargoType, lower case
@@ -200,6 +201,15 @@ struct CargoObject {
     std::uint32_t stackable{}; // how many high
     float mass{};              // kg
     float mass_maximum{};      // kg
+    // openRTS's own fields (docs/cargo.md, "Cargo in covered cars").
+    std::string russian_name; // RussianName; empty: `name` is all there is
+    std::string code;         // EtsngCode: its ЕТСНГ code, six figures
+    // Carload: a car is full of it. It weighs what that car carries
+    // (WagonDefinition::pair_load), `mass` where the car has no pair.
+    bool carload = false;
+    // LabelWords, lower case: the beginnings of the words of a siding's label
+    // that mean it. None: the words of its name, as RTS's objects.
+    std::vector<std::string> label_words;
 
     // Its footprint and height (from Size, else a cube of Volume).
     [[nodiscard]] std::array<float, 3> extent() const noexcept;
@@ -208,7 +218,8 @@ struct CargoObject {
 // Appends the CargoObjects of an RTSObjects.dat (a later one with the same
 // id replaces the earlier: the route's over the global).
 void parse_cargo_objects(std::string_view bytes, std::vector<CargoObject>& into, std::string* error = nullptr);
-// TRAINS/OBJECTS/RTSObjects.dat, then the route's RTSObjects.dat.
+// TRAINS/OBJECTS/RTSObjects.dat, openRTS's own of TRAINS/TRAINSET/DEFAULT/
+// openRTSObjects.dat that it does not have, then the route's RTSObjects.dat.
 [[nodiscard]] std::vector<CargoObject> load_cargo_objects(const core::Vfs& vfs, const std::optional<core::VirtualPath>& route);
 
 // What a pickup is: a shape's ESD_Pickup_Object, or a world Pickup's fields.

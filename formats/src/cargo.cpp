@@ -2,6 +2,7 @@
 // Copyright (C) 2026-2027 SmileDoge and openRTS contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
+#include <openrts/core/core.hpp>
 #include <openrts/formats/cargo.hpp>
 
 #include <algorithm>
@@ -432,6 +433,11 @@ void parse_cargo_objects(std::string_view bytes, std::vector<CargoObject>& into,
         object.stackable = static_cast<std::uint32_t>((std::max)(0.0f, number(node->child("stackable"), 0)));
         object.mass = quantity(node->child("mass"), 0);
         object.mass_maximum = quantity(node->child("massmaximum"), 0);
+        object.russian_name = text(node->child("russianname"));
+        object.code = text(node->child("etsngcode"));
+        object.carload = number(node->child("carload"), 0) != 0.0f;
+        if (const auto* words = node->child("labelwords"))
+            for (const auto& word : words->values) object.label_words.push_back(core::fold_case(word));
         const auto same_id = std::find_if(into.begin(), into.end(), [&](const CargoObject& o) { return same(o.id, object.id); });
         if (same_id != into.end()) {
             *same_id = std::move(object);
@@ -445,6 +451,16 @@ std::vector<CargoObject> load_cargo_objects(const core::Vfs& vfs, const std::opt
     std::vector<CargoObject> result;
     if (const auto path = core::VirtualPath::parse("TRAINS/OBJECTS/RTSObjects.dat")) {
         if (const auto bytes = vfs.read(*path)) parse_cargo_objects(*bytes, result);
+    }
+    if (const auto path = core::VirtualPath::parse("TRAINS/TRAINSET/DEFAULT/openRTSObjects.dat")) {
+        if (const auto bytes = vfs.read(*path)) {
+            std::vector<CargoObject> own;
+            parse_cargo_objects(*bytes, own);
+            for (auto& object : own) {
+                const bool known = std::any_of(result.begin(), result.end(), [&](const CargoObject& o) { return same(o.id, object.id); });
+                if (!known) result.push_back(std::move(object));
+            }
+        }
     }
     if (route) {
         if (const auto path = route->resolve(std::string_view("RTSObjects.dat"))) {

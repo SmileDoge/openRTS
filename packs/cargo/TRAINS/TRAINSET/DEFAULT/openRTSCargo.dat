@@ -331,6 +331,15 @@ CargoTypes (
 		LoadingType ( PILE )
 		Texture ( oRTSCargo_rapeseed RTSCargo_grain )
 	)
+	Cargo (
+		ID ( SCRAP )
+		Name ( "Steel scrap" )
+		RussianName ( "Стальной лом" )
+		Density ( 700 )
+		Pile ( 0.4 )
+		LoadingType ( PILE )
+		Texture ( oRTSCargo_scrap )
+	)
 )
 
 Comment ( What tank cars are for, by their files: RTS calls every one LIQUID and GAS. The first that matches counts.

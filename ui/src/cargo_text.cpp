@@ -8,6 +8,10 @@
 
 namespace openrts::ui {
 
+std::string cargo_object_name(const std::string_view name, const std::string_view russian_name) {
+    return std::string(ui_language() == UiLanguage::russian && !russian_name.empty() ? russian_name : name);
+}
+
 std::string work_place_text(const std::string_view name, const std::string_view tracks) {
     std::string out = name.empty() ? std::string(tr("a place without a name")) : std::string(name);
     if (tracks.empty()) return out;

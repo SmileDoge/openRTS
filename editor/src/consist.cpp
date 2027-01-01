@@ -9,6 +9,7 @@
 #include <openrts/editor/car_data.hpp>
 #include <openrts/project/build.hpp>
 #include <openrts/simulation/cargo.hpp>
+#include <openrts/ui/cargo_text.hpp>
 #include <openrts/ui/text.hpp>
 
 #include <algorithm>
@@ -315,7 +316,7 @@ std::string load_text(const ConsistCargo& cargo, const formats::ConsistFreight& 
     } else if (!freight.cargo_object.empty()) {
         const auto object = std::find_if(cargo.objects.begin(), cargo.objects.end(),
                                          [&](const formats::CargoObject& o) { return core::fold_case(o.id) == core::fold_case(freight.cargo_object); });
-        text = object != cargo.objects.end() && !object->name.empty() ? object->name : freight.cargo_object;
+        text = object != cargo.objects.end() && !object->name.empty() ? ui::cargo_object_name(object->name, object->russian_name) : freight.cargo_object;
     } else if (!freight.cargo_type.empty()) {
         const auto* kind = cargo.kinds.find(std::string_view(freight.cargo_type));
         text = kind ? cargo_kind_name(*kind) : freight.cargo_type;

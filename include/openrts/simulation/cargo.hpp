@@ -132,6 +132,11 @@ public:
     // (openRTS's own, docs/cargo.md, "A car's weight limit"); 0 none.
     [[nodiscard]] float load_mass() const;
     [[nodiscard]] float mass_limit() const;
+    // What one such object weighs here, kg: its own mass; a carload
+    // (formats::CargoObject::carload) what this car carries, and no more
+    // than it takes yet: 0 once it is full.
+    [[nodiscard]] float carload(const formats::CargoObject& object) const;
+    [[nodiscard]] float object_mass(const formats::CargoObject& object) const;
     // The loads' mass over what the car's file weighs with: its own cargo is
     // in the file's mass, so 0 for a loaded file as it came, less than 0
     // once some of it is out.

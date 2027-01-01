@@ -201,6 +201,89 @@ In the installation it is 50 tank cars, from 22.7 t (`zdsFr_Tanker-0006e` to
 `formats::loaded_pair_load`, `WagonDefinition::pair_load`,
 `simulation::CarCargo::mass_limit`; `tests/loaded_pair_test.cpp`.
 
+## Cargo in covered cars
+
+**openRTS's own** (2027-01-01, by the testers' list): eighteen cargoes for
+covered cars, beside the flour, the furniture and the building materials of the
+installation's RTSObjects.dat. They have no model of their own, as its flour has
+none (`gruz0.s`): in a closed car the cargo is not seen. The same cranes and
+platforms offer them (LoadingType BOX), a consist names them (`CargoObjectID (
+oRTS_feed )`), the works make and take them.
+
+| ID | Cargo | ЕТСНГ code |
+|---|---|---|
+| `oRTS_feed` | Compound feed in bags | 541024 |
+| `oRTS_slate` | Corrugated roofing slate | 255058 |
+| `oRTS_copper` | Rolled copper | 332146 |
+| `oRTS_nonferrous_offcuts` | Non-ferrous metal offcuts | 333055 |
+| `oRTS_bronze` | Rolled bronze | 332057 |
+| `oRTS_bearings` | Bearings | 416203 |
+| `oRTS_nonferrous_swarf` | Non-ferrous metal swarf | 333083 |
+| `oRTS_plasterboard` | Plasterboard | 261260 |
+| `oRTS_dry_mix` | Dry building mix in bags | 264432 |
+| `oRTS_boxboard` | Packaging cardboard | 132380 |
+| `oRTS_corrugated` | Corrugated cardboard | 133062 |
+| `oRTS_crates_new` | Wooden crates, new | 123060 |
+| `oRTS_crates_returned` | Wooden crates, returned | 124044 |
+| `oRTS_dye_intermediates` | Intermediates for dyes | 466425 |
+| `oRTS_drums_empty` | Empty metal drums | 412054 |
+| `oRTS_dyes` | Dyes | 466158 |
+| `oRTS_fuel_additives` | Fuel additives | 215099 |
+| `oRTS_enamels` | Enamels | 466552 |
+
+- **The car says the weight.** A car is full of such a cargo: it weighs what
+  the car's loaded pair carries ("A car's weight limit"), 53 to 68.5 t
+  in the installation's covered cars, 28 to 50 in its refrigerator cars. With something in the
+  car already it is what is left, and none goes into a full one. It is never
+  over the car's own limit (`MaximumWeight`). In a car of no pair it is 60 t:
+  what RTSObjects.dat's building materials and machinery weigh, and what any
+  four-axle covered car bears. In the installation the mail cars have no pair.
+- **Whoever loads it chooses the mass** (the player at a crane, the server for
+  a consist), once; then it is kept and sent with the load, the same in a save
+  and after the cars are cut apart. A consist's `FreightAnimMass` goes before it.
+- **Its ЕТСНГ code** is in the train's sheet, with its name.
+- **By the sidings' labels** these cargoes go where their words are: «выгр.
+  комбикорма», «выгр. стройматериалов» (slate, plasterboard, dry mix).
+
+The file is `TRAINS/TRAINSET/DEFAULT/openRTSObjects.dat` of the `openrts-cargo`
+pack; a mod may hold another. RTS does not read it. It is written as
+RTSObjects.dat, with four fields of openRTS's:
+
+```
+CargoObject (
+    ID ( oRTS_feed )
+    Name ( "Compound feed in bags" )
+    RussianName ( "Комбикорм в мешках" )
+    LoadingType ( BOX )
+    Shape ( gruz0.s )
+    Size ( -0.1 -0.1 -0.1 0.1 0.1 0.1 )
+    Mass ( 60t )
+    Carload ( 1 )
+    EtsngCode ( 541024 )
+    LabelWords ( комбикорм )
+)
+```
+
+- `RussianName`: the name in Russian, `Name` is the English one then.
+- `Carload ( 1 )`: the car says the weight; `Mass` is for a car of no pair.
+  Without it an object weighs its `Mass`, as in RTS.
+- `EtsngCode`: the ЕТСНГ code, six figures.
+- `LabelWords`: the beginnings of the words of a siding's label that mean this
+  cargo. Without them the words of its name are compared, as RTS's objects'.
+- The ID goes into saves and over the network: it is not changed.
+- An object whose ID the installation's RTSObjects.dat has is taken from there;
+  a route's RTSObjects.dat replaces any.
+
+openRTS 0.82.1 and older does not know these: the load stays in the car and
+weighs what it should, but is called by its ID, and has no code in the train's
+sheet. It does not offer them itself, and a consist with them is empty there. So
+it is with steel scrap (`SCRAP`): in an older game a gondola of it weighs what it
+should, but looks empty, and the load has no name.
+
+openRTS: `formats::CargoObject::carload`, `CarCargo::object_mass`;
+`tests/cargo_test.cpp`, `cargo_sim_test.cpp`, `consist_cargo_test.cpp`,
+`etsng_test.cpp`.
+
 ## Loaded from the start
 
 A consist's cars can come loaded, and the pickups work that load as any
@@ -456,15 +539,17 @@ to its places on the track.
   `TRAINS/TRAINSET/DEFAULT/openRTSCargo.dat` (its pack
   `PACKS/openrts-cargo.zip`; a mod may hold another): `Cargo ( ID ( ASH )
   Name ( "Ash" ) RussianName ( "Зола" ) Density ( 1000 ) Pile ( 0.3 )
-  LoadingType ( PILE ) Texture ( oRTSCargo_ash ) )`. Thirty-eight come with
-  openRTS (the testers' densities): twenty-eight poured, ash, clay, gypsum,
+  LoadingType ( PILE ) Texture ( oRTSCargo_ash ) )`. Thirty-nine come with
+  openRTS (the testers' densities): twenty-nine poured, ash, clay, gypsum,
   shale, glass shards, wood chips, salt, ore-bearing rock, coke, slag, cast
   iron, sinter, oilcake and, since 2026-12-29, iron ore pellets `PELLETS`,
   rubble stone `STONE`, sugar beet `SUGARBEET`, beet pulp `BEETPULP`, limestone
   `LIMESTONE`, cement clinker `CLINKER`, and nine of grain: `WHEAT`, `RYE`,
   `BARLEY`, `CORN`, `PEAS`, `OILMEAL` (oilseed meal), `BRAN`, `SUNFLOWER`
   (its seeds), `RAPESEED`. RTS's own `GRAIN` stays as it was, for the content
-  that names it and for a grain loader with no cargo named. Nine
+  that names it and for a grain loader with no cargo named. The last, since
+  2027-01-01, is steel scrap `SCRAP`: 700 kg/m³, the bulk density of heavy scrap
+  (HMS 1, "at least 0.7 t/m³"); a gondola full by its volume carries some 35 t. Nine
   liquids (LIQUID, since 2026-12-27), `KEROSENE`,
   `BITUMEN`, `LIQUIDNITROGEN`, `METHANOL`, `RESIN`, `VEGETABLEOIL`, `SYRUP`,
   `MILK`, `WINE`; and a gas (GAS), `AMMONIA`. The liquid racks (5, 7, 16) fill
@@ -482,11 +567,13 @@ to its places on the track.
   the like. Without one a bulk cargo is drawn with RTS's gravel.
   openRTS's own poured ones have theirs in the same pack (512 x 512, from a
   community pack for gondola cars: `packs/cargo/CREDITS.txt`); one of the same name in the
-  installation or a mod replaces it.
+  installation or a mod replaces it. The scrap's is openRTS's own:
+  `tools/cargo/make_scrap_texture.py` draws it.
   A second name in `Texture ( oRTSCargo_wheat RTSCargo_grain )` is what is drawn
   while there is no file of the first: the nine of grain have no textures of
   their own yet and look like RTS's grain.
-- Cargo objects: `TRAINS/OBJECTS/RTSObjects.dat`, then the route's (one
+- Cargo objects: `TRAINS/OBJECTS/RTSObjects.dat`, openRTS's own
+  (`openRTSObjects.dat`, "Cargo in covered cars"), then the route's (one
   with the same ID replaces the global one); their shapes in
   `TRAINS/OBJECTS/CARGO`, `TRAINS/OBJECTS`, `GLOBAL/SHAPES`.
 - Pickups: a world `Pickup` by its own fields (PickupType, SpeedRange,
@@ -545,14 +632,16 @@ the server: there is no file of it beside the programs.
 - **The search**: by the beginning of a code, or by words of the name in any
   order, whole or not, any case, ё or е. First the cargo called just so, then
   those that begin so, then the others.
-- **The game's kinds:** 53 of the 62 have a code (`etsng.cpp`, `kind_codes`):
-  coal is 161005, cement 281000. Where the classifier has no item of just that
+- **The game's kinds:** 54 of the 63 have a code (`etsng.cpp`, `kind_codes`):
+  coal is 161005, cement 281000, steel scrap 316054. Where the classifier has no item of just that
   name, it is its "not named elsewhere": grain 018057, gravel 232431,
   oilseed meal 542224, bran 505032, rapeseed 021083 (the oil seeds').
   Limestone is the building one, 232130 (for fluxing it has its own, 291035).
   Without a code are ore (of what metal is not said), ore-bearing rock, resin, and what
   is no cargo of the classifier: electricity, mail, food, luggage, a message;
   a container goes by what is in it.
+- **The cargo objects:** their file has the code, `EtsngCode` ("Cargo in
+  covered cars"); those of the installation's RTSObjects.dat have none.
 - A car's code comes from the server with its cargo
   (`signalling::PaperCar::code`); its group is by the code
   (`Classifier::group_of`), in the server and in a console alike.
@@ -560,7 +649,7 @@ the server: there is no file of it beside the programs.
   danger nor its gauge nor a tariff. The pickups and the destinations do not
   know the codes.
 
-Checked by `tests/etsng_test.cpp`: each code, the search, each kind's code.
+Checked by `tests/etsng_test.cpp`: each code, the search, the code of each kind and of each object of openRTS's.
 
 ## The stations' ЕСР codes
 

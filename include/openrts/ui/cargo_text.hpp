@@ -7,10 +7,13 @@
 #include <string>
 #include <string_view>
 
-// A car's destination in words (docs/cargo.md, "Destinations"): the game's,
+// A cargo object by the interface's language, and a car's destination in words (docs/cargo.md, "Destinations"): the game's,
 // the server's and the dispatchers' console's alike.
 namespace openrts::ui {
 
+// A cargo object's name (formats::CargoObject::name, russian_name): RTS's has
+// the one its file gives it, openRTS's own two.
+[[nodiscard]] std::string cargo_object_name(std::string_view name, std::string_view russian_name);
 // «Карьер, путь 3», «Карьер, пути 1–4»; without a name «место без названия».
 [[nodiscard]] std::string work_place_text(std::string_view name, std::string_view tracks);
 // `action` as CarDestination's (net/v2/messages.hpp), 1 to be loaded, 2 to be

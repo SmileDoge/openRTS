@@ -3,13 +3,22 @@ openRTS cargo (the openrts-cargo pack) / грузы openRTS (пак openrts-carg
 openRTS's own bulk cargos (TRAINS/TRAINSET/DEFAULT/openRTSCargo.dat,
 docs/cargo.md) and their textures: ash, clay, gypsum, shale, glass shards,
 wood chips, salt, ore-bearing rock, coke, slag, cast iron, sinter, oilcake, iron ore
-pellets, rubble stone, sugar beet, beet pulp, limestone, cement clinker. Собственные
+pellets, rubble stone, sugar beet, beet pulp, limestone, cement clinker, steel scrap. Собственные
 насыпные грузы openRTS и их текстуры: зола, глина, гипс, сланец, стеклобой,
 щепа, соль, рудная порода, кокс, шлак, чугун, агломерат, жмых, железорудные
 окатыши, бутовый камень, сахарная свёкла, свекловичный жом, известняк, цементный
-клинкер.
+клинкер, стальной лом.
 
-Textures (GLOBAL/TEXTURES/oRTSCargo_*1.ace): NOT made by openRTS. They come from
+openRTS's own cargo objects for covered cars (openRTSObjects.dat, beside it) have no
+model: they name RTS's gruz0.s. У собственных грузов openRTS в крытые вагоны
+(openRTSObjects.dat, рядом) модели нет: они называют gruz0.s из RTS.
+
+Steel scrap (oRTSCargo_scrap1.ace): made by openRTS, drawn by its own script
+(tools/cargo/make_scrap_texture.py), no photograph in it; under openRTS's licence
+(GPL). Стальной лом (oRTSCargo_scrap1.ace): сделан openRTS, нарисован его скриптом
+(tools/cargo/make_scrap_texture.py), фотографий в нём нет; лицензия openRTS (GPL).
+
+Other textures (GLOBAL/TEXTURES/oRTSCargo_*1.ace): NOT made by openRTS. They come from
 the gondola cars' folder of an RTS installation (tsrFr_Gondola, "Cargo pack
 No. 1"). The pack's readme names Riddik007 and Indrikis, the authors of the cars
 it was made for; it does not say who made the textures and gives no terms of use.
@@ -20,7 +29,7 @@ If you hold the rights to any of them, please contact the openRTS developer in
 Discord (https://discord.openrts.dev): we will name you as you wish or remove the
 texture.
 
-Текстуры (GLOBAL/TEXTURES/oRTSCargo_*1.ace) сделаны НЕ авторами openRTS. Они взяты
+Остальные текстуры (GLOBAL/TEXTURES/oRTSCargo_*1.ace) сделаны НЕ авторами openRTS. Они взяты
 из папки полувагонов установки RTS (tsrFr_Gondola, «Пак грузов № 1»). В readme пака
 названы Riddik007 и Indrikis, авторы вагонов, для которых он сделан; кто сделал сами
 текстуры и на каких условиях, там не сказано. Лицензия openRTS (GPL) на них не

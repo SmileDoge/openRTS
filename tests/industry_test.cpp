@@ -238,6 +238,51 @@ void test_grain() {
     }
 }
 
+// openRTS's own cargo objects: a label means one by the words its file lists (LabelWords) alone, not by any word of its name.
+void test_own_objects() {
+    const auto net = station();
+    std::ifstream file(OPENRTS_SOURCE_DIR "/packs/cargo/TRAINS/TRAINSET/DEFAULT/openRTSObjects.dat", std::ios::binary);
+    std::vector<formats::CargoObject> objects;
+    formats::parse_cargo_objects("CargoObjects ( CargoObject ( ID ( materials ) Name ( строй-мат ) LoadingType ( BOX ) ) )", objects);
+    formats::parse_cargo_objects(std::string{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()}, objects);
+    check(objects.size() == 19, "the shipped objects and one of RTS's");
+    Yard y;
+    y.track("Стройка п.1 (выгр. стройматериалов)", 1, 100, 200);
+    y.pickup(15, {1}, 150);
+    y.track("База п.2 (выгр. цемента в мешках)", 1, 600, 700);
+    y.pickup(15, {1}, 650);
+    y.track("Завод п.3 (выгр. металла)", 1, 800, 900);
+    y.pickup(15, {1}, 850);
+    y.track("Ферма п.4 (выгр. комбикорма)", 4, 100, 200);
+    y.pickup(15, {4}, 150);
+    y.track("Втормет п.5 (выгр. лома)", 4, 500, 600);
+    y.pickup(13, {4}, 550);
+    std::ifstream kinds_file(OPENRTS_SOURCE_DIR "/packs/cargo/TRAINS/TRAINSET/DEFAULT/openRTSCargo.dat", std::ios::binary);
+    formats::CargoKinds kinds;
+    kinds.add_own(std::string{std::istreambuf_iterator<char>(kinds_file), std::istreambuf_iterator<char>()});
+    const auto all = y.build(*net, objects, kinds);
+    const auto goes = [&](const char* id, const char* key, const Action action) {
+        const auto at = all.find(key);
+        check(at.has_value(), std::string(key) + ": known");
+        return at && all.suits(*at, industry::CarSpec{.loading = formats::cargo_box, .loads = {{.object = id, .loading = formats::cargo_box}}}, action) == Fit::sure;
+    };
+    const char* site = "Стройка п.1 (выгр. стройматериалов)";
+    check(goes("orts_slate", site, Action::unload) && goes("orts_plasterboard", site, Action::unload) && goes("orts_dry_mix", site, Action::unload)
+              && !goes("orts_dyes", site, Action::unload) && !goes("orts_feed", site, Action::unload),
+          "building materials: slate, plasterboard and dry mix");
+    for (const char* key : {"База п.2 (выгр. цемента в мешках)", "Завод п.3 (выгр. металла)"}) {
+        const auto other = all.find(key);
+        check(other && all.all()[*other].takes_objects.empty(), std::string(key) + ": names none of them, neither the cargoes in bags nor the metals");
+    }
+    check(goes("orts_feed", "Ферма п.4 (выгр. комбикорма)", Action::unload) && !goes("orts_slate", "Ферма п.4 (выгр. комбикорма)", Action::unload), "compound feed where it is named");
+    const auto at = all.find("Втормет п.5 (выгр. лома)");
+    const auto pours = [&](const char* id) {
+        const auto* k = kinds.find(id);
+        return at && k ? all.suits(*at, industry::CarSpec{.loading = k->loading, .loads = {{.kind = k->code, .loading = k->loading}}}, Action::unload) : std::nullopt;
+    };
+    check(pours("SCRAP") == Fit::sure && pours("coal") == Fit::other, "steel scrap where it is named, coal not");
+}
+
 // A trestle whose file names what it takes (simulation::Pickup::takes): no other cargo goes there, by hand neither.
 void test_limited() {
     const auto net = station();
@@ -614,6 +659,7 @@ int main(int argc, char* argv[]) {
         test_model();
         test_names();
         test_grain();
+    test_own_objects();
         test_limited();
         test_destinations();
         test_terminal();

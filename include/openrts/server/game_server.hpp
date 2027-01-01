@@ -676,8 +676,12 @@ public:
     // empty: none, no such kind, a route without industries.
     std::vector<std::uint64_t> name_own_cargo(std::uint32_t train, const std::vector<std::uint64_t>& cars, std::string_view cargo);
     // A cargo of the statistics as the players see it: a kind's name
-    // (openRTS's own in Russian), a cargo object's id as it is.
+    // (openRTS's own in Russian), a cargo object's name; the id of what the
+    // content does not have.
     [[nodiscard]] std::string cargo_name(const std::string& cargo) const;
+    // A cargo object's own ЕТСНГ code, as its file writes it (EtsngCode);
+    // empty: none, or a kind (etsng::code_of_kind has those).
+    [[nodiscard]] std::string cargo_code(const std::string& cargo) const;
     // Where the cars go to be loaded and unloaded (car_destinations.hpp,
     // docs/cargo.md "Destinations"): the route's industries, set by the
     // session; without them, or on a route with none, no car goes anywhere.

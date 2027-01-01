@@ -1618,7 +1618,8 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
             if (i < loads.size())
                 for (const auto& load : loads[i]) {
                     const bool unnamed = load.cargo == IndustryStats::unnamed_cargo;
-                    car.loads.push_back({.cargo = load.cargo, .name = unnamed ? std::string() : game.cargo_name(load.cargo), .mass_kg = load.mass_kg, .own = load.own});
+                    car.loads.push_back({.cargo = load.cargo, .name = unnamed ? std::string() : game.cargo_name(load.cargo), .mass_kg = load.mass_kg, .own = load.own,
+                                         .code = game.cargo_code(load.cargo)});
                 }
             if (game.has_destinations())
                 for (const auto& going : game.cars_going(train, static_cast<std::uint32_t>(i))) {

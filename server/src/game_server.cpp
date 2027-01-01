@@ -739,6 +739,12 @@ struct GameServer::Impl {
     // of the cars' loads (RTS's, then openRTS's own from the content).
     IndustryStats industry;
     formats::CargoKinds cargo_kinds;
+    std::vector<formats::CargoObject> cargo_objects;
+    [[nodiscard]] const formats::CargoObject* cargo_object(const std::string& id) const {
+        const auto wanted = core::fold_case(id);
+        const auto it = std::find_if(cargo_objects.begin(), cargo_objects.end(), [&](const auto& o) { return core::fold_case(o.id) == wanted; });
+        return it == cargo_objects.end() ? nullptr : &*it;
+    }
     // Where the cars go to be worked (set_industries), looked over every
     // second and after an order.
     std::unique_ptr<CarDestinations> destinations;
@@ -5304,6 +5310,7 @@ void GameServer::set_content(const core::Vfs* vfs, core::VirtualPath route, cons
     impl_->route_hash.reset();
     // openRTS's own cargo kinds (their codes from 1000 as the players' openRTS numbers them).
     impl_->cargo_kinds = vfs ? formats::load_cargo_kinds(*vfs) : formats::CargoKinds{};
+    impl_->cargo_objects = vfs ? formats::load_cargo_objects(*vfs, impl_->route) : std::vector<formats::CargoObject>{};
     if (vfs) {
         std::string error;
         if (const auto manifest = assets::read_route_manifest(*vfs, impl_->route, &error)) {
@@ -8045,9 +8052,17 @@ std::vector<std::uint64_t> GameServer::name_own_cargo(const std::uint32_t train,
 std::string GameServer::cargo_name(const std::string& cargo) const {
     if (cargo == IndustryStats::unnamed_cargo) return tr("cargo not named");
     const auto* kind = impl_->cargo_kinds.find(std::string_view(cargo));
-    if (!kind) return cargo;
+    if (!kind) {
+        const auto* object = impl_->cargo_object(cargo);
+        return object ? ui::cargo_object_name(object->name, object->russian_name) : cargo;
+    }
     if (kind->own) return ui::ui_language() == ui::UiLanguage::russian && !kind->russian_name.empty() ? kind->russian_name : kind->name;
     return tr(kind->name.c_str());
+}
+
+std::string GameServer::cargo_code(const std::string& cargo) const {
+    const auto* object = impl_->cargo_kinds.find(std::string_view(cargo)) ? nullptr : impl_->cargo_object(cargo);
+    return object ? object->code : std::string();
 }
 
 bool GameServer::remove_train(const std::uint32_t train, std::string& error) {

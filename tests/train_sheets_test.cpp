@@ -158,6 +158,13 @@ void test_cars() {
     check(sheets.cars(7, two).cars[2].cargo == "Уголь, Руда" && sheets.cars(7, two).cars[2].code == "161005, \xE2\x80\x94", "two cargoes, one of no code: " + sheets.cars(7, two).cars[2].code);
     two[2].loads = {{"ore", "Руда", 1000.0}};
     check(sheets.cars(7, two).cars[2].code.empty(), "none of its cargoes has a code");
+    // A cargo object's own code, as its file gives it; one that is none is not shown.
+    two[2].loads = {{.cargo = "oRTS_slate", .name = "Шифер волнистый", .mass_kg = 68500.0, .code = "255058"}};
+    check(sheets.cars(7, two).cars[2].code == "255058" && sheets.cars(7, two).cars[2].cargo == "Шифер волнистый" && sheets.cars(7, two).cars[2].load_kg == 68500, "a cargo object's");
+    two[2].loads = {{.cargo = "oRTS_slate", .name = "Шифер волнистый", .mass_kg = 1000.0, .code = "255059"}, {.cargo = "muka", .name = "мешки-мука", .mass_kg = 1000.0}};
+    check(sheets.cars(7, two).cars[2].code.empty(), "no code: nothing in its place");
+    two[2].loads = {{.cargo = "SCRAP", .name = "Стальной лом", .mass_kg = 34700.0}};
+    check(sheets.cars(7, two).cars[2].code == "316054", "steel scrap by its kind");
     const auto written = [&](const std::string& text, const std::string& code) {
         sg::PapersAsk ask{.train = 7, .what = What::write_cars, .ids = {4}, .field = sg::CarField::cargo, .text = text, .code = code};
         server::name_by_code(ask);

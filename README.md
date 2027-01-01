@@ -589,7 +589,8 @@ Rain, A.wav» — InspectorJ (www.jshaw.co.uk), лицензия Creative Common
 Attribution 4.0; «Extreme Thunder Impact - Munich Trudering» — TSP-Talk,
 Creative Commons 0. Подробности — в `packs/thunder/CREDITS.txt`.
 
-Текстуры насыпных грузов (пак `openrts-cargo`, `packs/cargo`) взяты из «Пака
+Текстуры насыпных грузов (пак `openrts-cargo`, `packs/cargo`), кроме стального лома
+(его рисует `tools/cargo/make_scrap_texture.py`), взяты из «Пака
 грузов № 1» к полувагонам tsrFr_Gondola; в его readme названы Riddik007 и Indrikis,
 авторы вагонов, а автор самих текстур не указан. Лицензия openRTS на эти текстуры не
 распространяется. Если вы их правообладатель, свяжитесь с разработчиком в

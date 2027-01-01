@@ -38,10 +38,11 @@ namespace openrts::server {
 class TrainSheets {
 public:
     struct Load {
-        std::string cargo; // the kind's id
+        std::string cargo; // the kind's id, or a cargo object's
         std::string name; // empty: nobody said which cargo it is
         double mass_kg = 0.0;
         bool own = false; // the loaded file's own cargo (IndustryStats::Load::own)
+        std::string code{}; // a cargo object's own ЕТСНГ code; empty: the kind's, if it has one
     };
     // A car as the game has it now.
     struct Car {

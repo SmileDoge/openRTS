@@ -11,6 +11,7 @@
 #include "consist_window.hpp"
 
 #include <openrts/core/core.hpp>
+#include <openrts/ui/cargo_text.hpp>
 #include <openrts/ui/layout.hpp>
 #include <openrts/ui/look.hpp>
 #include <openrts/ui/text.hpp>
@@ -393,7 +394,9 @@ void ConsistWindow::load_fields(const std::size_t load) {
     };
     const auto piece_row = [&] {
         if (cargo.objects.empty() && freight.cargo_object.empty()) return;
-        const auto label = [](const formats::CargoObject& object) { return object.name.empty() ? object.id : object.name + " (" + object.id + ")"; };
+        const auto label = [](const formats::CargoObject& object) {
+            return object.name.empty() ? object.id : ui::cargo_object_name(object.name, object.russian_name) + " (" + object.id + ")";
+        };
         std::string text = freight.cargo_object.empty() ? std::string(tr("none")) : freight.cargo_object;
         for (const auto& object : cargo.objects)
             if (core::fold_case(object.id) == core::fold_case(freight.cargo_object)) text = label(object);

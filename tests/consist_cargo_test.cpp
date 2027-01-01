@@ -228,6 +228,47 @@ void cargo_objects() {
     check(centred.loads().size() == 1 && near(centred.loads()[0].position[2], 0.0f) && near(centred.load_mass(), 12000.0f), "in the middle, 12 t");
 }
 
+// A carload (formats::CargoObject::carload) a consist names: the car's pair says its weight, once; then it goes as it is
+// into a save, over the network and with the car cut off.
+void carload() {
+    const formats::CargoKinds kinds;
+    auto boxcar = gondola();
+    boxcar.loading = formats::cargo_container | formats::cargo_stack | formats::cargo_box;
+    for (auto& area : boxcar.areas) area.loading = 0;
+    boxcar.maximum_weight = 0.0f;
+    formats::CargoObject slate;
+    slate.id = "oRTS_slate";
+    slate.loading = formats::cargo_box;
+    slate.size = formats::CargoBox{.low = {-0.1f, -0.1f, -0.1f}, .high = {0.1f, 0.1f, 0.1f}};
+    slate.mass = 60000.0f;
+    slate.carload = true;
+    const std::vector<formats::CargoObject> known{slate};
+    std::string why;
+    simulation::CarCargo car(&boxcar, car_size, 68500.0f);
+    const auto load = car.take_consist_load(one("CargoObjectID ( oRTS_Slate )"), kinds, known, &why);
+    check(load && load->object == "oRTS_slate" && near(load->mass, 68500.0f), "no mass in the consist: what the car carries: " + why);
+    check(!car.take_consist_load(one("CargoObjectID ( oRTS_Slate )"), kinds, known, &why) && near(car.load_mass(), 68500.0f), "a second one: no room for it");
+    simulation::CarCargo told(&boxcar, car_size, 68500.0f), alone(&boxcar, car_size);
+    (void)told.take_consist_load(one("CargoObjectID ( oRTS_Slate ) FreightAnimMass ( 40t )"), kinds, known);
+    (void)alone.take_consist_load(one("CargoObjectID ( oRTS_Slate )"), kinds, known);
+    check(near(told.load_mass(), 40000.0f) && near(alone.load_mass(), 60000.0f), "a mass given is that; a car of no pair: the object's own");
+
+    // Another installation knows the car by another pair, and no such object: the load's own mass stands.
+    const auto body = net::encode_openrts_car_cargo(net::car_cargo_of(7, 3, car.kept()));
+    const auto cargo = net::decode_openrts_car_cargo(body);
+    simulation::CarCargo there(&boxcar, car_size, 50000.0f);
+    if (cargo) there.restore(net::car_loads(*cargo));
+    check(cargo && there.loads().size() == 1 && there.loads()[0].object == "oRTS_slate" && there.load_mass() == car.load_mass(), "the same over the network");
+    const auto kept = net::placement_loads(net::placement_cargo(car.kept()));
+    simulation::CarCargo saved(&boxcar, car_size);
+    if (kept) saved.restore(*kept);
+    check(kept && saved.load_mass() == car.load_mass() && saved.loads()[0].object == "oRTS_slate", "the same out of a save");
+    // Cut off before car 3, train 8 has it as its car 0.
+    const auto [stays, goes] = net::cut_cargo({body}, 7, 3, 0, 8);
+    const auto moved = goes.empty() ? std::nullopt : net::decode_openrts_car_cargo(goes.front());
+    check(stays.empty() && moved && moved->train == 8 && moved->car == 0 && moved->loads.size() == 1 && moved->loads[0].mass == car.load_mass(), "the same in a car cut off");
+}
+
 // A placement file with the loads: what the single player and the server
 // write, what both read.
 void placement() {
@@ -278,6 +319,7 @@ int main() {
     rooms();
     fastened();
     cargo_objects();
+    carload();
     placement();
     if (failures == 0) std::cout << "consist cargo: all checks passed\n";
     return failures == 0 ? 0 : 1;

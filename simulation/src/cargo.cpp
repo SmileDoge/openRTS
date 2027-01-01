@@ -247,6 +247,18 @@ float CarCargo::mass_limit() const {
     return poured_into() ? pair_load_ : 0.0f;
 }
 
+float CarCargo::carload(const formats::CargoObject& object) const {
+    const float most = pair_load_ > 0.0f ? pair_load_ : object.mass;
+    const float limit = mass_limit();
+    return limit > 0.0f ? (std::min)(most, limit) : most;
+}
+
+float CarCargo::object_mass(const formats::CargoObject& object) const {
+    if (!object.carload) return object.mass;
+    const float left = carload(object) - load_mass();
+    return left >= 1.0f ? left : 0.0f;
+}
+
 float CarCargo::fill_percent() const {
     // rts1.exe 0x501FFC: by volume, or by mass when that is more.
     if (!description_) return 100.0f;
@@ -347,7 +359,9 @@ int CarCargo::place_objects(const formats::CargoObject& object, std::uint16_t ca
     const float centre_z = (box.low[2] + box.high[2]) * 0.5f;
     int placed = 0;
     for (int n = 0; n < count; ++n) {
-        if (const float limit = mass_limit(); limit > 0.0f && load_mass() + mass > limit) {
+        // (A carload fills it up to the limit itself: 1 kg for the rounding.)
+        const float limit = mass_limit(), over = object.carload ? 1.0f : 0.0f;
+        if ((limit > 0.0f && load_mass() + mass > limit + over) || (object.carload && object_mass(object) <= 0.0f)) {
             if (why) *why = "Wagon maximum weight limit reached";
             break;
         }
@@ -455,7 +469,8 @@ std::optional<CarLoad> CarCargo::take_consist_load(const formats::ConsistFreight
         if (object->loading != 0 && !(loading() & object->loading)) return refuse(not_taken);
         if (!kind && !object->cargo.empty()) kind = kinds.find(std::string_view(object->cargo));
         const auto code = kind ? kind->code : std::uint16_t{};
-        const float mass = freight.mass > 0.0f ? freight.mass : object->mass;
+        const float mass = freight.mass > 0.0f ? freight.mass : object_mass(*object);
+        if (object->carload && mass <= 0.0f) return refuse("Wagon maximum weight limit reached");
         const int area = known_area(freight.area) ? freight.area : 0;
         if (!freight.placed) {
             // No place given: where a crane would put it.

@@ -48,6 +48,57 @@ formats::WagonCargoDescription gondola() {
     return d;
 }
 
+// A cargo a car is full of (formats::CargoObject::carload): it weighs what that car carries.
+void carloads() {
+    formats::WagonCargoDescription boxcar;
+    boxcar.name = "Boxcar";
+    boxcar.loading = formats::cargo_container | formats::cargo_stack | formats::cargo_box;
+    formats::CargoLoadingArea area;
+    area.box = {.low = {-1.5f, 1.2f, -9.0f}, .high = {1.5f, 5.9f, 9.0f}};
+    boxcar.areas.push_back(area);
+    formats::CargoObject feed;
+    feed.id = "oRTS_feed";
+    feed.loading = formats::cargo_box;
+    feed.size = formats::CargoBox{.low = {-0.1f, -0.1f, -0.1f}, .high = {0.1f, 0.1f, 0.1f}};
+    feed.mass = 60000.0f;
+    feed.carload = true;
+    formats::CargoObject flour = feed;
+    flour.id = "muka";
+    flour.mass = 50500.0f;
+    flour.carload = false;
+    using simulation::CargoPlacement;
+    const std::array<float, 3> size{3.2f, 4.7f, 16.0f};
+
+    simulation::CarCargo car(&boxcar, size, 68500.0f);
+    check(near(car.object_mass(feed), 68500.0f) && near(car.object_mass(flour), 50500.0f), "a car of 68.5 t: that much; flour as its file says");
+    std::string why;
+    check(car.place_objects(feed, 0, car.object_mass(feed), 3, 1, CargoPlacement::center, true, &why) == 1 && near(car.load_mass(), 68500.0f), "one fills it, three asked");
+    check(why == "Wagon maximum weight limit reached" && car.object_mass(feed) == 0.0f && near(car.carload(feed), 68500.0f), "full: no more of it");
+    check(car.place_objects(feed, 0, 68500.0f, 1, 1, CargoPlacement::center, true, &why) == 0 && near(car.load_mass(), 68500.0f), "nor by asking again");
+    car.unload_all();
+    check(car.empty() && near(car.object_mass(feed), 68500.0f), "emptied: as much again");
+
+    simulation::CarCargo part(&boxcar, size, 68500.0f);
+    check(part.place_objects(flour, 0, flour.mass, 1, 1, CargoPlacement::center, true) == 1 && near(part.object_mass(feed), 18000.0f), "beside 50.5 t of flour: what is left");
+    check(part.place_objects(feed, 0, part.object_mass(feed), 1, 1, CargoPlacement::center, true) == 1 && near(part.load_mass(), 68500.0f), "and that fills it");
+
+    simulation::CarCargo alone(&boxcar, size);
+    check(near(alone.object_mass(feed), 60000.0f) && alone.place_objects(feed, 0, alone.object_mass(feed), 2, 1, CargoPlacement::center, true) == 1
+              && near(alone.load_mass(), 60000.0f),
+          "a car of no pair: what the object's file says, once");
+
+    boxcar.maximum_weight = 50000.0f / (3.2f * 4.7f * 16.0f);
+    simulation::CarCargo limited(&boxcar, size, 68500.0f);
+    check(near(limited.object_mass(feed), 50000.0f, 1.0f) && limited.place_objects(feed, 0, limited.object_mass(feed), 1, 1, CargoPlacement::center, true) == 1, "no more than its WagonType bears");
+
+    // The loaded one of a pair, emptied: as much as it came with.
+    boxcar.maximum_weight = 0.0f;
+    simulation::CarCargo loaded(&boxcar, size, 0.0f, 53000.0f);
+    check(loaded.place_objects(feed, 0, 53000.0f, 1, 1, CargoPlacement::center, true, &why) == 0 && why == "The car is loaded: unload it first", "its own cargo first out");
+    loaded.unload_all();
+    check(near(loaded.object_mass(feed), 53000.0f), "emptied: 53 t of it");
+}
+
 void bulk_loading() {
     formats::CargoKinds kinds;
     const auto description = gondola();
@@ -366,6 +417,7 @@ void engines() {
 } // namespace
 
 int main() {
+    carloads();
     bulk_loading();
     objects();
     engines();

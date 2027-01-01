@@ -80,7 +80,8 @@ struct NamedCargo {
 
 // The beginnings of the words that name RTS's own kinds, Russian and
 // Ukrainian («ё» written «е»). openRTS's kinds are known by their
-// RussianName, the cargo objects by their names. The grain kinds of openRTS
+// RussianName, the cargo objects by their names (openRTS's own by their
+// LabelWords). The grain kinds of openRTS
 // are here too: by RussianName «горох» would be the «городской склад», and
 // «зерно», «элеватор» mean all of them. RTS's own grain is any cereal: the
 // loaders of the maps pour it whatever their labels say.
@@ -133,6 +134,10 @@ const std::vector<Word>& words() {
         {"кали", {"fertilizer"}},
         {"сланц", {"slate"}},
         {"сланец", {"slate"}},
+        {"металлолом", {"SCRAP"}},
+        {"металобрухт", {"SCRAP"}},
+        {"брухт", {"SCRAP"}},
+        {"лома", {"SCRAP"}},
         {"металл", {"metal"}},
         {"метал", {"metal"}},
         {"нефтепродукт", {"gasoline", "diesel", "mazut"}},
@@ -198,7 +203,12 @@ NamedCargo named_cargo(const std::vector<std::string>& said, const std::uint32_t
         if (!cranes) continue;
         for (const auto& object : objects) {
             if (!(object.loading & loading)) continue;
-            const auto name = lower(object.name);
+            if (!object.label_words.empty()) {
+                if (std::any_of(object.label_words.begin(), object.label_words.end(), [&](const auto& word) { return starts(w, word); }))
+                    add_once(out.objects, lower(object.id));
+                continue;
+            }
+            const auto name = lower(object.russian_name.empty() ? object.name : object.russian_name);
             for (std::size_t from = 0; from < name.size();) {
                 const auto end = (std::min)(name.find_first_of(" -_,.()\"/", from), name.size());
                 if (end > from && same_word(w, std::string_view(name).substr(from, end - from))) add_once(out.objects, lower(object.id));

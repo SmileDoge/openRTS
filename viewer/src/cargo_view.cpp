@@ -20,6 +20,7 @@
 #include <openrts/core/virtual_path.hpp>
 #include <openrts/assets/route_content.hpp>
 #include <openrts/assets/model_loader.hpp>
+#include <openrts/ui/cargo_text.hpp>
 #include <openrts/ui/game_view.hpp>
 #include <openrts/ui/layout.hpp>
 
@@ -267,10 +268,12 @@ std::string CargoCatalog::name(const formats::CargoKind& kind) const {
     return tr(kind.name.c_str());
 }
 
+std::string CargoCatalog::name(const formats::CargoObject& object) { return openrts::ui::cargo_object_name(object.name, object.russian_name); }
+
 std::string CargoCatalog::name(const simulation::CarLoad& load) const {
     if (!load.object.empty()) {
         const auto* found = object(load.object);
-        return found ? found->name : load.object;
+        return found ? name(*found) : load.object;
     }
     if (const auto* kind = kinds.find(load.cargo)) return name(*kind);
     return load.own() ? tr("cargo not named") : std::string();
@@ -1147,13 +1150,19 @@ std::vector<PickupZone> CargoView::zones(const glm::vec3& eye, const float range
 
 // ---- the crane's window -------------------------------------------------------
 
-std::vector<CargoView::Offer> CargoView::offers(const Place& place) const {
+std::vector<CargoView::Offer> CargoView::offers(const Place& place, const simulation::CarCargo& car) const {
     std::vector<Offer> result;
     const auto& d = place.pickup->description();
     const auto bits = formats::pickup_loading(d.type);
     const auto label = [](Offer& offer, std::string name) {
         offer.label = std::move(name) + (offer.mass_maximum > offer.mass ? trf(" [%.0f-%.0f t]", offer.mass * 0.001f, offer.mass_maximum * 0.001f)
                                                                          : trf(" [%.1f t]", offer.mass * 0.001f));
+    };
+    // A carload: as much as this car takes yet; into a full one, what a car
+    // like it takes (it is refused there).
+    const auto its_mass = [&](const formats::CargoObject& object) {
+        const float mass = car.object_mass(object);
+        return object.carload && mass <= 0.0f ? car.carload(object) : mass;
     };
     const auto bulk = [&](const formats::CargoKind& kind, float mass) {
         Offer offer;
@@ -1179,10 +1188,10 @@ std::vector<CargoView::Offer> CargoView::offers(const Place& place) const {
             Offer offer;
             offer.object = object;
             offer.kind = catalog_.kinds.find(object->cargo.empty() ? item.cargo : object->cargo);
-            offer.mass = item.mass >= 0.0f ? item.mass : object->mass;
+            offer.mass = item.mass >= 0.0f ? item.mass : its_mass(*object);
             offer.mass_maximum = (std::max)(object->mass_maximum, offer.mass);
             offer.count = item.count;
-            label(offer, object->name);
+            label(offer, catalog_.name(*object));
             result.push_back(std::move(offer));
         }
         its_alone();
@@ -1195,9 +1204,9 @@ std::vector<CargoView::Offer> CargoView::offers(const Place& place) const {
         Offer offer;
         offer.object = &object;
         offer.kind = catalog_.kinds.find(object.cargo);
-        offer.mass = object.mass;
-        offer.mass_maximum = (std::max)(object.mass_maximum, object.mass);
-        label(offer, object.name);
+        offer.mass = its_mass(object);
+        offer.mass_maximum = (std::max)(object.mass_maximum, offer.mass);
+        label(offer, catalog_.name(object));
         result.push_back(std::move(offer));
     }
     if (bits & formats::cargo_pile) {
@@ -1218,25 +1227,26 @@ void CargoView::close_window() {
 
 void CargoView::load_selected(Place& place, TrainView& trains) {
     auto& w = *window_;
-    const auto all = offers(place);
-    if (w.item < 0 || static_cast<std::size_t>(w.item) >= all.size()) return;
     const auto& [unit, car] = w.cars[static_cast<std::size_t>(w.car)];
     auto* cargo = trains.car_cargo(unit, car);
     if (!cargo) return;
+    const auto all = offers(place, *cargo);
+    if (w.item < 0 || static_cast<std::size_t>(w.item) >= all.size()) return;
     const auto& offer = all[static_cast<std::size_t>(w.item)];
     float mass = std::clamp(w.weight_t * 1000.0f, 1.0f, (std::max)(offer.mass_maximum, offer.mass));
     // A works' cargo: no more than it has.
     const auto stock = offer.object || offer.kind ? works_stock(w.pickup, offer.object ? offer.object->id : offer.kind->id) : std::nullopt;
-    if (stock && *stock < (offer.object ? mass : 1.0f)) {
+    const bool whole = offer.object && !offer.object->carload; // pieces: a whole one or none
+    if (stock && *stock < (whole ? mass : 1.0f)) {
         trains.say(tr("The pickup is out of cargo"));
         return;
     }
-    if (stock && !offer.object) mass = (std::min)(mass, static_cast<float>(*stock));
+    if (stock && !whole) mass = (std::min)(mass, static_cast<float>(*stock));
     const auto had = loads_of(catalog_.kinds, *cargo);
     if (offer.object) {
-        const bool many = (offer.object->loading & (formats::cargo_stack | formats::cargo_box)) != 0;
+        const bool many = whole && (offer.object->loading & (formats::cargo_stack | formats::cargo_box)) != 0;
         int count = many ? (std::max)(1, w.amount) : 1;
-        if (stock) count = (std::min)(count, static_cast<int>(*stock / mass));
+        if (stock && whole) count = (std::min)(count, static_cast<int>(*stock / mass));
         std::string why;
         std::vector<int> before;
         for (const auto& load : cargo->loads()) before.push_back(load.count);
@@ -1253,7 +1263,7 @@ void CargoView::load_selected(Place& place, TrainView& trains) {
             if (!known) lowering_.push_back({.pickup = window_->pickup, .unit = unit, .car = car, .drop = 6.0f});
             changed(w.pickup, trains, unit, car, had);
             place.pickup->take(mass * static_cast<float>(placed));
-            trains.say(trf("Loaded: %s x%d", offer.object->name.c_str(), placed));
+            trains.say(trf("Loaded: %s x%d", catalog_.name(*offer.object).c_str(), placed));
         }
         if (!why.empty()) trains.say(tr(why.c_str()));
     } else if (offer.kind && offer.kind->density > 0.0f) {
@@ -1391,15 +1401,20 @@ void CargoView::draw_ui(TrainView& trains) {
         return;
     }
     ImGui::PushTextWrapPos(ui::wrap_pos_here());
-    const auto all = offers(place);
-    // OPENRTS_CARGO_DEBUG=load (automated runs): the first offer loaded at once.
+    const auto all = offers(place, *cargo);
+    // OPENRTS_CARGO_DEBUG=load (automated runs): the first offer loaded at once,
+    // or the one of OPENRTS_CARGO_DEBUG_ITEM (a cargo object's ID, a kind's).
     // (OPENRTS_CARGO_DEBUG_DELAY: that many seconds after the window opened.)
     if (w.opened < 0.0) w.opened = ImGui::GetTime();
     const char* delay = std::getenv("OPENRTS_CARGO_DEBUG_DELAY");
     if (const char* debug = std::getenv("OPENRTS_CARGO_DEBUG"); debug && std::string_view(debug) == "load" && w.item < 0 && !all.empty()
         && ImGui::GetTime() - w.opened >= (delay ? std::atof(delay) : 0.0)) {
-        w.item = 0;
-        w.weight_t = all.front().mass * 0.001f;
+        const char* item = std::getenv("OPENRTS_CARGO_DEBUG_ITEM");
+        const auto asked = std::find_if(all.begin(), all.end(), [&](const Offer& o) { return item && (o.object ? o.object->id : o.kind ? o.kind->id : std::string()) == item; });
+        w.item = asked == all.end() ? 0 : static_cast<int>(asked - all.begin());
+        if (item)
+            for (const auto& o : all) std::cout << "cargo debug: offered " << (o.object ? o.object->id : o.kind ? o.kind->id : std::string()) << ": " << o.label << std::endl;
+        w.weight_t = all[static_cast<std::size_t>(w.item)].mass * 0.001f;
         load_selected(place, trains);
     }
     // =unload: all of it off the car once.
@@ -1478,11 +1493,14 @@ void CargoView::draw_ui(TrainView& trains) {
                                                                      : tr("This pickup offers no cargo (no CargoTable, no cargo objects of its loading types)."));
         const bool chosen = w.item >= 0 && static_cast<std::size_t>(w.item) < all.size();
         const auto* offer = chosen ? &all[static_cast<std::size_t>(w.item)] : nullptr;
-        ImGui::BeginDisabled(!offer || offer->mass_maximum <= offer->mass);
+        const bool as_it_is = offer && offer->mass_maximum <= offer->mass; // and another car's, if it is a carload
+        if (as_it_is) w.weight_t = offer->mass * 0.001f;
+        ImGui::BeginDisabled(!offer || as_it_is);
         ImGui::SetNextItemWidth(120.0f);
         ImGui::InputFloat(tr("Weight, t"), &w.weight_t, 1.0f, 5.0f, "%.1f");
         ImGui::EndDisabled();
-        const bool many = offer && offer->object && (offer->object->loading & (formats::cargo_stack | formats::cargo_box));
+        const bool many = offer && offer->object && !offer->object->carload && (offer->object->loading & (formats::cargo_stack | formats::cargo_box));
+        if (offer && offer->object && offer->object->carload) w.amount = 1;
         ImGui::BeginDisabled(!many);
         ImGui::SetNextItemWidth(120.0f);
         ImGui::InputInt(tr("Amount"), &w.amount);

@@ -3213,14 +3213,14 @@ private:
         report(problem.empty(), tr("the works are changed"), problem);
     }
 
-    // A cargo to choose: the groups, the poured kinds, RTSObjects.dat's.
+    // A cargo to choose: the groups, the poured kinds, the cargo objects.
     [[nodiscard]] std::string works_cargo_name(const std::string& id) const {
         const auto same = [&](const auto& one) { return core::fold_case(one.id) == core::fold_case(id); };
         const auto& groups = s_.route().works_plan().groups;
         if (const auto g = std::find_if(groups.begin(), groups.end(), same); g != groups.end()) return g->name.empty() ? g->id : g->name;
         const auto& objects = s_.route().industries()->objects;
         if (s_.route().industries()->kinds.find(std::string_view(id))) return s_.game().cargo_name(id);
-        if (const auto o = std::find_if(objects.begin(), objects.end(), same); o != objects.end()) return o->name;
+        if (const auto o = std::find_if(objects.begin(), objects.end(), same); o != objects.end()) return ui::cargo_object_name(o->name, o->russian_name);
         return id;
     }
     void works_cargo_combo(std::string& id) {

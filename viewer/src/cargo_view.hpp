@@ -59,6 +59,7 @@ public:
     [[nodiscard]] std::optional<core::VirtualPath> shape(const formats::CargoObject& object) const;
     // The name shown (Russian first: tr() for RTS's, RussianName for own).
     [[nodiscard]] std::string name(const formats::CargoKind& kind) const;
+    [[nodiscard]] static std::string name(const formats::CargoObject& object);
     // A load's: its object's or its kind's; "cargo not named" for a loaded
     // file's own cargo nobody has named; "" neither known.
     [[nodiscard]] std::string name(const simulation::CarLoad& load) const;
@@ -254,7 +255,7 @@ private:
     const formats::WorldObjectPlacement* world_object(const Key& key);
     void scan(const std::vector<renderer::StreamedInstance>& visible, std::span<const SceneLists::Entry> entries, renderer::ModelLibrary& library);
     void say_state(Place& place, TrainView& trains);
-    [[nodiscard]] std::vector<Offer> offers(const Place& place) const;
+    [[nodiscard]] std::vector<Offer> offers(const Place& place, const simulation::CarCargo& car) const;
     void load_selected(Place& place, TrainView& trains);
     void unload_selected(Place& place, TrainView& trains, std::optional<std::size_t> index);
     void start_sound(Place& place, std::uint32_t seed);

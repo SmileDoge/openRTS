@@ -13116,7 +13116,7 @@ void TrainView::do_car_menu_item(const CarMenu& menu, const int id) {
                 if (!c.fastened(k)) continue; // a load, among the loads below
                 if (f.mass <= 0.0f && f.cargo_type.empty()) continue;
                 const auto* object = cargo_catalog_ ? cargo_catalog_->object(f.cargo_object) : nullptr;
-                const std::string what = object ? object->name : f.cargo_type.empty() ? tr("cargo") : f.cargo_type;
+                const std::string what = object ? cargo_catalog_->name(*object) : f.cargo_type.empty() ? tr("cargo") : f.cargo_type;
                 text += "\n" + (f.volume > 0.0f ? trf("%s: %.1f t, %.1f m3", what.c_str(), f.mass * 0.001f, f.volume)
                                                  : trf("%s: %.1f t", what.c_str(), f.mass * 0.001f));
             }

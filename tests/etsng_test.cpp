@@ -114,7 +114,7 @@ void test_kinds(const formats::CargoKinds& kinds, const std::string& whose, cons
         if (cargo) std::printf("  %-15s %s  %-22s %s\n", kind.id.c_str(), std::string(code).c_str(), (kind.russian_name.empty() ? kind.name : kind.russian_name).c_str(), std::string(cargo->name).c_str());
     }
     std::printf("%s: %zu kinds with a code, %zu without\n", whose.c_str(), with, without);
-    if (all) check(with == 53 && without == uncoded.size(), whose + ": fifty-three of sixty-two have a code");
+    if (all) check(with == 54 && without == uncoded.size(), whose + ": fifty-four of sixty-three have a code");
 }
 
 void test_kinds() {
@@ -130,12 +130,26 @@ void test_kinds() {
     check(etsng::kinds_of_code("191068").size() == 2, "both of the game's shales are the one of the classifier");
 }
 
+// The cargo objects openRTS ships: each one's code is in the classifier.
+void test_objects() {
+    std::ifstream file(OPENRTS_SOURCE_DIR "/packs/cargo/TRAINS/TRAINSET/DEFAULT/openRTSObjects.dat", std::ios::binary);
+    std::vector<formats::CargoObject> objects;
+    formats::parse_cargo_objects(std::string{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()}, objects);
+    check(!objects.empty(), "openRTS's cargo objects");
+    for (const auto& object : objects) {
+        const auto* cargo = etsng::classifier().find(object.code);
+        check(cargo && etsng::is_code(object.code), "the code of " + object.id + " is in the classifier");
+        if (cargo) std::printf("  %-24s %s  %-40s %s\n", object.id.c_str(), object.code.c_str(), object.russian_name.c_str(), std::string(cargo->name).c_str());
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
     test_table();
     test_search();
     test_kinds();
+    test_objects();
     if (argc > 1) {
         core::Vfs vfs;
         core::mount_installation(vfs, argv[1], core::load_installation_config(argv[1]));

@@ -235,7 +235,7 @@ sg::TrainPapers TrainSheets::cars(const std::uint64_t train, const std::vector<C
             if (load.mass_kg <= 0.0) continue;
             row.dangerous = row.dangerous || dangerous_cargo(load.cargo);
             if (load.name.empty() || row.cargo.find(load.name) != std::string::npos) continue;
-            const auto code = etsng::code_of_kind(load.cargo);
+            const auto code = etsng::is_code(load.code) ? std::string_view(load.code) : etsng::code_of_kind(load.cargo);
             coded = coded || !code.empty();
             row.code += (row.cargo.empty() ? "" : ", ") + (code.empty() ? std::string("\xE2\x80\x94") : std::string(code));
             row.cargo += (row.cargo.empty() ? "" : ", ") + load.name;
