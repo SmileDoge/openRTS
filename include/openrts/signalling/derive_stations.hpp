@@ -142,6 +142,13 @@ struct RouteTrack {
     std::vector<Diamond> diamonds;
     // The crossovers that cross another track, or each other, on a diamond: their two switches (find_crossovers).
     std::vector<std::array<std::uint32_t, 2>> crossovers;
+    // The points of the route's retarders (simulation::Retarders): the place on a piece, and how far each way of it a
+    // car is braked with the whole force, m.
+    struct Retarder {
+        std::uint32_t piece = 0;
+        double offset = 0.0, full = 0.0;
+    };
+    std::vector<Retarder> retarders;
     std::vector<std::string> notes; // what was odd (a junction with three branches, a mark with no other end)
 
     // A piece's point at `offset` (metres from a), on its line.

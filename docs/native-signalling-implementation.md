@@ -3780,6 +3780,9 @@ game and the consoles behave as before.
   one joint), at a station's border, and 50 m from a switch's point where
   nothing nearer says (a quarter of the piece between two switches, half of
   a short one): the files have no insulated joints and no fouling points.
+  Where a retarder stands on a track before a switch's points, the joint is
+  past it, 3 m from the points at least: a yard's last position belongs to
+  its track (2027-01-01; Uspensk's track 37 had no 4th position).
   So on a track with a label. On a long piece of a throat with none the
   joints are at the fouling points, by the track's shape (2026-12-28; the
   item "Cars past the fouling point hold no switch" below).

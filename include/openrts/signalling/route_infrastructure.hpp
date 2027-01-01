@@ -29,7 +29,8 @@
 // two switches, a switch and a signal, a switch and a buffer) has its joints
 // where the track's shape puts them: on a switch's branch 3.5 m past the
 // place where the two branches' axes are 4.1 m apart, never nearer than 50 m;
-// 50 m from a switch's points. Between them is a section with no switch, when
+// 50 m from a switch's points, nearer where a retarder stands before them:
+// the joint is past it. Between them is a section with no switch, when
 // it is 50 m long or more; a shorter piece is its switches' as before.
 //
 // The sections, named as the station diagrams' builder names them

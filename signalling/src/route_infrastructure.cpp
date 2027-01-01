@@ -952,6 +952,24 @@ struct Builder {
         return std::nullopt;
     }
 
+    // How far from its switch the joint assumed on a station's track stands, `as_usual` with no retarder there. The last
+    // position of a hump's yard holds cars on their track up to the very points: there the joint stands past it, for a
+    // retarder is its track's, never its switch's (Успенская's track 37, 18 m before switch 146: no 4th position on the
+    // hump's console). Only before the points: on a branch the ways have to clear.
+    double track_joint(const std::uint32_t p, const int end, const double as_usual) const {
+        constexpr double least = 3.0;
+        const auto& piece = t.pieces[p];
+        const auto& own = legs[end == 0 ? piece.a : piece.b];
+        if (own[0].piece != p || own[0].end != end) return as_usual;
+        double at = as_usual;
+        for (const auto& r : t.retarders) {
+            if (r.piece != p) continue;
+            const double away = end == 0 ? r.offset : piece.length - r.offset;
+            if (away > least) at = std::min(at, std::max(least, away - r.full));
+        }
+        return at;
+    }
+
     // The section with no switch in a part of a throat with no label (Section::plain): its joints; nothing where
     // less than plain_m is left past the switches' ones. Not on a crossover: its two halves meet in its middle
     // (Finder::pairs). Nor on a way the direction turns on: its joint is the one behind the switch.
@@ -1093,9 +1111,10 @@ struct Builder {
                 } else if (lo_sw && hi_sw) {
                     if (middle && l >= 8.0) {
                         const double f = std::min(opt.fouling_m, l / 4);
-                        parts.push_back({lo.at, lo.at + f, switch_proto(piece.a)});
-                        add_middle(lo.at + f, hi.at - f);
-                        parts.push_back({hi.at - f, hi.at, switch_proto(piece.b)});
+                        const double a = middle->track.empty() ? f : track_joint(p, 0, f), b = middle->track.empty() ? f : track_joint(p, 1, f);
+                        parts.push_back({lo.at, lo.at + a, switch_proto(piece.a)});
+                        add_middle(lo.at + a, hi.at - b);
+                        parts.push_back({hi.at - b, hi.at, switch_proto(piece.b)});
                     } else if (l >= 4.0) {
                         parts.push_back({lo.at, lo.at + l / 2, switch_proto(piece.a)});
                         parts.push_back({lo.at + l / 2, hi.at, switch_proto(piece.b)});
@@ -1105,7 +1124,8 @@ struct Builder {
                 } else if (lo_sw || hi_sw) {
                     const auto sw = switch_proto(lo_sw ? piece.a : piece.b);
                     if (middle && l >= 4.0) {
-                        const double f = std::min(opt.fouling_m, l / 2);
+                        double f = std::min(opt.fouling_m, l / 2);
+                        if (!middle->track.empty()) f = track_joint(p, lo_sw ? 0 : 1, f);
                         if (lo_sw) {
                             parts.push_back({lo.at, lo.at + f, sw});
                             add_middle(lo.at + f, hi.at);

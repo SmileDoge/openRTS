@@ -1320,6 +1320,52 @@ void test_four_aspect_block() {
           "four aspects: the corrections file reads: " + error);
 }
 
+// The joint assumed on a track before its switch's points stands past a retarder there.
+void test_joint_past_a_retarder() {
+    using F = sg::SignalFunction;
+    Maker m;
+    const auto s0 = m.sw(3000, 0), s1 = m.sw(3800, 0);
+    const auto p_in = m.piece(m.end(0, 0), 0, s0, 0);
+    const auto p_track = m.piece(s0, 1, s1, 0); // from a branch to points: 800 m
+    m.piece(s0, 2, m.end(3800, -40), 0);
+    const auto p_out = m.piece(s1, 1, m.end(6000, 0), 0);
+    m.piece(s1, 2, m.end(4400, 40), 0);
+    m.signal(p_in, 2000, +1, "Н", F::entry);
+    m.signal(p_out, 1000, -1, "Ч", F::entry);
+    const auto a = m.station("А");
+    m.area(a, p_in, 2000, 3000);
+    m.whole(a, p_track);
+    m.area(a, p_out, 0, 1000);
+    m.track(a, "37", p_track, 60, 740);
+    // Where track 37 begins and ends, from its two switches.
+    const auto joints = [&](const std::vector<std::array<double, 2>>& retarders) {
+        m.t.retarders.clear();
+        for (const auto& [at, full] : retarders) m.t.retarders.push_back({p_track, at, full});
+        const auto built = sg::build_route(m.t, m.rs);
+        std::array<double, 2> out{-1.0, -1.0};
+        check(built.ok(), "a joint past a retarder: the yard builds: " + built.error);
+        if (!built.ok()) return out;
+        for (const auto& span : built.binding.pieces.at(m.t.pieces[p_track].tdb))
+            if (built.infra->at(built.infra->edges[span.edge].section).track == "37") {
+                if (out[0] < 0) out[0] = span.from;
+                out[1] = 800.0 - span.to;
+            }
+        return out;
+    };
+    const auto are = [&](const std::array<double, 2>& got, const double from, const double to, const char* what) {
+        check(std::abs(got[0] - from) < 0.01 && std::abs(got[1] - to) < 0.01,
+              std::string("a joint past a retarder: ") + what + " (" + std::to_string(got[0]) + ", " + std::to_string(got[1]) + ")");
+    };
+    are(joints({}), 50.0, 50.0, "none there, 50 m from both switches");
+    are(joints({{781.6, 10.0}}), 50.0, 8.4, "18.4 m before the points: the joint is past its 10 m");
+    are(joints({{20.0, 10.0}}), 50.0, 50.0, "on the branch the ways have to clear");
+    are(joints({{700.0, 10.0}}), 50.0, 50.0, "a retarder wholly on the track moves nothing");
+    are(joints({{795.0, 10.0}}), 50.0, 3.0, "not nearer than 3 m to the points");
+    are(joints({{799.0, 10.0}}), 50.0, 50.0, "one on the points is the switch's");
+    m.signal(p_track, 400, +1, "М37", F::shunt);
+    are(joints({{781.6, 10.0}}), 400.0, 8.4, "the same between a signal, where the track begins, and the points");
+}
+
 void test_plain_sections() {
     using F = sg::SignalFunction;
     Maker m;
@@ -5337,6 +5383,7 @@ int main(int argc, char** argv) {
     test_works_by_two_tracks();
     test_trap_switches();
     test_plain_sections();
+    test_joint_past_a_retarder();
     test_diamond();
     test_scissors();
     test_rules5();

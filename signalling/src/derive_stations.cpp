@@ -11,6 +11,7 @@
 #include <openrts/formats/route_database.hpp>
 #include <openrts/formats/track_database.hpp>
 #include <openrts/simulation/electronic_map.hpp>
+#include <openrts/simulation/retarders.hpp>
 #include <openrts/simulation/signals.hpp>
 #include <openrts/simulation/station_routes.hpp>
 #include <openrts/simulation/track_network.hpp>
@@ -594,6 +595,10 @@ RouteTrack route_track(const simulation::TrackNetwork& network, const formats::R
             node.z = g[1];
         }
     }
+    if (const auto* retarders = network.retarders())
+        for (const auto& p : retarders->points())
+            if (const auto it = piece_of.find(p.node); p.placed && it != piece_of.end())
+                t.retarders.push_back({it->second, p.offset, static_cast<double>(std::clamp(p.radius, 0.0f, p.reach))});
     // Where a node's position is not known, the end of a piece there.
     for (std::uint32_t pi = 0; pi < t.pieces.size(); ++pi) {
         const auto& p = t.pieces[pi];
