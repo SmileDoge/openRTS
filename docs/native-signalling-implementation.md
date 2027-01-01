@@ -3175,10 +3175,11 @@ decide; nothing is drawn before his photos of ДУ-61 and ДУ-50 come.
     be left out) and the time, not later than «сейчас». The server refuses
     where the automatic mark of the same visit is there already, an
     arrival after the departure, a shunting unit, another's station. The
-    train's thread goes through the mark, a ring stands on it (a train
-    lost on a stretch goes on from there to the mark); its card
+    train's thread goes through the mark and is drawn as any other (a train
+    lost on a stretch goes on from there to the mark); a ring stands on it
+    while «Правка мышью» is on, and the mark's card
     says who put it and when. In the train's card the last operation's
-    source is «автомат» or «вручную (ДСП станции Берёзово (Иванов), 12:44)»; its
+    source is «автомат» or «ручной ввод (ДСП станции Берёзово (Иванов), 12:44)»; its
     schedule has it among the notes: who and when. **Put again, the last one stands**
     («Изменить…» in its card), both edits are in the journal with who made
     them. When the automatic mark of that visit comes after all, it takes

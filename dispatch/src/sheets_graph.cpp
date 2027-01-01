@@ -1611,6 +1611,9 @@ void draw_graph(GraphView& view, Context& context, const ImVec2 size) {
                 sign_boxes.push_back({box, i});
                 sign_boxes.push_back({ImRect{{a.x - 2.0f, y - 5.0f}, {xb + 2.0f, a.y + 1.0f}}, i});
             } else if (sign.kind == "hand") {
+                // A thread put by hand is drawn as any other, its source is in the train's card (a dispatcher among
+                // the testers, 2027-01-01). The ring is for the edit: to find the mark and take it off.
+                if (!view.edit && !chosen) continue;
                 if (a.x < clip_min.x - 6.0f || a.x > clip_max.x + 6.0f) continue;
                 list->AddCircleFilled(a, 5.5f, bg, 16);
                 list->AddCircle(a, 5.5f, chosen ? IM_COL32_WHITE : diagram::colour("callout"), 16, 2.2f);
@@ -1931,7 +1934,7 @@ std::vector<LegendItem> legend_items(const GraphView& view) {
         items.push_back({"mark_text", {}, tr("a dispatcher's mark")});
         items.push_back({"mark_held", {}, tr("held before a closed entry signal")});
         items.push_back({"mark_over", {}, tr("running time over the norm")});
-        items.push_back({"mark_hand", {}, tr("a mark by hand")});
+        if (view.edit) items.push_back({"mark_hand", {}, tr("a mark by hand")});
     }
     return items;
 }

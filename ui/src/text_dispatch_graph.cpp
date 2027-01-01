@@ -166,7 +166,7 @@ std::span<const TextPair> dispatch_graph_texts() {
         {"Put the train's mark", "Поставить отметку"},
         {"Mark by hand: %s of train %s", "Отметка вручную: %s поезда %s"},
         {"%s by hand: %s, at %s", "%s вручную: %s, в %s"},
-        {"by hand (%s)", "вручную (%s)"},
+        {"by hand (%s)", "ручной ввод (%s)"},
         {"automatic (a mark's source)", "автомат"},
         {"Train (a form)", "Поезд"},
         {"What (a form)", "Что было"},

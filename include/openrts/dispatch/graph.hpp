@@ -156,7 +156,8 @@ struct GraphNote {
 //               its thread from when it stopped until it went on (`until`;
 //               none: it still stands, the bar runs to «сейчас»);
 //   "overtime"  a running time over its norm: an amber «+3 мин» at the arrival;
-//   "hand"      a train's arrival, departure or passing put by hand: a ring on its thread.
+//   "hand"      a train's arrival, departure or passing put by hand: a ring on its thread,
+//               while «Правка мышью» is on.
 struct GraphSign {
     std::string id;
     std::string kind;
