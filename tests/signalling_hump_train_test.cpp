@@ -181,6 +181,104 @@ int main(int argc, char** argv) {
     }
     std::string text;
     check(!trains.put({.hump = 0, .approach = hump.approaches.size() - 1, .consist = "no such consist", .seed = 1}, text) && !text.empty(), "no such consist: refused in words");
+
+    // One longer than the approach track stands on behind it, over the switches as they are thrown for it; one longer
+    // than all that is free there does not come.
+    const auto freight = [&](const double from, const double to) {
+        const auto it = std::find_if(all.begin(), all.end(), [&](const Summary& c) { return c.freight && !c.passenger && !c.rake && !c.locomotive && !c.multiple_unit && c.length >= from && c.length < to; });
+        return it != all.end() ? it->name : std::string();
+    };
+    const auto occupied = [&] {
+        std::vector<sg::SectionId> under;
+        for (std::uint32_t i = 0; i < g.in().sections.size(); ++i)
+            if (g.st().sections[i].occupancy != sg::Occupancy::free) under.push_back(static_cast<sg::SectionId>(i));
+        return under;
+    };
+    for (std::size_t a = 0; a < hump.approaches.size(); ++a)
+        for (const auto& name : {freight(600.0, 750.0), freight(850.0, 1000.0)}) {
+            if (name.empty()) continue;
+            (void)said({"clear", station});
+            g.step(5.0);
+            const auto& on = hump.approaches[a];
+            auto at = trains.put({.hump = 0, .approach = a, .consist = name, .seed = 1}, text);
+            if (argc > 3) std::printf("track %s, %s: %s\n", on.track.c_str(), name.c_str(), text.c_str());
+            for (int i = 0; !at && i < 400 && g.game->trains().empty(); ++i) {
+                g.step(0.1);
+                trains.step();
+            }
+            if (!at && !g.game->trains().empty()) at = g.game->trains().front().id;
+            check(at.has_value(), name + " on track " + on.track + ": " + text);
+            if (!at) continue;
+            const auto cars = g.game->trains().front().cars;
+            stands_before(*at, on);
+            // Every switch under it lies for it: none has lost its control, none is run through.
+            const auto under = occupied();
+            check(under.size() > 1, "it stands on behind track " + on.track);
+            for (const auto sec : under)
+                for (const auto sw : g.in().at(sec).switches) check(g.st().switches[ix(sw)].position != sg::Position::lost && !g.st().switches[ix(sw)].run_through, "switch " + g.in().at(sw).number + " under it lies for it");
+            // Pushed over it all as far as the hump: it holds together.
+            (void)g.host->room().simulator().submit(openrts::tests::server_actor, sg::LightHump{on.signal, sg::Aspect::green});
+            g.step(90.0);
+            const auto now = g.game->trains();
+            check(now.size() == 1 && now.front().cars == cars && std::abs(now.front().speed) > 0.5f, "the signal is lit: it is pushed, whole");
+            if (argc > 3) {
+                std::string list;
+                for (const auto sec : under) list += " " + g.in().at(sec).name;
+                std::printf("  %zu cars, %zu trains, %.1f km/h, under it:%s\n", now.front().cars, now.size(), now.front().speed * 3.6f, list.c_str());
+            }
+            (void)g.host->room().simulator().submit(openrts::tests::server_actor, sg::LightHump{on.signal, sg::Aspect::red});
+            g.step(1.0);
+        }
+    (void)said({"clear", station});
+    g.step(5.0);
+    // The track it stood on behind the approach one is closed: another is free, and the switches are thrown for it. With
+    // every track there closed it does not come.
+    if (const auto name = freight(850.0, 1000.0); !name.empty()) {
+        const auto& on = hump.approaches.front();
+        const auto behind = [&] {
+            auto best = sg::SectionId::none;
+            std::int64_t most = 0;
+            for (const auto sec : occupied()) {
+                std::int64_t mm = 0;
+                for (const auto e : g.in().at(sec).edges) mm += g.in().edges[e].length_mm;
+                if (sec != on.section && g.in().at(sec).switches.empty() && mm > most) best = sec, most = mm;
+            }
+            return best;
+        };
+        int thrown = 0, stood = 0;
+        for (int k = 0; k < 12; ++k) {
+            auto at = trains.put({.hump = 0, .approach = 0, .consist = name, .seed = 1}, text);
+            if (argc > 3) std::printf("%s\n", text.c_str());
+            if (!at && text.find("стрелки") == std::string::npos) break; // refused
+            thrown += !at;
+            for (int i = 0; !at && i < 400 && g.game->trains().empty(); ++i) {
+                g.step(0.1);
+                trains.step();
+            }
+            if (g.game->trains().empty()) {
+                check(false, "the switches have been thrown, it comes");
+                break;
+            }
+            ++stood;
+            stands_before(g.game->trains().front().id, on);
+            const auto track = behind();
+            if (argc > 3) {
+                for (const auto sec : occupied()) std::printf("  %s (%zu switches)", g.in().at(sec).name.c_str(), g.in().at(sec).switches.size());
+                std::printf("\n");
+            }
+            check(track != sg::SectionId::none, "it stands on behind the track");
+            if (track == sg::SectionId::none) break;
+            check(!g.st().sections[ix(track)].closed, "not on a closed track: " + g.in().at(track).name);
+            if (argc > 3) std::printf("  behind it %s\n", g.in().at(track).name.c_str());
+            (void)said({"clear", station});
+            g.step(5.0);
+            (void)g.host->room().simulator().submit(openrts::tests::server_actor, sg::CloseTrack{.section = track, .closed = true});
+            g.step(1.0);
+        }
+        check(stood > 0 && g.game->trains().empty() && text.find("место на") != std::string::npos, "with no free track behind it, it is refused: " + text);
+        check(stood < 2 || thrown > 0, "switches were thrown for it");
+        if (argc > 3) std::printf("stood %d times, switches thrown for %d\n", stood, thrown);
+    }
     std::printf("a hump's train on %s: %s\n", id.c_str(), failures ? "FAILED" : "ok");
     return failures == 0 ? 0 : 1;
 }

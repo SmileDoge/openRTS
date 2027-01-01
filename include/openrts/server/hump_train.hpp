@@ -12,11 +12,13 @@
 #include <openrts/formats/rolling_stock.hpp>
 #include <openrts/server/freight_maker.hpp>
 #include <openrts/server/server_route.hpp>
+#include <openrts/signalling/infrastructure.hpp>
 
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace openrts::server {
@@ -39,15 +41,19 @@ public:
         std::size_t hump = 0, approach = 0; // of Infrastructure::humps, of Hump::approaches
         std::string consist;                // its cars are taken, its locomotives are not; empty: a mixed one
         std::uint32_t seed = 1;
+        // The switches behind the approach track thrown for a train longer than it, and till when they are waited for.
+        std::vector<std::pair<signalling::SwitchId, bool>> lie;
+        signalling::Tick until = 0;
     };
     // The train on the approach track, its number in the game; nothing: `text` says why. Needs the consists read
-    // (ServerRoute::consist_summaries).
+    // (ServerRoute::consist_summaries). A named one longer than the track stands on over the free tracks behind it; where
+    // switches are to be thrown for that, it comes by step() once they lie so.
     [[nodiscard]] std::optional<std::uint32_t> put(const Order& order, std::string& text);
     // Everything off the hump, its tracks and its approach tracks but the players' trains; what was done, in words.
     [[nodiscard]] std::string clear(std::size_t hump);
     // "signalling hump ...", the answer for the console.
     [[nodiscard]] std::string command(const std::vector<std::string>& words);
-    // The trains asked for while the consists were being read.
+    // The trains asked for while the consists were being read, and those the switches are thrown for.
     void step();
 
 private:

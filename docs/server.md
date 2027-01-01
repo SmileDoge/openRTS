@@ -1453,8 +1453,10 @@ a command of any server with a hump (2027-01-01):
   track before the hump signal, its locomotive at the far end, a TRAFFIC train that
   waits for the signal, its number the lowest free one of a freight train
   (2001–2998). With no consist named: up to 30 cars of the installed ones,
-  loaded and empty. The locomotive is a shunter, not the consist's own. Refused,
-  with the reason, where the track is taken;
+  loaded and empty. The locomotive is a shunter, not the consist's own. A consist
+  longer than the track stands on behind it, over the station's free tracks; the
+  switches there are thrown for it first. Refused, with the reason, where the track
+  is taken or there is no room behind it;
 - `signalling hump clear <station>`: the cars and the locomotives on the hump, its
   approach tracks and its yard are taken off, all but the players' trains;
 - `signalling hump consists`: the consists that may be named there.

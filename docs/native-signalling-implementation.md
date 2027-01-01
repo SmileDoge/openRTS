@@ -1879,8 +1879,10 @@ interface `dispatch::LocalServer` and asks the program for it,
   `signalling hump train` and `signalling hump clear` (`server/src/hump_train.cpp`),
   of use on any server. The place is the interlocking's: back from the hump
   signal over the free sections to the first switch
-  (`SignallingRouteHost::hump_stand`), the first car 30 m short of the signal. With
-  no consist named the cars are from the installation: the freight consists' own,
+  (`SignallingRouteHost::hump_stand`), the first car 30 m short of the signal. A
+  named consist longer than that stands on behind the track, over the station's
+  free tracks it would have come from: the way with the fewest switches to be
+  thrown, which are thrown first. With no consist named the cars are from the installation: the freight consists' own,
   at most 30, in runs of one to five alike, loaded and empty. The locomotive is a
   diesel of 50 t and 400 kW at least, the weakest that will push the train. It is a
   TRAFFIC train that waits for the hump signal.

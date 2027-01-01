@@ -168,13 +168,19 @@ public:
     [[nodiscard]] std::optional<std::size_t> hump_of(const std::string& station) const;
     // Where a train stands to be pushed from an approach track (server/hump_train.hpp): its front short of the crest and
     // of the hump signal, looking at them, and the track's room from there back, m. Nothing and `why`: it is taken.
+    // Is that less than `length`, the train stands on behind the track as well, over the station's free tracks there: the
+    // room with the way that takes the fewest switches thrown, or the most there is.
     struct HumpStand {
         std::uint32_t node = 0;
         double offset = 0.0;
         bool forward = true;
         double room = 0.0;
+        std::vector<std::pair<signalling::SwitchId, bool>> lie; // the switches to be thrown first, to minus or not
     };
-    [[nodiscard]] std::optional<HumpStand> hump_stand(std::size_t hump, std::size_t approach, std::string& why) const;
+    [[nodiscard]] std::optional<HumpStand> hump_stand(std::size_t hump, std::size_t approach, std::string& why, double length = 0.0) const;
+    // Throws them, as the station's own; and whether they all lie so.
+    void throw_switches(const std::vector<std::pair<signalling::SwitchId, bool>>& lie, const std::string& what);
+    [[nodiscard]] bool lie_so(const std::vector<std::pair<signalling::SwitchId, bool>>& lie) const;
     // A train the server drives (TRAFFIC), put there, stands till that approach's signal is lit: by itself it would
     // draw up to the signal, over the crest.
     void await_hump(std::uint32_t train, std::size_t hump, std::size_t approach);

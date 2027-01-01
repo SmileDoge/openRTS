@@ -35,7 +35,8 @@ using Vehicle = ServerRoute::Vehicle;
 
 constexpr std::size_t cars_most = 30;
 constexpr std::size_t cut_most = 5;
-constexpr double track_end = 10.0;       // m of the approach track left free behind the train
+constexpr double track_end = 10.0;       // m left free behind the train
+constexpr sg::Tick throws_in = 300;      // the switches behind the track are waited for
 constexpr float lightest_car = 12.0f, heaviest_car = 110.0f; // t
 constexpr float shortest_car = 8.0f, longest_car = 30.0f;    // m
 constexpr float loaded_from = 40.0f;     // t: an empty car weighs 20 to 35
@@ -119,7 +120,7 @@ const Vehicle* shunter_for(const FreightStock& stock, const double mass, const s
 std::optional<std::uint32_t> HumpTrains::put(const Order& order, std::string& text) {
     const auto& in = *host_.line().infra;
     const auto& approach = in.humps.at(order.hump).approaches.at(order.approach);
-    const auto stand = host_.hump_stand(order.hump, order.approach, text);
+    auto stand = host_.hump_stand(order.hump, order.approach, text);
     if (!stand) return std::nullopt;
     const auto* consists = route_.consist_summaries();
     if (!consists) {
@@ -127,7 +128,7 @@ std::optional<std::uint32_t> HumpTrains::put(const Order& order, std::string& te
         return std::nullopt;
     }
     const FreightStock stock{.consists = consists, .vehicles = &route_.consist_vehicles(), .load = [&](const std::string& path) { return formats::load_consist(route_.vfs(), path); }};
-    const double room = stand->room - track_end;
+    double room = stand->room - track_end;
     const auto track = SpawnPoints::Route::of(route_);
     const auto number = free_freight_number(game_, track.signals ? track_parity(*track.network, track.signals->heads(), track.signal_names, {stand->node, stand->offset, stand->forward}) : 0);
     ConsistTrain made;
@@ -163,9 +164,29 @@ std::optional<std::uint32_t> HumpTrains::put(const Order& order, std::string& te
         text = tr("no diesel locomotive is installed to push the train");
         return std::nullopt;
     }
-    if (length + engine->length > room) {
-        text = trf("the train is %.0f m long, track %s has room for %.0f m", length + engine->length, approach.track.c_str(), room);
-        return std::nullopt;
+    if (const double whole = length + engine->length; whole > room) {
+        // The rest of it stands on the tracks it has come from.
+        stand = host_.hump_stand(order.hump, order.approach, text, whole + track_end);
+        if (!stand) return std::nullopt;
+        room = stand->room - track_end;
+        if (whole > room) {
+            text = trf("the train is %.0f m long, on track %s and the free tracks behind it there is room for %.0f m", whole, approach.track.c_str(), room);
+            return std::nullopt;
+        }
+        if (!stand->lie.empty()) {
+            const auto now = host_.world().state().tick;
+            if (order.until != 0 && now >= order.until) {
+                text = trf("the train is longer than track %s, and the switches behind it have not been thrown", approach.track.c_str());
+                return std::nullopt;
+            }
+            text = trf("the train is longer than track %s and will stand on behind it: the switches there are being thrown", approach.track.c_str());
+            host_.throw_switches(stand->lie, in.at(in.humps[order.hump].station).name);
+            auto later = order;
+            later.lie = stand->lie;
+            if (later.until == 0) later.until = now + throws_in;
+            waiting_.push_back(std::move(later));
+            return std::nullopt;
+        }
     }
     auto pusher = route_.cars({formats::ConsistEntry{.engine = true, .name = engine->name, .folder = engine->folder}}, 0.0f, number);
     if (!pusher.ok()) {
@@ -264,7 +285,12 @@ std::string HumpTrains::command(const std::vector<std::string>& words) {
 
 void HumpTrains::step() {
     if (waiting_.empty() || !route_.consist_summaries()) return;
-    for (const auto& order : std::exchange(waiting_, {})) {
+    for (auto& order : std::exchange(waiting_, {})) {
+        // Not made anew each step while the switches are thrown.
+        if (!order.lie.empty() && host_.world().state().tick < order.until && !host_.lie_so(order.lie)) {
+            waiting_.push_back(std::move(order));
+            continue;
+        }
         std::string text;
         (void)put(order, text);
         host_.tell_hump(order.hump, text);

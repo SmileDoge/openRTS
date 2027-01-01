@@ -2805,7 +2805,72 @@ std::optional<std::size_t> SignallingRouteHost::hump_of(const std::string& stati
     return id == sg::StationId::none || it == humps.end() ? std::nullopt : std::optional(static_cast<std::size_t>(it - humps.begin()));
 }
 
-std::optional<SignallingRouteHost::HumpStand> SignallingRouteHost::hump_stand(const std::size_t hump, const std::size_t approach, std::string& why) const {
+namespace {
+
+// Back from a place over a station's free sections as far as `metres`: the way with the fewest switches to be thrown; with
+// none so long, the longest one.
+class Behind {
+public:
+    using Lie = std::vector<std::pair<sg::SwitchId, bool>>;
+    Behind(const sg::Infrastructure& in, const sg::State& st, const sg::StationId station, const double metres) : in_(in), st_(st), station_(station), want_(metres) {}
+
+    double room = 0.0;
+    Lie lie;
+
+    void from(const std::uint32_t node, int dir, const std::uint32_t came, const double metres) {
+        if (metres >= want_ ? !found_ || mine_.size() < lie.size() : !found_ && metres > room) {
+            found_ = metres >= want_;
+            room = metres;
+            lie = mine_;
+        }
+        if (metres >= want_ || (found_ && mine_.size() >= lie.size()) || ++steps_ > 20'000) return;
+        const auto on = [&](const std::uint32_t edge, const int way) {
+            if (edge == sg::no_edge || !free(in_.edges[edge].section) || std::find(path_.begin(), path_.end(), edge) != path_.end()) return;
+            path_.push_back(edge);
+            from(in_.far_node(edge, way), way, edge, metres + in_.edges[edge].length_mm / 1000.0);
+            path_.pop_back();
+        };
+        const auto sw = in_.nodes[node].sw;
+        if (sw == sg::SwitchId::none) {
+            const auto next = in_.ways(node, dir, came);
+            if (next[1] == sg::no_edge) on(next[0], dir);
+            return;
+        }
+        const auto& def = in_.at(sw);
+        const auto over = [&](const bool minus, const std::uint32_t edge) {
+            const auto& s = st_.switches[ix(sw)];
+            const bool lies = s.minus == minus && (s.position == sg::Position::plus || s.position == sg::Position::minus);
+            if (!lies && (s.blocked || s.local || s.position == sg::Position::lost || s.locked_by != sg::RouteInstanceId::none)) return;
+            if (!lies) mine_.emplace_back(sw, minus);
+            on(edge, dir);
+            if (!lies) mine_.pop_back();
+        };
+        if (came != def.stem) return over(came == def.minus, def.stem);
+        // As it lies first.
+        const bool minus = st_.switches[ix(sw)].minus;
+        over(minus, minus ? def.minus : def.plus);
+        over(!minus, minus ? def.plus : def.minus);
+    }
+
+private:
+    [[nodiscard]] bool free(const sg::SectionId sec) const {
+        if (sec == sg::SectionId::none || in_.at(sec).station != station_ || in_.at(sec).stretch != sg::StretchId::none) return false;
+        const auto& s = st_.sections[ix(sec)];
+        return s.occupancy == sg::Occupancy::free && s.locked_by == sg::RouteInstanceId::none && !s.blocked && !s.closed;
+    }
+    const sg::Infrastructure& in_;
+    const sg::State& st_;
+    sg::StationId station_;
+    double want_;
+    bool found_ = false;
+    std::size_t steps_ = 0;
+    std::vector<std::uint32_t> path_;
+    Lie mine_;
+};
+
+} // namespace
+
+std::optional<SignallingRouteHost::HumpStand> SignallingRouteHost::hump_stand(const std::size_t hump, const std::size_t approach, std::string& why, const double length) const {
     constexpr std::int64_t short_of = 30'000; // mm before the crest and the signal
     const auto& in = impl_->infra();
     const auto& h = in.humps.at(hump);
@@ -2821,10 +2886,10 @@ std::optional<SignallingRouteHost::HumpStand> SignallingRouteHost::hump_stand(co
     }
     // Back from the signal as far as nothing divides the track, over its further sections while they are free.
     std::vector<std::pair<std::uint32_t, int>> edges; // each with which way it goes to the hump
+    auto node = in.at(a.signal).node;
+    int dir = -h.dir;
+    std::uint32_t came = sg::no_edge;
     {
-        auto node = in.at(a.signal).node;
-        int dir = -h.dir;
-        std::uint32_t came = sg::no_edge;
         for (std::size_t guard = 0; guard < in.edges.size() && in.nodes[node].sw == sg::SwitchId::none; ++guard) {
             const auto next = in.ways(node, dir, came);
             const auto edge = next[0];
@@ -2844,21 +2909,39 @@ std::optional<SignallingRouteHost::HumpStand> SignallingRouteHost::hump_stand(co
         const std::array<sg::HumpGround::Lie, 1> at_signal{{{edge, end, end}}};
         if (const auto past = impl_->grounds[hump]->past_crest(approach, at_signal); past && *past > 0.0) left += std::llround(*past * 1000.0);
     }
-    const auto room = static_cast<double>(whole - left) / 1000.0;
+    auto room = static_cast<double>(whole - left) / 1000.0;
+    std::vector<std::pair<sg::SwitchId, bool>> lie;
+    if (room < length) {
+        Behind behind(in, impl_->state(), h.station, length);
+        behind.from(node, dir, came, room);
+        room = behind.room;
+        lie = std::move(behind.lie);
+    }
     for (const auto& [edge, to] : edges) {
-        const auto length = in.edges[edge].length_mm;
-        if (left > length) {
-            left -= length;
+        const auto edge_mm = in.edges[edge].length_mm;
+        if (left > edge_mm) {
+            left -= edge_mm;
             continue;
         }
-        const double at = static_cast<double>(to > 0 ? length - left : left) / std::max(1, length); // from the edge's a
+        const double at = static_cast<double>(to > 0 ? edge_mm - left : left) / std::max(1, edge_mm); // from the edge's a
         for (const auto& [node, spans] : impl_->line->binding.pieces)
             for (const auto& s : spans)
-                if (s.edge == edge) return HumpStand{.node = node, .offset = s.from + (s.to - s.from) * (s.forward ? at : 1.0 - at), .forward = s.forward == (to > 0), .room = room};
+                if (s.edge == edge) return HumpStand{.node = node, .offset = s.from + (s.to - s.from) * (s.forward ? at : 1.0 - at), .forward = s.forward == (to > 0), .room = room, .lie = std::move(lie)};
         break;
     }
     why = trf("track %s has no room before the hump", a.track.c_str());
     return std::nullopt;
+}
+
+void SignallingRouteHost::throw_switches(const std::vector<std::pair<sg::SwitchId, bool>>& lie, const std::string& what) {
+    for (const auto& [sw, minus] : lie) {
+        const auto& def = impl_->infra().at(sw);
+        (void)impl_->submit(sg::ThrowSwitch{sw, minus, false}, trf("%s, switch %s to %s", what.c_str(), def.number.c_str(), minus ? tr("minus") : tr("plus")));
+    }
+}
+
+bool SignallingRouteHost::lie_so(const std::vector<std::pair<sg::SwitchId, bool>>& lie) const {
+    return std::all_of(lie.begin(), lie.end(), [&](const auto& l) { return impl_->state().switches[ix(l.first)].position == (l.second ? sg::Position::minus : sg::Position::plus); });
 }
 
 void SignallingRouteHost::await_hump(const std::uint32_t train, const std::size_t hump, const std::size_t approach) {
