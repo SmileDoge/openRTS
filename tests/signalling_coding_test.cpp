@@ -62,7 +62,7 @@ void table() {
     const auto t = CodingTable::read(text, errors);
     check(t && errors.empty(), "the built-in table reads");
     if (!t) return;
-    check(!t->settings().side_tracks && !t->settings().diverging && !t->settings().invitation && !t->settings().semi_automatic, "its careful answers");
+    check(t->settings().side_tracks && !t->settings().diverging && !t->settings().invitation && !t->settings().semi_automatic, "its careful answers");
     // Beside the aspect table: where a mast has the lights the rules say it has, its own code is the same. The two
     // apart for what the lights cannot say: a mast onto a depot's track, never the end of a coded piece.
     const auto& aspects = *AspectTable::built_in();
@@ -93,7 +93,7 @@ void table() {
     wrong("permit: \"none\"", "permit: \"dark\"", "a permit not known");
     wrong("next: \"closed\"", "nxt: \"closed\"", "a word not known");
     wrong("{ name: \"ahead.open\", when: { permit: \"train\" }, code: \"green\" },", "", "a case with no rule");
-    wrong("side_tracks: false", "side_tracks: 1", "no true or false");
+    wrong("side_tracks: true", "side_tracks: 1", "no true or false");
     wrong("{ name: \"ahead.dark\"", "{ name: \"ahead.all\", when: {}, code: \"none\" },\n    { name: \"ahead.dark\"", "rules nothing comes to");
 }
 
@@ -264,21 +264,23 @@ void side(const std::shared_ptr<const Infrastructure>& line) {
     rig.set("Н-3П");
     rig.is(approach, dir, CabCode::yellow, CodeWhy::block, "«Н» two yellows", "Ж: впереди светофор Н: открыт, за ним сниженная скорость; следующий закрыт");
     const auto& r = rig.in().at(rig.in().route(Rig::key("Н-3П")));
-    for (const auto s : r.sections) rig.is(s, dir, CabCode::none, CodeWhy::side_track, "the way onto a side track", "нет: путь 3 не кодируется");
-    // The road codes its side tracks.
-    rig.coding.settings.side_tracks = true;
     for (const auto s : r.sections)
-        if (s != r.destination) rig.is(s, dir, CabCode::none, CodeWhy::diverging, "side tracks coded: white from the signal on", "нет: маршрут с отклонением не кодируется");
+        if (s != r.destination) rig.is(s, dir, CabCode::none, CodeWhy::diverging, "the way onto a side track: white from the signal on", "нет: маршрут с отклонением не кодируется");
         else rig.is(s, dir, CabCode::red_yellow, CodeWhy::route, "... the track itself by «Н3»");
     rig.coding.settings.diverging = true;
     for (const auto s : r.sections) rig.is(s, dir, CabCode::red_yellow, CodeWhy::route, "the way there coded too");
+    // The road leaves its side tracks without codes.
     rig.coding.settings = rig.coding.table().settings();
+    rig.coding.settings.side_tracks = false;
+    for (const auto s : r.sections) rig.is(s, dir, CabCode::none, CodeWhy::side_track, "the way onto a side track", "нет: путь 3 не кодируется");
     // This track alone.
     rig.coding.settings.tracks[rig.section("3П")] = true;
     rig.is("3П", CabCode::red_yellow, CodeWhy::route, "3П coded by itself");
     rig.is(r.sections.front(), dir, CabCode::none, CodeWhy::diverging, "... the way onto it still white");
-    rig.coding.settings.tracks = {{rig.section("IП"), false}};
+    rig.coding.settings = rig.coding.table().settings();
+    rig.coding.settings.tracks = {{rig.section("IП"), false}, {rig.section("3П"), false}};
     rig.is("IП", CabCode::none, CodeWhy::side_track, "IП left out by itself");
+    rig.is("3П", CabCode::none, CodeWhy::side_track, "3П left out by itself", "нет: путь 3 не кодируется");
 
     // Off a side track onto the stretch: white up to the stretch, coded there.
     Rig off(line);

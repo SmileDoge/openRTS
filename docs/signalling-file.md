@@ -37,8 +37,8 @@ A map without the file works as before, to the bit.
         },
     ],
     // May be left out: which rails carry codes.
-    coding: { side_tracks: false, diverging: false, invitation: false, semi_automatic: false },
-    stations: { "Титаровка": { tracks: { "3": { coded: true } } } },
+    coding: { side_tracks: true, diverging: false, invitation: false, semi_automatic: false },
+    stations: { "Титаровка": { tracks: { "3": { coded: false } } } },
 }
 ```
 
@@ -124,7 +124,7 @@ told why in the author's words, `text` (one line, up to 200 letters).
 
 | Word | What it is |
 | --- | --- |
-| `coding` | the codes in the rails (АЛСН) in the zones: `side_tracks` a station's tracks that are not main ones, and the ways onto them (`false`); `diverging` the throat of a route off the straight way, onto another main track or off a side one too (`false`: white from the signal on; the track and the stretch it leads to are coded, and so is a way that turns off over gentle switches alone, 1/18 and flatter); `invitation` a route set by the invitation signal (`false`); `semi_automatic` stretches with the semi-automatic block (`false`: the cab reads the signals there) |
+| `coding` | the codes in the rails (АЛСН) in the zones: `side_tracks` a station's tracks that are not main ones, where train routes come or leave (`true`; with `false` the whole way onto them has none either); `diverging` the throat of a route off the straight way, onto another main track or off a side one too (`false`: white from the signal on; the track and the stretch it leads to are coded, and so is a way that turns off over gentle switches alone, 1/18 and flatter); `invitation` a route set by the invitation signal (`false`); `semi_automatic` stretches with the semi-automatic block (`false`: the cab reads the signals there) |
 | `stations`: `<name>`: `tracks`: `<number>`: `coded` | one track by itself, whatever `side_tracks` says |
 
 **Read strictly.** Anything wrong (a word missing, twice, of another kind, a

@@ -12,10 +12,11 @@
   profile: "cis",
 
   // What is coded, where it depends on the road: careful answers, until those who know the road give theirs. A map's
-  // author has his own in signalling.json5 (docs/signalling-file.md, `coding`). A stretch's automatic block, a
+  // author has their own in signalling.json5 (docs/signalling-file.md, `coding`, and `coded` of one track). A stretch's automatic block, a
   // station's main tracks and the train routes that lead to and from them are always coded; shunting routes never.
   coded: {
-    side_tracks: false,    // a station's tracks that are not main ones, and the whole of a route onto such a track
+    side_tracks: true,     // a station's tracks that are not main ones, where train routes come or leave (testers, 2027-01-01);
+                           // false: none of them, nor the whole of a route onto such a track
     diverging: false,      // the way through a station's throat of a route that leaves the straight way (a dispatcher among
                            // the testers, 2026-12-31: white past the signal, onto another main track and off a side one
                            // too); over gentle switches alone, 1/18 and flatter, it is coded all the same

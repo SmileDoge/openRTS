@@ -792,6 +792,12 @@ group_signals: {
 }
 ```
 
+Since 2027-01-01 an exit or a route signal **named by several tracks** is one
+without the file (`tracks_named`): «Ч18-20» tracks 18 and 20, «Н16-20» 16, 18
+and 20 (Коромыслово of Pavlovsk), once the rule finds two of them. What the
+file says of such a signal stands. A piece of rails with no number between the
+throat's last switch and the mast does not stop the walk.
+
 The map's author says the same of one mast in `signalling.json5`
 ([signalling-file.md](signalling-file.md), `group`): the Inspector's «Групповой»
 and the tracks beside it. That goes over openRTS's file.
@@ -1268,7 +1274,7 @@ it draws; both get the same.
 | of a route onto a track that is not coded | none, the whole way in |
 | of the throat of a route off the straight way, a crossover to another main track or out off a side track too | none (`diverging`); the track or the stretch it leads to is coded. Over gentle switches alone (a side branch of 600 m radius and more, `simulation::switch_speed`) the throat is coded too |
 | a station's main track | towards the signal at its end |
-| another track of a station | none (`side_tracks`, `coded`) |
+| another track of a station where train routes come or leave | the same, towards the signal at its end (`side_tracks`, `coded`; none until 2027-01-01) |
 | switches with no route over them | none |
 | nothing known at the end, or no train route over it at all | not given |
 
@@ -1315,7 +1321,6 @@ Kievskij hod, every station a zone, 30 minutes of traffic each):
 
 | Where | Rails | By the signal ahead | Why |
 |---|---|---|---|
-| a side track, the way onto it and out up to the exit signal | none | the exit signal's | not coded |
 | the throat of a route off the straight way | none | the next signal's | not coded: white past the signal (a dispatcher among the testers, 2026-12-31) |
 | a shunting route, and a track locked in one | none | КЖ | not coded |
 | a block's border without a mast, free ahead | З | Ж | the map's aspect of such a border is `APPROACH_3` in a zone |
@@ -4840,6 +4845,10 @@ shipped).
   name and control arrow, and the words while a change waits),
   «Перегоны: развернуть» brings them back; the choice is kept in the
   windows' layout file, and a consent asked of the station unfolds them.
+  Since 2027-01-01 (testers) the line between the diagram and the cells is
+  dragged: from one row of theirs to all they need, 120 px left to the
+  diagram. A double click gives the height back to the program. Kept as a
+  share of the room (`StretchesShare=` in the same file).
   At 1280×720 folded cells leave the diagram the panel.
 - *Infrastructure hash.* Changes on Uspensk (posts, names, sides),
   Chernyshevsk, Kievskij_hod, Novokuznetsk and Pavlovsk (sides, yard runs,

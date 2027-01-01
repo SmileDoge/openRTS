@@ -91,8 +91,9 @@ std::shared_ptr<sg::Infrastructure> yard(const bool with_groups = true) {
 }
 
 // ... for trains: tracks 1, 2 and 3 of station «О», the exit signal Н123 past their switches, then the stretch.
-// `park`: a route signal it is, and past it tracks 10 and 11 with exits of their own.
-std::shared_ptr<sg::Infrastructure> station(const bool park = false) {
+// `park`: a route signal it is, and past it tracks 10 and 11 with exits of their own. `name`: the signal's, and the
+// file says nothing of it; a shunting signal the other way cuts a piece of rails with no number off before it.
+std::shared_ptr<sg::Infrastructure> station(const bool park = false, const std::string& name = {}) {
     TrackMaker m;
     const auto s1 = m.sw(1200, 0), s2 = m.sw(1300, 5), s3 = m.sw(2000, 0), s4 = m.sw(1900, 5);
     const auto west = m.piece(m.end(0, 0), 0, s1, 0);
@@ -108,7 +109,8 @@ std::shared_ptr<sg::Infrastructure> station(const bool park = false) {
     const auto st = m.station("О");
     using F = sg::SignalFunction;
     m.signal(west, 900, +1, "Н", F::entry);
-    m.signal(park ? between : east, 60, +1, "Н123", park ? F::route : F::exit);
+    m.signal(park ? between : east, 60, +1, name.empty() ? "Н123" : name, park ? F::route : F::exit);
+    if (!name.empty()) m.signal(park ? between : east, 30, -1, "М2", F::shunt);
     m.signal(east, 400, -1, "Ч", F::entry);
     m.signal(east, 2400, +1, "1", F::block);
     m.area(st, west, 900, 1200);
@@ -128,7 +130,7 @@ std::shared_ptr<sg::Infrastructure> station(const bool park = false) {
     check(built.ok(), "the station is built: " + built.error);
     if (!built.ok()) std::exit(1);
     std::vector<std::string> notes;
-    built.infra->set_groups(sg::derive_group_signals({{"О", {{"Н123", {}}}}}, *built.infra, &notes));
+    built.infra->set_groups(sg::derive_group_signals(name.empty() ? sg::GroupFile{{"О", {{"Н123", {}}}}} : sg::GroupFile{}, *built.infra, &notes));
     check(notes.empty(), "nothing is wrong with the station's file: " + (notes.empty() ? std::string() : notes.front()));
     return built.infra;
 }
@@ -328,6 +330,63 @@ void found() {
     if (line->groups.empty()) return;
     const auto text = text_of(*line, line->groups.front());
     check(line->groups.front().ways.size() == 3 && has(text, " t"), "... for trains from three tracks: " + text);
+}
+
+// A signal whose name gives its tracks (Коромыслово's Ч18-20 and Н16-20; testers 2027-01-01).
+void named() {
+    const auto tracks = [](const std::string& name) {
+        std::string text;
+        for (const auto& t : sg::tracks_named(name)) text += (text.empty() ? "" : " ") + t;
+        return text;
+    };
+    same_text(tracks("Ч18-20"), "18 20", "two tracks");
+    same_text(tracks("Н16-20"), "16 18 20", "those between, of the same parity");
+    same_text(tracks("Н16–20"), "16 18 20", "... with a long dash");
+    same_text(tracks("Н5-8"), "5 6 7 8", "ends of both parities");
+    for (const char* name : {"Н", "НI", "Н18", "Н18-", "Н20-18", "Н18-18", "Н1-3А", "18/20", "Ч-20", "Н0-4", "Н1-2000", "Н99999999999-3", ""}) same_text(tracks(name), "", std::string("no tracks: ") + name);
+
+    const auto in = station(false, "Н1-3");
+    const auto mast = in->signal("О:Н1-3");
+    const auto* const g = in->group_of(mast);
+    check(g != nullptr, "the file says nothing, the name does: a group signal");
+    if (!g) return;
+    check(in->at(in->at(mast).behind).kind == sg::SectionKind::track && in->at(in->at(mast).behind).track.empty(), "... with a piece of rails of no number before it");
+    std::string found;
+    for (const auto& w : g->ways) found += (found.empty() ? "" : " ") + in->at(w.track).track;
+    same_text(found, "1 3", "its tracks are those of the name");
+    // What the file says of it stands.
+    const auto one = sg::derive_group_signals({{"О", {{"Н1-3", {"2"}}}}}, *in);
+    check(one.size() == 1 && one.front().ways.size() == 1 && in->at(one.front().ways.front().track).track == "2", "the file's word is over the name's");
+    check(station(false, "Н1-30")->groups.empty() == false && station(false, "Н7-9")->groups.empty(), "a name of tracks that are not there makes none");
+}
+
+// Two routes from one signal: which of them a dispatcher means (testers 2027-01-01).
+void meant() {
+    const auto in = station();
+    const auto start = in->signal("О:Н");
+    std::vector<sg::RouteId> from;
+    for (std::size_t i = 0; i < in->routes.size(); ++i)
+        if (in->routes[i].start == start) from.push_back(static_cast<sg::RouteId>(i));
+    check(from.size() >= 2, "routes from the entry signal: " + std::to_string(from.size()));
+    if (from.size() < 2) return;
+    using P = sg::Phase;
+    const auto meant_of = [&](const std::vector<P>& phases) {
+        sg::State st;
+        for (std::size_t i = 0; i < phases.size(); ++i) {
+            auto& r = st.routes.emplace_back();
+            r.id = static_cast<sg::RouteInstanceId>(i + 1);
+            r.route = from[i % from.size()];
+            r.phase = phases[i];
+        }
+        const auto* r = st.meant_from(*in, start);
+        return r ? static_cast<int>(r->id) : 0;
+    };
+    check(meant_of({P::closed_by_train, P::locked_full}) == 2, "the one that stands, not the one a train has used");
+    check(meant_of({P::closed_by_train, P::waiting}) == 2, "... nor over one that waits");
+    check(meant_of({P::waiting, P::locked_full}) == 2 && meant_of({P::cancelling, P::locked_full}) == 2, "the one that stands first of all");
+    check(meant_of({P::waiting, P::cancelling}) == 2, "then the one being cancelled");
+    check(meant_of({P::beyond, P::closed_by_train}) == 2 && meant_of({P::beyond}) == 1, "a permission past the signal last");
+    check(meant_of({}) == 0, "none");
 }
 
 // --- A move out of a track that has no signal
@@ -792,6 +851,8 @@ void installed(const char* root, const std::string& name) {
 int main(int argc, char** argv) {
     ui::set_ui_language(ui::UiLanguage::russian);
     found();
+    named();
+    meant();
     leaving();
     others();
     orders();
