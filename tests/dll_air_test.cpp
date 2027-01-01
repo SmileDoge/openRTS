@@ -630,6 +630,7 @@ EngExtended ( NumAxles ( 4 ) NumEngines ( 2 EngineAxles ( 2 0 1 ) EngineAxles ( 
             s[2].state = 1;
             r = handles.read(both, s, r);
             check(r.position == 5, "the КПТ to V sets V");
+            check(r.by_controller && r.handle == 1, "the 395's own handle stays in II");
             r = handles.read(both, s, r);
             check(r.position == 5, "V held while neither moves");
             s[3].state = 0;

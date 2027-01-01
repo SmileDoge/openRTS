@@ -1294,7 +1294,7 @@ if(OPENRTS_TEST_ROOT AND TARGET openrts_dllhost32 AND TARGET openrts_train_check
         --dll mdd_EP2D-0002 mdd_EP2D_LP_01 --start on --seconds 110
         --script "${CMAKE_CURRENT_SOURCE_DIR}/data/golden/ep2d_klub_white_after_yellow.script" --klub openrts)
     add_test(NAME openrts.content.klub_ep2d_kzh_standing COMMAND openrts_train_check "${OPENRTS_TEST_ROOT}"
-        --dll mdd_EP2D-0002 mdd_EP2D_LP_01 --start on --seconds 17
+        --dll mdd_EP2D-0002 mdd_EP2D_LP_01 --start on --seconds 19
         --script "${CMAKE_CURRENT_SOURCE_DIR}/data/golden/ep2d_klub_kzh_standing.script" --klub openrts)
     # The ЭП2Д braking by its trailer cars on openRTS's cab brakes: its motor
     # cars keep the electric brake, as under RTS (testers 2026-12-12).

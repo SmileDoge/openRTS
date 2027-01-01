@@ -789,6 +789,35 @@ void sounds() {
     rig.controls.valve = ValvePosition::lap;
     run(1.0f);
     check(heard(all, 129) == 1 && heard(all, 135) == 1, "III: 129, 135");
+    {
+        // The КПТ works the pipe (the ЭП2Д), the 395's own handle left in
+        // II: its feed and its hiss at the charge are heard, V's discharge
+        // is not (Brakes.dll's, measured 2027-01-01). No handle known: silent.
+        for (const bool known : {true, false}) {
+            Rig kpt(5.0f);
+            kpt.controls.charging = 5.1f;
+            kpt.controls.by_controller = true;
+            if (known) kpt.controls.handle = ValvePosition::running;
+            std::vector<std::uint16_t> got;
+            const auto kpt_run = [&](const float seconds, const float rise) {
+                for (float t = 0.0f; t < seconds - 1e-4f; t += dt) {
+                    kpt.air.pipe += rise * dt;
+                    kpt.step();
+                    got.insert(got.end(), kpt.out.sounds.begin(), kpt.out.sounds.end());
+                }
+            };
+            kpt_run(1.0f, 0.0f);
+            kpt.controls.valve = ValvePosition::service;
+            kpt_run(3.0f, -0.3f);
+            check(heard(got, 128) == 0, "the КПТ in V: no 128");
+            kpt.controls.valve = ValvePosition::charge;
+            kpt.air.valve_feed = 0.5f;
+            kpt_run(3.0f, 0.3f);
+            check(heard(got, 124) == 0, "the КПТ in I: no 124");
+            check(heard(got, 126) == (known ? 1 : 0), "the КПТ lets off, the handle in II: 126");
+            check(heard(got, 132) == (known ? 2 : 0) && heard(got, 133) == (known ? 1 : 0), "the handle in II: 132 off as the pipe goes down, back at the charge");
+        }
+    }
     // The pipe vented at the engine with air in it: 130; empty: 131.
     rig.controls.emergency = true;
     run(0.2f);

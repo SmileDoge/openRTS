@@ -360,7 +360,7 @@ std::string klub_why_text(const KlubState& s) {
     case KlubWhy::saut: return "САУТ " + std::to_string(speed);
     case KlubWhy::floor_10: return "не ниже 10";
     case KlubWhy::curve_stop_beyond: return "Ж: торможение к светофору за жёлтым (считается закрытым), остановка через " + std::to_string(metres) + " м";
-    case KlubWhy::kzh_standing: return "КЖ без ЭК на стоянке: 0, пока светофор не откроется или не введён номер пути";
+    case KlubWhy::kzh_standing: return "КЖ без ЭК на стоянке, САУТ включён: 0, пока светофор не откроется или не введён номер пути";
     case KlubWhy::curve_white_after_yellow: return "Б после Ж: торможение к светофору, остановка через " + std::to_string(metres) + " м";
     case KlubWhy::white_after_yellow: return "Б после Ж без ЭК: не выше 60, к концу блок-участка 20 (через " + std::to_string(metres) + " м)";
     }
@@ -418,8 +418,9 @@ void code_states(KlubState& s, const KlubInputs& in, const std::uint32_t aspect,
     if (!s.k282) s.k282_passed = false;
     if (s.k280 && (!s.after_yellow || aspect != 2 || passed(s.k280_target))) s.k280 = false;
     // КЖ without the ЭК: stood, 0 until another code or a track number
-    // entered (the map having it or not).
-    if (aspect != 1 || klub_ek(s)) {
+    // entered (the map having it or not). With the САУТ on alone (testers
+    // 2027-01-01).
+    if (aspect != 1 || klub_ek(s) || !(s.device & d::saut_on)) {
         s.kzh_stand = 0;
     } else if (s.kzh_stand == 0 && v * 3.6f < 0.5f) {
         s.kzh_stand = 1;

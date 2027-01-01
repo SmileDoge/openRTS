@@ -2290,6 +2290,7 @@ CabBrakes BrakeCabControls::read(const formats::EngineDefinition::BrakesLibrary&
     }
     else if (last.position < 0) known = valve_state >= 0 ? position_of(valve, valve_state) : controller_state >= 0 ? position_of(controller, controller_state) : -1;
     if (known >= 0) now.position = known;
+    now.handle = valve_state >= 0 ? position_of(valve, valve_state) : -1;
     if (const int s = state(ids.reducer); s >= 0 && static_cast<std::size_t>(s) < reducer.size() && reducer[static_cast<std::size_t>(s)] > 0.0f) {
         now.charging = reducer[static_cast<std::size_t>(s)];
     }

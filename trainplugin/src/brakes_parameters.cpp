@@ -206,6 +206,7 @@ simulation::CabBrakeControls cab_brake_controls(const BrakesParameters& p, const
             c.valve_resting = going <= now;
         }
         c.by_controller = valve.by_controller && ids.controller >= 0;
+        if (c.by_controller && valve.handle >= 0 && valve.handle <= 6) c.handle = static_cast<simulation::ValvePosition>(valve.handle);
         // The train's DLL takes the handle as IV (var + 32 0x8000, the 2ЭС6).
         if (exchange.before & 0x8000u) c.valve = simulation::ValvePosition::lap_feed;
         // The handle commands the ЭПТ as a 395's controller does, but not a

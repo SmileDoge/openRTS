@@ -292,7 +292,7 @@ struct KlubState {
     // or that signal is passed.
     bool k280 = false;
     float k280_target = -1.0f;
-    // КЖ without the ЭК once the train stood: 1 permitted 0 until the
+    // КЖ without the ЭК once the train stood, the САУТ on: 1 permitted 0 until the
     // signal opens or a track number is entered (KlubWhy::kzh_standing; the
     // ВК's 20 still lets the train on), 2 let go by a track entered, 0 none
     // (any other code, the ЭК). kzh_stand_entries: track_entries then.
@@ -476,7 +476,7 @@ enum class KlubWhy : std::uint8_t {
     floor_10,       // 10 at least
     curve_stop_beyond, // Ж: braking to the signal beyond the yellow one, taken as closed (KlubState::stop_beyond)
     // openRTS's, testers 2026-12-21:
-    kzh_standing,             // КЖ without the ЭК, stood: 0 until the signal opens or a track is entered
+    kzh_standing,             // КЖ without the ЭК, stood with the САУТ on: 0 until the signal opens or a track is entered
     curve_white_after_yellow, // Б after Ж in the ЭК mode: braking to the signal ahead, to stop
     white_after_yellow,       // Б after Ж without the ЭК: 60 at most, 20 towards the end of KLUB_BLUCH
 };

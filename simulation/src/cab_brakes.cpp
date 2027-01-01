@@ -582,18 +582,24 @@ CabBrakeOutput step_cab_brakes(CabBrakeState& s, const CabBrakeControls& c, cons
     // it, II with the pipe up at the charge (0.4 under the pressure named:
     // Brakes.dll's (charge × 10 − 1 − 3) / 10).
     {
-        // Off too when the КПТ takes the position over (a loop running stops).
+        // With the position the КПТ's, by the 395's own handle, as Brakes.dll's
+        // (measured 2027-01-01 on the ЭП2Д: the handle in II, the pipe braked
+        // and let off by the КПТ: 126 and 132 come; they had been silent
+        // there, and the release was not heard at all: testers).
         const bool own = connected && !c.by_controller;
-        sound(0x8, own && at(ValvePosition::running) && air.pipe > c.charging - 0.4f, 132, c.sounds_130);
-        sound(0x10, own && at(ValvePosition::charge) && air.valve_feed > 0.05f, 124, c.sounds_130);
+        const auto stands = [&](const ValvePosition p) { return connected && (c.by_controller ? c.handle && *c.handle == p : at(p)); };
+        sound(0x8, stands(ValvePosition::running) && air.pipe > c.charging - 0.4f, 132, c.sounds_130);
+        sound(0x10, stands(ValvePosition::charge) && air.valve_feed > 0.05f, 124, c.sounds_130);
         // II feeding: while the pipe is being charged (rising, or still
         // short of the charge), not while it only makes up its leaks at the
         // charge (the realistic air's train leaks through the engine's
         // relay all the time: the loud feed went on with the pipe steady,
         // testers on the ЧС7 and the ВЛ80т); there the quiet 132 alone.
         const float rising = (s.sounds & 0x20u) ? 0.003f : 0.01f; // on over 0.01 atm/s, off under 0.003
-        const bool charging = air.pipe < c.charging - 0.4f || s.pipe_rise > rising;
-        sound(0x20, own && at(ValvePosition::running) && air.valve_feed > 0.05f && charging, 126, c.sounds_130);
+        // Worked by the КПТ: only as it rises (braked, it is short of the
+        // charge, and the relay feeds for a moment as the КПТ laps it).
+        const bool charging = (!c.by_controller && air.pipe < c.charging - 0.4f) || s.pipe_rise > rising;
+        sound(0x20, stands(ValvePosition::running) && air.valve_feed > 0.05f && charging, 126, c.sounds_130);
         // V: the УР's discharge, as long as the УР goes down, the valve on
         // the pipe or not (testers 2026-12-10: it is the УР's sound, not the
         // pipe's; it stopped as the pipe emptied); САУТ's venting by the pipe.

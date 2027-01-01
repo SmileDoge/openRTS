@@ -53,10 +53,12 @@ struct Rig {
     bool cars_ahead = false;
     RailCode rail;           // openRTS's code in the rails (not given: by the signals)
     KlubInputs::ElectronicMap ek; // openRTS's map's answer (not given: Brakes.dll's way)
+    bool saut = false; // the САУТ switched on
     std::vector<std::uint16_t> sounds;
     // One step; the signals and the next post come closer as it runs.
     void step(const std::vector<KlubPress>& keys = {}, const bool rb = false) {
         KlubInputs in;
+        in.saut = saut;
         in.dt = dt;
         in.speed = speed;
         in.signals = signals;
@@ -1592,13 +1594,14 @@ void test_k1_counted() {
 // КЖ without the ЭК (testers 2026-12-21): the train stood, permitted 0 until
 // the signal opens or a track number is entered; on the move as before (60,
 // 20 towards the end of KLUB_BLUCH). Once stood it holds, the train moving
-// or not; the ВК's 20 still lets it on.
+// or not; the ВК's 20 still lets it on. All of it with the САУТ on alone (2027-01-01).
 void test_kzh_standing_without_ek() {
     const auto why = [](const Rig& rig) { return static_cast<KlubWhy>(rig.state.why); };
     const auto permitted = [](const Rig& rig) { return " (permitted " + std::to_string(rig.state.permitted) + ")"; };
     const KlubSignal kzh{.distance = 500.0f, .aspect = {1, 0, 0, 0}, .flags = 1};
     {
         Rig rig;
+        rig.saut = true;
         rig.signals = {kzh};
         rig.run(6.0f);
         check(rig.state.signal.aspect[0] == 1 && rig.state.permitted == 0.0f && why(rig) == KlubWhy::kzh_standing,
@@ -1614,6 +1617,7 @@ void test_kzh_standing_without_ek() {
     {
         // On the move: 60, as before; stopping: 0.
         Rig rig;
+        rig.saut = true;
         rig.speed = 10.0f;
         rig.signals = {KlubSignal{.distance = 3000.0f, .aspect = {1, 0, 0, 0}, .flags = 1}};
         rig.run(6.0f);
@@ -1625,6 +1629,7 @@ void test_kzh_standing_without_ek() {
     {
         // A track entered the map has: the ЭК's curve to the signal (500 m: 40).
         Rig rig;
+        rig.saut = true;
         rig.signals = {kzh};
         rig.run(6.0f);
         rig.track(1);
@@ -1632,6 +1637,7 @@ void test_kzh_standing_without_ek() {
         check(klub_ek(rig.state) && near(rig.state.permitted, 40.0, 0.1), "a track entered: the ЭК's curve, 40" + permitted(rig));
         // One the map has nothing for: let go all the same, КЖ's 60.
         Rig off;
+        off.saut = true;
         off.signals = {kzh};
         off.ek = {.given = true, .matched = false};
         off.run(6.0f);
@@ -1643,6 +1649,7 @@ void test_kzh_standing_without_ek() {
     {
         // The ВК standing: 20.
         Rig rig;
+        rig.saut = true;
         rig.signals = {kzh};
         rig.run(6.0f);
         rig.press(KlubKey::vk);
@@ -1653,10 +1660,24 @@ void test_kzh_standing_without_ek() {
         // Brakes.dll's rules: 60.
         klub_real_rules() = false;
         Rig rig;
+        rig.saut = true;
         rig.signals = {kzh};
         rig.run(6.0f);
         check(near(rig.state.permitted, 60.0), "Brakes.dll's rules: 60 standing" + permitted(rig));
         klub_real_rules() = true;
+    }
+    {
+        // The САУТ off: КЖ's 60 standing too; switched on there 0, off again 60.
+        Rig rig;
+        rig.signals = {kzh};
+        rig.run(6.0f);
+        check(near(rig.state.permitted, 60.0) && why(rig) == KlubWhy::red_yellow, "the САУТ off, standing: 60" + permitted(rig));
+        rig.saut = true;
+        rig.run(0.2f);
+        check(rig.state.permitted == 0.0f, "the САУТ switched on: 0" + permitted(rig));
+        rig.saut = false;
+        rig.run(0.2f);
+        check(near(rig.state.permitted, 60.0), "and off: 60" + permitted(rig));
     }
 }
 

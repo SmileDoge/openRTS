@@ -299,7 +299,11 @@ scenarios run with Brakes.dll and with openRTS side by side
    ЭР9Т from cold, the cocks and the 367 shut, sounded them; RTS's does
    not). Since 2026-12-23 by its ЭВР's working chamber where it has one:
    the cylinder let off by the ОТ button no longer silences them (testers,
-   the ЭП2К).
+   the ЭП2К). Since 2027-01-01, while the КПТ works the pipe (the ЭП2Д),
+   the feed and the quiet hiss at the charge go by where the valve's own
+   handle stands, as Brakes.dll's (measured): it is in II, and a release by
+   the КПТ is heard (testers: only the handle's click was). V's discharge
+   by the КПТ is silent in both.
 2. **ТСКБМ** (done 2026-11-20): with "КЛУБ: openRTS" ТСКБМ is openRTS's
    too, part of the КЛУБ's step: its timer for the screens and the train's
    DLLs, its display and lamps (`TSKBM_DISP`, `PIT`, `L1` .. `L3`, L2's
@@ -690,7 +694,7 @@ Their recordings (the approach to a signal, К282) are not posted yet.
 | К282: on Ж the driver tells the КЛУБ the signal after the yellow one is open, no stop curve to it | not in Brakes.dll. openRTS's since 2026-12-21 (`KlubState::k282`, docs/train.md) |
 | The КЛУБ does not see past its target: on Ж the signal beyond the yellow one is closed for it, whatever it shows | Brakes.dll brakes to the yellow alone. openRTS's since 2026-12-21 in the ЭК mode (`KlubState::stop_beyond`; 2026-12-17 to 2026-12-21 it looked at that signal's real aspect) |
 | Б after Ж: a stop curve to the signal ahead, open or not; without the ЭК 60, 20 towards the block's end, as at КЖ. К280 or the КЛУБ keypad's ОТПР lifts it; the САУТ block's ОТПР is САУТ's alone | Б's 40 (its start speed). openRTS's since 2026-12-21 (`KlubState::after_yellow`, `KlubState::k280`, `KlubKey::departure`) |
-| КЖ without the ЭК, the train stood: 0 until the signal opens or a track number is entered | 60, 20 towards the block's end. openRTS's since 2026-12-21 (`KlubState::kzh_stand`) |
+| КЖ without the ЭК, the train stood with the САУТ on: 0 until the signal opens or a track number is entered | 60, 20 towards the block's end. openRTS's since 2026-12-21 (`KlubState::kzh_stand`) |
 | The target speed by a signal only once its code is received: a yellow ahead gives no 60 before the Ж | the target is the signal's at once, only the aspect waits for `ALSN_DELAY`. openRTS's since 2026-12-28 (`KlubState::accepted_speed`, docs/train.md) |
 | The track's sign (ПР, НП) entered wrong: the signal the other way of the entered track (Н3 for an even train onto 3) till the КЛУБ puts the sign right, 5-7 s | the sign changes nothing. openRTS's since 2026-12-28 (`ElectronicMap::other_way`, "The track entered" below) |
 | The ЭПК's whistle started by an overspeed ends by itself once the speed is not above the permitted one, no РБ | only the РБ ends it, and not while over. openRTS's since 2026-12-28 (`KlubState::overspeed_request`, docs/train.md) |

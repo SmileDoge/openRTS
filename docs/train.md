@@ -1847,8 +1847,9 @@ Brakes.dll's does, set against it run by run:
   taken, and as before it is САУТ's ОТПР too (its curve to 0); the САУТ
   block's ОТПР (`SAUT_OTPID`) is САУТ's alone and enters no К280
   (`KlubKey::departure`, `KlubState::k280`).
-- **КЖ without the ЭК at a stand** (2026-12-21, testers): once the train
-  has stood at КЖ without the ЭК the permitted speed is 0 until the
+- **КЖ without the ЭК at a stand** (2026-12-21, testers): with the САУТ
+  switched on (since 2027-01-01 with it alone; without it КЖ's 60 as on the
+  move), once the train has stood at КЖ without the ЭК the permitted speed is 0 until the
   signal opens (another code) or a track number is entered (one the map
   has: the ЭК's curve to the signal; one it has not: КЖ's 60 again). It
   holds if the train moves off without it (a violation). On the move,
