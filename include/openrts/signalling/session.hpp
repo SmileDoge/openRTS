@@ -118,7 +118,8 @@ struct PreviewAnswer {
 // --- The train graph (ГИД): what a train did, as it happened
 
 struct GraphEvent {
-    enum class Kind : std::uint8_t { appeared, arrived, departed, passed, left };
+    // The last three are a dispatcher's operations with a train, never the server's own events (level 15).
+    enum class Kind : std::uint8_t { appeared, arrived, departed, passed, left, formed, broken_up, reindexed };
     Kind kind = Kind::passed;
     Tick tick = 0;
     TrainId train = TrainId::none;
@@ -129,6 +130,20 @@ struct GraphEvent {
     std::string track;                   // the station track's number
     std::int64_t at_mm = 0;              // along the line
     std::uint64_t hand = 0;              // put by hand: its GraphMark's id (graph_marks.hpp, with_hand_marks); the server's own events are automatic
+    bool on_stretch = false;             // it was on a stretch then, not within a station (none told: a server of 0.82.1 or older, or a hand mark)
+};
+
+// A train's index: the station it was formed at, the consist's number there
+// (as many as three figures), the station it goes to. A station is as the
+// dispatcher wrote it, its ЕСР code beside it where the map's author has
+// given one. What is not known is empty.
+struct TrainIndex {
+    std::string from, from_code;
+    std::string number;
+    std::string to, to_code;
+    // The station of formation alone is no index.
+    [[nodiscard]] bool empty() const noexcept { return number.empty() && to.empty(); }
+    friend bool operator==(const TrainIndex&, const TrainIndex&) = default;
 };
 
 // A mark on the graph. Written by itself or by any dispatcher:
@@ -156,7 +171,11 @@ struct GraphEvent {
 //               `text`.
 // Put by a ДСП for his station or by a ДНЦ (level 5):
 //   hand        a train's arrival, departure or passing (`event`) at
-//               `station` at `tick`, where the automatic one did not come.
+//               `station` at `tick`, where the automatic one did not come;
+//               from level 15 what no automaton sees as well: it is formed
+//               and broken up there (its thread's beginning and end,
+//               graph_marks.hpp), its index is changed. `index` is the one it
+//               has from then on, `was` the one it had before a change.
 // All of them are the graph's: they close no track, change nothing in the
 // interlocking and are no part of a recording.
 // A mark comes again whole when it changes; `removed`: it is taken off. A
@@ -188,6 +207,7 @@ struct GraphMark {
     std::int64_t to_mm = 0;
     std::uint32_t speed_kmh = 0;
     GraphEvent::Kind event = GraphEvent::Kind::passed;
+    TrainIndex index, was; // level 15
     friend bool operator==(const GraphMark&, const GraphMark&) = default;
 };
 inline constexpr std::size_t graph_mark_text_limit = 200; // characters (code points, not bytes: Russian words take two each) of a text mark's words
@@ -316,7 +336,7 @@ public:
     virtual void voice(const VoiceAction& action) = 0;
     // A document to a train's driver; it comes back with its number and then with each new status.
     virtual void send_document(Document document) = 0;
-    // A mark for the graph (its id 0), one ended (its id) or taken off (its id, `removed`); it comes back as a GraphMark.
+    // A mark for the graph (its id 0), one ended or changed (its id) or taken off (its id, `removed`); it comes back as a GraphMark.
     virtual void mark(GraphMark mark) = 0;
 
     // What has come since the last call, in order.
@@ -358,7 +378,9 @@ public:
 //      console offers such a route and is refused; a banned signal is blocked there;
 //   14 the hump yards: the ДСПГ's seat (Role::hump), a hump signal's lights (SignalState::hump), the hump's state
 //      and its reasons; what a hump does beside the interlocking (hump.hpp), sent to its own console. An older
-//      console has the hump signal closed and the ДСПГ's routes as the ДСП's.
+//      console has the hump signal closed and the ДСПГ's routes as the ДСП's;
+//   15 the operations with a train (GraphEvent: formed, broken_up, reindexed) and its index. Not sent to an older
+//      console: its graph has the other marks, and each train's thread as its own rule has it. Nothing of the state.
 // To a console of an older level the server writes the nearest of what that
 // console knows, in the state, in its changes and in the hash it checks its
 // copy against: such a console works as it did, without the new words. (A
@@ -366,7 +388,7 @@ public:
 // again without end.) A new word of the wire raises the level. A server says
 // its own in its answer to a seat (Hello::level): of an older one a console
 // asks nothing it has no words for.
-inline constexpr int console_level = 14;
+inline constexpr int console_level = 15;
 // The level the state's words are all known from (the aspects of levels 2 and
 // 7, a route's source of level 4, the compound routes of level 6, the level
 // crossings of level 9, the trap switches' time of level 10, the semi-automatic

@@ -59,7 +59,8 @@ std::vector<ScheduleRow> schedule_rows(const Infrastructure& in, const std::span
     std::vector<Done> done;
     const auto seconds = [](const Tick tick) { return static_cast<std::int64_t>(tick / ticks_per_second); };
     for (const auto* e : own) {
-        if (e->station == StationId::none || e->kind == K::left) continue;
+        // (Formed, it is there as one that has appeared; the other operations are no part of a schedule.)
+        if (e->station == StationId::none || e->kind == K::left || e->kind == K::broken_up || e->kind == K::reindexed) continue;
         // The same visit: the last row is this station's and the train has not left it yet; or it has
         // passed the station's axis and then stopped on its track (a stop the plan has not: before a
         // closed exit signal), which is an arrival, not a passing.
@@ -83,6 +84,9 @@ std::vector<ScheduleRow> schedule_rows(const Infrastructure& in, const std::span
             row.passed = row.arrival_s < 0;
             break;
         case K::appeared:
+        case K::formed:
+        case K::broken_up:
+        case K::reindexed:
         case K::left: break;
         }
     }

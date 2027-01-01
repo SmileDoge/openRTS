@@ -18,6 +18,7 @@
 //     that is the same with them and without.
 
 #include <openrts/signalling/graph_marks.hpp>
+#include <openrts/signalling/graph_threads.hpp>
 #include <openrts/signalling/canonical.hpp>
 #include <openrts/signalling/sim/local_session.hpp>
 #include <openrts/signalling/sim/recording.hpp>
@@ -466,6 +467,15 @@ void test_outside(const std::shared_ptr<const sim::Line>& line) {
     check(count(K::passed, sosnovka) == 0, "a station where the train stopped is not passed");
     check(count(K::passed, berezovo) == 1, "a station run through is passed");
     check(count(K::passed, StationId::none) >= 1, "a block signal passed on the stretch is a point of it");
+    {
+        // Out of Сосновка: the stretch entered is a point of it, after the departure.
+        const auto out = std::find_if(events.begin(), events.end(), [&](const GraphEvent& e) { return e.kind == K::departed && e.station == sosnovka; });
+        check(out != events.end() && out + 1 != events.end() && (out + 1)->kind == K::passed && (out + 1)->station == StationId::none && (out + 1)->on_stretch && !out->on_stretch,
+              "a stretch entered from a station is a point of it, and says that the train is on a stretch");
+        check(events.front().on_stretch, "a train that has appeared on a stretch says so too");
+        const auto threads = graph_threads(in, simulator.world().state(), events);
+        check(std::all_of(threads.events.begin(), threads.events.end(), [](const ThreadPart p) { return p == ThreadPart::running; }), "it came from a stretch: all it did is on its thread");
+    }
     check(count(K::arrived, berezovo) == 0, "no arrival where it did not stand");
     // It is gone.
     step(0, false, 2, false);
@@ -710,7 +720,7 @@ void test_works(const std::shared_ptr<const sim::Line>& line) {
     net.come(11, "Иванов", dsp);
     net.come(12, "Петров", dnc);
     net.come(13, "Старый", old_seat, wire::join_text(4)); // a console of the builds before
-    check(net.seats[11].server_level == console_level && console_level == 14, "the server says its level");
+    check(net.seats[11].server_level == console_level && console_level == 15, "the server says its level");
     net.run(60 * tps);
     const Tick now = net.room.simulator().tick();
 
@@ -1100,6 +1110,244 @@ void test_hand_rules(const std::shared_ptr<const sim::Line>& line) {
     check(!ask_mark(book, m, dnc, {}, StationId::none).refused.empty(), "nor a train nobody has seen");
 }
 
+// Which of a train's events its thread has (graph_threads.hpp).
+void test_threads(const std::shared_ptr<const sim::Line>& line) {
+    const auto& in = *line->infra;
+    const auto a = in.station("Сосновка"), b = in.station("Берёзово");
+    using K = GraphEvent::Kind;
+    const State nobody;
+    const auto event = [](const K kind, const StationId station, const Tick tick, const bool hand = false) {
+        GraphEvent e;
+        e.kind = kind;
+        e.tick = tick;
+        e.train = static_cast<TrainId>(5);
+        e.number = "9901";
+        e.train_kind = 4;
+        e.station = station;
+        e.hand = hand ? tick : 0;
+        e.on_stretch = station == StationId::none;
+        return e;
+    };
+    const auto parts = [&](const std::vector<GraphEvent>& events, const State& state) {
+        std::string text;
+        for (const auto p : graph_threads(in, state, events).events) text += p == ThreadPart::none ? '-' : p == ThreadPart::formed ? 'f' : 'r';
+        return text;
+    };
+    const auto none = StationId::none;
+    std::vector<GraphEvent> events{event(K::appeared, a, 1), event(K::arrived, a, 2), event(K::departed, a, 3), event(K::arrived, a, 4), event(K::departed, a, 5)};
+    check(parts(events, nobody) == "-----", "a shunting unit that works within its station has no thread: " + parts(events, nobody));
+    // In a throat it stands at no station's track, and it is no stretch either.
+    auto throat = event(K::arrived, none, 6);
+    throat.on_stretch = false;
+    events.push_back(throat);
+    check(parts(events, nobody) == "------", "nor by a stop in the station's throat");
+    events.back() = event(K::passed, none, 6);
+    check(parts(events, nobody) == "----rr", "gone out to a stretch it has one, from its departure on and not from the stand before: " + parts(events, nobody));
+    // The same of a server of 0.82.1 or older, whose events do not say where a stretch begins.
+    events.back() = event(K::arrived, b, 7);
+    check(parts(events, nobody) == "----rr", "come to another station it was on a stretch");
+    events.pop_back();
+    State state;
+    for (std::size_t i = 0; i < in.sections.size(); ++i)
+        if (in.sections[i].stretch != StretchId::none && state.trains.empty()) {
+            TrainMark mark;
+            mark.id = static_cast<TrainId>(5);
+            mark.sections = {static_cast<SectionId>(i)};
+            state.trains.push_back(mark);
+        }
+    check(parts(events, state) == "----r" && graph_threads(in, state, events).now.at(static_cast<TrainId>(5)) == ThreadPart::running, "on a stretch now, with no event of it yet");
+    // Come from a stretch: to the end, its shunting at the station where it stands too.
+    events = {event(K::appeared, none, 1), event(K::arrived, a, 2), event(K::departed, a, 3), event(K::arrived, a, 4)};
+    check(parts(events, nobody) == "rrrr", "come from a stretch it stays on the graph");
+    // Formed: from then on, its station's own affair until it sets out.
+    events = {event(K::appeared, a, 1), event(K::formed, a, 2, true), event(K::departed, a, 3), event(K::arrived, a, 4), event(K::departed, a, 5), event(K::passed, none, 6), event(K::arrived, b, 7)};
+    check(parts(events, nobody) == "-fffrrr", "formed it has its thread from that moment, and from the departure it is a train on its way: " + parts(events, nobody));
+    // Broken up: a shunting consist again, until it is formed anew or goes out.
+    events.push_back(event(K::broken_up, b, 8, true));
+    events.push_back(event(K::departed, b, 9));
+    events.push_back(event(K::arrived, b, 10));
+    check(parts(events, nobody) == "-fffrrrr--" && graph_threads(in, nobody, events).now.at(static_cast<TrainId>(5)) == ThreadPart::none, "broken up it has none from then on");
+    auto again = events;
+    again.push_back(event(K::formed, b, 11, true));
+    check(parts(again, nobody) == "-fffrrrr--f", "until it is formed again");
+    events.push_back(event(K::departed, b, 11));
+    events.push_back(event(K::passed, none, 12));
+    check(parts(events, nobody) == "-fffrrrr--rr", "or goes out to a stretch");
+    // Off the line's track and back: formed still.
+    events = {event(K::formed, a, 2, true), event(K::left, a, 3), event(K::appeared, a, 4)};
+    check(parts(events, nobody) == "fff", "off the line's track and back it is formed still");
+    // A dispatcher's own arrival is a train's, not a shunting move.
+    events = {event(K::appeared, a, 1), event(K::arrived, a, 2, true), event(K::departed, a, 3)};
+    check(parts(events, nobody) == "-rr", "a mark by hand of a stop is of a train on its way");
+}
+
+// The operations no automaton sees: a train formed, broken up, its index changed (graph_marks.hpp).
+void test_operations(const std::shared_ptr<const sim::Line>& line) {
+    const auto& in = *line->infra;
+    const auto a = in.station("Сосновка"), b = in.station("Берёзово"), c = in.station("Липовая");
+    using K = GraphEvent::Kind;
+    const auto event = [&](const K kind, const StationId station, const Tick tick) {
+        GraphEvent e;
+        e.kind = kind;
+        e.tick = tick;
+        e.train = static_cast<TrainId>(5);
+        e.number = "9901";
+        e.train_kind = 3;
+        e.station = station;
+        e.on_stretch = station == StationId::none;
+        return e;
+    };
+    State state;
+    state.tick = 10000;
+    std::vector<GraphMark> marks;
+    // A shunting unit: it works at Берёзово, goes out to Липовая later.
+    std::vector<GraphEvent> events{event(K::appeared, b, 100), event(K::arrived, b, 130)};
+    const GraphBook book{in, state, marks, events, 43200, [](const std::string& station) { return station == "Берёзово" ? std::string("20050") : std::string(); }};
+    const Actor dsp{4, 0, Role::dsp, {b}}, other{5, 0, Role::dsp, {c}}, dnc{9, 0, Role::dnc, {}}, server{0, 0, Role::server, {}}, hump{6, 0, Role::hump, {b}};
+    std::uint64_t next = 1;
+    const auto put = [&](const K kind, const StationId station, const Tick tick, const TrainIndex& index, const Actor& who, const StationId seat, const std::uint64_t id = 0) {
+        GraphMark m;
+        m.id = id;
+        m.kind = GraphMark::Kind::hand;
+        m.train = static_cast<TrainId>(5);
+        m.station = station;
+        m.event = kind;
+        m.tick = tick;
+        m.index = index;
+        auto answer = ask_mark(book, m, who, "Иванов", seat);
+        for (auto& w : answer.written) {
+            if (w.id == 0) w.id = next++;
+            const auto it = std::find_if(marks.begin(), marks.end(), [&](const GraphMark& o) { return o.id == w.id; });
+            if (it != marks.end()) *it = w;
+            else marks.push_back(w);
+        }
+        return answer;
+    };
+    const auto refused = [&](const K kind, const StationId station, const Tick tick, const Actor& who, const StationId seat, const TrainIndex& index = {}) {
+        const auto before = marks;
+        return !put(kind, station, tick, index, who, seat).refused.empty() && marks == before;
+    };
+    const auto index_now = [&] { return index_text(train_index(with_hand_marks(events, marks), marks, static_cast<TrainId>(5))); };
+    // Who: the station's ДСП, its ДНЦ, the server.
+    for (const auto kind : {K::formed, K::broken_up, K::reindexed}) {
+        const TrainIndex some{.from = "А", .number = "1", .to = "Б"};
+        check(refused(kind, b, 200, other, c, some) && refused(kind, b, 200, hump, b, some), "neither another station's ДСП nor the ДСПГ writes an operation");
+        check(ask_mark(book, [&] {
+                  GraphMark m;
+                  m.kind = GraphMark::Kind::hand;
+                  m.train = static_cast<TrainId>(5);
+                  m.station = b;
+                  m.event = kind;
+                  m.tick = 200;
+                  m.index = some;
+                  return m;
+              }(), server, {}, StationId::none).refused.empty(), "the server does");
+    }
+    check(refused(K::arrived, b, 200, dsp, b), "a shunting unit neither arrives nor departs on the graph");
+    check(refused(K::formed, b, 20000, dsp, b) && refused(K::formed, b, 50, dsp, b) && refused(K::formed, a, 200, dnc, StationId::none),
+          "not of the time to come, not before it was there, not where it was not");
+    check(refused(K::formed, b, 200, dsp, b, {.number = "1234", .to = "Липовая"}) && refused(K::formed, b, 200, dsp, b, {.number = "4а", .to = "Липовая"}), "a consist's number is up to three figures");
+    auto got = put(K::formed, b, 200, {.from = "не отсюда", .number = "45", .to = "  Липовая "}, dsp, b);
+    check(got.refused.empty() && marks.size() == 1 && marks[0].index.from == "Берёзово" && marks[0].index.from_code == "20050" && marks[0].index.to == "Липовая" && marks[0].index.to_code.empty(),
+          "formed where it stands, whatever is asked; its stations with the codes the map's author gives: " + got.refused);
+    check(index_now() == "20050 - 045 - Липовая", "its index: " + index_now());
+    check(got.journal.size() == 1 && got.journal[0].station == b && got.journal[0].text.find("Липовая") != std::string::npos, "a line of the station's journal, with the index");
+    check(graph_threads(in, state, with_hand_marks(events, marks)).now.at(static_cast<TrainId>(5)) == ThreadPart::formed, "the unit has its thread from then on");
+    got = put(K::formed, b, 190, {.number = "46", .to = "Липовая"}, dnc, StationId::none);
+    check(got.refused.empty() && marks.size() == 1 && marks[0].tick == 190 && marks[0].index.number == "46" && got.journal.size() == 1, "written again in the same stay it is the same mark changed");
+    check(refused(K::reindexed, b, 300, dsp, b, {}) && refused(K::reindexed, b, 300, dsp, b, {.from = "Берёзово", .number = "46", .to = "Липовая"}), "an index is changed for another one");
+    got = put(K::reindexed, b, 300, {.from = "Берёзово", .number = "47", .to = "Кедровая"}, dsp, b);
+    check(got.refused.empty() && marks.size() == 2 && index_text(marks[1].was) == "20050 - 046 - Липовая" && index_now() == "20050 - 047 - Кедровая", "the former index stays with the operation: " + index_now());
+    check(put(K::reindexed, b, 400, {.from = "Берёзово", .number = "48", .to = "Кедровая"}, dsp, b).refused.empty() && marks.size() == 3, "an index changes as often as it does");
+    got = put(K::reindexed, b, 410, {.from = "Берёзово", .number = "49", .to = "Кедровая"}, dsp, b, 3);
+    check(got.refused.empty() && marks.size() == 3 && marks[2].index.number == "49" && marks[2].tick == 410 && index_text(marks[2].was) == "20050 - 047 - Кедровая", "one that stands is changed by its number");
+    check(!put(K::reindexed, b, 410, {.number = "50"}, other, c, 3).refused.empty() && !put(K::reindexed, b, 410, {.number = "50"}, dsp, b, 77).refused.empty(), "not by another, nor one taken off");
+    // Out to the stretch, to Липовая.
+    events.insert(events.end(), {event(K::departed, b, 1000), event(K::passed, StationId::none, 1100), event(K::arrived, c, 3000)});
+    check(refused(K::broken_up, b, 1200, dsp, b) && refused(K::broken_up, c, 1200, dnc, StationId::none), "on a stretch it is at no station");
+    check(refused(K::formed, c, 3100, dnc, StationId::none), "formed already it is not formed once more");
+    check(put(K::broken_up, c, 3100, {}, other, c).refused.empty() && index_text(marks.back().was) == "20050 - 049 - Кедровая", "broken up at the station it came to, with the index it had");
+    check(index_now() == "20050 - 049 - Кедровая", "a train broken up keeps its index on its card");
+    events.push_back(event(K::departed, c, 3500));
+    check(index_now().empty(), "until that consist does something else");
+    check(put(K::broken_up, c, 3200, {}, dnc, StationId::none).refused.empty() && marks.back().event == K::broken_up && marks.size() == 4, "written again it is the same mark");
+    events.push_back(event(K::arrived, c, 3600));
+    check(put(K::formed, c, 4000, {}, other, c).refused.empty() && marks.size() == 5 && index_now().empty(), "formed anew, with no index given there is none");
+    // Of one moment: formed before it departs, broken up after it arrives.
+    marks.resize(1);
+    marks[0].tick = 1000;
+    GraphMark last = marks[0];
+    last.id = 9;
+    last.event = K::broken_up;
+    last.station = c;
+    last.tick = 3000;
+    marks.push_back(last);
+    std::string order;
+    for (const auto& e : with_hand_marks(events, marks)) order += std::to_string(static_cast<int>(e.kind)) + (e.hand != 0 ? "h" : "");
+    check(order == "015h2316h21", "the order of one moment: " + order);
+    check(index_text({.from = "А", .from_code = "18200", .number = "7", .to = "Б", .to_code = "19000"}) == "18200-007-19000" && index_text({.from = "А"}).empty() &&
+              index_text({.to = "Б"}) == "\xE2\x80\x94 - \xE2\x80\x94 - Б",
+          "an index in one line: its codes alone, what is missing a dash, no index no text");
+}
+
+// The same over a wire: this program's consoles have the operations, one of 0.82.1 the other marks alone.
+void test_operations_room(const std::shared_ptr<const sim::Line>& line) {
+    Net net(line);
+    const auto& in = net.in();
+    const auto berezovo = in.station("Берёзово");
+    net.room.simulator().set_station_codes([](const std::string& station) { return station == "Берёзово" ? std::string("20050") : std::string(); });
+    wire::SeatAsk dsp, dnc, old_seat;
+    dsp.station = berezovo;
+    dnc.role = Role::dnc;
+    dnc.sections = {line->name};
+    old_seat.station = in.station("Липовая");
+    net.come(11, "Иванов", dsp);
+    net.come(12, "Петров", dnc);
+    net.come(13, "Старый", old_seat, wire::join_text(14));
+    net.run(20 * tps);
+    // The trainer's shunting unit stands at a station from the start.
+    const TrainMark* unit = nullptr;
+    for (const auto& t : net.room.simulator().world().state().trains)
+        if (t.kind == 3 && !t.sections.empty() && in.at(t.sections.front()).station != StationId::none) unit = &t;
+    check(unit != nullptr, "the trainer's line has a shunting unit at a station");
+    if (!unit) return;
+    GraphMark ask;
+    ask.kind = GraphMark::Kind::hand;
+    ask.train = unit->id;
+    ask.station = in.at(unit->sections.front()).station;
+    ask.event = GraphEvent::Kind::formed;
+    ask.tick = net.room.simulator().tick();
+    ask.index = {.number = "12", .to = "Берёзово"};
+    net.mark(12, ask);
+    const auto* formed = net.seats[11].marks.of(GraphMark::Kind::hand);
+    check(formed && formed->event == GraphEvent::Kind::formed && formed->index.number == "12" && formed->index.to_code == "20050" && formed->index.from == in.at(ask.station).name,
+          "formed by the ДНЦ: every console of this level has it, with the index");
+    check(net.seats[13].marks.of(GraphMark::Kind::hand) == nullptr, "a console of level 14 is not sent what it has no word for");
+    ask.event = GraphEvent::Kind::departed;
+    ask.index = {};
+    ask.tick = net.room.simulator().tick();
+    net.mark(12, ask);
+    const auto* departed = net.seats[13].marks.of(GraphMark::Kind::hand);
+    check(departed && departed->event == GraphEvent::Kind::departed, "the marks it knows come to it as they did");
+    net.run(5);
+    check(std::any_of(net.seats[13].journal.begin(), net.seats[13].journal.end(), [](const JournalEntry& e) { return e.text.find("012") != std::string::npos; }) ||
+              std::any_of(net.seats[11].journal.begin(), net.seats[11].journal.end(), [](const JournalEntry& e) { return e.text.find("012") != std::string::npos; }) ||
+              std::any_of(net.seats[12].journal.begin(), net.seats[12].journal.end(), [](const JournalEntry& e) { return e.text.find("012") != std::string::npos; }),
+          "the journal has the forming with its index");
+    // One who comes later: the operations that stand.
+    net.come(14, "Новый", [&] {
+        wire::SeatAsk ask_seat;
+        ask_seat.station = in.station("Кедровая");
+        return ask_seat;
+    }());
+    check(net.seats[14].marks.count(GraphMark::Kind::hand) == 2, "one who comes later has them all");
+    wire::Type type{};
+    std::string text;
+    Message back;
+    Message whole = *formed;
+    check(wire::encode(whole, in, type, text) && wire::decode(type, text, in, back).empty() && *std::get_if<GraphMark>(&back) == *formed, "an operation comes over the wire whole");
+}
+
 // The same through a room, with the trainer's trains; and a recording is the same with every mark and without.
 void test_hand_marks(const std::shared_ptr<const sim::Line>& line) {
     Net net(line), bare(line);
@@ -1181,6 +1429,9 @@ int main(int argc, char** argv) {
     test_warnings_ahead(loaded.line);
     test_hand_rules(loaded.line);
     test_hand_marks(loaded.line);
+    test_threads(loaded.line);
+    test_operations(loaded.line);
+    test_operations_room(loaded.line);
     if (failures != 0) {
         std::fprintf(stderr, "%d failed\n", failures);
         return 1;

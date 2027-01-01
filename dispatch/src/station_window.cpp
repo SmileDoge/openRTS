@@ -47,7 +47,7 @@ void settings_line(ImGuiContext*, ImGuiSettingsHandler*, void*, const char* line
         stretches_share = share > 0.0f && share < 1.0f ? share : 0.0f;
     }
     auto& p = panels();
-    for (const auto& [key, shown] : {std::pair<std::string_view, bool*>{"LineTrains=", &p.line_trains}, {"LineJournal=", &p.line_journal}, {"Journal=", &p.journal}, {"Legend=", &p.legend}, {"GraphMini=", &p.mini}})
+    for (const auto& [key, shown] : {std::pair<std::string_view, bool*>{"LineTrains=", &p.line_trains}, {"LineJournal=", &p.line_journal}, {"Journal=", &p.journal}, {"Legend=", &p.legend}, {"GraphMini=", &p.mini}, {"GraphOperations=", &p.operations}})
         if (text.starts_with(key)) *shown = text.substr(key.size()) != "0";
     if (text.starts_with("GraphMini=")) p.mini_placed = true;
 }
@@ -59,6 +59,7 @@ void settings_write(ImGuiContext*, ImGuiSettingsHandler* handler, ImGuiTextBuffe
     if (stretches_share > 0.0f) out->appendf("StretchesShare=%.3f\n", stretches_share);
     // Not before it has its place: a seat that never opened the graph keeps none.
     if (p.mini_placed || !p.mini) out->appendf("GraphMini=%d\n", p.mini ? 1 : 0);
+    if (p.operations) out->append("GraphOperations=1\n");
     out->append("\n");
 }
 

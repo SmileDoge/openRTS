@@ -7,6 +7,8 @@
 
 #include <openrts/signalling/graph_marks.hpp>
 
+#include <openrts/signalling/graph_threads.hpp>
+#include <openrts/signalling/train_papers.hpp>
 #include <openrts/ui/text.hpp>
 
 #include <algorithm>
@@ -99,7 +101,12 @@ constexpr std::int64_t pk_mm = 100'000;
                    time_span(mark, start_s).c_str());
         break;
     case Kind::hand:
-        return trf("%s of train %s, %s, %s", event_name(mark.event), mark.number.c_str(), mark_place(mark, in).c_str(), minute_text(mark.tick, start_s).c_str());
+        text = trf("%s of train %s, %s, %s", event_name(mark.event), mark.number.empty() ? tr("no number") : mark.number.c_str(), mark_place(mark, in).c_str(),
+                   minute_text(mark.tick, start_s).c_str());
+        // A train broken up has none from then on: the one it had.
+        if (const auto index = index_text(mark.event == Event::broken_up ? mark.was : mark.index); !index.empty()) text += ", " + trf("index %s", index.c_str());
+        if (const auto was = index_text(mark.was); mark.event == Event::reindexed && !was.empty()) text += " " + trf("(it was %s)", was.c_str());
+        return text;
     default: text = mark_place(mark, in) + ", " + time_span(mark, start_s); break;
     }
     if (!mark.text.empty()) text += ": " + mark.text;
@@ -160,10 +167,6 @@ struct Asked {
 [[nodiscard]] bool same_thing(const Event a, const Event b) noexcept {
     return a == b || a == Event::passed || b == Event::passed;
 }
-[[nodiscard]] bool of_a_stop(const Event kind) noexcept {
-    return kind == Event::arrived || kind == Event::departed || kind == Event::passed;
-}
-
 // What the train did at `station` around `tick` without having been at another one between: the visit.
 [[nodiscard]] std::vector<GraphEvent> visit(const std::vector<GraphEvent>& train, const StationId station, const Tick tick) {
     Tick after = 0, before = std::numeric_limits<Tick>::max();
@@ -178,14 +181,69 @@ struct Asked {
     return out;
 }
 
-[[nodiscard]] std::vector<GraphEvent> of_train(const GraphBook& book, const TrainId train) {
+// Marks of one moment go in this order.
+[[nodiscard]] int order_of(const Event kind) noexcept {
+    return kind == Event::arrived ? 0 : kind == Event::formed ? 1 : kind == Event::reindexed ? 2 : kind == Event::broken_up ? 4 : 3;
+}
+
+// What the train did, with the marks by hand (`except`: one that is being changed).
+[[nodiscard]] std::vector<GraphEvent> of_train(const GraphBook& book, const TrainId train, const std::uint64_t except = 0) {
     std::vector<GraphEvent> events;
     for (const auto& e : book.events)
         if (e.train == train) events.push_back(e);
     std::vector<GraphMark> marks;
     for (const auto& m : book.marks)
-        if (m.kind == Kind::hand && m.train == train) marks.push_back(m);
+        if (m.kind == Kind::hand && m.train == train && m.id != except) marks.push_back(m);
     return with_hand_marks(events, marks);
+}
+
+// --- What a dispatcher alone can say of a train: it is formed, broken up, its index is another
+
+// The station the train was at then, as its events have it, and where it is now when none is later. None: on
+// a stretch, or not on the line yet.
+[[nodiscard]] StationId whereabouts(const GraphBook& book, const std::vector<GraphEvent>& train, const TrainMark* here, const Tick tick) {
+    StationId at = StationId::none;
+    for (const auto& e : train) {
+        if (e.tick > tick) return at;
+        if (e.station != StationId::none) at = e.station;
+        else if (seen_on_stretch(e)) at = StationId::none;
+    }
+    if (!here || here->sections.empty() || ix(here->sections.front()) >= book.infra.sections.size()) return at;
+    const auto& section = book.infra.at(here->sections.front());
+    return section.stretch != StretchId::none ? StationId::none : section.station != StationId::none ? section.station : at;
+}
+
+// The same operation of the same stay at the station: put again it changes that mark. None between of its
+// kind's opposites, nor a way to another place.
+[[nodiscard]] const GraphEvent* same_stay(const std::vector<GraphEvent>& train, const Event kind, const StationId station, const Tick tick) {
+    const auto parts = [&](const GraphEvent& e) {
+        return seen_on_stretch(e) || (e.station != StationId::none && e.station != station) || e.kind == Event::formed || e.kind == Event::broken_up || e.kind == Event::left;
+    };
+    const auto after = std::find_if(train.begin(), train.end(), [&](const GraphEvent& e) { return e.tick > tick; });
+    for (auto e = after; e != train.begin();) {
+        --e;
+        if (e->kind == kind && e->station == station) return &*e;
+        if (parts(*e)) break;
+    }
+    for (auto e = after; e != train.end(); ++e) {
+        if (e->kind == kind && e->station == station) return &*e;
+        if (parts(*e)) break;
+    }
+    return nullptr;
+}
+
+// A train formed and not broken up since, by then or later: when. None: it is not.
+[[nodiscard]] const GraphEvent* formed_already(const std::vector<GraphEvent>& train, const Tick tick) {
+    const GraphEvent* formed = nullptr;
+    for (const auto& e : train) {
+        if (e.kind == Event::formed) {
+            formed = &e;
+        } else if (e.kind == Event::broken_up) {
+            if (e.tick > tick) break;
+            formed = nullptr;
+        }
+    }
+    return formed;
 }
 
 // --- The asks
@@ -258,6 +316,18 @@ MarkAnswer put_works(Asked& a, const GraphMark& ask) {
     return std::move(a.answer);
 }
 
+// The stations of an index with their codes, the number in figures.
+[[nodiscard]] TrainIndex clean_index(const GraphBook& book, const TrainIndex& asked) {
+    TrainIndex index;
+    index.from = car_text(asked.from);
+    index.to = car_text(asked.to);
+    index.number = car_text(asked.number);
+    const auto code = [&](const std::string& station) { return book.codes && !station.empty() ? book.codes(station) : std::string(); };
+    index.from_code = code(index.from);
+    index.to_code = code(index.to);
+    return index;
+}
+
 MarkAnswer put_hand(Asked& a, const GraphMark& ask) {
     const auto& in = a.book.infra;
     if (!known(ask.station, in)) return a.refuse(tr("a mark on the graph: no such station"));
@@ -267,42 +337,84 @@ MarkAnswer put_hand(Asked& a, const GraphMark& ask) {
     made.event = ask.event;
     if (!may_put(made, in, a.from, a.seat))
         return a.refuse(trf("a train's mark by hand at %s is put by its DSP or by the DNC", in.at(ask.station).name.c_str()));
-    if (!of_a_stop(ask.event)) return a.refuse(tr("a mark by hand is an arrival, a departure or a passing"));
+    const bool stop = of_a_stop(ask.event);
+    if (!stop && !by_hand_only(ask.event)) return a.refuse(tr("a mark by hand is an arrival, a departure, a passing, a forming, a breaking up or a change of the index"));
     if (ask.tick > a.book.state.tick) return a.refuse(tr("a mark by hand is of what has happened, not of what will"));
-    const auto train = ask.train == TrainId::none ? std::vector<GraphEvent>{} : of_train(a.book, ask.train);
+    // One that stands and is changed, by its number.
+    const GraphMark* before = nullptr;
+    if (ask.id != 0) {
+        for (const auto& m : a.book.marks)
+            if (m.id == ask.id && m.kind == Kind::hand && m.train == ask.train) before = &m;
+        if (!before) return a.refuse(tr("this mark is taken off already"));
+        if (!may_take(*before, in, a.from, a.seat)) return a.refuse(tr("a mark by hand is taken off by the station's DSP or by the DNC"));
+    }
+    const auto train = ask.train == TrainId::none ? std::vector<GraphEvent>{} : of_train(a.book, ask.train, ask.id);
     const auto here = std::find_if(a.book.state.trains.begin(), a.book.state.trains.end(),
                                    [&](const TrainMark& m) { return m.id != TrainId::none && m.id == ask.train; });
     const bool on_line = here != a.book.state.trains.end();
     if (train.empty() && !on_line) return a.refuse(tr("a mark by hand: no such train on the line"));
-    if ((on_line ? here->kind : train.back().train_kind) == 3) return a.refuse(tr("a shunting unit is not on the graph"));
+    made.number = on_line ? here->number : train.back().number;
+    const auto called = made.number.empty() ? std::string(tr("no number")) : made.number;
+    // A shunting unit neither arrives nor departs, unless it has a thread: it was formed, or has been on a stretch.
+    if (stop && (on_line ? here->kind : train.back().train_kind) == 3) {
+        const auto threads = graph_threads(in, a.book.state, train);
+        const auto now = threads.now.find(ask.train);
+        if (now == threads.now.end() || now->second == ThreadPart::none) return a.refuse(tr("a shunting unit is not on the graph: write its forming first"));
+    }
     if (!ask.track.empty()) {
         const auto& tracks = in.at(ask.station).tracks;
         if (std::none_of(tracks.begin(), tracks.end(), [&](const Track& t) { return t.number == ask.track; }))
             return a.refuse(trf("station %s has no track %s", in.at(ask.station).name.c_str(), ask.track.substr(0, 32).c_str()));
     }
-    const GraphMark* before = nullptr;
-    for (const auto& e : visit(train, ask.station, ask.tick)) {
-        if (e.hand != 0 && e.kind == ask.event) {
-            for (const auto& m : a.book.marks)
-                if (m.id == e.hand) before = &m;
-            continue;
+    if (stop) {
+        for (const auto& e : visit(train, ask.station, ask.tick)) {
+            if (ask.id == 0 && e.hand != 0 && e.kind == ask.event) {
+                for (const auto& m : a.book.marks)
+                    if (m.id == e.hand) before = &m;
+                continue;
+            }
+            const auto when = minute_text(e.tick, a.book.start_s);
+            if (same_thing(e.kind, ask.event))
+                return a.refuse(e.hand == 0 ? trf("the automatic mark is there already: %s at %s", event_name(e.kind), when.c_str())
+                                            : trf("a mark by hand is there already: %s at %s; take it off first", event_name(e.kind), when.c_str()));
+            if ((ask.event == Event::arrived && e.tick < ask.tick) || (ask.event == Event::departed && e.tick > ask.tick))
+                return a.refuse(trf("the train's %s there is at %s: an arrival is before the departure", event_name(e.kind), when.c_str()));
         }
-        const auto when = minute_text(e.tick, a.book.start_s);
-        if (same_thing(e.kind, ask.event))
-            return a.refuse(e.hand == 0 ? trf("the automatic mark is there already: %s at %s", event_name(e.kind), when.c_str())
-                                        : trf("a mark by hand is there already: %s at %s; take it off first", event_name(e.kind), when.c_str()));
-        if ((ask.event == Event::arrived && e.tick < ask.tick) || (ask.event == Event::departed && e.tick > ask.tick))
-            return a.refuse(trf("the train's %s there is at %s: an arrival is before the departure", event_name(e.kind), when.c_str()));
+    } else {
+        if (whereabouts(a.book, train, on_line ? &*here : nullptr, ask.tick) != ask.station)
+            return a.refuse(trf("train %s at %s was not at station %s", called.c_str(), minute_text(ask.tick, a.book.start_s).c_str(), in.at(ask.station).name.c_str()));
+        if (ask.event != Event::reindexed && !before)
+            if (const auto* e = same_stay(train, ask.event, ask.station, ask.tick))
+                for (const auto& m : a.book.marks)
+                    if (m.id == e->hand) before = &m;
+        if (ask.event == Event::formed)
+            if (const auto* e = formed_already(train, ask.tick); e && (!before || e->hand != before->id))
+                return a.refuse(trf("the train is formed already, at %s: break it up first or change its index", minute_text(e->tick, a.book.start_s).c_str()));
+        if (ask.event != Event::broken_up) made.index = clean_index(a.book, ask.index);
+        if (ask.event != Event::formed) made.was = train_index(train, a.book.marks, ask.train, ask.tick, before ? before->id : 0);
+        if (!made.index.number.empty() && !index_number(made.index.number)) return a.refuse(tr("a consist's number in the index is up to three figures"));
+        if (ask.event == Event::formed) {
+            // It is formed where it is formed.
+            auto index = made.index;
+            index.from = in.at(ask.station).name;
+            made.index = clean_index(a.book, index);
+            if (made.index.empty()) made.index = {};
+        } else if (ask.event == Event::reindexed) {
+            if (made.index.empty()) return a.refuse(tr("an index needs the consist's number or the station it goes to"));
+            // (A console knows no codes: they are the stations' own.)
+            if (made.index.from == made.was.from && made.index.number == made.was.number && made.index.to == made.was.to) return a.refuse(tr("the train has this index already"));
+        }
     }
     made.tick = ask.tick;
     made.train = ask.train;
-    made.number = on_line ? here->number : train.back().number;
     made.track = ask.track;
     made.at_mm = in.at(ask.station).at_mm;
     made.text = one_line(ask.text);
     if (before) {
         made.id = before->id;
-        a.journal(made, trf("mark by hand changed, %s: %s (it was %s)", a.who().c_str(), in_words(made, in, a.book.start_s).c_str(), minute_text(before->tick, a.book.start_s).c_str()));
+        auto was = minute_text(before->tick, a.book.start_s);
+        if (before->index != made.index && !before->index.empty()) was += ", " + trf("index %s", index_text(before->index).c_str());
+        a.journal(made, trf("mark by hand changed, %s: %s (it was %s)", a.who().c_str(), in_words(made, in, a.book.start_s).c_str(), was.c_str()));
     } else {
         a.journal(made, trf(put_words(Kind::hand), a.who().c_str(), in_words(made, in, a.book.start_s).c_str()));
     }
@@ -390,6 +502,9 @@ const char* event_name(const GraphEvent::Kind kind) {
     case Event::passed: return tr("passing (an operation)");
     case Event::appeared: return tr("appeared on the line (an operation)");
     case Event::left: return tr("left the line (an operation)");
+    case Event::formed: return tr("forming (an operation)");
+    case Event::broken_up: return tr("breaking up (an operation)");
+    case Event::reindexed: return tr("change of the index (an operation)");
     }
     return "";
 }
@@ -478,7 +593,7 @@ MarkAnswer automatic_came(const GraphBook& book, const std::vector<GraphEvent>& 
     for (const auto& e : came) {
         if (e.station == StationId::none || !of_a_stop(e.kind)) continue;
         for (const auto& m : book.marks) {
-            if (m.kind != Kind::hand || m.train != e.train || m.station != e.station || !same_thing(m.event, e.kind)) continue;
+            if (m.kind != Kind::hand || !of_a_stop(m.event) || m.train != e.train || m.station != e.station || !same_thing(m.event, e.kind)) continue;
             if (std::any_of(a.answer.written.begin(), a.answer.written.end(), [&](const GraphMark& gone) { return gone.id == m.id; })) continue;
             const auto together = visit(of_train(book, e.train), e.station, m.tick);
             if (std::none_of(together.begin(), together.end(), [&](const GraphEvent& other) { return other.hand == 0 && other.kind == e.kind && other.tick == e.tick; }))
@@ -541,8 +656,8 @@ std::vector<std::size_t> warnings_ahead(const Infrastructure& in, const State& s
 }
 
 std::vector<GraphEvent> with_hand_marks(const std::vector<GraphEvent>& events, const std::vector<GraphMark>& marks) {
-    // Each mark goes after the last of its train's events that is not later; an arrival before a
-    // departure of the same moment. (What the train did before the oldest event kept: before it.)
+    // Each mark goes after the last of its train's events that is not later; an arrival, the forming and a
+    // new index before a departure of the same moment. (What the train did before the oldest event kept: before it.)
     // A train marked after it had "left the line" was only lost there: it goes on to the mark.
     struct Place {
         const GraphMark* mark = nullptr;
@@ -557,7 +672,7 @@ std::vector<GraphEvent> with_hand_marks(const std::vector<GraphEvent>& events, c
         for (auto& p : places) {
             const auto& e = events[i];
             if (e.train != p.mark->train) continue;
-            const bool earlier = e.tick < p.mark->tick || (e.tick == p.mark->tick && !(p.mark->event == Event::arrived && e.kind == Event::departed));
+            const bool earlier = e.tick < p.mark->tick || (e.tick == p.mark->tick && !(e.kind == Event::departed && order_of(p.mark->event) < order_of(Event::departed)));
             if (!p.near_by && !earlier) p.at = i;
             if (!p.near_by || earlier) p.near_by = &e;
             if (earlier) p.at = i + 1;
@@ -565,7 +680,7 @@ std::vector<GraphEvent> with_hand_marks(const std::vector<GraphEvent>& events, c
     std::stable_sort(places.begin(), places.end(), [](const Place& a, const Place& b) {
         if (a.at != b.at) return a.at < b.at;
         if (a.mark->tick != b.mark->tick) return a.mark->tick < b.mark->tick;
-        return a.mark->event == Event::arrived && b.mark->event != Event::arrived;
+        return order_of(a.mark->event) < order_of(b.mark->event);
     });
     std::vector<const GraphEvent*> lost;
     for (const auto& p : places)

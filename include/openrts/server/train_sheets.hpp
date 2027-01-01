@@ -68,6 +68,9 @@ public:
 
     // What a dispatcher writes; `cars`: the train's now, from the head. The refusal; empty: written.
     [[nodiscard]] std::string write(const signalling::PapersAsk& ask, const std::vector<Car>& cars, double at_s);
+    // Its index as the operations have it now (graph_threads.hpp, train_index). Another than it was takes
+    // the place of the stations written, as one written after it takes its: they are the same two stations.
+    void index(std::uint64_t train, const signalling::TrainIndex& now);
     [[nodiscard]] signalling::TrainPapers cars(std::uint64_t train, const std::vector<Car>& cars) const;
     [[nodiscard]] signalling::TrainPapers locos(std::uint64_t train, const std::vector<Loco>& locos) const;
 
@@ -89,7 +92,8 @@ private:
     };
     struct Train {
         std::vector<std::uint64_t> locos;
-        std::string from, to;
+        std::string from, to, number;
+        signalling::TrainIndex operations; // the index they gave last
         double seen_s = 0.0;
     };
     std::map<std::uint64_t, Written> written_;

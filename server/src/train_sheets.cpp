@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace openrts::server {
 
@@ -166,6 +167,22 @@ void TrainSheets::event(const sg::GraphEvent& event, const std::string& station)
     }
 }
 
+void TrainSheets::index(const std::uint64_t train, const sg::TrainIndex& now) {
+    const auto it = trains_.find(train);
+    if (it == trains_.end() || it->second.operations == now) return;
+    auto& t = it->second;
+    const auto was = std::exchange(t.operations, now);
+    if (!now.empty()) {
+        t.from = now.from;
+        t.to = now.to;
+    } else {
+        // Its mark is taken off, or the consist does something after it was broken up: what was written by hand stays.
+        if (t.from == was.from) t.from.clear();
+        if (t.to == was.to) t.to.clear();
+    }
+    t.number = now.number;
+}
+
 void TrainSheets::forget(const double at_s, const double seconds) {
     const auto old = [&](const auto& entry) { return at_s - entry.second.seen_s > seconds; };
     std::erase_if(written_, old);
@@ -218,6 +235,7 @@ sg::TrainPapers TrainSheets::cars(const std::uint64_t train, const std::vector<C
     if (const auto it = trains_.find(train); it != trains_.end()) {
         out.from = it->second.from;
         out.to = it->second.to;
+        out.number = it->second.number;
     }
     for (const auto& car : cars) {
         const auto* d = car.definition;
@@ -291,6 +309,7 @@ sg::TrainPapers TrainSheets::locos(const std::uint64_t train, const std::vector<
     if (const auto it = trains_.find(train); it != trains_.end()) {
         out.from = it->second.from;
         out.to = it->second.to;
+        out.number = it->second.number;
     }
     for (const auto& loco : locos) {
         sg::PaperLoco row{.id = loco.id, .name = loco.name};

@@ -86,7 +86,11 @@ struct TrainPapers {
     Part part = Part::cars;
     std::uint64_t revision = 0; // of the part's text; the same as the console has seen: the rest is left out
     bool same = false;
-    std::string from, to;         // the train's stations of formation and destination, written
+    // The train's stations of formation and destination, written; with the consist's number between them
+    // and their ЕСР codes, where the map's author gives them, they are its index (session.hpp, TrainIndex).
+    // No number, no codes: not written, or a server of 0.82.1 or older.
+    std::string from, to;
+    std::string number, from_code, to_code;
     std::vector<PaperCar> cars; // from the head
     std::vector<PaperLoco> locos;
     std::string error; // why what was asked was not written

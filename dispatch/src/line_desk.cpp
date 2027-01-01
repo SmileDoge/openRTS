@@ -867,7 +867,9 @@ void GraphDesk::build() {
         view_.stations.push_back(std::move(g));
     }
 
-    // The threads: what each train did, in the order it happened. Straight
+    // The threads: what each train did, in the order it happened, of the trains that have one
+    // (signalling/graph_threads.hpp). What a train did before it set out from the station it was
+    // formed at is seen where that station is opened into its tracks. Straight
     // from station to station, as a ГИД draws them (testers, 2026-12-18): a
     // block signal passed on a stretch is no point of its own, save a train's
     // latest event, so that its thread reaches where it has got to. A stop on
@@ -879,10 +881,16 @@ void GraphDesk::build() {
     std::map<std::uint64_t, std::size_t> index;
     std::map<std::uint64_t, std::size_t> latest;
     const auto& events = client_.events();
+    threads_ = sg::graph_threads(in, st, events);
+    const auto seen = [&](const sg::ThreadPart part, const sg::StationId station) {
+        return part == sg::ThreadPart::running || (part == sg::ThreadPart::formed && station != sg::StationId::none && view_.stations[ix(station)].opened);
+    };
+    std::set<std::uint64_t> unseen; // the operations by hand the graph does not show
     for (std::size_t k = 0; k < events.size(); ++k) latest[static_cast<std::uint64_t>(events[k].train)] = k;
     for (std::size_t k = 0; k < events.size(); ++k) {
         const auto& e = events[k];
         const auto key = static_cast<std::uint64_t>(e.train);
+        // Each train has its entry, with a thread or without one: the line's view beside shows it.
         auto at = index.find(key);
         if (at == index.end()) {
             GraphTrain train;
@@ -898,12 +906,15 @@ void GraphDesk::build() {
         const std::size_t thread = at->second;
         events_of[thread].push_back(&e);
         view_.trains[thread].number = e.number; // the number it has now (a ДНЦ may have given another)
-        // A train that left the line and comes back (a real route's track has gaps) begins a thread anew.
-        if (e.kind == sg::GraphEvent::Kind::left) index.erase(at);
-        // Shunting is not drawn on a ГИД (testers, 2026-12-18): the unit keeps its
-        // entry (the line view beside shows it) but gets no thread.
-        if (e.train_kind == 3) continue;
+        // A train that left the line and comes back (a real route's track has gaps) begins a thread anew,
+        // and so does one broken up and formed again.
+        if (e.kind == sg::GraphEvent::Kind::left || e.kind == sg::GraphEvent::Kind::broken_up) index.erase(at);
+        if (!seen(threads_.events[k], e.station)) {
+            if (e.hand != 0) unseen.insert(e.hand);
+            continue;
+        }
         if (e.kind == sg::GraphEvent::Kind::passed && e.station == sg::StationId::none && latest[key] != k) continue;
+        if (e.kind == sg::GraphEvent::Kind::reindexed) continue; // a ring, no step of its way
         GraphPoint p;
         p.time = minutes(e.tick);
         if (e.station != sg::StationId::none) {
@@ -917,8 +928,20 @@ void GraphDesk::build() {
     // And where each is now: its thread runs to «сейчас».
     if (client_.mirror.valid)
         for (const auto& mark : st.trains) {
-            const auto at = index.find(static_cast<std::uint64_t>(mark.id));
-            if (at == index.end() || mark.sections.empty()) continue;
+            auto at = index.find(static_cast<std::uint64_t>(mark.id));
+            if (mark.sections.empty() || (at == index.end() && !threads_.now.contains(mark.id))) continue;
+            if (at == index.end()) {
+                // Broken up, and nothing done since.
+                GraphTrain train;
+                train.number = mark.number;
+                const char* kinds[] = {"passenger", "", "suburban", "locomotive", ""};
+                train.kind = kinds[std::min<int>(mark.kind, 4)];
+                at = index.emplace(static_cast<std::uint64_t>(mark.id), view_.trains.size()).first;
+                view_.trains.push_back(std::move(train));
+                kind_of.push_back(mark.kind);
+                events_of.emplace_back();
+                train_of.push_back(mark.id);
+            }
             auto& thread = view_.trains[at->second].actual;
             const auto& section = in.at(mark.sections.front());
             GraphPoint p;
@@ -932,7 +955,7 @@ void GraphDesk::build() {
                 m.station = p.station;
                 m.track = section.track.empty() ? section.name : section.track;
                 // Only while it stands there: a running train's next point is its next event.
-                if (mark.kind != 3 && mark.standing && !thread.empty() && thread.back().station == p.station) thread.push_back(p);
+                if (mark.standing && !thread.empty() && thread.back().station == p.station) thread.push_back(p);
             } else if (section.stretch != sg::StretchId::none) {
                 const auto& stretch = in.at(section.stretch);
                 const auto& track = stretch.tracks[section.stretch_track];
@@ -1016,6 +1039,7 @@ void GraphDesk::build() {
     view_.signs.clear();
     for (const auto& mark : client_.marks) {
         if (mark.kind == sg::GraphMark::Kind::possession || mark.kind == sg::GraphMark::Kind::warning) continue; // build_works
+        if (unseen.contains(mark.id)) continue;
         GraphSign sign;
         sign.id = std::to_string(mark.id);
         sign.at.time = minutes(mark.tick);
@@ -1084,10 +1108,11 @@ void GraphDesk::build() {
                 card.rows.emplace_back(tr("Kind"), kinds[std::min(kind_of[i], 4)]);
                 card.rows.emplace_back(tr("Now"), tr("no more on the line"));
             }
+            if (!live[i] && !waits[i] && !events_of[i].empty() && events_of[i].back()->kind == sg::GraphEvent::Kind::broken_up) card.rows.back().second = tr("broken up (a train)");
             train.card_title = std::move(card.title);
             train.card = std::move(card.rows);
             // The schedule is the thread's own: what its train did while this thread ran.
-            if (kind_of[i] != 3) train.schedule = train_schedule(client_, events_of[i], train_of[i], train.number);
+            if (kind_of[i] != 3 || !train.actual.empty()) train.schedule = train_schedule(client_, events_of[i], train_of[i], train.number);
         }
     }
     view_.selected = card_ != 0 ? "mark:" + std::to_string(card_) : selected_train.empty() ? std::string() : "train:" + selected_train;
@@ -1110,6 +1135,7 @@ void GraphDesk::draw(const Fonts& fonts, const double time) {
         // Moved to a place of its own, the mini-diagram does without the graph.
         if (panels().mini_placed && !docked_beside("###graph_mini", "###graph")) draw_mini(context, false);
         take(context);
+        draw_operations();
         return;
     }
     draw_graph_tools(view_, context);
@@ -1126,6 +1152,7 @@ void GraphDesk::draw(const Fonts& fonts, const double time) {
     for (std::size_t i = 0; i < pages_.size(); ++i) draw_sheet_page(static_cast<SheetPage>(i));
     draw_works();
     draw_form();
+    draw_operations();
     // The dispatcher has moved the time himself: it stays where he put it until «К „сейчас“».
     if (view_.begin != begin || view_.end != end) {
         span_ = std::clamp(view_.end - view_.begin, 10.0, 24.0 * 60.0);
@@ -1218,8 +1245,8 @@ void GraphDesk::take(const Context& context) {
             if (n < limit_marks_.size()) open_mark(limit_marks_[n]);
         } else if (action == "graph.works") {
             works_open_ = !works_open_;
-        } else if (action == "graph.hand") {
-            open_form(sg::GraphMark::Kind::hand, nullptr);
+        } else if (action == "graph.operations") {
+            open_operations(nullptr);
         }
     }
 }
@@ -1344,14 +1371,17 @@ void GraphDesk::draw_sheet(const Fonts& fonts) {
             ImGui::EndTable();
         };
         if (!s.here) ImGui::TextDisabled("%s", tr("no more on the line"));
-        columns("##op", {{tr("Number (a train card's column)"), s.number, red},
+        std::vector<Cell> op{{tr("Number (a train card's column)"), s.number, red},
                          {tr("Formed at (a train card's column)"), s.formed, red},
                          {tr("Bound for (a train card's column)"), s.bound, red},
                          {tr("Operation (a train card's column)"), s.operation, red},
                          {tr("Station (a train card's column)"), s.station, red},
                          {tr("Time (a train card's column)"), s.time, red},
                          {tr("Track (a train card's column)"), s.track, red},
-                         {tr("Park (a train card's column)"), {}, red}});
+                         {tr("Park (a train card's column)"), {}, red}};
+        // A server of 0.82.1 or older keeps no index.
+        if (client_.hello().knows(15)) op.insert(op.begin() + 1, {tr("Index (a train card's column)"), s.index, red});
+        columns("##op", op);
         std::string late;
         if (s.late_min) {
             const int m = std::abs(*s.late_min);
@@ -1591,9 +1621,12 @@ std::string GraphDesk::mark_card(const sg::GraphMark& mark) const {
                    whole_minutes(static_cast<double>(mark.seconds) - static_cast<double>(mark.norm)));
     case sg::GraphMark::Kind::possession:
     case sg::GraphMark::Kind::warning: return works_card(mark);
-    case sg::GraphMark::Kind::hand:
-        return trf("Mark by hand: %s of train %s", sg::event_name(mark.event), mark.number.c_str()) + '\n' + sg::mark_place(mark, client_.infra()) + ", " + clock(mark.tick) + '\n' +
-               trf("Put by: %s, at %s.", mark_who(mark).c_str(), clock(mark.written).c_str());
+    case sg::GraphMark::Kind::hand: {
+        auto text = trf("Mark by hand: %s of train %s", sg::event_name(mark.event), mark.number.empty() ? tr("no number") : mark.number.c_str()) + '\n' +
+                    sg::mark_place(mark, client_.infra()) + ", " + clock(mark.tick) + '\n';
+        if (const auto index = operation_index(mark); !index.empty()) text += trf("Index: %s", index.c_str()) + '\n';
+        return text + trf("Put by: %s, at %s.", mark_who(mark).c_str(), clock(mark.written).c_str());
+    }
     default: break;
     }
     const std::string who = mark_who(mark);
@@ -1667,11 +1700,11 @@ void GraphDesk::mark_windows() {
         ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
         ImGui::TextDisabled("%s", tr("Every console of the line sees it, with who wrote it and when."));
         ImGui::PopTextWrapPos();
-        const bool hand = asking_ && !places_for(sg::GraphMark::Kind::hand).empty() && client_.hello().knows(5);
+        const bool hand = asking_ && may_operate();
         if (asking_ && (may_put_works() || hand)) ImGui::Separator();
         if (hand) {
-            if (ImGui::Button(tr("A train's mark by hand..."))) {
-                open_form(sg::GraphMark::Kind::hand, &*asking_);
+            if (ImGui::Button(tr("An operation with a train..."))) {
+                open_operations(&*asking_);
                 close = true;
             }
         }
@@ -1726,14 +1759,7 @@ void GraphDesk::mark_windows() {
                 }
                 if (hand) {
                     if (ImGui::Button(tr("Change..."))) {
-                        // The same mark in its form: put again, the last stands.
-                        GraphPick pick;
-                        pick.at.time = session_start() + static_cast<double>(mark.tick) / (60.0 * sg::ticks_per_second);
-                        pick.at.station = client_.infra().at(mark.station).name;
-                        pick.at.track = mark.track;
-                        pick.number = mark.number;
-                        open_form(sg::GraphMark::Kind::hand, &pick);
-                        form_.event = mark.event;
+                        change_operation(mark);
                         close = true;
                     }
                     ImGui::SameLine();
@@ -1784,8 +1810,8 @@ void GraphDesk::perform(const std::string& action) {
         const auto index = static_cast<std::size_t>(std::max(1, std::atoi(n.c_str()))) - 1;
         return index < client_.marks.size() ? &client_.marks[index] : nullptr;
     };
-    if (perform_works(action)) {
-        // graph_forms.cpp
+    if (perform_works(action) || perform_operations(action)) {
+        // graph_forms.cpp, graph_operations.cpp
     } else if (action == "graph.edit:on" || action == "graph.edit:off") {
         view_.edit = action == "graph.edit:on";
     } else if (action.starts_with("graph.open:") || action.starts_with("graph.fold:")) {

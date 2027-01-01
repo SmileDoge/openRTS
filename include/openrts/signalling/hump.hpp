@@ -115,6 +115,7 @@ struct HumpTrain {
     std::int32_t arrived_s = -1;
     std::int32_t made_s = -1;   // the list was made
     std::int32_t car_mm = 0;    // a car's length, the train's mean; 0: not known
+    std::string index;          // its index as it is printed (graph_threads.hpp, index_text); empty: none written
     friend bool operator==(const HumpTrain&, const HumpTrain&) = default;
 };
 // What a sorting list has beside its cuts. The cars go cut after cut; as many as the cuts have, or none of them is known.

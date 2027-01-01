@@ -618,7 +618,7 @@ void list() {
         check(y.control.view().metres[1] == 43 && y.control.view().lying == cars.lying, "the cars on a track: how long, where");
     }
     // The cars and the train of the list, the marks written by hand.
-    sg::HumpPaper paper{.train = {.number = "2001", .track = "10", .arrived_s = 3600, .made_s = 4000, .car_mm = 13900},
+    sg::HumpPaper paper{.train = {.number = "2001", .track = "10", .arrived_s = 3600, .made_s = 4000, .car_mm = 13900, .index = "18200-045-19000"},
                         .cars = {{.number = "10000001", .to = "Северная", .cargo = "Уголь", .weight_kg = 90'000, .load_kg = 66'000, .code = "000001", .consignee = "0012", .marks = "ЛВ", .roll = {}, .note = "к весам", .oversize = true},
                                  {.number = "вагон без номера", .roll = "ЗМЧ"}}};
     cuts[0].mark = "ДБ";

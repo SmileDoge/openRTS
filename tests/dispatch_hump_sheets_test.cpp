@@ -101,6 +101,28 @@ void layout_of(const dispatch::SheetDocument& d, const std::string& what) {
     }
 }
 
+// The train's index where it is written, blanks to fill in where it is not.
+void index_line() {
+    for (const auto kind : {HumpSheet::cuts, HumpSheet::cars}) {
+        const auto has = [&](const dispatch::SheetDocument& d, const std::string& words) {
+            std::string text;
+            for (const auto& t : d.pages.front().texts) text += t.text + " ";
+            return text.find(words) != std::string::npos;
+        };
+        auto data = data_of({1, 2, 1, 3});
+        check(!has(dispatch::hump_sheet(kind, data, font()), "18200"), "no index written: none is made up");
+        data.paper.train.index = "18200-045-19000";
+        auto d = dispatch::hump_sheet(kind, data, font());
+        layout_of(d, "a sheet with an index");
+        check(has(d, "18200-045-19000"), "the index is in its place");
+        // Stations with no codes are written in words.
+        data.paper.train.index = "Заречная-Сортировочная - 045 - Верхние Ключи-Пассажирские";
+        d = dispatch::hump_sheet(kind, data, font());
+        layout_of(d, "a sheet with a long index");
+        check(has(d, "Пассажирские"), "a long one whole");
+    }
+}
+
 void short_sheet() {
     const auto data = data_of({1, 2, 1, 3, 1, 4, 2, 1, 1, 2, 3, 1});
     const auto d = dispatch::hump_sheet(HumpSheet::cuts, data, font());
@@ -349,6 +371,7 @@ int main(int argc, char** argv) {
     std::filesystem::create_directories(folder, gone);
     words();
     marks();
+    index_line();
     short_sheet();
     long_sheet();
     bare_sheets();

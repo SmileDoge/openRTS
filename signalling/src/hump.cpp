@@ -65,6 +65,7 @@ constexpr const char* ask_words[] = {"watch", "mode", "add", "clear", "replace_d
     canon::put(v, "arrived", canon::number(t.arrived_s));
     canon::put(v, "made", canon::number(t.made_s));
     canon::put(v, "car_mm", canon::number(t.car_mm));
+    if (!t.index.empty()) canon::put(v, "index", canon::text(t.index));
     return v;
 }
 void put_paper(Value& v, const HumpPaper& paper) {
@@ -123,6 +124,7 @@ void put_paper(Value& v, const HumpPaper& paper) {
         if (const auto* n = t->find("arrived")) paper.train.arrived_s = whole(n, 86399);
         if (const auto* n = t->find("made")) paper.train.made_s = whole(n, 86399);
         paper.train.car_mm = std::max(0, whole(t->find("car_mm")));
+        paper.train.index = short_text(t->find("index"));
     }
     return paper;
 }

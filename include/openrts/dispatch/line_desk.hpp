@@ -19,6 +19,7 @@
 #include <openrts/dispatch/graph.hpp>
 #include <openrts/dispatch/line.hpp>
 #include <openrts/dispatch/sounds.hpp>
+#include <openrts/signalling/graph_threads.hpp>
 
 #include <array>
 #include <optional>
@@ -132,8 +133,11 @@ public:
     //   graph.warning.put:<HH:MM>|<HH:MM>|<place>|<tracks>|<km>.<pk>|<km>.<pk>|<speed>|<words>
     //                                                  a warning (no second time: until it is ended)
     //   graph.warning.ask:<HH:MM>|<place>|<track>      its form
-    //   graph.hand.put:<HH:MM>|<station>|<track>|<train>|<arrived, departed or passed>   a train's mark by hand
-    //   graph.hand.ask:<the same>                      its form
+    //   graph.hand.put:<HH:MM>|<station>|<track>|<train>|<arrived, departed, passed, formed, broken_up or
+    //                  reindexed>|<consist's number>|<to>|<from>   an operation with a train by hand (its
+    //                                                  index for the last ones; a train with no number: #<its id>)
+    //   graph.hand.ask:<the same>                      the same in the form of «Операции»
+    //   graph.operations, graph.operations:<train>     «Операции» opened, its list of that train alone
     //   graph.mark.end:<n>                             the n-th mark is ended now
     //   graph.works                                    the list of the possessions and the warnings
     void perform(const std::string& action);
@@ -192,9 +196,6 @@ private:
         int speed = 40;
         std::array<int, 2> km_from{1, 1}; // the kilometre and its picket
         std::array<int, 2> km_to{1, 1};
-        // A train's mark by hand.
-        std::string train; // its number
-        signalling::GraphEvent::Kind event = signalling::GraphEvent::Kind::arrived;
     };
     void draw_mini(Context& context, bool graph_shown);
     void take(const Context& context); // what was clicked on the graph and the mini-diagram
@@ -206,9 +207,6 @@ private:
     void form_place(int place);
     void open_form(signalling::GraphMark::Kind kind, const GraphPick* at);
     void draw_form();
-    void draw_hand_form();
-    [[nodiscard]] std::optional<signalling::GraphMark> hand_mark(std::string& problem) const;
-    [[nodiscard]] signalling::TrainId train_of(const std::string& number) const;
     void draw_works();
     // The marks the form asks for; none, and why not, while something is missing.
     [[nodiscard]] std::vector<signalling::GraphMark> form_marks(std::string& problem) const;
@@ -217,6 +215,37 @@ private:
     void end_mark(std::uint64_t id);
     bool perform_works(const std::string& action);
 
+    // graph_operations.cpp: «Операции», a tab beside the graph. A train's operations written by hand, and
+    // the list of them all, those the automaton has written too.
+    struct Operations {
+        bool raise = false, keys = false; // just asked for: to the front, the keyboard at its time
+        signalling::GraphEvent::Kind event = signalling::GraphEvent::Kind::arrived;
+        signalling::TrainId train = signalling::TrainId::none;
+        signalling::StationId station = signalling::StationId::none;
+        std::string track;
+        bool now = true; // the time runs with the clock until one is typed
+        std::array<char, 8> time{};
+        std::array<char, 241> from{}, to{}; // car_text_limit characters of four bytes
+        std::array<char, 4> number{};
+        std::uint64_t changing = 0; // the mark that is being changed
+        std::string filter;         // the train the list is of; empty: every one
+    };
+    [[nodiscard]] bool may_operate() const;
+    [[nodiscard]] static std::string operation_index(const signalling::GraphMark& mark);
+    void open_operations(const GraphPick* at); // a point clicked: its time, its place and its train
+    void change_operation(const signalling::GraphMark& mark);
+    void operate_on(signalling::TrainId train); // where it stands and its index are taken into the form
+    void offer_index();
+    void draw_operations();
+    void draw_operation_form();
+    void draw_operation_list();
+    // The mark the form asks for: what the server would refuse is not put, its reason is said.
+    [[nodiscard]] std::optional<signalling::GraphMark> operation_mark(std::string& problem) const;
+    [[nodiscard]] signalling::TrainId train_of(const std::string& number) const;
+    bool perform_operations(const std::string& action);
+
+    Operations operations_;
+    signalling::GraphThreads threads_; // of the client's events, as the graph was built last
     Form form_;
     bool works_open_ = false;
     std::vector<std::uint64_t> window_marks_; // GraphView::windows' marks

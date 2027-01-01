@@ -398,7 +398,7 @@ SheetDocument hump_sheet(const HumpSheet kind, const HumpSheetData& data, const 
     page.space(2.0);
     const auto first = known ? cars.front().number : std::string(), last = known ? cars.back().number : data.cuts.empty() ? std::string() : data.cuts.back().last;
     const auto ends = or_blank(first) + "/" + or_blank(last);
-    const auto train_line = trf("Train No. %s, the train's index %s (a printed sheet)", or_blank(train.number).c_str(), to_write.c_str());
+    const auto train_line = trf("Train No. %s, the train's index %s (a printed sheet)", or_blank(train.number).c_str(), train.index.empty() ? to_write.c_str() : train.index.c_str());
     const auto arrival = trf("Day and time of the arrival %s, park/track %s (a printed sheet)", moment(train.arrived_s).c_str(), ("____/" + (train.track.empty() ? std::string("____") : train.track)).c_str());
     // No car here is out of gauge unless a dispatcher has said so: by how much is not known then.
     const bool gauge = std::none_of(cars.begin(), cars.end(), [](const sg::HumpCar& c) { return c.oversize; });

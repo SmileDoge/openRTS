@@ -25,6 +25,8 @@
 #include <openrts/signalling/coding.hpp>
 #include <openrts/signalling/crossing_watch.hpp>
 #include <openrts/signalling/explain.hpp>
+#include <openrts/signalling/graph_marks.hpp>
+#include <openrts/signalling/graph_threads.hpp>
 #include <openrts/signalling/group_signals.hpp>
 #include <openrts/signalling/hump_ground.hpp>
 #include <openrts/signalling/occupancy.hpp>
@@ -706,6 +708,7 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
     void code_humps() {
         for (std::size_t h = 0; h < infra().humps.size(); ++h)
             if (const auto it = station_codes.find(sg::station_key(infra().at(infra().humps[h].station).name)); it != station_codes.end()) room->set_hump_code(h, it->second);
+        room->simulator().set_station_codes([this](const std::string& station) { return code_of(station); }); // and the trains' indexes
     }
 
     // What the humps ask of the game: the retarders' force, the coupling after a cut opened past the crest.
@@ -1798,12 +1801,33 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
         return cars;
     }
 
+    // A station's ЕСР code by its name; empty: none given.
+    [[nodiscard]] std::string code_of(const std::string& station) const {
+        const auto it = station.empty() ? station_codes.end() : station_codes.find(sg::station_key(station));
+        return it == station_codes.end() ? std::string() : it->second;
+    }
+
+    // A train's index, as the dispatchers' operations have it, into its papers.
+    void index_of(const std::uint64_t train) {
+        const auto& sim = room->simulator();
+        const auto id = static_cast<sg::TrainId>(train);
+        std::vector<sg::GraphMark> marks;
+        for (const auto& m : sim.marks())
+            if (m.kind == sg::GraphMark::Kind::hand && m.train == id) marks.push_back(m);
+        std::vector<sg::GraphEvent> events;
+        if (std::any_of(marks.begin(), marks.end(), [](const sg::GraphMark& m) { return sg::by_hand_only(m.event); }))
+            for (const auto& e : sim.graph_log())
+                if (e.train == id) events.push_back(e);
+        sheets.index(train, sg::train_index(sg::with_hand_marks(events, marks), marks, id));
+    }
+
     // A console's card of a train: its cars or its locomotives asked, or something written for them.
     void papers(const sim::Room::PapersAsked& asked) {
         using What = sg::PapersAsk::What;
         const auto& ask = asked.ask;
         auto cars = cars_of(static_cast<std::uint32_t>(ask.train));
         std::string error;
+        index_of(ask.train);
         if (ask.writes()) {
             // A cargo the game knows, of loaded cars nobody or somebody has
             // named it on: theirs from now on, not words over it (cargo.md,
@@ -1847,9 +1871,10 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
             answer = sheets.locos(ask.train, locos);
         } else {
             answer = sheets.cars(ask.train, cars);
-            for (auto& car : answer.cars)
-                if (const auto it = station_codes.find(sg::station_key(car.destination)); it != station_codes.end()) car.station_code = it->second;
+            for (auto& car : answer.cars) car.station_code = code_of(car.destination);
         }
+        answer.from_code = code_of(answer.from);
+        answer.to_code = code_of(answer.to);
         answer.revision = papers_revision(answer);
         answer.same = !ask.writes() && ask.seen == answer.revision;
         answer.error = std::move(error);

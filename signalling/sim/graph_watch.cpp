@@ -51,6 +51,7 @@ GraphEvent GraphWatch::event(const GraphEvent::Kind kind, const TrainId id, cons
     e.station = station;
     e.track = std::move(track);
     e.at_mm = at;
+    e.on_stretch = station == StationId::none && seen.head != SectionId::none && in_.at(seen.head).stretch != StretchId::none;
     return e;
 }
 
@@ -68,6 +69,7 @@ void GraphWatch::derive(const State& state, const TrainMark& mark, Seen& s, std:
     // Where a stop is: on a station's track at its station, else at a place of the line.
     const auto stop_station = section.kind == SectionKind::track && here != StationId::none ? here : StationId::none;
     const auto stop_at = [&] { return stop_station != StationId::none ? in_.at(stop_station).at_mm : end_of(head, s.dir, true); };
+    bool out = false; // its head has just gone from a station onto a stretch
 
     if (!s.known) {
         s.known = true;
@@ -96,9 +98,10 @@ void GraphWatch::derive(const State& state, const TrainMark& mark, Seen& s, std:
         }
         if (here != StationId::none && section.kind == SectionKind::track) s.track = section.track;
         if (!s.stop_written) s.at_mm = end_of(head, s.dir, false);
-        if (section.kind == SectionKind::block && before.kind == SectionKind::block)
-            write(event(GraphEvent::Kind::passed, mark.id, s, now, StationId::none, s.at_mm));
+        out = section.stretch != StretchId::none && before.stretch == StretchId::none;
         s.head = head;
+        if (!out && section.kind == SectionKind::block && before.kind == SectionKind::block)
+            write(event(GraphEvent::Kind::passed, mark.id, s, now, StationId::none, s.at_mm));
     }
 
     if (mark.standing) {
@@ -120,6 +123,8 @@ void GraphWatch::derive(const State& state, const TrainMark& mark, Seen& s, std:
         s.standing = false;
         s.stop_written = false;
     }
+    // After its departure: the thread of a train on a stretch begins with that.
+    if (out) write(event(GraphEvent::Kind::passed, mark.id, s, now, StationId::none, end_of(head, s.dir, false)));
 }
 
 void GraphWatch::note(const GraphEvent& e, const Tick now, std::vector<GraphMark>& marks, std::uint64_t& next_id) {

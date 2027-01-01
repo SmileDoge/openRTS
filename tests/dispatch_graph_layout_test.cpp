@@ -509,11 +509,164 @@ void test_desk_hand() {
     dsp.desk.perform("graph.hand.ask:" + clock(5) + "|Берёзово|3|2501|departed");
     dsp.draw(3);
     bool form = false;
-    for (const auto* w : ImGui::GetCurrentContext()->Windows) form = form || (w->Active && std::string(w->Name).find("###graph_form") != std::string::npos);
-    check(form, "the ДСП has the form of a train's mark");
+    for (const auto* w : ImGui::GetCurrentContext()->Windows) form = form || (w->Active && std::string(w->Name).find("###graph_operations") != std::string::npos);
+    check(form, "the ДСП has the form of a train's operations, in their tab");
     type(dsp, "");
     check(hands(dsp) == 2 && dsp.client.marks.back().event == sg::GraphEvent::Kind::departed, "its Enter puts the departure after the arrival");
     check(train_sheet(dsp.client, "2501").operation == "О", "the card has it");
+    panels() = {};
+}
+
+// A server of level 14 as this program's console sees it.
+struct OldServer final : sg::Session {
+    sim::LocalSession session;
+    sg::Hello told;
+    OldServer(sim::Simulator& simulator, const sg::Role role, const sg::StationId station)
+        : session(simulator, role, station, sim::SeatOf{.level = 14}), told(session.hello()) {
+        told.level = 14;
+    }
+    const sg::Hello& hello() const override { return told; }
+    bool connected() const override { return session.connected(); }
+    std::uint64_t send(sg::CommandBody body, std::string reason, const std::uint64_t confirm) override { return session.send(std::move(body), std::move(reason), confirm); }
+    void preview(const std::uint64_t id, const sg::SetRoute& request) override { session.preview(id, request); }
+    void resync() override { session.resync(); }
+    void voice(const sg::VoiceAction& action) override { session.voice(action); }
+    void send_document(sg::Document document) override { session.send_document(std::move(document)); }
+    void mark(sg::GraphMark mark) override {
+        asked.push_back(mark);
+        session.mark(std::move(mark));
+    }
+    void poll(std::vector<sg::Message>& out) override { session.poll(out); }
+    std::vector<sg::GraphMark> asked;
+};
+
+// A shunting unit at work has no thread; «Формирование» gives it one, «Расформирование» ends it. Their
+// tab, the train's index on its card.
+void test_desk_operations() {
+    auto loaded = sim::load_line(std::filesystem::path(OPENRTS_SOURCE_DIR) / "arm" / "demo" / "sim-line.json5");
+    if (!loaded.ok()) return;
+    auto scenario = loaded.line->scenario;
+    std::erase_if(scenario.trains, [](const sim::TrainPlan& t) { return t.where.empty(); });
+    if (scenario.trains.size() != 1) return;
+    auto& unit = scenario.trains.front();
+    unit.number = "9901";
+    unit.kind = 3;
+    unit.where = "Берёзово:3П";
+    unit.stops = {{"Берёзово", 100'000}};
+    sim::Simulator simulator(loaded.line, scenario);
+    const auto& in = simulator.infra();
+    const auto berezovo = in.station("Берёзово");
+    Console dsp(simulator, sg::Role::dsp, berezovo);
+    OldServer old_session(simulator, sg::Role::dsp, berezovo);
+    Client old_client(old_session);
+    GraphDesk old_desk(old_client);
+    const auto run = [&](const int minutes) {
+        for (int i = 0; i < minutes * 60 * sg::ticks_per_second; ++i) {
+            dsp.session.on_step(simulator.step());
+            old_session.session.on_step(simulator.last());
+        }
+        dsp.draw(2);
+    };
+    const auto draw_old = [&] {
+        for (int i = 0; i < 2; ++i) {
+            old_client.pump();
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos({0.0f, 0.0f});
+            ImGui::SetNextWindowSize({1500.0f, 800.0f});
+            old_desk.draw(Fonts{}, 0.0);
+            ImGui::Render();
+        }
+    };
+    const auto clock = [&](const int minutes) { return graph_time_text(static_cast<double>(simulator.start_s()) / 60.0 + minutes); };
+    const auto time = [&](const int minutes) { return static_cast<double>(simulator.start_s()) / 60.0 + minutes; };
+    const auto threads = [](const GraphView& view) {
+        std::vector<const GraphTrain*> drawn;
+        for (const auto& t : view.trains)
+            if (t.number == "9901" && !t.actual.empty()) drawn.push_back(&t);
+        return drawn;
+    };
+    const auto entries = [](const GraphView& view) { return std::count_if(view.trains.begin(), view.trains.end(), [](const GraphTrain& t) { return t.number == "9901"; }); };
+    const auto window = [](const char* id) -> const ImGuiWindow* {
+        for (const auto* w : ImGui::GetCurrentContext()->Windows)
+            if (w->Active && std::string(w->Name).find(id) != std::string::npos) return w;
+        return nullptr;
+    };
+    panels() = {};
+    panels().mini = false;
+    run(10);
+    dsp.desk.perform("graph.open:Берёзово");
+    dsp.draw(2);
+    check(threads(dsp.desk.view()).empty() && entries(dsp.desk.view()) == 1, "a shunting unit that stands at its station has no thread, and is among the trains");
+    dsp.desk.perform("graph.hand.put:" + clock(5) + "|Берёзово|3|9901|arrived");
+    dsp.draw(2);
+    check(dsp.client.marks.empty(), "nor does it arrive");
+    // Formed.
+    dsp.desk.perform("graph.hand.put:" + clock(4) + "|Берёзово|3|9901|formed|45|Липовая");
+    dsp.draw(2);
+    auto drawn = threads(dsp.desk.view());
+    check(drawn.size() == 1 && std::abs(drawn.front()->actual.front().time - time(4)) < 0.01 && drawn.front()->actual.front().station == "Берёзово" && drawn.front()->actual.front().track == "3" &&
+              drawn.front()->actual.back().time > time(9),
+          "formed it has its thread from that moment to now, on its track of the opened station");
+    dsp.desk.perform("graph.fold:Берёзово");
+    dsp.draw(2);
+    check(threads(dsp.desk.view()).empty() && dsp.desk.view().signs.empty(), "where the station is folded neither the thread nor the mark is seen until it sets out");
+    dsp.desk.perform("graph.open:Берёзово");
+    dsp.draw(2);
+    check(dsp.desk.view().signs.size() == 1, "opened it is there again");
+    auto sheet = train_sheet(dsp.client, "9901");
+    check(sheet.operation == "СФ" && sheet.index == "Берёзово - 045 - Липовая" && sheet.formed == "Берёзово" && sheet.bound == "Липовая" && sheet.time == clock(4),
+          "the card has the forming and the index: " + sheet.operation + ", " + sheet.index);
+    // The tab: its form and its list.
+    check(window("###graph_operations") == nullptr, "the tab is not there by itself");
+    check(std::any_of(dsp.desk.view().buttons.begin(), dsp.desk.view().buttons.end(), [](const auto& b) { return b.second == "graph.operations"; }), "the graph's button opens it");
+    dsp.desk.perform("graph.hand.ask:" + clock(6) + "|Берёзово|3|9901|reindexed|46|Кедровая");
+    dsp.draw(3);
+    const auto* tab = window("###graph_operations");
+    check(tab != nullptr && !tab->ScrollbarX, "the tab is open, nothing of its form past its edge");
+    type(dsp, "");
+    check(dsp.client.marks.size() == 2 && dsp.client.marks.back().event == sg::GraphEvent::Kind::reindexed && sg::index_text(dsp.client.marks.back().was) == "Берёзово - 045 - Липовая",
+          "its Enter changes the index, the former one stays with the operation");
+    sheet = train_sheet(dsp.client, "9901");
+    check(sheet.index == "Берёзово - 046 - Кедровая" && sheet.operation == "СФ" && sheet.bound == "Кедровая", "the card has the new one: " + sheet.index);
+    check(window("###graph_operations") != nullptr, "the tab stays");
+    // The keyboard at the time, which none has typed: it goes with the clock.
+    dsp.desk.perform("graph.hand.ask:now|Берёзово|3|9901|reindexed|46|Кедровая|Сосновка");
+    dsp.draw(3);
+    run(3);
+    type(dsp, "");
+    check(dsp.client.marks.size() == 3 && std::abs(static_cast<double>(dsp.client.marks.back().tick) - static_cast<double>(simulator.tick())) < 20 * sg::ticks_per_second,
+          "«Сейчас» is the moment of the writing, not of the opening");
+    if (dsp.client.marks.size() == 3) {
+        sg::GraphMark gone = dsp.client.marks.back();
+        gone.removed = true;
+        dsp.session.mark(gone);
+        dsp.draw(2);
+    }
+    check(dsp.client.marks.size() == 2 && train_sheet(dsp.client, "9901").index == "Берёзово - 046 - Кедровая", "taken off, the index is the one before");
+    // A narrow window: its controls go under one another.
+    ImGui::SetWindowSize("###graph_operations", {330.0f, 560.0f});
+    dsp.draw(3);
+    tab = window("###graph_operations");
+    check(tab && tab->ContentSize.x <= tab->WorkRect.GetWidth() + 1.0f, "in a narrow window the form is no wider than it: " + std::to_string(tab ? tab->ContentSize.x : 0.0f));
+    // An older server's console: this one's marks come without the operations it has no words for, and it asks for none.
+    draw_old();
+    check(old_client.marks.empty() && old_session.hello().knows(14) && !old_session.hello().knows(15), "a console of an older server has none of them");
+    old_desk.perform("graph.hand.put:" + clock(5) + "|Берёзово|3|9901|broken_up");
+    old_desk.perform("graph.hand.ask:" + clock(5) + "|Берёзово|3|9901|formed|45|Липовая");
+    draw_old();
+    draw_old();
+    check(old_session.asked.empty() && train_sheet(old_client, "9901").index.empty(), "nor asks that server for one");
+    // Broken up.
+    dsp.desk.perform("graph.hand.put:" + clock(8) + "|Берёзово|3|9901|broken_up");
+    dsp.draw(2);
+    drawn = threads(dsp.desk.view());
+    check(drawn.size() == 1 && std::abs(drawn.front()->actual.back().time - time(8)) < 0.01 && entries(dsp.desk.view()) == 2, "broken up, its thread ends there, and the unit is among the trains");
+    sheet = train_sheet(dsp.client, "9901");
+    check(sheet.operation == "РФ" && sheet.index == "Берёзово - 046 - Кедровая", "the card says so: " + sheet.operation);
+    run(3);
+    drawn = threads(dsp.desk.view());
+    check(drawn.size() == 1 && std::abs(drawn.front()->actual.back().time - time(8)) < 0.01, "and goes on no more");
+    panels() = {};
 }
 
 // A train's card: its stations of formation and destination by its timetable, its operations shortened.
@@ -1853,6 +2006,7 @@ int main(int argc, char** argv) {
     test_desk();
     test_card_words();
     test_desk_hand();
+    test_desk_operations();
     test_cells();
     test_station_zoom();
     test_ground_click();

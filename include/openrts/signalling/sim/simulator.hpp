@@ -20,6 +20,7 @@
 
 #include <openrts/core/json5.hpp>
 #include <openrts/signalling/commands.hpp>
+#include <openrts/signalling/graph_marks.hpp>
 #include <openrts/signalling/session.hpp>
 #include <openrts/signalling/history.hpp>
 #include <openrts/signalling/sim/line.hpp>
@@ -245,6 +246,8 @@ public:
     void set_switch(SwitchId sw, bool minus);
     void set_automation(StationId station, bool on);
     [[nodiscard]] bool automation(StationId station) const;
+    // The stations' ЕСР codes the map's author gives: the trains' indexes have them.
+    void set_station_codes(StationCodes codes);
     // The clock at tick 0: a real line's follows the server's game time.
     void set_start_s(std::int64_t start_s);
     // Who sees all that comes to the interlocking (World::set_watcher); null: nobody.

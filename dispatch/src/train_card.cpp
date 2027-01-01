@@ -7,6 +7,7 @@
 #include <openrts/dispatch/client.hpp>
 
 #include <openrts/signalling/graph_marks.hpp>
+#include <openrts/signalling/graph_threads.hpp>
 #include <openrts/ui/text.hpp>
 
 #include <algorithm>
@@ -53,6 +54,7 @@ void Client::take(sg::TrainPapers consist) {
     constexpr std::size_t limit = 200; // trains looked at in a session, both parts of each
     if (told_papers_.size() > limit) std::erase_if(told_papers_, [&](const auto& entry) { return entry.first.first != consist.train; });
     auto& told = told_papers_[{consist.train, consist.part}];
+    if (!consist.same || told.known) told.operations = sg::train_index(events(), marks, static_cast<sg::TrainId>(consist.train));
     if (consist.same && told.known) return;
     if (consist.same) {
         told.asked = -1.0e9; // of one that is not here any more: asked for again
@@ -186,12 +188,18 @@ TrainCard train_card(const Client& client, const std::string& number, const int 
         row(tr("Kind"), kinds[std::min(kind, 4)]);
     }
     if (mark && mark->dir != 0) row(tr("Direction"), mark->dir > 0 ? tr("odd (a direction)") : tr("even (a direction)"));
-    if (with_schedule && kind != 3 && client.mirror.infra) {
+    if (with_schedule && client.mirror.infra) {
         // The train's events: the mark's train, or the last one that had the number.
         auto id = mark ? mark->id : sg::TrainId::none;
         for (auto e = client.events().rbegin(); id == sg::TrainId::none && e != client.events().rend(); ++e)
             if (e->number == number) id = e->train;
-        if (id != sg::TrainId::none) {
+        // A shunting unit's moves are no schedule, unless it has a thread.
+        const auto on_graph = [&] {
+            const auto threads = sg::graph_threads(client.infra(), client.state(), client.events());
+            const auto now = threads.now.find(id);
+            return now != threads.now.end() && now->second != sg::ThreadPart::none;
+        };
+        if (id != sg::TrainId::none && (kind != 3 || on_graph())) {
             const auto rows = sg::schedule_rows(client.infra(), std::span<const sg::GraphEvent>(client.events()), client.marks, id, plan_of(client, number),
                                                 client.hello().start_s);
             card.schedule = schedule_cells(client, rows);
@@ -286,7 +294,7 @@ TrainSheet train_sheet(const Client& client, const std::string& number) {
     const sg::GraphEvent* last = nullptr;
     for (const auto& e : client.events()) {
         if (id != sg::TrainId::none ? e.train != id : e.number != number) continue;
-        if (name(e.station).empty()) continue;
+        if (name(e.station).empty() || e.kind == sg::GraphEvent::Kind::reindexed) continue; // a new index is no step of its way
         if (!first) first = &e;
         last = &e;
     }
@@ -301,12 +309,20 @@ TrainSheet train_sheet(const Client& client, const std::string& number) {
             if (!told->from.empty()) s.formed = told->from;
             if (!told->to.empty()) s.bound = told->to;
         }
+    if (const auto index = client.index_of(id); !index.empty()) {
+        s.index = sg::index_text(index);
+        if (!index.from.empty()) s.formed = index.from;
+        if (!index.to.empty()) s.bound = index.to;
+    }
     if (last) {
         s.station = name(last->station);
         switch (last->kind) {
         case sg::GraphEvent::Kind::arrived: s.operation = tr("arr. (an operation, shortened)"); break;
         case sg::GraphEvent::Kind::departed: s.operation = tr("dep. (an operation, shortened)"); break;
         case sg::GraphEvent::Kind::passed: s.operation = tr("pass. (an operation, shortened)"); break;
+        case sg::GraphEvent::Kind::formed: s.operation = tr("formed (an operation, shortened)"); break;
+        case sg::GraphEvent::Kind::broken_up: s.operation = tr("broken up (an operation, shortened)"); break;
+        case sg::GraphEvent::Kind::reindexed: break;
         case sg::GraphEvent::Kind::appeared:
             s.operation = s.station == s.formed ? tr("formed (an operation, shortened)") : tr("appeared on the line (an operation)");
             break;

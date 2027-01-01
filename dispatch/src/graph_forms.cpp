@@ -4,10 +4,9 @@
 
 // What is put on the ГИД in work by a form (line_desk.hpp, GraphDesk): the
 // ДНЦ's possessions («окна») and warnings of speed restrictions with their
-// list and their cards; a train's arrival, departure or passing by hand
-// where the automatic mark did not come. What may be put and by whom is the server's to
-// say (signalling/graph_marks.hpp); the form asks for nothing the server
-// would refuse.
+// list and their cards (the trains' operations: graph_operations.cpp). What
+// may be put and by whom is the server's to say (signalling/graph_marks.hpp);
+// the form asks for nothing the server would refuse.
 
 #include <openrts/dispatch/line_desk.hpp>
 
@@ -164,7 +163,7 @@ void GraphDesk::build_works() {
     }
     view_.buttons.clear();
     view_.buttons.emplace_back(standing > 0 ? trf("Possessions, warnings: %d", standing) : std::string(tr("Possessions, warnings")), "graph.works");
-    if (client_.hello().knows(5) && !places_for(Kind::hand).empty()) view_.buttons.emplace_back(tr("A train's mark..."), "graph.hand");
+    if (client_.hello().knows(5)) view_.buttons.emplace_back(tr("Operations (a window)"), "graph.operations");
 }
 
 // «идёт, ещё 25 мин», «через 10 мин», «закончено досрочно, было до 13:05».
@@ -237,12 +236,6 @@ void GraphDesk::open_form(const Kind kind, const GraphPick* at) {
                 if (mm >= std::min(a, b) && mm <= std::max(a, b)) chosen = static_cast<int>(i);
             }
         }
-    }
-    if (kind == Kind::hand) {
-        // What has happened: the minute that runs, or the point clicked.
-        begin = at ? std::min(at->at.time, now) : now;
-        form_.train = at ? at->number : std::string();
-        if (form_.train.empty()) form_.train = selected_train;
     }
     put_text(form_.from, graph_time_text(begin));
     put_text(form_.to, graph_time_text(begin + 60.0));
@@ -331,161 +324,8 @@ std::vector<sg::GraphMark> GraphDesk::form_marks(std::string& problem) const {
     return marks;
 }
 
-// The train of a number: the one on the line, else the last the graph has seen with it.
-sg::TrainId GraphDesk::train_of(const std::string& number) const {
-    if (client_.mirror.valid)
-        for (const auto& train : client_.state().trains)
-            if (train.number == number) return train.id;
-    for (auto e = client_.graph.rbegin(); e != client_.graph.rend(); ++e)
-        if (e->number == number) return e->train;
-    return sg::TrainId::none;
-}
-
-// The mark the form asks for: what the server would refuse is not put, its reason is said.
-std::optional<sg::GraphMark> GraphDesk::hand_mark(std::string& problem) const {
-    problem.clear();
-    if (static_cast<std::size_t>(form_.place) >= form_.places.size()) {
-        problem = tr("no place of your sections");
-        return std::nullopt;
-    }
-    const auto& place = form_.places[static_cast<std::size_t>(form_.place)];
-    sg::GraphMark mark;
-    mark.kind = Kind::hand;
-    mark.station = place.station;
-    mark.event = form_.event;
-    mark.number = form_.train;
-    mark.train = train_of(form_.train);
-    for (std::size_t i = 0; i < form_.tracks.size(); ++i)
-        if (form_.tracks[i]) mark.track = place.tracks[i];
-    if (mark.train == sg::TrainId::none) {
-        problem = tr("choose the train");
-        return std::nullopt;
-    }
-    const auto at = typed_clock(form_.from.data());
-    if (!at) {
-        problem = tr("a time is hours and minutes: 12:40");
-        return std::nullopt;
-    }
-    const double now = view_.now ? *view_.now : session_start();
-    // The last such moment, not one to come.
-    double when = clock_near(*at, now);
-    if (when > now + 1.0 && when - 24.0 * 60.0 >= session_start()) when -= 24.0 * 60.0;
-    mark.tick = tick_of(when);
-    const auto& hello = client_.hello();
-    const auto answer = sg::ask_mark({client_.infra(), client_.state(), client_.marks, client_.graph, hello.start_s}, mark, hello.you, hello.your_name, hello.station);
-    if (!answer.refused.empty()) {
-        problem = answer.refused;
-        return std::nullopt;
-    }
-    return mark;
-}
-
-void GraphDesk::draw_hand_form() {
-    const float em = ImGui::GetFontSize();
-    const float width = em * 26.0f;
-    if (form_.appearing) {
-        ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetWorkCenter(), ImGuiCond_Always, {0.5f, 0.5f});
-        ImGui::SetNextWindowFocus();
-    }
-    ImGui::SetNextWindowBgAlpha(1.0f);
-    bool open = true;
-    const std::string title = std::string(tr("A train's mark by hand")) + "###graph_form";
-    if (begin_floating(title.c_str(), &open, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse)) {
-        const auto label = [&](const char* text) {
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted(text);
-            ImGui::SameLine(em * 6.0f);
-        };
-        label(tr("Train (a form)"));
-        ImGui::SetNextItemWidth(em * 8.0f);
-        if (ImGui::BeginCombo("##train", form_.train.empty() ? "\xE2\x80\x94" : form_.train.c_str(), ImGuiComboFlags_HeightLarge)) {
-            // Those on the line, then those that have left it, the latest first.
-            std::vector<std::string> numbers;
-            const auto offer = [&](const std::string& number, const std::uint8_t kind) {
-                if (kind != 3 && !number.empty() && std::find(numbers.begin(), numbers.end(), number) == numbers.end()) numbers.push_back(number);
-            };
-            if (client_.mirror.valid)
-                for (const auto& train : client_.state().trains) offer(train.number, train.kind);
-            for (auto e = client_.graph.rbegin(); e != client_.graph.rend() && numbers.size() < 100; ++e) offer(e->number, e->train_kind);
-            for (const auto& number : numbers)
-                if (ImGui::Selectable(number.c_str(), number == form_.train)) form_.train = number;
-            ImGui::EndCombo();
-        }
-        label(tr("What (a form)"));
-        for (const auto event : {sg::GraphEvent::Kind::arrived, sg::GraphEvent::Kind::departed, sg::GraphEvent::Kind::passed}) {
-            if (event != sg::GraphEvent::Kind::arrived) ImGui::SameLine();
-            if (ImGui::RadioButton(sg::event_name(event), form_.event == event)) form_.event = event;
-        }
-        label(tr("Station (a form)"));
-        const std::string shown = form_.places.empty() ? std::string("\xE2\x80\x94") : form_.places[static_cast<std::size_t>(form_.place)].name;
-        if (form_.places.size() == 1) {
-            ImGui::TextUnformatted(shown.c_str());
-        } else {
-            ImGui::SetNextItemWidth(width - em * 6.0f);
-            if (ImGui::BeginCombo("##place", shown.c_str(), ImGuiComboFlags_HeightLarge)) {
-                for (std::size_t i = 0; i < form_.places.size(); ++i) {
-                    ImGui::PushID(static_cast<int>(i));
-                    if (ImGui::Selectable(form_.places[i].name.c_str(), static_cast<int>(i) == form_.place)) form_place(static_cast<int>(i));
-                    ImGui::PopID();
-                }
-                ImGui::EndCombo();
-            }
-        }
-        if (!form_.places.empty()) {
-            const auto& tracks = form_.places[static_cast<std::size_t>(form_.place)].tracks;
-            label(tr("Track (a form)"));
-            const auto chosen = std::find(form_.tracks.begin(), form_.tracks.end(), 1);
-            const std::string name = chosen == form_.tracks.end() ? std::string(tr("not said")) : tracks[static_cast<std::size_t>(chosen - form_.tracks.begin())];
-            ImGui::SetNextItemWidth(em * 8.0f);
-            if (ImGui::BeginCombo("##track", name.c_str(), ImGuiComboFlags_HeightLarge)) {
-                if (ImGui::Selectable(tr("not said"), chosen == form_.tracks.end())) std::fill(form_.tracks.begin(), form_.tracks.end(), 0);
-                for (std::size_t i = 0; i < tracks.size(); ++i) {
-                    ImGui::PushID(static_cast<int>(i));
-                    if (ImGui::Selectable(tracks[i].c_str(), form_.tracks[i] != 0)) {
-                        std::fill(form_.tracks.begin(), form_.tracks.end(), 0);
-                        form_.tracks[i] = 1;
-                    }
-                    ImGui::PopID();
-                }
-                ImGui::EndCombo();
-            }
-        }
-        label(tr("Time (a form)"));
-        ImGui::SetNextItemWidth(em * 4.5f);
-        if (form_.appearing) ImGui::SetKeyboardFocusHere();
-        const bool enter = ImGui::InputText("##from", form_.from.data(), form_.from.size(), ImGuiInputTextFlags_EnterReturnsTrue);
-        std::string problem;
-        const auto mark = hand_mark(problem);
-        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
-        if (mark) {
-            ImGui::TextDisabled("%s", tr("The journal says who put it and when."));
-        } else {
-            ImGui::PushStyleColor(ImGuiCol_Text, tone_colour(Tone::warn));
-            ImGui::TextUnformatted(problem.c_str());
-            ImGui::PopStyleColor();
-        }
-        ImGui::PopTextWrapPos();
-        ImGui::BeginDisabled(!mark);
-        if ((ImGui::Button(tr("Put the train's mark")) || enter) && mark) {
-            client_.session.mark(*mark);
-            open = false;
-        }
-        ImGui::EndDisabled();
-        ImGui::SameLine();
-        if (ImGui::Button(tr("Cancel"))) open = false;
-        form_.appearing = false;
-    }
-    ImGui::End();
-    if (!open) form_.open = false;
-}
-
 void GraphDesk::draw_form() {
     if (!form_.open) return;
-    if (form_.kind == Kind::hand) {
-        if (form_.places.empty() || !client_.hello().knows(5)) form_.open = false;
-        else draw_hand_form();
-        return;
-    }
     if (!may_put_works()) {
         form_.open = false;
         return;
@@ -731,37 +571,6 @@ void GraphDesk::draw_works() {
 bool GraphDesk::perform_works(const std::string& action) {
     if (action == "graph.works") {
         works_open_ = !works_open_;
-        return true;
-    }
-    if (action == "graph.hand") {
-        open_form(Kind::hand, nullptr);
-        return true;
-    }
-    if (action.starts_with("graph.hand.")) {
-        const bool put = action.starts_with("graph.hand.put:");
-        if (!put && !action.starts_with("graph.hand.ask:")) return true;
-        const auto parts = parts_of(action.substr(15), '|');
-        if (parts.size() < 5) return true;
-        GraphPick pick;
-        pick.at.time = parts[0] == "now" && view_.now ? *view_.now : graph_time(parts[0]);
-        pick.at.station = parts[1];
-        pick.at.track = parts[2];
-        pick.number = parts[3];
-        const auto event = parts[4] == "arrived" ? sg::GraphEvent::Kind::arrived : parts[4] == "departed" ? sg::GraphEvent::Kind::departed : sg::GraphEvent::Kind::passed;
-        if (!put) {
-            open_form(Kind::hand, &pick);
-            form_.event = event;
-            return true;
-        }
-        // Whatever this seat may do: the server's answer is what a script wants to see too.
-        sg::GraphMark mark;
-        mark.kind = Kind::hand;
-        mark.station = client_.infra().station(pick.at.station);
-        mark.track = pick.at.track;
-        mark.event = event;
-        mark.train = train_of(pick.number);
-        mark.tick = tick_of(pick.at.time);
-        client_.session.mark(std::move(mark));
         return true;
     }
     const auto& in = client_.infra();

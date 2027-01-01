@@ -143,7 +143,28 @@ void test_cars() {
     c = sheets.cars(7, cars);
     check(c.cars[2].destination == "Липовая" && c.cars[2].action == 0 && c.cars[3].destination == "Липовая" && c.cars[3].cargo == "Щебень" && c.cars[1].destination.empty(),
           "what is written stands over the game's");
-    check(c.from == "Сосновка" && c.to == "Кедровая", "the train's ends");
+    check(c.from == "Сосновка" && c.to == "Кедровая" && c.number.empty(), "the train's ends");
+    {
+        // Its index by the operations and its ends are the same two stations: the later written stands.
+        auto both = sheets;
+        both.index(7, {});
+        check(both.cars(7, cars).to == "Кедровая", "no operation changes nothing");
+        const sg::TrainIndex first{.from = "Берёзово", .number = "45", .to = "Липовая"}, second{.from = "Берёзово", .number = "46", .to = "Сосновка"};
+        both.index(7, first);
+        auto now = both.cars(7, cars);
+        check(now.from == "Берёзово" && now.to == "Липовая" && now.number == "45" && both.locos(7, {}).number == "45", "formed: its index");
+        check(both.write({.train = 7, .what = What::write_ends, .from = "Берёзово", .to = "Кедровая"}, cars, 1.0).empty(), "another destination written after it");
+        both.index(7, first);
+        now = both.cars(7, cars);
+        check(now.to == "Кедровая" && now.number == "45", "stands while the operations say the same");
+        both.index(7, second);
+        check(both.cars(7, cars).to == "Сосновка" && both.cars(7, cars).number == "46", "a change of the index after that takes its place");
+        both.index(7, {});
+        now = both.cars(7, cars);
+        check(now.from.empty() && now.to.empty() && now.number.empty(), "the operation taken off, the index is gone with it");
+        both.index(8, first);
+        check(both.cars(8, cars).number.empty(), "nor is it kept for a train that is not there");
+    }
     // In another train the cars keep it.
     sheets.look(9, "2003", {}, 2.0);
     check(sheets.cars(9, {cars[3]}).cars[0].destination == "Липовая", "it goes with the car");

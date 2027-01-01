@@ -15,16 +15,20 @@
 //   possession  a ДНЦ: at a station of his sections, on a stretch one end of
 //   warning     which is his (as his consents on a stretch); the same ДНЦ ends
 //               them before their time and takes them off;
-//   hand        the ДСП of that station or its ДНЦ, only where the automatic
-//               mark did not come: a train's arrival, departure or passing is
-//               marked once a visit. Put again, the last stands; an automatic
-//               one that comes after all takes its place.
+//   hand        the ДСП of that station or its ДНЦ. A train's arrival,
+//               departure or passing only where the automatic mark did not
+//               come, once a visit: put again, the last stands; an automatic
+//               one that comes after all takes its place. That it is formed
+//               or broken up there, or its index changed, where the train
+//               stood at that moment: formed once till it is broken up, its
+//               index as often as it changes.
 // An administrator and the server may everything. Each of the last three goes
 // into the journal: put, changed, ended, taken off.
 
 #include <openrts/signalling/session.hpp>
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -59,7 +63,7 @@ struct KmPk {
 [[nodiscard]] std::string mark_place(const GraphMark& mark, const Infrastructure& infra);
 // "ДСП Берёзово (Иван)", "ДНЦ (Пётр)", "сервер".
 [[nodiscard]] std::string mark_author(const GraphMark& mark, const Infrastructure& infra);
-// "прибытие", "отправление", "проследование".
+// "прибытие", "отправление", "проследование", "формирование"...
 [[nodiscard]] const char* event_name(GraphEvent::Kind kind);
 // A possession or a warning whose time is over.
 [[nodiscard]] inline bool mark_over(const GraphMark& mark, const Tick now) noexcept { return mark.until != 0 && mark.until <= now; }
@@ -69,6 +73,9 @@ struct KmPk {
 [[nodiscard]] bool may_put(const GraphMark& mark, const Infrastructure& infra, const Actor& who, StationId station);
 [[nodiscard]] bool may_take(const GraphMark& mark, const Infrastructure& infra, const Actor& who, StationId station);
 
+// A station's ЕСР code by its name as the map's author gives it; empty: none given.
+using StationCodes = std::function<std::string(const std::string& station)>;
+
 // The graph as the server has it, for the answers below.
 struct GraphBook {
     const Infrastructure& infra;
@@ -76,13 +83,14 @@ struct GraphBook {
     const std::vector<GraphMark>& marks;   // those that stand
     const std::vector<GraphEvent>& events; // what the trains did, in order
     std::int64_t start_s = 0;
+    StationCodes codes; // for the trains' indexes; none: the line has none
 };
 struct MarkAnswer {
     std::string refused;               // why not (empty: done)
     std::vector<GraphMark> written;    // as they are now: a new one has no id yet
     std::vector<JournalEntry> journal; // their ticks are the caller's
 };
-// A console's ask: a new mark (id 0), one ended now (its id), one taken off (its id, `removed`).
+// A console's ask: a new mark (id 0), one ended now or, by hand, changed (its id), one taken off (its id, `removed`).
 [[nodiscard]] MarkAnswer ask_mark(const GraphBook& book, const GraphMark& ask, const Actor& from, const std::string& author, StationId station);
 // After the automatic events of a tick (in `book` already): the marks by hand they take the place of.
 [[nodiscard]] MarkAnswer automatic_came(const GraphBook& book, const std::vector<GraphEvent>& came);

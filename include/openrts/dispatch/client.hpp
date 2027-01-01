@@ -129,6 +129,9 @@ struct Client {
     std::string papers_refusal; // why the server did not write what it was last asked to
     // What the trains did, with the marks put by hand among it (graph_marks.hpp, with_hand_marks).
     [[nodiscard]] const std::vector<signalling::GraphEvent>& events() const;
+    // A train's index: as the operations have it, or the stations written after them in its papers. Empty:
+    // none is written, or a server of 0.82.1 or older, which keeps none.
+    [[nodiscard]] signalling::TrainIndex index_of(signalling::TrainId train) const;
 
 private:
     mutable std::vector<signalling::GraphEvent> merged_; // when there are such marks
@@ -137,6 +140,7 @@ private:
         signalling::TrainPapers consist;
         bool known = false;
         double asked = -1.0e9;
+        signalling::TrainIndex operations; // the index the operations gave when this was told
     };
     std::map<std::pair<std::uint64_t, signalling::TrainPapers::Part>, Told> told_papers_;
     signalling::CodedLine coded_line_;
@@ -171,12 +175,14 @@ struct TrainSheet {
     std::string number;
     int kind = -1;     // as TrainMark::kind; -1: not known
     bool here = false; // on the line now
-    // Its latest operation at a station, shortened as a real ГИД has it: П, О, С, and СФ and РФ where
-    // it came onto the line at its station of formation or left it at its destination.
+    // Its latest operation at a station, shortened as a real ГИД has it: П, О, С, and СФ and РФ where a
+    // dispatcher has written its forming or its breaking up, or where it came onto the line at its station
+    // of formation or left it at its destination.
     std::string operation, station, time, track;
     // The stations of formation and destination: as a dispatcher wrote them, else as its timetable has
     // them; empty: not known.
     std::string formed, bound;
+    std::string index;                           // in one line (graph_threads.hpp, index_text); empty: none written
     std::string by_hand;                         // who put that operation by hand and when; empty: the automatic one
     std::string plan_time;                       // the normative graph's time of that operation
     std::vector<std::array<std::string, 5>> warnings; // those on its way, the nearest first: the place, the pickets, the speed, the time, the reason

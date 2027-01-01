@@ -1801,7 +1801,8 @@ tab, the «сортировочный листок» (a row a cut) and the «н�
   the hump sees the same and what one corrects. A list made by hand has no
   cars; its sheet has blank cells in their place.
 - *What is not known is left blank*, to be written in by hand: the day, the
-  train's index, the park, the mark of a group consignment, a weight, the
+  train's index (unless an operation has written it, see «Операции» of the
+  ГИД), the park, the mark of a group consignment, a weight, the
   consignee where what is written is not a code. The station's and the
   destinations' ЕСР codes are the map author's. A destination that does not go
   into its column gives way to its code, else its name is cut off.
@@ -2269,7 +2270,12 @@ map's author, `route_off` and `banned` (an older console has the first as
 «здесь это невозможно», the second as a signal blocked). Level 14 (the
 rules stay 28): the hump yards ("The hump"): the ДСПГ's seat, a hump signal's
 lights, the consents and the reasons `hump_…` (an older console has the hump
-signal closed and the ДСПГ's routes as the ДСП's). The
+signal closed and the ДСПГ's routes as the ДСП's). Level 15 (the rules and
+the state's words as they were): the operations «Формирование»,
+«Расформирование» and «Смена индекса» among a train's marks by hand (the kinds
+`formed`, `broken_up`, `reindexed`), a mark's index and an event's
+`on_stretch`; a console of an older level is not sent those three, the other
+marks come to it as they did. The
 server says its own level in `sig_seated` (`level`; a
 server that does not say it is of level 4), and a console offers its
 dispatcher nothing an older server has no words for.
@@ -3377,15 +3383,75 @@ decide; nothing is drawn before his photos of ДУ-61 and ДУ-50 come.
       routes and a warning changes nothing in the interlocking; no
       recording and no snapshot has them, a recording replays the same.
 
+    **Which trains have a thread** (dispatchers among the testers,
+    2027-01-01; `signalling/graph_threads.hpp`). A shunting unit that works
+    within a station is not on the graph. The rule is one, for a server's
+    trains and for the trainer's: a train has a thread
+    - if it has been on a stretch: come from it (its thread then goes on to
+      the end of its stand) or gone out to it (it then begins with the
+      departure, not with the stand before it);
+    - or if «Формирование» is written of it: from that time on, on its
+      station's track. Until it sets out that is the station's own affair, so
+      such a thread is seen only where the station is opened.
+
+      «Расформирование» ends the thread: the consist is a shunting one again,
+      until it goes out to a stretch or is formed anew. The consists without a
+      thread stay in the list of trains and on the line's scheme. That a train
+      has gone out to a stretch is said by its event's `on_stretch`; a server
+      of an older level has no such word, and there a block signal passed,
+      another station and the place of the train now tell it.
+
+    **The tab «Операции»** (dispatchers among the testers, 2027-01-01;
+    `dispatch/src/graph_operations.cpp`). The graph's button «Операции» (and
+    an entry of «Вид») opens a tab beside it: a form above, a list below it.
+    The operations are five: departure, arrival, forming, breaking up, a
+    change of the index; a passing may be marked too. The form asks for the
+    train, the station, the track (it may be left out) and the time («сейчас»
+    until another is typed), and of a forming and a change of the index for
+    the index. The list has the time, the operation, the train, the station,
+    the track, who wrote it («СЦБ» for the arrivals and departures the
+    automaton marked, for the others the seat, the name and the time of the
+    writing) and the index; it may be left to one train. The station's ДСП
+    writes them, the section's ДНЦ or the server, each is a line of the
+    journal; one without that right sees the list. A server of an older level
+    knows no forming, no breaking up and no index: the form has an arrival, a
+    departure and a passing there.
+
+    The operations are the same marks (`GraphMark`, kind `hand`), there is no
+    second mechanism. The server refuses one where the train was not at that
+    station then, a forming of a train formed already and not broken up, an
+    index the train has already. The same operation of the same visit written
+    again corrects the one before.
+
+    **A train's index**: its station of formation, the consist's number (up
+    to three figures), its destination. The station of formation is the one it
+    is formed at; the number and the destination are typed with
+    «Формирование», «Смена индекса» changes all three, and the former index
+    stays in the list of operations («был …»). The index's stations and the
+    train's stations of formation and destination (the window «Назначение
+    вагонов») are one and the same: the later written stands. The ЕСР codes
+    are the map author's; where they give both, the index is written in codes
+    («18200-045-19000»), otherwise in words, and nothing is made up. The index
+    is the server's and lasts as long as the session. It is in the head of the
+    train's card and in «индекс поезда» of the hump's printed sheets. The
+    head's latest operation, «СФ» and «РФ», comes from here too.
+
+    A script: `graph.operations` or `graph.operations:<number>` (the list of
+    one train), `graph.hand.put:<HH:MM or now>|<station>|<track>|<train>|
+    <departed, arrived, passed, formed, broken_up or reindexed>|<the consist's
+    number>|<destination>|<formation>` writes one, `graph.hand.ask:<the same>`
+    opens the form filled in.
+
     **A train's marks by hand** (built 2026-12-25; kind `hand`). Where the
     automaton did not mark a train's arrival, departure or passing at a
     station (a train the trackers lost, one that stood there before the
-    server began), the station's ДСП or the ДНЦ marks it: «Отметка
-    поезда…» in the tools' row, or a click with «Правка мышью» on. The
+    server began), the station's ДСП or the ДНЦ marks it in the tab
+    «Операции» (above) or by a click with «Правка мышью» on. The
     form asks for the train, what it was, the station, the track (it may
     be left out) and the time, not later than «сейчас». The server refuses
     where the automatic mark of the same visit is there already, an
-    arrival after the departure, a shunting unit, another's station. The
+    arrival after the departure, a shunting unit without a thread, another's
+    station. The
     train's thread goes through the mark and is drawn as any other (a train
     lost on a stretch goes on from there to the mark); a ring stands on it
     while «Правка мышью» is on, and the mark's card
@@ -3435,12 +3501,13 @@ decide; nothing is drawn before his photos of ДУ-61 and ДУ-50 come.
     pointer over a thread only shows the hand, a script's pointer
     (`graph.hover`) still shows the small card. Its head, as the real
     one's: the number, the stations of formation and destination (in place
-    of the signs and the index: the dispatcher among the testers,
-    2026-12-27), as the train's timetable has them; the latest operation
+    of the signs: the dispatcher among the testers,
+    2026-12-27), as the train's timetable has them, the index (back since
+    2027-01-01, see «Операции»); the latest operation
     with its station, time and track, in red, shortened as there: П
     (arrival), О (departure), С (passing), СФ and РФ (formed, broken up)
     where the train came onto the line at its station of formation or left
-    it at its destination; the
+    it at its destination, or where an operation says so; the
     normative graph's time of it and the deviation, the source (the
     plan's first station → where the train is → the plan's last), in
     green; the mass, the length in conventional cars, the cars without
@@ -3624,7 +3691,7 @@ decide; nothing is drawn before his photos of ДУ-61 and ДУ-50 come.
     the locomotive's series and number; the crew's report time and hours
     at work (for a player, since taking the train); the line track the
     train leaves by; the train index (formation station, number,
-    destination) where the stations have ЕСР codes.
+    destination), in ЕСР codes where the stations have them, else in words.
 
 ### Train numbers (the CIS profile)
 

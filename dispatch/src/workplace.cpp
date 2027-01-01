@@ -1640,6 +1640,7 @@ struct Workplace::Impl {
         dock("###station", centre);
         if (at_hump) dock("###sorting", centre);
         dock("###graph", centre);
+        dock("###graph_operations", centre);
         if (at_hump) {
             dock("###hump", right);
             right_top = right_bottom = journal;
@@ -1728,6 +1729,7 @@ struct Workplace::Impl {
             }
             if (diagram_desk()) panel(tr("The station's protocol (a panel)"), shown.journal);
             panel(tr("The line's mini-diagram (a window)"), shown.mini);
+            panel(tr("Operations (a window)"), shown.operations);
             panel(tr("The legend under a diagram"), shown.legend);
             ImGui::Separator();
             if (ImGui::MenuItem(tr("Hint a route's possible ends"), nullptr, hint_ends)) {
@@ -2888,9 +2890,9 @@ struct Workplace::Impl {
             } else if (token.starts_with("case.")) {
                 cases.perform(case_host(), token.substr(5));
             } else if (token.starts_with("panel:")) {
-                // panel:<trains, journal, protocol, legend or mini>:<0 or 1>, as «Вид» has them
+                // panel:<trains, journal, protocol, legend, mini or operations>:<0 or 1>, as «Вид» has them
                 auto& shown = dispatch::panels();
-                for (const auto& [name, on] : {std::pair<std::string_view, bool*>{"trains", &shown.line_trains}, {"journal", &shown.line_journal}, {"protocol", &shown.journal}, {"legend", &shown.legend}, {"mini", &shown.mini}})
+                for (const auto& [name, on] : {std::pair<std::string_view, bool*>{"trains", &shown.line_trains}, {"journal", &shown.line_journal}, {"protocol", &shown.journal}, {"legend", &shown.legend}, {"mini", &shown.mini}, {"operations", &shown.operations}})
                     if (std::string_view(token).substr(6).starts_with(name)) *on = !token.ends_with(":0");
             } else if (token.starts_with("menu:")) {
                 script_menu = token.substr(5);

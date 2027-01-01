@@ -7,6 +7,7 @@
 #include <openrts/dispatch/client.hpp>
 
 #include <openrts/signalling/graph_marks.hpp>
+#include <openrts/signalling/graph_threads.hpp>
 
 #include <algorithm>
 #include <utility>
@@ -119,6 +120,18 @@ const std::vector<sg::GraphEvent>& Client::events() const {
         merged_stale_ = false;
     }
     return merged_;
+}
+
+sg::TrainIndex Client::index_of(const sg::TrainId train) const {
+    if (train == sg::TrainId::none || !session.hello().knows(15)) return {};
+    auto index = sg::train_index(events(), marks, train);
+    for (const auto part : {sg::TrainPapers::Part::cars, sg::TrainPapers::Part::locos}) {
+        const auto it = told_papers_.find({static_cast<std::uint64_t>(train), part});
+        if (it == told_papers_.end() || !it->second.known || it->second.operations != index) continue; // told before the last operation
+        const auto& told = it->second.consist;
+        return {.from = told.from, .from_code = told.from_code, .number = told.number, .to = told.to, .to_code = told.to_code};
+    }
+    return index;
 }
 
 std::vector<const sg::TrainMark*> Client::left_to_right() const {

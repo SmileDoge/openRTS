@@ -29,6 +29,7 @@ add_library(openrts_signalling STATIC
     src/session.cpp
     src/train_papers.cpp
     src/graph_marks.cpp
+    src/graph_threads.cpp
     src/schedule.cpp
     src/profile.cpp
     src/signalling_file.cpp

@@ -5,6 +5,7 @@
 // The sorting list («сортировочный лист», hump_desk.hpp): a train's cuts made from its cars, and its tab.
 
 #include <openrts/dispatch/hump_desk.hpp>
+#include <openrts/signalling/graph_threads.hpp>
 
 #include <openrts/ui/layout.hpp>
 #include <openrts/ui/text.hpp>
@@ -288,6 +289,7 @@ void HumpDesk::take_train() {
         const auto* facts = client_.facts_of(mark.number);
         if (!facts || facts->id != list_train_) continue;
         train.number = mark.number;
+        train.index = sg::index_text(client_.index_of(mark.id));
         for (const auto& a : hump_.approaches)
             if (train.track.empty() && std::find(mark.sections.begin(), mark.sections.end(), a.section) != mark.sections.end()) train.track = a.track;
         for (const auto& e : client_.events())

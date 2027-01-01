@@ -1254,12 +1254,13 @@ void test_papers(const std::shared_ptr<const sim::Line>& line) {
         check(asked[2].user == 11 && asked[2].name == "Иванов" && asked[2].ask.ids == std::vector<std::uint64_t>{3, 4} && asked[2].ask.text == "в голову", "and the seated one's words");
     }
     check(rig.logged("пульты: Петрова: вносить данные о вагонах может ДСП или ДНЦ"), "a console without a seat writes nothing");
-    TrainPapers papers{.train = 7, .revision = 9};
+    TrainPapers papers{.train = 7, .revision = 9, .from = "Берёзово", .to = "Липовая", .number = "045", .from_code = "20050"};
     papers.cars = {{.id = 3, .number = "24000001", .kind = "boxcar", .tare_kg = 24000, .load_kg = 0}};
     rig.room.tell(11, papers);
     rig.talk();
     const auto got = a.link->take_papers();
-    check(got.size() == 1 && got[0].revision == 9 && got[0].cars == papers.cars && b.link->take_papers().empty() && a.link->take_papers().empty(), "the answer comes to the one who asked");
+    check(got.size() == 1 && got[0].revision == 9 && got[0].cars == papers.cars && got[0].from == papers.from && got[0].to == papers.to && got[0].number == "045" && got[0].from_code == "20050" &&
+              got[0].to_code.empty() && b.link->take_papers().empty() && a.link->take_papers().empty(), "the answer comes to the one who asked");
 
     // The line's level crossings: a change goes out with the next tick, to those already there and to one who comes.
     rig.run(1);
@@ -1493,7 +1494,7 @@ void test_old_console(const std::shared_ptr<const sim::Line>& line) {
         for_level(5, sends);
         check(sends[0].code == ReasonCode::not_your_station && sends[0].subject == ref(StationId{2}), "and «not your station» for a direction asked by the station that sends");
         for_level(console_level, today);
-        check(today[0].code == ReasonCode::invitation_no_light && console_level == 14, "this program's console gets it as it is");
+        check(today[0].code == ReasonCode::invitation_no_light && console_level == 15, "this program's console gets it as it is");
         // Level 12 has no word for what the map's author says (level 13).
         std::vector<Reason> own{Reason{ReasonCode::banned, {}, {}, 0, false}, Reason{ReasonCode::route_off, {}, {}, -1, false}, Reason{ReasonCode::sends_already, {}, {}, -1, false}};
         for_level(12, own);

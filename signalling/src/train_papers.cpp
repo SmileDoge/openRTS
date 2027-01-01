@@ -131,6 +131,10 @@ std::string papers_text(const TrainPapers& c) {
     }
     canon::put(v, "from", canon::text(c.from));
     canon::put(v, "to", canon::text(c.to));
+    // An older console passes them over.
+    if (!c.number.empty()) canon::put(v, "number", canon::text(c.number));
+    if (!c.from_code.empty()) canon::put(v, "from_code", canon::text(c.from_code));
+    if (!c.to_code.empty()) canon::put(v, "to_code", canon::text(c.to_code));
     Value rows = canon::array();
     if (c.part == TrainPapers::Part::cars) {
         for (const auto& car : c.cars) {
@@ -187,6 +191,9 @@ std::string papers_from(const std::string_view text, TrainPapers& out) {
     c.error = canon::string(v.find("error"));
     c.from = canon::string(v.find("from"));
     c.to = canon::string(v.find("to"));
+    c.number = canon::string(v.find("number"));
+    c.from_code = canon::string(v.find("from_code"));
+    c.to_code = canon::string(v.find("to_code"));
     if (const Value* rows = v.find("cars"); rows && rows->is_array())
         for (std::size_t i = 0; i < rows->items.size() && i < most_cars; ++i) {
             const auto& row = rows->items[i];

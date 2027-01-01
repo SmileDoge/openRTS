@@ -197,6 +197,7 @@ void for_level(const int level, std::vector<Reason>& reasons) {
 }
 
 bool for_level(const int level, const GraphMark& mark) noexcept {
+    if (level < 15 && mark.kind == GraphMark::Kind::hand && mark.event > GraphEvent::Kind::left) return false;
     return level >= 5 || mark.kind <= GraphMark::Kind::overtime;
 }
 

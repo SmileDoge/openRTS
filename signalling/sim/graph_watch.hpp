@@ -13,8 +13,9 @@
 //     time has appeared; one that stands for stop_after has arrived (at the
 //     station whose track it stands on, else at a place of the stretch) and
 //     departs when it moves; a station run through without a stop is passed
-//     (at the middle of the time its head was at the station); a block
-//     signal passed on a stretch is a point of the stretch; a train that is
+//     (at the middle of the time its head was at the station); a stretch
+//     entered from a station and a block signal passed on it are points of
+//     the stretch; a train that is
 //     no more on the line's track has left (at the station its head was
 //     at, else at its place of the stretch);
 //   - the mark of a train held before a closed entry signal: it stands in the

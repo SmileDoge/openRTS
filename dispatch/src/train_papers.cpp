@@ -8,6 +8,7 @@
 // locomotives with their runs. The server tells them while such a window is
 // open (signalling/train_papers.hpp); a dispatcher writes what the game does not know.
 
+#include "form_row.hpp"
 #include "sheet_table.hpp"
 
 #include <openrts/dispatch/console.hpp>
@@ -111,37 +112,6 @@ struct Sum {
     [[nodiscard]] std::string load_text() const { return text(load, load_known); }
     [[nodiscard]] std::string gross_text() const { return text(gross, gross_known); }
 };
-
-// The next of a row of controls: beside the last one where it fits, else under it.
-void beside(const float width) {
-    const float right = ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + width;
-    if (right <= ImGui::GetWindowPos().x + ImGui::GetWindowSize().x - ImGui::GetStyle().WindowPadding.x) ImGui::SameLine();
-}
-
-float button_width(const char* text) { return ImGui::CalcTextSize(text, nullptr, true).x + ImGui::GetStyle().FramePadding.x * 2.0f; }
-
-template <std::size_t N> void put(std::array<char, N>& to, const std::string& text) {
-    const auto n = std::min(text.size(), N - 1);
-    std::copy_n(text.begin(), n, to.begin());
-    to[n] = '\0';
-}
-
-// Words of the dispatcher's own, or the name of a station of the line from the list beside. True: changed.
-template <std::size_t N> bool station_input(const char* id, std::array<char, N>& text, const float width, const sg::Infrastructure& in, bool& entered) {
-    ImGui::PushID(id);
-    // A long name is seen whole.
-    ImGui::SetNextItemWidth(std::clamp(ImGui::CalcTextSize(text.data()).x + ImGui::GetStyle().FramePadding.x * 2.0f + 2.0f, width, width * 2.0f));
-    const std::string was = text.data();
-    if (ImGui::InputText("##text", text.data(), text.size(), ImGuiInputTextFlags_EnterReturnsTrue)) entered = true;
-    ImGui::SameLine(0.0f, 0.0f);
-    if (ImGui::BeginCombo("##stations", "", ImGuiComboFlags_NoPreview | ImGuiComboFlags_HeightLarge)) {
-        for (const auto& station : in.stations)
-            if (ImGui::Selectable(station.name.c_str(), station.name == text.data())) put(text, station.name);
-        ImGui::EndCombo();
-    }
-    ImGui::PopID();
-    return was != text.data();
-}
 
 constexpr std::array<const char*, sg::car_fields> field_words{"destination", "consignee", "oversize", "dangerous", "note", "cargo"};
 

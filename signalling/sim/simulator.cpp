@@ -397,6 +397,7 @@ struct Simulator::Impl {
     std::uint64_t marks_dropped = 0;
     std::vector<GraphMark> marks;
     std::uint64_t next_mark = 1;
+    StationCodes station_codes; // for the trains' indexes
     std::vector<JournalEntry> mark_notes; // the journal's lines about the marks, and those told by say(), for the next step
 
     // The receiving tracks, by the way their trains run (bit 0: dir +1, bit 1: dir -1): where a
@@ -806,6 +807,7 @@ struct Simulator::Impl {
         g.station = station;
         g.track = track;
         g.at_mm = at;
+        g.on_stretch = station == StationId::none && section_of(t.edges.front()).stretch != StretchId::none;
         out.graph.push_back(std::move(g));
     }
 
@@ -983,9 +985,9 @@ struct Simulator::Impl {
             t.edges.insert(t.edges.begin(), next);
             t.head_mm = 0;
             t.dir = static_cast<std::int8_t>(past);
-            // A block signal passed on a stretch (inside a station the thread has the station's own events).
-            if (in.edges[next].section != in.edges[e].section && in.at(in.edges[next].section).kind == SectionKind::block &&
-                in.at(in.edges[e].section).kind == SectionKind::block)
+            // A stretch entered from a station, a block signal passed on it (inside a station the thread has the station's own events).
+            const auto &to = section_of(next), &from = section_of(e);
+            if (to.stretch != StretchId::none && (from.stretch == StretchId::none || (in.edges[next].section != in.edges[e].section && to.kind == SectionKind::block && from.kind == SectionKind::block)))
                 graph(GraphEvent::Kind::passed, t, StationId::none, in.nodes[node].at_mm);
         }
         trim(t);
@@ -2137,7 +2139,7 @@ struct Simulator::Impl {
         return written(ask_mark(book(), m, from, author, seat));
     }
 
-    [[nodiscard]] GraphBook book() const { return {in, world.state(), marks, graph_log, start_s}; }
+    [[nodiscard]] GraphBook book() const { return {in, world.state(), marks, graph_log, start_s, station_codes}; }
 
     std::string written(MarkAnswer answer) {
         for (auto& m : answer.written) {
@@ -2736,6 +2738,10 @@ void Simulator::set_automation(const StationId station, const bool on) {
 
 bool Simulator::automation(const StationId station) const {
     return impl_->automated.contains(station);
+}
+
+void Simulator::set_station_codes(StationCodes codes) {
+    impl_->station_codes = std::move(codes);
 }
 
 void Simulator::set_start_s(const std::int64_t start_s) {

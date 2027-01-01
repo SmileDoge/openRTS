@@ -134,14 +134,14 @@ constexpr const Names<6>& names_of(Role) { return role_names; }
 // The session's own words (wire.hpp).
 constexpr Names<5> outcome_names{"done", "queued", "waiting", "refused", "needs_confirmation"};
 constexpr Names<6> journal_names{"event", "command", "refusal", "alarm", "responsible", "bell"};
-constexpr Names<5> graph_names{"appeared", "arrived", "departed", "passed", "left"};
+constexpr Names<8> graph_names{"appeared", "arrived", "departed", "passed", "left", "formed", "broken_up", "reindexed"};
 constexpr Names<6> graph_mark_names{"text", "held", "overtime", "possession", "warning", "hand"};
 constexpr Names<3> call_names{"none", "ringing", "talking"};
 constexpr Names<3> document_names{"sent", "delivered", "confirmed"};
 constexpr Names<9> voice_names{"join_channel", "leave_channel", "call", "call_all", "cancel", "answer", "decline", "hang_up", "talk"};
 constexpr const Names<5>& names_of(Outcome) { return outcome_names; }
 constexpr const Names<6>& names_of(JournalKind) { return journal_names; }
-constexpr const Names<5>& names_of(GraphEvent::Kind) { return graph_names; }
+constexpr const Names<8>& names_of(GraphEvent::Kind) { return graph_names; }
 constexpr const Names<6>& names_of(GraphMark::Kind) { return graph_mark_names; }
 constexpr const Names<3>& names_of(CallState) { return call_names; }
 constexpr const Names<3>& names_of(DocumentStatus) { return document_names; }
@@ -1570,6 +1570,14 @@ template <class Ar> void fields(Ar& ar, GraphEvent& e) {
     ar("station", e.station);
     ar("track", e.track);
     ar("at_mm", e.at_mm);
+    ar("on_stretch", e.on_stretch);
+}
+template <class Ar> void fields(Ar& ar, TrainIndex& i) {
+    ar("from", i.from);
+    ar("from_code", i.from_code);
+    ar("number", i.number);
+    ar("to", i.to);
+    ar("to_code", i.to_code);
 }
 template <class Ar> void fields(Ar& ar, GraphMark& m) {
     ar("id", m.id);
@@ -1594,6 +1602,8 @@ template <class Ar> void fields(Ar& ar, GraphMark& m) {
     ar("to_mm", m.to_mm);
     ar("speed_kmh", m.speed_kmh);
     ar("event", m.event, GraphEvent::Kind::passed);
+    ar("index", m.index);
+    ar("was", m.was);
 }
 template <class Ar> void fields(Ar& ar, VoiceParty& p) {
     ar("station", p.station);
