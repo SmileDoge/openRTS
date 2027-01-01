@@ -1452,8 +1452,8 @@ std::string load_placement(GameServer& server, ServerRoute& route, const std::st
     std::size_t put = 0;
     std::string problems;
     for (const auto& m : missing) problems += "\n  " + m;
-    // The wagons given their numbers here because the file had none of theirs, or the same one twice: into it, by
-    // the files' names, their trains and cars. One whose number another car on the track has keeps it in the file.
+    // The wagons given their numbers here because the file had none of theirs, the same one twice or a wrong one: into
+    // it, by the files' names, their trains and cars. One whose number another car on the track has keeps it in the file.
     std::map<std::string, std::vector<std::vector<std::uint32_t>>> numbered;
     std::set<std::uint32_t> in_files;
     for (const auto& t : saved) {
@@ -1467,7 +1467,7 @@ std::string load_placement(GameServer& server, ServerRoute& route, const std::st
             const auto* card = server.cards().find(kept);
             // Another car's by the index: it has a new one for good.
             const bool others = card && core::fold_case(card->file) != core::fold_case(net::to_utf8(t.cars[i].file));
-            const bool fresh = kept == 0 || !in_files.insert(kept).second || others;
+            const bool fresh = !net::wagon_number_ok(kept) || !in_files.insert(kept).second || others;
             if (!fresh || given.size() != t.cars.size() || given[i] == 0) continue;
             auto& trains = numbered[t.file];
             if (trains.size() <= t.file_index) trains.resize(t.file_index + 1);

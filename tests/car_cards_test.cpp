@@ -98,7 +98,9 @@ void test_kept() {
     held.insert(one);
     const auto twice = cards.number(one, car, "gondola", "a\\one.wag", held);
     check(twice != one && twice != 0, "nor twice on the track");
-    check(cards.number(61234567, car, "gondola", "a\\third.wag", held) == 61234567 && cards.find(61234567), "one the index does not have is taken, with a card from then on");
+    check(cards.number(61234563, car, "gondola", "a\\third.wag", held) == 61234563 && cards.find(61234563), "one the index does not have is taken, with a card from then on");
+    const auto instead = cards.number(61234567, car, "gondola", "a\\fourth.wag", held);
+    check(instead != 61234567 && net::wagon_number_ok(instead) && !cards.find(61234567), "one with a wrong check figure is not: a new one");
 }
 
 void test_index() {
@@ -137,9 +139,11 @@ void test_index() {
     cards.write(numbers[4], "state", "loaded");
     cards.write(numbers[4], "consignee", "Склад");
     cards.unloaded(numbers[4]);
-    check(cards.find(numbers[4])->words == decltype(CarCards::Card::words){{"consignee", "Склад"}, {"state", "empty"}}, "unloaded: no cargo written, empty, its consignee stays");
+    check(cards.find(numbers[4])->words == decltype(CarCards::Card::words){{"consignee", "Склад"}} && cards.find(numbers[4])->emptied, "unloaded: no cargo written, empty, its consignee stays");
+    cards.write(numbers[4], "state", "empty");
     cards.loaded(numbers[4]);
-    check(cards.word(numbers[4], "state").empty() && cards.word(numbers[4], "consignee") == "Склад", "loaded again: the game knows it");
+    check(cards.word(numbers[4], "state").empty() && !cards.find(numbers[4])->emptied && cards.word(numbers[4], "consignee") == "Склад", "loaded again: nothing says it is empty");
+    cards.unloaded(numbers[4]);
 
     const auto text = cards.text("Test_RTS");
     CarCards back(4);

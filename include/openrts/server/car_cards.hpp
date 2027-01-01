@@ -62,6 +62,7 @@ public:
         std::int32_t mass_kg = -1, load_kg = -1;
         // What the dispatchers wrote, by the field's word (signalling::car_field_word, and "cargo_code").
         std::map<std::string, std::string, std::less<>> words;
+        bool emptied = false; // by the game, and not loaded since: said of a car whose weight does not tell
         double metres = 0.0;
         // The local time it was given its number and was seen last, and where.
         std::string given, seen, place;
@@ -73,8 +74,8 @@ public:
     CarCards() : random_(std::random_device{}()) {}
     explicit CarCards(const std::uint32_t seed) : random_(seed) {} // the tests'
 
-    // The number of a car being made: `kept`, its placement's, where no car on the track (`held`) has it and the
-    // index has it for this file or not at all; else a new one. It has a card from then on.
+    // The number of a car being made: `kept`, its placement's, where its check figure is right, no car on the track
+    // (`held`) has it and the index has it for this file or not at all; else a new one. It has a card from then on.
     std::uint32_t number(std::uint32_t kept, const formats::WagonDefinition& car, std::string_view kind, const std::string& file,
                          const std::set<std::uint32_t>& held);
     [[nodiscard]] const Card* find(std::uint32_t number) const;
@@ -84,8 +85,8 @@ public:
     // A dispatcher's word; empty: taken off.
     void write(std::uint32_t number, std::string_view field, std::string text);
     [[nodiscard]] const std::string& word(std::uint32_t number, std::string_view field) const;
-    // The game has emptied the car: the cargo written of it is gone with its own, and it is empty by word too, for
-    // where its weight does not say. Or has put a cargo in: the game knows that it is loaded.
+    // The game has emptied the car: the cargo written of it is gone with its own. Or has put one in. What was written
+    // of its state was of before.
     void unloaded(std::uint32_t number);
     void loaded(std::uint32_t number);
 

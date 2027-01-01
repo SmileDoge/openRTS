@@ -145,7 +145,7 @@ std::string TrainSheets::write(const sg::PapersAsk& ask, const std::vector<Car>&
         known->second.to = ask.to;
         return {};
     }
-    bool done = false, known_load = false;
+    bool done = false;
     for (const auto id : ask.ids) {
         if (ask.what == What::write_depot) {
             if (std::find(known->second.locos.begin(), known->second.locos.end(), id) == known->second.locos.end()) continue;
@@ -153,10 +153,6 @@ std::string TrainSheets::write(const sg::PapersAsk& ask, const std::vector<Car>&
             done = true;
         } else if (const auto car = std::find_if(cars.begin(), cars.end(), [&](const Car& c) { return c.id == id; }); car != cars.end()) {
             const auto code = ask.text.empty() ? std::string() : ask.code;
-            if (ask.field == sg::CarField::state && !ask.text.empty() && weight_of(*car).load_kg >= 0) {
-                known_load = true; // what the game knows is not written over
-                continue;
-            }
             if (cards_ && cards_->find(car->wagon)) {
                 cards_->write(car->wagon, sg::car_field_word(ask.field), ask.text);
                 if (ask.field == sg::CarField::cargo) cards_->write(car->wagon, cargo_code_word, code);
@@ -169,8 +165,7 @@ std::string TrainSheets::write(const sg::PapersAsk& ask, const std::vector<Car>&
             done = true;
         }
     }
-    if (done) return {};
-    return known_load ? tr("the game knows itself whether these cars are loaded") : tr("the train has no such cars any more");
+    return done ? std::string() : std::string(tr("the train has no such cars any more"));
 }
 
 const std::string& TrainSheets::word(const Car& car, const sg::CarField field) const {
@@ -230,15 +225,24 @@ sg::TrainPapers TrainSheets::cars(const std::uint64_t train, const std::vector<C
         row.oversize = word(car, sg::CarField::oversize);
         row.danger = word(car, sg::CarField::dangerous);
         row.note = word(car, sg::CarField::note);
-        // Loaded or empty by a dispatcher's word, where the game does not know it: an empty one weighs its tare.
-        if (row.load_kg < 0 && !row.traction) {
+        const auto* card = cards_ ? cards_->find(car.wagon) : nullptr;
+        // Loaded or empty by a dispatcher's word, over what the game knows; else, where its weight does not tell, as
+        // the game left it. An empty one weighs its tare, of a loaded one the game has as empty nobody knows how much.
+        if (!row.traction) {
             row.state = word(car, sg::CarField::state);
-            if (row.state == sg::car_empty && row.whole_kg >= 0) {
-                row.tare_kg = std::exchange(row.whole_kg, -1);
+            if (row.state.empty() && row.load_kg < 0 && card && card->emptied) row.state = sg::car_empty;
+            if (row.state == sg::car_empty) {
+                if (row.whole_kg >= 0) row.tare_kg = std::exchange(row.whole_kg, -1);
                 row.load_kg = 0;
+                if (word(car, sg::CarField::cargo).empty()) { // the game's is not in an empty car
+                    row.cargo.clear();
+                    row.code.clear();
+                }
+            } else if (row.state == sg::car_loaded && row.load_kg == 0) {
+                row.load_kg = -1;
             }
         }
-        if (const auto* card = cards_ ? cards_->find(car.wagon) : nullptr) row.km = static_cast<std::int32_t>(std::min(card->metres / 1000.0, 2.0e9));
+        if (card) row.km = static_cast<std::int32_t>(std::min(card->metres / 1000.0, 2.0e9));
         out.cars.push_back(std::move(row));
     }
     return out;

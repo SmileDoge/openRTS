@@ -3656,10 +3656,11 @@ decide; nothing is drawn before his photos of ДУ-61 and ДУ-50 come.
       cargo: or until the game has emptied the car); the
       rest (the train's stations, the depots) lasts as long as the
       session, as the graph's marks do. «Состояние» is chosen, loaded or
-      empty, for the cars the game does not know it of: of an empty one
-      the whole weight is its tare, of a loaded one the cargo's weight
-      stays «—»; where the game knows it the server says so and writes
-      nothing.
+      empty, for any car, over what the game knows too (2027-01-01): of an
+      empty one the whole weight is its tare and it has no cargo, of a
+      loaded one that the game has as empty the cargo's weight is «—»; «—»
+      in the field brings the game's back. The train's mass in the game and
+      the braking on a hump do not change by it.
       The journal has a line of each.
     - Over the network a cargo's code goes beside the words, the sixteenth
       thing of a car's row and `code` in what is written, and the console

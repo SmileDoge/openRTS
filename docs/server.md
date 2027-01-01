@@ -1091,8 +1091,8 @@ model share.
 - A locomotive, a motor car and a tender have none: they go by their names. Nor
   has a locomotive towed as a wagon (an `.eng` lies beside its `.wag`).
 - A placement's number that another car has by now (on the track, or another
-  file's in the index) is not taken: the car gets a new one, the journal says
-  so. An old placement, without numbers, gets them written into its file as it
+  file's in the index), or one with a wrong check figure, is not taken: the car
+  gets a new one, the journal says so. An old placement, without numbers, gets them written into its file as it
   is put for the first time, the rest of it untouched.
 
 **The file**: `<data>/server/<route>/cars.json5`, a car a line:
@@ -1107,10 +1107,11 @@ model share.
 - `cargo`, `code`, `load_t`, `state`, `destination` are as the game had them;
   `written` is what the dispatchers wrote in the consist list (destination,
   consignee, out of gauge, dangerous, note, cargo with `cargo_code`, `state`
-  where the game does not know it). `km` is the run since the number was given:
+  over what the game knows). `km` is the run since the number was given:
   the server counts it for every train that moves, whoever drives it.
 - When the game has emptied a car wholly, the cargo the dispatchers wrote of it
-  is taken off and the car is an empty one; the rest of what is written stays.
+  is taken off and the car is an empty one (`emptied`, until it is loaded
+  again); the rest of what is written stays.
 - Written once a minute where something has changed, and at the stop; whole,
   then put in place of the old one. A car taken off the map stays in it with
   where it was last.

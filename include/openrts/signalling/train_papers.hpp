@@ -18,8 +18,7 @@
 namespace openrts::signalling {
 
 // What a dispatcher writes for a car: over what the game knows of it, if it knows anything.
-// `state`: loaded or empty, by the words below, of a car the game does not know it of; a server of 0.82.1 or
-// older takes none (TrainPapers::cards).
+// `state`: loaded or empty, by the words below; a server of 0.82.1 or older takes none (TrainPapers::cards).
 enum class CarField : std::uint8_t { destination, consignee, oversize, dangerous, note, cargo, state };
 inline constexpr std::size_t car_fields = 7;
 // A field's word in the messages, the cards and the scripts: "destination".
@@ -55,8 +54,8 @@ struct PaperCar {
     // Its whole weight where tare_kg is not known: a car of one file, loaded or empty, weighs what the file
     // says. -1: not known, or a server of 0.82.1 or older.
     std::int32_t whole_kg = -1;
-    // Written, where the game does not know it: car_loaded or car_empty (that one has load_kg 0). And how far it
-    // has run since it has its number, whole kilometres; -1: it has no card, or an older server.
+    // Written, or where its weight does not tell, as the game left it: car_loaded or car_empty (that one has
+    // load_kg 0). And how far it has run since it has its number, whole kilometres; -1: it has no card, or an older server.
     std::string state;
     std::int32_t km = -1;
     friend bool operator==(const PaperCar&, const PaperCar&) = default;

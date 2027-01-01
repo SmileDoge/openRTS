@@ -105,9 +105,15 @@ Value card_value(const CarCards::Card& c) {
     v.members.emplace_back("km", number_value(std::round(c.metres) / 1000.0));
     if (c.mass_kg >= 0) v.members.emplace_back("mass_t", number_value(c.mass_kg / 1000.0));
     if (c.load_kg >= 0) v.members.emplace_back("load_t", number_value(c.load_kg / 1000.0));
-    // For the reader: what it says follows from the load or from what is written.
-    if (c.load_kg >= 0) put(v, "state", c.load_kg > 0 ? "loaded" : "empty");
-    else if (const auto state = c.words.find("state"); state != c.words.end()) put(v, "state", state->second);
+    // For the reader: what it says follows from what is written or from the load.
+    if (const auto state = c.words.find("state"); state != c.words.end()) put(v, "state", state->second);
+    else if (c.load_kg >= 0) put(v, "state", c.load_kg > 0 ? "loaded" : "empty");
+    if (c.emptied) {
+        Value yes;
+        yes.kind = core::json5::Kind::boolean;
+        yes.boolean = true;
+        v.members.emplace_back("emptied", std::move(yes));
+    }
     put(v, "cargo", c.cargo);
     put(v, "code", c.code);
     put(v, "destination", c.destination);
@@ -135,6 +141,7 @@ CarCards::Card card_of(const Value& v) {
     c.cargo = text_of(v.find("cargo"));
     c.code = text_of(v.find("code"));
     c.destination = text_of(v.find("destination"));
+    if (const auto* emptied = v.find("emptied")) c.emptied = emptied->kind == core::json5::Kind::boolean && emptied->boolean;
     if (const auto* words = v.find("written"); words && words->is_object())
         for (const auto& [field, text] : words->members)
             if (text.is_string() && !text.string.empty()) c.words[field] = text.string;
@@ -243,7 +250,7 @@ std::uint32_t CarCards::fresh(const formats::WagonDefinition& car, const std::st
 std::uint32_t CarCards::number(const std::uint32_t kept, const formats::WagonDefinition& car, const std::string_view kind, const std::string& file,
                                const std::set<std::uint32_t>& held) {
     auto number = kept;
-    if (number >= net::wagon_number_end || held.contains(number)) number = 0;
+    if (!net::wagon_number_ok(number) || held.contains(number)) number = 0;
     if (const auto known = number == 0 ? cards_.end() : cards_.find(number); known != cards_.end()) {
         if (core::fold_case(known->second.file) == core::fold_case(file)) return number;
         number = 0; // another car's by now
@@ -294,10 +301,14 @@ void CarCards::unloaded(const std::uint32_t number) {
     using signalling::CarField;
     write(number, signalling::car_field_word(CarField::cargo), {});
     write(number, cargo_code_word, {});
-    write(number, signalling::car_field_word(CarField::state), std::string(signalling::car_empty));
+    write(number, signalling::car_field_word(CarField::state), {});
+    change(number, [](Card& card) { card.emptied = true; });
 }
 
-void CarCards::loaded(const std::uint32_t number) { write(number, signalling::car_field_word(signalling::CarField::state), {}); }
+void CarCards::loaded(const std::uint32_t number) {
+    write(number, signalling::car_field_word(signalling::CarField::state), {});
+    change(number, [](Card& card) { card.emptied = false; });
+}
 
 const std::string& CarCards::word(const std::uint32_t number, const std::string_view field) const {
     static const std::string none;

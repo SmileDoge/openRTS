@@ -6055,9 +6055,29 @@ void session(const std::filesystem::path& root) {
         check(s->game().cards().find(given.front()) != nullptr, "a car taken off the map stays in the index");
         (void)s->command("placement load старая", quit);
         check(numbers_here() == given && placement_text(s->route(), "старая").value_or("") == numbered, "put again: the same cars");
-        const auto in_index = s->game().cards().cards().size();
+        auto in_index = s->game().cards().cards().size();
         (void)s->command("placement load старая", quit); // over themselves: refused, no car made
         check(numbers_here() == given && s->game().cards().cards().size() == in_index, "what is not put makes no cars");
+        // A wrong check figure: the car has a new number, in the file too, the same from then on.
+        {
+            const auto wrong = net::wagon_number_text(given.back() / 10 * 10 + (given.back() + 1) % 10);
+            auto text = numbered;
+            text.replace(text.find("number " + net::wagon_number_text(given.back())) + 7, 8, wrong);
+            std::ofstream(s->route().placements_folder() / std::filesystem::path(u8"неверный.placement"), std::ios::binary) << text;
+            (void)s->command("placement clear", quit);
+            (void)s->command("placement load неверный", quit);
+            const auto now = numbers_here();
+            const auto after = placement_text(s->route(), "неверный").value_or("");
+            check(now.size() == given.size() && now != given && std::all_of(now.begin(), now.end(), net::wagon_number_ok) && after.find(wrong) == std::string::npos,
+                  "a number with a wrong check figure is not taken, and not left in the file");
+            (void)s->command("placement clear", quit);
+            (void)s->command("placement load неверный", quit);
+            check(numbers_here() == now && placement_text(s->route(), "неверный").value_or("") == after, "the new one is the car's for good");
+            (void)s->command("placement clear", quit);
+            (void)s->command("placement load старая", quit);
+            check(numbers_here() == given, "and the first ones as they were");
+        }
+        in_index = s->game().cards().cards().size();
         s->game().cards().write(given.front(), "destination", "Каневская");
         s->game().cards().ran(given.front(), 2500.0);
         const auto its = net::wagon_number_text(given.front());
@@ -6405,10 +6425,11 @@ void wagon_numbers() {
     double now = 0.0;
     game.tick(now);
     auto first = new_train(car, 1, 500.0, 101);
-    first.records[0].wagon = 61234567;
+    first.records[0].wagon = 61234563;
+    first.records[1].wagon = 61234567; // its check figure is wrong
     check(game.add_train(std::move(first), error) == 1u && game.add_train(new_train(car, 1, 460.0, 102), error) == 2u, "numbers: two trains: " + error);
     const auto a = game.wagon_numbers(1), b = game.wagon_numbers(2);
-    check(a.size() == 2 && b.size() == 2 && a[0] == 61234567 && std::set<std::uint32_t>{a[0], a[1], b[0], b[1]}.size() == 4 && net::wagon_number_ok(a[1]) && game.cards().cards().size() == 4,
+    check(a.size() == 2 && b.size() == 2 && a[0] == 61234563 && a[1] != 61234567 && std::set<std::uint32_t>{a[0], a[1], b[0], b[1]}.size() == 4 && net::wagon_number_ok(a[1]) && game.cards().cards().size() == 4,
           "numbers: the placement's kept, the others new, no two the same");
 
     // Alice drives the first one 300 m, then it is coupled to the second: its cars have run, the other's not.
@@ -8021,7 +8042,7 @@ void own_cargo_unloaded() {
     check(std::abs(record("Alice").unloaded_kg - 25000.0) < 1.0 && record("Alice").cars_unloaded == 0, "own cargo: counted, the car not empty yet");
     game.received(1, P(Package::car_cargo), body(1, 0, 0.0f));
     check(mass(1) == 110000.0, "own cargo: the first car as its empty pair");
-    check(written(0, "cargo").empty() && written(0, server::cargo_code_word).empty() && written(0, "state") == "empty" && written(0, "consignee") == "Склад" &&
+    check(written(0, "cargo").empty() && written(0, server::cargo_code_word).empty() && game.cards().find(wagons[0])->emptied && written(0, "consignee") == "Склад" &&
               written(1, "cargo") == "Щебень" && written(1, server::cargo_code_word) == "232463",
           "own cargo: the emptied car has no cargo written any more, the other one has");
     check(std::abs(record("Alice").unloaded_kg - 70000.0) < 1.0 && record("Alice").cars_unloaded == 1 && record("Alice").loaded_kg == 0.0, "own cargo: 70 t, a car emptied");
@@ -8037,7 +8058,7 @@ void own_cargo_unloaded() {
     coal.loads.push_back({.cargo = 10, .area = 1, .volume = 10.0f, .mass = 10000.0f});
     game.received(2, P(Package::car_cargo), net::encode_openrts_car_cargo(coal));
     check(mass(1) == 120000.0, "own cargo: 10 t poured into it by an older program: " + std::to_string(mass(1)));
-    check(written(0, "state").empty(), "own cargo: and it is not empty by word");
+    check(!game.cards().find(wagons[0])->emptied, "own cargo: and nothing says it is empty");
     bool told = false;
     for (const auto& g : take(rec, 1)) {
         if (g.id != P(Package::car_cargo)) continue;

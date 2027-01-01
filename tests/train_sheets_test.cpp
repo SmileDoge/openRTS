@@ -380,7 +380,21 @@ void test_cards() {
     c = sheets.cars(7, cars);
     check(c.cars[1].state == "loaded" && c.cars[1].load_kg == -1 && c.cars[1].whole_kg == 60000 && sg::cars_load(c.cars) == sg::CarsLoad{.loaded = 1, .empty = 1, .unknown = 1},
           "loaded with how much nobody knows");
-    check(!write(sheets, {3}, sg::CarField::state, "loaded").empty(), "not over what the game knows");
+    // Over what the game knows too (a dispatcher, 2027-01-01): of a loaded one it has as empty nobody knows how much.
+    check(c.cars[2].load_kg == 0 && c.cars[2].tare_kg == 24000 && write(sheets, {3}, sg::CarField::state, "loaded").empty(), "loaded, which the game has as empty");
+    c = sheets.cars(7, cars);
+    check(c.cars[2].state == "loaded" && c.cars[2].load_kg == -1 && c.cars[2].tare_kg == 24000 && sg::cars_load(c.cars) == sg::CarsLoad{.loaded = 2, .empty = 0, .unknown = 1}, "it is a loaded one in the list");
+    check(write(sheets, {3}, sg::CarField::state, "").empty(), "taken off");
+    check(sheets.cars(7, cars).cars[2].load_kg == 0 && sheets.cars(7, cars).cars[2].state.empty(), "and it is as the game has it");
+    {
+        auto full = cars;
+        full[2].loads.push_back({.cargo = "coal", .name = "Уголь", .mass_kg = 50000.0, .code = "161005"});
+        check(sheets.cars(7, full).cars[2].load_kg == 50000 && sheets.cars(7, full).cars[2].cargo == "Уголь", "50 t of coal in it");
+        check(sheets.write({.train = 7, .what = What::write_cars, .ids = {3}, .field = sg::CarField::state, .text = "empty"}, full, 1.0).empty(), "empty, which the game has as loaded");
+        const auto row = sheets.cars(7, full).cars[2];
+        check(row.state == "empty" && row.load_kg == 0 && row.tare_kg == 24000 && row.cargo.empty() && row.code.empty(), "no cargo in it, it weighs its tare");
+        check(write(sheets, {3}, sg::CarField::state, "").empty(), "taken off again");
+    }
 
     // Emptied by the game, a car whose weight does not say so.
     {

@@ -7049,7 +7049,10 @@ std::optional<std::uint32_t> GameServer::add_train(NewTrain made, std::string& e
             const auto kind = car_kind(file, name.substr(0, name.rfind('.')));
             const auto kept = car.wagon;
             car.wagon = car_has_card(file, kind) ? impl.cards.number(kept, *file, kind, path, held) : 0;
-            if (kept != 0 && car.wagon != 0 && car.wagon != kept)
+            if (kept != 0 && car.wagon != 0 && !net::wagon_number_ok(kept))
+                impl.note(trf("car %s has another number now, %s: the check figure of the one in its placement is wrong", net::wagon_number_text(kept).c_str(),
+                              net::wagon_number_text(car.wagon).c_str()));
+            else if (kept != 0 && car.wagon != 0 && car.wagon != kept)
                 impl.note(trf("car %s has another number now, %s: the one its placement kept is another car's", net::wagon_number_text(kept).c_str(),
                               net::wagon_number_text(car.wagon).c_str()));
             held.insert(car.wagon);
