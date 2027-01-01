@@ -53,6 +53,18 @@ int main() {
     check(close(renderer::lamp_ahead_of_panes(turned, back, 0.318f), ahead), "the rear cab's as the front one's");
     check(renderer::lamp_ahead_of_panes(turned, lamp, 0.318f) == 0.0f, "the other end's glass is not its own");
 
+    // Drawn nearer to the eye, past the pane, and where it was on the screen.
+    const glm::vec3 at{1.0f, 2.0f, 10.0f}, forward{0.0f, 0.0f, 1.0f};
+    for (const auto& eye : {glm::vec3{1.0f, 2.0f, 20.0f}, glm::vec3{6.0f, 3.0f, 15.0f}, glm::vec3{-30.0f, 2.0f, 15.0f}}) {
+        const auto shown = renderer::lamp_shown(at, forward, 0.1f, eye);
+        check(glm::length(glm::cross(glm::normalize(shown.at - eye), glm::normalize(at - eye))) < 1e-4f, "a lamp behind glass: on the line from the eye to its place");
+        check(close(shown.scale, glm::distance(shown.at, eye) / glm::distance(at, eye)), "a lamp behind glass: as big on the screen");
+    }
+    check(close(renderer::lamp_shown(at, forward, 0.1f, {1.0f, 2.0f, 20.0f}).at.z, 10.1f), "seen from its front: as far forward as the pane takes");
+    check(close(renderer::lamp_shown(at, forward, 0.1f, {6.0f, 2.0f, 15.0f}).at.z, 10.1f), "seen aslant: past the same pane");
+    check(glm::distance(renderer::lamp_shown(at, forward, 0.1f, {-30.0f, 2.0f, 10.1f}).at, at) < 0.31f, "seen along the pane: not far off");
+    check(renderer::lamp_shown(at, forward, 0.0f, {6.0f, 2.0f, 15.0f}).at == at, "no glass before it: where it stands");
+
     check(renderer::lamp_ahead_of_panes({}, lamp, 0.318f) == 0.0f, "no glass: it stays");
     check(renderer::lamp_ahead_of_panes(headlight, glm::translate(still, {1.0f, 4.43f, 10.321f}), 0.8f) == 0.0f,
           "a pane beside its middle is not its own");

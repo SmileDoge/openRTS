@@ -132,6 +132,9 @@ frame (drawn as lightning's channels, with their halo and bloom), drawn out
 as the head drops away, blown back on the run; a soft glow and a light round
 it; a snap as it strikes and, while it burns, a hissing buzz (pulsing at
 100 Hz on an AC line) cut off with it (`viewer/src/pantograph_arcs.cpp`).
+The thread's width is in pixels: up to 25 m off it is the whole one, beyond
+it narrows with the distance, and under a pixel it dims instead (2027-01-01,
+testers: 1 km off an arc was as wide and bright as beside the train).
 - When the head touches the wire (risen) and when it leaves it (going
   down), on a live line, in any season. A dead line: none.
 - In winter (the season, or snow falling: ice on the wire), now and then

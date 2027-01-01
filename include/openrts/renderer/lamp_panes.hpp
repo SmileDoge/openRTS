@@ -12,7 +12,10 @@
 // the glass leaves out, RTS's "4x MSAA +Alpha". Without MSAA (the TAA, DLSS)
 // the glass wrote every pixel and the headlight went dark, its glow seen past
 // the hood's edge alone (testers 2026-12-27). So the quad goes a centimetre
-// in front of such a pane, as a signal's does (SignalView::lens_front).
+// in front of such a pane, as a signal's does (SignalView::lens_front), but
+// towards the eye: on the screen it stays on its lens. Moved along the lamp's
+// own way it stood beside the lens from any side but its front (the ЭП20's
+// buffer lights, a tester 2027-01-01).
 
 #include <span>
 
@@ -32,5 +35,14 @@ inline constexpr float lamp_pane_gap = 0.01f;
 // quad in; `half_size`: half the quad's side, m. A slanting pane is cleared
 // over the whole quad, within the reach.
 [[nodiscard]] float lamp_ahead_of_panes(std::span<const glm::vec3> panes, const glm::mat4& lamp, float half_size) noexcept;
+
+// Where a lamp's quad is drawn for that, seen from `eye`: nearer to it by what
+// the line of sight takes to pass `ahead` along `forward`, and smaller by as
+// much, so the image on the screen is the one it has at `at`. `scale`: of its size.
+struct LampShown {
+    glm::vec3 at{};
+    float scale = 1.0f;
+};
+[[nodiscard]] LampShown lamp_shown(const glm::vec3& at, const glm::vec3& forward, float ahead, const glm::vec3& eye) noexcept;
 
 } // namespace openrts::renderer

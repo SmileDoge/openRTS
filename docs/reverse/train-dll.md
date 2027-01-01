@@ -791,7 +791,11 @@ without compliance and RTS refuses it too.
   15 cm). RTS draws the glows after the glass, depth-tested, so there such a
   lamp is seen only through the samples the glass leaves out (MSAA with
   "+Alpha"); without MSAA (TAA, DLSS) it was dark, the glow's edge alone
-  showing past the hood.
+  showing past the hood. Since 2027-01-01 it comes forward towards the eye
+  (`lamp_shown`), drawn smaller by as much: on the screen it stays in its
+  place and of its size, the depth alone passes the glass. Moved along the
+  lamp's own way, as until then, it stood beside its lens from the side
+  (testers: the EP20's buffer lights).
 - **CONFIRMED** (decompiled copy of `mdd_Libraries\Usavp\Usavp.dll`, run in
   openrts-train-check and the viewer) the ED9M's route board (маршрутный
   указатель) is made of exterior lights, not a screen: `Lights ( 1100`,

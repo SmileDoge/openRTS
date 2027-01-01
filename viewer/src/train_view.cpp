@@ -15089,8 +15089,9 @@ void TrainView::update_lights(const float elapsed, const glm::vec3& eye, rendere
                 if (lamp.radius != s.radius || lamp.lamp != lamp_local)
                     lamp = {lamp_local, s.radius, renderer::lamp_ahead_of_panes(*panes, lamp_local, s.radius * renderer::light_size_factor)};
                 LightGlow glow;
-                glow.sprite.position = at + forward * lamp.ahead;
-                glow.sprite.radius = s.radius;
+                const auto shown_at = renderer::lamp_shown(at, forward, lamp.ahead, eye);
+                glow.sprite.position = shown_at.at;
+                glow.sprite.radius = s.radius * shown_at.scale;
                 const auto alpha = static_cast<std::uint32_t>(std::clamp(a * level, 0.0f, 1.0f) * 255.0f);
                 glow.sprite.colour = alpha << 24 | (argb & 0xFFu) << 16 | (argb & 0xFF00u) | ((argb >> 16) & 0xFFu);
                 glow.sprite.axis_x = glm::normalize(glm::vec3{world[0]});
@@ -15238,13 +15239,20 @@ void TrainView::update_arcs(const float elapsed, const glm::vec3& eye, std::vect
     const glm::vec3 encoded = glm::pow(glm::vec3{0.75f, 0.85f, 1.0f}, glm::vec3{1.0f / 2.2f});
     for (const auto& arc : arcs_.arcs()) {
         const float level = arc.level * arc.size;
+        // The thread is a few pixels wide near by; farther off it narrows as
+        // it would, and from a pixel on it dims instead. Until 2027-01-01 it
+        // was as wide and bright a kilometre away (testers).
+        constexpr float whole_within = 25.0f; // m
+        const float thinner = (std::min)(1.0f, whole_within / (std::max)(glm::distance(eye, arc.position), 1.0f));
+        const float wide = (1.2f + 1.8f * level) * thinner;
+        const float dimmer = (std::min)(wide, 1.0f);
         // The thread: its pieces, a core of a few pixels in a halo.
         for (std::size_t k = 0; k + 1 < arc.path.size(); ++k) {
             renderer::LightningStrip strip;
             strip.a = arc.path[k];
             strip.b = arc.path[k + 1];
-            strip.width = 1.2f + 1.8f * level;
-            const float core = 6.0f * level;
+            strip.width = (std::max)(wide, 1.0f);
+            const float core = 6.0f * level * dimmer;
             strip.light_a = glm::vec4{encoded * core, 1.0f};
             strip.light_b = glm::vec4{encoded * core, 1.0f};
             arc_strips_.push_back(strip);
@@ -15256,6 +15264,7 @@ void TrainView::update_arcs(const float elapsed, const glm::vec3& eye, std::vect
         const auto alpha = static_cast<std::uint32_t>(std::clamp(level * 0.6f, 0.0f, 1.0f) * 255.0f);
         glow.sprite.colour = alpha << 24 | 0xFFu << 16 | 0xF0u << 8 | 0xE0u; // 0xAABBGGRR: blue-white
         glow.sprite.spread_light = 1.0f;
+        glow.sprite.min_pixels = 1.0f;
         light_glows_.push_back(glow);
         // Its light round it: a sphere, lighting whatever way a surface faces.
         renderer::ModelExtraLight light;

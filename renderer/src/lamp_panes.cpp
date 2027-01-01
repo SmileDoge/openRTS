@@ -79,4 +79,14 @@ float lamp_ahead_of_panes(const std::span<const glm::vec3> panes, const glm::mat
     return covered && front > 0.0f ? front + lamp_pane_gap : 0.0f;
 }
 
+LampShown lamp_shown(const glm::vec3& at, const glm::vec3& forward, const float ahead, const glm::vec3& eye) noexcept {
+    const glm::vec3 to_eye = eye - at;
+    const float away = glm::length(to_eye);
+    if (!(ahead > 0.0f) || !(away > 1e-4f)) return {at, 1.0f};
+    // Nearly along the pane the way through it has no end: three times the straight one at most.
+    const float facing = (std::max)(glm::dot(to_eye, forward) / away, 1.0f / 3.0f);
+    const float nearer = (std::min)(ahead / facing, 0.5f * away);
+    return {at + to_eye * (nearer / away), 1.0f - nearer / away};
+}
+
 } // namespace openrts::renderer
