@@ -65,6 +65,7 @@ struct HumpControl::Braking {
     struct Push {
         std::optional<std::size_t> approach;
         Aspect aspect = Aspect::red;
+        std::int32_t asked = 0; // HumpView::pushing it was reckoned with
         double speed = 0.0, was = 0.0;
         bool waits = false;
         // The last cut let go by it, when, and by how much later than at an even speed: some drivers hold the train back

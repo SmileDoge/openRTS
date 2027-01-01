@@ -149,11 +149,13 @@ struct HumpAsk {
         give_back,    // the switch with the number `track`, thrown by hand, is the program's again; empty: all of them
         manual,       // on: `brake` is worked by hand alone though the others work by themselves; off: as they do
         off,          // on: `brake` is switched off and lies; off: it works again
+        speed,        // the train the server drives is pushed at `speed` while the hump signal's light is the one it is
     } what = What::watch;
     std::string track;
     std::int32_t brake = -1;
     std::int32_t row = 0;
     bool on = false;
+    std::int32_t speed = 0; // tenths of km/h
     std::vector<HumpCut> cuts;
     HumpPaper paper;
 };
@@ -218,7 +220,10 @@ struct HumpView {
     // hump_exit_rest; 0: there is nothing to go by, it does not brake. And `aims`: what is reckoned for the nearest cut
     // before it or on it; 0: there is none.
     std::vector<std::int32_t> exits, aims;
-    std::vector<std::int32_t> push; // Hump::push; empty: not said
+    // Hump::push: the usual speeds, and the least and the most of each, one after another; empty: not said. And the speed
+    // under the light that burns now; 0: none does.
+    std::vector<std::int32_t> push, push_range;
+    std::int32_t pushing = 0;
     // Two cuts are to come too close, by their numbers, and where. The signal is to be closed once the first of them is let
     // go; now; it is to stay closed; it is too late for that.
     struct Warning {
@@ -352,6 +357,7 @@ private:
     void hands(const State& state, const std::vector<SwitchId>& thrown);
     void follow(const State& state, const HumpCars& cars);
     void switches(const State& state, bool lit, Step& out);
+    void pushes(const State& state, const Hump::Approach* open);
     void brakes(const State& state, const HumpCars& cars, Step& out);
     // Where a cut goes, the first `passed` switches of the way to `to` behind it, and from which switch on that way is as
     // the switches lie: a loose one's from there; else from the first one thrown by hand against it, those of `taken`
@@ -427,6 +433,7 @@ private:
     bool insert_ = false;
     Tick zero_until_ = 0;
     Tries front_tries_;
+    std::pair<SignalId, Aspect> light_{SignalId::none, Aspect::red}; // the one `view_.pushing` is under
     double air_ = 0.0;            // thousandths of kg/cm²
 };
 

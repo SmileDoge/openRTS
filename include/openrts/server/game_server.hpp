@@ -734,7 +734,8 @@ public:
     std::uint32_t order_destination(std::uint32_t train, const DestinationOrder& order, const std::string& who, std::string& error);
     [[nodiscard]] std::uint8_t season() const noexcept { return options_.season; }
     // Throws junction `node` (TDB node number); `lock` set or cleared when given. `between_cuts`: a hump's switch, thrown
-    // right before the next cut, which runs at it already; otherwise not before a train that close.
+    // right before the next cut, which runs at it already, or a switch put back behind a train; otherwise not before a
+    // train that close.
     bool set_junction(std::uint32_t node, std::optional<std::uint32_t> branch, std::optional<bool> lock, std::string& error, bool between_cuts = false);
     // Locked by the dispatcher (set_junction's `lock`): the players do not throw it.
     [[nodiscard]] bool junction_locked(std::uint32_t node) const;

@@ -71,6 +71,10 @@ public:
         std::uint32_t edge = no_edge;
         std::int32_t low = 0, high = 0;
     };
+    // How far past the crest the foremost end of what lies on `under` is on the way from an approach, m; below zero:
+    // before it. The crest is the top of the rise before the head switch, the signal may stand after it. None: it is not
+    // on that way, or there are no ways.
+    [[nodiscard]] std::optional<double> past_crest(std::size_t approach, std::span<const Lie> under) const;
     // For cars coupled together that lie on `under`, the piece farthest down the slope first; `first` and `last`: from
     // the ends of them to the centres of the first and the last one, mm.
     [[nodiscard]] std::vector<HumpCars::Reach> reaches(std::span<const Lie> under, std::int32_t first, std::int32_t last) const;

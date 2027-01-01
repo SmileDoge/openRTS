@@ -1379,6 +1379,27 @@ std::optional<LightColour> lamp_colour(const formats::SignalLight& light, const 
     return colour ? light_colour(colour->argb) : std::nullopt;
 }
 
+} // namespace
+
+bool head_says_back(const SignalHead& head, const formats::SignalConfig& config) {
+    const auto lit = head_lights(head, config);
+    if (lit.size() != 1 || lit.front().colour != LightColour::red) return false;
+    const float lens = lens_size(*head.type, config);
+    bool yellow = false, green = false;
+    int letter = 0;
+    const auto* picture = head_picture(head);
+    for (const auto& light : head.type->lights) {
+        const auto colour = lamp_colour(light, config);
+        yellow = yellow || colour == LightColour::yellow;
+        green = green || colour == LightColour::green;
+        if (colour == LightColour::white && light.radius < 0.5f * lens)
+            letter += std::any_of(picture->lights.begin(), picture->lights.end(), [&](const auto& l) { return l.light == light.index; }) ? 1 : 0;
+    }
+    return yellow && green && letter > 2;
+}
+
+namespace {
+
 // A lens's size on a head: its largest red, yellow, green or blue lamp (the test installs' white
 // lenses are 0.8 of it or more, a route indicator's lamps under 0.25: 2026-12-25).
 float lens_size(const formats::SignalType& type, const formats::SignalConfig& config) {

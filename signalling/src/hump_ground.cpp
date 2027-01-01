@@ -209,6 +209,22 @@ std::optional<double> HumpGround::place(const Way& way, const std::uint32_t edge
     return std::nullopt;
 }
 
+std::optional<double> HumpGround::past_crest(const std::size_t approach, const std::span<const Lie> under) const {
+    std::optional<double> out;
+    for (const auto& way : ways_) {
+        if (way.approach != approach || way.height.empty()) continue;
+        // Back up from the head switch to the top; a rise of less than 0.3 m before it is none.
+        constexpr float dip = 3.0f; // J/kg
+        auto i = std::min(static_cast<std::size_t>(std::max(0.0, -way.begin)), way.height.size() - 1);
+        auto top = i;
+        while (i-- > 0 && way.height[i] > way.height[top] - dip)
+            if (way.height[i] > way.height[top]) top = i;
+        for (const auto& l : under)
+            if (const auto at = place(way, l.edge, dir_ > 0 ? l.high : l.low)) out = std::max(out.value_or(-1e9), *at - (way.begin + static_cast<double>(top)));
+    }
+    return out;
+}
+
 std::vector<HumpCars::Reach> HumpGround::reaches(const std::span<const Lie> under, const std::int32_t first, const std::int32_t last) const {
     std::vector<HumpCars::Reach> out;
     if (under.empty()) return out;

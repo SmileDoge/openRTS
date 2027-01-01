@@ -269,7 +269,7 @@ Rolling roll(const std::filesystem::path& root, const std::string& id, const std
         file.exit = {{1, static_cast<int>(options.first * 10.0)}, {2, 120}};
         if (options.third > 0.0) file.exit[3] = static_cast<int>(options.third * 10.0);
         file.interval = static_cast<int>(options.interval * 10.0);
-        file.push = {30, 50, 70};
+        file.push = {{{30}, {50}, {70}}};
         file.push_even = options.even;
         for (const auto& [at, percent] : options.force) file.force_at[at] = percent;
         if (options.air > 0) {
@@ -631,7 +631,7 @@ int main(int argc, char** argv) {
         print(roll(argv[1], id, data, tasks_of(argc > 4 ? argv[4] : "1x24:28"), options));
         return failures == 0 ? 0 : 1;
     }
-    Yard y(argv[1], id, data, [](sg::HumpFile& file) { file.push = {30, 50, 70}; });
+    Yard y(argv[1], id, data, [](sg::HumpFile& file) { file.push = {{{30}, {50}, {70}}}; });
     if (!y.host) {
         std::printf("the hump on a route: %s is not installed (%s), skipped\n", id.c_str(), y.error.c_str());
         return 0;
@@ -701,6 +701,34 @@ int main(int argc, char** argv) {
     y.step(60.0, hand);
     for (int i = 0; i < 8; ++i) check(on(tracks[i]) == sizes[i], std::string("the cars of track ") + tracks[i] + ": " + std::to_string(on(tracks[i])) + " of " + std::to_string(sizes[i]));
     check(y.view.gone == 8, "eight cuts have gone: " + std::to_string(y.view.gone));
+    // What the game's signals show: the letter of the hump signal by «Назад» alone, and the white of every signal of the
+    // approach track that faces away from the hump, those the interlocking has no name for too.
+    {
+        const auto& signals = *y.route->signals();
+        const auto letter = [&] {
+            const auto& items = y.host->line().binding.signal_items[ix(a.signal)];
+            return std::any_of(signals.heads().begin(), signals.heads().end(), [&](const simulation::SignalHead& h) {
+                return std::find(items.begin(), items.end(), h.track_item) != items.end() && simulation::head_says_back(h, signals.config());
+            });
+        };
+        const auto whites = [&] {
+            return std::count_if(signals.heads().begin(), signals.heads().end(), [&](const simulation::SignalHead& h) {
+                const auto lit = h.type ? simulation::head_lights(h, signals.config()) : std::vector<simulation::LitLight>{};
+                return lit.size() == 1 && lit.front().colour == simulation::LightColour::white;
+            });
+        };
+        const auto before = whites();
+        check(!letter(), "«Стоп»: a red without the letter");
+        y.command(sg::LightHump{a.signal, sg::Aspect::white});
+        y.step(1.0);
+        check(letter(), "«Назад»: a red with the letter");
+        const auto back = whites();
+        std::printf("white signals: %d, by «Назад» %d\n", static_cast<int>(before), static_cast<int>(back));
+        check(back > before, "«Назад»: the approach track's other signals are white");
+        y.command(sg::LightHump{a.signal, sg::Aspect::red});
+        y.step(1.0);
+        check(!letter() && whites() == before, "«Стоп» after it: closed again, no letter");
+    }
     // ... and where they stand there: as long as the cars are, inside their track.
     for (std::size_t t = 0; t < hump.tracks.size() && t < y.view.metres.size(); ++t) {
         int shown = 0;

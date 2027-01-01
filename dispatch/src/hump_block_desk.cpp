@@ -328,7 +328,9 @@ diagram::Geometry HumpDesk::paint_blocks(ImDrawList* list, const ImRect& rect, c
             // On the right of the track as its trains see it, the name on the other side.
             const bool below = (glyph->dir > 0) != glyph->other_side;
             const auto it = live.signals.find(name);
-            const auto lit = lamps_of(*glyph, it != live.signals.end() ? it->second.aspect : std::nullopt);
+            const bool back = it != live.signals.end() && it->second.back;
+            auto lit = lamps_of(*glyph, it != live.signals.end() && !back ? it->second.aspect : std::nullopt);
+            for (auto& [_, flashing] : lit) flashing = flashing || back;
             const float y = below ? under : over, ahead = glyph->dir > 0 ? 1.0f : -1.0f;
             const float step = 2 * lamp + 4.0f;
             const auto count = std::max<std::size_t>(1, lit.size());
@@ -340,6 +342,12 @@ diagram::Geometry HumpDesk::paint_blocks(ImDrawList* list, const ImRect& rect, c
             for (const auto& [colour, flashing] : lit) {
                 put_lamp({x, y}, colour, !flashing || lit_now);
                 x -= ahead * step;
+            }
+            if (back) { // the letter of its indicator
+                const float h = std::max(letters * 0.62f, lamp + 1.5f), w = std::max(h, letters * 0.55f);
+                const ImVec2 c{m.x + ahead * (static_cast<float>(count - 1) * step / 2 + 2.0f + lamp + 4.5f + w), y};
+                list->AddRectFilled({c.x - w, c.y - h}, {c.x + w, c.y + h}, IM_COL32(18, 20, 22, 255), 2.0f);
+                look::caps(list, bold, letters, c, look::white, "Н");
             }
             float size = letters;
             const float room = uw - 2.0f, width = bold->CalcTextSizeA(size, FLT_MAX, 0.0f, name.c_str()).x;

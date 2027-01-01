@@ -1194,7 +1194,7 @@ LightsTab ( 5
 SignalTypes ( 3
 	SignalType ( "Stripes"
 		SignalFnType ( NORMAL )
-		SignalLights ( 12
+		SignalLights ( 13
 			SignalLight ( 0 "Yellow Light" Position ( 0 7.475 0 ) Radius ( 0.49 ) )
 			SignalLight ( 1 "Green Light" Position ( 0 7.175 0 ) Radius ( 0.49 ) )
 			SignalLight ( 2 "Red Light" Position ( 0 6.875 0 ) Radius ( 0.49 ) )
@@ -1207,11 +1207,13 @@ SignalTypes ( 3
 			SignalLight ( 9 "Green Light" Position ( 0.22 4.475 0 ) Radius ( 0.1 ) )
 			SignalLight ( 10 "Route Light" Position ( 0.048 5.281 0 ) Radius ( 0.048 ) )
 			SignalLight ( 11 "Route Light" Position ( -0.048 5.281 0 ) Radius ( 0.048 ) )
+			SignalLight ( 12 "Route Light" Position ( 0 5.185 0 ) Radius ( 0.048 ) )
 		)
-		SignalDrawStates ( 3
+		SignalDrawStates ( 4
 			SignalDrawState ( 0 "Red" DrawLights ( 3 DrawLight ( 2 ) DrawLight ( 10 ) DrawLight ( 11 ) ) )
 			SignalDrawState ( 1 "One" DrawLights ( 5 DrawLight ( 1 SignalFlags ( FLASHING ) ) DrawLight ( 3 ) DrawLight ( 4 ) DrawLight ( 5 ) DrawLight ( 6 ) ) )
 			SignalDrawState ( 2 "Two" DrawLights ( 7 DrawLight ( 3 ) DrawLight ( 4 ) DrawLight ( 5 ) DrawLight ( 6 ) DrawLight ( 7 ) DrawLight ( 8 ) DrawLight ( 9 ) ) )
+			SignalDrawState ( 3 "Back" DrawLights ( 4 DrawLight ( 2 ) DrawLight ( 10 ) DrawLight ( 11 ) DrawLight ( 12 ) ) )
 		)
 		SignalAspects ( 1 SignalAspect ( STOP "Red" ) )
 		SignalNumClearAhead ( 2 )
@@ -1300,6 +1302,12 @@ void test_head_lights() {
     head.draw_state = 0.0f;
     lights = simulation::head_lights(head, config);
     check(lights.size() == 1 && lights[0].colour == LightColour::red, "red with an indicator's small lamps: one red");
+    check(!simulation::head_says_back(head, config), "two lamps are no letter");
+    head.draw_state = 3.0f;
+    lights = simulation::head_lights(head, config);
+    check(lights.size() == 1 && lights[0].colour == LightColour::red && simulation::head_says_back(head, config), "red with the letter of a hump signal: back");
+    head.draw_state = 1.0f;
+    check(!simulation::head_says_back(head, config), "its other lights are not back");
 }
 
 // A mast's lamps for the invitation (simulation::invitation_lamps), on types made as the routes' own

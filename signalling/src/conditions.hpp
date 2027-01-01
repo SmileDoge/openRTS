@@ -235,12 +235,12 @@ template <class Sink> bool by_bans(const Scene& c, const RouteInstance& inst, Si
     return true;
 }
 
-// What a hump yard has against a route of its station: cars rolling over its switches; with a ДСПГ at its console, a
+// What a hump yard has against a route of its station: the cars of its lit signal roll over the route's way; with a ДСПГ at its console, a
 // train pushed onto an approach track without his consent, or up to the signal before the hump («Подтягивание»).
 template <class Sink> bool by_hump(const Scene& c, const Route& r, Sink& sink, const GroupSignal::Way* const lead = nullptr) {
-    const auto over = [&](const SwitchId sw) {
-        const auto has = [&](const std::vector<SectionId>& sections) { return std::find(sections.begin(), sections.end(), c.in.at(sw).section) != sections.end(); };
-        return has(r.sections) || (lead && has(lead->sections));
+    const auto under = [&](const Hump& hump, const Hump::Approach& a) {
+        const auto rolled = [&](const SectionId id) { return hump_rolls_over(c.in, hump, a, id); };
+        return std::any_of(r.sections.begin(), r.sections.end(), rolled) || (lead && std::any_of(lead->sections.begin(), lead->sections.end(), rolled));
     };
     for (std::size_t h = 0; h < c.in.humps.size() && h < c.st.humps.size(); ++h) {
         const auto& hump = c.in.humps[h];
@@ -248,8 +248,7 @@ template <class Sink> bool by_hump(const Scene& c, const Route& r, Sink& sink, c
         const auto& now = c.st.humps[h];
         for (std::size_t i = 0; i < hump.approaches.size(); ++i) {
             const auto& a = hump.approaches[i];
-            if (c.st.signals[ix(a.signal)].hump != Aspect::red &&
-                std::any_of(hump.tree.begin(), hump.tree.end(), over))
+            if (c.st.signals[ix(a.signal)].hump != Aspect::red && under(hump, a))
                 if (!sink(false, ReasonCode::hump_lit, ref(a.signal))) return false;
             if (now.user == 0 || r.end_dir() != hump.dir) continue;
             if (a.pull_up != SignalId::none && (r.end_signal == a.pull_up || (r.destination != SectionId::none && r.destination == c.in.at(a.pull_up).behind))) {

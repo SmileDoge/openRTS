@@ -206,10 +206,19 @@ struct Reply {
 // A hump signal's aspects: yellow (slow), yellow and green (normal), green (fast), white (back); Hump::Light, 0: it is none.
 [[nodiscard]] std::uint8_t hump_light(Aspect aspect) noexcept;
 // How fast it lets a train be pushed (Hump::push), tenths of km/h; 0: not said, or it lets none.
-[[nodiscard]] std::int32_t hump_push(const Hump& hump, Aspect aspect) noexcept;
+[[nodiscard]] Hump::Push hump_push(const Hump& hump, Aspect aspect) noexcept;
 [[nodiscard]] const char* hump_aspect_text(Aspect aspect); // "medium speed": as the ДСПГ's button is called
 // The approach track of a hump by its signal, null: it is none of its.
 [[nodiscard]] const Hump::Approach* approach_of(const Hump& hump, SignalId signal) noexcept;
+// What its hump signal tells the train on an approach track: the aspect it was lit with once the switches of its way lie,
+// red before that and while it is closed. White is «Назад», and the mast itself has no white then: it stays closed
+// (SignalState::shown), red with the white letter «Н» under it. A white it shows is a shunting route's (two hump's
+// dispatchers, 2027-01-01).
+[[nodiscard]] Aspect hump_tells(const State& state, const Hump::Approach& a) noexcept;
+// Whether the cars let go from the approach's signal may run over the section: its way to the head switch, and past that
+// any track's of the yard. What lies beside it (the other approach track's own switches) is none of theirs: a route over
+// those alone and the lit signal stand together (a hump's dispatcher, 2027-01-01).
+[[nodiscard]] bool hump_rolls_over(const Infrastructure& in, const Hump& hump, const Hump::Approach& a, SectionId section) noexcept;
 // Is it a responsible command (two steps, a reason, the counter)?
 [[nodiscard]] bool responsible(const CommandBody& body);
 // How a move is let out past entry signal `entry`, by the stretch's track behind it.

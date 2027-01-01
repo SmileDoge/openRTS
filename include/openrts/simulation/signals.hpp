@@ -157,6 +157,9 @@ struct LitLight {
 // lenses (a letter's) are no lights of it. Empty: a dark head, or one whose
 // lights show nothing (an invisible marker's "No Light").
 [[nodiscard]] std::vector<LitLight> head_lights(const SignalHead& head, const formats::SignalConfig& config);
+// A hump signal's head (it has a red, a yellow and a green lens) shows its red with the letter of its indicator, the
+// white «Н»: back.
+[[nodiscard]] bool head_says_back(const SignalHead& head, const formats::SignalConfig& config);
 
 // A signal mast's lamps for the invitation, by its heads' types (null ones passed over). The invitation
 // is a lunar-white light, flashing: an entry signal's own lens for it, an exit or a route signal's

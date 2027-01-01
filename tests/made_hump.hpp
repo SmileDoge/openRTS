@@ -17,7 +17,8 @@ namespace sg = openrts::signalling;
 
 // Left to right: a throat, two approach tracks (10 with a signal before the hump, 11 without), their switch, the head
 // switch 3, 5 and 7 behind it, tracks 1 to 4, a throat on the right. 10 m a unit; `longer`: so many more of the tracks.
-inline sg::LinePlan yard_plan(const bool with_hump_signals = true, const double longer = 0.0) {
+// `beside`: a track 27 beside the yard, by the plus of a switch 13 right behind track 10's hump signal.
+inline sg::LinePlan yard_plan(const bool with_hump_signals = true, const double longer = 0.0, const bool beside = false) {
     sg::StationPlan s;
     s.name = "Горка";
     s.scale_m = 10.0;
@@ -40,11 +41,20 @@ inline sg::LinePlan yard_plan(const bool with_hump_signals = true, const double 
         s.signals.push_back({"Г1", 20, 1, +1, K::shunt, false, "ЖКЗБ"});
         s.signals.push_back({"Г2", 20, -1, +1, K::shunt, false, "ЖКЗБ"});
     }
+    if (beside) {
+        std::erase_if(s.pieces, [](const auto& p) { return p.ax == 20 && p.ay == 1; });
+        s.pieces.insert(s.pieces.end(), {{"13СП", 20, 1, 21, 1}, {"13СП", 21, 1, 22, 2}, {"13СП", 21, 1, 22, 0.5}, {"1СП", 22, 0.5, 24, 0}, {"27П", 22, 2, 40, 5}});
+        for (auto& w : s.switches)
+            if (w.number == "1") w.px = 22, w.py = 0.5;
+        s.switches.push_back({"13", 21, 1, 20, 1, 22, 2, 22, 0.5});
+        s.signals.push_back({"М44", 22, 2, -1, K::shunt, false, "СБ"});
+    }
     const auto far = [&](double& x) { x += x >= 60 ? longer : 0.0; };
     for (auto& p : s.pieces) far(p.ax), far(p.bx);
     for (auto& w : s.switches) far(w.x), far(w.sx), far(w.px), far(w.mx);
     for (auto& g : s.signals) far(g.x);
     s.tracks = {{"10Пд", "10"}, {"10П", "10"}, {"11П", "11"}, {"1П", "1"}, {"2П", "2"}, {"3П", "3"}, {"4П", "4"}};
+    if (beside) s.tracks.push_back({"27П", "27"});
     sg::LinePlan plan;
     plan.stations.push_back(std::move(s));
     return plan;

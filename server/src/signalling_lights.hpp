@@ -52,7 +52,9 @@ public:
     MastChoice(const RouteMasts& masts, const simulation::SignalSystem& signals) : masts_(masts), signals_(signals) {}
     [[nodiscard]] std::vector<std::uint32_t> heads(const RouteMasts::Mast& mast) const;
     // By the heads' ways as the switches lie now: of the heads that can show it the one whose way is set.
-    [[nodiscard]] MastShow show(const RouteMasts::Mast& mast, signalling::Aspect aspect);
+    // `back`: a hump signal's «Назад», red with the white letter «Н» under it where the mast has the letter
+    // (simulation::head_says_back), the plain red where it has not. Any other red of it is without the letter.
+    [[nodiscard]] MastShow show(const RouteMasts::Mast& mast, signalling::Aspect aspect, bool back = false);
     // Every aspect the interlocking may ask of the signal (the aspect table's words for its kind and its routes).
     [[nodiscard]] std::vector<signalling::Aspect> asked_of(const RouteMasts::Mast& mast) const;
 
@@ -111,6 +113,7 @@ private:
         std::vector<std::pair<std::uint32_t, simulation::UnitMode>> modes; // its units' before, given back with it
         std::optional<signalling::Aspect> shown;
         std::int32_t limit = 0; // the cab's, km/h, of the map's author: past an open signal by the route set (AuthorRules); 0 none
+        bool back = false;      // goes_back()
     };
     struct Border {
         signalling::SignalId id = signalling::SignalId::none;
@@ -124,6 +127,7 @@ private:
     void show_all();
     // The author's speed of the train route open from a signal now; 0: he has none.
     [[nodiscard]] std::int32_t limit_of(signalling::SignalId signal) const;
+    [[nodiscard]] bool goes_back(signalling::SignalId signal) const; // a hump signal lit «Назад»
 
     const signalling::World& world_;
     simulation::SignalSystem& signals_;

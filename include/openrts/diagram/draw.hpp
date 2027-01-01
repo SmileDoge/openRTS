@@ -69,6 +69,7 @@ struct SignalState {
     std::optional<Aspect> aspect; // none: closed (red; a shunting signal blue, a block signal green)
     bool blocked = false;
     std::string track; // a group signal open for a train from this track: its number, green past the head
+    bool back = false; // a hump signal lit «Назад»: its red flashes, the white letter «Н» past the head
 };
 
 struct RouteState {
@@ -126,6 +127,10 @@ struct VariantDot {
     bool lit = false;      // with the light-blue frame of a route's possible ends
 };
 
+// The lamp of a hump's consent at the number of a track trains are pushed up by, at the station's console (a dispatcher
+// among the testers, 2027-01-01): dark with no consent, flashing once it is given, steady with a route set to the track.
+enum class TrackLamp : std::uint8_t { dark, flashing, lit };
+
 struct LiveState {
     std::map<std::string, SwitchState, std::less<>> switches; // missing: plus, or as its route sets it
     std::map<std::string, SignalState, std::less<>> signals;
@@ -145,6 +150,7 @@ struct LiveState {
     std::set<std::string, std::less<>> candidate_tracks; // sections of possible route ends
     std::vector<Point> foul_joints;                      // out-of-gauge joints: red
     std::vector<VariantDot> variants;
+    std::map<std::string, TrackLamp, std::less<>> track_lamps; // by the track's number
     CrossingStates crossings; // the level crossings closing and closed
 
     // Sets the switches of a route (as the interlocking reports them).

@@ -1463,7 +1463,9 @@ humps: {
     held: true,                      // raised while the button is held; false: by a press
     exit: { "1": 23, "2": 12 },      // km/h a cut leaves a position at: its norm (the automatic braking)
     join: { most: 3, limit: 5 },     // km/h it comes to the cars on its track at: aimed at; over this it is told of
-    push: { slow: 3, normal: 5, fast: 7 }, // km/h the server's train is pushed at, by the light; even: true: evenly
+    // km/h the server's train is pushed at, by the light; from, to: what the ДСПГ may change it to (without them it is
+    // not changed); back: how fast it goes back by «Назад» (5); even: true: evenly
+    push: { slow: { speed: 3, from: 1, to: 4 }, normal: 5, fast: { speed: 7, from: 6, to: 10 }, back: 5 },
     interval: 3,                     // s between two cuts at a switch or a retarder both need
     air: { starts: 6.5, full: 7.5, closes: 5.0, lift: 0.06, refill: 0.02 }, // kg/cm²
   },
@@ -1473,13 +1475,31 @@ humps: {
 **The hump signal** (`LightHump`, `SignalState::hump`): slow, normal, fast,
 back and stop, those its mast has. Not a route's signal: the ДСПГ lights it.
 One approach track is lit at a time. In the game its head shows the same
-lights, whichever of its type's pictures its own script would choose. «Назад»
-lights the white one, on the track's other signals too.
+lights, whichever of its type's pictures its own script would choose. It is lit
+as soon as the switches the cuts run over are free of routes: one to the other
+approach track does not keep it closed.
+
+*«Назад»* (the hump's dispatchers among the testers, 2027-01-01): the hump signal
+itself stays red, with the white letter «Н» of its indicator in the game; a mast
+with no such picture shows the red alone. By «Стоп» the red is without the letter,
+though Uspensk's own signal script lights it on every closed hump signal
+(`simulation::head_says_back`). On the consoles its red flashes and «Н» stands
+beside it. White on it is only a shunting route's. The track's other
+signals away from the hump are white. So are the game's shunting signals there that
+have no name and that the interlocking does not know (`find_backs`,
+`signalling_route_host.cpp`): on Uspensk one stands at the receiving yard's end of
+each approach track. They are not lit onto a section locked in a route. In the
+commands and the state it is still `LightHump` with white (`SignalState::hump`);
+`hump_tells` is what the hump signal tells a driver.
 
 *How fast a train is pushed* (`push`; `Hump::push`): a TRAFFIC train keeps to the
 speed of the light by itself, 3, 5 and 7 km/h on Uspensk; the buttons have it
-beside their names. The owner's `traffic <train> speed` is stronger. A player is
-not held to it. «Стоп» stops a TRAFFIC train at once: the signal stands some 40 m
+beside their names. Under a light whose `push` has `from` and `to` the ДСПГ changes
+the speed by 1 km/h with «−» and «+» under the buttons (`HumpAsk::What::speed`,
+`HumpView::pushing`, `push_range`): on Uspensk 6 to 10 under the green, 1 to 4 under
+the yellow, the yellow and green is always 5. A light lit anew begins with its own
+speed. The owner's `traffic <train> speed` is stronger. A player is not held to it.
+«Стоп» stops a TRAFFIC train at once: the signal stands some 40 m
 past the crest, and up to it the train would push out two or three cars more.
 On Uspensk it is pushed evenly, as a driver does (`even: true`; a hump's
 dispatcher, 2027-01-01): at 5 km/h a single car goes every 10.5 s. Without that
@@ -1489,6 +1509,17 @@ gently, at 0.2 m/s² and no more (slowing down at 0.3), as a long train does: at
 0.4 and 0.5 it has on the line 37 cuts instead of 6 went astray at 7 km/h. The
 owner's `traffic <train> speed` with rates of its own is stronger here too, and
 «Стоп» stops it with its own braking.
+
+By «Назад» a TRAFFIC train stops, turns round and goes back to the approach track at
+`push.back`. It stands by itself when all of it is behind the hump signal and
+behind the crest (`HumpGround::past_crest`): on Uspensk the cuts part from it
+before the signal, so the signal alone would not tell. «Стоп» stops it at any
+time. Nothing locks the way behind it, so it does not go onto a section locked in
+a route nor onto a switch that lies against it; the journal says what it stands
+before. The next light turns it to the hump again. When its last cut has gone,
+the locomotive stands at the hump and waits for «Назад» or a shunting route; it
+does not run down after the cuts. A train that `traffic <train> turn` has turned
+away goes as its owner has it go (`push_trains`, `signalling_route_host.cpp`).
 
 **The hump's switches** are thrown in 0.6 s and are not locked in a route.
 One with no control of its position a second after the throw goes back by
@@ -1688,6 +1719,11 @@ needs his consent («Согласие надвига»). With nobody at the hump
 switches and the routes, as before, and the hump signal stays closed: when the
 ДСПГ leaves, it closes.
 
+*The consent's lamp* (the hump's dispatchers among the testers, 2027-01-01): while
+the ДСПГ is at the console, the station's diagram has a white lamp at the number of
+each approach track. Dark: no consent. Flashing: it is given. Steady: a route is set
+to the track, or a train stands there (`diagram::TrackLamp`).
+
 **His console** (`dispatch/hump_desk.hpp`; `--seat hump:<station>`, or the
 seat's list): the hump's diagram worked out from the graph
 (`dispatch/hump_layout.hpp`), the approach tracks in the middle, the bunches
@@ -1744,6 +1780,7 @@ text is typed; ImGui moves no list by them (`own_hotkeys`).
 | 0–9, Enter, Backspace or Esc | a track is typed, taken, erased |
 | Num * held | «Замена» |
 | End | «Стоп»: closes the hump signal that is open |
+| Num +, Num − | the speed the server's train is pushed at, by 1 km/h |
 | ←, ↓, → held | the 1st, the 2nd, the 3rd position brakes |
 | F9, F10, F11, F12 held | one retarder before the tracks, in their order |
 

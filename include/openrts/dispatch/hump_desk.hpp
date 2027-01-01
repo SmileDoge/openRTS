@@ -118,6 +118,9 @@ struct HumpHotkey {
 // A click on a retarder: none: it is held raised while the mouse is. Under the automation one that it has raised is
 // lowered till the cut over it has left (true, HumpAsk::What::lower), one lowered so is given back (false).
 [[nodiscard]] std::optional<bool> hump_pressed(const signalling::HumpView& view, std::size_t brake);
+// The speed the train is pushed at after one press of «+» (`by` 1) or «−» (-1) from `speed`, a km/h a press, tenths of
+// km/h; none: it is not changed under that light, or no farther.
+[[nodiscard]] std::optional<std::int32_t> hump_push_step(const signalling::HumpView& view, signalling::Aspect lit, std::int32_t speed, int by);
 // This frame's keys of the table are the console's alone: ImGui moves no list and no choice by them. Once a frame.
 void own_hotkeys(const std::vector<HumpHotkey>& keys);
 
@@ -129,7 +132,8 @@ public:
     void draw(const Fonts& fonts, double time);
     // Desk::perform's, and the hump's own: "hump.key:<digit>", "hump.enter", "hump.erase", "hump.replace:1|0",
     // "hump.mode:1|0", "hump.clear", "hump.light:<signal>:slow|normal|fast|back|stop", "hump.consent:<track>:1|0",
-    // "hump.pull:<track>:1|0", "hump.stop" (every hump signal that is open), "hump.brake:<number from 1>:1|0",
+    // "hump.pull:<track>:1|0", "hump.stop" (every hump signal that is open), "hump.faster", "hump.slower" (the train
+    // the server pushes, by a km/h), "hump.brake:<number from 1>:1|0",
     // "hump.position:<position>:1|0" (the retarder there a cut is over or comes to), "hump.latch:<number>:1|0",
     // "hump.manual:<number>:1|0", "hump.off:<number>:1|0" (a retarder's card), "hump.give_back[:<switch>]",
     // "hump.automatic:1|0" (who works the retarders), "hump.press:<number>" (the mouse on one), "hump.uncouple:1|0",
@@ -194,6 +198,10 @@ private:
     void route_shelf(const Fonts& fonts);
     void work_window(const Fonts& fonts);
     [[nodiscard]] std::string push_text(openrts::signalling::Aspect aspect) const;
+    [[nodiscard]] signalling::Aspect lit() const; // the hump signal that is open, by what it was lit with; red: none is
+    void push(int by); // hump_push_step() asked for
+    [[nodiscard]] std::int32_t pushing() const; // the speed: asked for here last, till the server has it
+    void push_part(const signalling::Hump::Approach& approach, float width);
     void approach_part(const signalling::Hump::Approach& approach, std::size_t index, float width, const Fonts& fonts);
     void route_part(const Fonts& fonts);
     void displays(const Fonts& fonts, float width);
@@ -231,6 +239,8 @@ private:
     std::string typed_;       // «Формируемый»
     std::string wrong_;       // why it was not taken
     double wrong_until_ = 0.0;
+    std::int32_t push_asked_ = 0; // the speed asked for last, ...
+    double push_until_ = 0.0;     // ... counted from till then or till the server has it: presses come faster than it answers
     double joined_until_ = 0.0; // «ГАЦ» blinks: a track has joined the queue
     bool replacing_ = false;    // «Замена» is held here
     bool replace_script_ = false;

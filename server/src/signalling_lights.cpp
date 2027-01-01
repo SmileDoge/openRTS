@@ -82,6 +82,21 @@ bool letters(const RouteMasts::Pictures& pictures) {
     return most > 2;
 }
 
+// A hump signal's head has two reds, one of them with the letter «Н»: the picture with the same lights that says «Назад»,
+// or the one that does not. The picture itself where the type has no other (a mast with no such letter stays red).
+int lettered(const formats::SignalType& type, const RouteMasts::Pictures& pictures, const int draw, const bool back, const formats::SignalConfig& config) {
+    simulation::SignalHead head;
+    head.type = &type;
+    const auto says = [&](const int d) {
+        head.draw_state = static_cast<float>(d);
+        return simulation::head_says_back(head, config);
+    };
+    if (draw < 0 || static_cast<std::size_t>(draw) >= pictures.size() || says(draw) == back) return draw;
+    for (int d = 0; d < static_cast<int>(pictures.size()); ++d)
+        if (pictures[static_cast<std::size_t>(d)] == pictures[static_cast<std::size_t>(draw)] && says(d) == back) return d;
+    return draw;
+}
+
 bool train_word(const int aspect) { return aspect >= static_cast<int>(formats::SignalAspect::approach_1); }
 
 } // namespace
@@ -107,7 +122,7 @@ const std::vector<simulation::SignalOutcome>& MastChoice::outcomes(const std::ui
     return it->second;
 }
 
-MastShow MastChoice::show(const RouteMasts::Mast& mast, const sg::Aspect aspect) {
+MastShow MastChoice::show(const RouteMasts::Mast& mast, const sg::Aspect aspect, const bool back) {
     using Match = MastShow::Match;
     using A = formats::SignalAspect;
     // Each head's own choice for each of its pictures: the RTS aspect its script has with those lamps, as the way past
@@ -235,7 +250,12 @@ MastShow MastChoice::show(const RouteMasts::Mast& mast, const sg::Aspect aspect)
             state = A::stop_and_proceed;
             speed = table_speed(*signals_.heads()[list[i].head].type, state);
         }
-        best.heads.push_back({.head = list[i].head, .aspect = state, .draw_state = o.draw, .speed = speed});
+        int draw = o.draw;
+        if (hump) {
+            const auto& own = *std::find_if(mast.heads.begin(), mast.heads.end(), [&](const RouteMasts::Head& m) { return m.head == list[i].head; });
+            draw = lettered(*signals_.heads()[own.head].type, *own.pictures, draw, back, signals_.config());
+        }
+        best.heads.push_back({.head = list[i].head, .aspect = state, .draw_state = draw, .speed = speed});
     }
     return best;
 }
@@ -442,6 +462,15 @@ std::int32_t SignallingLights::limit_of(const sg::SignalId signal) const {
     return own ? own->speed_kmh : 0;
 }
 
+bool SignallingLights::goes_back(const sg::SignalId signal) const {
+    const auto& st = world_.state();
+    if (st.signals[ix(signal)].hump != sg::Aspect::white) return false;
+    return std::any_of(in().humps.begin(), in().humps.end(), [&](const sg::Hump& hump) {
+        const auto* a = sg::approach_of(hump, signal);
+        return a && sg::hump_tells(st, *a) == sg::Aspect::white;
+    });
+}
+
 void SignallingLights::show_all() {
     const auto& st = world_.state();
     // The game's junctions are set after the interlocking's step (the host's write_game): what goes by them is looked at
@@ -458,7 +487,8 @@ void SignallingLights::show_all() {
         const auto& mast = masts_.masts()[lit.mast];
         const auto aspect = st.signals[ix(mast.id)].shown;
         const auto limit = limit_of(mast.id);
-        const bool other = lit.shown != aspect || lit.limit != limit;
+        const bool back = goes_back(mast.id);
+        const bool other = lit.shown != aspect || lit.limit != limit || lit.back != back;
         if (!other) {
             // Closed ones alone: past an open one the points are locked.
             const auto& s = in().at(mast.id);
@@ -469,7 +499,8 @@ void SignallingLights::show_all() {
         if (lit.shown != aspect) ++totals_.shown;
         lit.shown = aspect;
         lit.limit = limit;
-        const auto show = choice_.show(mast, aspect);
+        lit.back = back;
+        const auto show = choice_.show(mast, aspect, back);
         for (const auto& h : show.heads) {
             signals_.set_answerer(h.head, simulation::SignalAnswerer::openrts);
             // The author's speed only lowers what the lights let a train do.

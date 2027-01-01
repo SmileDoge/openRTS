@@ -435,7 +435,7 @@ struct Hump {
         // («подтягивание»); none: the track has none.
         SignalId pull_up = SignalId::none;
         std::uint8_t lights = 0;          // of Light
-        std::vector<SignalId> along;      // the other signals on the track, whichever way: white with «Назад»
+        std::vector<SignalId> along;      // the other signals on the track, whichever way: those away from the hump are white with «Назад»
         std::vector<SwitchSetting> way;   // from the hump signal to the head switch, that one left out
         std::vector<SectionId> sections;  // ... what it runs over, the head switch's own left out
         friend bool operator==(const Approach&, const Approach&) = default;
@@ -502,9 +502,16 @@ struct Hump {
     std::vector<SectionId> sections;
     Air air;
     Join join;
-    // How fast a train the server drives is pushed under the hump signal's slow, normal and fast light, tenths of km/h; 0:
-    // not said. The server's own, as `join`: a console is told by HumpView::push.
-    std::array<std::int32_t, 3> push{};
+    // How fast a train the server drives is pushed under the hump signal's slow, normal and fast light, tenths of km/h, and
+    // between what the ДСПГ may change it while that light burns (a hump's dispatcher, 2027-01-01); 0: not said. The
+    // server's own, as `join`: a console is told by HumpView::push.
+    struct Push {
+        std::int32_t usual = 0;
+        std::int32_t least = 0, most = 0; // 0: it is not changed
+        friend bool operator==(const Push&, const Push&) = default;
+    };
+    std::array<Push, 3> push{};
+    std::int32_t back_speed = 50; // ... and how fast it goes back by «Назад»
     // ... true: evenly; false: it holds back behind each cut let go till that is 10 m away, as a train stops short of others.
     bool push_even = false;
     // Between two cuts, tenths of a second: the one behind comes to a switch where their ways part, or to a retarder

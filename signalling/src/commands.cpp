@@ -69,12 +69,12 @@ std::uint8_t hump_light(const Aspect aspect) noexcept {
     }
 }
 
-std::int32_t hump_push(const Hump& hump, const Aspect aspect) noexcept {
+Hump::Push hump_push(const Hump& hump, const Aspect aspect) noexcept {
     switch (hump_light(aspect)) {
     case Hump::slow: return hump.push[0];
     case Hump::normal: return hump.push[1];
     case Hump::fast: return hump.push[2];
-    default: return 0;
+    default: return {};
     }
 }
 
@@ -91,6 +91,17 @@ const char* hump_aspect_text(const Aspect aspect) {
 const Hump::Approach* approach_of(const Hump& hump, const SignalId signal) noexcept {
     const auto it = std::find_if(hump.approaches.begin(), hump.approaches.end(), [&](const Hump::Approach& a) { return a.signal == signal; });
     return it != hump.approaches.end() ? &*it : nullptr;
+}
+
+Aspect hump_tells(const State& state, const Hump::Approach& a) noexcept {
+    const bool lie = std::all_of(a.way.begin(), a.way.end(), [&](const SwitchSetting& w) { return state.switches[ix(w.sw)].position == (w.minus ? Position::minus : Position::plus); });
+    return lie ? state.signals[ix(a.signal)].hump : Aspect::red;
+}
+
+bool hump_rolls_over(const Infrastructure& in, const Hump& hump, const Hump::Approach& a, const SectionId section) noexcept {
+    const auto lies = [&](const SwitchSetting& w) { return in.at(w.sw).section == section; };
+    return std::find(a.sections.begin(), a.sections.end(), section) != a.sections.end() || std::any_of(a.way.begin(), a.way.end(), lies) ||
+           std::any_of(hump.tracks.begin(), hump.tracks.end(), [&](const Hump::Track& t) { return std::any_of(t.way.begin(), t.way.end(), lies); });
 }
 
 bool responsible(const CommandBody& body) {
@@ -1012,11 +1023,11 @@ void World::Impl::conditions(const Command& command, std::vector<Reason>& reason
                 // One track is humped at a time.
                 for (const auto& other : hump->approaches)
                     if (&other != a && st.signals[ix(other.signal)].hump != Aspect::red) reasons.push_back(reason(ReasonCode::hump_lit, ref(other.signal)));
-                // Nothing else is set over the hump's switches.
+                // Nothing else is set where its cars roll.
                 std::vector<SectionId> looked;
                 for (const auto sw : hump->tree) {
                     const auto sec = in.at(sw).section;
-                    if (std::find(looked.begin(), looked.end(), sec) != looked.end()) continue;
+                    if (std::find(looked.begin(), looked.end(), sec) != looked.end() || !hump_rolls_over(in, *hump, *a, sec)) continue;
                     looked.push_back(sec);
                     if (const auto by = st.sections[ix(sec)].locked_by; by != RouteInstanceId::none) {
                         const auto* inst = st.instance(by);

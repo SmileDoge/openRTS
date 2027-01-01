@@ -301,6 +301,7 @@ void hotkeys() {
         names.emplace(k.action, dispatch::hotkey_name(k.key));
     }
     check(names["hump.brake:1"] == "F9" && names["hump.brake:2"] == "F10" && names["hump.brake:3"] == "F11" && !names.contains("hump.brake:4"), "the retarders before the tracks have the keys from F9 on");
+    check(names["hump.faster"] == "Num +" && names["hump.slower"] == "Num -", "the speed of the push");
     check(names["hump.replace"] == "Num *" && names["hump.key:7"] == "7", "the keys of the program");
     check(names["hump.stop"] == "End" && names["hump.position:1"] == "←" && !names.contains("hump.position:2"), "the arrow of a position the hump has, «Стоп»");
     hump.brakes[1].position = hump.brakes[2].position = 2;
@@ -308,6 +309,24 @@ void hotkeys() {
     names.clear();
     for (const auto& k : dispatch::hump_hotkeys(hump)) names.emplace(k.action, dispatch::hotkey_name(k.key));
     check(names["hump.position:1"] == "←" && names["hump.position:2"] == "↓" && names["hump.position:3"] == "→", "the positions by the arrows, down the slope");
+}
+
+// «−» and «+» of the speed a train is pushed at, as far as the light lets it be changed.
+void speeds() {
+    sg::HumpView v;
+    v.push = {30, 50, 70};
+    check(!dispatch::hump_push_step(v, sg::Aspect::green, v.pushing, 1), "nothing is changed where the file says nothing of it");
+    v.push_range = {10, 40, 0, 0, 60, 100};
+    check(!dispatch::hump_push_step(v, sg::Aspect::red, v.pushing, 1) && !dispatch::hump_push_step(v, sg::Aspect::green, v.pushing, 1), "nor with no train pushed");
+    v.pushing = 70;
+    check(dispatch::hump_push_step(v, sg::Aspect::green, v.pushing, 1) == 80 && dispatch::hump_push_step(v, sg::Aspect::green, v.pushing, -1) == 60, "the green's");
+    v.pushing = 100;
+    check(!dispatch::hump_push_step(v, sg::Aspect::green, v.pushing, 1) && dispatch::hump_push_step(v, sg::Aspect::green, v.pushing, -1) == 90, "its most");
+    v.pushing = 50;
+    check(!dispatch::hump_push_step(v, sg::Aspect::yellow_green, v.pushing, 1) && !dispatch::hump_push_step(v, sg::Aspect::yellow_green, v.pushing, -1), "the yellow and green has one speed");
+    v.pushing = 15;
+    check(dispatch::hump_push_step(v, sg::Aspect::yellow, v.pushing, -1) == 10, "no less than the least");
+    check(!dispatch::hump_push_step(v, sg::Aspect::white, v.pushing, 1), "«Назад» has none");
 }
 
 // A click on a retarder: by hand it is held; under the automation it is taken from it and given back.

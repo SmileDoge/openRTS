@@ -96,6 +96,8 @@ std::string decimal(const std::int32_t hundredths) {
     return text.data();
 }
 
+std::string speed_text(const std::int32_t tenths) { return tenths % 10 == 0 ? std::to_string(tenths / 10) : decimal(tenths * 10); } // km/h
+
 // A round gauge: its scale from 0 to 1 over three quarters of the circle, the part to `red` marked.
 void gauge(ImDrawList* list, const ImVec2 centre, const float radius, const float value, const float red, const int marks) {
     constexpr float pi = std::numbers::pi_v<float>;
@@ -188,6 +190,8 @@ std::vector<HumpHotkey> hump_hotkeys(const sg::Hump& hump) {
     for (const auto key : {ImGuiKey_Backspace, ImGuiKey_Escape}) out.push_back({key, "hump.erase"});
     out.push_back({ImGuiKey_KeypadMultiply, "hump.replace", true});
     out.push_back({ImGuiKey_End, "hump.stop"});
+    out.push_back({ImGuiKey_KeypadAdd, "hump.faster"});
+    out.push_back({ImGuiKey_KeypadSubtract, "hump.slower"});
     // The positions down the slope, each by its arrow: the retarder there that a cut is over or comes to.
     for (const auto& [key, position] : {std::pair{ImGuiKey_LeftArrow, 1}, std::pair{ImGuiKey_DownArrow, 2}, std::pair{ImGuiKey_RightArrow, 3}})
         if (std::any_of(hump.brakes.begin(), hump.brakes.end(), [&](const sg::Hump::Brake& b) { return b.position == position; })) out.push_back({key, "hump.position:" + std::to_string(position), true});
@@ -220,6 +224,16 @@ std::optional<bool> hump_pressed(const sg::HumpView& view, const std::size_t bra
     // One left raised is by hand already.
     if ((bits & sg::HumpView::works) != 0 && (bits & sg::HumpView::stays) == 0) return true;
     return std::nullopt;
+}
+
+std::optional<std::int32_t> hump_push_step(const sg::HumpView& view, const sg::Aspect lit, const std::int32_t speed, const int by) {
+    const auto light = sg::hump_light(lit);
+    const std::size_t at = light == sg::Hump::slow ? 0 : light == sg::Hump::normal ? 1 : light == sg::Hump::fast ? 2 : 3;
+    if (speed <= 0 || 2 * at + 1 >= view.push_range.size()) return std::nullopt;
+    const auto least = view.push_range[2 * at], most = view.push_range[2 * at + 1];
+    if (least <= 0 || most <= least) return std::nullopt;
+    const auto next = std::clamp(speed + by * 10, least, most);
+    return next != speed ? std::optional(next) : std::nullopt;
 }
 
 void own_hotkeys(const std::vector<HumpHotkey>& keys) {
@@ -266,6 +280,25 @@ void HumpDesk::find_aims() {
 void HumpDesk::stop() {
     for (const auto& a : hump_.approaches)
         if (client_.state().signals[ix(a.signal)].hump != sg::Aspect::red) light(a, sg::Aspect::red);
+}
+
+sg::Aspect HumpDesk::lit() const {
+    for (const auto& a : hump_.approaches)
+        if (const auto aspect = client_.state().signals[ix(a.signal)].hump; aspect != sg::Aspect::red) return aspect;
+    return sg::Aspect::red;
+}
+
+std::int32_t HumpDesk::pushing() const { return seen().pushing > 0 && time_ < push_until_ ? push_asked_ : seen().pushing; }
+
+void HumpDesk::push(const int by) {
+    const auto speed = hump_push_step(seen(), lit(), pushing(), by);
+    if (!speed || !live()) return;
+    push_asked_ = *speed;
+    push_until_ = time_ + 1.0;
+    sg::HumpAsk a;
+    a.what = What::speed;
+    a.speed = *speed;
+    ask(a);
 }
 
 // --- «Маршрут»
@@ -317,7 +350,10 @@ void HumpDesk::latch(const std::size_t brake) {
     send(What::latch, {}, !latched(brake), static_cast<std::int32_t>(brake));
 }
 
-void HumpDesk::light(const sg::Hump::Approach& approach, const sg::Aspect aspect) { desk.give(sg::LightHump{approach.signal, aspect}, true); }
+void HumpDesk::light(const sg::Hump::Approach& approach, const sg::Aspect aspect) {
+    push_until_ = 0.0; // it begins with its own speed
+    desk.give(sg::LightHump{approach.signal, aspect}, true);
+}
 
 // The retarders held by the mouse, a key or a script: said to the server while they are, and once when they are let go.
 void HumpDesk::hold_brakes() {
@@ -378,6 +414,8 @@ void HumpDesk::perform(const std::string& action) {
         else scripted_positions_.erase(static_cast<std::uint8_t>(number(1)));
     } else if (verb == "hump.stop") {
         stop();
+    } else if (verb == "hump.faster" || verb == "hump.slower") {
+        push(verb == "hump.faster" ? 1 : -1);
     } else if (verb == "hump.automatic") {
         send(What::automatic, {}, word(1) == "1");
     } else if (verb == "hump.manual" || verb == "hump.off") {
@@ -595,8 +633,30 @@ std::string HumpDesk::push_text(const sg::Aspect aspect) const {
     const auto light = sg::hump_light(aspect);
     const std::size_t at = light == sg::Hump::slow ? 0 : light == sg::Hump::normal ? 1 : light == sg::Hump::fast ? 2 : 3;
     const auto& push = seen().push;
-    if (at >= push.size() || push[at] <= 0) return {};
-    return push[at] % 10 == 0 ? std::to_string(push[at] / 10) : decimal(push[at] * 10);
+    return at < push.size() && push[at] > 0 ? speed_text(push[at]) : std::string();
+}
+
+// The speed the train is pushed at now and the two keys that change it, where the hump's file lets any light's be.
+void HumpDesk::push_part(const sg::Hump::Approach& a, const float width) {
+    if (seen().push_range.empty()) return;
+    const auto aspect = client_.state().signals[ix(a.signal)].hump;
+    const bool ours = aspect != sg::Aspect::red && aspect != sg::Aspect::white && pushing() > 0;
+    const float gap = ImGui::GetStyle().ItemSpacing.x, key = std::floor(ImGui::GetFrameHeight() * 1.3f);
+    const auto step = [&](const char* label, const int by) {
+        ImGui::BeginDisabled(!ours || !hump_push_step(seen(), aspect, pushing(), by));
+        if (lit_button(label, false, 0, {key, 0.0f})) push(by);
+        ImGui::EndDisabled();
+    };
+    step("−", -1);
+    ImGui::SameLine();
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const float room = width - 2 * (key + gap);
+    const auto words = ours ? trf("%s km/h (a train at the hump)", speed_text(pushing()).c_str()) : std::string(tr("speed (a train at the hump)"));
+    const ImVec2 size = ImGui::CalcTextSize(words.c_str());
+    ImGui::GetWindowDrawList()->AddText({std::floor(p.x + (room - size.x) / 2), std::floor(p.y + (ImGui::GetFrameHeight() - size.y) / 2)}, ImGui::GetColorU32(ours ? ImGuiCol_Text : ImGuiCol_TextDisabled), words.c_str());
+    ImGui::Dummy({room, ImGui::GetFrameHeight()});
+    ImGui::SameLine();
+    step("+", 1);
 }
 
 void HumpDesk::approach_part(const sg::Hump::Approach& a, const std::size_t index, const float width, const Fonts& fonts) {
@@ -611,15 +671,18 @@ void HumpDesk::approach_part(const sg::Hump::Approach& a, const std::size_t inde
     {
         const ImVec2 p = ImGui::GetCursorScreenPos();
         const float r = ImGui::GetTextLineHeight() * 0.36f;
-        const bool lit = sg::hump_light(s.shown) != 0;
+        const auto tells = sg::hump_tells(st, a);
+        const bool lit = tells != sg::Aspect::red, back = tells == sg::Aspect::white;
         auto* list = ImGui::GetWindowDrawList();
-        list->AddCircleFilled({p.x + r, p.y + ImGui::GetTextLineHeight() / 2}, r, lit ? aspect_colour(s.shown) : diagram::colour("lamp_red"), 16);
+        // By «Назад» its red flashes.
+        const ImU32 lamp = back ? diagram::colour(std::fmod(time_, 1.0) < 0.55 ? "lamp_red" : "lamp_off") : lit ? aspect_colour(tells) : diagram::colour("lamp_red");
+        list->AddCircleFilled({p.x + r, p.y + ImGui::GetTextLineHeight() / 2}, r, lamp, 16);
         if (hump_look::on_plates()) list->AddCircle({p.x + r, p.y + ImGui::GetTextLineHeight() / 2}, r + 1.0f, IM_COL32(60, 64, 62, 255), 16, 1.5f);
         ImGui::SetCursorScreenPos({p.x + 2 * r + 6.0f, p.y});
         ImGui::PushFont(fonts.bold);
         const std::string& name = in.at(a.signal).name;
-        std::string words = s.hump != sg::Aspect::red && !lit ? std::string(tr("waits for the switches (the hump signal)")) : std::string(sg::hump_aspect_text(lit ? s.shown : sg::Aspect::red));
-        if (const auto speed = lit ? push_text(s.shown) : std::string(); !speed.empty()) {
+        std::string words = s.hump != sg::Aspect::red && !lit ? std::string(tr("waits for the switches (the hump signal)")) : std::string(sg::hump_aspect_text(tells));
+        if (const auto speed = !lit ? std::string() : !back && pushing() > 0 ? speed_text(pushing()) : push_text(tells); !speed.empty()) {
             const float room = width - 2 * r - 6.0f;
             const auto fits = [&](const std::string& text) { return ImGui::CalcTextSize((name + ": " + text).c_str()).x <= room; };
             if (const auto both = trf("%s, %s km/h (a hump signal)", words.c_str(), speed.c_str()); fits(both)) words = both;
@@ -645,6 +708,7 @@ void HumpDesk::approach_part(const sg::Hump::Approach& a, const std::size_t inde
         if (i % 2 == 1) ImGui::SameLine();
         button(on[i], half);
     }
+    push_part(a, width);
     const ImU32 red = diagram::colour("error");
     const ImVec2 size{width, ImGui::GetFrameHeight() * 1.25f};
     const std::string words = button_text(sg::Aspect::red) + (" (" + key_of("hump.stop") + ")");

@@ -106,6 +106,7 @@ struct World::Impl {
     void hump_signals();
     void put_out(const Hump::Approach& approach);         // its hump signal's lights
     [[nodiscard]] bool hump_ready(SignalId signal) const; // the switches of its way lie as they are to
+    [[nodiscard]] bool hump_mast(SignalId signal) const;  // it is a hump signal itself, none of those along its track
     // The hump on whose console the command's object is; null: on none.
     [[nodiscard]] const Hump* hump_area(const CommandBody& body) const;
     bool step_instance(RouteInstance& instance); // true: it has ended

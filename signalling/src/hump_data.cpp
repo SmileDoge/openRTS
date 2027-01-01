@@ -170,9 +170,20 @@ bool parse_humps(const Value& value, std::map<std::string, HumpFile>& out, std::
                         f.push_even = n.boolean;
                         continue;
                     }
+                    constexpr const char* wanted = "slow, normal, fast, back: 1 to 25 km/h, or { speed, from, to } for the first three; even: true or false";
+                    const auto speed = [](const Value* x) { return x && x->is_number() && x->number >= 1.0 && x->number <= 25.0 ? static_cast<std::int32_t>(std::lround(x->number * 10.0)) : 0; };
+                    if (name == "back") {
+                        if (speed(&n) == 0) return bad(wanted);
+                        f.back = speed(&n);
+                        continue;
+                    }
                     const std::size_t at = name == "slow" ? 0 : name == "normal" ? 1 : name == "fast" ? 2 : f.push.size();
-                    if (at == f.push.size() || !n.is_number() || n.number < 1.0 || n.number > 25.0) return bad("slow, normal, fast: 1 to 25 km/h; even: true or false");
-                    f.push[at] = static_cast<std::int32_t>(std::lround(n.number * 10.0));
+                    if (at == f.push.size()) return bad(wanted);
+                    if (n.is_object()) {
+                        const Hump::Push p{.usual = speed(n.find("speed")), .least = speed(n.find("from")), .most = speed(n.find("to"))};
+                        if (n.members.size() != 3 || p.least == 0 || p.usual < p.least || p.most < p.usual) return bad(wanted);
+                        f.push[at] = p;
+                    } else if (f.push[at].usual = speed(&n); f.push[at].usual == 0) return bad(wanted);
                 }
             } else if (key == "interval") {
                 if (!v.is_number() || v.number < 1.0 || v.number > 30.0) return bad("1 to 30 seconds");
@@ -231,6 +242,7 @@ std::vector<Hump> derive_humps(const std::map<std::string, HumpFile>& files, con
         hump.join = file.join;
         hump.push = file.push;
         hump.push_even = file.push_even;
+        hump.back_speed = file.back.value_or(hump.back_speed);
         hump.interval = file.interval.value_or(hump.interval);
         std::erase_if(starts, [&](const SignalId id) { return in.at(id).dir != hump.dir; });
 

@@ -370,7 +370,7 @@ void World::Impl::return_hump_switches() {
 }
 
 // The lights of the hump signals: lit once the switches of the way to the head lie; what is lost under a lit one closes
-// it until it is lit again.
+// it until it is lit again. By «Назад» the hump signal itself stays closed (hump_tells), the signals along are white.
 void World::Impl::hump_signals() {
     for (std::size_t h = 0; h < in.humps.size(); ++h)
         for (const auto& a : in.humps[h].approaches) {
@@ -399,6 +399,10 @@ void World::Impl::put_out(const Hump::Approach& a) {
     };
     out_of(a.signal);
     for (const auto id : a.along) out_of(id);
+}
+
+bool World::Impl::hump_mast(const SignalId id) const {
+    return std::any_of(in.humps.begin(), in.humps.end(), [&](const Hump& hump) { return approach_of(hump, id) != nullptr; });
 }
 
 bool World::Impl::hump_ready(const SignalId id) const {
@@ -935,7 +939,7 @@ void World::Impl::signals() {
     for (std::size_t i = 0; i < in.signals.size(); ++i) {
         const auto id = static_cast<SignalId>(i);
         auto a = aspects.aspect(id);
-        if (st.signals[i].hump != Aspect::red && hump_ready(id)) a = st.signals[i].hump;
+        if (st.signals[i].hump != Aspect::red && hump_ready(id) && !(st.signals[i].hump == Aspect::white && hump_mast(id))) a = st.signals[i].hump;
         if (st.signals[i].shown == a) continue;
         st.signals[i].shown = a;
         touch(id);

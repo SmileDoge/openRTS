@@ -1398,6 +1398,25 @@ void Desk::build_state() {
         const auto& s = st.signals[ix(id)];
         live.signals[in.at(id).name] = diagram::SignalState{aspect_of(s.shown), s.blocked};
     }
+    if (const auto* hump = in.hump_of(station_))
+        for (const auto& a : hump->approaches)
+            if (const auto it = live.signals.find(in.at(a.signal).name); it != live.signals.end()) it->second.back = sg::hump_tells(st, a) == sg::Aspect::white;
+    // The hump's consents, while its duty officer is at the console; not on that console, its buttons tell them.
+    if (const auto* hump = in.hump_of(station_); hump && !hump_) {
+        const auto h = static_cast<std::size_t>(hump - in.humps.data());
+        if (h < st.humps.size() && st.humps[h].user != 0)
+            for (std::size_t i = 0; i < hump->approaches.size(); ++i) {
+                const auto& track = hump->approaches[i].track;
+                // A route set to it, or the train there already that the consent was for.
+                const bool used = std::any_of(station.sections.begin(), station.sections.end(), [&](const sg::SectionId s) { return in.at(s).track == track && st.sections[ix(s)].occupancy == sg::Occupancy::occupied; }) ||
+                                  std::any_of(st.routes.begin(), st.routes.end(), [&](const sg::RouteInstance& r) {
+                                      const auto to = in.at(r.route).destination;
+                                      return to != sg::SectionId::none && in.at(to).track == track && in.at(to).station == station_ && r.phase != sg::Phase::requested && r.phase != sg::Phase::waiting &&
+                                             r.phase != sg::Phase::refused && r.phase != sg::Phase::ended;
+                                  });
+                live.track_lamps[track] = (st.humps[h].consent >> i & 1u) == 0 ? diagram::TrackLamp::dark : used ? diagram::TrackLamp::lit : diagram::TrackLamp::flashing;
+            }
+    }
     for (const auto id : station.sections) {
         const auto& s = st.sections[ix(id)];
         const auto& info = in.at(id);
@@ -2108,7 +2127,7 @@ void Desk::build_status() {
         if (h < st.humps.size() && st.humps[h].user != 0)
             for (std::size_t i = 0; i < hump->approaches.size(); ++i) {
                 const auto& a = hump->approaches[i];
-                const auto shown = st.signals[ix(a.signal)].shown;
+                const auto shown = sg::hump_tells(st, a);
                 const auto light = sg::hump_light(shown);
                 const bool consent = (st.humps[h].consent >> i & 1u) != 0;
                 std::string words = in.at(a.signal).name + ": " + sg::hump_aspect_text(light != 0 ? shown : sg::Aspect::red) + " · ";

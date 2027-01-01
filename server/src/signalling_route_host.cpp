@@ -122,7 +122,15 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
     sg::Field field;
     std::vector<sim::LineTrain> trains;
     std::map<std::uint32_t, double> train_speeds; // m/s, of `trains`
-    std::map<std::uint32_t, sg::SignalId> pushed; // the trains that have come up a hump under its lit signal, that one
+    // The trains of the server's that have come up a hump under its lit signal.
+    struct Pushed {
+        sg::SignalId signal = sg::SignalId::none;
+        bool cars = false; // it has had some to push
+        bool back = false; // turned away from the hump by «Назад»
+        bool held = false; // ... and stands before something behind it
+        bool behind = false; // ... or all behind the signal and the crest
+    };
+    std::map<std::uint32_t, Pushed> pushed;
     std::vector<std::uint32_t> tail_first;        // those that run with their first car behind
     std::map<std::uint32_t, std::vector<sim::TrainWork>> works; // by train: where its cars go
     TrainSheets sheets; // the trains' cars and locomotives, for the consoles' cards
@@ -175,6 +183,15 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
         std::uint32_t unit = 0;
     };
     std::vector<AlongOpen> along_open;
+    // The game's shunting signals without a name on a hump's approach tracks, facing away from it (find_backs):
+    // «Назад» opens them as it does those the interlocking has.
+    struct BackSignal {
+        std::size_t hump = 0, approach = 0;
+        std::uint32_t unit = 0;
+        sg::SectionId beyond = sg::SectionId::none; // what it lets a train onto
+        bool open = false;
+    };
+    std::vector<BackSignal> backs;
     // The map console's picks: a signal by its item of the track database, a switch by its junction.
     std::map<std::uint32_t, std::function<void(std::uint32_t, std::string)>> local; // the consoles attached by hand (the tests')
     std::map<std::uint32_t, sg::SignalId> by_item;
@@ -228,10 +245,11 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
         if (j->selected == p.plus) return false;
         return std::nullopt;
     }
-    bool set_game(Point& p, const bool minus) {
+    // `behind`: back to where a train has just left it, however near the train still is.
+    bool set_game(Point& p, const bool minus, const bool behind = false) {
         std::string error;
         applying = true;
-        const bool ok = game.set_junction(p.junction, minus ? p.minus : p.plus, std::nullopt, error, p.on_hump);
+        const bool ok = game.set_junction(p.junction, minus ? p.minus : p.plus, std::nullopt, error, p.on_hump || behind);
         applying = false;
         return ok;
     }
@@ -292,18 +310,17 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
                 if (p.edge < edge_pieces.size()) edge_pieces[p.edge].emplace_back(node, p);
     }
 
-    // A train signal without a name stands on some routes' ways: on Kuban the cab signal's board
-    // (T_Head_ALSO, no lamps) at the station's border where a stretch without masts begins, manual in
-    // the route database. The interlocking leaves such a one out, so its departure opened the exit
-    // signal alone and the block behind it had the code of a closed signal, КЖ (testers 2026-12-26:
-    // Староминская-Тимашевская to Албаши; seven such places on Kuban). A train route opens them with
-    // its own signal. Only those on the route's locked edges, facing its way; not a mast's second unit
-    // beside a signal the interlocking has (it would light a closed one).
-    void find_unnamed() {
-        on_way.assign(infra().routes.size(), {});
-        on_ways = 0;
-        if (!signals || !signals->dispatched()) return;
-        const auto& in = infra();
+    // The units of the game that the interlocking has no signal for, each with where it stands and the way it faces.
+    // Not a mast's second unit beside a signal the interlocking has (it would light a closed one). `wanted`: by the type
+    // of a head of theirs.
+    struct Unnamed {
+        std::uint32_t unit = 0, edge = 0;
+        std::int32_t at = 0; // mm from the edge's a
+        std::int8_t way = 1;
+    };
+    template <class Wanted>
+    [[nodiscard]] std::vector<Unnamed> unnamed_units(const Wanted& wanted) const {
+        std::vector<Unnamed> out;
         const auto& b = line->binding;
         constexpr double beside_m = 10.0;
         std::set<std::uint32_t> known;
@@ -316,12 +333,9 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
             const auto unit = h.placed ? signals->unit_of_item(h.track_item) : std::nullopt;
             if (unit && known.contains(*unit)) known_at[{h.node, h.forward}].push_back(h.offset);
         }
-        std::map<std::pair<std::uint32_t, std::int8_t>, std::vector<std::uint32_t>> by_edge; // the edge and the way it faces
         std::set<std::uint32_t> found;
         for (const auto& h : heads) {
-            if (!h.placed || !h.type || h.type->function != formats::SignalFunction::normal) continue;
-            // A train's: its type can tell it to go on (not a shunting signal's red and white, a stop or a way marker).
-            if (std::none_of(h.type->aspects.begin(), h.type->aspects.end(), [](const auto& a) { return a.aspect >= formats::SignalAspect::approach_1; })) continue;
+            if (!h.placed || !h.type || !wanted(*h.type)) continue;
             const auto unit = signals->unit_of_item(h.track_item);
             if (!unit || known.contains(*unit) || found.contains(*unit)) continue;
             const auto pieces = b.pieces.find(h.node);
@@ -332,8 +346,29 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
             const auto beside = known_at.find({h.node, h.forward});
             if (beside != known_at.end() && std::any_of(beside->second.begin(), beside->second.end(), [&](const double at) { return std::abs(at - h.offset) < beside_m; })) continue;
             found.insert(*unit);
-            by_edge[{span->edge, span->forward == h.forward ? std::int8_t{+1} : std::int8_t{-1}}].push_back(*unit);
+            const double share = (span->forward ? h.offset - span->from : span->to - h.offset) / std::max(0.001, span->to - span->from);
+            out.push_back({*unit, span->edge, static_cast<std::int32_t>(std::lround(share * infra().edges[span->edge].length_mm)), span->forward == h.forward ? std::int8_t{+1} : std::int8_t{-1}});
         }
+        return out;
+    }
+
+    // A train signal without a name stands on some routes' ways: on Kuban the cab signal's board
+    // (T_Head_ALSO, no lamps) at the station's border where a stretch without masts begins, manual in
+    // the route database. The interlocking leaves such a one out, so its departure opened the exit
+    // signal alone and the block behind it had the code of a closed signal, КЖ (testers 2026-12-26:
+    // Староминская-Тимашевская to Албаши; seven such places on Kuban). A train route opens them with
+    // its own signal. Only those on the route's locked edges, facing its way.
+    void find_unnamed() {
+        on_way.assign(infra().routes.size(), {});
+        on_ways = 0;
+        if (!signals || !signals->dispatched()) return;
+        const auto& in = infra();
+        std::map<std::pair<std::uint32_t, std::int8_t>, std::vector<std::uint32_t>> by_edge; // the edge and the way it faces
+        // A train's: its type can tell it to go on (not a shunting signal's red and white, a stop or a way marker).
+        const auto for_trains = [](const formats::SignalType& type) {
+            return type.function == formats::SignalFunction::normal && std::any_of(type.aspects.begin(), type.aspects.end(), [](const auto& a) { return a.aspect >= formats::SignalAspect::approach_1; });
+        };
+        for (const auto& u : unnamed_units(for_trains)) by_edge[{u.edge, u.way}].push_back(u.unit);
         std::set<std::uint32_t> used;
         for (std::size_t r = 0; r < in.routes.size(); ++r) {
             const auto& route = in.routes[r];
@@ -345,6 +380,46 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
                 }
         }
         on_ways = used.size();
+    }
+
+    // On Uspensk a red and white signal with no name stands at the park's end of both approach tracks of the hump, facing
+    // the park. Closed, it stopped a train that went back by «Назад» (2027-01-01).
+    void find_backs() {
+        backs.clear();
+        if (!signals || !signals->dispatched() || infra().humps.empty()) return;
+        const auto& in = infra();
+        const auto shunting = [](const formats::SignalType& type) {
+            return std::any_of(type.aspects.begin(), type.aspects.end(), [](const auto& a) { return a.aspect == formats::SignalAspect::restricting; });
+        };
+        for (const auto& u : unnamed_units(shunting))
+            for (std::size_t h = 0; h < in.humps.size() && h < grounds.size(); ++h) {
+                if (u.way == in.humps[h].dir) continue;
+                for (const auto& way : grounds[h]->ways()) {
+                    const auto at = grounds[h]->place(way, u.edge, u.at);
+                    if (!at || *at >= 0.0) continue;
+                    // At the edge's very end it lets a train onto the next one.
+                    auto edge = u.edge;
+                    int dir = u.way;
+                    const auto to_end = dir > 0 ? in.edges[edge].length_mm - u.at : u.at;
+                    if (const auto next = in.ways(in.far_node(edge, u.way), dir, edge); to_end < 1000 && next[0] != sg::no_edge && next[1] == sg::no_edge) edge = next[0];
+                    backs.push_back({h, way.approach, u.unit, in.edges[edge].section});
+                    break;
+                }
+            }
+    }
+    // White while «Назад» is lit, not onto a section locked in a route.
+    void light_backs() {
+        const auto& st = state();
+        for (auto& b : backs) {
+            const bool free = b.beyond == sg::SectionId::none || st.sections[ix(b.beyond)].locked_by == sg::RouteInstanceId::none;
+            const bool open = free && sg::hump_tells(st, infra().humps[b.hump].approaches[b.approach]) == sg::Aspect::white;
+            if (open == b.open) continue;
+            const bool ours = signals->unit_mode(b.unit) == simulation::UnitMode::manual && !signals->unit_pinned(b.unit);
+            if (open && !ours) continue; // the dispatcher's own pick stays
+            if (ours && open) signals->hold_aspect(b.unit, formats::SignalAspect::restricting, false);
+            else if (ours) signals->set_unit_mode(b.unit, simulation::UnitMode::manual);
+            b.open = open;
+        }
     }
 
     // They open with the route's signal and stay open till the train's head is past them (their units
@@ -497,8 +572,10 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
                 }
                 field.thrown.emplace_back(id, *now);
             } else if (under_train) {
-                // Thrown under a train (the game's switch going back to its rest behind a tail): it stays.
-                (void)set_game(p, s.minus);
+                // Thrown under a train (the game's switch going back to its rest behind a tail): it stays. Of a train that
+                // goes back from it too: refused for being a few metres before the train's front, it lost its control, and
+                // by that closed the hump signal the train went back by.
+                (void)set_game(p, s.minus, true);
             } else {
                 p.asked = submit(sg::ThrowSwitch{id, *now, false});
             }
@@ -530,12 +607,7 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
                 b.cars = std::max(0, row->cars - row->engines);
                 b.speed_kmh = row->speed_kmh;
                 if (h < grounds.size()) {
-                    std::vector<sg::HumpGround::Lie> under;
-                    for (std::size_t i = 0; i < e.edges.size(); ++i) {
-                        const auto k = ahead ? i : e.edges.size() - 1 - i;
-                        if (k < e.covers.size()) under.push_back({e.edges[k], std::min(e.covers[k][0], e.covers[k][1]), std::max(e.covers[k][0], e.covers[k][1])});
-                        else under.push_back({e.edges[k], 0, in.edges[e.edges[k]].length_mm});
-                    }
+                    const auto under = lies_on(e, ahead);
                     const auto half = [](const simulation::CarState& car) { return static_cast<std::int32_t>(std::lround(car.definition ? car.definition->length * 500.0f : 0.0f)); };
                     const auto& first = body->cars().front();
                     const auto& last = body->cars().back();
@@ -647,39 +719,125 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
         for (const auto& u : room->take_uncouples()) uncouple(u);
         push_trains();
     }
+    // The pieces of track a train stands on; `ahead`: its head's first, else its tail's.
+    [[nodiscard]] std::vector<sg::HumpGround::Lie> lies_on(const sg::TrainExtent& e, const bool ahead) const {
+        std::vector<sg::HumpGround::Lie> out;
+        for (std::size_t i = 0; i < e.edges.size(); ++i) {
+            const auto k = ahead ? i : e.edges.size() - 1 - i;
+            if (k < e.covers.size()) out.push_back({e.edges[k], std::min(e.covers[k][0], e.covers[k][1]), std::max(e.covers[k][0], e.covers[k][1])});
+            else out.push_back({e.edges[k], 0, infra().edges[e.edges[k]].length_mm});
+        }
+        return out;
+    }
     // A train the server drives (TRAFFIC) goes up to a hump as fast as its signal says and stands as soon as that is
-    // closed: it is a long way to the signal from the crest. One a player drives goes as he drives it.
+    // closed: it is a long way to the signal from the crest. By «Назад» it stands, goes back by itself and stops when all
+    // of it is behind the signal and the crest, whichever is farther back: the cars over the crest have parted from it
+    // before the signal. Lit for humping again, that sends it up again. Its last cut let go, it stands at the signal and
+    // waits. One a player drives goes as they drive it.
     void push_trains() {
         const auto& in = infra();
-        std::map<std::uint32_t, sg::SignalId> now;
-        for (const auto& hump : in.humps)
+        const auto& st = state();
+        std::map<std::uint32_t, Pushed> now;
+        for (std::size_t h = 0; h < in.humps.size(); ++h)
             for (const auto& e : field.extents) {
-                if (e.edges.empty() || e.dir != hump.dir) continue;
+                const auto& hump = in.humps[h];
                 const auto id = static_cast<std::uint32_t>(e.train);
-                const auto on = [&](const sg::Hump::Approach& a) {
-                    return std::any_of(e.edges.begin(), e.edges.end(), [&](const std::uint32_t edge) {
-                        const auto sec = in.edges[edge].section;
-                        return sec != sg::SectionId::none && (sec == a.section || std::find(a.sections.begin(), a.sections.end(), sec) != a.sections.end());
-                    });
-                };
                 const auto row = std::find_if(trains.begin(), trains.end(), [&](const sim::LineTrain& t) { return t.id == static_cast<std::uint64_t>(e.train); });
-                if (row == trains.end() || row->engines == 0) continue;
+                if (e.edges.empty() || row == trains.end() || row->engines == 0) continue;
+                const auto driven = game.traffic_of(id);
+                if (!driven || !driven->driven) continue;
+                const auto stands_on = [&](const auto& what) {
+                    return std::any_of(e.edges.begin(), e.edges.end(), [&](const std::uint32_t edge) { return in.edges[edge].section != sg::SectionId::none && what(in.edges[edge].section); });
+                };
+                const auto on = [&](const sg::Hump::Approach& a) {
+                    return stands_on([&](const sg::SectionId sec) { return sec == a.section || std::find(a.sections.begin(), a.sections.end(), sec) != a.sections.end(); });
+                };
+                const auto beyond = [&](const sg::Hump::Approach& a) { return stands_on([&](const sg::SectionId sec) { return sg::hump_rolls_over(in, hump, a, sec); }); };
+                const auto past = [&](const sg::Hump::Approach& a) { // ... or the crest
+                    return beyond(a) ||
+                           (h < grounds.size() && grounds[h]->past_crest(static_cast<std::size_t>(&a - hump.approaches.data()), lies_on(e, e.dir == hump.dir)).value_or(0.0) > 1.0);
+                };
+                // The way it goes next: turned on the move, it stands first.
+                const bool rear_first = std::find(tail_first.begin(), tail_first.end(), id) != tail_first.end();
+                const bool up = (e.dir == hump.dir) == (driven->rear_first == rear_first);
+                const auto before = pushed.find(id);
+                auto it = before != pushed.end() ? before->second : Pushed{};
+                const auto turn = [&] {
+                    std::string error;
+                    if (!game.traffic_turn(id, error)) game.log_line(trf("signalling: %s", error.c_str()));
+                };
                 // The approach tracks meet before the crest, and a train there is on both: it goes by the signal that is lit.
-                const auto shown = [&](const sg::Hump::Approach& a) { return state().signals[ix(a.signal)].shown; };
-                const auto lit = std::find_if(hump.approaches.begin(), hump.approaches.end(), [&](const sg::Hump::Approach& a) { return sg::hump_light(shown(a)) != 0 && on(a); });
-                if (lit != hump.approaches.end()) {
-                    if (sg::hump_light(shown(*lit)) == sg::Hump::back) continue;
-                    const auto speed = sg::hump_push(hump, shown(*lit));
-                    now.emplace(id, lit->signal);
-                    game.hump_speed(id, speed > 0 ? std::optional(static_cast<float>(speed) / 36.0f) : std::nullopt, hump.push_even);
-                } else if (const auto under = pushed.find(id); under != pushed.end() && std::any_of(hump.approaches.begin(), hump.approaches.end(), [&](const sg::Hump::Approach& a) { return a.signal == under->second && on(a); })) {
-                    now.insert(*under);
+                const auto lit = std::find_if(hump.approaches.begin(), hump.approaches.end(), [&](const sg::Hump::Approach& a) { return sg::hump_tells(st, a) != sg::Aspect::red && on(a); });
+                if (lit != hump.approaches.end() && sg::hump_tells(st, *lit) == sg::Aspect::white) {
+                    const bool over = past(*lit);
+                    if (!over && before == pushed.end()) continue; // it has not been pushed yet
+                    if (!over && !it.behind) say(hump.station, trf("train %u is all behind %s: it stands", static_cast<unsigned>(id), in.at(lit->signal).name.c_str()));
+                    it.behind = !over;
+                    it.signal = lit->signal;
+                    if (over && up) turn();
+                    if (over) it.back = true;
+                    const auto why = over && !up ? barred_behind(e) : std::string();
+                    if (!why.empty() && !it.held) say(hump.station, trf("train %u goes back no farther: %s", static_cast<unsigned>(id), why.c_str()));
+                    it.held = !why.empty();
+                    now.emplace(id, it);
+                    game.hump_speed(id, over && why.empty() ? static_cast<float>(hump.back_speed) / 36.0f : 0.0f);
+                } else if (lit != hump.approaches.end()) {
+                    if (!up && !it.back) continue; // it goes its own way, away from the hump
+                    if (!up) turn();
+                    it.signal = lit->signal;
+                    it.back = it.held = it.behind = false;
+                    it.cars = it.cars || row->cars > row->engines;
+                    now.emplace(id, it);
+                    const auto speed = room->hump(h) ? room->hump(h)->view().pushing : 0;
+                    if (it.cars && row->cars <= row->engines) game.hump_speed(id, 0.0f); // all its cars have gone
+                    else game.hump_speed(id, speed > 0 ? std::optional(static_cast<float>(speed) / 36.0f) : std::nullopt, hump.push_even);
+                } else if (before != pushed.end()) {
+                    const auto under = std::find_if(hump.approaches.begin(), hump.approaches.end(), [&](const sg::Hump::Approach& a) { return a.signal == it.signal && on(a); });
+                    // Turned by the one who runs the server, it goes as they have it go.
+                    if (under == hump.approaches.end() || (!up && !it.back)) continue;
+                    if (!beyond(*under)) {
+                        if (up && it.back) continue;
+                        if (st.signals[ix(under->signal)].shown == sg::Aspect::white) { // a shunting route leads it on
+                            if (!up) turn();
+                            continue;
+                        }
+                    }
+                    it.back = !up;
+                    now.emplace(id, it);
                     game.hump_speed(id, 0.0f);
                 }
             }
-        for (const auto& [id, signal] : pushed)
+        for (const auto& [id, _] : pushed)
             if (!now.contains(id)) game.hump_speed(id, std::nullopt);
         pushed = std::move(now);
+    }
+    // What a train pushed back by a hump's «Назад» is not to run onto: nothing locks the way behind it. The switches right
+    // behind its last car that lie against it, or are in another move's route. Empty: nothing.
+    [[nodiscard]] std::string barred_behind(const sg::TrainExtent& e) const {
+        const auto& in = infra();
+        const auto& st = state();
+        constexpr std::int64_t close = 25'000; // mm: as far short of a switch that lies against it as its driver would stand
+        auto edge = e.edges.front();
+        int dir = e.dir;
+        std::int64_t left = e.covers.empty() ? 0 : dir > 0 ? in.edges[edge].length_mm - std::max(e.covers.front()[0], e.covers.front()[1]) : std::min(e.covers.front()[0], e.covers.front()[1]);
+        for (int n = 0; n < 8 && left < close; ++n) {
+            const auto node = in.far_node(edge, dir);
+            const auto id = in.nodes[node].sw;
+            const auto ways = in.ways(node, dir, edge);
+            auto next = ways[0];
+            if (id != sg::SwitchId::none) {
+                const auto& sw = in.at(id);
+                const bool minus = st.switches[ix(id)].minus;
+                if (ways[1] != sg::no_edge) next = minus ? sw.minus : sw.plus;
+                else if ((edge == sw.plus && minus) || (edge == sw.minus && !minus)) return trf("switch %s lies against it", sw.number.c_str());
+            }
+            if (next == sg::no_edge) return {};
+            const auto sec = in.edges[next].section;
+            if (sec != sg::SectionId::none && st.sections[ix(sec)].locked_by != sg::RouteInstanceId::none) return trf("section %s is locked in a route", in.at(sec).name.c_str());
+            edge = next;
+            left += in.edges[edge].length_mm;
+        }
+        return {};
     }
     void uncouple(const sim::Room::Uncouple& u) {
         for (const auto& t : trains) {
@@ -746,6 +904,7 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
         // The lamps first: a route indicator beside them runs its script as its unit opens, and looks at them.
         if (lights) lights->light();
         if (hump_lights) hump_lights->light();
+        light_backs();
         close_along();
         // A pick released while the route still has its signal open: the unit opens now.
         for (std::size_t i = 0; i < lamps.size(); ++i)
@@ -2486,6 +2645,7 @@ std::unique_ptr<SignallingRouteHost> SignallingRouteHost::start(GameServer& game
     impl.light_humps({});
     impl.code_humps();
     impl.ground_humps();
+    impl.find_backs();
     impl.history = std::make_unique<SignallingHistory>(impl.world(), impl.line->binding, signals && signals->dispatched() ? signals : nullptr, impl.start_s);
     impl.room->simulator().set_watcher(&impl.history->kept());
     impl.corrections_hash = corrections ? corrections->hash : std::string();
@@ -2506,6 +2666,8 @@ std::unique_ptr<SignallingRouteHost> SignallingRouteHost::start(GameServer& game
         lines.push_back(trf("the interlocking on the route: %zu trap switches: they stand into their dead ends and go back there by themselves", impl.line->report.traps));
     if (impl.on_ways != 0)
         lines.push_back(trf("the interlocking on the route: %zu train signals of the game without a name stand on its routes: they open and close with them", impl.on_ways));
+    if (!impl.backs.empty())
+        lines.push_back(trf("the interlocking on the route: %zu signals of the game without a name open by the humps' «Назад»", impl.backs.size()));
     if (!signals || !signals->dispatched())
         lines.push_back(tr("the interlocking on the route: the route's signals are not the server's to run, the game's signals stay as they are"));
     if (impl.consoles_note.empty())

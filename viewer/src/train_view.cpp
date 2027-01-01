@@ -260,6 +260,7 @@ struct SignalLooks {
                                                           : nullptr;
     const simulation::SignalHead* head = signals && next.head < signals->heads().size() ? &signals->heads()[next.head] : nullptr;
     const auto lights = head ? simulation::head_lights(*head, signals->config()) : std::vector<simulation::LitLight>{};
+    if (aspect == A::stop_and_proceed && head && simulation::head_says_back(*head, signals->config())) meaning = tr("back (a hump signal)");
     if (lights.empty()) {
         out.name = meaning                    ? meaning
                    : aspect <= A::approach_3 ? tr("yellow")

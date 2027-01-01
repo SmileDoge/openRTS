@@ -59,8 +59,8 @@ void same_text(const std::string& a, const std::string& b, const std::string& wh
     check(a == b, what + ": \"" + a + "\", not \"" + b + "\"");
 }
 
-std::shared_ptr<sg::Infrastructure> yard(const sg::HumpFile& file = {}, std::vector<std::string>* notes = nullptr) {
-    auto built = sg::build(yard_plan());
+std::shared_ptr<sg::Infrastructure> yard(const sg::HumpFile& file = {}, std::vector<std::string>* notes = nullptr, const bool beside = false) {
+    auto built = sg::build(yard_plan(true, 0.0, beside));
     check(built.ok(), "the yard is built: " + built.error);
     if (!built.ok()) std::exit(1);
     built.infra->set_humps(sg::derive_humps({{"Горка", file}}, *built.infra, places(*built.infra), notes));
@@ -165,7 +165,7 @@ struct Yard {
     std::vector<Car> cars;
     sg::HumpGround ground;
 
-    explicit Yard(const sg::HumpFile& file = {}) : infra(yard(file)), world(infra, sg::game_settings(), 7), control(*infra, 0), ground(*infra, infra->humps.front(), openrts::tests::places(*infra)) {
+    explicit Yard(const sg::HumpFile& file = {}, const bool beside = false) : infra(yard(file, nullptr, beside)), world(infra, sg::game_settings(), 7), control(*infra, 0), ground(*infra, infra->humps.front(), openrts::tests::places(*infra)) {
         world.set_control(in().station("Горка"), sg::Control::dsp, 1);
         world.set_hump(in().station("Горка"), 2);
         run(1);
@@ -297,6 +297,59 @@ struct Yard {
 using W = sg::HumpAsk::What;
 using R = sg::ReasonCode;
 
+// How fast the train is pushed under a light: its own speed as it is lit, another one by the ДСПГ's word.
+void pushing() {
+    sg::HumpFile file;
+    file.push = {{{30, 10, 40}, {50}, {70, 60, 100}}};
+    Yard y(file);
+    const auto ask = [&](const std::int32_t speed) {
+        sg::HumpAsk a, heard;
+        a.what = sg::HumpAsk::What::speed;
+        a.speed = speed;
+        check(sg::hump_ask_from(sg::hump_ask_text(a), heard).empty() && heard.what == a.what && heard.speed == speed, "the console's word");
+        y.control.ask(heard, y.st().tick);
+        y.run(1);
+        return y.control.view().pushing;
+    };
+    same(y.control.view().pushing, 0, "no light, no speed");
+    same(ask(30), 0, "... and nothing to change");
+    (void)y.light("Г1", sg::Aspect::green);
+    y.run(1);
+    same(y.control.view().pushing, 70, "the green's own");
+    same(ask(60), 60, "down to its least");
+    same(ask(100), 100, "up to its most");
+    check(y.told("скорость надвига 10 км/ч"), "the journal has it");
+    same(ask(110), 100, "no more");
+    same(ask(50), 100, "no less");
+    (void)y.light("Г1", sg::Aspect::yellow_green);
+    y.run(1);
+    same(y.control.view().pushing, 50, "another light: its own speed");
+    same(ask(60), 50, "the yellow and green is not changed");
+    (void)y.light("Г1", sg::Aspect::yellow);
+    y.run(1);
+    same(ask(10), 10, "the yellow's least");
+    (void)y.light("Г1", sg::Aspect::red);
+    y.run(1);
+    same(y.control.view().pushing, 0, "closed");
+    (void)y.light("Г1", sg::Aspect::yellow);
+    y.run(1);
+    same(y.control.view().pushing, 30, "lit again: its own once more");
+    (void)y.light("Г1", sg::Aspect::white);
+    y.run(1);
+    same(y.control.view().pushing, 0, "«Назад» is no pushing");
+}
+
+// A switch of its way lost under «Назад»: it goes out as any light does.
+void back_lost() {
+    Yard y;
+    (void)y.light("Г1", sg::Aspect::white);
+    y.run(2);
+    y.field.no_control = {y.in().sw("Горка:1")};
+    y.run(1);
+    same(y.st().signals[ix(y.signal("Г1"))].hump, sg::Aspect::red, "«Назад» goes out with its switch lost");
+    same(y.shown("М10"), sg::Aspect::blue, "... and the signal along with it");
+}
+
 // The hump signal and the switches of its way.
 void signal() {
     Yard y;
@@ -318,11 +371,18 @@ void signal() {
     same(y.give(y.dsp(), sg::LightHump{y.signal("Г2"), sg::Aspect::red}), R::hump_area, "the hump signal is the ДСПГ's alone");
     same(y.light("Г2", sg::Aspect::red), R::none, "«Стоп»");
     same(y.shown("Г2"), sg::Aspect::blue, "it is closed in the same tick");
-    // «Назад»: the whites along the approach track away from the hump.
+    // «Назад»: the signals along the approach track away from the hump go white, the hump signal itself stays closed.
+    const auto& back = y.in().humps.front().approaches[0];
+    same(sg::hump_tells(y.st(), back), sg::Aspect::red, "a closed one tells the train to stand");
     same(y.light("Г1", sg::Aspect::white), R::none, "«Назад» on track 10");
+    same(sg::hump_tells(y.st(), back), sg::Aspect::red, "it waits for its switch");
     y.run(7);
-    check(y.shown("Г1") == sg::Aspect::white, "the hump signal shows the white");
-    same(y.shown("НМПГ1"), sg::Aspect::blue, "a signal to the hump does not");
+    same(sg::hump_tells(y.st(), back), sg::Aspect::white, "the train is told to go back");
+    same(y.shown("Г1"), sg::Aspect::blue, "... by no white of the hump signal: that is a shunting route's");
+    same(y.shown("М10"), sg::Aspect::white, "the signal the train meets on its way back");
+    same(y.shown("НМПГ1"), sg::Aspect::blue, "a signal to the hump stays closed");
+    same(y.shown("М11"), sg::Aspect::blue, "... and so does one of the other approach track");
+    back_lost();
     // A route over the hump's switches is not set under a lit signal, and the other way round.
     sg::SetRoute over{.start = y.signal("МГ1"), .end = {.signal = sg::SignalId::none, .section = y.in().section("Горка:10П")}, .kind = sg::RouteKind::shunting};
     same(y.give(y.hump_man(), over), R::hump_lit, "no route over the switches under a lit hump signal");
@@ -341,6 +401,35 @@ void signal() {
     z.field.no_control.clear();
     z.run(5);
     same(z.shown("Г1"), sg::Aspect::blue, "... and stays closed");
+}
+
+// A move beside the cars' way and a lit hump signal stand together (a hump's dispatcher, 2027-01-01: the signal of track 50
+// was refused for a route from track 27 to track 51).
+void beside() {
+    const auto to_10 = [](const Yard& y, const char* from) {
+        return sg::SetRoute{.start = y.signal(from), .end = {.signal = sg::SignalId::none, .section = y.in().section("Горка:10П")}, .kind = sg::RouteKind::shunting};
+    };
+    Yard y({}, true);
+    const auto& h = y.in().humps.front();
+    same_text(way_text(y.in(), h.approaches[0].way) + "; " + way_text(y.in(), h.approaches[1].way), "13- 1+; 1-", "the ways of the two hump signals");
+    const auto rolls = [&](const int a, const char* section) { return sg::hump_rolls_over(y.in(), h, h.approaches[static_cast<std::size_t>(a)], y.in().section(std::string("Горка:") + section)); };
+    check(rolls(0, "13СП") && !rolls(1, "13СП"), "switch 13 is on track 10's way alone");
+    for (const char* s : {"1СП", "3СП", "5СП", "7СП"}) check(rolls(0, s) && rolls(1, s), std::string("both go over ") + s);
+    check(!rolls(0, "27П") && !rolls(0, "6СП") && !rolls(0, "10П"), "... and over nothing beside, beyond or before");
+    same(y.give(y.hump_man(), to_10(y, "М44")), R::none, "the route from track 27 to track 10");
+    same(y.light("Г1", sg::Aspect::yellow_green), R::section_locked, "track 10's hump signal is not lit over it");
+    same(y.light("Г2", sg::Aspect::yellow_green), R::none, "track 11's is: its cars go beside");
+    y.run(7);
+    same(y.shown("Г2"), sg::Aspect::yellow_green, "... and burns");
+    same(y.shown("М44"), sg::Aspect::white, "... and so does the move's signal");
+    Yard z({}, true);
+    (void)z.light("Г2", sg::Aspect::yellow);
+    same(z.give(z.hump_man(), to_10(z, "МГ1")), R::hump_lit, "under the lit signal of track 11 no route over the switches its cars roll over");
+    same(z.give(z.hump_man(), to_10(z, "М44")), R::none, "... but the one beside them");
+    (void)z.light("Г2", sg::Aspect::red);
+    Yard w({}, true);
+    (void)w.light("Г1", sg::Aspect::yellow);
+    same(w.give(w.hump_man(), to_10(w, "М44")), R::hump_lit, "nor one over the way of track 10's under its own");
 }
 
 // A switch that does not get there goes back.
@@ -952,6 +1041,19 @@ struct Rolls {
 };
 
 // «Торможение: автоматически»: how a cut comes to its place on the track.
+// How far a train's end is past the crest, which is before the hump signal or after it.
+void crest() {
+    Rolls s;
+    const auto& w = *std::find_if(s.ground->ways().begin(), s.ground->ways().end(), [](const sg::HumpGround::Way& x) { return x.approach == 1; });
+    for (const double at : {Rolls::crest - 30.0, Rolls::crest + 15.0, 6.0}) {
+        const auto [edge, in_edge] = Rolls::place(w, at);
+        const std::vector<sg::HumpGround::Lie> under{{edge, 0, static_cast<std::int32_t>(in_edge * 1000.0)}};
+        const auto past = s.ground->past_crest(1, under);
+        check(past && std::abs(*past - (at - Rolls::crest)) < 2.0, "an end " + std::to_string(at - Rolls::crest) + " m past the crest is told as " + std::to_string(past.value_or(-999.0)));
+    }
+    check(!s.ground->past_crest(1, {}) && !s.ground->past_crest(7, std::vector<sg::HumpGround::Lie>{{w.edges.front().first, 0, 1000}}), "nothing of no train and of no approach");
+}
+
 void automatic() {
     const char* const load[] = {"empty", "loaded"};
     // By hand the server raises none of the hump's own, and the message has no word of any of it. The far retarders work.
@@ -1198,27 +1300,34 @@ void automatic() {
                                                                           {R"({ humps: { "Горка": { join: { least: 1 } } } })", "join"},
                                                                           {R"({ humps: { "Горка": { interval: 0 } } })", "interval"},
                                                                           {R"({ humps: { "Горка": { push: 5 } } })", "push"},
-                                                                          {R"({ humps: { "Горка": { push: { back: 5 } } } })", "push"},
+                                                                          {R"({ humps: { "Горка": { push: { back: 40 } } } })", "push"},
+                                                                          {R"({ humps: { "Горка": { push: { down: 5 } } } })", "push"},
+                                                                          {R"({ humps: { "Горка": { push: { fast: { speed: 7, from: 8, to: 10 } } } } })", "push"},
+                                                                          {R"({ humps: { "Горка": { push: { fast: { speed: 7, from: 6 } } } } })", "push"},
                                                                           {R"({ humps: { "Горка": { push: { fast: 30 } } } })", "push"}})
             check(!sg::parse_route_corrections(text, &error) && error.find(part) != std::string::npos, "wrong: " + text + ": " + error);
         // The server's own: the line is the same line with it.
         check(yard(read->humps.at("Горка"))->hash == yard()->hash, "the line's text does not change by it");
         // How fast a train is pushed under each light, and what the ДСПГ is warned of.
-        const auto pushed = sg::parse_route_corrections(R"({ humps: { "Горка": { push: { slow: 3, normal: 5.5, fast: 7, even: true } } } })", &error);
+        const auto pushed = sg::parse_route_corrections(R"({ humps: { "Горка": { push: { slow: { speed: 3, from: 1, to: 4 }, normal: 5.5, fast: 7, back: 6, even: true } } } })", &error);
         check(pushed.has_value(), "the file reads: " + error);
         if (!pushed) return;
         const auto lit = yard(pushed->humps.at("Горка"));
         const auto& h = lit->humps.front();
-        check(h.push_even && sg::hump_push(h, sg::Aspect::yellow) == 30 && sg::hump_push(h, sg::Aspect::yellow_green) == 55 && sg::hump_push(h, sg::Aspect::green) == 70, "a speed a light");
-        check(sg::hump_push(h, sg::Aspect::white) == 0 && sg::hump_push(h, sg::Aspect::red) == 0 && sg::hump_push(s.hump(), sg::Aspect::green) == 0, "none back, at a closed one and where the file says none");
+        const auto push = [](const sg::Hump& hump, const sg::Aspect aspect) { return sg::hump_push(hump, aspect); };
+        check(h.push_even && push(h, sg::Aspect::yellow) == sg::Hump::Push{30, 10, 40} && push(h, sg::Aspect::yellow_green) == sg::Hump::Push{55} && push(h, sg::Aspect::green) == sg::Hump::Push{70}, "a speed a light");
+        check(push(h, sg::Aspect::white) == sg::Hump::Push{} && push(h, sg::Aspect::red) == sg::Hump::Push{} && push(s.hump(), sg::Aspect::green) == sg::Hump::Push{}, "none back, at a closed one and where the file says none");
+        check(h.back_speed == 60 && s.hump().back_speed == 50, "how fast it goes back: as the file says, 5 km/h where it does not");
         check(lit->hash == yard()->hash, "... nor by this");
         check(view.push.empty() && sg::hump_view_text(view, *s.infra, false).find("push") == std::string::npos, "what is not said is not sent");
         const sg::HumpControl control(*lit, 0);
-        check(control.view().push == std::vector<std::int32_t>{30, 55, 70}, "the consoles are told it");
+        check(control.view().push == std::vector<std::int32_t>{30, 55, 70} && control.view().push_range == std::vector<std::int32_t>{10, 40, 0, 0, 0, 0}, "the consoles are told it");
         sg::HumpView said = view, heard;
         said.push = {30, 55, 70};
+        said.push_range = {10, 40, 0, 0, 60, 100};
+        said.pushing = 20;
         said.warning = {.kind = sg::HumpView::Warning::Kind::soon, .ahead = 4, .behind = 5, .where = "стрелка 3"};
-        check(sg::hump_view_from(sg::hump_view_text(said, *s.infra, false), *s.infra, heard).empty() && heard.push == said.push && heard.warning == said.warning, "both read back");
+        check(sg::hump_view_from(sg::hump_view_text(said, *s.infra, false), *s.infra, heard).empty() && heard.push == said.push && heard.push_range == said.push_range && heard.pushing == 20 && heard.warning == said.warning, "both read back");
         check(sg::hump_view_from(R"({what: "hump", station: "Горка", warning: [9]})", *s.infra, heard).empty() && heard.warning == sg::HumpView::Warning{}, "a warning cut short is none");
     }
 }
@@ -1695,6 +1804,19 @@ void back() {
     c.towed = -0.5;
     s.run(6.0);
     check(said() == 2, "once more: another case");
+
+    // «Назад» is lit: the train it calls back is no alarm, cars that run back by themselves are one still.
+    for (const bool engine : {true, false}) {
+        Rolls r;
+        auto& train = r.stand(5, 0, 100.0);
+        train.engine = engine;
+        r.world.submit({.id = r.number++, .actor = {2, 1, sg::Role::hump, {r.infra->station("Горка")}}, .body = sg::LightHump{r.infra->signal("Горка:Г2"), sg::Aspect::white}, .reason = {}});
+        r.run(3.0);
+        check(sg::hump_tells(r.world.state(), r.hump().approaches[1]) == sg::Aspect::white, "the hump signal says «Назад»");
+        train.towed = -1.0;
+        r.run(6.0);
+        check(r.control.view().back.size() == (engine ? 0u : 1u), std::string(engine ? "the train goes back as it is told" : "cars go back by themselves") + ":" + r.told());
+    }
 }
 
 // «ГАБ»: cars stand past a switch, their end over its other way.
@@ -1808,7 +1930,8 @@ int main(int argc, char** argv) {
     ui::set_ui_language(ui::UiLanguage::russian);
     // One of them alone, by its number.
     const int only = argc > 1 ? std::atoi(argv[1]) : 0;
-    void (*const tests[])() = {data, signal, switch_returns, program, replace, catch_up, list, brakes, aims, automatic, interval, consent, levels, room, speeds, hands, went, back, foul, manual};
+    void (*const tests[])() = {data, signal, beside, pushing, switch_returns, program, replace, catch_up, list, brakes, aims, crest, automatic, interval, consent, levels, room,
+                               speeds, hands, went, back, foul, manual};
     for (std::size_t i = 0; i < std::size(tests); ++i)
         if (only == 0 || only == static_cast<int>(i) + 1) tests[i]();
     if (failures == 0) std::printf("the hump: every check has passed\n");

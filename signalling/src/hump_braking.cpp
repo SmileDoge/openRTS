@@ -559,11 +559,12 @@ void HumpControl::plan(const State& state, const HumpCars& cars) {
     for (std::size_t i = 0; i < h.approaches.size(); ++i) {
         const auto aspect = state.signals[ix(h.approaches[i].signal)].hump;
         if (const auto light = hump_light(aspect); light == 0 || light == Hump::back) continue;
-        if (push.approach == i && push.aspect == aspect) continue;
+        if (push.approach == i && push.aspect == aspect && push.asked == view_.pushing) continue;
         if (push.approach != i) push.late = -1.0;
         push.approach = i;
         push.aspect = aspect;
-        push.speed = hump_push(h, aspect) / 10.0 * kmh;
+        push.asked = view_.pushing;
+        push.speed = push.asked / 10.0 * kmh;
     }
     const bool lit = push.approach && state.signals[ix(h.approaches[*push.approach].signal)].hump != Aspect::red;
     if (!lit) push.gone = 0;
@@ -831,13 +832,14 @@ void HumpControl::automation(const State& state, const HumpCars& cars) {
 }
 
 // The cars past the hump: «Движение назад», those on a track of the yard that go up it, by themselves or with a
-// locomotive; «ГАБ», those that stand past a switch where another cut going by its other way would touch them.
+// locomotive, unless the hump signal tells its train to come back; «ГАБ», those that stand past a switch where another cut going by its other way would touch them.
 void HumpControl::watch(const State& state, const HumpCars& cars) {
     const auto& h = hump();
     view_.back.clear();
     view_.fouls.clear();
     const auto* ground = braking_->ground.get();
     if (!ground || ground->ways().empty()) return;
+    const bool called = std::any_of(h.approaches.begin(), h.approaches.end(), [&](const Hump::Approach& a) { return hump_tells(state, a) == Aspect::white; });
     for (auto& l : lying_) l.there = false;
     for (const auto& body : cars.bodies) {
         const HumpGround::Way* way = nullptr;
@@ -866,7 +868,7 @@ void HumpControl::watch(const State& state, const HumpCars& cars) {
             const auto told = std::find_if(back_.begin(), back_.end(), [&](const auto& b) { return b.first == *l->track; });
             if (told != back_.end()) {
                 if (body.speed <= -back_speed / 2.0) told->second = state.tick;
-            } else if (l->deepest - tail >= back_from && body.speed <= -back_speed) {
+            } else if (l->deepest - tail >= back_from && body.speed <= -back_speed && !(called && body.engine)) {
                 back_.emplace_back(*l->track, state.tick);
                 say(true, trf("Attention! Moving back from track %s", h.tracks[*l->track].number.c_str()));
             }

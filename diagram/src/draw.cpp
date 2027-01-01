@@ -1201,6 +1201,7 @@ Geometry draw(ImDrawList* list, const ImRect& rect, const Layout& layout, const 
         bool nd = nodata_all;
         for (const auto& t : layout.tracks)
             if ((distance(t.a, s.at) < 1e-6 || distance(t.b, s.at) < 1e-6) && st.nodata.contains(t.section)) nd = true;
+        if (state.back) aspect = Aspect::red;
         if (nd && !nodata_all) aspect = Aspect::unknown;
         const ImVec2 base = G(s.at);
         int side = s.dir > 0 ? 1 : -1;
@@ -1217,6 +1218,7 @@ Geometry draw(ImDrawList* list, const ImRect& rect, const Layout& layout, const 
         std::set<int> lit;
         std::set<int> flashing;
         aspect_lenses(aspect, s.lenses, lit, flashing);
+        if (state.back) flashing = lit;
         const float step = 2 * r + 1.2f;
         const int n_l = static_cast<int>(lens.size());
         float lens_x0 = FLT_MAX;
@@ -1259,13 +1261,13 @@ Geometry draw(ImDrawList* list, const ImRect& rect, const Layout& layout, const 
         float bx0 = std::min({nb.Min.x, lens_x0, base.x});
         float bx1 = std::max({nb.Max.x, lens_x1, base.x});
         const ImRect without{{bx0 - 3, sy - r - 4}, {bx1 + 3, sy + r + 4}};
-        if (!state.track.empty()) { // as its indicator has it, green digits on a dark plate
+        if (const std::string shown = state.back ? "Н" : state.track; !shown.empty()) { // as its indicator has it, lit on a dark plate
             const Sized f = pick(sans_bold_sizes(), std::max(11.0f, r * 2.1f) * arial);
-            const float w = text_box(f, {0.0f, 0.0f}, "lt", state.track).GetWidth() + 6.0f, half = r + 2.5f;
+            const float w = text_box(f, {0.0f, 0.0f}, "lt", shown).GetWidth() + 6.0f, half = r + 2.5f;
             const float x0 = d > 0 ? bx1 + 3.0f : bx0 - 3.0f - w;
             list->AddRectFilled({x0, sy - half}, {x0 + w, sy + half}, rgb(14, 17, 20), 2.0f);
             list->AddRect({x0, sy - half}, {x0 + w, sy + half}, rgb(70, 78, 86), 2.0f);
-            text(list, f, {x0 + w / 2, sy + 0.5f}, "mm", rgb(70, 230, 110), state.track);
+            text(list, f, {x0 + w / 2, sy + 0.5f}, "mm", state.back ? rgb(244, 246, 250) : rgb(70, 230, 110), shown);
             bx0 = std::min(bx0, x0);
             bx1 = std::max(bx1, x0 + w);
         }
@@ -1296,6 +1298,16 @@ Geometry draw(ImDrawList* list, const ImRect& rect, const Layout& layout, const 
             const ImRect box = l.below ? text(list, f, {p.x, p.y + LW / 2 + 3}, "mt", colr, l.text) : text(list, f, {p.x, p.y - LW / 2 - 3}, "mb", colr, l.text);
             backing(box);
             taken.push_back(box);
+            if (const auto lamp = st.track_lamps.find(l.text); lamp != st.track_lamps.end()) {
+                const float radius = std::max(4.5f, box.GetHeight() * 0.3f);
+                const ImVec2 c{box.Min.x - radius - 5.0f, box.GetCenter().y};
+                const bool on = lamp->second == TrackLamp::lit || (lamp->second == TrackLamp::flashing && still_lit(options));
+                const ImRect round{{c.x - radius, c.y - radius}, {c.x + radius, c.y + radius}};
+                backing(round);
+                list->AddCircleFilled(c, radius, named(on ? "lamp_white" : "lamp_off"), 20);
+                list->AddCircle(c, radius, rgb(206, 210, 218), 20, 1.0f);
+                taken.push_back(round);
+            }
         }
     }
     if (options.section_names) {

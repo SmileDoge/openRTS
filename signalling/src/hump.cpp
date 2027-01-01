@@ -34,7 +34,7 @@ template <class T> [[nodiscard]] bool has(const std::vector<T>& list, const T& v
     return std::find(list.begin(), list.end(), value) != list.end();
 }
 
-constexpr const char* ask_words[] = {"watch", "mode", "add", "clear", "replace_down", "replace_up", "brake", "latch", "list", "program", "uncouple", "automatic", "lower", "give_back", "manual", "off"};
+constexpr const char* ask_words[] = {"watch", "mode", "add", "clear", "replace_down", "replace_up", "brake", "latch", "list", "program", "uncouple", "automatic", "lower", "give_back", "manual", "off", "speed"};
 
 [[nodiscard]] Value cuts_value(const std::vector<HumpCut>& cuts) {
     Value list = canon::array();
@@ -150,6 +150,7 @@ std::string hump_ask_text(const HumpAsk& ask) {
     if (ask.brake >= 0) canon::put(v, "brake", canon::number(ask.brake));
     if (ask.row != 0) canon::put(v, "row", canon::number(ask.row));
     if (ask.on) canon::put(v, "on", canon::boolean(true));
+    if (ask.speed != 0) canon::put(v, "speed", canon::number(ask.speed));
     if (ask.what == HumpAsk::What::list) {
         canon::put(v, "cuts", cuts_value(ask.cuts));
         put_paper(v, ask.paper);
@@ -169,6 +170,7 @@ std::string hump_ask_from(const std::string_view text, HumpAsk& out) {
     if (const auto* n = v.find("brake")) out.brake = whole(n, 1000);
     out.row = std::max(0, whole(v.find("row"), 1000));
     out.on = canon::flag(v.find("on"));
+    out.speed = std::max(0, whole(v.find("speed"), 1000));
     out.cuts = cuts_from(v.find("cuts"));
     out.paper = paper_from(v);
     return {};
@@ -231,6 +233,8 @@ std::string hump_view_text(const HumpView& h, const Infrastructure& in, const bo
     rows("went", h.went, [](const auto& w) { return std::vector<Value>{canon::number(w.first), canon::text(w.second)}; });
     if (!h.back.empty()) canon::put(v, "back", numbers(h.back));
     rows("fouls", h.fouls, [&](const HumpView::Foul& f) { return std::vector<Value>{canon::text(in.at(f.sw).key), canon::number(f.cut), canon::text(f.track)}; });
+    if (!h.push_range.empty()) canon::put(v, "push_range", numbers(h.push_range));
+    if (h.pushing != 0) canon::put(v, "pushing", canon::number(h.pushing));
     if (h.warning.kind != HumpView::Warning::Kind::none) {
         Value row = canon::array();
         row.items = {canon::number(static_cast<int>(h.warning.kind)), canon::number(h.warning.ahead), canon::number(h.warning.behind), canon::text(h.warning.where)};
@@ -310,6 +314,8 @@ std::string hump_view_from(const std::string_view text, const Infrastructure& in
     rows("fouls", 3, [&](const std::vector<Value>& r) {
         if (const auto sw = in.sw(canon::string(&r[0])); sw != SwitchId::none) h.fouls.push_back({.sw = sw, .cut = count(r[1]), .track = short_text(&r[2], 16)});
     });
+    numbers("push_range", h.push_range);
+    h.pushing = std::max(0, whole(v.find("pushing"), 1000));
     if (const Value* row = v.find("warning"); row && row->is_array() && row->items.size() >= 4)
         h.warning = {.kind = static_cast<HumpView::Warning::Kind>(std::clamp(whole(&row->items[0], 4), 0, 4)),
                      .ahead = static_cast<std::uint32_t>(std::max(0, whole(&row->items[1], 1'000'000))),
@@ -354,7 +360,10 @@ HumpControl::HumpControl(const Infrastructure& in, const std::size_t hump) : in_
     view_.metres.assign(h.tracks.size(), 0);
     air_ = h.air.full;
     view_.air = h.air.full / 10;
-    if (std::any_of(h.push.begin(), h.push.end(), [](const std::int32_t speed) { return speed > 0; })) view_.push.assign(h.push.begin(), h.push.end());
+    if (std::any_of(h.push.begin(), h.push.end(), [](const Hump::Push& p) { return p.usual > 0; }))
+        for (const auto& p : h.push) view_.push.push_back(p.usual);
+    if (std::any_of(h.push.begin(), h.push.end(), [](const Hump::Push& p) { return p.most > p.least; }))
+        for (const auto& p : h.push) view_.push_range.insert(view_.push_range.end(), {p.least, p.most});
 }
 
 const Hump::Track* HumpControl::track(const std::string_view number) const {
@@ -560,7 +569,22 @@ void HumpControl::ask(const HumpAsk& a, const Tick now) {
         feed();
         break;
     case W::uncouple: view_.uncouple = a.on; break;
+    case W::speed: {
+        const auto p = hump_push(hump(), light_.second);
+        if (view_.pushing == 0 || p.most <= p.least || a.speed < p.least || a.speed > p.most || a.speed == view_.pushing) break;
+        view_.pushing = a.speed;
+        notes_.push_back({false, trf("Hump signal %s: the train is pushed at %.0f km/h", in_.at(light_.first).name.c_str(), a.speed / 10.0)});
+        break;
     }
+    }
+}
+
+// The speed the train is pushed at: a light's own as it is lit, till the ДСПГ changes it under that light.
+void HumpControl::pushes(const State& state, const Hump::Approach* const open) {
+    const std::pair now{open ? open->signal : SignalId::none, open ? state.signals[ix(open->signal)].hump : Aspect::red};
+    if (now == light_) return;
+    light_ = now;
+    view_.pushing = hump_push(hump(), now.second).usual;
 }
 
 void HumpControl::vacate() {
@@ -944,6 +968,7 @@ HumpControl::Step HumpControl::step(const State& state, const HumpCars& cars, co
     const Hump::Approach* open = nullptr;
     for (const auto& a : h.approaches)
         if (const auto aspect = state.signals[ix(a.signal)].hump; aspect != Aspect::red && aspect != Aspect::white) open = &a;
+    pushes(state, open);
     switches(state, open != nullptr, out);
     brakes(state, cars, out);
     aim(state, cars);
