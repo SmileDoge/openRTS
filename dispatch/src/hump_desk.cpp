@@ -140,7 +140,11 @@ HumpDesk::HumpDesk(Client& client, const sg::Hump& hump, const diagram::Layout& 
     hotkeys_ = hump_hotkeys(hump_);
     desk.for_hump(hump_);
     desk.shapes = &diagram_.shapes;
-    desk.console.over = [this](const diagram::Geometry& g, const ImRect& rect, const bool hovered) { return by_blocks_ ? over_blocks(g, rect, hovered) : over(g, rect, hovered); };
+    desk.console.over = [this](const diagram::Geometry& g, const ImRect& rect, const bool hovered) {
+        const bool taken = by_blocks_ ? over_blocks(g, rect, hovered) : over(g, rect, hovered);
+        warning_plate(rect);
+        return taken;
+    };
     desk.console.bar_action = [this](const std::string& action) {
         if (action.starts_with("hump.view:")) view_asked_ = action.substr(10) == tr("block (the hump console's look)");
     };
@@ -441,6 +445,33 @@ void HumpDesk::update() {
 
 // --- Over the diagram
 
+// What the ДСПГ is to do, large, and why: in the corner over the approach tracks, which is free in both looks.
+void HumpDesk::warning_plate(const ImRect& rect) {
+    using Kind = sg::HumpView::Warning::Kind;
+    const auto& w = seen().warning;
+    if (!view || w.kind == Kind::none || !fonts_) return;
+    const std::string does = w.kind == Kind::soon ? trf("Stop humping after cut %u", static_cast<unsigned>(w.ahead)) : w.kind == Kind::stop ? std::string(tr("Stop humping")) : w.kind == Kind::wait ? std::string(tr("Wait, do not hump yet")) : std::string(tr("A cut is catching up"));
+    const std::string why = w.ahead == 0 || w.behind == 0 ? w.where : trf("cut %u will catch up with cut %u, %s", static_cast<unsigned>(w.behind), static_cast<unsigned>(w.ahead), w.where.c_str());
+    ImFont* const bold = fonts_->diagram.sans_bold ? fonts_->diagram.sans_bold : ImGui::GetFont();
+    constexpr float large = 26.0f, small = 18.0f, side = 14.0f, edge = 12.0f;
+    const float most = rect.GetWidth() - 2 * (side + edge);
+    if (most < 120.0f) return;
+    const ImVec2 a = bold->CalcTextSizeA(large, FLT_MAX, most, does.c_str()), b = bold->CalcTextSizeA(small, FLT_MAX, most, why.c_str());
+    const ImVec2 size{std::max(a.x, b.x) + 2 * side, a.y + b.y + 16.0f};
+    const float x = drawn().leftwards ? rect.Max.x - edge - size.x : rect.Min.x + edge;
+    const ImRect box{{x, rect.Min.y + edge}, {x + size.x, rect.Min.y + edge + size.y}};
+    // «Остановите» flashes: it is a matter of seconds.
+    const bool now = w.kind == Kind::stop, bright = !now || std::fmod(time_, 0.8) < 0.5;
+    const bool red = now || w.kind == Kind::late;
+    const ImU32 ground = red ? (bright ? IM_COL32(214, 30, 22, 255) : IM_COL32(122, 16, 12, 255)) : IM_COL32(250, 190, 40, 255), ink = red ? IM_COL32(255, 255, 255, 255) : IM_COL32(24, 18, 4, 255);
+    auto* list = ImGui::GetWindowDrawList();
+    list->AddRectFilled({box.Min.x + 2.0f, box.Min.y + 3.0f}, {box.Max.x + 2.0f, box.Max.y + 3.0f}, IM_COL32(0, 0, 0, 90), 5.0f);
+    list->AddRectFilled(box.Min, box.Max, ground, 5.0f);
+    list->AddRect(box.Min, box.Max, ink, 5.0f, 0, 2.0f);
+    list->AddText(bold, large, {box.Min.x + side, box.Min.y + 7.0f}, ink, does.c_str(), nullptr, most);
+    list->AddText(bold, small, {box.Min.x + side, box.Min.y + 8.0f + a.y}, ink, why.c_str(), nullptr, most);
+}
+
 bool HumpDesk::over(const diagram::Geometry& g, const ImRect& rect, const bool hovered) {
     if (!fonts_) return false;
     auto* list = ImGui::GetWindowDrawList();
@@ -549,6 +580,15 @@ bool HumpDesk::over(const diagram::Geometry& g, const ImRect& rect, const bool h
 
 // --- «Роспуск»
 
+// How fast a light lets a train be pushed, km/h; empty: the hump's file does not say.
+std::string HumpDesk::push_text(const sg::Aspect aspect) const {
+    const auto light = sg::hump_light(aspect);
+    const std::size_t at = light == sg::Hump::slow ? 0 : light == sg::Hump::normal ? 1 : light == sg::Hump::fast ? 2 : 3;
+    const auto& push = seen().push;
+    if (at >= push.size() || push[at] <= 0) return {};
+    return push[at] % 10 == 0 ? std::to_string(push[at] / 10) : decimal(push[at] * 10);
+}
+
 void HumpDesk::approach_part(const sg::Hump::Approach& a, const std::size_t index, const float width, const Fonts& fonts) {
     const auto& in = client_.infra();
     const auto& st = client_.state();
@@ -567,7 +607,15 @@ void HumpDesk::approach_part(const sg::Hump::Approach& a, const std::size_t inde
         if (hump_look::on_plates()) list->AddCircle({p.x + r, p.y + ImGui::GetTextLineHeight() / 2}, r + 1.0f, IM_COL32(60, 64, 62, 255), 16, 1.5f);
         ImGui::SetCursorScreenPos({p.x + 2 * r + 6.0f, p.y});
         ImGui::PushFont(fonts.bold);
-        ImGui::TextUnformatted((in.at(a.signal).name + ": " + (s.hump != sg::Aspect::red && !lit ? std::string(tr("waits for the switches (the hump signal)")) : std::string(sg::hump_aspect_text(lit ? s.shown : sg::Aspect::red)))).c_str());
+        const std::string& name = in.at(a.signal).name;
+        std::string words = s.hump != sg::Aspect::red && !lit ? std::string(tr("waits for the switches (the hump signal)")) : std::string(sg::hump_aspect_text(lit ? s.shown : sg::Aspect::red));
+        if (const auto speed = lit ? push_text(s.shown) : std::string(); !speed.empty()) {
+            const float room = width - 2 * r - 6.0f;
+            const auto fits = [&](const std::string& text) { return ImGui::CalcTextSize((name + ": " + text).c_str()).x <= room; };
+            if (const auto both = trf("%s, %s km/h (a hump signal)", words.c_str(), speed.c_str()); fits(both)) words = both;
+            else if (const auto alone = trf("%s km/h (a hump signal)", speed.c_str()); fits(alone)) words = alone;
+        }
+        ImGui::TextUnformatted((name + ": " + words).c_str());
         ImGui::PopFont();
         ImGui::TextUnformatted(trf("Track %s (an approach track)", a.track.c_str()).c_str());
     }
@@ -576,7 +624,8 @@ void HumpDesk::approach_part(const sg::Hump::Approach& a, const std::size_t inde
         sg::Aspect aspect;
     };
     const auto button = [&](const sg::Aspect aspect, const float w) {
-        if (lit_button(button_text(aspect), s.hump == aspect && aspect != sg::Aspect::red, aspect_colour(aspect), {w, 0.0f}) && s.hump != aspect) light(a, aspect);
+        const auto speed = push_text(aspect);
+        if (lit_button((button_text(aspect) + (speed.empty() ? speed : " " + speed)).c_str(), s.hump == aspect && aspect != sg::Aspect::red, aspect_colour(aspect), {w, 0.0f}) && s.hump != aspect) light(a, aspect);
     };
     std::vector<sg::Aspect> on;
     for (const auto& l : {Light{sg::Hump::slow, sg::Aspect::yellow}, Light{sg::Hump::normal, sg::Aspect::yellow_green}, Light{sg::Hump::fast, sg::Aspect::green}, Light{sg::Hump::back, sg::Aspect::white}})
@@ -597,6 +646,10 @@ void HumpDesk::approach_part(const sg::Hump::Approach& a, const std::size_t inde
         ImGui::PushStyleColor(ImGuiCol_ButtonActive, diagram::mix(red, window_colour(), 0.15f));
         if (ImGui::Button(words.c_str(), size)) light(a, sg::Aspect::red);
         ImGui::PopStyleColor(3);
+    }
+    if (seen().warning.kind == sg::HumpView::Warning::Kind::stop && s.hump != sg::Aspect::red && std::fmod(time_, 0.8) < 0.5) {
+        const ImVec2 p = ImGui::GetItemRectMin(), q = ImGui::GetItemRectMax();
+        ImGui::GetWindowDrawList()->AddRect({p.x - 1.0f, p.y - 1.0f}, {q.x + 1.0f, q.y + 1.0f}, IM_COL32(255, 220, 60, 255), 3.0f, 0, 3.0f);
     }
     if (h < st.humps.size()) {
         const bool consent = (st.humps[h].consent >> index & 1u) != 0;

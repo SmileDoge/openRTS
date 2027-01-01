@@ -607,6 +607,8 @@ struct GameServer::Train {
     // Its top speed (m/s) and rates (m/s^2) as the consoles set them
     // ("Задать скорость", 0x4508); 0: its own (default_traffic_settings).
     float traffic_top{}, traffic_acceleration{}, traffic_deceleration{};
+    std::optional<float> hump_most; // GameServer::hump_speed ...
+    bool hump_even = false;
     [[nodiscard]] bool traffic_going() const { return (traffic_flags & 0x02u) != 0; }
     [[nodiscard]] bool traffic_couples() const { return (traffic_flags & 0x40u) != 0; }
     [[nodiscard]] bool traffic_driven() const { return run.line.has_value(); }
@@ -7317,6 +7319,8 @@ void GameServer::drive_traffic() {
         line.rear_first = t.next_rear_first();
         line.end = impl.route_end_ahead(id, t, line.rear_first);
         line.exits = impl.exits;
+        line.pushes = t.hump_even;
+        line.most = t.hump_most && (*t.hump_most <= 0.0f || t.traffic_top <= 0.0f) ? t.hump_most : std::nullopt;
         t.run.tuning.couple = t.traffic_couples();
     }
 }
@@ -7409,6 +7413,13 @@ bool GameServer::traffic_speed(const std::uint32_t train, const float top_speed,
                                : trf("train %u: its own top speed, speeding up %.2f, slowing down %.2f m/s2 (0: its own)",
                                      static_cast<unsigned>(train), acceleration, deceleration));
     return true;
+}
+
+void GameServer::hump_speed(const std::uint32_t train, const std::optional<float> most, const bool even) {
+    auto* t = impl_->train(train);
+    if (!t) return;
+    t->hump_most = most;
+    t->hump_even = even;
 }
 
 bool GameServer::traffic_couple(const std::uint32_t train, const bool allowed, std::string& error) {

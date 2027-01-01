@@ -20,6 +20,7 @@
 
 #include <openrts/signalling/infrastructure.hpp>
 
+#include <array>
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -45,6 +46,8 @@ struct HumpFile {
     std::optional<bool> held;                   // Hump::Brake::held
     std::map<int, std::int32_t> exit;           // Hump::Brake::exit by position
     Hump::Join join;
+    std::array<std::int32_t, 3> push{};         // Hump::push ...
+    bool push_even = false;
     std::optional<std::int32_t> interval;       // Hump::interval
     Hump::Air air;
 };

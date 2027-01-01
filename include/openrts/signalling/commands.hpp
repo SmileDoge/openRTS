@@ -205,6 +205,8 @@ struct Reply {
 
 // A hump signal's aspects: yellow (slow), yellow and green (normal), green (fast), white (back); Hump::Light, 0: it is none.
 [[nodiscard]] std::uint8_t hump_light(Aspect aspect) noexcept;
+// How fast it lets a train be pushed (Hump::push), tenths of km/h; 0: not said, or it lets none.
+[[nodiscard]] std::int32_t hump_push(const Hump& hump, Aspect aspect) noexcept;
 [[nodiscard]] const char* hump_aspect_text(Aspect aspect); // "medium speed": as the ДСПГ's button is called
 // The approach track of a hump by its signal, null: it is none of its.
 [[nodiscard]] const Hump::Approach* approach_of(const Hump& hump, SignalId signal) noexcept;

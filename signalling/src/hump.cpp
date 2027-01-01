@@ -207,6 +207,12 @@ std::string hump_view_text(const HumpView& h, const Infrastructure& in, const bo
     canon::put(v, "brakes", numbers(h.brakes));
     if (!h.exits.empty()) canon::put(v, "exits", numbers(h.exits));
     if (!h.aims.empty()) canon::put(v, "aims", numbers(h.aims));
+    if (!h.push.empty()) canon::put(v, "push", numbers(h.push));
+    if (h.warning.kind != HumpView::Warning::Kind::none) {
+        Value row = canon::array();
+        row.items = {canon::number(static_cast<int>(h.warning.kind)), canon::number(h.warning.ahead), canon::number(h.warning.behind), canon::text(h.warning.where)};
+        canon::put(v, "warning", std::move(row));
+    }
     canon::put(v, "on_track", numbers(h.on_track));
     canon::put(v, "metres", numbers(h.metres));
     Value lying = canon::array();
@@ -263,6 +269,12 @@ std::string hump_view_from(const std::string_view text, const Infrastructure& in
     numbers("brakes", h.brakes);
     numbers("exits", h.exits);
     numbers("aims", h.aims);
+    numbers("push", h.push);
+    if (const Value* row = v.find("warning"); row && row->is_array() && row->items.size() >= 4)
+        h.warning = {.kind = static_cast<HumpView::Warning::Kind>(std::clamp(whole(&row->items[0], 4), 0, 4)),
+                     .ahead = static_cast<std::uint32_t>(std::max(0, whole(&row->items[1], 1'000'000))),
+                     .behind = static_cast<std::uint32_t>(std::max(0, whole(&row->items[2], 1'000'000))),
+                     .where = short_text(&row->items[3], 64)};
     numbers("on_track", h.on_track);
     numbers("metres", h.metres);
     if (const Value* lying = v.find("lying"); lying && lying->is_array())
@@ -302,6 +314,7 @@ HumpControl::HumpControl(const Infrastructure& in, const std::size_t hump) : in_
     view_.metres.assign(h.tracks.size(), 0);
     air_ = h.air.full;
     view_.air = h.air.full / 10;
+    if (std::any_of(h.push.begin(), h.push.end(), [](const std::int32_t speed) { return speed > 0; })) view_.push.assign(h.push.begin(), h.push.end());
 }
 
 const Hump::Track* HumpControl::track(const std::string_view number) const {

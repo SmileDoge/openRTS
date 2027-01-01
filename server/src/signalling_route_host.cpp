@@ -122,6 +122,7 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
     sg::Field field;
     std::vector<sim::LineTrain> trains;
     std::map<std::uint32_t, double> train_speeds; // m/s, of `trains`
+    std::map<std::uint32_t, sg::SignalId> pushed; // the trains that have come up a hump under its lit signal, that one
     std::vector<std::uint32_t> tail_first;        // those that run with their first car behind
     std::map<std::uint32_t, std::vector<sim::TrainWork>> works; // by train: where its cars go
     TrainSheets sheets; // the trains' cars and locomotives, for the consoles' cards
@@ -632,6 +633,41 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
             if (!game.set_retarder(b.retarder, -1, static_cast<float>(b.percent), error)) game.log_line(trf("signalling: %s", error.c_str()));
         }
         for (const auto& u : room->take_uncouples()) uncouple(u);
+        push_trains();
+    }
+    // A train the server drives (TRAFFIC) goes up to a hump as fast as its signal says and stands as soon as that is
+    // closed: it is a long way to the signal from the crest. One a player drives goes as he drives it.
+    void push_trains() {
+        const auto& in = infra();
+        std::map<std::uint32_t, sg::SignalId> now;
+        for (const auto& hump : in.humps)
+            for (const auto& e : field.extents) {
+                if (e.edges.empty() || e.dir != hump.dir) continue;
+                const auto id = static_cast<std::uint32_t>(e.train);
+                const auto on = [&](const sg::Hump::Approach& a) {
+                    return std::any_of(e.edges.begin(), e.edges.end(), [&](const std::uint32_t edge) {
+                        const auto sec = in.edges[edge].section;
+                        return sec != sg::SectionId::none && (sec == a.section || std::find(a.sections.begin(), a.sections.end(), sec) != a.sections.end());
+                    });
+                };
+                const auto row = std::find_if(trains.begin(), trains.end(), [&](const sim::LineTrain& t) { return t.id == static_cast<std::uint64_t>(e.train); });
+                if (row == trains.end() || row->engines == 0) continue;
+                // The approach tracks meet before the crest, and a train there is on both: it goes by the signal that is lit.
+                const auto shown = [&](const sg::Hump::Approach& a) { return state().signals[ix(a.signal)].shown; };
+                const auto lit = std::find_if(hump.approaches.begin(), hump.approaches.end(), [&](const sg::Hump::Approach& a) { return sg::hump_light(shown(a)) != 0 && on(a); });
+                if (lit != hump.approaches.end()) {
+                    if (sg::hump_light(shown(*lit)) == sg::Hump::back) continue;
+                    const auto speed = sg::hump_push(hump, shown(*lit));
+                    now.emplace(id, lit->signal);
+                    game.hump_speed(id, speed > 0 ? std::optional(static_cast<float>(speed) / 36.0f) : std::nullopt, hump.push_even);
+                } else if (const auto under = pushed.find(id); under != pushed.end() && std::any_of(hump.approaches.begin(), hump.approaches.end(), [&](const sg::Hump::Approach& a) { return a.signal == under->second && on(a); })) {
+                    now.insert(*under);
+                    game.hump_speed(id, 0.0f);
+                }
+            }
+        for (const auto& [id, signal] : pushed)
+            if (!now.contains(id)) game.hump_speed(id, std::nullopt);
+        pushed = std::move(now);
     }
     void uncouple(const sim::Room::Uncouple& u) {
         for (const auto& t : trains) {

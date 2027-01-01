@@ -175,10 +175,12 @@ private:
     bool over(const diagram::Geometry& geometry, const ImRect& rect, bool hovered);
     void lay_tiles();
     diagram::Geometry paint_blocks(ImDrawList* list, const ImRect& rect, const diagram::DrawOptions& options, diagram::Interaction* interaction);
+    void warning_plate(const ImRect& rect); // on the diagram, whichever the look: HumpView::warning
     bool over_blocks(const diagram::Geometry& geometry, const ImRect& rect, bool hovered);
     void shelf_window(const Fonts& fonts);
     void route_shelf(const Fonts& fonts);
     void work_window(const Fonts& fonts);
+    [[nodiscard]] std::string push_text(openrts::signalling::Aspect aspect) const;
     void approach_part(const signalling::Hump::Approach& approach, std::size_t index, float width, const Fonts& fonts);
     void route_part(const Fonts& fonts);
     void displays(const Fonts& fonts, float width);

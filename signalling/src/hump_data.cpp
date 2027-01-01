@@ -163,6 +163,17 @@ bool parse_humps(const Value& value, std::map<std::string, HumpFile>& out, std::
                     *to = static_cast<std::int32_t>(std::lround(n.number * 10.0));
                 }
                 if (f.join.most > f.join.limit) return bad("most is no more than limit");
+            } else if (key == "push") {
+                if (!v.is_object()) return bad("an object");
+                for (const auto& [name, n] : v.members) {
+                    if (name == "even" && n.is_boolean()) {
+                        f.push_even = n.boolean;
+                        continue;
+                    }
+                    const std::size_t at = name == "slow" ? 0 : name == "normal" ? 1 : name == "fast" ? 2 : f.push.size();
+                    if (at == f.push.size() || !n.is_number() || n.number < 1.0 || n.number > 25.0) return bad("slow, normal, fast: 1 to 25 km/h; even: true or false");
+                    f.push[at] = static_cast<std::int32_t>(std::lround(n.number * 10.0));
+                }
             } else if (key == "interval") {
                 if (!v.is_number() || v.number < 1.0 || v.number > 30.0) return bad("1 to 30 seconds");
                 f.interval = static_cast<std::int32_t>(std::lround(v.number * 10.0));
@@ -176,7 +187,7 @@ bool parse_humps(const Value& value, std::map<std::string, HumpFile>& out, std::
                 }
                 if (f.air.starts > f.air.full || f.air.closes > f.air.starts) return bad("closes, starts, full: each no more than the next");
             } else {
-                return fail(what + ": \"" + key + "\" (" + v.where() + ") is not known (signals, head, gate, tracks, pull_up, force, held, exit, join, interval, air)");
+                return fail(what + ": \"" + key + "\" (" + v.where() + ") is not known (signals, head, gate, tracks, pull_up, force, held, exit, join, push, interval, air)");
             }
         }
         out[station] = std::move(f);
@@ -218,6 +229,8 @@ std::vector<Hump> derive_humps(const std::map<std::string, HumpFile>& files, con
         hump.dir = in.at(starts.front()).dir;
         hump.air = file.air;
         hump.join = file.join;
+        hump.push = file.push;
+        hump.push_even = file.push_even;
         hump.interval = file.interval.value_or(hump.interval);
         std::erase_if(starts, [&](const SignalId id) { return in.at(id).dir != hump.dir; });
 

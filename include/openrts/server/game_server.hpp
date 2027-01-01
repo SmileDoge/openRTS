@@ -379,6 +379,10 @@ public:
     bool traffic_go(std::uint32_t train, bool go, std::string& error);
     bool traffic_turn(std::uint32_t train, std::string& error);
     bool traffic_speed(std::uint32_t train, float top_speed, float acceleration, float deceleration, std::string& error);
+    // The most such a train may go, m/s, as the signal of the hump it is pushed up says (docs/server.md, "A hump yard"); 0:
+    // it stands; none: it is on no hump. A top speed it was given by traffic_speed comes before it, a stand does not.
+    // `even`: it does not slow down behind each cut let go.
+    void hump_speed(std::uint32_t train, std::optional<float> most, bool even = false);
     bool traffic_couple(std::uint32_t train, bool allowed, std::string& error);
     struct TrafficSummary {
         bool going = false;

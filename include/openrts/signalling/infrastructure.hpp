@@ -494,6 +494,11 @@ struct Hump {
     std::vector<SectionId> sections;
     Air air;
     Join join;
+    // How fast a train the server drives is pushed under the hump signal's slow, normal and fast light, tenths of km/h; 0:
+    // not said. The server's own, as `join`: a console is told by HumpView::push.
+    std::array<std::int32_t, 3> push{};
+    // ... true: evenly; false: it holds back behind each cut let go till that is 10 m away, as a train stops short of others.
+    bool push_even = false;
     // Between two cuts, tenths of a second: the one behind comes to a switch where their ways part, or to a retarder
     // both need, so long after the one ahead has left it. A hump's switch goes over in 0.6 s, a retarder rises in 0.3 s.
     std::int32_t interval = 30;

@@ -188,6 +188,15 @@ struct HumpView {
     // hump_exit_rest; 0: there is nothing to go by, it does not brake. And `aims`: what is reckoned for the nearest cut
     // before it or on it; 0: there is none.
     std::vector<std::int32_t> exits, aims;
+    std::vector<std::int32_t> push; // Hump::push; empty: not said
+    // Two cuts are to come too close, by their numbers, and where. The signal is to be closed once the first of them is let
+    // go; now; it is to stay closed; it is too late for that.
+    struct Warning {
+        enum class Kind : std::uint8_t { none, soon, stop, wait, late } kind = Kind::none;
+        std::uint32_t ahead = 0, behind = 0;
+        std::string where;
+        friend bool operator==(const Warning&, const Warning&) = default;
+    } warning;
     std::vector<std::int32_t> on_track, metres; // as HumpCars has them
     std::vector<HumpLying> lying;
     std::int32_t air = 0; // hundredths of kg/cm²
@@ -278,7 +287,9 @@ private:
         double left = 0.0;    // m till it has left it
         double speed = 0.0;   // m/s, last seen
         double limit = 0.0;   // ... it is not to leave faster than: said if it does; 0: nothing is said
-        double norm = 0.0;    // ... an empty one is let go faster than its norm, not to stop short
+        double norm = 0.0;    // ... it is let go faster than its norm, not to stop short ...; 0: it is not
+        bool hurried = false; // ... or for the sake of the one behind it
+        bool empty = false;
         bool by_hand = false; // the ДСПГ has had a hand in it
         bool braked = false;  // by the automation
         bool stopped = false; // told of
@@ -298,6 +309,7 @@ private:
     void plan(const State& state, const HumpCars& cars); // what each retarder is to leave each cut with
     void automation(const State& state, const HumpCars& cars);
     [[nodiscard]] std::string name_of(std::uint64_t lead) const;
+    [[nodiscard]] std::uint32_t number_of(std::uint64_t lead) const; // of a cut let go; 0: it has none
     [[nodiscard]] std::string brake_name(std::size_t brake) const;
     [[nodiscard]] double air_share() const; // of the retarders' force
     [[nodiscard]] const Hump::Track* goes_to(const HumpCars::Body& body) const; // the track it is on, its task's; null: none is known

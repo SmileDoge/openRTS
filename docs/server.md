@@ -1431,8 +1431,9 @@ With the native signalling (`--signalling-route`) a server humps cars at a
 station with a hump: `openrts-arm --connect host:port --seat hump:<station>`
 is the hump duty officer's seat (ДСПГ), beside the station's ДСП. He is given
 the train on an approach track, makes the sorting list, opens the hump signal,
-and the train's driver (a player, or the server with a TRAFFIC train that
-goes by the hump signal) pushes. The cuts are uncoupled by the shunter in the
+and the train's driver pushes: a player, or the server with a TRAFFIC train. That
+one goes by the hump signal, at the speed of its light (3, 5 or 7 km/h) unless
+`traffic <train> speed` says another, and «Стоп» stops it at once. The cuts are uncoupled by the shunter in the
 game or by the server, and roll by themselves: the server runs them with the
 same model as every car, and the retarders brake them. Which stations have a
 hump and how it works: `native-signalling-implementation.md`, "The hump".

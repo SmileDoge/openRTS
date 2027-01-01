@@ -8,9 +8,12 @@
 //
 // From the last retarder on its way a cut goes as fast as it takes to come to the cars on its track at no more than
 // Hump::join, or to rest on the retarder at the far end, or before the end of the track. The ones above it: at no more
-// than their norm (Brake::exit), or what the next one can still take; an empty cut faster than its norm where it would
-// stop short of its place, by as much as it takes; and slower, for a cut not to catch up with the one before it: it
-// comes to the switch where their ways part and to each retarder both need Hump::interval after that one has left.
+// than their norm (Brake::exit), or what the next one can still take; faster than the norm where it would stop short of
+// its place, by as much as it takes; and so that no cut catches up with the one before it: it comes to the switch where
+// their ways part and to each retarder both need Hump::interval after that one has left. For that the one ahead is let go
+// faster, as far as the next position can still take it, and then the one behind slower.
+//
+// The next two cuts, still pushed, are reckoned the same way: HumpView::warning tells the ДСПГ when to stop the humping.
 
 #include "hump_braking.hpp"
 
@@ -18,6 +21,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <span>
 
 namespace openrts::signalling {
 
@@ -28,19 +32,20 @@ namespace {
 
 constexpr double kmh = 1.0 / 3.6;
 constexpr Tick plan_ticks = 5;
-constexpr Tick close_ticks = 15;         // two cuts too close for so long are told of
+constexpr Tick close_ticks = 15;         // two cuts too close for so long are told of; twice as long, with neither let go yet
 constexpr double answer = 0.15;          // s: a retarder let go now has braked so long yet, ...
 constexpr double answer_up = 0.3;        // ... one raised now brakes only after it
 constexpr double under_norm = 0.4 * kmh; // aimed so much under what a cut may leave at
 constexpr double under_join = 0.5 * kmh; // ... and may come to the others at,
 constexpr double far_off = 0.02;         // and by so much of what it loses on the way: over a long one it is reckoned worse
 constexpr double least_join = 1.2 * kmh;
-constexpr double next_takes = 0.7;       // of what the next position would take from a cut at the best
+constexpr double next_takes = 0.7;       // of what the next position would take from a cut at the best, ...
+constexpr double hurried_takes = 0.85;   // ... and from one let go faster for the sake of the one behind it
 constexpr double crawl = 6.0 * kmh;      // a cut is not slowed for another one's sake under it
 constexpr double slowest_exit = 2.0 * kmh; // from the last position
 constexpr double usual_exit = 12.0 * kmh;  // from the last position at the most, where the ones before it have no norm
-constexpr double fastest_exit = 25.0 * kmh; // of an empty cut that would stop short, whatever its norm
-constexpr double spare = 0.4 * kmh;      // so much more an empty one has than it takes: the last position takes the rest
+constexpr double fastest_exit = 25.0 * kmh; // of a cut that would stop short, whatever its norm
+constexpr double spare = 0.4 * kmh;      // so much more such a one has than it takes: the last position takes the rest
 constexpr double rest_speed = 4.0 * kmh; // a cut comes to the far retarder at
 constexpr double rest_takes = 0.6;       // of what that one may take from it
 constexpr double before_end = 25.0;      // m: a cut stops so far from the end of an empty track, ...
@@ -48,10 +53,13 @@ constexpr double before_end_share = 0.05; // ... and by so much of the way there
 constexpr double clear_of_end = 10.0;    // m: ... and of one with a retarder there
 constexpr double said_over = 0.5 * kmh;  // left faster than it may by so much, it is told of
 constexpr double throws_in = 1.0;        // s between two cuts for the switch between them, at the least
+constexpr double pushes_from = 0.3;      // m/s: under it a train at the hump stands
+constexpr double held_back = 1.5;        // s: ... one that lets a cut go so much later than at an even speed is held back behind each
+constexpr double pushes_up = 0.3;        // m/s² it gains speed with, where that is not seen yet
 constexpr double worth = 0.25 * kmh;      // over its goal by less than that a retarder is not raised again: each time takes air
-constexpr double behind = 2.0, behind_share = 0.05; // s: it keeps behind one that still rolls on its track, and of the time till then
 constexpr double touches = 0.3;          // m between a cut and the cars it has come to
 constexpr double holds_under = 0.5;      // m/s: cars on the far retarder are held
+constexpr double stops_in = 1.0;         // m: ... and one past its place there is stopped, no harder than that takes
 
 template <class T> [[nodiscard]] bool has(const std::vector<T>& list, const T& value) { return std::find(list.begin(), list.end(), value) != list.end(); }
 
@@ -67,13 +75,19 @@ HumpControl::~HumpControl() = default;
 
 void HumpControl::set_ground(std::shared_ptr<const HumpGround> ground) {
     braking_->cuts.clear();
-    braking_->next.reset();
+    braking_->next.clear();
     braking_->ground = std::move(ground);
 }
 
 std::string HumpControl::name_of(const std::uint64_t lead) const {
     const auto it = std::find_if(named_.begin(), named_.end(), [&](const auto& n) { return n.first == lead; });
     return it != named_.end() ? it->second : std::string(tr("a cut (over a retarder)"));
+}
+
+std::uint32_t HumpControl::number_of(const std::uint64_t lead) const {
+    if (const auto it = std::find_if(cuts_.begin(), cuts_.end(), [&](const Cut& c) { return c.lead == lead; }); it != cuts_.end()) return it->number;
+    const auto it = std::find(coming_.begin(), coming_.end(), lead);
+    return it != coming_.end() ? view_.gone + 1 + static_cast<std::uint32_t>(it - coming_.begin()) : 0;
 }
 
 std::string HumpControl::brake_name(const std::size_t i) const {
@@ -159,6 +173,10 @@ void HumpControl::look(const State& state, const HumpCars& cars) {
                 made.ahead = c->ahead;
                 made.met = c->met;
                 made.gap = c->gap;
+                made.told_past = c->told_past;
+                made.told_faster = c->told_faster;
+                made.hurried = c->hurried;
+                made.number = c->number;
                 *c = std::move(made);
             } else {
                 all.cuts.push_back(std::move(made));
@@ -181,6 +199,7 @@ void HumpControl::look(const State& state, const HumpCars& cars) {
             joined(*c); // the couplers only pushed each other
             c->met = ahead;
         }
+        if (const auto number = number_of(body.lead); number != 0) c->number = number;
         c->front = front;
         c->speed = std::max(0.0, body.speed);
         c->standing = body.standing;
@@ -198,7 +217,7 @@ void HumpControl::plan(const State& state, const HumpCars& cars) {
     const auto& h = hump();
     const double air = air_share();
     std::stable_sort(all.cuts.begin(), all.cuts.end(), [](const Braking::Cut& a, const Braking::Cut& b) { return a.front > b.front; });
-    std::vector<const Braking::Cut*> done;
+    std::vector<Braking::Cut*> done; // the ones before the cut looked at, the farthest down first
     // The hump's last position before the far one: a number the map's author gives it is his limit, no norm of a hump's.
     std::uint8_t deepest = 0;
     for (const auto& b : h.brakes)
@@ -213,9 +232,10 @@ void HumpControl::plan(const State& state, const HumpCars& cars) {
     struct Meet {
         double comes = 0.0; // where the cut is when it comes to it
         double clear = 0.0; // s till the one ahead has left it
-        const Braking::Cut* ahead = nullptr;
+        Braking::Cut* ahead = nullptr;
         SwitchId sw = SwitchId::none; // none: a retarder
         std::size_t brake = 0;
+        double gap = 0.0; // s between the two
     };
     // `add`: where the one behind comes to it, where the one ahead has left it.
     const auto both_need = [&](const Braking::Cut& behind, const Braking::Cut& before, const auto& add) {
@@ -230,11 +250,11 @@ void HumpControl::plan(const State& state, const HumpCars& cars) {
             for (std::size_t i = 0; i < other.brakes.size() && !h.brakes[way.brakes[k].brake].rest; ++i)
                 if (other.brakes[i].brake == way.brakes[k].brake) add(behind.run.enter(k), before.run.leave(i), SwitchId::none, std::size_t{way.brakes[k].brake});
     };
-    const auto meets = [&](const Braking::Cut& c) {
+    const auto meets = [&](const Braking::Cut& c, const std::size_t count) {
         std::vector<Meet> list;
-        for (const auto* a : done)
+        for (auto* a : std::span(done).first(count))
             both_need(c, *a, [&](const double comes, const double left, const SwitchId sw, const std::size_t brake) {
-                if (const double clear = a->trace.at(left); c.front < comes && clear > 0.0) list.push_back({comes, clear, a, sw, brake});
+                if (const double clear = a->trace.at(left); c.front < comes && clear > 0.0) list.push_back({comes, clear + a->after, a, sw, brake});
             });
         return list;
     };
@@ -244,23 +264,25 @@ void HumpControl::plan(const State& state, const HumpCars& cars) {
     };
     const auto follow_it = [&](const Braking::Cut& c) {
         std::vector<Follows> list;
-        const auto one = [&](const Braking::Cut& f, const double after) {
+        const auto one = [&](const Braking::Cut& f, const double age) {
             if (f.lead == c.lead || f.standing || f.front >= c.front || f.trace.time.empty()) return;
             both_need(f, c, [&](const double comes, const double left, const SwitchId, const std::size_t) {
-                if (const double s = f.trace.at(comes); s > 0.0 && s != Braking::never && c.front < left) list.push_back({s + after, left});
+                if (const double s = f.trace.at(comes); s > 0.0 && s != Braking::never && c.front < left) list.push_back({s + f.after - age, left});
             });
         };
-        for (const auto& f : all.cuts) one(f, -static_cast<double>(plan_ticks) * 0.1);
-        if (all.next && std::none_of(all.cuts.begin(), all.cuts.end(), [&](const Braking::Cut& f) { return f.lead == all.next->cut.lead; })) one(all.next->cut, all.next->after - static_cast<double>(state.tick - all.next->at) * 0.1);
+        for (const auto& f : all.cuts) one(f, static_cast<double>(plan_ticks) * 0.1);
+        for (const auto& f : all.next)
+            if (std::none_of(all.cuts.begin(), all.cuts.end(), [&](const Braking::Cut& other) { return other.lead == f.lead; })) one(f, static_cast<double>(state.tick - all.next_at) * 0.1);
         return list;
     };
 
-    // What each retarder before cut `c` is to leave it with; `after`: s till it is on its own.
-    const auto aim = [&](Braking::Cut& c, const double after) {
+    // What each retarder before cut `c` is to leave it with, behind the first `count` of `done`.
+    // The one before it, not standing, that it comes the nearest to; none: it needs nothing they do.
+    const auto aim = [&](Braking::Cut& c, const std::size_t count) -> std::optional<Meet> {
         const auto& way = *c.way;
         const auto shares = shares_of(way);
         c.goals.assign(way.brakes.size(), {});
-        c.faster.assign(way.brakes.size(), false);
+        c.norms.assign(way.brakes.size(), 0.0);
         std::vector<std::size_t> on; // the ones it is to leave yet
         std::optional<std::size_t> rest;
         for (std::size_t k = 0; k < way.brakes.size(); ++k) {
@@ -287,42 +309,48 @@ void HumpControl::plan(const State& state, const HumpCars& cars) {
         if (!view_.automatic) {
             for (const auto k : on) c.goals[k] = {};
             c.trace = rolled();
-            return;
+            return std::nullopt;
         }
         if (!on.empty()) {
             const auto last = on.back();
             const auto norm_of = [&](const std::size_t k) { return h.brakes[way.brakes[k].brake].exit / 10.0 * kmh; };
             const double place = std::min(c.run.leave(last), to);
-            double most = 0.0;
+            double most = 0.0, usual = 0.0; // the norm: how fast it comes to its place matters more
             const auto& brake = h.brakes[way.brakes[last].brake];
             if (const double own = norm_of(last); own > 0.0) {
-                most = c.run.empty() && brake.position < deepest ? std::max(own, fastest_exit) : own - under_norm;
+                most = brake.position < deepest ? std::max(own, fastest_exit) : own - under_norm;
+                usual = own;
             } else {
                 for (std::size_t k = 0; k < last; ++k)
-                    if (const double before = norm_of(k); before > 0.0) most = before;
-                if (most <= 0.0) most = usual_exit;
-                if (c.run.empty()) most = std::max(most, fastest_exit);
+                    if (const double before = norm_of(k); before > 0.0) usual = before;
+                most = std::max(usual > 0.0 ? usual : usual_exit, fastest_exit);
             }
             double exit = place < to ? c.run.speed_for(place, to, come) : come;
             if (place < to && c.wall != Braking::never) {
                 const double lost = (exit * exit - come * come) / 2.0 + c.run.gives(place, to);
                 if (lost > 0.0) exit = c.run.speed_for(place, to, std::max(least_join, std::sqrt(std::max(0.0, come * come - 2.0 * far_off * lost))));
             }
+            // No nearer than what a tenth of a second of its least braking takes: the lighter, the more.
+            exit -= 0.25 * shares[last] * c.run.braked(last, c.run.upon(last)) * 0.1;
             c.goals[last] = {.place = place, .speed = std::clamp(exit, std::min(slowest_exit, most), most), .rest = false};
-            c.faster[last] = c.run.empty() && norm_of(last) > 0.0;
+            c.norms[last] = usual;
             for (std::size_t i = on.size() - 1; i-- > 0;) {
                 const auto k = on[i], n = on[i + 1];
                 const double leaves = c.run.leave(k), rest_of_way = std::max(0.0, c.goals[n].place - leaves);
-                const double takes = next_takes * shares[n] * c.run.takes(n, leaves, c.goals[n].place);
+                const double takes = (c.hurried ? hurried_takes : next_takes) * shares[n] * c.run.takes(n, leaves, c.goals[n].place);
                 const double gives = c.run.gives(leaves, c.goals[n].place) - c.run.drag(c.goals[n].speed) * rest_of_way;
                 double speed = std::max(crawl, std::sqrt(std::max(0.0, c.goals[n].speed * c.goals[n].speed + 2.0 * (takes - gives))));
                 if (const double norm = norm_of(k); norm > 0.0) {
                     double own = norm - under_norm;
-                    if (c.run.empty())
-                        if (const double wanted = std::min(fastest_exit, c.run.speed_for(leaves, c.goals[n].place, c.goals[n].speed) + spare); wanted > norm) {
-                            own = wanted;
-                            c.faster[k] = speed > norm;
-                        }
+                    if (const double wanted = std::min(fastest_exit, c.run.speed_for(leaves, c.goals[n].place, c.goals[n].speed) + spare); wanted > norm) {
+                        own = wanted;
+                        c.norms[k] = norm;
+                    }
+                    // Out of the way of the one behind it: the next position takes the rest.
+                    if (c.hurried) {
+                        own = fastest_exit;
+                        c.norms[k] = norm;
+                    }
                     speed = std::min(speed, own);
                 }
                 c.goals[k] = {.place = leaves, .speed = speed, .rest = false};
@@ -332,10 +360,10 @@ void HumpControl::plan(const State& state, const HumpCars& cars) {
         // Behind the ones before it by the interval, the first position's work before the next one's. What it is too late
         // to change by a retarder that one is not asked for.
         const double interval = h.interval / 10.0;
-        const auto both = meets(c);
+        auto both = meets(c, count);
         const auto gap = [&](const Meet& m) {
             const double comes = c.trace.at(m.comes);
-            return comes == Braking::never ? comes : m.clear == Braking::never ? -m.clear : comes + after - m.clear;
+            return comes == Braking::never ? comes : m.clear == Braking::never ? -m.clear : comes + c.after - m.clear;
         };
         const auto follows = both.empty() ? std::vector<Follows>{} : follow_it(c);
         for (std::size_t i = 0; i + 1 < on.size() && !both.empty(); ++i) {
@@ -373,7 +401,7 @@ void HumpControl::plan(const State& state, const HumpCars& cars) {
             const auto fair = [&](const std::vector<double>& gaps) {
                 double least = interval;
                 for (const auto m : moved) least = std::min(least, gaps[m]);
-                return least <= throws_in || std::all_of(follows.begin(), follows.end(), [&](const Follows& f) { return f.comes - after - c.trace.at(f.left) >= least; });
+                return least <= throws_in || std::all_of(follows.begin(), follows.end(), [&](const Follows& f) { return f.comes - c.after - c.trace.at(f.left) >= least; });
             };
             if (!fair(with(slow)) && fair(with(fast))) {
                 double high = fast;
@@ -386,43 +414,68 @@ void HumpControl::plan(const State& state, const HumpCars& cars) {
             }
             (void)with(slow);
         }
-        // Not run down while the one before it still rolls.
+        // One that still rolls before it on its track it may come to, no faster than to one that stands.
         if (!on.empty() && c.wall != Braking::never) {
             const auto last = on.back();
-            const auto catches = [&] {
-                for (const auto* a : done) {
+            const auto comes_to = [&] { // how much faster than that one it is there, m/s
+                for (const auto* a : std::span(done).first(count)) {
                     if (a->standing || a->way->track != way.track || a->front <= c.front) continue;
-                    for (double at = std::max(c.front, a->front - a->run.length()); at < a->trace.stop - a->run.length() - 1.0; at += 5.0)
-                        if (c.trace.at(at) + after < a->trace.at(at + a->run.length()) * (1.0 + behind_share) + behind) return true;
+                    const double length = a->run.length();
+                    for (double at = std::max(c.front, a->front - length) + 2.0; at < a->trace.stop - length; at += 4.0)
+                        if (c.trace.at(at) + c.after <= a->trace.at(at + length) + a->after)
+                            return 4.0 / (c.trace.at(at + 2.0) - c.trace.at(at - 2.0)) - 4.0 / (a->trace.at(at + length + 2.0) - a->trace.at(at + length - 2.0));
                 }
-                return false;
+                return 0.0;
             };
-            if (catches()) {
+            const double may = h.join.most / 10.0 * kmh - under_join;
+            if (comes_to() > may) {
                 double high = c.goals[last].speed, slow = std::min(high, slowest_exit);
                 for (int step = 0; step < 6; ++step) {
                     const double middle = (slow + high) / 2.0;
                     c.goals[last].speed = middle;
                     c.trace = rolled();
-                    if (catches()) high = middle;
+                    if (comes_to() > may) high = middle;
                     else slow = middle;
                 }
                 c.goals[last].speed = slow;
                 c.trace = rolled();
             }
         }
-        for (std::size_t k = 0; k < c.goals.size(); ++k) c.faster[k] = c.faster[k] && c.goals[k].speed > h.brakes[way.brakes[k].brake].exit / 10.0 * kmh;
-        // It cannot be kept: told of while the hump signal may yet be closed.
-        const Meet* least = nullptr;
-        for (const auto& m : both)
-            if (!m.ahead->standing && (!least || gap(m) < gap(*least))) least = &m;
-        if (!least || gap(*least) >= interval / 2.0) return;
-        auto pair = std::find_if(all.close.begin(), all.close.end(), [&](const Braking::Close& p) { return p.behind == c.lead && p.ahead == least->ahead->lead; });
-        if (pair == all.close.end()) pair = all.close.insert(all.close.end(), Braking::Close{.behind = c.lead, .ahead = least->ahead->lead, .since = state.tick, .seen = state.tick});
+        for (std::size_t k = 0; k < c.goals.size(); ++k)
+            if (c.goals[k].speed <= c.norms[k]) c.norms[k] = 0.0;
+        std::optional<Meet> least;
+        for (auto& m : both) {
+            m.gap = gap(m);
+            if (!m.ahead->standing && (!least || m.gap < least->gap)) least = m;
+        }
+        return least;
+    };
+    // The interval is not kept: the one before it is let go faster, as far as the position after can take the rest from it.
+    const auto aim_all = [&](Braking::Cut& c, const std::size_t count) {
+        auto least = aim(c, count);
+        if (!least || least->gap >= h.interval / 10.0 || !view_.automatic) return least;
+        auto& a = *least->ahead;
+        const auto place = static_cast<std::size_t>(std::find(done.begin(), done.end(), &a) - done.begin());
+        if (a.hurried || place >= count) return least;
+        a.hurried = true;
+        (void)aim(a, place);
+        return aim(c, count);
+    };
+    // It cannot be kept: told of while the hump signal may yet be closed, and shown till it can.
+    const auto warn = [&](const Braking::Cut& c, const std::optional<Meet>& least) {
+        if (!least) return;
+        const auto key = [](const Braking::Cut& cut) { return cut.number != 0 ? cut.number : cut.lead | 1ull << 63; };
+        auto pair = std::find_if(all.close.begin(), all.close.end(), [&](const Braking::Close& p) { return p.behind == key(c) && p.ahead == key(*least->ahead); });
+        if (least->gap >= h.interval / (pair != all.close.end() && pair->told ? 15.0 : 20.0)) return;
+        if (pair == all.close.end()) pair = all.close.insert(all.close.end(), Braking::Close{.behind = key(c), .ahead = key(*least->ahead), .since = state.tick, .seen = state.tick, .where = {}});
         if (state.tick > pair->seen + 2 * plan_ticks) pair->since = state.tick;
         pair->seen = state.tick;
-        if (pair->told || state.tick < pair->since + close_ticks) return;
-        pair->told = true;
+        pair->pushed = c.after > 0.0;
+        pair->both = least->ahead->after > 0.0;
         const auto where = least->sw != SwitchId::none ? trf("switch %s (where they meet)", in_.at(least->sw).number.c_str()) : brake_name(least->brake);
+        pair->where = where;
+        if (pair->told || state.tick < pair->since + (least->ahead->after > 0.0 ? 2 * close_ticks : close_ticks) || all.push.waits) return;
+        pair->told = true;
         say(true, trf("%s is too close behind %s: %s", name_of(c.lead).c_str(), name_of(least->ahead->lead).c_str(), where.c_str()));
     };
 
@@ -440,10 +493,10 @@ void HumpControl::plan(const State& state, const HumpCars& cars) {
         }
         if (c.standing) {
             c.goals.assign(c.way->brakes.size(), {});
-            c.faster.assign(c.way->brakes.size(), false);
+            c.norms.assign(c.way->brakes.size(), 0.0);
             c.trace = {.from = c.front, .time = {}, .stop = c.front, .stands = true, .speed = 0.0};
         } else {
-            aim(c, 0.0);
+            warn(c, aim_all(c, done.size()));
             const bool free = std::none_of(c.goals.begin(), c.goals.end(), [](const HumpRun::Goal& g) { return g.speed >= 0.0 && !g.rest; });
             if (view_.automatic && free && !c.told_past && c.wall == Braking::never && c.front >= c.way->track_from && c.trace.stop > c.way->end) {
                 c.told_past = true;
@@ -452,51 +505,127 @@ void HumpControl::plan(const State& state, const HumpCars& cars) {
         }
         done.push_back(&c);
     }
-    all.next.reset();
+    all.next.clear();
+    view_.warning = {};
     if (!view_.automatic) return;
 
-    // The next cut, still pushed: whether it will keep its distance once it is let go.
-    for (const auto& body : cars.bodies) {
-        if (!body.engine || body.speed < 0.3 || body.wagons.empty()) continue;
-        const auto gone = std::find_if(cuts_.begin(), cuts_.end(), [&](const Cut& c) { return c.lead == body.lead; });
-        const Hump::Track* to = nullptr;
-        std::int32_t row = -1;
-        // The ones let go before it that have not come to the first switch yet have their tasks first.
-        const auto waiting = coming_.size();
-        std::uint32_t number = view_.gone + 1 + static_cast<std::uint32_t>(waiting);
-        if (gone != cuts_.end()) {
-            to = track(gone->track);
-            row = gone->row;
-            number = gone->number;
-        } else if (waiting < view_.queue.size()) {
-            to = track(view_.queue[waiting].track);
-            row = view_.queue[waiting].row;
+    // The next two cuts, still pushed: whether they will keep their distance once they are let go.
+    auto& push = all.push;
+    push.waits = false;
+    for (std::size_t i = 0; i < h.approaches.size(); ++i) {
+        const auto aspect = state.signals[ix(h.approaches[i].signal)].hump;
+        if (const auto light = hump_light(aspect); light == 0 || light == Hump::back) continue;
+        if (push.approach == i && push.aspect == aspect) continue;
+        if (push.approach != i) push.late = -1.0;
+        push.approach = i;
+        push.aspect = aspect;
+        push.speed = hump_push(h, aspect) / 10.0 * kmh;
+    }
+    const bool lit = push.approach && state.signals[ix(h.approaches[*push.approach].signal)].hump != Aspect::red;
+    if (!lit) push.gone = 0;
+    // One is let go: by how much later than at an even speed after the one before it.
+    for (const auto& c : all.cuts)
+        if (lit && c.number > push.gone && c.front < c.way->track_from) {
+            if (push.gone != 0 && c.number == push.gone + 1 && push.due > 0.0) push.late = std::max(0.0, static_cast<double>(state.tick - push.gone_at) * 0.1 - push.due);
+            push.gone = c.number;
+            push.gone_at = state.tick;
+            push.due = push.even;
         }
-        if (!to || row < 0 || static_cast<std::size_t>(row) >= view_.list.size()) continue;
-        const auto count = static_cast<std::size_t>(std::max(0, view_.list[static_cast<std::size_t>(row)].cars));
-        if (count == 0 || count > body.wagons.size()) continue;
-        for (const auto& way : all.ground->ways()) {
-            const auto front = all.ground->place(way, body.front.edge, body.front.at);
-            if (&h.tracks[way.track] != to || !front || !all.ground->place(way, body.tail.edge, body.tail.at)) continue;
-            Braking::Cut next{.lead = body.lead, .cars = static_cast<std::int32_t>(count), .way = &way, .run = HumpRun(way, {body.wagons.data(), count}, *front - 1.0)};
+    for (const auto& body : cars.bodies) {
+        if (!body.engine || body.wagons.empty() || !push.approach) continue;
+        const double was = push.was, speed = std::max(0.0, body.speed);
+        const bool stands = speed < pushes_from, slows = !stands && speed < was - 0.02;
+        if (!stands && std::abs(speed - was) <= 0.02) push.speed = speed;
+        // One held back behind each cut: when the next one is due.
+        const double due = lit && push.gone != 0 && push.late > held_back ? push.due + push.late - static_cast<double>(state.tick - push.gone_at) * 0.1 : 0.0;
+        // Those let go before it that have not come to the first switch yet have their tasks first.
+        auto place = coming_.size();
+        const auto began = std::find_if(cuts_.begin(), cuts_.end(), [&](const Cut& c) { return c.lead == body.lead; });
+        std::size_t first = 0; // of the train's cars
+        double before = 0.0;   // m the train has to go till the next cut is let go
+        std::vector<Braking::Cut> next;
+        while (next.size() < 2) {
+            const Hump::Track* to = nullptr;
+            std::int32_t row = -1;
+            std::uint32_t number = 0;
+            if (next.empty() && began != cuts_.end()) {
+                to = track(began->track);
+                row = began->row;
+                number = began->number;
+            } else if (place < view_.queue.size()) {
+                to = track(view_.queue[place].track);
+                row = view_.queue[place].row;
+                number = view_.gone + 1 + static_cast<std::uint32_t>(place++);
+            }
+            if (!to || row < 0 || static_cast<std::size_t>(row) >= view_.list.size()) break;
+            const auto count = static_cast<std::size_t>(std::max(0, view_.list[static_cast<std::size_t>(row)].cars));
+            if (count == 0 || first + count > body.wagons.size()) break;
+            const auto way = std::find_if(all.ground->ways().begin(), all.ground->ways().end(), [&](const HumpGround::Way& w) {
+                return w.approach == *push.approach && &h.tracks[w.track] == to && all.ground->place(w, body.front.edge, body.front.at) && all.ground->place(w, body.tail.edge, body.tail.at);
+            });
+            if (way == all.ground->ways().end()) break;
+            double front = *all.ground->place(*way, body.front.edge, body.front.at); // of this cut, as it is pushed
+            for (std::size_t i = 0; i < first; ++i) front -= body.wagons[i].length;
+            const std::span wagons(body.wagons.data() + first, count);
+            Braking::Cut cut{.lead = next.empty() ? body.lead : ~std::uint64_t{number}, .number = number, .cars = static_cast<std::int32_t>(count), .way = &*way, .run = HumpRun(*way, wagons, front - 1.0)};
             // It is on its own when its last car has the crest behind it.
             const auto height = [&](const double at) {
-                return way.height[static_cast<std::size_t>(std::clamp(at - way.begin, 0.0, static_cast<double>(way.height.size() - 1)))];
+                return way->height[static_cast<std::size_t>(std::clamp(at - way->begin, 0.0, static_cast<double>(way->height.size() - 1)))];
             };
-            const double last = next.run.length() - body.wagons[count - 1].length / 2.0;
-            double at = *front;
-            while (at < way.end && height(at - last - 5.0) - height(at - last + 5.0) < 0.8) at += 1.0;
-            next.front = at;
-            next.speed = body.speed;
+            const double last = cut.run.length() - wagons.back().length / 2.0;
+            double at = front;
+            while (at < way->end && height(at - last - 5.0) - height(at - last + 5.0) < 0.8) at += 1.0;
+            cut.front = at;
+            // As it goes now, or gaining the speed the signal lets it have.
+            double gains = stands ? pushes_up : speed > was + 0.02 ? std::min(0.6, (speed - was) / (static_cast<double>(plan_ticks) * 0.1)) : 0.0;
+            const double full = push.speed > speed && gains > 0.0 ? push.speed : speed;
+            if (full <= pushes_from) break;
+            const double metres = std::max(0.1, at - front), gained = gains > 0.0 ? (full * full - speed * speed) / (2.0 * gains) : 0.0;
+            if (gained >= metres) {
+                cut.speed = std::sqrt(speed * speed + 2.0 * gains * metres);
+                cut.after = (cut.speed - speed) / gains;
+            } else {
+                cut.speed = full;
+                cut.after = (gains > 0.0 ? (full - speed) / gains : 0.0) + (metres - gained) / full;
+            }
+            if (next.empty() && (stands || slows) && due > 0.0) cut.after = due;
+            if (!next.empty()) {
+                push.even = (metres - before) / std::max(full, push.speed);
+                cut.after = next.front().after + push.even + std::max(0.0, push.late);
+            }
+            before = metres;
             const auto name = trf("cut %u to track %s", static_cast<unsigned>(number), to->number.c_str());
-            if (const auto it = std::find_if(named_.begin(), named_.end(), [&](const auto& n) { return n.first == body.lead; }); it != named_.end()) it->second = name;
-            else named_.emplace_back(body.lead, name);
-            const double after = (at - *front) / body.speed;
-            aim(next, after);
-            all.next = Braking::Next{std::move(next), after, state.tick};
-            break;
+            if (const auto it = std::find_if(named_.begin(), named_.end(), [&](const auto& n) { return n.first == cut.lead; }); it != named_.end()) it->second = name;
+            else named_.emplace_back(cut.lead, name);
+            next.push_back(std::move(cut));
+            first += count;
         }
+        if (next.empty()) continue;
+        push.waits = !lit;
+        push.was = speed;
+        for (std::size_t i = 0; i < next.size(); ++i) {
+            const auto least = lit ? aim_all(next[i], done.size()) : aim(next[i], done.size());
+            // When it comes is known of a train that goes on, and with the signal closed: were it lit now. Of the one after
+            // it, once it is seen how the train is held back.
+            if (lit ? ((!slows && !stands) || due > 0.0) && (i == 0 || push.late >= 0.0) : i == 0) warn(next[i], least);
+            done.push_back(&next[i]);
+        }
+        done.resize(done.size() - next.size());
+        if (!stands) {
+            all.next = std::move(next);
+            all.next_at = state.tick;
+        }
+        break;
     }
+    // The one the ДСПГ is to act on first.
+    using Kind = HumpView::Warning::Kind;
+    const auto kind = [&](const Braking::Close& p) { return !p.pushed ? Kind::late : p.both ? Kind::soon : push.waits ? Kind::wait : Kind::stop; };
+    const auto rank = [&](const Braking::Close& p) { return std::pair(kind(p) == Kind::late ? 2 : kind(p) == Kind::soon ? 1 : 0, p.behind); };
+    const Braking::Close* shown = nullptr;
+    for (const auto& p : all.close)
+        if (p.told && state.tick <= p.seen + 2 * plan_ticks && (!shown || rank(p) < rank(*shown))) shown = &p;
+    const auto number = [](const std::uint64_t key) { return key >> 63 ? 0u : static_cast<std::uint32_t>(key); };
+    if (shown) view_.warning = {.kind = kind(*shown), .ahead = number(shown->ahead), .behind = number(shown->behind), .where = shown->where};
 
     // For the console: a position's for the cut that comes to it first, whole km/h but at the norm.
     view_.aims.assign(h.brakes.size(), 0);
@@ -537,8 +666,10 @@ void HumpControl::automation(const State& state, const HumpCars& cars) {
             const double norm = h.brakes[brake].exit / 10.0 * kmh, goal = c.goals[k].speed;
             bool last = true;
             for (std::size_t n = k + 1; n < c.goals.size(); ++n) last = last && (h.brakes[c.way->brakes[n].brake].rest || c.goals[n].speed < 0.0);
-            o.norm = c.faster[k] ? norm : 0.0;
-            const double limit = h.brakes[brake].rest || goal < 0.0 ? 0.0 : c.faster[k] ? goal : norm > 0.0 ? norm : last ? 0.0 : goal;
+            o.norm = c.norms[k];
+            o.empty = c.run.empty();
+            o.hurried = c.hurried && !last;
+            const double limit = h.brakes[brake].rest || goal < 0.0 || (last && norm <= 0.0) ? 0.0 : o.norm > 0.0 ? goal : norm > 0.0 ? norm : goal;
             o.limit = limit > 0.0 ? std::max(o.limit, limit) : 0.0; // reckoned lower at its end it is too late for this one
             over.push_back(o);
             now.push_back({&c, k});
@@ -546,11 +677,20 @@ void HumpControl::automation(const State& state, const HumpCars& cars) {
     // Those that have left one: how fast.
     if (view_.automatic)
         for (const auto& o : over_) {
-            if (o.by_hand || o.limit <= 0.0 || std::any_of(over.begin(), over.end(), [&](const Over& n) { return n.brake == o.brake && n.lead == o.lead; })) continue;
+            if (o.by_hand || (o.limit <= 0.0 && o.norm <= 0.0) || std::any_of(over.begin(), over.end(), [&](const Over& n) { return n.brake == o.brake && n.lead == o.lead; })) continue;
             if (std::none_of(cars.bodies.begin(), cars.bodies.end(), [&](const HumpCars::Body& b) { return b.lead == o.lead; })) continue; // it has run up to others there
             const auto whole = [](const double speed) { return static_cast<int>(std::lround(speed / kmh)); };
-            if (o.speed > o.limit + said_over) say(true, trf("%s: %s has left it at %d km/h, it may at %d at the most", brake_name(o.brake).c_str(), name_of(o.lead).c_str(), whole(o.speed), whole(o.limit)));
-            else if (o.norm > 0.0 && o.speed > o.norm) notes_.push_back({false, trf("%s: %s is empty, let go at %s km/h, its norm is %s", brake_name(o.brake).c_str(), name_of(o.lead).c_str(), tenths(o.speed).c_str(), tenths(o.norm).c_str())});
+            if (o.limit > 0.0 && o.speed > o.limit + said_over) {
+                say(true, trf("%s: %s has left it at %d km/h, it may at %d at the most", brake_name(o.brake).c_str(), name_of(o.lead).c_str(), whole(o.speed), whole(o.limit)));
+            } else if (o.norm > 0.0 && o.speed > o.norm + said_over) { // once of a cut
+                const auto cut = std::find_if(all.cuts.begin(), all.cuts.end(), [&](const Braking::Cut& c) { return c.lead == o.lead; });
+                if (cut == all.cuts.end() || cut->told_faster) continue;
+                cut->told_faster = true;
+                const auto *said = o.hurried ? "%s: %s is let go at %s km/h, its norm is %s: the next one is close behind it"
+                                   : o.empty ? "%s: %s is empty, let go at %s km/h, its norm is %s"
+                                             : "%s: %s is let go at %s km/h, its norm is %s: slower it would stop short";
+                notes_.push_back({false, trf(said, brake_name(o.brake).c_str(), name_of(o.lead).c_str(), tenths(o.speed).c_str(), tenths(o.norm).c_str())});
+            }
         }
     for (std::size_t i = 0; i < brakes_.size(); ++i) {
         auto& b = brakes_[i];
@@ -563,6 +703,10 @@ void HumpControl::automation(const State& state, const HumpCars& cars) {
         bool may = true;
         double grade = 0.0;
         const double share = h.brakes[i].force / 100.0 * air_share();
+        // The far one lies while a cut is coming over it to the cars there: it would be stopped short of them.
+        const bool comes = rest && std::any_of(now.begin(), now.end(), [&](const Now& n) {
+            return n.cut->way->brakes[n.at].brake == i && !n.cut->standing && !n.cut->goals[n.at].rest && n.cut->gap > touches;
+        });
         for (std::size_t n = 0; n < over.size(); ++n) {
             auto& o = over[n];
             if (o.brake != i) continue;
@@ -577,10 +721,13 @@ void HumpControl::automation(const State& state, const HumpCars& cars) {
                 continue;
             }
             const auto& goal = c.goals[k];
-            if (goal.rest && c.front >= goal.place) grade = 1.0; // it rolls on past its place there
+            if (goal.rest && c.front >= goal.place) { // it rolls on past its place there
+                const double least = (c.speed * c.speed / 2.0 + std::max(0.0, c.run.gives(c.front, c.front + stops_in))) / std::max(1e-6, share * c.run.braked(k, c.front) * stops_in);
+                grade = std::max(grade, std::clamp(std::ceil(least * 4.0) / 4.0, 0.25, 1.0));
+            }
             if (goal.speed < 0.0 || c.front >= goal.place) continue;
             const double soon = c.speed - (b.works ? b.grade * share * c.run.braked(k, c.front) * answer : 0.0); // braked till the next word
-            if (!goal.rest && soon <= std::max(goal.speed * 0.65, goal.speed - 4.0 * kmh)) may = false;
+            if (!rest && soon <= std::max(goal.speed * 0.65, goal.speed - 4.0 * kmh)) may = false;
             const double from = b.works ? c.front : c.front + c.speed * answer_up;
             const double need = c.run.need(goal, c.front, std::max(0.0, soon));
             if (b.works || need > c.speed * worth) grade = std::max(grade, hump_grade(b.works ? b.grade : 0.0, need, c.run.takes(k, from, goal.place) * share));
@@ -591,7 +738,7 @@ void HumpControl::automation(const State& state, const HumpCars& cars) {
                 for (const auto& r : body.reaches) {
                     if (r.brake != i || r.to > 0 || r.left <= 0) continue;
                     if (body.engine) may = false;
-                    else if (body.cars > 0 && (body.standing || (b.works && std::abs(body.speed) < holds_under))) grade = 1.0;
+                    else if (!comes && body.cars > 0 && (body.standing || (b.works && std::abs(body.speed) < holds_under))) grade = 1.0;
                 }
         }
         b.works = grade > 0.0 && may && !b.lowered;

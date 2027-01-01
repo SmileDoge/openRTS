@@ -147,6 +147,8 @@ struct TrafficLine {
     bool rear_first = false;
     std::optional<double> end;
     std::span<const TrafficExit> exits;
+    bool pushes = false;       // it does not slow down for the cars it has let go down a hump
+    std::optional<float> most; // m/s, by the hump signal it is pushed under (GameServer::hump_speed)
 };
 // What such a train keeps to this step: it stands while not going, or held
 // by chocks or a handbrake (RTS's server braked a train with them at its

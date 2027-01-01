@@ -361,9 +361,10 @@ TrafficOrders traffic_line_orders(const Train& train, const TrafficLine& line, c
     }
     if (!trains.empty()) {
         const double reach = 4.0 * speed * speed / (2.0 * dec) + 100.0;
-        if (const auto contact = end_contact(train, !line.rear_first, trains, reach); contact && contact->gap < off)
+        if (const auto contact = end_contact(train, !line.rear_first, trains, reach); contact && contact->gap < off && !(line.pushes && (contact->other_front ? -1.0 : 1.0) * contact->other->speed() > 0.05))
             orders.targets.push_back({0.0f, contact->gap - traffic_stop_margin, true});
     }
+    if (line.most && (orders.limit < 0.0f || *line.most < orders.limit)) orders.limit = *line.most;
     return orders;
 }
 

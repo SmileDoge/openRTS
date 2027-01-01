@@ -69,6 +69,15 @@ std::uint8_t hump_light(const Aspect aspect) noexcept {
     }
 }
 
+std::int32_t hump_push(const Hump& hump, const Aspect aspect) noexcept {
+    switch (hump_light(aspect)) {
+    case Hump::slow: return hump.push[0];
+    case Hump::normal: return hump.push[1];
+    case Hump::fast: return hump.push[2];
+    default: return 0;
+    }
+}
+
 const char* hump_aspect_text(const Aspect aspect) {
     switch (hump_light(aspect)) {
     case Hump::slow: return tr("slow (the hump signal)");

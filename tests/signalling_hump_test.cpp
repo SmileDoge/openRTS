@@ -966,8 +966,8 @@ void automatic() {
         s.run(0.3);
         check(s.forces == before && before[rest] > 0, "... and no console works it");
     }
-    // Every length and load, whatever the slope, the cars before it near, far or none: the hump's norms are kept, but that
-    // an empty one may leave faster where it would stop short; it comes to the others at no more than it may, or stands.
+    // Every length and load, whatever the slope, the cars before it near, far or none: it comes to the others at no more
+    // than it may, or stands on the far retarder; it leaves each position by the hump's norm, faster where it would stop short.
     for (const double slope : {0.9, 0.5, -0.3})
         for (const std::size_t cars : {1, 5})
             for (const bool loaded : {false, true})
@@ -980,18 +980,17 @@ void automatic() {
                     const auto& c = s.cut(id);
                     check(c.left.contains(1) && c.left.contains(2) && c.left.contains(3), what + " it is past all three" + s.told());
                     if (!c.left.contains(3)) continue;
-                    const double most = loaded ? 12.0 : 25.0;
+                    const double most = loaded && slope > 0.0 ? 12.0 : 25.0;
                     check(c.left.at(1) <= 25.1 && c.left.at(2) <= most + 0.1 && c.left.at(3) <= most + 0.1, what + " at the most" + s.told());
                     check(c.least >= 1.9, what + " never to a stop" + s.told());
                     check(s.alarms.empty(), what + " nothing to tell of" + s.told());
                     for (const auto& [b, n] : s.raised) check(n <= 12, what + " not raised over and over: " + std::to_string(b) + " " + std::to_string(n) + " times" + s.told());
-                    const bool may_be_short = loaded && slope < 0.0;
                     if (others > 0.0) {
                         check(c.joined <= 3.6 && c.joined != 0.0, what + " it comes to them slowly" + s.told());
-                        check(c.joined > 0.0 || (others > 100.0 && (may_be_short || s.on_track(c) > others - 25.0)), what + " ... and does come" + s.told());
+                        check(c.joined > 0.0 || (others > 100.0 && s.on_track(c) > others - 25.0), what + " ... and does come" + s.told());
                     } else {
                         check(c.speed <= 0.0 && s.on_track(c) < 775.0, what + " it stands before the end" + s.told());
-                        check(may_be_short || s.on_track(c) > 745.0, what + " on the far retarder" + s.told());
+                        check(s.on_track(c) > 745.0, what + " on the far retarder" + s.told());
                     }
                 }
     // With the pressure there is: 6.5, and as little as 5.0.
@@ -1016,7 +1015,7 @@ void automatic() {
         down.run(150.0);
         check(std::count(down.alarms.begin(), down.alarms.end(), ui::trf("Track %s: %s will not stop on it", "4", ui::trf("cut %u to track %s", 1u, "4").c_str())) == 1, "one that will not is told of:" + down.told());
     }
-    // The one ahead still rolls: it is not run down, the place is reckoned where it will stop.
+    // The one ahead still rolls: it may be caught up with, but no faster than one comes to standing cars.
     for (const bool loaded : {false, true}) {
         Rolls s;
         const auto first = s.let_go(2, true, 0).lead;
@@ -1024,7 +1023,7 @@ void automatic() {
         const auto second = s.let_go(1, loaded, 0).lead;
         s.settle();
         const auto &a = s.cut(first), &b = s.cut(second);
-        check(b.joined < 0.0 || (b.they <= 0.01 && b.joined <= 5.0), std::string(load[loaded]) + " behind one that rolls:" + s.told());
+        check(b.joined < 0.0 || b.joined <= 3.5, std::string(load[loaded]) + " behind one that rolls:" + s.told());
         check(a.left.size() >= 3 && b.left.size() >= 3 && s.alarms.empty(), std::string(load[loaded]) + " behind one that rolls, nothing to tell of:" + s.told());
     }
     // Come to the others too fast it is told of, with the track and the speed; else noted.
@@ -1048,16 +1047,19 @@ void automatic() {
         const auto line = ui::trf("Track %s: %s has come to the cars there at %s km/h", "1", name.c_str(), ui::trf("%d.%d (a speed)", tenths / 10, tenths % 10).c_str());
         check(std::find(well.notes.begin(), well.notes.end(), line) != well.notes.end(), "noted: " + line + well.told());
     }
-    // An empty one let go faster than its norm: as much as it takes, noted, no alarm. A number for the 3rd position is a
-    // limit whatever is in the cars.
-    {
-        Rolls s({}, -0.6);
-        const auto id = s.let_go(1, false, 0).lead;
+    // One let go faster than its norm: as much as it takes, noted once, no alarm. A number for the 3rd position is a limit
+    // whatever is in the cars.
+    for (const bool loaded : {false, true}) {
+        Rolls s({}, loaded ? -0.3 : -0.6);
+        const auto id = s.let_go(1, loaded, 0).lead;
         s.settle();
         const auto& c = s.cut(id);
-        check(c.left.at(2) > 12.5 && c.left.at(2) < 18.0 && s.on_track(c) > 745.0 && s.alarms.empty(), "faster than its norm:" + s.told());
-        const auto line = ui::trf("%s: %s is empty, let go at %s km/h, its norm is %s", (ui::trf("RP %d (a retarder position)", 2) + " (1–2)").c_str(), ui::trf("cut %u to track %s", 1u, "1").c_str(), "", "");
-        check(std::any_of(s.notes.begin(), s.notes.end(), [&](const std::string& n) { return n.find(line.substr(0, line.find(','))) == 0; }), "... with a line of it: " + line + s.told());
+        check(c.left.at(2) > 12.3 && c.left.at(2) < 18.0 && s.on_track(c) > 745.0 && s.alarms.empty(), std::string(load[loaded]) + " faster than its norm:" + s.told());
+        const auto position = ui::trf("RP %d (a retarder position)", 2) + " (1–2)", name = ui::trf("cut %u to track %s", 1u, "1");
+        const auto line = loaded ? ui::trf("%s: %s is let go at %s km/h, its norm is %s: slower it would stop short", position.c_str(), name.c_str(), "", "") : ui::trf("%s: %s is empty, let go at %s km/h, its norm is %s", position.c_str(), name.c_str(), "", "");
+        check(std::count_if(s.notes.begin(), s.notes.end(), [&](const std::string& n) { return n.find(name) != std::string::npos && n.find("12") != std::string::npos; }) == 1 && std::any_of(s.notes.begin(), s.notes.end(), [&](const std::string& n) { return n.find(line.substr(0, line.find(name) + name.size())) == 0; }), "... with a line of it: " + line + s.told());
+    }
+    {
         Rolls slow([](sg::HumpFile& f) { f.exit[3] = 50; }, -0.6);
         const auto held = slow.let_go(1, false, 0).lead;
         slow.settle();
@@ -1182,18 +1184,39 @@ void automatic() {
                                                                           {R"({ humps: { "Горка": { join: 3 } } })", "join"},
                                                                           {R"({ humps: { "Горка": { join: { most: 6 } } } })", "join"},
                                                                           {R"({ humps: { "Горка": { join: { least: 1 } } } })", "join"},
-                                                                          {R"({ humps: { "Горка": { interval: 0 } } })", "interval"}})
+                                                                          {R"({ humps: { "Горка": { interval: 0 } } })", "interval"},
+                                                                          {R"({ humps: { "Горка": { push: 5 } } })", "push"},
+                                                                          {R"({ humps: { "Горка": { push: { back: 5 } } } })", "push"},
+                                                                          {R"({ humps: { "Горка": { push: { fast: 30 } } } })", "push"}})
             check(!sg::parse_route_corrections(text, &error) && error.find(part) != std::string::npos, "wrong: " + text + ": " + error);
         // The server's own: the line is the same line with it.
         check(yard(read->humps.at("Горка"))->hash == yard()->hash, "the line's text does not change by it");
+        // How fast a train is pushed under each light, and what the ДСПГ is warned of.
+        const auto pushed = sg::parse_route_corrections(R"({ humps: { "Горка": { push: { slow: 3, normal: 5.5, fast: 7, even: true } } } })", &error);
+        check(pushed.has_value(), "the file reads: " + error);
+        if (!pushed) return;
+        const auto lit = yard(pushed->humps.at("Горка"));
+        const auto& h = lit->humps.front();
+        check(h.push_even && sg::hump_push(h, sg::Aspect::yellow) == 30 && sg::hump_push(h, sg::Aspect::yellow_green) == 55 && sg::hump_push(h, sg::Aspect::green) == 70, "a speed a light");
+        check(sg::hump_push(h, sg::Aspect::white) == 0 && sg::hump_push(h, sg::Aspect::red) == 0 && sg::hump_push(s.hump(), sg::Aspect::green) == 0, "none back, at a closed one and where the file says none");
+        check(lit->hash == yard()->hash, "... nor by this");
+        check(view.push.empty() && sg::hump_view_text(view, *s.infra, false).find("push") == std::string::npos, "what is not said is not sent");
+        const sg::HumpControl control(*lit, 0);
+        check(control.view().push == std::vector<std::int32_t>{30, 55, 70}, "the consoles are told it");
+        sg::HumpView said = view, heard;
+        said.push = {30, 55, 70};
+        said.warning = {.kind = sg::HumpView::Warning::Kind::soon, .ahead = 4, .behind = 5, .where = "стрелка 3"};
+        check(sg::hump_view_from(sg::hump_view_text(said, *s.infra, false), *s.infra, heard).empty() && heard.push == said.push && heard.warning == said.warning, "both read back");
+        check(sg::hump_view_from(R"({what: "hump", station: "Горка", warning: [9]})", *s.infra, heard).empty() && heard.warning == sg::HumpView::Warning{}, "a warning cut short is none");
     }
 }
 
 // The interval between cuts: the 1st position slows one that would come too close to the one before it.
 void interval() {
-    // `after`: s between them; what the second one leaves the 1st position at, how long the switch was free between them.
+    // `after`: s between them; what the second one leaves the 1st position at, how long the switch was free between them;
+    // what the first one leaves the 2nd at.
     struct Pair {
-        double left = 0.0, gap = 1e9, least = 0.0;
+        double left = 0.0, gap = 1e9, least = 0.0, ahead = 0.0;
         std::vector<std::string> alarms;
         std::string told;
         bool right = false; // each on its own track
@@ -1210,20 +1233,23 @@ void interval() {
             if (clear < 0.0 && s.cut(one).at - Rolls::car > w.switches.front().to) clear = now;
             if (comes < 0.0 && s.cut(two).at > w.switches.front().from) comes = now;
         });
-        Pair p{.left = s.cut(two).left.contains(1) ? s.cut(two).left.at(1) : 0.0, .gap = comes - clear, .least = s.cut(two).least, .alarms = s.alarms, .told = s.told()};
+        Pair p{.left = s.cut(two).left.contains(1) ? s.cut(two).left.at(1) : 0.0, .gap = comes - clear, .least = s.cut(two).least, .ahead = s.cut(one).left.contains(2) ? s.cut(one).left.at(2) : 0.0, .alarms = s.alarms, .told = s.told()};
         const auto lies = [&](const std::uint64_t lead, const int track) { return std::any_of(s.infra->humps.front().tracks.begin(), s.infra->humps.front().tracks.end(), [&](const sg::Hump::Track& t) { return t.number == std::to_string(track) && s.cut(lead).track + 1 == track; }); };
         p.right = lies(one, 1) && lies(two, 3) && s.cut(one).left.contains(3) && s.cut(two).left.contains(3);
         return p;
     };
     // Far behind the other it goes by the norm.
     const auto alone = pair(40.0, false, false, 30);
-    check(alone.gap > 10.0 && alone.alarms.empty() && alone.right, "far behind:" + alone.told);
+    check(alone.gap > 10.0 && alone.alarms.empty() && alone.right && alone.ahead <= 12.1, "far behind:" + alone.told);
+    // With one close behind it a loaded one goes through the 2nd position faster, and is braked for its track on the 3rd.
+    const auto hurried = pair(14.0, true, false, 60);
+    check(hurried.ahead > 12.5 && hurried.ahead <= 25.1 && hurried.gap >= 3.0 && hurried.right && hurried.alarms.empty(), "hurried for the one behind it: " + Rolls::one(hurried.gap) + " s," + hurried.told);
     // Close: slower, and by the interval, a longer one the slower.
     const auto close = pair(17.0, true, false, 40), closer = pair(17.0, true, false, 20);
     check(close.left < alone.left - 1.0 && close.gap >= 2.5 && close.least >= 5.0 && close.alarms.empty(), "slowed for the one before it: " + Rolls::one(close.gap) + " s," + close.told + "; alone " + Rolls::one(alone.left));
     check(closer.left > close.left && closer.gap >= 1.5 && closer.gap < close.gap, "by the interval of the hump: " + Rolls::one(closer.gap) + " s," + closer.told);
     // Too close: not to a stop, and told of once, with both cuts.
-    const auto late = pair(14.0, true, false, 60);
+    const auto late = pair(10.0, true, false, 60);
     const auto names = std::pair{ui::trf("cut %u to track %s", 2u, "3"), ui::trf("cut %u to track %s", 1u, "1")};
     check(late.least >= 4.0 && late.alarms.size() == 1 && late.alarms.front().find(names.first) != std::string::npos && late.alarms.front().find(names.second) != std::string::npos, "what cannot be kept is told of: " + Rolls::one(late.gap) + " s," + late.told);
     // Several short ones one after another: the third is no nearer for the second one's being slowed.
@@ -1250,6 +1276,17 @@ void interval() {
         s.cuts.push_back({.lead = 501, .loaded = {false, true, true, true}, .track = 2, .at = Rolls::crest - 2.0, .speed = 4.0, .engine = true, .own = 4});
         s.run(2.6);
         check(s.alarms.size() == 1 && s.alarms.front().find(names.first) != std::string::npos && s.alarms.front().find(names.second) != std::string::npos, "before it is let go:" + s.told());
+        // What the ДСПГ is to do: close the signal; not to light it again too soon; nothing any more.
+        using Kind = sg::HumpView::Warning::Kind;
+        const auto& warning = s.control.view().warning;
+        check(warning.kind == Kind::stop && warning.ahead == 1 && warning.behind == 2 && !warning.where.empty(), "the signal is to be closed: " + std::to_string(static_cast<int>(warning.kind)) + " " + warning.where);
+        s.world.submit({.id = s.number++, .actor = {2, 1, sg::Role::hump, {s.infra->station("Горка")}}, .body = sg::LightHump{s.infra->signal("Горка:Г2"), sg::Aspect::red}, .reason = {}});
+        for (auto& c : s.cuts)
+            if (c.engine) c.speed = 0.0;
+        s.run(1.0);
+        check(warning.kind == Kind::wait, "closed, it is not to be lit yet: " + std::to_string(static_cast<int>(warning.kind)));
+        s.run(60.0);
+        check(warning.kind == Kind::none, "the one ahead is far enough: " + std::to_string(static_cast<int>(warning.kind)));
     }
 }
 
