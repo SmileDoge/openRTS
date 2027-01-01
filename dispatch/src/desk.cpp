@@ -391,20 +391,11 @@ std::string Desk::key(const std::string_view name) const {
 }
 
 const sg::RouteInstance* Desk::instance_from(const sg::SignalId signal, const bool waiting_too) const {
-    const auto& in = client_.infra();
-    const sg::RouteInstance* waiting = nullptr;
-    const sg::RouteInstance* out = nullptr; // a permission that stands past an entry signal: no route of the signal's now
-    for (const auto& inst : client_.state().routes) {
-        if (in.at(inst.route).start != signal) continue;
-        if (inst.phase == sg::Phase::beyond) {
-            out = &inst;
-            continue;
-        }
-        if (inst.phase != sg::Phase::waiting) return &inst;
-        if (!waiting) waiting = &inst;
-    }
-    if (waiting_too && waiting) return waiting;
-    return waiting_too ? out : nullptr;
+    // The one a train has used comes last: it may still hold the sections under the train while the next one
+    // from the signal stands (a dispatcher among the testers, 2027-01-01: the cancel of Ч → IП was refused for
+    // Ч → 3П, the train of which stood on track 3).
+    const auto& st = client_.state();
+    return waiting_too ? st.meant_from(client_.infra(), signal) : st.from_signal(client_.infra(), signal);
 }
 
 bool Desk::consent_asked(const sg::RouteInstance& inst) const {

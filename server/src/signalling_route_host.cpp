@@ -2246,10 +2246,7 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
         if (word == "cancel" && words.size() >= 4) {
             const auto start = signal_of(words[3]);
             if (start == sg::SignalId::none) return trf("station %s has no signal «%s»", name.c_str(), words[3].c_str());
-            const sg::RouteInstance* found = st.from_signal(in, start);
-            if (!found)
-                for (const auto& r : st.routes)
-                    if (in.at(r.route).start == start) found = &r;
+            const sg::RouteInstance* found = st.meant_from(in, start);
             if (!found) return trf("%s: no route is set from signal %s", name.c_str(), words[3].c_str());
             const auto route = cancelled(found->id);
             (void)submit(sg::CancelRoute{found->id}, trf("%s, the cancel of route %s", name.c_str(), route.c_str()));
@@ -2328,10 +2325,7 @@ std::string SignallingRouteHost::map_cancel(const std::uint32_t item) {
     if (it == impl_->by_item.end()) return {};
     const auto& in = impl_->infra();
     const auto& st = impl_->world().state();
-    const sg::RouteInstance* found = st.from_signal(in, it->second);
-    if (!found)
-        for (const auto& r : st.routes)
-            if (in.at(r.route).start == it->second) found = &r;
+    const sg::RouteInstance* found = st.meant_from(in, it->second);
     const auto& station = in.at(in.at(it->second).station).name;
     if (!found) return trf("%s: no route is set from signal %s", station.c_str(), in.at(it->second).name.c_str());
     const auto route = impl_->cancelled(found->id);

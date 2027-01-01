@@ -280,6 +280,10 @@ struct State {
     // The locked instance set from a signal (not one waiting); null when none. One a train has used may
     // still hold its last sections while the next one from the signal stands: the next one then.
     [[nodiscard]] const RouteInstance* from_signal(const Infrastructure& infra, SignalId signal) const;
+    // The one a dispatcher means by the signal's route, to see or to cancel it: one that stands; else one being
+    // cancelled; else one waiting; else one a train has used, which a cancel can't take; else a permission out
+    // past the entry signal.
+    [[nodiscard]] const RouteInstance* meant_from(const Infrastructure& infra, SignalId signal) const;
     [[nodiscard]] const TrainMark* train_in(SectionId section) const;
     [[nodiscard]] std::uint32_t responsible_count(StationId station) const;
     friend bool operator==(const State&, const State&) = default;

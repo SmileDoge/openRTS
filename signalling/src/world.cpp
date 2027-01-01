@@ -74,6 +74,21 @@ const RouteInstance* State::from_signal(const Infrastructure& infra, SignalId si
     return used;
 }
 
+const RouteInstance* State::meant_from(const Infrastructure& infra, const SignalId signal) const {
+    const RouteInstance* best = nullptr;
+    int best_rank = 5;
+    for (const auto& r : routes) {
+        if (infra.at(r.route).start != signal) continue;
+        const int rank = r.phase == Phase::beyond            ? 4
+                         : r.phase == Phase::closed_by_train ? 3
+                         : r.phase == Phase::waiting         ? 2
+                         : r.phase == Phase::cancelling      ? 1
+                                                             : 0;
+        if (rank < best_rank) best = &r, best_rank = rank;
+    }
+    return best;
+}
+
 std::string title_of(const Infrastructure& in, const RouteId route, const SectionId from) {
     const auto& name = in.at(route).name;
     if (from == SectionId::none || ix(from) >= in.sections.size()) return name;
