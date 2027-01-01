@@ -22,7 +22,6 @@ namespace {
 
 constexpr std::size_t most_trips = 200; // of a locomotive, the latest
 constexpr double least_trip_m = 100.0;  // under it a locomotive has not gone anywhere
-constexpr std::string_view cargo_code_word = "cargo_code"; // in a car's card, the code of the cargo written
 
 // What a car weighs by the game.
 [[nodiscard]] CarWeight weight_of(const TrainSheets::Car& car) {

@@ -1109,6 +1109,8 @@ model share.
   consignee, out of gauge, dangerous, note, cargo with `cargo_code`, `state`
   where the game does not know it). `km` is the run since the number was given:
   the server counts it for every train that moves, whoever drives it.
+- When the game has emptied a car wholly, the cargo the dispatchers wrote of it
+  is taken off and the car is an empty one; the rest of what is written stays.
 - Written once a minute where something has changed, and at the stop; whole,
   then put in place of the old one. A car taken off the map stays in it with
   where it was last.

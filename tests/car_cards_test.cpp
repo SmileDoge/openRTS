@@ -131,6 +131,16 @@ void test_index() {
     cards.ran(12345678, 10.0);
     check(cards.changes() == still, "nothing changed: nothing to write");
 
+    // Emptied by the game: the cargo written is gone, the rest stays (a dispatcher, 2027-01-01).
+    cards.write(numbers[4], "cargo", "Щебень");
+    cards.write(numbers[4], server::cargo_code_word, "232463");
+    cards.write(numbers[4], "state", "loaded");
+    cards.write(numbers[4], "consignee", "Склад");
+    cards.unloaded(numbers[4]);
+    check(cards.find(numbers[4])->words == decltype(CarCards::Card::words){{"consignee", "Склад"}, {"state", "empty"}}, "unloaded: no cargo written, empty, its consignee stays");
+    cards.loaded(numbers[4]);
+    check(cards.word(numbers[4], "state").empty() && cards.word(numbers[4], "consignee") == "Склад", "loaded again: the game knows it");
+
     const auto text = cards.text("Test_RTS");
     CarCards back(4);
     std::string error;

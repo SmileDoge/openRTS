@@ -3652,7 +3652,8 @@ decide; nothing is drawn before his photos of ДУ-61 and ДУ-50 come.
       formation and destination are written above the table. What is
       written is the server's, all the consoles see it, it goes with the
       car into another train. Of a wagon with its own number it is kept in
-      its card, over the server's runs too, until it is taken off; the
+      its card, over the server's runs too, until it is taken off (the
+      cargo: or until the game has emptied the car); the
       rest (the train's stations, the depots) lasts as long as the
       session, as the graph's marks do. «Состояние» is chosen, loaded or
       empty, for the cars the game does not know it of: of an empty one

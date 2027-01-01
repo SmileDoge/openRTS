@@ -8005,12 +8005,25 @@ void own_cargo_unloaded() {
         const auto found = game.industry().players().find(nick);
         return found == game.industry().players().end() ? server::IndustryRecord{} : found->second;
     };
+    // What the dispatchers wrote of the cars.
+    const auto wagons = game.wagon_numbers(1);
+    check(wagons.size() == 2 && wagons[0] != 0 && wagons[1] != 0, "own cargo: wagons with numbers");
+    for (const auto n : wagons) {
+        game.cards().write(n, "cargo", "Щебень");
+        game.cards().write(n, server::cargo_code_word, "232463");
+        game.cards().write(n, "consignee", "Склад");
+    }
+    const auto written = [&](const std::size_t c, const std::string_view field) { return game.cards().word(wagons[c], field); };
     // Alice's openRTS over the trestle: a part of the first car's, then the rest.
     game.received(1, P(Package::car_cargo), body(1, 0, 45000.0f));
+    check(written(0, "cargo") == "Щебень" && written(0, "state").empty(), "own cargo: a part is out, the cargo written stays");
     check(mass(1) == 155000.0, "own cargo: 25 t out of the first car");
     check(std::abs(record("Alice").unloaded_kg - 25000.0) < 1.0 && record("Alice").cars_unloaded == 0, "own cargo: counted, the car not empty yet");
     game.received(1, P(Package::car_cargo), body(1, 0, 0.0f));
     check(mass(1) == 110000.0, "own cargo: the first car as its empty pair");
+    check(written(0, "cargo").empty() && written(0, server::cargo_code_word).empty() && written(0, "state") == "empty" && written(0, "consignee") == "Склад" &&
+              written(1, "cargo") == "Щебень" && written(1, server::cargo_code_word) == "232463",
+          "own cargo: the emptied car has no cargo written any more, the other one has");
     check(std::abs(record("Alice").unloaded_kg - 70000.0) < 1.0 && record("Alice").cars_unloaded == 1 && record("Alice").loaded_kg == 0.0, "own cargo: 70 t, a car emptied");
     check(server::industry_text(game).find("unnamed") == std::string::npos, "own cargo: its name for people: " + server::industry_text(game));
     {
@@ -8024,6 +8037,7 @@ void own_cargo_unloaded() {
     coal.loads.push_back({.cargo = 10, .area = 1, .volume = 10.0f, .mass = 10000.0f});
     game.received(2, P(Package::car_cargo), net::encode_openrts_car_cargo(coal));
     check(mass(1) == 120000.0, "own cargo: 10 t poured into it by an older program: " + std::to_string(mass(1)));
+    check(written(0, "state").empty(), "own cargo: and it is not empty by word");
     bool told = false;
     for (const auto& g : take(rec, 1)) {
         if (g.id != P(Package::car_cargo)) continue;

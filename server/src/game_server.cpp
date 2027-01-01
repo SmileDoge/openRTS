@@ -62,6 +62,7 @@
 #include <sstream>
 
 #include <cstring>
+#include <numeric>
 #include <zlib.h>
 
 namespace openrts::server {
@@ -4174,6 +4175,13 @@ void GameServer::handle_package(const ConnectionId connection, const std::uint16
                     // His old openRTS and nothing kept: whole for it, as before.
                     if (!now->own && !before.empty() && before.front().own) loads.insert(loads.begin(), before.front());
                     impl.industry.set_loads(ids[car].value, loads, utf8(user->nick), before);
+                    const auto empty = [](const std::vector<IndustryStats::Load>& of) {
+                        return std::accumulate(of.begin(), of.end(), 0.0, [](const double kg, const IndustryStats::Load& l) { return kg + l.mass_kg; }) < IndustryStats::empty_kg;
+                    };
+                    if (car < t->record.cars.size() && empty(before) != empty(loads)) {
+                        if (empty(loads)) impl.cards.unloaded(t->record.cars[car].wagon);
+                        else impl.cards.loaded(t->record.cars[car].wagon);
+                    }
                     impl.work_stores(*t, car, before, loads);
                     impl.work_works(*t, car, now->pickup, user->revision >= net::v2::works_revision, before, loads);
                 }

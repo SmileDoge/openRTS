@@ -50,6 +50,8 @@ struct CarWeight {
 // car, 0 a passenger one, 9 any other.
 [[nodiscard]] std::uint32_t kind_figure(std::string_view kind) noexcept;
 
+inline constexpr std::string_view cargo_code_word = "cargo_code"; // in a car's card, the code of the cargo written
+
 class CarCards {
 public:
     struct Card {
@@ -82,6 +84,10 @@ public:
     // A dispatcher's word; empty: taken off.
     void write(std::uint32_t number, std::string_view field, std::string text);
     [[nodiscard]] const std::string& word(std::uint32_t number, std::string_view field) const;
+    // The game has emptied the car: the cargo written of it is gone with its own, and it is empty by word too, for
+    // where its weight does not say. Or has put a cargo in: the game knows that it is loaded.
+    void unloaded(std::uint32_t number);
+    void loaded(std::uint32_t number);
 
     [[nodiscard]] const std::map<std::uint32_t, Card>& cards() const noexcept { return cards_; }
     // Grows with every change; to know whether the file is behind.

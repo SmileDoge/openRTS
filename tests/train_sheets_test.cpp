@@ -382,6 +382,18 @@ void test_cards() {
           "loaded with how much nobody knows");
     check(!write(sheets, {3}, sg::CarField::state, "loaded").empty(), "not over what the game knows");
 
+    // Emptied by the game, a car whose weight does not say so.
+    {
+        auto after = cards;
+        TrainSheets its;
+        its.set_cards(&after);
+        its.look(7, "2001", {1}, 0.0);
+        after.unloaded(one);
+        const auto row = its.cars(7, cars).cars[1];
+        check(row.cargo.empty() && row.code.empty() && row.state == "empty" && row.load_kg == 0 && row.tare_kg == 60000 && row.whole_kg == -1 && row.destination == "Берёзово",
+              "unloaded: the written cargo is gone, it is empty and its cargo weighs nothing");
+    }
+
     // Another run of the server: the index from its file, the sheets new.
     server::CarCards later(2);
     std::string error;

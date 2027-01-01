@@ -7,6 +7,7 @@
 #include <openrts/core/core.hpp>
 #include <openrts/core/json5.hpp>
 #include <openrts/net/wagon_number.hpp>
+#include <openrts/signalling/train_papers.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -288,6 +289,15 @@ void CarCards::write(const std::uint32_t number, const std::string_view field, s
         }
     });
 }
+
+void CarCards::unloaded(const std::uint32_t number) {
+    using signalling::CarField;
+    write(number, signalling::car_field_word(CarField::cargo), {});
+    write(number, cargo_code_word, {});
+    write(number, signalling::car_field_word(CarField::state), std::string(signalling::car_empty));
+}
+
+void CarCards::loaded(const std::uint32_t number) { write(number, signalling::car_field_word(signalling::CarField::state), {}); }
 
 const std::string& CarCards::word(const std::uint32_t number, const std::string_view field) const {
     static const std::string none;
