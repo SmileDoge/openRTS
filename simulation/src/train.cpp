@@ -2451,6 +2451,8 @@ void Train::step() {
             }
             if (s.jerk >= coupler_jerk_least)
                 impl.events.push_back({.kind = TrainEventKind::coupler_jerk, .car = static_cast<std::uint32_t>(i), .amount = s.jerk});
+            if (s.bump >= coupler_jerk_least)
+                impl.events.push_back({.kind = TrainEventKind::coupler_bump, .car = static_cast<std::uint32_t>(i), .amount = s.bump});
         }
     }
     move_and_update(front_moved, last_moved);
@@ -2603,7 +2605,7 @@ void Train::draft_gears(std::vector<double>& velocity, std::vector<double>& move
         cars_[i].coupler_force = 0.0f;
     }
     size_swings();
-    for (auto& s : swings_) s.jerk = 0.0f;
+    for (auto& s : swings_) s.jerk = s.bump = 0.0f;
     for (std::uint32_t pass = 0; pass < substeps; ++pass) {
         for (std::size_t j = 0; j < n; ++j) {
             active[j] = active_frame[j];
@@ -2630,6 +2632,14 @@ void Train::draft_gears(std::vector<double>& velocity, std::vector<double>& move
                 s.taut = true;
             } else if (gap < cars_[j].coupler_slack * 0.5 - 0.003) {
                 s.taut = false;
+            }
+            // Pushed in to its end the same way: a bump (testers 2026-12-11:
+            // heard as the train is compressed too).
+            if (auto& s = swings_[j]; gap < 0.0 && travel > 0.0) {
+                if (!s.shut && -opening > s.bump) s.bump = static_cast<float>(-opening);
+                s.shut = true;
+            } else if (gap > 0.003 - cars_[j].coupler_slack * 0.5) {
+                s.shut = false;
             }
             const double rate = travel > 0.0 ? (gap >= 0.0 ? opening : -opening) : 0.0;
             // The stuck wedges a little damped (about 0.2 of critical for the

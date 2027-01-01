@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 #ifdef OPENRTS_HAS_WGPU
+#include "coupler_sounds.hpp"
 #include "train_view.hpp"
 #include <openrts/core/file_time.hpp>
 #include <openrts/core/guarded_job.hpp>
@@ -4436,7 +4437,9 @@ void TrainView::step_trains() {
                 std::cout << trf("coupler behind car %u broke by the swing: %.2f MN", event.car + 1, event.amount) << std::endl;
             break;
         case simulation::TrainEventKind::coupler_jerk:
-            if (car && coupler_jerks_.size() < 256) coupler_jerks_.push_back({.unit = u, .car = event.car, .speed = event.amount});
+        case simulation::TrainEventKind::coupler_bump:
+            if (car && coupler_jerks_.size() < 256)
+                coupler_jerks_.push_back({.unit = u, .car = event.car, .speed = event.amount, .bump = event.kind == simulation::TrainEventKind::coupler_bump});
             break;
         case simulation::TrainEventKind::junction_forced:
             if (u == 0 && activity_) activity_failures_.push_back(ActivityFailure::forced_junction);
@@ -15966,6 +15969,8 @@ std::optional<renderer::ModelRainGlass> TrainView::rain_glass(const float amount
         r.side_x = rain_side_.x;
         r.side_y = rain_side_.y;
         const glm::vec2 dir = glm::normalize(way);
+    if (!couplers_sound_) couplers_sound_ = couplers_have_sound(*vfs_);
+    const bool couplings_heard = *couplers_sound_ && sound_extras().coupler_jerks;
         r.side_dir_x = dir.x;
         r.side_dir_y = dir.y;
         // The snow: pushed only on the move (standing it stays where it
@@ -15982,6 +15987,7 @@ std::optional<renderer::ModelRainGlass> TrainView::rain_glass(const float amount
     const auto& room = *cab_room_;
     r.x0 = room.lower.x;
     r.x1 = room.upper.x;
+        inputs.couplings_heard = !unit.remote && states.size() > 1 && unit.train->settings().coupler_model == simulation::CouplerModel::openrts && couplings_heard;
     r.y0 = room.lower.y;
     r.y1 = room.upper.y;
     // The wipers' glass: the room's wall their blades are nearer (kept

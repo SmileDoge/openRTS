@@ -154,6 +154,11 @@ struct SoundInputs {
     // Attenuation, the default rule when it has none (0x4A7764), unless its
     // volume curve is controlled by the distance (0x4A78A0).
     bool fades_with_distance = false;
+    // The car's couplings are heard one by one (openRTS's couplers,
+    // viewer/src/coupler_sounds.hpp): what the script has in their place, a
+    // coupling's clip played once as the car starts (Speed_Inc_Past up to
+    // 0.2 m/s), is not played over them (testers 2026-12-11).
+    bool couplings_heard = false;
     // Night or day for ORTSDay_Trigger / ORTSNight_Trigger (openRTS); none:
     // the caller does not tell, neither fires.
     std::optional<bool> night;

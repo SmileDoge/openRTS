@@ -890,6 +890,35 @@ Tr_SMS ( ScalabiltyGroup ( 7 Activation ( CabCam ( ) ) Deactivation ( ExternalCa
     check(clicks == 0, "no one-shot started at all");
 }
 
+// A car whose couplings are heard one by one (openRTS's couplers): its
+// script's stand-in for them, a coupling's clip at the start, is not played
+// over them; its other sounds are.
+void test_couplings_heard() {
+    auto script = std::make_shared<formats::SoundScript>(formats::parse_sound_script(R"(
+Tr_SMS ( ScalabiltyGroup ( 7 Activation ( ExternalCam ( ) ) Deactivation ( Distance ( 300 ) ) Streams ( 3
+    Stream ( Triggers ( 1 Variable_Trigger ( Speed_Inc_Past 0.1 PlayOneShot ( 1 File ( "x_Couple_auto1.wav" -1 ) ) ) ) )
+    Stream ( Triggers ( 1 Variable_Trigger ( Speed_Inc_Past 0.1 PlayOneShot ( 1 File ( "brakes_off.wav" -1 ) ) ) ) )
+    Stream ( Triggers ( 1 Variable_Trigger ( Speed_Inc_Past 5 PlayOneShot ( 1 File ( "x_Couple_auto1.wav" -1 ) ) ) ) ) ) ) ))"));
+    const auto played = [&](const bool heard, const float speed) {
+        const auto couple = test_clip(), brakes = test_clip();
+        audio::SoundInstance sound(script, script->groups.at(0), formats::SoundOwner::player_train,
+                                   [&](const std::string& name) { return name == "brakes_off.wav" ? brakes : couple; }, 3);
+        RecordingSink sink;
+        audio::SoundInputs inputs;
+        inputs.camera = audio::SoundCamera::external;
+        inputs.couplings_heard = heard;
+        sound.update(0.01f, inputs, sink);
+        inputs[SoundVariable::speed] = speed;
+        sound.update(0.01f, inputs, sink);
+        std::pair<int, int> out{};
+        for (const auto& [id, voice] : sink.voices) ++(voice.clip == brakes ? out.second : out.first);
+        return out;
+    };
+    check(played(false, 1.0f) == std::pair{1, 1}, "the car's own jerk at the start, as RTS");
+    check(played(true, 1.0f) == std::pair{0, 1}, "its couplings heard by themselves: not it, its other sounds as before");
+    check(played(true, 6.0f) == std::pair{1, 1}, "a clip at a speed is no start's");
+}
+
 // RTS (0x4A8284, 0x4A78A0): a stream's Volume is where its volume starts;
 // SetStreamVolume replaces it, not multiplies it. The ED4M / ED9M motor
 // cars' gear streams (Volume 0.1, SetStreamVolume 0.3 by the speed) were
@@ -2577,6 +2606,7 @@ int main(int argc, char** argv) {
     test_held_whistle();
     test_region_round_trip();
     test_speed_on_the_move();
+    test_couplings_heard();
     test_set_stream_volume_replaces();
     test_past_codes();
     test_world_fade();

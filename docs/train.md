@@ -366,7 +366,17 @@ default (remembered as `own_couplers`; `TrainSettings::coupler_model`).
   own script, `coupler_jerk.wav` once, louder the faster (quiet at 0.05 m/s,
   full at 1), within 400 m, at most 8 at once. openRTS ships no clip, and
   RTS has none: a mod lays it down (MODS_OPENRTS/<mod>/SOUND/OPENRTS/COUPLER).
-  Off with the sound settings' "Couplers jerking".
+  Off with the sound settings' "Couplers' jerks".
+- The bump (2027-01-01, testers: heard as the train is compressed too, and on
+  the move): a joint pushed in to the end of its play the same way gives
+  `TrainEventKind::coupler_bump`, the script's trigger 2, `coupler_bump.wav`;
+  without that clip the jerk's. Without a mod's clips both have the
+  `x_couple_auto1.wav` of the content's SOUND. That is what the cars' own
+  scripts play once as they start (`Speed_Inc_Past 0.1`, 158 of the build's):
+  a car whose couplings are heard so does not play it over them
+  (`SoundInputs::couplings_heard`: a one-shot up to 0.2 m/s of a clip with
+  "coupl" in its name). Trains another computer runs have no draft gears here
+  and keep their scripts' sound.
 - Tests: `test_draft_gears` in `tests/train_test.cpp`: the cycle's work
   (62 kJ in, the loop about 50), the stop, and a 40-car train pulled, braked
   by its locomotive alone and released: RTS's springs push the head on by

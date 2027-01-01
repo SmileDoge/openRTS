@@ -373,6 +373,7 @@ enum class TrainEventKind : std::uint8_t {
     derailment,
     wheel_flat,    // a wheel set of `bogie` struck the rail at its flat (`amount`: the flat's depth, mm)
     coupler_jerk,  // openRTS's couplers: the joint behind `car` pulled out to its end (`amount`: how fast, m/s)
+    coupler_bump,  // ... pushed in to its end
     junction_forced, // the train ran onto a junction another train's route holds (RTS 0x47ECD0)
 };
 
@@ -393,7 +394,7 @@ inline constexpr double coupler_swing_settle = 5.0;
 [[nodiscard]] constexpr float coupler_swing_limit(const int condition) noexcept {
     return condition >= 1 && condition <= 6 ? 450000.0f + 50000.0f * static_cast<float>(condition - 1) : 0.0f;
 }
-// A joint pulled out to its end at least this fast (m/s) is a jerk.
+// A joint pulled out (pushed in) to its end at least this fast (m/s) is a jerk (a bump).
 inline constexpr float coupler_jerk_least = 0.05f;
 
 // Brake pipe ends of a car (ts.h Wagon flags byte 2).
@@ -1004,14 +1005,14 @@ private:
     std::uint32_t brake_seed_ = 0;
     // openRTS's couplers, by joint: the swing window's compressions (time,
     // force; a monotonic queue, its front the strongest), the last swing,
-    // and whether it is pulled out to its end (a jerk once; armed again
-    // back in its play).
+    // and whether it is pulled out to its end, or pushed in (a jerk, a bump
+    // once; armed again back in its play).
     struct JointSwing {
         std::deque<std::pair<double, float>> lows;
         float swing = 0.0f;
         double swing_at = -1.0;
-        bool taut = false;
-        float jerk = 0.0f; // this step's, m/s
+        bool taut = false, shut = false;
+        float jerk = 0.0f, bump = 0.0f; // this step's, m/s
     };
     std::vector<JointSwing> swings_;
     double swing_clock_ = 0.0;

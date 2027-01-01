@@ -26,6 +26,11 @@ constexpr std::size_t most_voices = 8;
 // A jerk's clip is let go after this (s).
 constexpr float voice_life = 4.0f;
 
+const core::VirtualPath& script_path() {
+    static const auto path = *core::VirtualPath::parse("SOUND/OPENRTS/COUPLER/coupler.sms");
+    return path;
+}
+
 } // namespace
 
 const char* default_coupler_script() noexcept {
@@ -40,8 +45,9 @@ Tr_SMS (
         Streams ( 1
             Stream (
                 Priority ( 5 )
-                Triggers ( 1
+                Triggers ( 2
                     Discrete_Trigger ( 1 PlayOneShot ( 1 File ( "coupler_jerk.wav" -1 ) SelectionMethod ( SequentialSelection ) ) )
+                    Discrete_Trigger ( 2 PlayOneShot ( 1 File ( "coupler_bump.wav" -1 ) SelectionMethod ( SequentialSelection ) ) )
                 )
                 VolumeCurve ( SpeedControlled CurvePoints ( 4 0 0 0.05 0.25 0.3 0.7 1.0 1.0 ) Granularity ( 0.01 ) )
             )
@@ -51,13 +57,24 @@ Tr_SMS (
 )";
 }
 
+std::optional<core::VirtualPath> coupler_clip(const core::Vfs& vfs, const core::VirtualPath& script, const std::string_view name) {
+    if (const auto file = audio::find_sound_file(vfs, script, name)) return file;
+    if (name == "coupler_bump.wav") return coupler_clip(vfs, script, "coupler_jerk.wav");
+    if (name == "coupler_jerk.wav") return audio::find_sound_file(vfs, script, "x_couple_auto1.wav");
+    return std::nullopt;
+}
+
+bool couplers_have_sound(const core::Vfs& vfs) {
+    return assets::exists(vfs, script_path()) || coupler_clip(vfs, script_path(), "coupler_jerk.wav").has_value();
+}
+
 CouplerSounds::CouplerSounds(std::shared_ptr<const core::Vfs> vfs) : vfs_(std::move(vfs)), bank_(vfs_) {}
 
 CouplerSounds::~CouplerSounds() = default;
 
 void CouplerSounds::load() {
     loaded_ = true;
-    path_ = *core::VirtualPath::parse("SOUND/OPENRTS/COUPLER/coupler.sms");
+    path_ = script_path();
     if (assets::exists(*vfs_, path_)) {
         auto script = std::make_shared<formats::SoundScript>(formats::load_sound_script(*vfs_, path_));
         if (script->ok()) script_ = std::move(script);
@@ -65,9 +82,10 @@ void CouplerSounds::load() {
     }
     if (!script_) script_ = std::make_shared<formats::SoundScript>(formats::parse_sound_script(default_coupler_script()));
     const bool clips = audio::find_sound_file(*vfs_, path_, "coupler_jerk.wav").has_value();
-    std::cout << (clips ? tr("couplers' jerks: openRTS's sound (SOUND/OPENRTS/COUPLER)")
-                        : tr("couplers' jerks: no SOUND/OPENRTS/COUPLER/coupler_jerk.wav in the content (a mod's), silent"))
-              << std::endl;
+    const auto* said = clips ? tr("couplers' jerks: openRTS's sound (SOUND/OPENRTS/COUPLER)")
+        : couplers_have_sound(*vfs_) ? tr("couplers' jerks: the content's x_couple_auto1.wav (no SOUND/OPENRTS/COUPLER/coupler_jerk.wav of a mod's)")
+                                     : tr("couplers' jerks: no SOUND/OPENRTS/COUPLER/coupler_jerk.wav in the content (a mod's), silent");
+    std::cout << said << std::endl;
 }
 
 void CouplerSounds::update(const float elapsed, const std::vector<CouplerJerkSound>& jerks, const glm::vec3& listener, audio::VoiceSink* sink,
@@ -93,13 +111,14 @@ void CouplerSounds::update(const float elapsed, const std::vector<CouplerJerkSou
         const auto* group = script_->select_group(formats::SoundOwner::world);
         if (!group) continue;
         auto lookup = [this](const std::string& name) -> std::shared_ptr<const audio::AudioClip> {
-            const auto file = audio::find_sound_file(*vfs_, path_, name);
+            const auto file = coupler_clip(*vfs_, path_, name);
             return file ? bank_.get(*file) : nullptr;
         };
         Voice voice;
         voice.sound = std::make_unique<audio::SoundInstance>(script_, *group, formats::SoundOwner::world, std::move(lookup), seed_++ * 2654435761u);
         voice.at = jerk.at;
         voice.speed = jerk.speed;
+        voice.bump = jerk.bump;
         voices_.push_back(std::move(voice));
     }
     for (auto it = voices_.begin(); it != voices_.end();) {
@@ -114,8 +133,8 @@ void CouplerSounds::update(const float elapsed, const std::vector<CouplerJerkSou
         inputs[formats::SoundVariable::distance] = glm::distance(listener, it->at);
         inputs[formats::SoundVariable::speed] = it->speed;
         inputs.fades_with_distance = true;
-        static constexpr std::uint32_t jerked[] = {coupler_jerk_trigger};
-        if (!it->started) inputs.discrete = jerked;
+        static constexpr std::uint32_t jerked[] = {coupler_jerk_trigger}, bumped[] = {coupler_bump_trigger};
+        if (!it->started) inputs.discrete = it->bump ? bumped : jerked;
         it->started = true;
         it->sound->update(elapsed, inputs, *sink);
         ++it;

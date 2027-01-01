@@ -1383,9 +1383,9 @@ public:
     // train's cars (again: the next page; with Shift: the train as a whole),
     // Ctrl+F5 the speed limits and the kilometre, F6 the stations ahead.
     void car_info_key(bool shift);
-    // openRTS's couplers' jerks since the last take (a joint pulled out to
-    // its end, Train's coupler_jerk events): the joint's place in the
-    // scene and how fast it opened, m/s; for their sound (coupler_sounds.hpp).
+    // openRTS's couplers' jerks and bumps since the last take (a joint pulled
+    // out to its end or pushed in, Train's coupler_jerk and coupler_bump
+    // events): the joint's place in the scene and how fast it went, m/s; for their sound (coupler_sounds.hpp).
     struct CouplerJerk {
         std::size_t unit{};
         std::uint32_t car{}; // the car before the joint
@@ -1395,6 +1395,7 @@ public:
     [[nodiscard]] std::vector<CouplerJerk> take_coupler_jerks();
     void update_car_view(ViewerCamera& camera);
     void toggle_limits_panel() noexcept { limits_panel_ = !limits_panel_; }
+        bool bump = false;
     void toggle_stations_panel() noexcept { stations_panel_ = !stations_panel_; }
     // Ctrl+F11 (openRTS): the САВПЭ's timetable while driving (docs/savpe.md).
     void toggle_savpe_timetable();
@@ -2450,6 +2451,7 @@ private:
     std::unique_ptr<TrainExtraSounds> extra_sounds_;
     std::unordered_map<const formats::SoundScript*, bool> script_squeals_;
     [[nodiscard]] bool script_squeals(const formats::SoundScript* script);
+    std::optional<bool> couplers_sound_;     // couplers_have_sound, asked once
     [[nodiscard]] static std::shared_ptr<const formats::SoundScript> epk_alert_script(const formats::SoundScript& script);
     void update_extra_sounds(float elapsed, const ViewerCamera& camera, audio::AudioEngine& sound);
     // openRTS's САВПЭ (docs/savpe.md, stage 2) on the driven train with an

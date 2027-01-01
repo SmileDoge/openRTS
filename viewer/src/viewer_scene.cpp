@@ -1685,7 +1685,7 @@ public:
         // openRTS's couplers' jerks (coupler_sounds.hpp): taken every frame.
         if (train_) {
             std::vector<CouplerJerkSound> jerks;
-            for (const auto& jerk : train_->take_coupler_jerks()) jerks.push_back({.at = jerk.at, .speed = jerk.speed});
+            for (const auto& jerk : train_->take_coupler_jerks()) jerks.push_back({.at = jerk.at, .speed = jerk.speed, .bump = jerk.bump});
             if (!coupler_sounds_) coupler_sounds_ = std::make_unique<CouplerSounds>(content_.vfs());
             coupler_sounds_->update(clock.elapsed, jerks, camera.eye(), audio_, outside_gain);
         }

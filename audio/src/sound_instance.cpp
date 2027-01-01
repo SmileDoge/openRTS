@@ -21,6 +21,16 @@ using formats::SoundTriggerKind;
 
 namespace {
 
+// A script's own stand-in for the couplings (SoundInputs::couplings_heard).
+[[nodiscard]] bool stands_for_couplings(const formats::SoundTrigger& trigger) {
+    if (trigger.variable != formats::SoundVariable::speed || !trigger.increase || trigger.threshold > 0.2f || trigger.actions.empty()) return false;
+    return std::all_of(trigger.actions.begin(), trigger.actions.end(), [](const formats::SoundAction& action) {
+        return action.kind == formats::SoundActionKind::play_one_shot && !action.files.empty()
+            && std::all_of(action.files.begin(), action.files.end(),
+                           [](const formats::SoundFile& file) { return core::fold_case(file.name).find("coupl") != std::string::npos; });
+    });
+}
+
 // The StartLoopRelease attacks started lately by the instances with a
 // random loop phase: their clip, their car (set_random_loop_phase), when.
 struct AttackStart {
@@ -1027,6 +1037,7 @@ void SoundInstance::update_streams(const float dt, const SoundInputs& raw_inputs
                 break;
             case SoundTriggerKind::variable: {
                 if (trigger.variable == SoundVariable::unknown) break;
+                if (inputs.couplings_heard && stands_for_couplings(trigger)) break;
                 const auto index = static_cast<std::size_t>(trigger.variable);
                 const auto current = inputs.variables[index];
                 // First update after activation: Distance is evaluated as if
