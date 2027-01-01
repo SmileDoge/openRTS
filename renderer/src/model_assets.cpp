@@ -759,6 +759,8 @@ StreamedModelAsset load_model_asset_unguarded(const core::Vfs& vfs,
         result.tail_discs = assets::tail_disc_places(result.model);
         result.mirrors = assets::mirror_faces(result.model);
         assets::part_mirrors(result.model, result.mirrors);
+    } else if (shape.key().starts_with("trains/")) {
+        result.cab_mirrors = assets::cab_mirror_faces(result.model);
     }
 
     result.texture_key = texture_variant_key(result.model.description.alternative_texture, variant);

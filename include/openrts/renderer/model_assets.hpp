@@ -143,6 +143,7 @@ struct StreamedModelAsset {
     assets::TailDiscPlaces tail_discs;
     // Its side mirrors, as found (assets/mirror_faces.hpp).
     std::vector<assets::MirrorFace> mirrors;
+    std::vector<assets::MirrorFace> cab_mirrors; // a cab's own shape's (assets::cab_mirror_faces)
     // The light material each primitive state has in the shape itself,
     // before its `<shape>.openrts` (the inspector's override) changed some.
     std::vector<std::int32_t> original_light;

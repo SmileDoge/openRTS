@@ -994,7 +994,10 @@ what is in a mirror has no motion of its own.
 
 **In the cab** the car's outside is not drawn; its mirrors with their arms
 now are. A mirror whose glass is one part with half of the car's body gives
-its glass alone.
+its glass alone. A cab whose own shape has the mirrors (the ЭД4М, the ЭП20,
+the ЭР2 and others, 2027-01-01) reflects in those, as its switches have
+turned them, and the outside's are left out of it, unless the whole outside
+is drawn round the cab.
 
 **Which.** Those near, seen from their front, in view and large enough on the
 screen; at most two are drawn in a frame, up to four take turns, the others

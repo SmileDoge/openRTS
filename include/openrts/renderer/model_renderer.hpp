@@ -480,6 +480,8 @@ public:
     // A car's side mirrors, as its shape shows them (assets/mirror_faces.hpp);
     // what its companion says of them is not in it.
     [[nodiscard]] std::span<const assets::MirrorFace> mirrors() const noexcept;
+    // ... a cab's, in its own shape (assets::cab_mirror_faces).
+    [[nodiscard]] std::span<const assets::MirrorFace> cab_mirrors() const noexcept;
     // Choosing it by its mesh: where a ray (in the shape's space; `direction`
     // need not be of length 1, the answer is in its steps) first meets a
     // triangle of the nearest distance level at rest, either face; nullopt

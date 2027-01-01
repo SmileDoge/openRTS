@@ -226,6 +226,14 @@ when the model is loaded (`assets::part_mirrors`) and is drawn with the
 outside alone. A mirror marked by hand in a node where none was found by
 itself brings its whole node into the cab.
 
+Many cabs have the mirrors in their own shape, beside the window, painted,
+in a node of any name (the ЭД4М's hang on the back of its desk). These are
+found by their form alone (`assets::cab_mirror_faces`, 2027-01-01): a flat
+face 8 to 45 cm wide and 20 to 70 cm tall that looks back, by an end of the
+shape, and stands out at least 6 cm past all the cab has beside it there.
+Such a cab shows its own mirrors, and the outside's are not drawn in it. No
+word of a companion is about them yet.
+
 - One not found: click its glass in the Studio and press "This is a mirror";
   the flat face under the click is one from then on. A node chosen in the
   tree, with no click: every such face of it that looks back along the car.

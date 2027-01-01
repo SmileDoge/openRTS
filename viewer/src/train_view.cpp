@@ -17128,6 +17128,8 @@ void TrainView::submit(renderer::ModelRenderer& renderer, renderer::ModelLibrary
         scene_displays_.clear();
         drawn_cars_.clear();
         mirror_cars_.clear();
+        cab_mirror_poses_.clear();
+        cab_within_outside_ = false;
         cab_to_scene_.reset();
         cab_focus_.reset();
         cab_room_.reset();
@@ -17383,6 +17385,9 @@ void TrainView::submit(renderer::ModelRenderer& renderer, renderer::ModelLibrary
                 renderer.submit(*cab_model, to_scene, adjustments, textures, renderer::ObjectPass::last);
                 cab_texture_changes_ = texture_changes;
                 cab_to_scene_ = to_scene;
+                const auto cab_mirrors = side_mirrors_on_ && !inside->salon() && cab_model->rig() ? cab_model->cab_mirrors() : std::span<const assets::MirrorFace>{};
+                for (const auto& face : cab_mirrors) cab_mirror_poses_.push_back(node_pose(*cab_model->rig(), face.node, adjustments));
+                if (!cab_mirrors.empty() && !mirrors) mirror_cars_.push_back({static_cast<std::size_t>(&unit - units_.data()), i, car.key});
                 if (const auto box = cab_model->bounds(); box.max.x > box.min.x)
                     cab_room_ = renderer::LightShaftRoom{.to_room = glm::inverse(to_scene), .lower = box.min, .upper = box.max};
                 if (engineer_.mode() != Engineer::Mode::seated) {
@@ -17458,8 +17463,9 @@ void TrainView::submit(renderer::ModelRenderer& renderer, renderer::ModelLibrary
                         add_door_frames(car, adjustments);
                         submit_attached(false);
                     }
-                    // openRTS: its side mirrors, which stand out by the cab's windows.
-                    if (mirrors && !inside->salon() && mirrors->others.size() < model->rig()->nodes.size()) {
+                    // openRTS: its side mirrors, which stand out by the cab's
+                    // windows; a cab with mirrors of its own has them there.
+                    if (mirrors && cab_mirrors.empty() && !inside->salon() && mirrors->others.size() < model->rig()->nodes.size()) {
                         adjustments.clear();
                         for (const auto node : car.still_nodes) adjustments.push_back({.matrix = node, .frame = 0.0f});
                         add_door_frames(car, adjustments);
@@ -17471,6 +17477,7 @@ void TrainView::submit(renderer::ModelRenderer& renderer, renderer::ModelLibrary
             }
         }
         if (!model) continue;
+        if (seen_within) cab_within_outside_ = true;
 
         adjustments.clear();
         for (const auto node : car.still_nodes) adjustments.push_back({.matrix = node, .frame = 0.0f});
@@ -17715,7 +17722,6 @@ std::vector<renderer::MirrorGlass> TrainView::side_mirrors(renderer::ModelLibrar
         const auto bounds = model->bounds();
         if (glm::distance(glm::vec3{body->transform * glm::vec4{bounds.center, 1.0f}}, eye) > distance + bounds.radius) continue;
         const auto* mirrors = mirrors_of(car.definition, car.shape, *model);
-        if (!mirrors) continue;
         adjustments.clear();
         for (const auto node : car.still_nodes) adjustments.push_back({.matrix = node, .frame = 0.0f});
         add_door_frames(car, adjustments);
@@ -17723,12 +17729,10 @@ std::vector<renderer::MirrorGlass> TrainView::side_mirrors(renderer::ModelLibrar
         std::optional<glm::vec3> driver; // where they look from, in the car
         const glm::vec3 eye_in_car{glm::inverse(body->transform) * glm::vec4{eye, 1.0f}};
         if (cab && !cab->salon()) driver = glm::vec3{cab->placement() * glm::vec4{engineer_.chair_eye(*cab), 1.0f}};
-        for (std::size_t k = 0; k < mirrors->faces.size() && k < 256; ++k) {
-            const auto& face = mirrors->faces[k];
-            if (!own_cab && renderer::behind_body(eye_in_car, {face.centre[0], face.centre[1], face.centre[2]}, bounds.min, bounds.max)) continue;
+        // The glass of a face: its number in the car, its middle there, its node in the scene.
+        const auto give = [&](const assets::MirrorFace& face, const std::size_t number, const glm::vec3& in_car, const glm::mat4& to_scene) {
             renderer::MirrorGlass glass;
-            glass.id = (static_cast<std::uint64_t>(car.key) << 8) | k;
-            const auto to_scene = body->transform * node_pose(*model->rig(), face.node, adjustments);
+            glass.id = (static_cast<std::uint64_t>(car.key) << 8) | number;
             glass.points.reserve(face.points.size());
             for (const auto& p : face.points) glass.points.push_back(glm::vec3{to_scene * glm::vec4{p[0], p[1], p[2], 1.0f}});
             glm::vec3 sum{0.0f}, middle{0.0f};
@@ -17741,7 +17745,7 @@ std::vector<renderer::MirrorGlass> TrainView::side_mirrors(renderer::ModelLibrar
                 middle += (a + b + c) / 3.0f * size;
                 area += size;
             }
-            if (!(area > 1e-5f) || !(glm::length(sum) > 1e-6f)) continue;
+            if (!(area > 1e-5f) || !(glm::length(sum) > 1e-6f)) return;
             glass.centre = middle / area;
             glass.normal = glass.plane = glm::normalize(sum);
             glass.area = area;
@@ -17750,8 +17754,8 @@ std::vector<renderer::MirrorGlass> TrainView::side_mirrors(renderer::ModelLibrar
             // from its inner edge, a little over its middle.
             if (driver) {
                 const auto& seat = *driver;
-                if (seat.z * face.centre[2] > 0.0f && std::fabs(seat.z - face.centre[2]) < 4.0f) {
-                    const float end = face.centre[2] > 0.0f ? 1.0f : -1.0f, side = face.centre[0] > 0.0f ? 1.0f : -1.0f;
+                if (seat.z * in_car.z > 0.0f && std::fabs(seat.z - in_car.z) < 4.0f) {
+                    const float end = in_car.z > 0.0f ? 1.0f : -1.0f, side = in_car.x > 0.0f ? 1.0f : -1.0f;
                     const glm::vec3 place{body->transform * glm::vec4{seat, 1.0f}};
                     const auto across = glm::cross(glm::vec3{0.0f, 1.0f, 0.0f}, glm::normalize(glass.centre - place));
                     float low = 0.0f, high = 0.0f;
@@ -17766,6 +17770,22 @@ std::vector<renderer::MirrorGlass> TrainView::side_mirrors(renderer::ModelLibrar
                 }
             }
             out.push_back(std::move(glass));
+        };
+        const auto middle_of = [](const assets::MirrorFace& face) { return glm::vec3{face.centre[0], face.centre[1], face.centre[2]}; };
+        constexpr std::size_t cab_numbers = 128; // the cab's own after the outside's
+        const auto* cab_model = cab && !cab->salon() ? library.find(cab->shape()) : nullptr;
+        const auto of_cab = cab_model ? cab_model->cab_mirrors() : std::span<const assets::MirrorFace>{};
+        const bool cabs_own = !of_cab.empty() && of_cab.size() == cab_mirror_poses_.size();
+        if (cabs_own) {
+            const auto placed_cab = cab->placement();
+            for (std::size_t k = 0; k < of_cab.size() && k < cab_numbers; ++k)
+                give(of_cab[k], cab_numbers + k, glm::vec3{placed_cab * glm::vec4{middle_of(of_cab[k]), 1.0f}}, body->transform * placed_cab * cab_mirror_poses_[k]);
+        }
+        if (!mirrors || (cabs_own && !cab_within_outside_)) continue;
+        for (std::size_t k = 0; k < mirrors->faces.size() && k < cab_numbers; ++k) {
+            const auto& face = mirrors->faces[k];
+            if (!own_cab && renderer::behind_body(eye_in_car, middle_of(face), bounds.min, bounds.max)) continue;
+            give(face, k, middle_of(face), body->transform * node_pose(*model->rig(), face.node, adjustments));
         }
     }
     return out;

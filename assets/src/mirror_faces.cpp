@@ -8,6 +8,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstddef>
+#include <iterator>
 #include <map>
 #include <optional>
 #include <set>
@@ -43,6 +44,7 @@ struct Triangle {
     Point normal{};
     float area{};
     std::uint32_t first{}; // its first index in Model::indices
+    std::int32_t node = -1;
 };
 
 // A node's triangles of the nearest level, at rest. `held`: those of bones
@@ -81,6 +83,7 @@ std::vector<Triangle> node_triangles(const Model& model, const std::int32_t node
             t.normal = {product[0] / size, product[1] / size, product[2] / size};
             t.area = 0.5f * size;
             t.first = draw.first_index + k;
+            t.node = node;
             found.push_back(t);
         }
     }
@@ -125,8 +128,8 @@ bool touch(const Triangle& a, const Triangle& b) {
 }
 
 // The flat pieces of `triangles`, each held together by its triangles'
-// corners. More than `most` triangles: none (a whole body).
-std::vector<Piece> flat_pieces(const std::vector<Triangle>& triangles) {
+// corners, off one plane by less than `apart`.
+std::vector<Piece> flat_pieces(const std::vector<Triangle>& triangles, const float apart = same_plane) {
     std::vector<Piece> pieces;
     std::vector<char> taken(triangles.size(), 0);
     for (std::size_t first = 0; first < triangles.size(); ++first) {
@@ -138,7 +141,7 @@ std::vector<Piece> flat_pieces(const std::vector<Triangle>& triangles) {
         const float plane = dot(way, triangles[first].at[0]);
         const auto lies = [&](const Triangle& t) {
             if (dot(t.normal, way) < same_way) return false;
-            return std::all_of(t.at.begin(), t.at.end(), [&](const Point& p) { return std::fabs(dot(way, p) - plane) < same_plane; });
+            return std::all_of(t.at.begin(), t.at.end(), [&](const Point& p) { return std::fabs(dot(way, p) - plane) < apart; });
         };
         for (std::size_t done = 0; done < piece.of.size(); ++done) {
             const auto* from = piece.of[done];
@@ -341,6 +344,64 @@ std::vector<MirrorFace> mirror_faces(const Model& model, const std::span<const f
             break;
         }
     }
+    return out;
+}
+
+std::vector<MirrorFace> cab_mirror_faces(const Model& model) {
+    // A little domed, a cab's glass is off one plane by more than an outside's.
+    constexpr float domed = 0.03f;
+    constexpr float cab_least_area = 0.022f;
+    constexpr float least_width = 0.08f, most_width = 0.45f; // across the car
+    constexpr float least_tall = 0.2f, most_tall = 0.7f;     // a wall between rooms is a door's height
+    constexpr float least_filled = 0.55f;                    // of that window: no frame, no angle
+    constexpr float stands_out = 0.06f;                      // past the wall, its outer edge
+    constexpr float its_own = 0.45f;                         // m round its middle: its housing and arm
+    std::vector<Triangle> all;
+    float end = 0.0f;
+    for (std::int32_t node = -1; node < static_cast<std::int32_t>(model.nodes.size()); ++node) {
+        const auto of = node_triangles(model, node);
+        all.insert(all.end(), of.begin(), of.end());
+    }
+    for (const auto& t : all)
+        for (const auto& p : t.at) end = (std::max)(end, std::fabs(p[2]));
+    // What may be of a glass, by its node: both of them mostly are of one.
+    std::map<std::int32_t, std::vector<Triangle>> glasses;
+    for (const auto& t : all) {
+        const Point c{(t.at[0][0] + t.at[1][0] + t.at[2][0]) / 3.0f, (t.at[0][1] + t.at[1][1] + t.at[2][1]) / 3.0f, (t.at[0][2] + t.at[1][2] + t.at[2][2]) / 3.0f};
+        if (std::fabs(t.normal[2]) < along || t.normal[2] * c[2] >= 0.0f || std::fabs(c[0]) < least_aside || c[1] < least_height || c[1] > most_height) continue;
+        if (std::fabs(c[2]) < least_along || std::fabs(c[2]) < 0.6f * end) continue;
+        glasses[t.node].push_back(t);
+    }
+    std::vector<Piece> pieces;
+    for (const auto& [node, triangles] : glasses) {
+        if (triangles.size() > most_triangles) continue;
+        auto of = flat_pieces(triangles, domed);
+        std::erase_if(of, [&](const Piece& piece) {
+            if (piece.area < cab_least_area || piece.area > most_area) return true;
+            const auto c = piece.centre();
+            Point low = c, high = c;
+            for (const auto* t : piece.of)
+                for (const auto& p : t->at)
+                    for (std::size_t a = 0; a < 3; ++a) low[a] = (std::min)(low[a], p[a]), high[a] = (std::max)(high[a], p[a]);
+            const float width = high[0] - low[0], tall = high[1] - low[1];
+            if (width < least_width || width > most_width || tall < least_tall || tall > most_tall || piece.area < least_filled * width * tall) return true;
+            float wall = 0.0f;
+            for (const auto& t : all) {
+                if (!std::all_of(t.at.begin(), t.at.end(), [&](const Point& p) {
+                        return p[0] * c[0] >= 0.0f && std::fabs(p[2] - c[2]) < 1.5f && std::fabs(p[1] - c[1]) < 0.7f;
+                    }))
+                    continue;
+                if (std::all_of(t.at.begin(), t.at.end(), [&](const Point& p) { return length(p - c) < its_own; })) continue;
+                for (const auto& p : t.at) wall = (std::max)(wall, std::fabs(p[0]));
+            }
+            return (std::max)(std::fabs(low[0]), std::fabs(high[0])) < wall + stands_out;
+        });
+        pieces.insert(pieces.end(), std::make_move_iterator(of.begin()), std::make_move_iterator(of.end()));
+    }
+    keep_outer(pieces);
+    std::vector<MirrorFace> out;
+    if (pieces.size() > most_faces) return out;
+    for (const auto& piece : pieces) out.push_back(face_of(model, piece.of.front()->node, piece, false));
     return out;
 }
 

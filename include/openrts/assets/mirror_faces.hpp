@@ -48,6 +48,15 @@ struct MirrorFace {
 // companion says is one, or is not.
 [[nodiscard]] std::vector<MirrorFace> mirror_faces(const Model& model, std::span<const formats::CarMirror> marks = {});
 
+// The mirrors a cab's own shape has (`Cabin`; in the car's space, or turned half
+// round in it, which is the same to the rule). From the seat RTS shows these,
+// not the outside's, painted; many cabs have them in a node of any name, with
+// other things (the ЭД4М's beside the desk's back). So by their form alone: a
+// flat piece of a mirror's size that looks back, by an end of the shape, and
+// stands out past all the cab has beside it there: its wall, its windows, its
+// doors. The glass alone: the cab is drawn whole (testers 2027-01-01).
+[[nodiscard]] std::vector<MirrorFace> cab_mirror_faces(const Model& model);
+
 // A mirror's node may hold more than its mirrors: the 2ЭС6's "cabzerk" has the
 // outer wipers and the handrails as well, and from the cab, which has wipers of
 // its own, both were seen (testers 2027-01-01). Of each node of `faces` drawn

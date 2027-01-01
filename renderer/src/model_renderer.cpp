@@ -1524,7 +1524,7 @@ struct RenderModel::Impl {
     // RenderModel::wheel: per node (formats::shape_wheels).
     std::vector<formats::ShapeWheel> wheels;
     assets::TailDiscPlaces tail_discs;
-    std::vector<assets::MirrorFace> mirrors;
+    std::vector<assets::MirrorFace> mirrors, cab_mirrors;
     std::shared_ptr<const GpuGeometry> geometry;
     // By the model's draw: 1 its vertices' colours carry thin wires (renderer/thin_wires.hpp;
     // its MaterialUniform's layer_data w bit 16). Empty without any.
@@ -1673,6 +1673,10 @@ std::shared_ptr<const anim::Rig> RenderModel::skeleton() const noexcept {
 
 std::span<const assets::MirrorFace> RenderModel::mirrors() const noexcept {
     return impl_ ? std::span<const assets::MirrorFace>{impl_->mirrors} : std::span<const assets::MirrorFace>{};
+}
+
+std::span<const assets::MirrorFace> RenderModel::cab_mirrors() const noexcept {
+    return impl_ ? std::span<const assets::MirrorFace>{impl_->cab_mirrors} : std::span<const assets::MirrorFace>{};
 }
 
 assets::TailDiscPlaces RenderModel::tail_discs() const noexcept {
@@ -3912,6 +3916,7 @@ RenderModel ModelRenderer::create_model(StreamedModelAsset&& asset) {
         gpu->wheels = model.wheels;
         gpu->tail_discs = asset.tail_discs;
         gpu->mirrors = asset.mirrors;
+        gpu->cab_mirrors = asset.cab_mirrors;
     }
 
     // Thin wires (renderer/thin_wires.hpp, testers 2026-12-20: wires rippled

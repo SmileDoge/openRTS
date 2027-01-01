@@ -96,8 +96,15 @@ void usage() {
         const auto trains = core::VirtualPath::parse("TRAINS/TRAINSET");
         for (const auto& folder : vfs.list(*trains)) {
             if (!folder.directory) continue;
-            for (const auto& entry : vfs.list(folder.path))
-                if (!entry.directory && core::fold_case(entry.path.extension()) == ".s") shapes.push_back(entry.path);
+            // The cabs lie a folder deeper.
+            for (const auto& entry : vfs.list(folder.path)) {
+                if (!entry.directory) {
+                    if (core::fold_case(entry.path.extension()) == ".s") shapes.push_back(entry.path);
+                    continue;
+                }
+                for (const auto& deeper : vfs.list(entry.path))
+                    if (!deeper.directory && core::fold_case(deeper.path.extension()) == ".s") shapes.push_back(deeper.path);
+            }
         }
     }
     std::set<std::string> folders;
@@ -108,7 +115,9 @@ void usage() {
             if (one) std::cerr << "openrts-shape: " << loaded.model.error << '\n';
             continue;
         }
-        const auto found = assets::mirror_faces(loaded.model);
+        // As the game: a shape with no wheels is no car's outside, it may be a cab.
+        const bool outside = !loaded.model.wheels.empty();
+        const auto found = outside ? assets::mirror_faces(loaded.model) : assets::cab_mirror_faces(loaded.model);
         if (found.empty()) continue;
         ++with;
         faces += found.size();
@@ -116,10 +125,10 @@ void usage() {
         for (const auto& face : found) {
             char line[256];
             std::snprintf(line, sizeof line, "\t%.3f %.3f %.3f\t%.3f %.3f %.3f\t%.4f\t%zu\t%s", face.centre[0], face.centre[1], face.centre[2], face.normal[0],
-                          face.normal[1], face.normal[2], face.area, face.points.size() / 3, face.own_node ? "part" : "glass alone");
+                          face.normal[1], face.normal[2], face.area, face.points.size() / 3, !outside ? "a cab's" : face.own_node ? "part" : "glass alone");
             std::cout << path.str() << '\t' << face.name << line << '\n';
         }
-        if (const auto parted = assets::part_mirrors(loaded.model, found)) std::cout << path.str() << "\t" << parted << " of these nodes hold more than mirrors: the rest goes to a node of its own\n";
+        if (const auto parted = outside ? assets::part_mirrors(loaded.model, found) : 0) std::cout << path.str() << "\t" << parted << " of these nodes hold more than mirrors: the rest goes to a node of its own\n";
     }
     std::cout << shapes.size() << " shapes, " << with << " with mirrors, " << faces << " faces, " << folders.size() << " folders\n";
     return 0;

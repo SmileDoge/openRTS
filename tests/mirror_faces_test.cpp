@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <iostream>
 #include <string>
 #include <string_view>
@@ -243,6 +244,53 @@ void marks() {
     check(assets::flat_face(model, plain, {0.0f, 0.0f, 0.0f}).points.empty(), "none far from it");
 }
 
+// A cab's own shape: a wall with its windows at 1.7 m, a desk, and beside it, in the desk's node, what `more` adds.
+assets::Model cab(const std::function<void(assets::Model&, std::int32_t)>& more, const float turn = 1.0f) {
+    assets::Model model;
+    model.materials.emplace_back();
+    const auto room = add_node(model, "ROOM"), desk = add_node(model, "ZADPULT");
+    for (const float side : {-1.7f, 1.7f})
+        add_quad(model, room, {Point{side, 1.5f, 6.0f}, Point{side, 3.5f, 6.0f}, Point{side, 3.5f, 8.0f}, Point{side, 1.5f, 8.0f}});
+    add_plate(model, room, {0.0f, 2.5f, 8.2f}, 3.4f, 2.0f, -1.0f);
+    add_plate(model, desk, {0.0f, 1.8f, 7.4f}, 2.0f, 0.5f, -1.0f);
+    more(model, desk);
+    if (turn < 0.0f)
+        for (auto& v : model.vertices) v.position[0] = -v.position[0], v.position[2] = -v.position[2];
+    return model;
+}
+
+void of_a_cab() {
+    const auto pair = [](assets::Model& m, const std::int32_t desk) {
+        for (const float side : {-1.85f, 1.85f}) add_plate(m, desk, {side, 2.7f, 7.6f}, 0.14f, 0.3f, -1.0f);
+    };
+    for (const float turn : {1.0f, -1.0f}) {
+        const auto model = cab(pair, turn);
+        check(assets::mirror_faces(model).empty(), "not called so: the outside's rule finds none");
+        const auto faces = assets::cab_mirror_faces(model);
+        check(faces.size() == 2, "a pair past the cab's windows: " + std::to_string(faces.size()));
+        if (faces.size() != 2) continue;
+        check(near(faces[0].centre, {-1.85f * turn, 2.7f, 7.6f * turn}) && near(faces[0].normal, {0.0f, 0.0f, -turn}) && !faces[0].own_node && faces[0].name == "ZADPULT",
+              "the glass alone, whichever way the cab is turned");
+    }
+    const auto none = [](const std::string& what, const std::function<void(assets::Model&, std::int32_t)>& more) {
+        check(assets::cab_mirror_faces(cab(more)).empty(), what);
+    };
+    none("a cab without them has none", [](assets::Model&, std::int32_t) {});
+    none("within the wall", [](assets::Model& m, const std::int32_t n) { add_plate(m, n, {1.6f, 2.7f, 7.6f}, 0.14f, 0.3f, -1.0f); });
+    none("looking ahead", [](assets::Model& m, const std::int32_t n) { add_plate(m, n, {1.85f, 2.7f, 7.6f}, 0.14f, 0.3f, 1.0f); });
+    none("a wall between two rooms", [](assets::Model& m, const std::int32_t n) { add_plate(m, n, {1.8f, 2.9f, 7.6f}, 0.14f, 2.0f, -1.0f); });
+    none("a handrail", [](assets::Model& m, const std::int32_t n) { add_plate(m, n, {1.85f, 2.7f, 7.6f}, 0.03f, 0.6f, -1.0f); });
+    none("in the machine room", [](assets::Model& m, const std::int32_t n) { add_plate(m, n, {1.85f, 2.7f, 2.4f}, 0.14f, 0.3f, -1.0f); });
+    // A little domed: two flat halves 2 cm off one plane at the edge are one glass; drawn twice, one as well.
+    const auto domed = [&](assets::Model& m, const std::int32_t n) {
+        add_quad(m, n, {Point{1.78f, 2.55f, 7.6f}, Point{1.78f, 2.85f, 7.6f}, Point{1.85f, 2.85f, 7.6f}, Point{1.85f, 2.55f, 7.6f}});
+        add_quad(m, n, {Point{1.85f, 2.55f, 7.6f}, Point{1.85f, 2.85f, 7.6f}, Point{1.95f, 2.85f, 7.61f}, Point{1.95f, 2.55f, 7.61f}});
+    };
+    check(assets::cab_mirror_faces(cab(domed)).size() == 1, "a little domed");
+    const auto twice = [&](assets::Model& m, const std::int32_t n) { pair(m, n), pair(m, n); };
+    check(assets::cab_mirror_faces(cab(twice)).size() == 2, "drawn twice, one glass a side");
+}
+
 void names() {
     for (const auto* name : {"MIRROR_L", "a01mirr", "Zerkalo1", "ZERK_PR", "rearview", "\xD0\x97\xD0\xB5\xD1\x80\xD0\xBA\xD0\xB0\xD0\xBB\xD0\xBE"})
         check(assets::mirror_name(name), std::string("called a mirror: ") + name);
@@ -287,6 +335,7 @@ int main() {
     moving_part();
     wipers_beside();
     marks();
+    of_a_cab();
     names();
     words();
     if (failures == 0) std::cout << "mirror faces: all checks passed" << std::endl;

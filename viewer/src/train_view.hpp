@@ -2136,6 +2136,11 @@ private:
         std::uint32_t key{};
     };
     std::vector<MirrorCar> mirror_cars_; // the cars with mirrors in the last submitted frame
+    // The mirrors of the cab in that frame (RenderModel::cab_mirrors): each one's
+    // node as its switches had it, in the cab's space; and whether the car's
+    // outside, with mirrors of its own, was drawn round it.
+    std::vector<glm::mat4> cab_mirror_poses_;
+    bool cab_within_outside_ = false;
     // The cab shape's placement in the last submitted frame: the mouse ray and
     // the captions use it with that frame's camera, so they keep still on the move.
     std::optional<glm::mat4> cab_to_scene_;
