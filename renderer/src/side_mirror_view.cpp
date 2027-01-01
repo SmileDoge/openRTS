@@ -95,7 +95,7 @@ glm::vec3 aimed_mirror(const glm::vec3& centre, const glm::vec3& normal, const g
     if (!(size > 0.05f)) return normal;
     const auto wanted = between / size;
     const float angle = std::acos(glm::clamp(glm::dot(wanted, normal), -1.0f, 1.0f));
-    constexpr float most = glm::radians(35.0f);
+    constexpr float most = glm::radians(45.0f); // a cab's straight glass needs 41 (ЭП2Д)
     if (angle <= most) return wanted;
     if (angle > glm::radians(120.0f)) return normal; // it does not look their way at all
     // As far as it turns.

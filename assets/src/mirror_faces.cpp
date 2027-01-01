@@ -271,6 +271,34 @@ constexpr float at_point = 0.5f;            // m: a mark's point off a face
 constexpr std::size_t most_faces = 16;      // of a car: more is no car's mirrors
 constexpr std::size_t most_triangles = 4096; // of a mirror's node
 
+// How far out a triangle comes on that side of the car beside a place: what
+// of it is within 1.5 m along and 0.7 m up or down (a wall is of large ones).
+float reach_beside(const Triangle& t, const Point& c) {
+    std::vector<Point> shape(t.at.begin(), t.at.end()), cut;
+    const float side = c[0] < 0.0f ? -1.0f : 1.0f;
+    const auto keep = [&](const auto& inside) { // > 0 stays
+        cut.clear();
+        for (std::size_t i = 0; i < shape.size(); ++i) {
+            const auto &a = shape[i], &b = shape[(i + 1) % shape.size()];
+            const float in_a = inside(a), in_b = inside(b);
+            if (in_a >= 0.0f) cut.push_back(a);
+            if ((in_a >= 0.0f) != (in_b >= 0.0f)) {
+                const float at = in_a / (in_a - in_b);
+                cut.push_back({a[0] + (b[0] - a[0]) * at, a[1] + (b[1] - a[1]) * at, a[2] + (b[2] - a[2]) * at});
+            }
+        }
+        shape.swap(cut);
+    };
+    keep([&](const Point& p) { return p[0] * side; });
+    keep([&](const Point& p) { return 1.5f - (p[2] - c[2]); });
+    keep([&](const Point& p) { return 1.5f + (p[2] - c[2]); });
+    keep([&](const Point& p) { return 0.7f - (p[1] - c[1]); });
+    keep([&](const Point& p) { return 0.7f + (p[1] - c[1]); });
+    float out = 0.0f;
+    for (const auto& p : shape) out = (std::max)(out, p[0] * side);
+    return out;
+}
+
 } // namespace
 
 bool mirror_name(const std::string_view node) {
@@ -387,12 +415,8 @@ std::vector<MirrorFace> cab_mirror_faces(const Model& model) {
             if (width < least_width || width > most_width || tall < least_tall || tall > most_tall || piece.area < least_filled * width * tall) return true;
             float wall = 0.0f;
             for (const auto& t : all) {
-                if (!std::all_of(t.at.begin(), t.at.end(), [&](const Point& p) {
-                        return p[0] * c[0] >= 0.0f && std::fabs(p[2] - c[2]) < 1.5f && std::fabs(p[1] - c[1]) < 0.7f;
-                    }))
-                    continue;
                 if (std::all_of(t.at.begin(), t.at.end(), [&](const Point& p) { return length(p - c) < its_own; })) continue;
-                for (const auto& p : t.at) wall = (std::max)(wall, std::fabs(p[0]));
+                wall = (std::max)(wall, reach_beside(t, c));
             }
             return (std::max)(std::fabs(low[0]), std::fabs(high[0])) < wall + stands_out;
         });

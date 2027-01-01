@@ -974,9 +974,9 @@ faces are mirrors is found in the model, or said by hand
 window as large as the glass, and the nearest depth is the glass itself, so
 nothing behind the mirror gets into it (`renderer/side_mirrors.hpp`,
 `mirror_view`). The window is narrow: few objects are in it. The driver's own
-mirrors are turned for the chair they sit in, on foot for the place by it, 35
+mirrors are turned for the chair they sit in, on foot for the place by it, 45
 degrees at most: many models have them straight, and from the seat such a one
-shows the cab's own wall. From there the train runs off to a point a third of
+shows the cab's own wall (35 were 6 too few for the ЭП2Д's, 2027-01-01). From there the train runs off to a point a third of
 the glass from its inner edge. The model's glass stays where it is, only what
 it reflects by is turned.
 Every other mirror reflects by its own glass.

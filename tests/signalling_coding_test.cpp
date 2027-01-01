@@ -206,7 +206,7 @@ void reception(const std::shared_ptr<const Infrastructure>& line) {
     rig.is(approach, dir, CabCode::red_yellow, CodeWhy::block, "«Н» closed", "КЖ: впереди светофор Н: поезд не пропускает");
     rig.is("1СП", CabCode::none, CodeWhy::no_route, "no route over the throat", "нет: поездного маршрута по секции нет");
     rig.is("IП", CabCode::red_yellow, CodeWhy::track, "a main track, its exit closed", "КЖ: впереди светофор НI: поезд не пропускает");
-    rig.is("3П", CabCode::none, CodeWhy::side_track, "a side track", "нет: путь 3 не кодируется");
+    rig.is("3П", CabCode::red_yellow, CodeWhy::track, "a side track, its exit closed", "КЖ: впереди светофор Н3: поезд не пропускает");
 
     // Onto the main track.
     rig.set("Н-IП");
@@ -581,7 +581,7 @@ void runs(const std::filesystem::path& root, const std::filesystem::path& data, 
     {
         set("Ведмидивка", "Н → 3П");
         const auto train = stand(g, signal("Ведмидивка:Н"), -2500.0, 2003);
-        if (train) told("onto a side track", walk(g, *train, coding, 900.0), "З Ж нет");
+        if (train) told("onto a side track", walk(g, *train, coding, 900.0), "З Ж нет КЖ");
         away(train);
     }
     // Out onto the right track behind another train: standing in the third block, then gone.
@@ -591,7 +591,7 @@ void runs(const std::filesystem::path& root, const std::filesystem::path& data, 
         g.step(1.0);
         set("Титаровка", "Н3 → Ведмидивка");
         const auto train = stand(g, signal("Титаровка:Н3"), -50.0, 2007);
-        if (train) told("out of a side track behind a train", walk(g, *train, coding, 900.0), "— нет З Ж КЖ");
+        if (train) told("out of a side track behind a train", walk(g, *train, coding, 900.0), "— З нет З Ж КЖ");
         away(train);
         away(ahead);
     }

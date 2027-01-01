@@ -139,7 +139,7 @@ void aiming() {
     const auto out = in - 2.0f * glm::dot(in, n) * n;
     check(glm::length(out - back) < 1e-3f, "a straight glass turned: the driver looks back along the train");
     const auto far = aimed_mirror(right, back, {-1.0f, 2.9f, 6.9f}, back);
-    check(std::fabs(glm::degrees(std::acos(glm::dot(far, back))) - 35.0f) < 0.5f || glm::degrees(std::acos(glm::dot(far, back))) < 35.0f, "turned no farther than its arm lets it");
+    check(std::fabs(glm::degrees(std::acos(glm::dot(far, back))) - 45.0f) < 0.5f || glm::degrees(std::acos(glm::dot(far, back))) < 45.0f, "turned no farther than its arm lets it");
     check(aimed_mirror(right, -back, seat, back) == -back, "one looking the other way is left as it is");
 }
 
