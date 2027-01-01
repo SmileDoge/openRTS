@@ -6378,6 +6378,35 @@ void cut_cars_static() {
     const auto merged = find(*bob);
     check(!find(*carol), "cut cars: Carol's cars taken in");
     check(merged && merged->owner == "Bob" && merged->cars == 5, "cut cars: Bob's engine took them, his train still");
+
+    // Cars that roll for longer than a minute (over a hump, 2027-01-01) are hers till they stand, and as long as her
+    // openRTS tells of them.
+    for (const bool lost : {false, true}) {
+        const auto pusher = game.add_train(with_engine(3, 60.0, lost ? 105 : 104), error);
+        check(pusher && game.assign(*pusher, "Alice", error) && game.cut(*pusher, 1, error), "cut cars: the cars let go: " + error);
+        std::uint32_t rolling = 0;
+        for (const auto& t : game.trains()) rolling = std::max(rolling, t.id);
+        const auto tells = [&](const float speed) {
+            simulation::Train ghost({{.definition = &car}, {.definition = &car}});
+            std::string why;
+            check(ghost.place(*network, 3, 40.0, true, &why), "cut cars: a place for the cars: " + why);
+            auto pos = net::position_of(ghost);
+            if (!pos) return;
+            pos->speed = speed;
+            game.received(1, P(Package::train_pos), net::encode_train_pos(rolling, *pos));
+        };
+        for (int i = 0; i < 90; ++i) {
+            if (!lost || i < 20) tells(3.0f);
+            game.received(1, P(Package::openrts_hello), hello); // she is in the game still
+            game.tick(now += 1.0);
+        }
+        const auto left = find(rolling);
+        check(left && left->owner == (lost ? "" : "Alice"), lost ? "cut cars: nothing told of them for a minute: nobody's" : "cut cars: rolling for 90 s, hers still");
+        tells(0.0f);
+        game.tick(now += 0.1);
+        check(find(rolling) && find(rolling)->owner.empty() && find(rolling)->kind == 0, "cut cars: they stand: STATIC, nobody's");
+        check(game.remove_train(rolling, error) && game.remove_train(*pusher, error), "cut cars: taken off: " + error);
+    }
 }
 
 void handover_cut_owner_part() {

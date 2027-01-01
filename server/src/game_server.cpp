@@ -539,7 +539,9 @@ struct GameServer::Train {
     std::uint16_t cab_car = 0xFFFF;         // the car he drives from (0x45EE), 0xFFFF unknown
     // A part cut off without its host's cab (2026-12-12): STATIC, nobody's,
     // once its host's openRTS sent its place after the cut (`release_from`,
-    // the server's clock) and it stands; at `release_by` anyway.
+    // the server's clock) and it stands; at `release_by` anyway, but not while
+    // that one still tells how it rolls: a cut let go over a hump rolls for
+    // minutes, and STATIC it stopped dead (a dispatcher, 2027-01-01).
     double release_from = -1.0;
     double release_by = -1.0;
     // Its other owners (docs/train-owners.md; besides `owner`, whose openRTS
@@ -4805,7 +4807,8 @@ void GameServer::tick(const double now) {
         std::vector<std::uint32_t> bare;
         for (const auto& [tid, t] : impl.trains)
             if (t.release_by >= 0.0 && t.record.pos &&
-                (now >= t.release_by || (!t.moving() && t.placed_at >= t.release_from && t.placed_at >= 0.0)))
+                ((now >= t.release_by && !(std::abs(t.record.pos->speed) > 0.1f && t.placed_at >= 0.0 && now - t.placed_at < place_timeout)) ||
+                 (!t.moving() && t.placed_at >= t.release_from && t.placed_at >= 0.0)))
                 bare.push_back(tid);
         for (const auto tid : bare) {
             auto* t = impl.train(tid);

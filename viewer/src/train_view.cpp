@@ -9771,6 +9771,9 @@ void TrainView::update(const SceneInput& given_input, ViewerCamera& camera, cons
         drive_clock += elapsed;
         const float v = tr.cars().front().velocity;
         tr.set_kinematic(true);
+        // Cars let go of it (over a hump) roll by themselves.
+        for (std::size_t i = 1; i < units_.size(); ++i)
+            if (units_[i].train && !units_[i].remote) units_[i].train->set_kinematic(false);
         if (std::string_view(drive).starts_with("path:")) {
             // path:<m/s>: along its path at most so fast, as a careful player
             // would: to the end of the way reserved for it, to a signal at
