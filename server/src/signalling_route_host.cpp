@@ -133,6 +133,7 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
         bool behind = false; // ... or all behind the signal and the crest
     };
     std::map<std::uint32_t, Pushed> pushed;
+    std::map<std::uint32_t, sg::SignalId> awaiting; // put before a hump (await_hump) and not in `pushed` yet: its cars are not known
     std::vector<std::uint32_t> tail_first;        // those that run with their first car behind
     std::map<std::uint32_t, std::vector<sim::TrainWork>> works; // by train: where its cars go
     TrainSheets sheets; // the trains' cars and locomotives, for the consoles' cards
@@ -740,6 +741,7 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
     void push_trains() {
         const auto& in = infra();
         const auto& st = state();
+        for (const auto& [id, signal] : awaiting) pushed.emplace(id, Pushed{.signal = signal, .cars = true});
         std::map<std::uint32_t, Pushed> now;
         for (std::size_t h = 0; h < in.humps.size(); ++h)
             for (const auto& e : field.extents) {
@@ -822,8 +824,9 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
                 }
             }
         for (const auto& [id, _] : pushed)
-            if (!now.contains(id)) game.hump_speed(id, std::nullopt);
+            if (!now.contains(id) && !awaiting.contains(id)) game.hump_speed(id, std::nullopt);
         pushed = std::move(now);
+        std::erase_if(awaiting, [&](const auto& a) { return pushed.contains(a.first) || !game.train_body(a.first); });
     }
     // What a train pushed back by a hump's «Назад» is not to run onto: nothing locks the way behind it. The switches right
     // behind its last car that lie against it, or are in another move's route, and how far they are. None: nothing so near.
@@ -2224,7 +2227,7 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
         const auto word = words.size() > 1 ? core::fold_case(words[1]) : std::string();
         const auto help = [] {
             return std::string(tr("signalling [stations | trains | routes <station> [<signal>] | route <station> <signal> <end> [shunt] [В1 …] | cancel <station> "
-                                  "<signal> | switch <station> <number> plus|minus | retarder <station> <track> [<position>] hand|auto|off|on | seats | free <name> | auto <station>|all on|off | far <station>|all on|off | snapshot | history [check] | why <station> <signal> | case <station> <signal> [words] | cases | compare [on|off|report] | lights [map|openrts [<zone>] | check] | codes [<station>] | base]: "
+                                  "<signal> | switch <station> <number> plus|minus | retarder <station> <track> [<position>] hand|auto|off|on | hump [train <station> <track> [\"<consist>\"] | clear <station> | consists] | seats | free <name> | auto <station>|all on|off | far <station>|all on|off | snapshot | history [check] | why <station> <signal> | case <station> <signal> [words] | cases | compare [on|off|report] | lights [map|openrts [<zone>] | check] | codes [<station>] | base]: "
                                   "the interlocking on the route; a station by its name, its beginning or its number in `signalling stations`"));
         };
         if (word.empty()) return status();
@@ -2794,6 +2797,92 @@ std::optional<std::uint32_t> SignallingRouteHost::unit_of(const std::uint32_t si
 std::vector<std::uint32_t> SignallingRouteHost::units_along(const std::uint32_t route) const {
     return route < impl_->on_way.size() ? impl_->on_way[route] : std::vector<std::uint32_t>{};
 }
+
+std::optional<std::size_t> SignallingRouteHost::hump_of(const std::string& station) const {
+    const auto& humps = impl_->infra().humps;
+    const auto id = impl_->station_of(station);
+    const auto it = std::find_if(humps.begin(), humps.end(), [&](const sg::Hump& h) { return h.station == id; });
+    return id == sg::StationId::none || it == humps.end() ? std::nullopt : std::optional(static_cast<std::size_t>(it - humps.begin()));
+}
+
+std::optional<SignallingRouteHost::HumpStand> SignallingRouteHost::hump_stand(const std::size_t hump, const std::size_t approach, std::string& why) const {
+    constexpr std::int64_t short_of = 30'000; // mm before the crest and the signal
+    const auto& in = impl_->infra();
+    const auto& h = in.humps.at(hump);
+    const auto& a = h.approaches.at(approach);
+    const auto& section = impl_->state().sections[ix(a.section)];
+    if (section.occupancy != sg::Occupancy::free) {
+        why = trf("track %s is occupied", a.track.c_str());
+        return std::nullopt;
+    }
+    if (section.locked_by != sg::RouteInstanceId::none) {
+        why = trf("a route is set over track %s", a.track.c_str());
+        return std::nullopt;
+    }
+    // Back from the signal as far as nothing divides the track, over its further sections while they are free.
+    std::vector<std::pair<std::uint32_t, int>> edges; // each with which way it goes to the hump
+    {
+        auto node = in.at(a.signal).node;
+        int dir = -h.dir;
+        std::uint32_t came = sg::no_edge;
+        for (std::size_t guard = 0; guard < in.edges.size() && in.nodes[node].sw == sg::SwitchId::none; ++guard) {
+            const auto next = in.ways(node, dir, came);
+            const auto edge = next[0];
+            if (edge == sg::no_edge || next[1] != sg::no_edge || in.edges[edge].section == sg::SectionId::none) break;
+            const auto& under = impl_->state().sections[ix(in.edges[edge].section)];
+            if (under.occupancy != sg::Occupancy::free || under.locked_by != sg::RouteInstanceId::none) break;
+            edges.emplace_back(edge, -dir);
+            came = edge;
+            node = in.far_node(edge, dir);
+        }
+    }
+    std::int64_t whole = 0, left = short_of; // from the signal
+    for (const auto& [edge, _] : edges) whole += in.edges[edge].length_mm;
+    if (!edges.empty() && hump < impl_->grounds.size()) {
+        const auto [edge, to] = edges.front();
+        const auto end = to > 0 ? in.edges[edge].length_mm : 0;
+        const std::array<sg::HumpGround::Lie, 1> at_signal{{{edge, end, end}}};
+        if (const auto past = impl_->grounds[hump]->past_crest(approach, at_signal); past && *past > 0.0) left += std::llround(*past * 1000.0);
+    }
+    const auto room = static_cast<double>(whole - left) / 1000.0;
+    for (const auto& [edge, to] : edges) {
+        const auto length = in.edges[edge].length_mm;
+        if (left > length) {
+            left -= length;
+            continue;
+        }
+        const double at = static_cast<double>(to > 0 ? length - left : left) / std::max(1, length); // from the edge's a
+        for (const auto& [node, spans] : impl_->line->binding.pieces)
+            for (const auto& s : spans)
+                if (s.edge == edge) return HumpStand{.node = node, .offset = s.from + (s.to - s.from) * (s.forward ? at : 1.0 - at), .forward = s.forward == (to > 0), .room = room};
+        break;
+    }
+    why = trf("track %s has no room before the hump", a.track.c_str());
+    return std::nullopt;
+}
+
+void SignallingRouteHost::await_hump(const std::uint32_t train, const std::size_t hump, const std::size_t approach) {
+    impl_->awaiting.insert_or_assign(train, impl_->infra().humps.at(hump).approaches.at(approach).signal);
+    impl_->game.hump_speed(train, 0.0f);
+}
+
+std::vector<std::uint32_t> SignallingRouteHost::hump_trains(const std::size_t hump) const {
+    const auto& in = impl_->infra();
+    const auto& h = in.humps.at(hump);
+    const auto mine = [&](const sg::SectionId sec) {
+        return std::binary_search(h.sections.begin(), h.sections.end(), sec) ||
+               std::any_of(h.tracks.begin(), h.tracks.end(), [&](const sg::Hump::Track& t) { return t.section == sec; }) ||
+               std::any_of(h.approaches.begin(), h.approaches.end(), [&](const sg::Hump::Approach& a) { return a.section == sec; });
+    };
+    std::vector<std::uint32_t> out;
+    for (const auto& e : impl_->field.extents)
+        if (std::any_of(e.edges.begin(), e.edges.end(), [&](const std::uint32_t edge) { return mine(in.edges[edge].section); })) out.push_back(static_cast<std::uint32_t>(e.train));
+    for (const auto& [id, signal] : impl_->awaiting) // one put there since the field was read
+        if (std::find(out.begin(), out.end(), id) == out.end() && std::any_of(h.approaches.begin(), h.approaches.end(), [&](const sg::Hump::Approach& a) { return a.signal == signal; })) out.push_back(id);
+    return out;
+}
+
+void SignallingRouteHost::tell_hump(const std::size_t hump, const std::string& text) { impl_->say(impl_->infra().humps.at(hump).station, text); }
 
 std::size_t SignallingRouteHost::switches_bound() const noexcept {
     return impl_->points_bound;

@@ -29,6 +29,7 @@ class ModHost;
 namespace openrts::server {
 
 class SignallingHost;
+class HumpTrains;
 class SignallingRouteHost;
 class SpawnPoints;
 class ExitPoints;
@@ -198,6 +199,7 @@ private:
     // build without the diagrams' library has only the class's name.
     std::shared_ptr<SignallingHost> signalling_;
     std::shared_ptr<SignallingRouteHost> signalling_route_;
+    std::shared_ptr<HumpTrains> hump_trains_; // the trains put before its humps (hump_train.hpp)
     // After game_ and route_: its trains' making reads them.
     std::unique_ptr<SpawnPoints> spawn_points_;
     std::unique_ptr<ExitPoints> exit_points_;

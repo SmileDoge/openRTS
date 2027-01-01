@@ -2,7 +2,7 @@
 # WebGPU (docs/native-signalling-implementation.md, "Modules"). Today its
 # --demo draws the plan's screens with the consoles' real windows from the
 # scenes in arm/demo, copied next to the program as arm-demo.
-add_executable(openrts_arm src/main.cpp src/demo.cpp src/server_link.cpp src/sound.cpp src/route_source.cpp)
+add_executable(openrts_arm src/main.cpp src/demo.cpp src/server_link.cpp src/local_server.cpp src/sound.cpp src/route_source.cpp)
 openrts_configure_target(openrts_arm)
 openrts_add_icon(openrts_arm)
 set_target_properties(openrts_arm PROPERTIES OUTPUT_NAME openrts-arm)

@@ -198,6 +198,17 @@ struct Workplace::Impl {
     char connect_address[96] = "127.0.0.1";
     char connect_nick[32] = "";
     char connect_password[64] = "";
+    // The hump yard's seat of the trainer: a server this program runs itself on the same route (LocalServer), its line in
+    // the simulator's place as any server's. While it loads the simulator stays.
+    std::unique_ptr<LocalServer> local;
+    std::string local_station;   // whose hump
+    double local_at = 0.0;       // when it was started (ImGui's time)
+    std::string local_error;     // why the seat is not there; its window says it
+    enum class LocalAsk { consists, train, clear };
+    std::deque<LocalAsk> local_asked; // the commands not answered yet
+    bool local_listed = false;        // the consists are read there
+    double local_list_at = 0.0;       // ... when they were asked for last
+    std::string local_train;          // the train to ask for as soon as they are
     bool picker_open = false;         // the seats' window over a seat already taken
     std::vector<char> pick_sections;  // its ДНЦ's sections ticked
     double rate_at = 0.0;             // the status line's traffic
@@ -473,6 +484,7 @@ struct Workplace::Impl {
             say(trf("%s: %s", utf8(choice.file.filename()).c_str(), loaded.error.c_str()), Tone::error);
             return;
         }
+        leave_local();
         playing.clear();
         next_input = 0;
         adopt(loaded.line);
@@ -507,6 +519,122 @@ struct Workplace::Impl {
         (void)write_file(route_file(), on_route + "\n" + seat_name);
     }
 
+    // --- A hump yard's seat of the trainer
+
+    // "hump:<station>", as --seat and rts-route.txt have it; empty: another seat.
+    [[nodiscard]] static std::string hump_seat(const std::string& seat) { return seat.starts_with("hump:") ? seat.substr(5) : std::string(); }
+    // The line's hump yards can be sat at: it is a route of a game's folder, and the program can run a server on it.
+    [[nodiscard]] bool humps_here() const { return options.local_server && !on_route.empty() && line && !line->infra->humps.empty(); }
+
+    void start_local(const std::string& name) {
+        local.reset();
+        local_asked.clear();
+        local_error.clear();
+        local_listed = false;
+        local_train.clear();
+        local_station = name;
+        local_at = ImGui::GetTime();
+        local = options.local_server(path_of(route_root), on_route);
+    }
+
+    // No seat there, and why: the simulator goes on, or comes back.
+    void fail_local(std::string why) {
+        if (on_line) disconnect();
+        remote.reset();
+        server.reset();
+        wanted.reset();
+        local.reset();
+        connect_open = false;
+        connect_error.clear();
+        local_error = std::move(why);
+    }
+
+    void tell_local(const LocalAsk what, const std::string& command) {
+        if (!local) return;
+        local_asked.push_back(what);
+        local->command(command);
+        if (what == LocalAsk::consists || !hump || !hump->trainer) return;
+        hump->trainer->waits = true;
+        hump->trainer->said.clear();
+    }
+
+    // Once a frame, before the connection's own messages.
+    void pump_local() {
+        if (!local) return;
+        const auto at = local->state();
+        if (at == LocalServer::State::failed) return fail_local(local->error());
+        if (at == LocalServer::State::loading) return;
+        if (!server && !on_line) {
+            wanted = Wanted{sg::Role::hump, local_station, {}};
+            connect(ServerAsk{local->address(), connect_nick[0] != 0 ? connect_nick : tr("DSPG"), {}}, false);
+        }
+        for (auto& answer : local->take_answers()) {
+            if (local_asked.empty()) break;
+            const auto what = local_asked.front();
+            local_asked.pop_front();
+            if (!hump || !hump->trainer) continue;
+            auto& t = *hump->trainer;
+            if (what != LocalAsk::consists) {
+                t.said = std::move(answer);
+                t.waits = std::any_of(local_asked.begin(), local_asked.end(), [](const LocalAsk ask) { return ask != LocalAsk::consists; });
+                continue;
+            }
+            local_listed = answer != tr("the consists are still being read");
+            std::istringstream names(answer);
+            for (std::string name; std::getline(names, name);)
+                if (name.starts_with("  ")) t.consists.push_back(name.substr(2));
+            if (local_listed && !local_train.empty()) tell_local(LocalAsk::train, std::exchange(local_train, {}));
+        }
+        if (!hump || !hump->trainer || local_listed || ImGui::GetTime() - local_list_at < 0.5) return;
+        local_list_at = ImGui::GetTime();
+        if (std::find(local_asked.begin(), local_asked.end(), LocalAsk::consists) == local_asked.end()) tell_local(LocalAsk::consists, "signalling hump consists");
+    }
+
+    // The hump's console on that server: it puts the trains there too.
+    void give_trainer() {
+        if (!local || !hump) return;
+        hump->trainer.emplace();
+        local_listed = false;
+        hump->trainer->put = [this](const std::string& track, const std::string& consist) {
+            std::string command = "signalling hump train \"" + local_station + "\" \"" + track + "\"" + (consist.empty() ? std::string() : " \"" + consist + "\"");
+            if (local_listed) return tell_local(LocalAsk::train, command);
+            local_train = std::move(command);
+            hump->trainer->said = tr("the consists are still being read: the train comes as soon as they are");
+            hump->trainer->waits = true;
+        };
+        hump->trainer->clear = [this] { tell_local(LocalAsk::clear, "signalling hump clear \"" + local_station + "\""); };
+    }
+
+    // «Горка станции …»: its server loads the route, or why there is none.
+    void local_window() {
+        const bool loading = local && !(on_line && client);
+        if (!loading && local_error.empty()) return;
+        bool open = true;
+        ImGui::SetNextWindowPos(work_centre(), ImGuiCond_Appearing, {0.5f, 0.5f});
+        ImGui::SetNextWindowSize({460.0f, 0.0f}, ImGuiCond_Always);
+        if (begin_floating((trf("Hump yard of %s", local_station.c_str()) + "###local_hump").c_str(), &open, ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse)) {
+            const float half = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) / 2.0f;
+            if (loading) {
+                ImGui::ProgressBar(-static_cast<float>(ImGui::GetTime()), {-FLT_MIN, 0.0f}, "");
+                ui::wrapped_text(trf("The server of the hump loads the route: %d s", static_cast<int>(ImGui::GetTime() - local_at)).c_str());
+                if (ImGui::Button(tr("Cancel (the hump's seat)"), {-FLT_MIN, 0.0f})) open = false;
+            } else {
+                banner(Tone::error, nullptr, local_error);
+                if (ImGui::Button(tr("Start again (the hump's server)"), {half, 0.0f})) {
+                    ImGui::End();
+                    start_local(std::string(local_station));
+                    return;
+                }
+                ImGui::SameLine();
+                if (ImGui::Button(tr("Close"), {half, 0.0f})) open = false;
+            }
+        }
+        ImGui::End();
+        if (open) return;
+        local_error.clear();
+        if (local) fail_local({});
+    }
+
     // The route's line with the person at one of its stations: the one asked for, else the first.
     // ... and with the route's timetable: its file in the layouts' folder (made where there is none), the
     // line's running times, the scenario that runs its trains (dispatch/timetable_desk.hpp).
@@ -515,7 +643,8 @@ struct Workplace::Impl {
         auto own = std::make_shared<sim::Line>(*built);
         const auto& in = *own->infra;
         if (in.stations.empty()) return own;
-        const auto asked = in.station(seat);
+        const auto yard = hump_seat(seat); // its own seat is a server's: the simulator has the station's ДСП
+        const auto asked = in.station(yard.empty() ? seat : yard);
         own->scenario.controls.push_back({asked != sg::StationId::none ? in.at(asked).name : in.stations.front().name, sg::Control::dsp, sim::player_user});
         route_base = built;
         route_base_seat = seat;
@@ -557,10 +686,12 @@ struct Workplace::Impl {
             if (!done.line.ok()) {
                 route_error = done.line.error;
                 route_open = true;
-            } else if (simulator && !on_line) { // (a server's line taken meanwhile: the route is dropped)
-                // The seat: the station named before, when the route has it; else its first.
+            } else if ((simulator && !on_line) || local) { // (a server's line taken meanwhile: the route is dropped)
+                // The seat: the station or the hump named before, when the route has it; else its first.
                 const auto& in = *done.line.line->infra;
-                if (in.station(route_seat) == sg::StationId::none) std::snprintf(route_seat, sizeof route_seat, "%s", in.stations.empty() ? "" : in.stations.front().name.c_str());
+                const auto yard = hump_seat(route_seat);
+                const auto named = in.station(yard.empty() ? std::string(route_seat) : yard);
+                if (named == sg::StationId::none || (!yard.empty() && !(options.local_server && in.hump_of(named)))) std::snprintf(route_seat, sizeof route_seat, "%s", in.stations.empty() ? "" : in.stations.front().name.c_str());
                 route_built = std::move(done);
                 route_built_name = route_asked;
                 if (route_auto) {
@@ -608,21 +739,32 @@ struct Workplace::Impl {
             const bool built = route_built && route_built_name == route_name && !busy;
             if (built) {
                 banner(Tone::ok, nullptr, route_built->note);
-                ImGui::TextUnformatted(tr("Your seat: the DSP of which station (it can be changed later in «Тренажёр» → «Моё место»)"));
-                const auto& stations = route_built->line.line->infra->stations;
+                ImGui::TextUnformatted(tr("Your seat (it can be changed later in «Тренажёр» → «Моё место»)"));
+                const auto& in = *route_built->line.line->infra;
+                const auto& stations = in.stations;
+                const std::size_t humps = options.local_server ? in.humps.size() : 0;
                 const float row = ImGui::GetTextLineHeightWithSpacing();
-                const float rows = static_cast<float>(std::min<std::size_t>(stations.size(), 8));
+                const float rows = static_cast<float>(std::min<std::size_t>(stations.size() + humps, 9));
                 if (ImGui::BeginChild("##seats", {0.0f, rows * row + ImGui::GetStyle().WindowPadding.y * 2.0f}, ImGuiChildFlags_Borders)) {
+                    for (std::size_t i = 0; i < humps; ++i) {
+                        const auto& name = in.at(in.humps[i].station).name;
+                        if (ImGui::Selectable(trf("Hump yard of %s", name.c_str()).c_str(), hump_seat(route_seat) == name)) std::snprintf(route_seat, sizeof route_seat, "hump:%s", name.c_str());
+                    }
                     for (const auto& s : stations)
-                        if (ImGui::Selectable(s.name.c_str(), s.name == route_seat)) std::snprintf(route_seat, sizeof route_seat, "%s", s.name.c_str());
+                        if (ImGui::Selectable(trf("DSP of %s", s.name.c_str()).c_str(), s.name == route_seat)) std::snprintf(route_seat, sizeof route_seat, "%s", s.name.c_str());
                 }
                 ImGui::EndChild();
             }
-            const float half = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) / 2.0f;
+            const float all = ImGui::GetContentRegionAvail().x, half = (all - ImGui::GetStyle().ItemSpacing.x) / 2.0f;
             bool started = false;
+            float first = half; // wider for a station's long name
             if (built) {
                 ImGui::BeginDisabled(route_seat[0] == 0);
-                if (ImGui::Button(trf("Start: the DSP of %s", route_seat).c_str(), {half, 0.0f})) started = true;
+                const auto yard = hump_seat(route_seat);
+                const auto text = yard.empty() ? trf("Start: the DSP of %s", route_seat) : trf("Start: the DSPG of %s", yard.c_str());
+                const float close = ImGui::CalcTextSize(tr("Close")).x + 2 * ImGui::GetStyle().FramePadding.x;
+                first = std::clamp(ImGui::CalcTextSize(text.c_str()).x + 2 * ImGui::GetStyle().FramePadding.x, half, std::max(half, all - ImGui::GetStyle().ItemSpacing.x - close));
+                if (ImGui::Button(text.c_str(), {first, 0.0f})) started = true;
                 ImGui::EndDisabled();
             } else {
                 ImGui::BeginDisabled(busy || route_root[0] == 0 || route_name[0] == 0);
@@ -630,7 +772,7 @@ struct Workplace::Impl {
                 ImGui::EndDisabled();
             }
             ImGui::SameLine();
-            if (ImGui::Button(tr("Close"), {half, 0.0f})) open = false;
+            if (ImGui::Button(tr("Close"), {-FLT_MIN, 0.0f})) open = false;
             if (started) {
                 ImGui::End();
                 start_route();
@@ -647,7 +789,16 @@ struct Workplace::Impl {
         const auto built = std::move(*route_built);
         route_built.reset();
         route_open = false;
+        leave_local();
         take_route(built.line.line, built.note, route_seat);
+        if (const auto yard = hump_seat(route_seat); !yard.empty()) start_local(yard);
+    }
+
+    // The trainer's simulator again before something is started on it.
+    void leave_local() {
+        if (local && on_line) disconnect();
+        else if (local) fail_local({});
+        local_error.clear();
     }
 
     // The line a recording or a snapshot was made on: this one, or another of the trainer's
@@ -823,8 +974,9 @@ struct Workplace::Impl {
         if (!nick.empty()) std::snprintf(connect_nick, sizeof connect_nick, "%s", nick.c_str());
     }
 
-    void connect(ServerAsk ask) {
-        if (!options.layouts.empty()) {
+    // `keep`: the address and the name are there again at the next start.
+    void connect(ServerAsk ask, const bool keep = true) {
+        if (keep && !options.layouts.empty()) {
             std::error_code ec;
             fs::create_directories(options.layouts, ec);
             std::string kept = ask.address;
@@ -846,6 +998,8 @@ struct Workplace::Impl {
         drop_windows();
         remote.reset();
         server.reset();
+        const bool own = local != nullptr;
+        local.reset();
         on_line = false;
         wanted.reset();
         picker_open = false;
@@ -864,7 +1018,7 @@ struct Workplace::Impl {
         paused = false;
         speed = 1;
         start(std::make_unique<sim::Simulator>(line, line->scenario));
-        say(tr("Disconnected from the server: the simulator of this program runs again"), Tone::ok);
+        say(own ? tr("The simulator runs again, its scenario from the start") : tr("Disconnected from the server: the simulator of this program runs again"), Tone::ok);
     }
 
     void ask_seat(const sg::Role r, const sg::StationId s, std::vector<std::string> sections) {
@@ -898,6 +1052,8 @@ struct Workplace::Impl {
         station = role != sg::Role::dnc ? on->hello().station : sg::StationId::none;
         make_windows(*on, role);
         picker_open = false;
+        give_trainer();
+        if (local && hump && !options.layouts.empty()) (void)write_file(route_file(), on_route + "\nhump:" + local_station); // opened again at the next start
     }
 
     // Once a frame, before the consoles' own pump.
@@ -905,6 +1061,7 @@ struct Workplace::Impl {
         if (!server) return;
         const auto link = server->state();
         const auto give_up = [&](std::string why) {
+            if (local) return fail_local(std::move(why));
             connect_error = std::move(why);
             remote.reset();
             server.reset();
@@ -954,6 +1111,12 @@ struct Workplace::Impl {
             }
         }
         if (remote->serial() != remote_serial) remote_seated();
+        if (local) {
+            // Nobody else is there: a seat refused or a connection broken is the end of it.
+            if (!client && !wanted_note.empty()) return fail_local(std::exchange(wanted_note, {}));
+            if (!client && !remote->seat_refusal().empty()) return fail_local(std::string(remote->seat_refusal()));
+            if (link != ServerConnection::State::up) return fail_local(server->error());
+        }
         if (auto saved = remote->take_saved()) {
             std::error_code ec;
             fs::create_directories(records, ec);
@@ -983,6 +1146,7 @@ struct Workplace::Impl {
 
     // «Подключение к серверу»: the form, the connection's state, what went wrong.
     void connect_window() {
+        if (local) return; // that one has a window of its own (local_window)
         const bool busy = server && (!on_line || !remote || remote->line() == nullptr) && server->state() != ServerConnection::State::lost;
         const bool lost = on_line && server && remote && server->state() == ServerConnection::State::lost;
         if (lost || (on_line && !server)) connect_open = true;
@@ -1035,7 +1199,7 @@ struct Workplace::Impl {
 
     // «Место на линии»: the seats of a server's line, who sits where.
     void seat_picker() {
-        if (!on_line || !remote || !server || remote->line() == nullptr) return;
+        if (local || !on_line || !remote || !server || remote->line() == nullptr) return;
         const bool must = client == nullptr; // no seat yet: the window stays
         if (!must && !picker_open) return;
         const auto& in = infra();
@@ -1356,6 +1520,8 @@ struct Workplace::Impl {
                 route_auto = !pick;
                 ask_route();
             }
+        } else if (what == "front") {
+            front = {"###" + rest}; // front:sim: the window «Тренажёр»
         } else if (what == "ring") {
             if (session && simulator) session->ring_from(rest == "dnc" ? sg::StationId::none : in.station(rest));
             selector_open = true;
@@ -1411,6 +1577,7 @@ struct Workplace::Impl {
         } else if (what == "seat") {
             // After this frame's windows, as the window's own list does it: the seat left keeps its layout whole.
             if (rest == "dnc") seat_asked = {sg::Role::dnc, sg::StationId::none};
+            else if (const auto yard = in.station(hump_seat(rest)); yard != sg::StationId::none) seat_asked = {sg::Role::hump, yard};
             else if (const auto id = in.station(rest); id != sg::StationId::none) seat_asked = {sg::Role::dsp, id};
         } else if (what == "menu") {
             show_file_menu = rest == "file"; // a capture of the «Файл» menu
@@ -1474,7 +1641,19 @@ struct Workplace::Impl {
     }
 
     void change_seat(const sg::Role r, const sg::StationId s) {
+        if (local && !(r == sg::Role::hump && on_line)) {
+            // From the hump's server back to the simulator, and to the seat there.
+            const auto name = r != sg::Role::dnc && s != sg::StationId::none ? infra().at(s).name : std::string();
+            leave_local();
+            if (const auto id = infra().station(name); r == sg::Role::dnc || id != sg::StationId::none) change_seat(r, id);
+            return;
+        }
+        if (r == sg::Role::hump && simulator) {
+            if (humps_here() && infra().hump_of(s)) start_local(infra().at(s).name);
+            return;
+        }
         if (!simulator) {
+            if (local) local_station = infra().at(s).name;
             ask_seat(r, s, {});
             return;
         }
@@ -1674,7 +1853,7 @@ struct Workplace::Impl {
                 say(tr("The scenario is started anew"), Tone::ok);
             }
             // The trainer's other lines: the one chosen starts its own scenario.
-            if (!embedded && lines.size() > 1 && ImGui::BeginMenu(tr("Training line"), simulator != nullptr)) {
+            if (!embedded && lines.size() > 1 && ImGui::BeginMenu(tr("Training line"), simulator || local)) {
                 const LineChoice* asked = nullptr;
                 for (const auto& choice : lines) {
                     const bool current = local_line && utf8(choice.file.stem()) == local_line->file;
@@ -1684,7 +1863,7 @@ struct Workplace::Impl {
                 if (asked) choose_line(*asked);
             }
             // A real route of the game in place of them.
-            if (!embedded && options.routes.open && ImGui::MenuItem(tr("A route of RTS..."), nullptr, false, simulator != nullptr)) route_open = true;
+            if (!embedded && options.routes.open && ImGui::MenuItem(tr("A route of RTS..."), nullptr, false, simulator || local)) route_open = true;
             if (!embedded) ImGui::Separator();
             if (ImGui::MenuItem(tr("Save a recording"), nullptr, false, simulator || client)) save(false);
             if (ImGui::MenuItem(tr("Save a snapshot"), nullptr, false, simulator || client)) save(true);
@@ -1696,9 +1875,9 @@ struct Workplace::Impl {
                 if (ImGui::MenuItem(tr("A seat on the line..."), nullptr, false, on_line && client)) picker_open = true;
                 ImGui::Separator();
             } else if (net_menu || on_line) {
-                if (ImGui::MenuItem(tr("Connect to a server..."), nullptr, false, !on_line)) connect_open = true;
-                if (ImGui::MenuItem(tr("A seat on the line..."), nullptr, false, on_line && client)) picker_open = true;
-                if (ImGui::MenuItem(tr("Disconnect: back to the simulator"), nullptr, false, on_line)) leave_asked = true;
+                if (ImGui::MenuItem(tr("Connect to a server..."), nullptr, false, !on_line && !local)) connect_open = true;
+                if (ImGui::MenuItem(tr("A seat on the line..."), nullptr, false, on_line && client && !local)) picker_open = true;
+                if (ImGui::MenuItem(local ? tr("Leave the hump: back to the simulator") : tr("Disconnect: back to the simulator"), nullptr, false, on_line)) leave_asked = true;
                 ImGui::Separator();
             }
             // The game's window: closed, the seat on the line stays this console's.
@@ -1815,7 +1994,7 @@ struct Workplace::Impl {
             if (ImGui::MenuItem(tr("Symbols"))) legend_open = true;
             ImGui::EndMenu();
         }
-        const std::string right = !line ? std::string() : on_line && server ? trf("server %s · %s", server->address().c_str(), line->name.c_str()) : trf("simulator · %s", line->name.c_str());
+        const std::string right = !line ? std::string() : on_line && server && !local ? trf("server %s · %s", server->address().c_str(), line->name.c_str()) : trf("simulator · %s", line->name.c_str());
         const float w = ImGui::CalcTextSize(right.c_str()).x;
         // Only where it does not run over the menus (a narrow window of the game).
         if (const float at = ImGui::GetWindowWidth() - w - ImGui::GetStyle().WindowPadding.x - 4.0f; at > ImGui::GetCursorPosX() + 8.0f) {
@@ -1949,7 +2128,7 @@ struct Workplace::Impl {
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted(tr("My seat:"));
         ImGui::SameLine();
-        if (!own) {
+        if (!own && !local) {
             if (role == sg::Role::dnc && on_line && remote) {
                 std::string sections;
                 for (const auto& section : remote->seat().sections) sections += (sections.empty() ? "" : ", ") + section;
@@ -1958,16 +2137,23 @@ struct Workplace::Impl {
             ImGui::TextUnformatted(mine.c_str());
             if (ImGui::Button(tr("A seat on the line..."), {ImGui::GetContentRegionAvail().x, 0.0f})) picker_open = true;
         } else if (ImGui::SetNextItemWidth(-FLT_MIN); ImGui::BeginCombo("##seat", mine.c_str())) {
+            for (std::size_t i = 0; humps_here() && i < in.humps.size(); ++i) {
+                const auto id = in.humps[i].station;
+                const bool chosen = role == sg::Role::hump && own_station == id;
+                if (ImGui::Selectable(trf("DSPG of %s", in.at(id).name.c_str()).c_str(), chosen) && !chosen) seat_asked = {sg::Role::hump, id};
+            }
             for (std::size_t i = 0; i < in.stations.size(); ++i) {
                 const bool chosen = role == sg::Role::dsp && ix(station) == i;
                 if (ImGui::Selectable(trf("DSP of %s", in.stations[i].name.c_str()).c_str(), chosen) && !chosen) {
-                    change_seat(sg::Role::dsp, static_cast<sg::StationId>(i));
+                    if (local) seat_asked = {sg::Role::dsp, static_cast<sg::StationId>(i)}; // after the frame's windows: its line goes
+                    else change_seat(sg::Role::dsp, static_cast<sg::StationId>(i));
                     ImGui::EndCombo();
                     return;
                 }
             }
             if (ImGui::Selectable(tr("DNC of the section"), role == sg::Role::dnc) && role != sg::Role::dnc) {
-                change_seat(sg::Role::dnc, sg::StationId::none);
+                if (local) seat_asked = {sg::Role::dnc, sg::StationId::none};
+                else change_seat(sg::Role::dnc, sg::StationId::none);
                 ImGui::EndCombo();
                 return;
             }
@@ -2696,7 +2882,7 @@ struct Workplace::Impl {
 
     void sim_window(const double time) {
         const bool real = real_line() && on_line && remote;
-        if (!ImGui::Begin((std::string(real ? tr("The line (a window)") : tr("Simulator")) + "###sim").c_str())) {
+        if (!ImGui::Begin((std::string(real && !local ? tr("The line (a window)") : tr("Simulator")) + "###sim").c_str())) {
             ImGui::End();
             return;
         }
@@ -2719,10 +2905,11 @@ struct Workplace::Impl {
             ImGui::PushStyleColor(ImGuiCol_Text, paused ? dispatch::tone_colour(Tone::warn) : ImGui::GetColorU32(ImGuiCol_Text));
             ui::wrapped_text(server_time_text().c_str());
             ImGui::PopStyleColor();
-            ui::wrapped_hint(tr("The time is the server's game time: no console runs it."));
+            if (!local) ui::wrapped_hint(tr("The time is the server's game time: no console runs it."));
+            if (local && part("seats", tr("Seats: who holds what"), true)) seats_part(); // the way to another seat of the trainer
             if (part("trains", tr("Trains"), true)) real_trains_part();
             if (part("faults", tr("Faults"), true)) real_faults_part();
-            if (part("seats", tr("Seats: who holds what"), true)) seats_part();
+            if (!local && part("seats", tr("Seats: who holds what"), true)) seats_part();
             if (part("files", tr("Snapshot (a part)"), false)) files_part(time);
             ImGui::End();
             return;
@@ -2846,6 +3033,7 @@ struct Workplace::Impl {
 
     void update(const double time, const double dt, const bool still) {
         // A server's line: what came by the wire, the seat given or taken back.
+        pump_local();
         pump_server(time);
         // The time.
         const auto& io = ImGui::GetIO();
@@ -2864,7 +3052,7 @@ struct Workplace::Impl {
         }
         // A capture's script: one step a frame, once the windows have settled
         // (with a server asked for: once the seat's state has come from it).
-        const bool script_ready = server || on_line ? !simulator && client && client->mirror.valid : true;
+        const bool script_ready = local || server || on_line ? !simulator && client && client->mirror.valid : true;
         if (script_wait > 0) {
             --script_wait;
         } else if (frames >= 6 && script_at < script.size() && script[script_at].starts_with("case.") && cases.busy()) {
@@ -3050,7 +3238,7 @@ struct Workplace::Impl {
         if (radio)
             if (const auto ringing = radio->ringing(time); !ringing.empty()) status.push_back({ringing, Tone::info, false});
         if (!playing.empty()) status.push_back({tr("A recording is being played"), Tone::info, false});
-        if (server) {
+        if (server && !local) {
             const auto link = server->state();
             std::string text = trf("Server %s", server->address().c_str());
             if (link == ServerConnection::State::connecting) text += std::string(" · ") + tr("connecting...");
@@ -3109,6 +3297,7 @@ struct Workplace::Impl {
             const auto before = windows_serial;
             seat_picker();
             if (windows_serial == before && !embedded) connect_window();
+            if (windows_serial == before) local_window();
             help_window();
             if (windows_serial == before) case_windows(time, still);
             return open;
@@ -3181,6 +3370,7 @@ struct Workplace::Impl {
         if (!embedded) connect_window();
         if (windows_serial == before && !embedded) route_window();
         if (windows_serial == before) seat_picker();
+        if (windows_serial == before) local_window();
         if (windows_serial == before) {
             if (auto* d = diagram_desk()) {
                 d->can_report = takes_cases();
@@ -3197,8 +3387,8 @@ struct Workplace::Impl {
             dispatch::switch_legend_window(line->stations[role != sg::Role::dnc ? ix(station) : 0].layout, fonts, time, still);
             if (key_pressed(ImGuiKey_Escape)) legend_open = false;
         }
-        // The tabs in front, once the windows have been docked (the frame after they first appear).
-        if (laid_out_at >= 0 && frames == laid_out_at + 1) {
+        // The tabs in front, once the windows have been docked (the frame after they first appear); «Вид» → ГИД any time.
+        if (laid_out_at >= 0 ? frames == laid_out_at + 1 : !front.empty() && !relayout) {
             for (const auto& name : front) select_tab(name.c_str());
             if (!front.empty()) ImGui::SetWindowFocus(front.back().c_str());
             front.clear();
@@ -3291,6 +3481,7 @@ std::unique_ptr<Workplace> Workplace::open(const WorkplaceOptions& options, cons
                 if (utf8(choice.file.stem()) == *last && choice.file != options.line) loaded = sim::load_line(choice.file);
     // A real route asked for: built here, before the window has anything to show.
     std::string route_note, route_failed;
+    std::string hump_station = options.connect.empty() ? Impl::hump_seat(options.seat) : std::string(); // the ДСПГ's seat asked of this program's own server
     // Or the route that was open last, with the seat taken there (the game's folder moved away: the
     // program's own line, and a word why).
     if (options.line_default && !options.layouts.empty() && options.route.empty() && options.routes.open && options.play.empty() && options.connect.empty())
@@ -3304,6 +3495,7 @@ std::unique_ptr<Workplace> Workplace::open(const WorkplaceOptions& options, cons
                     loaded.line = impl->seated(built.line, seat_dnc || !options.seat.empty() ? (seat_dnc ? std::string() : options.seat) : seat_name);
                     loaded.error.clear();
                     impl->on_route = name;
+                    if (options.seat.empty()) hump_station = Impl::hump_seat(seat_name);
                 } else {
                     route_failed = built.error;
                     route_note.clear();
@@ -3353,8 +3545,11 @@ std::unique_ptr<Workplace> Workplace::open(const WorkplaceOptions& options, cons
         impl->role = sg::Role::dnc;
     } else if (options.seat.starts_with("hump:")) {
         if (options.connect.empty()) {
-            error = tr("a hump yard's seat is only on a server's line");
-            return nullptr;
+            const auto id = in.station(hump_station);
+            if (impl->on_route.empty() || !options.local_server) error = tr("a hump yard's seat is only on a route of RTS (--route) or on a server's line");
+            else if (id == sg::StationId::none) error = trf("no station «%s» on the line", hump_station.c_str());
+            else if (!in.hump_of(id)) error = trf("station %s has no hump", hump_station.c_str());
+            if (!error.empty()) return nullptr;
         }
     } else if (!options.seat.empty()) {
         const auto id = in.station(options.seat);
@@ -3416,6 +3611,7 @@ std::unique_ptr<Workplace> Workplace::open(const WorkplaceOptions& options, cons
     if (!route_failed.empty()) impl->say(route_failed, Tone::error);
     impl->read_server_form();
     impl->net_menu = !options.trainer_only || !options.connect.empty();
+    if (const auto id = in.station(hump_station); id != sg::StationId::none && impl->humps_here() && in.hump_of(id)) impl->start_local(hump_station);
     if (!options.connect.empty()) {
         want_seat();
         std::snprintf(impl->connect_address, sizeof impl->connect_address, "%s", options.connect.c_str());
@@ -3436,6 +3632,8 @@ bool Workplace::takes_escape() const { return has_keyboard() && (impl_->legend_o
 
 bool Workplace::script_done() const { return impl_->script_at >= impl_->script.size() && impl_->script_wait == 0; }
 
+bool Workplace::preparing() const { return impl_->local && !(impl_->on_line && impl_->client); }
+
 int Workplace::settle_frames() const { return 12 + static_cast<int>(impl_->script.size()) * 2; }
 
 std::string Workplace::title() const {
@@ -3445,7 +3643,9 @@ std::string Workplace::title() const {
     const auto& in = impl_->infra();
     if (impl_->on_line) {
         if (!impl_->client) return trf("openRTS · АРМ, server: %s", impl_->line->name.c_str());
-        if (impl_->role == sg::Role::hump) return trf("openRTS · АРМ ДСПГ, server: %s", in.at(impl_->client->hello().station).name.c_str());
+        if (impl_->role == sg::Role::hump)
+            return impl_->local ? trf("openRTS · АРМ ДСПГ, simulator: %s", in.at(impl_->client->hello().station).name.c_str())
+                                : trf("openRTS · АРМ ДСПГ, server: %s", in.at(impl_->client->hello().station).name.c_str());
         return impl_->role == sg::Role::dnc ? trf("openRTS · АРМ ДНЦ, server: %s", impl_->line->name.c_str())
                                             : trf("openRTS · АРМ ДСП, server: %s", in.at(impl_->client->hello().station).name.c_str());
     }

@@ -164,6 +164,24 @@ public:
     };
     [[nodiscard]] std::optional<MapSwitch> map_switch(std::uint32_t node) const;
     [[nodiscard]] std::string map_throw(std::uint32_t node, bool minus);
+    // A hump's station as the console's words name it, its place in Infrastructure::humps; nothing: no such station, no hump there.
+    [[nodiscard]] std::optional<std::size_t> hump_of(const std::string& station) const;
+    // Where a train stands to be pushed from an approach track (server/hump_train.hpp): its front short of the crest and
+    // of the hump signal, looking at them, and the track's room from there back, m. Nothing and `why`: it is taken.
+    struct HumpStand {
+        std::uint32_t node = 0;
+        double offset = 0.0;
+        bool forward = true;
+        double room = 0.0;
+    };
+    [[nodiscard]] std::optional<HumpStand> hump_stand(std::size_t hump, std::size_t approach, std::string& why) const;
+    // A train the server drives (TRAFFIC), put there, stands till that approach's signal is lit: by itself it would
+    // draw up to the signal, over the crest.
+    void await_hump(std::uint32_t train, std::size_t hump, std::size_t approach);
+    // The trains on a hump, its tracks and its approach tracks.
+    [[nodiscard]] std::vector<std::uint32_t> hump_trains(std::size_t hump) const;
+    // A line of the station's in the journal.
+    void tell_hump(std::size_t hump, const std::string& text);
     // A console that is not of the game's network (the tests'): `out` gets what the server sends
     // it, console_says is what it sends. While it is attached it counts as connected; detached,
     // its seat waits for it as any lost console's does.

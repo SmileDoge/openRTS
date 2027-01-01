@@ -1829,6 +1829,36 @@ program, the retarders and the list go inside the message 79 (`HumpAsk`,
 (`speeds`, `by_hand`, `went`, `back`, `fouls`; `give_back`, `manual`, `off`) are
 left out while there is nothing to say; an older console or server skips them.
 
+**A hump in the trainer** (a dispatcher among the testers, 2027-01-01). The humping
+is the server's physics, and there is no second one: for a hump's seat the АРМ
+starts an `openrts-server.exe` of its own, connects to it as to any other and
+stops it at the end (`arm/src/local_server.cpp`; `dispatch` knows only the
+interface `dispatch::LocalServer` and asks the program for it,
+`WorkplaceOptions::local_server`).
+- *The seat.* «Файл» → «Маршрут RTS…»: the list has «Горка станции …» beside the
+  stations' ДСП, where a station has a hump (`Infrastructure::hump_of`); so has
+  «Тренажёр» → «Моё место» of an open route, and back. `openrts-arm --route <name>
+  --seat hump:<station>` without `--connect` is the same.
+- *The server* is the one beside the program (in a build's tree, its own build's).
+  It has no window, listens on 127.0.0.1 only (`--local`) at a port the system
+  gives, and takes its commands through a pipe (`--piped`, `server.md`). Its files
+  are in `arm/local-server` of the user's openRTS folder, `local-server-2` for a
+  second АРМ at once; a server the person runs has other files and is not
+  touched. It closes when its input does, and it is in a job with
+  `KILL_ON_JOB_CLOSE`: an АРМ that crashed or was killed takes it along.
+  While it loads there is a window with «Отмена»; what it failed on is told in
+  its words.
+- *The train.* The part «Тренажёр» of «Роспуск», only here: the approach track,
+  the consist, «Поставить состав», «Убрать всё». They are the server's commands
+  `signalling hump train` and `signalling hump clear` (`server/src/hump_train.cpp`),
+  of use on any server. The place is the interlocking's: back from the hump
+  signal over the free sections to the first switch
+  (`SignallingRouteHost::hump_stand`), the first car 30 m short of the signal. With
+  no consist named the cars are from the installation: the freight consists' own,
+  at most 30, in runs of one to five alike, loaded and empty. The locomotive is a
+  diesel of 50 t and 400 kW at least, the weakest that will push the train. It is a
+  TRAFFIC train that waits for the hump signal.
+
 Checks: `openrts.signalling_hump` (a made-up yard), `openrts.dispatch_hump`
 (its diagram, the list), `openrts.dispatch_hump_sheets` (both sheets with
 made-up cars, the PDF, the printer's way on a picture), and with a game folder
@@ -1836,7 +1866,11 @@ made-up cars, the PDF, the printer's way on a picture), and with a game folder
 every cut on its own track, then cuts braked by the automation, onto free tracks
 and to standing cars (with `table "3x24:28 1x92:36" first=23 stand=36:5x24@300`
 in the end the test prints each cut's speeds, its place and the time between the
-cuts).
+cuts). The trainer's: `openrts.signalling_hump_train` (the cars and the locomotive
+chosen from made-up ones), `openrts.arm_local_server` (the pipe, a server that
+does not come up), and with a game folder `openrts.content.signalling_hump_train`
+(trains put before a real hump and taken off) and `openrts.content.arm_local_server`
+(two such servers at once).
 
 ### The diagram
 
@@ -6561,7 +6595,8 @@ and the login are what remains of this stage.
     the command line; «Тренажёр» → «Моё место» changes it), the other
     stations are the automation's. The trainer's own trains run on it too: «Тренажёр» →
     «Поезда» puts one at an end of the line or on the chosen section, and
-    it goes by the signals.
+    it goes by the signals. A hump yard's seat runs a server of the
+    program's own ("A hump in the trainer").
   - **How long it takes.** Kuban on the testers' build: 2.2 s from the
     click to the diagram (the files' index and the track database 1.3 s,
     the stations 0.5 s, the diagrams 0.3 s, the routes and the consoles'

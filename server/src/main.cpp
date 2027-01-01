@@ -66,8 +66,13 @@ constexpr const char* usage =
     "                      [--native-modules] [--native-module <sha256>]...\n"
     "                      [--signalling-line <file>] [--signalling-no-trainer] [--signalling-route]\n"
     "                      [--signalling-compare] [--signalling-lights openrts|map]\n"
+    "                      [--local] [--piped]\n"
     "  without --no-window (or --run) the server's window opens: its start form, then its map console;\n"
     "  --no-window runs it at the console (--route needed)\n"
+    "  --local     listens on this computer alone (127.0.0.1: no game or console from another one comes in);\n"
+    "              with --port 0 on any free port\n"
+    "  --piped     run by another program (openrts-arm) without a window: \"port: <n>\" printed once it is up, each\n"
+    "              command of the input answered between the lines \"> <command>\" and \"<\", the end of the input stops it\n"
     "  --data      where the server keeps its files (openRTS's user data folder by default)\n"
     "  --dispatcher-password  the dispatcher's console from another computer logs in with it\n"
     "              (none: only from this one)\n"
@@ -272,6 +277,7 @@ int main(int argc, char** argv) {
     bool signalling_route = false;  // --signalling-route
     bool signalling_compare = false; // --signalling-compare
     bool signalling_lights = true;   // --signalling-lights openrts|map
+    bool local = false, piped = false; // --local, --piped
     for (std::size_t i = 0; i < args.size(); ++i) {
         const auto& a = args[i];
         const bool has_value = i + 1 < args.size();
@@ -377,6 +383,10 @@ int main(int argc, char** argv) {
             run_for = std::stod(args[++i]);
         } else if (a == "--command" && has_value) {
             commands.push_back(args[++i]);
+        } else if (a == "--local") {
+            local = true;
+        } else if (a == "--piped") {
+            piped = no_window = true;
         } else if (a == "--no-window") {
             no_window = true;
         } else if (a == "--capture" && has_value) {
@@ -425,6 +435,7 @@ int main(int argc, char** argv) {
                                      .native_modules = native_modules, .native_files = native_files,
                                      .signalling_line = signalling_line, .signalling_trainer = signalling_trainer,
                                      .signalling_route = signalling_route, .signalling_compare = signalling_compare};
+    settings.local = local;
     settings.proxy_protocol = proxy_protocol;
     settings.signalling_lights = signalling_lights;
     // The journal from the first line on, and the crash report into it
@@ -462,18 +473,20 @@ int main(int argc, char** argv) {
         server::server_log(tr("error: ") + error);
         return 1;
     }
-    std::cout << tr("type \"help\" for the dispatcher's commands") << std::endl;
+    if (piped) std::cout << "port: " << session->port() << std::endl; // not translated: a program reads it
+    else std::cout << tr("type \"help\" for the dispatcher's commands") << std::endl;
 
     std::signal(SIGINT, on_signal);
     std::mutex lines_mutex;
     std::vector<std::string> typed_lines(commands.begin(), commands.end());
     // The console: lines typed at the server. Detached: std::getline blocks.
-    std::thread([&lines_mutex, &typed_lines] {
+    std::thread([&lines_mutex, &typed_lines, piped] {
         std::string line;
         while (read_line(line)) {
             std::lock_guard lock(lines_mutex);
             typed_lines.push_back(line);
         }
+        if (piped) stop_requested = true; // the program that runs it has gone
     }).detach();
 
     const auto start = std::chrono::steady_clock::now();
@@ -489,10 +502,12 @@ int main(int argc, char** argv) {
         for (const auto& line : typed) {
             server::server_log("> " + line);
             const auto answer = session->command(line, quit);
+            if (piped) std::cout << "> " << line << '\n';
             if (!answer.empty()) {
                 std::cout << answer << (answer.back() == '\n' ? "" : "\n") << std::flush;
                 server::server_log(answer);
             }
+            if (piped) std::cout << '<' << std::endl;
         }
         session->step(now);
         for (const auto& line : session->game().take_log()) std::cout << stamp() << ' ' << line << std::endl;

@@ -9,6 +9,7 @@
 
 #include "hump_look.hpp"
 
+#include <openrts/core/virtual_path.hpp>
 #include <openrts/ui/layout.hpp>
 #include <openrts/ui/text.hpp>
 
@@ -457,6 +458,13 @@ void HumpDesk::perform(const std::string& action) {
             track_texts_.clear();
             send_list();
         }
+    } else if (verb == "hump.trainer") {
+        if (!trainer) return;
+        for (std::size_t i = 0; i < hump_.approaches.size(); ++i)
+            if (hump_.approaches[i].track == word(2)) trainer_track_ = i;
+        if (part.size() > 3) trainer_consist_ = action.substr(verb.size() + word(1).size() + word(2).size() + 3);
+        if (word(1) == "put" && trainer_track_ < hump_.approaches.size()) trainer->put(hump_.approaches[trainer_track_].track, trainer_consist_);
+        else if (word(1) == "clear") trainer->clear();
     } else if (verb == "hump.view") {
         set_blocks(word(1) == "blocks");
     } else if (verb == "hump.sheet") {
@@ -1005,10 +1013,79 @@ void HumpDesk::uncouple_part(const bool named) {
     ImGui::EndDisabled();
 }
 
+// A train to hump, and the yard cleared of what has been humped: of the trainer alone.
+void HumpDesk::trainer_part() {
+    if (!trainer) return;
+    auto& t = *trainer;
+    const float gap = ImGui::GetStyle().ItemSpacing.x, width = ImGui::GetContentRegionAvail().x;
+    const auto& approaches = hump_.approaches;
+    const auto label = [&](const char* text) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(text);
+        ImGui::SameLine();
+    };
+    label(tr("Approach track:"));
+    const float one = std::floor((ImGui::GetContentRegionAvail().x - gap * static_cast<float>(approaches.size() - 1)) / static_cast<float>(approaches.size()));
+    for (std::size_t i = 0; i < approaches.size(); ++i) {
+        if (i > 0) ImGui::SameLine();
+        ImGui::PushID(static_cast<int>(i));
+        if (lit_button(approaches[i].track.c_str(), trainer_track_ == i, diagram::colour("info"), {one, 0.0f})) trainer_track_ = i;
+        ImGui::PopID();
+    }
+    label(tr("Consist:"));
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    const char* const mixed = tr("mixed (a consist)");
+    if (ImGui::BeginCombo("##consist", trainer_consist_.empty() ? mixed : trainer_consist_.c_str(), ImGuiComboFlags_HeightLarge)) {
+        if (ImGui::IsWindowAppearing()) {
+            trainer_find_ = {};
+            ImGui::SetKeyboardFocusHere();
+        }
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        ImGui::InputTextWithHint("##find", tr("a part of the consist's name"), trainer_find_.data(), trainer_find_.size());
+        const auto pick = [&](const char* text, const std::string& consist) {
+            if (ImGui::Selectable(text, trainer_consist_ == consist)) {
+                trainer_consist_ = consist;
+                ImGui::CloseCurrentPopup();
+            }
+        };
+        pick(mixed, {});
+        const auto asked = core::fold_case(trainer_find_.data());
+        std::vector<const std::string*> found;
+        for (const auto& name : t.consists)
+            if (asked.empty() || core::fold_case(name).find(asked) != std::string::npos) found.push_back(&name);
+        if (t.consists.empty()) ImGui::TextDisabled("%s", tr("the consists are still being read"));
+        ImGuiListClipper clipper;
+        clipper.Begin(static_cast<int>(found.size()));
+        while (clipper.Step())
+            for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
+                ImGui::PushID(i);
+                pick(found[static_cast<std::size_t>(i)]->c_str(), *found[static_cast<std::size_t>(i)]);
+                ImGui::PopID();
+            }
+        ImGui::EndCombo();
+    }
+    const float half = std::floor((width - gap) / 2);
+    ImGui::BeginDisabled(!live() || t.waits);
+    if (lit_button(tr("Put the consist"), false, 0, {half, 0.0f}) && trainer_track_ < approaches.size()) t.put(approaches[trainer_track_].track, trainer_consist_);
+    ImGui::SameLine();
+    if (lit_button(tr("Remove everything"), false, 0, {half, 0.0f})) t.clear();
+    ImGui::EndDisabled();
+    // «... ждёт сигнала Г1» is over once one opens.
+    const bool open = std::any_of(approaches.begin(), approaches.end(), [&](const sg::Hump::Approach& a) { return sg::hump_tells(client_.state(), a) != sg::Aspect::red; });
+    if (open && !std::exchange(trainer_open_, open)) t.said.clear();
+    trainer_open_ = open;
+    if (!t.said.empty()) ui::wrapped_text(t.said.c_str());
+}
+
 void HumpDesk::work_window(const Fonts& fonts) {
     if (ImGui::Begin((std::string(tr("Humping")) + "###hump").c_str())) {
         const auto& v = seen();
         if (!view && client_.link) ImGui::TextDisabled("%s", tr("the server is asked for the hump..."));
+        if (trainer) {
+            ImGui::SeparatorText(tr("Trainer (a part of the hump's console)"));
+            trainer_part();
+            ImGui::SeparatorText(tr("The hump signals"));
+        }
         const float gap = ImGui::GetStyle().ItemSpacing.x;
         ImGui::BeginDisabled(!desk.commands() || !client_.link);
         const auto count = hump_.approaches.size();

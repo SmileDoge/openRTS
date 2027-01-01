@@ -42,6 +42,9 @@ namespace openrts::server {
 [[nodiscard]] int track_parity(const simulation::TrackNetwork& network, const std::vector<simulation::SignalHead>& heads,
                                const std::map<std::uint32_t, std::string>& names, const simulation::TrackLocation& from);
 
+// The lowest number of a freight train not in use, of that parity; none left: any free one.
+[[nodiscard]] std::uint32_t free_freight_number(const GameServer& game, int parity);
+
 struct SpawnPoint {
     std::uint32_t id{}; // its number on the route, never another's
     std::string name;   // empty: by its number

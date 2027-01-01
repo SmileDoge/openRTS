@@ -576,11 +576,17 @@ void HumpDesk::shelf_window(const Fonts& fonts) {
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {gap, 5.0f});
         const auto& approaches = hump_.approaches;
         // What each needs, and its share of what is left over.
-        const float one = 168.0f, route = 602.0f, cuts = 206.0f, brakes = 454.0f, air = 262.0f;
-        const float least = one * static_cast<float>(approaches.size()) + route + cuts + brakes + air + gap * static_cast<float>(approaches.size() + 3);
+        const float one = 168.0f, route = 602.0f, cuts = 206.0f, brakes = 454.0f, air = 262.0f, train = trainer ? 260.0f : 0.0f;
+        const float least = one * static_cast<float>(approaches.size()) + route + cuts + brakes + air + gap * static_cast<float>(approaches.size() + 3) + (trainer ? train + gap : 0.0f);
         const ImVec2 room = ImGui::GetContentRegionAvail();
         const float spare = std::max(0.0f, room.x - least);
         const float height = std::max(200.0f, room.y);
+        if (trainer) {
+            look::begin_plate((std::string(tr("Trainer (a part of the hump's console)")) + "##trainer").c_str(), {train, height}, fonts.bold);
+            trainer_part();
+            look::end_plate();
+            ImGui::SameLine();
+        }
         ImGui::BeginDisabled(!desk.commands() || !client_.link);
         for (std::size_t i = 0; i < approaches.size(); ++i) {
             look::begin_plate(("##approach" + std::to_string(i)).c_str(), {one, height}, fonts.bold);

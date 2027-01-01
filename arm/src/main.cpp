@@ -17,6 +17,9 @@
 //                                       a still picture of a recording's moment (--live: after its time
 //                                       has run for real that many seconds)
 //   openrts-arm --line file.json5 --records folder
+//   openrts-arm --route Uspensk_RTS --root <game> --seat hump:Успенская
+//                                       that station's hump yard (ДСПГ), humped by a server of this program's own
+//                                       (openrts-server.exe beside it, hidden: local_server.hpp)
 //   openrts-arm --connect host:800 --nick Иванов [--password text] [--seat Берёзово|dnc|dnc:section,section]
 //                                       a server's line in the simulator's place (the server: --signalling-line);
 //                                       the same is «Файл» › «Подключиться к серверу…» (not in the menu
@@ -32,6 +35,7 @@
 // The scenes and the simulator's line are JSON5 files in arm-demo beside the program.
 
 #include "demo.hpp"
+#include "local_server.hpp"
 #include "route_source.hpp"
 #include "server_link.hpp"
 #include "sound.hpp"
@@ -98,7 +102,7 @@ struct Options {
 };
 
 void usage() {
-    std::fputs("openrts-arm [--seat dnc|station] [--play file] [--until-tick N] [--line file] [--records folder] [--layouts folder] [--no-sound]\n"
+    std::fputs("openrts-arm [--seat dnc|station|hump:station] [--play file] [--until-tick N] [--line file] [--records folder] [--layouts folder] [--no-sound]\n"
                "            [--route name-or-folder [--root game-folder]]\n"
                "            [--connect host[:port] --nick name [--password text]]\n"
                "            [--capture out.png] [--size WxH] [--show ids] [--select kind:name] [--open parts] [--script steps]\n"
@@ -310,6 +314,9 @@ int run(const Options& o) {
                 }
             }
             options.connector = [](const dispatch::ServerAsk& ask) -> std::unique_ptr<dispatch::ServerConnection> { return std::make_unique<arm::ServerLink>(ask); };
+            options.local_server = [](const std::filesystem::path& root, const std::string& route) -> std::unique_ptr<dispatch::LocalServer> {
+                return std::make_unique<arm::LocalServer>(arm::server_program(core::program_directory()), root, route, core::find_user_data_directory() / "arm" / "local-server");
+            };
             // A capture (an automatic run) opens no sound device: its bells ring into a mixer nobody hears.
             bells = std::make_unique<arm::DeviceSound>(o.sound, o.capture.empty(), options.layouts.empty() ? options.layouts : options.layouts / "sounds");
             options.sound = bells.get();
@@ -344,7 +351,7 @@ int run(const Options& o) {
         const int capture_frames = sim ? sim->settle_frames() : 8;
         int frame = 0;
         double last = glfwGetTime();
-        const double live_until = sim && capturing ? last + o.live : 0.0;
+        double live_until = sim && capturing ? last + o.live : 0.0;
         std::string shown_title = sim ? sim->title() : std::string();
         // The window's messages: dragged or sized, it stops neither the picture
         // nor the server's connection.
@@ -367,6 +374,9 @@ int run(const Options& o) {
             openrts::ui::narrow_collapsed_windows();
             ImGui::NewFrame();
             const double now = glfwGetTime();
+            // OPENRTS_TEST_LOADING: the picture is of the window that waits for it.
+            static const bool loading_shown = std::getenv("OPENRTS_TEST_LOADING") != nullptr;
+            if (sim && capturing && sim->preparing() && !loading_shown) live_until = std::max(now + 0.001, now + o.live); // a hump's server loads the route
             // --live: the simulator's time runs as in a window, the picture is taken after it.
             const bool live = capturing && now < live_until;
             if (live) glfwWaitEventsTimeout(0.004);

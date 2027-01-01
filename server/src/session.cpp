@@ -4,6 +4,7 @@
 
 #include <openrts/server/session.hpp>
 
+#include <openrts/server/hump_train.hpp>
 #include <openrts/server/signalling_host.hpp>
 #include <openrts/server/signalling_route_host.hpp>
 #include <openrts/assets/route_content.hpp>
@@ -297,6 +298,7 @@ std::unique_ptr<ServerSession> ServerSession::start(SessionSettings settings, st
                     for (const auto& what : wrong) lines.push_back("  " + what);
                 }
                 if (settings.signalling_compare) lines.push_back(s.signalling_route_->compare(true));
+                s.hump_trains_ = std::make_shared<HumpTrains>(game, route, *s.signalling_route_);
             }
         }
 #else
@@ -799,6 +801,7 @@ ServerSession::~ServerSession() {
     // Protocol v2's goodbye, a moment to go out before the sockets shut.
     if (game_ && game_->farewell() > 0) std::this_thread::sleep_for(std::chrono::milliseconds(200));
     // Before the game: each takes its hook off it as it goes.
+    hump_trains_.reset();
     signalling_route_.reset();
     signalling_.reset();
     game_.reset();
@@ -870,6 +873,7 @@ void ServerSession::step(const double now) {
 #ifdef OPENRTS_SERVER_SIGNALLING
     if (signalling_) signalling_->step(real_dt);
     if (signalling_route_) signalling_route_->step(real_dt);
+    if (hump_trains_) hump_trains_->step();
 #endif
     step_players(real_dt);
     tapes_->step();
@@ -990,6 +994,7 @@ std::string ServerSession::command(const std::string_view line, bool& quit) {
             const auto base = signalling::signalling_base(route_->vfs(), route_->route_path());
             return trf("for the map's signalling.json5: base: { tdb: \"%s\", world: \"%s\", sigcfg: \"%s\" },", base.tdb.c_str(), base.world.c_str(), base.sigcfg.c_str());
         }
+        if (words.size() >= 2 && core::fold_case(words[1]) == "hump") return hump_trains_->command(words);
         return signalling_route_->command(words);
     }
 #endif

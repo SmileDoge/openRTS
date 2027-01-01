@@ -35,6 +35,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace openrts::dispatch {
 
@@ -76,6 +77,20 @@ public:
     [[nodiscard]] virtual std::vector<RadioCall> take_radio_calls() { return {}; }
 };
 
+// A server the program runs itself, hidden, for the trainer's seats its simulator cannot give: a hump yard's ДСПГ (the
+// cars are humped by the server's physics alone). It is connected to as any server, and stops with this object.
+class LocalServer {
+public:
+    virtual ~LocalServer() = default;
+    enum class State { loading, up, failed };
+    [[nodiscard]] virtual State state() = 0;             // by what it has said since
+    [[nodiscard]] virtual std::string error() const = 0; // failed: why, in words
+    [[nodiscard]] virtual std::string address() const = 0; // up: ServerAsk's
+    // A line of its console's ("signalling hump ..."), and the answers to them, in turn.
+    virtual void command(const std::string& line) = 0;
+    [[nodiscard]] virtual std::vector<std::string> take_answers() = 0;
+};
+
 struct WorkplaceOptions {
     std::filesystem::path line;    // the simulator's line: its file (not asked of an embedded workplace)
     // The line is the program's usual one, not one asked for: the line chosen last in «Файл» →
@@ -84,7 +99,7 @@ struct WorkplaceOptions {
     std::filesystem::path records; // where recordings and snapshots go
     std::string play;              // a recording or a snapshot to start from
     std::uint64_t until = 0;       // with a recording: played at once to this tick (0: to its end)
-    std::string seat;              // "dnc", "hump:<station>" (its hump yard's ДСПГ, on a server's line), or a station's name (its ДСП); empty: the first station a ДСП holds
+    std::string seat;              // "dnc", "hump:<station>" (its hump yard's ДСПГ: of a server's line, or of `route` on a local server), or a station's name (its ДСП); empty: the first station a ДСП holds
     std::string show;              // for a capture: windows shown in front, by their ids, with commas ("graph,selector")
     std::string select;            // for a capture: the object chosen on the diagram ("signal:Н", "switch:5", "section:9СП")
     std::string open;              // for a capture: «Тренажёр»'s parts opened ("faults,trains,files"); empty: the usual ones
@@ -120,6 +135,8 @@ struct WorkplaceOptions {
     std::string route;
     // How the program connects to a server; none: no server's line here.
     std::function<std::unique_ptr<ServerConnection>(const ServerAsk&)> connector;
+    // ... and how it runs one of its own on a route of a game's folder; none: no hump yard's seat in the trainer.
+    std::function<std::unique_ptr<LocalServer>(const std::filesystem::path& root, const std::string& route)> local_server;
     // One window of a bigger program (the game's console mode): no simulator
     // and no line of its own, the server's line through `connector` from the
     // start; the menu, the time and the status line stand inside that window.
@@ -157,6 +174,8 @@ public:
     // ... and Esc has something to drop there (a route being picked, a
     // responsible command's window): not the game's key now.
     [[nodiscard]] bool takes_escape() const;
+    // A hump yard's seat is being made ready: its server loads the route. A capture's --live counts from its end.
+    [[nodiscard]] bool preparing() const;
     // Embedded: a capture's script is done (a test's run may take its picture).
     [[nodiscard]] bool script_done() const;
 

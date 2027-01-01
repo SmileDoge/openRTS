@@ -482,10 +482,6 @@ HumpSheetData HumpDesk::sheet_data() const {
 }
 
 void HumpDesk::list_window(const Fonts& fonts) {
-    if (!ImGui::Begin((std::string(tr("Sorting list")) + "###sorting").c_str())) {
-        ImGui::End();
-        return;
-    }
     const auto& in = client_.infra();
     const bool may = live();
     // The train: those on the approach tracks first.
@@ -511,6 +507,10 @@ void HumpDesk::list_window(const Fonts& fonts) {
     std::stable_sort(trains.begin(), trains.end(), [](const Choice& a, const Choice& b) { return a.here > b.here; });
     if (std::none_of(trains.begin(), trains.end(), [&](const Choice& c) { return c.id == list_train_; })) list_train_ = trains.empty() ? 0 : trains.front().id;
 
+    if (!ImGui::Begin((std::string(tr("Sorting list")) + "###sorting").c_str())) {
+        ImGui::End();
+        return;
+    }
     ImGui::BeginDisabled(!may);
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(tr("Train (a sorting list)"));

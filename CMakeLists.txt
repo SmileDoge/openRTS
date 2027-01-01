@@ -460,6 +460,7 @@ if(OPENRTS_BUILD_VIEWER)
         # And the interlocking on its own route (--signalling-route,
         # server/src/signalling_route_host.cpp).
         target_sources(openrts_server PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/server/src/signalling_route_host.cpp"
+                                              "${CMAKE_CURRENT_SOURCE_DIR}/server/src/hump_train.cpp"
                                               "${CMAKE_CURRENT_SOURCE_DIR}/server/src/signalling_compare.cpp"
                                               "${CMAKE_CURRENT_SOURCE_DIR}/server/src/signalling_history.cpp"
                                               "${CMAKE_CURRENT_SOURCE_DIR}/server/src/signalling_cases.cpp"

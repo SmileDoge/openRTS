@@ -67,6 +67,8 @@ openrts-server --route Kuban_RTS --root D:\Games\MDDRTS --port 800 --season summ
 | `--command "<line>"` | a console line run at the start (repeatable) |
 | `--run <s>` | stop after so many seconds (tests); runs at the console |
 | `--no-window` | run at the console, without the window (`--route` needed) |
+| `--local` | only this computer is listened to (127.0.0.1): nobody else can connect, and Windows' firewall asks nothing (2027-01-01) |
+| `--piped` | for a program that runs the server itself, as the АРМ's trainer does for a hump (2027-01-01): no window; `port: <n>` is written once it is up (`--port 0`: the system chooses); each line of the input is a command, answered by `> <the command>`, its text and a line `<`; the end of the input stops the server |
 | `--capture <file.ppm>`, `--capture-at <s>` | the window's picture `s` seconds after the server started (3 by default), then it closes (a check; the window itself is not shown) |
 | `--crash-test access\|exception\|thread\|stack\|abort` | crashes so on purpose at the start: a check of the crash report ("The journal and crash reports" below); `window`: the window's frame fails 3 s after the start, the server goes on ("The window") |
 
@@ -1440,6 +1442,22 @@ game or by the server, and roll by themselves: the server runs them with the
 same model as every car, and the retarders brake them. Which stations have a
 hump and how it works: `native-signalling-implementation.md`, "The hump".
 
+To train at it no server is to be started: the АРМ's trainer runs one itself
+(«Файл» → «Маршрут RTS…», the seat «Горка станции …»;
+`native-signalling-implementation.md`, "A hump in the trainer"). A train for it is
+a command of any server with a hump (2027-01-01):
+
+- `signalling hump`: the stations with a hump and their approach tracks;
+- `signalling hump train <station> <track> ["<consist>"]`: a train on that approach
+  track before the hump signal, its locomotive at the far end, a TRAFFIC train that
+  waits for the signal, its number the lowest free one of a freight train
+  (2001–2998). With no consist named: up to 30 cars of the installed ones,
+  loaded and empty. The locomotive is a shunter, not the consist's own. Refused,
+  with the reason, where the track is taken;
+- `signalling hump clear <station>`: the cars and the locomotives on the hump, its
+  approach tracks and its yard are taken off, all but the players' trains;
+- `signalling hump consists`: the consists that may be named there.
+
 ## Traffic (2026-12-09)
 
 A TRAFFIC train is driven by the server itself with the same `simulation`
@@ -1910,6 +1928,9 @@ the server changes. It cannot be given together with `--signalling-line`
     works by itself again; `off`, `on`: switched off and on). The track
     alone means its own retarder; with a position, the one of that
     position its cuts go over;
+  - **a train before a hump**, to train its ДСПГ: `signalling hump train
+    <station> <track>`, `signalling hump clear <station>` ("A hump yard"
+    above);
   - **the diagrams** are built from the route, with their own spacing for
     a console; a station larger than the window scrolls and opens at its
     main tracks;

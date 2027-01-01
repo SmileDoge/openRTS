@@ -27,6 +27,7 @@
 #include <openrts/dispatch/hump_sheets.hpp>
 #include <openrts/signalling/hump.hpp>
 
+#include <array>
 #include <cstdint>
 #include <deque>
 #include <functional>
@@ -139,7 +140,8 @@ public:
     // "hump.automatic:1|0" (who works the retarders), "hump.press:<number>" (the mouse on one), "hump.uncouple:1|0",
     // "hump.list:take|turn|add|clear|program", "hump.list:track:<row>:<track>", "hump.list:cars:<row>:<cars>",
     // "hump.list:mark:<row>:<text>", "hump.list:roll|marks|note:<car from 1>:<text>", "hump.list:by:cuts|cars",
-    // "hump.sheet:cuts|cars|pdf|close", "hump.view:blocks|diagram".
+    // "hump.sheet:cuts|cars|pdf|close", "hump.view:blocks|diagram", "hump.trainer:put[:<track>[:<consist>]]",
+    // "hump.trainer:clear".
     void perform(const std::string& action);
 
     // The block console's look; the workplace keeps the choice and lays the windows out for it.
@@ -149,6 +151,15 @@ public:
     Desk desk;
     std::function<void(const signalling::HumpAsk&)> ask; // to the server
     std::optional<signalling::HumpView> view;            // from it, by the workplace once a frame
+    // The trainer's part, on the server this program runs itself: a train put on an approach track, the yard cleared.
+    struct Trainer {
+        std::function<void(const std::string& track, const std::string& consist)> put; // no consist: a mixed one
+        std::function<void()> clear;
+        std::vector<std::string> consists; // the installed ones with freight cars; empty: not read yet
+        std::string said;                  // what came of the last one
+        bool waits = false;                // ... it has not come yet
+    };
+    std::optional<Trainer> trainer;
 
 private:
     [[nodiscard]] const signalling::HumpView& seen() const;
@@ -213,6 +224,7 @@ private:
     void cut_part();
     void air_part(const Fonts& fonts);
     void uncouple_part(bool named); // who parts the cuts; `named`: the words before the buttons too
+    void trainer_part();
     void list_window(const Fonts& fonts);
     void cuts_table(float height);
     void cars_table(float height);
@@ -226,6 +238,10 @@ private:
     HumpDiagram diagram_;
     HumpBlocks blocks_;
     bool by_blocks_ = false;
+    std::size_t trainer_track_ = 0;      // of Hump::approaches
+    std::string trainer_consist_;        // empty: a mixed one
+    bool trainer_open_ = false;          // a hump signal was open at the last look
+    std::array<char, 64> trainer_find_{}; // what the consists are looked for by
     std::optional<bool> view_asked_; // by the toolbar this frame
     struct Tile { // a cell with something in it
         int column = 0, row = 0;

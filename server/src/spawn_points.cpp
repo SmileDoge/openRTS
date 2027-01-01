@@ -473,13 +473,15 @@ int track_parity(const simulation::TrackNetwork& network, const std::vector<simu
     return 0;
 }
 
-std::uint32_t SpawnPoints::free_number(const int parity) const {
+std::uint32_t free_freight_number(const GameServer& game, const int parity) {
     std::set<std::uint32_t> used;
-    for (const auto& t : game_.trains()) used.insert(t.number);
+    for (const auto& t : game.trains()) used.insert(t.number);
     for (auto n = first_number + (parity > 0 ? 1u : 0u); n <= last_number; n += parity == 0 ? 1u : 2u)
         if (!used.contains(n)) return n;
-    return game_.free_number();
+    return game.free_number();
 }
+
+std::uint32_t SpawnPoints::free_number(const int parity) const { return free_freight_number(game_, parity); }
 
 void SpawnPoints::pick(Point& p, FreightStock stock) {
     FreightOrder order{.from = {p.it.node, p.it.offset},

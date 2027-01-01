@@ -32,8 +32,9 @@ struct Ground {
     std::string error;
     double now = 0.0;
 
-    // `edits`: the map's author's own, as his signalling.json5 has them.
-    Ground(const std::filesystem::path& root, const std::string& id, const std::filesystem::path& data, const sg::AuthorEdits& edits = {}) {
+    // `edits`: the map's author's own, as his signalling.json5 has them. `humps`: the stations with one, where the
+    // route's corrections say nothing of humps (their pack may not lie beside a test).
+    Ground(const std::filesystem::path& root, const std::string& id, const std::filesystem::path& data, const sg::AuthorEdits& edits = {}, const std::vector<std::string>& humps = {}) {
         route = server::ServerRoute::load(root, id, error, data);
         if (!route || !route->signals()) return;
         server::ServerOptions options;
@@ -43,7 +44,9 @@ struct Ground {
         game = std::make_unique<server::GameServer>(rec, options, route->network(), route->signals());
         game->set_content(&route->vfs(), route->route_path(), &route->route_database());
         game->set_station_routes(&route->station_routes());
-        const auto corrections = sg::load_route_corrections(route->vfs(), id, &lines);
+        auto corrections = sg::load_route_corrections(route->vfs(), id, &lines);
+        if (corrections.humps.empty())
+            for (const auto& name : humps) corrections.humps[name] = {};
         host = server::SignallingRouteHost::start(*game, route->network(), route->signals(), route->route_database(), id, data, error, lines, &route->line(),
                                                   &route->level_crossings(), route->speed_limit(), &corrections, {.author = &edits});
     }
