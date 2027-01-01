@@ -511,7 +511,7 @@ struct Hump {
         friend bool operator==(const Push&, const Push&) = default;
     };
     std::array<Push, 3> push{};
-    std::int32_t back_speed = 50; // ... and how fast it goes back by «Назад»
+    std::int32_t back_speed = 150; // ... and how fast it goes back by «Назад», at the most
     // ... true: evenly; false: it holds back behind each cut let go till that is 10 m away, as a train stops short of others.
     bool push_even = false;
     // Between two cuts, tenths of a second: the one behind comes to a switch where their ways part, or to a retarder

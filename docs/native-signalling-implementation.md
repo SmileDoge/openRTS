@@ -1464,8 +1464,8 @@ humps: {
     exit: { "1": 23, "2": 12 },      // km/h a cut leaves a position at: its norm (the automatic braking)
     join: { most: 3, limit: 5 },     // km/h it comes to the cars on its track at: aimed at; over this it is told of
     // km/h the server's train is pushed at, by the light; from, to: what the ДСПГ may change it to (without them it is
-    // not changed); back: how fast it goes back by «Назад» (5); even: true: evenly
-    push: { slow: { speed: 3, from: 1, to: 4 }, normal: 5, fast: { speed: 7, from: 6, to: 10 }, back: 5 },
+    // not changed); back: how fast it goes back by «Назад» at the most (15); even: true: evenly
+    push: { slow: { speed: 3, from: 1, to: 4 }, normal: 5, fast: { speed: 7, from: 6, to: 10 }, back: 15 },
     interval: 3,                     // s between two cuts at a switch or a retarder both need
     air: { starts: 6.5, full: 7.5, closes: 5.0, lift: 0.06, refill: 0.02 }, // kg/cm²
   },
@@ -1511,7 +1511,7 @@ owner's `traffic <train> speed` with rates of its own is stronger here too, and
 «Стоп» stops it with its own braking.
 
 By «Назад» a TRAFFIC train stops, turns round and goes back to the approach track at
-`push.back`. It stands by itself when all of it is behind the hump signal and
+`push.back`, slowing down towards its place. It stands by itself when all of it is behind the hump signal and
 behind the crest (`HumpGround::past_crest`): on Uspensk the cuts part from it
 before the signal, so the signal alone would not tell. «Стоп» stops it at any
 time. Nothing locks the way behind it, so it does not go onto a section locked in

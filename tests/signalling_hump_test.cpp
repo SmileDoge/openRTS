@@ -1317,7 +1317,7 @@ void automatic() {
         const auto push = [](const sg::Hump& hump, const sg::Aspect aspect) { return sg::hump_push(hump, aspect); };
         check(h.push_even && push(h, sg::Aspect::yellow) == sg::Hump::Push{30, 10, 40} && push(h, sg::Aspect::yellow_green) == sg::Hump::Push{55} && push(h, sg::Aspect::green) == sg::Hump::Push{70}, "a speed a light");
         check(push(h, sg::Aspect::white) == sg::Hump::Push{} && push(h, sg::Aspect::red) == sg::Hump::Push{} && push(s.hump(), sg::Aspect::green) == sg::Hump::Push{}, "none back, at a closed one and where the file says none");
-        check(h.back_speed == 60 && s.hump().back_speed == 50, "how fast it goes back: as the file says, 5 km/h where it does not");
+        check(h.back_speed == 60 && s.hump().back_speed == 150, "how fast it goes back: as the file says, 15 km/h where it does not");
         check(lit->hash == yard()->hash, "... nor by this");
         check(view.push.empty() && sg::hump_view_text(view, *s.infra, false).find("push") == std::string::npos, "what is not said is not sent");
         const sg::HumpControl control(*lit, 0);

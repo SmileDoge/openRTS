@@ -138,6 +138,12 @@ constexpr Kind kinds[] = {
     {"92", "tsrFr_Gondola", "tsrFr_Gondola-0026f_01"},   // ... and loaded
     {"62", "tsrFr_Gondola", "tsrFr_Gondola-0026f_02"},   // ... not to the full
     {"22b", "zdsFr_Gondola", "zdsFr_Gondola-0001e"},     // one that runs badly
+    {"84l", "tsrFr_Special", "tsrFr_Special-0003f"},     // long ones, 22 to 24 m: a dispatcher's train of 2027-01-01
+    {"80l", "tsrFr_Isothermic", "tsrFr_Isothermic-0013f"},
+    {"60l", "tsrFr_Isothermic", "tsrFr_Isothermic-0012f"},
+    {"52l", "tsrFr_Autorack", "tsrFr_Autorack-0003f"},
+    {"91h", "tsrFr_Hopper", "tsrFr_Hopper-0076f"},
+    {"83t", "R_Tanker", "R_Tank15-1412_57032849_f"},
     {"22p", "tsrFr_Flatcar", "tsrFr_Flatcar-0023e"},     // a flat car, empty
     {"92p", "tsrFr_Flatcar", "tsrFr_Flatcar-0027f1"},    // ... and loaded
 };

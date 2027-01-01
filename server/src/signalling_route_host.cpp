@@ -733,10 +733,10 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
         return out;
     }
     // A train the server drives (TRAFFIC) goes up to a hump as fast as its signal says and stands as soon as that is
-    // closed: it is a long way to the signal from the crest. By «Назад» it stands, goes back by itself and stops when all
-    // of it is behind the signal and the crest, whichever is farther back: the cars over the crest have parted from it
-    // before the signal. Lit for humping again, that sends it up again. Its last cut let go, it stands at the signal and
-    // waits. One a player drives goes as they drive it.
+    // closed: it is a long way to the signal from the crest. By «Назад» it stands, goes back by itself at the shunting
+    // speed, slower towards its place, and stops when all of it is behind the signal and the crest, whichever is farther
+    // back: the cars over the crest have parted from it before the signal. Lit for humping again, that sends it up again.
+    // Its last cut let go, it stands at the signal and waits. One a player drives goes as they drive it.
     void push_trains() {
         const auto& in = infra();
         const auto& st = state();
@@ -756,9 +756,15 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
                     return stands_on([&](const sg::SectionId sec) { return sec == a.section || std::find(a.sections.begin(), a.sections.end(), sec) != a.sections.end(); });
                 };
                 const auto beyond = [&](const sg::Hump::Approach& a) { return stands_on([&](const sg::SectionId sec) { return sg::hump_rolls_over(in, hump, a, sec); }); };
-                const auto past = [&](const sg::Hump::Approach& a) { // ... or the crest
-                    return beyond(a) ||
-                           (h < grounds.size() && grounds[h]->past_crest(static_cast<std::size_t>(&a - hump.approaches.data()), lies_on(e, e.dir == hump.dir)).value_or(0.0) > 1.0);
+                const auto past = [&](const sg::Hump::Approach& a) { // ... or the crest: by so many metres
+                    double signal = 0.0;
+                    for (std::size_t i = 0; i < e.edges.size(); ++i) {
+                        const auto& edge = in.edges[e.edges[i]];
+                        if (edge.section != sg::SectionId::none && sg::hump_rolls_over(in, hump, a, edge.section))
+                            signal += static_cast<double>(i < e.covers.size() ? std::abs(e.covers[i][1] - e.covers[i][0]) : edge.length_mm) / 1000.0;
+                    }
+                    const double crest = h < grounds.size() ? grounds[h]->past_crest(static_cast<std::size_t>(&a - hump.approaches.data()), lies_on(e, e.dir == hump.dir)).value_or(0.0) : 0.0;
+                    return crest > 1.0 ? std::max(signal, crest) : signal;
                 };
                 // The way it goes next: turned on the move, it stands first.
                 const bool rear_first = std::find(tail_first.begin(), tail_first.end(), id) != tail_first.end();
@@ -772,18 +778,23 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
                 // The approach tracks meet before the crest, and a train there is on both: it goes by the signal that is lit.
                 const auto lit = std::find_if(hump.approaches.begin(), hump.approaches.end(), [&](const sg::Hump::Approach& a) { return sg::hump_tells(st, a) != sg::Aspect::red && on(a); });
                 if (lit != hump.approaches.end() && sg::hump_tells(st, *lit) == sg::Aspect::white) {
-                    const bool over = past(*lit);
+                    const double left = past(*lit);
+                    const bool over = left > 0.0;
                     if (!over && before == pushed.end()) continue; // it has not been pushed yet
                     if (!over && !it.behind) say(hump.station, trf("train %u is all behind %s: it stands", static_cast<unsigned>(id), in.at(lit->signal).name.c_str()));
                     it.behind = !over;
                     it.signal = lit->signal;
                     if (over && up) turn();
                     if (over) it.back = true;
-                    const auto why = over && !up ? barred_behind(e) : std::string();
-                    if (!why.empty() && !it.held) say(hump.station, trf("train %u goes back no farther: %s", static_cast<unsigned>(id), why.c_str()));
-                    it.held = !why.empty();
+                    const double most = hump.back_speed / 36.0;
+                    constexpr double slows = 0.2, creeps = 0.8; // m/s², m/s
+                    const auto bar = over && !up ? barred_behind(e, short_of_bar + most * most / (2.0 * slows)) : std::nullopt;
+                    const bool held = bar && bar->metres < short_of_bar;
+                    if (held && !it.held) say(hump.station, trf("train %u goes back no farther: %s", static_cast<unsigned>(id), bar->why.c_str()));
+                    it.held = held;
                     now.emplace(id, it);
-                    game.hump_speed(id, over && why.empty() ? static_cast<float>(hump.back_speed) / 36.0f : 0.0f);
+                    const double way = bar ? std::min(left, bar->metres - short_of_bar) : left;
+                    game.hump_speed(id, over && !held ? static_cast<float>(std::min(most, std::max(creeps, std::sqrt(2.0 * slows * std::max(0.0, way))))) : 0.0f);
                 } else if (lit != hump.approaches.end()) {
                     if (!up && !it.back) continue; // it goes its own way, away from the hump
                     if (!up) turn();
@@ -815,15 +826,19 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
         pushed = std::move(now);
     }
     // What a train pushed back by a hump's «Назад» is not to run onto: nothing locks the way behind it. The switches right
-    // behind its last car that lie against it, or are in another move's route. Empty: nothing.
-    [[nodiscard]] std::string barred_behind(const sg::TrainExtent& e) const {
+    // behind its last car that lie against it, or are in another move's route, and how far they are. None: nothing so near.
+    struct Bar {
+        std::string why;
+        double metres = 0.0;
+    };
+    static constexpr double short_of_bar = 25.0; // m: as far short of a switch that lies against it as its driver would stand
+    [[nodiscard]] std::optional<Bar> barred_behind(const sg::TrainExtent& e, const double near_by) const {
         const auto& in = infra();
         const auto& st = state();
-        constexpr std::int64_t close = 25'000; // mm: as far short of a switch that lies against it as its driver would stand
         auto edge = e.edges.front();
         int dir = e.dir;
         std::int64_t left = e.covers.empty() ? 0 : dir > 0 ? in.edges[edge].length_mm - std::max(e.covers.front()[0], e.covers.front()[1]) : std::min(e.covers.front()[0], e.covers.front()[1]);
-        for (int n = 0; n < 8 && left < close; ++n) {
+        for (int n = 0; n < 16 && static_cast<double>(left) < near_by * 1000.0; ++n) {
             const auto node = in.far_node(edge, dir);
             const auto id = in.nodes[node].sw;
             const auto ways = in.ways(node, dir, edge);
@@ -832,15 +847,15 @@ struct SignallingRouteHost::Impl : GameServer::RouteSystem {
                 const auto& sw = in.at(id);
                 const bool minus = st.switches[ix(id)].minus;
                 if (ways[1] != sg::no_edge) next = minus ? sw.minus : sw.plus;
-                else if ((edge == sw.plus && minus) || (edge == sw.minus && !minus)) return trf("switch %s lies against it", sw.number.c_str());
+                else if ((edge == sw.plus && minus) || (edge == sw.minus && !minus)) return Bar{trf("switch %s lies against it", sw.number.c_str()), static_cast<double>(left) / 1000.0};
             }
-            if (next == sg::no_edge) return {};
+            if (next == sg::no_edge) return std::nullopt;
             const auto sec = in.edges[next].section;
-            if (sec != sg::SectionId::none && st.sections[ix(sec)].locked_by != sg::RouteInstanceId::none) return trf("section %s is locked in a route", in.at(sec).name.c_str());
+            if (sec != sg::SectionId::none && st.sections[ix(sec)].locked_by != sg::RouteInstanceId::none) return Bar{trf("section %s is locked in a route", in.at(sec).name.c_str()), static_cast<double>(left) / 1000.0};
             edge = next;
             left += in.edges[edge].length_mm;
         }
-        return {};
+        return std::nullopt;
     }
     void uncouple(const sim::Room::Uncouple& u) {
         for (const auto& t : trains) {
