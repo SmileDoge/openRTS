@@ -88,8 +88,9 @@ struct Finder {
             const auto& section = in.at(in.edges[edge].section);
             if (section.station != mast.station || section.kind == SectionKind::block) continue;
             if (sw != SwitchId::none) switches.push_back(set);
-            if (section.kind == SectionKind::track) {
-                // A track of no number is a piece of rails before the border.
+            // A piece of rails with no number ends the walk: it lies before the border. Right behind the mast, with no
+            // switch yet, it is the way from the throat's last one to it (Коромыслово's Ч18-20 and Н16-20).
+            if (section.kind == SectionKind::track && !(section.track.empty() && switches.empty())) {
                 if (!section.track.empty()) onto(in.edges[edge].section, back);
             } else {
                 path.push_back(edge);
@@ -106,7 +107,8 @@ struct Finder {
 // The mast with its ways; none: it is no group signal.
 [[nodiscard]] std::optional<GroupSignal> group_at(const Infrastructure& in, const SignalId id) {
     const auto& s = in.at(id);
-    if (s.station == StationId::none || s.als_only || s.behind == SectionId::none || in.at(s.behind).kind != SectionKind::switch_area) return std::nullopt;
+    if (s.station == StationId::none || s.als_only || s.behind == SectionId::none) return std::nullopt;
+    if (const auto& behind = in.at(s.behind); behind.kind != SectionKind::switch_area && !(behind.kind == SectionKind::track && behind.track.empty())) return std::nullopt;
     GroupSignal g;
     g.signal = id;
     for (const auto kind : {RouteKind::train, RouteKind::shunting}) {
@@ -178,6 +180,27 @@ bool edit_group(std::vector<GroupSignal>& groups, const Infrastructure& in, cons
     return true;
 }
 
+std::vector<std::string> tracks_named(const std::string_view name) {
+    std::size_t at = 0;
+    const auto digit = [&](const std::size_t i) { return i < name.size() && name[i] >= '0' && name[i] <= '9'; };
+    while (at < name.size() && !digit(at)) ++at;
+    const auto number = [&]() -> int {
+        int n = 0;
+        const auto from = at;
+        for (; digit(at); ++at) n = at - from < 3 ? n * 10 + (name[at] - '0') : 1000;
+        return at == from ? 1000 : n;
+    };
+    const int first = number();
+    const auto rest = name.substr(std::min(at, name.size()));
+    const std::size_t dash = rest.starts_with("-") ? 1 : rest.starts_with("\xE2\x80\x93") ? 3 : 0;
+    at += dash;
+    const int last = dash != 0 ? number() : 1000;
+    if (first == 0 || first >= last || last > 200 || at != name.size()) return {};
+    std::vector<std::string> tracks;
+    for (int n = first; n <= last; n += (last - first) % 2 == 0 ? 2 : 1) tracks.push_back(std::to_string(n));
+    return tracks;
+}
+
 std::vector<GroupSignal> derive_group_signals(const GroupFile& file, const Infrastructure& in, std::vector<std::string>* const notes) {
     std::vector<GroupSignal> groups;
     const auto note = [&](std::string text) {
@@ -205,6 +228,17 @@ std::vector<GroupSignal> derive_group_signals(const GroupFile& file, const Infra
             if (!tracks.empty()) std::erase_if(g->ways, [&](const GroupSignal::Way& w) { return std::find(tracks.begin(), tracks.end(), in.at(w.track).track) == tracks.end(); });
             if (!g->ways.empty()) groups.push_back(std::move(*g));
         }
+    }
+    for (std::size_t i = 0; i < in.signals.size(); ++i) {
+        const auto& s = in.signals[i];
+        if (!starts(s.kind, RouteKind::train) || s.station == StationId::none) continue;
+        const auto tracks = tracks_named(s.name);
+        if (tracks.size() < 2) continue;
+        if (const auto at = file.find(in.at(s.station).name); at != file.end() && at->second.contains(s.name)) continue;
+        auto g = group_at(in, static_cast<SignalId>(i));
+        if (!g) continue;
+        std::erase_if(g->ways, [&](const GroupSignal::Way& w) { return std::find(tracks.begin(), tracks.end(), in.at(w.track).track) == tracks.end(); });
+        if (g->ways.size() > 1) groups.push_back(std::move(*g));
     }
     std::sort(groups.begin(), groups.end(), [](const GroupSignal& a, const GroupSignal& b) { return a.signal < b.signal; });
     return groups;

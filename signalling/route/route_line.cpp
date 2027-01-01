@@ -820,7 +820,7 @@ RouteLineResult build_route_line(const simulation::TrackNetwork& network, const 
         const auto places = retarder_places(network, *built.infra, built.binding);
         built.infra->set_humps(derive_humps(corrections.humps, *built.infra, places, &line->correction_notes));
     }
-    auto groups = corrections.group_signals.empty() ? std::vector<GroupSignal>() : derive_group_signals(corrections.group_signals, *built.infra, &line->correction_notes);
+    auto groups = derive_group_signals(corrections.group_signals, *built.infra, &line->correction_notes);
     if (extras.author && !extras.author->groups.empty()) author_groups(*line, *extras.author, *built.infra, built.binding, groups);
     if (!groups.empty()) built.infra->set_groups(std::move(groups));
     line->infra = std::move(built.infra);

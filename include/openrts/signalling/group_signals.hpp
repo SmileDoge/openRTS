@@ -18,6 +18,9 @@
 // names the masts (route_corrections.hpp, `group_signals`), and the rule finds their ways; what it finds that nobody
 // has named is only a list (openrts-signalling --groups).
 //
+// An exit or a route signal named by several tracks («Ч18-20», «Н16-20») says so itself: with two of them found it is
+// a group signal of those, whatever the file has not said (testers 2027-01-01).
+//
 //   group_signals: { "<station>": ["<signal>", …] }                    its tracks as the rule finds them
 //   group_signals: { "<station>": { "<signal>": ["<track>", …] } }     ... only these of them
 
@@ -27,6 +30,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace openrts::signalling {
@@ -39,7 +43,11 @@ using GroupFile = std::map<std::string, std::map<std::string, std::vector<std::s
 // Every mast the rule finds, by the signals' order: whatever the file says.
 [[nodiscard]] std::vector<GroupSignal> find_group_signals(const Infrastructure& in);
 [[nodiscard]] std::optional<GroupSignal> find_group_signal(const Infrastructure& in, SignalId signal);
-// Those the file names; what it names and the line has not is said in `notes`, one line each.
+// The numbers of the tracks a train signal's name gives: «Ч18-20» 18 and 20, «Н16-20» 16, 18 and 20 (the ends both even
+// or both odd: those between are too), «Н5-8» 5 .. 8. Empty: a name of one track, or another sort of name.
+[[nodiscard]] std::vector<std::string> tracks_named(std::string_view name);
+// Those the file names, and those their own names tell (tracks_named) that it does not mention; what the file names and
+// the line has not is said in `notes`, one line each.
 [[nodiscard]] std::vector<GroupSignal> derive_group_signals(const GroupFile& file, const Infrastructure& in, std::vector<std::string>* notes = nullptr);
 
 // What the map's author says of one mast (signalling.json5, AuthorEdits::Group), over the file of the route: it is one,
