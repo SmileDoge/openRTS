@@ -83,6 +83,8 @@ public:
     void open_from_disk(const std::filesystem::path& file);
     void open_window() noexcept { window_open_ = true; }
     [[nodiscard]] bool window_open() const noexcept { return window_open_; }
+    // The window has the focus: the arrow keys are its own.
+    [[nodiscard]] bool has_keys() const;
     void add_tools(mcp::Endpoint& endpoint);
 
     [[nodiscard]] ConsistModel& model() noexcept { return model_; }
@@ -169,6 +171,7 @@ private:
     // The cars to take: the search, the sections, the cards.
     ConsistCatalogView catalog_;
     bool window_open_ = false;
+    int keys_at_ = -2; // the frame it last had the focus in
     // The cars and the consists there are (listed once per generation of
     // the game's files).
     std::vector<StockItem> stock_;

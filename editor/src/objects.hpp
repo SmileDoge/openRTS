@@ -67,9 +67,10 @@ public:
     // The Hierarchy and the Inspector (the viewer's own windows' places);
     // one that shows a car's instead (host.cpp) is left out.
     void draw_windows(bool tree = true, bool properties = true);
-    // The keys (Ctrl+S, Ctrl+Z ...); `picture`: the Edit picture has the keys.
+    // The keys (Ctrl+S, Ctrl+Z ...); `picture`: the Edit picture has the keys,
+    // `arrows`: the arrow keys too (no window with arrows of its own has them).
     // `deleted`: the Delete key over the picture is a tool's own (it did something).
-    void shortcuts(bool picture, const std::function<bool()>& deleted = {});
+    void shortcuts(bool picture, bool arrows, const std::function<bool()>& deleted = {});
     // The Create menu's lines: a figure, an empty object, a light.
     void create_menu();
     // F: the Edit camera to the chosen objects (true: done).
@@ -221,6 +222,12 @@ private:
     bool focus_on(std::span<const ObjectKey> keys);
     // `picture`: the item its picture is.
     void draw_gizmo(ImVec2 pos, ImVec2 size, ImGuiID picture);
+    // The drag, by the mouse or by the arrow keys.
+    bool make_gesture();
+    bool start_gesture();
+    void put_gesture(std::optional<double> metres_a_pixel);
+    void end_gesture();
+    void keys_move();
     void choose_picked(const PickResult& result, ChooseMode mode, bool box);
     void tree_node(const SceneKey& scene, scene::Object& object, const std::string& filter);
     void object_menu(const SceneKey& scene, scene::Object* object);

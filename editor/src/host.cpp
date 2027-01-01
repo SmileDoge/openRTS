@@ -127,8 +127,8 @@ constexpr look::Icon tool_icons[] = {look::Icon::cursor,  look::Icon::move,  loo
 // tools say their own there while they have one).
 constexpr const char* tool_hints[] = {
     "A click chooses, Shift adds, Ctrl toggles, a drag draws a box",
-    "Drag an arrow or a square; Shift copies, Ctrl flips the snapping",
-    "Drag a ring; Shift copies, Ctrl flips the snapping",
+    "Drag an arrow or a square, or press the arrow keys; Shift copies, Ctrl flips the snapping",
+    "Drag a ring or press the arrow keys; Shift copies, Ctrl flips the snapping",
     "Drag a handle; Shift copies, Ctrl flips the snapping",
     "The left button works the ground; the brushes are in the Ground window",
     "The pieces and the settings are in the Track window",
@@ -1900,7 +1900,8 @@ struct Host::Impl {
                     if (ImGui::Combo("##onto", &surface, surfaces, 4)) snap.surface = static_cast<SurfaceSnap>(surface);
                 }
                 look::end_form();
-                look::hint(tr("Ctrl held while dragging: the snapping the other way"));
+                look::hint(tr("Ctrl held: the snapping the other way"));
+                if (of_map) look::hint(tr("Arrow keys: by these steps; with the snapping off by 0.1 m and 1°"));
                 ImGui::EndPopup();
             }
         }
@@ -3135,7 +3136,7 @@ struct Host::Impl {
         else if (escape && (terrain.escape() || track_aids.escape() || track.escape() || track_objects.escape() || fill.escape())) {
         } else if (escape && objects.active()) objects.escape();
         else if (escape && !frame.selection.empty()) commands.deselect = true;
-        objects.shortcuts(game_focused || game_hovered, [this] { return track_objects.contact_lines().delete_mast(); });
+        objects.shortcuts(game_focused || game_hovered, game_focused || (game_hovered && !consist.has_keys()), [this] { return track_objects.contact_lines().delete_mast(); });
         terrain.shortcuts(tab == Tab::edit && (game_focused || game_hovered));
         track.shortcuts(tab == Tab::edit && (game_focused || game_hovered));
         track_aids.shortcuts(tab == Tab::edit && (game_focused || game_hovered));
@@ -3234,6 +3235,8 @@ struct Host::Impl {
         };
         static constexpr Row right[] = {
             {nullptr, "Objects"},
+            {"arrow keys", "move what is chosen; with the Rotate tool turn it"},
+            {"PgUp, PgDn", "up, down; with the Rotate tool tilt sideways"},
             {"Ctrl+Z, Ctrl+Y", "undo, redo"},
             {"Ctrl+S", "save"},
             {"Ctrl+C, Ctrl+V", "copy, paste"},

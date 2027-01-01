@@ -1051,6 +1051,8 @@ back", saved: the same bytes as in the copy.
 - Snapping to a surface: a ray to the ground, along its normal, or to the
   track through `TrackNetwork::locate`.
 - Shift + drag makes a copy.
+- The arrow keys with Page Up and Page Down (or the number pad's 4, 6, 8,
+  2, 9, 3) move what is chosen; with the Rotate tool they turn it.
 
 **Commands.**
 - Ctrl+D duplicates, Delete deletes.
@@ -1137,9 +1139,22 @@ Built 2026-12-09 as shared lamps, a prefab's (the user's choice): see
   only where no item is: for its call the button is put aside
   (`PictureAside`). Until 2026-12-28 it was not, and a drag of an arrow drew
   the choosing box. The test `openrts.editor_gizmo` drags the arrows, the
-  rings and the handles with the mouse in the whole editor;
+  rings and the handles with the mouse and moves an object with the keys in
+  the whole editor;
   `OPENRTS_TEST_POINTER=<file>` does it in the game (automated runs: a line
-  a frame, `move <x> <y>`, `down 0`, `up 0`, `wait`).
+  a frame, `move <x> <y>`, `down 0`, `up 0`, `key <GLFW's number> <1|0>`,
+  `wait`).
+- **The arrow keys** (2027-01-01, `ObjectsEditor::keys_move`; a tester
+  asked): with Selection and Moving the arrows move what is chosen along the
+  axis nearest to the view's (up: away from the eye), Page Up and Page Down
+  up and down; with Turning the left and right ones turn it about the
+  vertical, up and down tilt it away and nearer, Page Up and Page Down to a
+  side. The number pad's 4, 6, 8, 2, 9, 3 do the same. By the snapping's
+  step, with the snapping off by 0.1 m and 1°; Ctrl the other way; the axes
+  are World's or Local's, and the snapping onto the ground or the track
+  holds. One step of the undo while a key is held, Esc puts it back. Track
+  turns about the vertical alone, and the joints' magnet does not pull. The
+  keys work while the picture has the focus or the pointer is over it.
 - **Commands:** Ctrl+D, Delete, Ctrl+C/V (JSON5 on the clipboard, new ids,
   onto the ground under the cursor), Ctrl+G groups, Ctrl+A chooses all in
   the chosen's scenes (nothing chosen: in the tile under the camera, or in

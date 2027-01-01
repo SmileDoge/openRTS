@@ -645,8 +645,14 @@ void ConsistWindow::totals_and_issues() {
     ImGui::EndChild();
 }
 
+bool ConsistWindow::has_keys() const {
+    return keys_at_ + 1 >= ImGui::GetFrameCount();
+}
+
 void ConsistWindow::shortcuts() {
-    if (!ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) || ImGui::GetIO().WantTextInput) return;
+    if (!ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)) return;
+    keys_at_ = ImGui::GetFrameCount();
+    if (ImGui::GetIO().WantTextInput) return;
     if (frame_.undo) {
         if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Z)) frame_.undo->undo();
         if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Y) || ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z)) frame_.undo->redo();

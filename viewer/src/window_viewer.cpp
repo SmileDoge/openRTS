@@ -3566,7 +3566,8 @@ void pad_frame(GLFWwindow* window, Gamepad& pad, CameraInput& input, const doubl
 // OPENRTS_TEST_POINTER=<file> (automated runs, the window off the screen): the
 // pointer's events through the window's own callbacks, a line of the file a
 // frame: "move <x> <y>" (the window's pixels), "down <button>", "up <button>",
-// "wait". Read when the file is there, then deleted: the next may be written.
+// "key <GLFW's number> <1 down, 0 up>", "wait". Read when the file is there,
+// then deleted: the next may be written.
 void test_pointer(GLFWwindow* window) {
     static const char* const path = std::getenv("OPENRTS_TEST_POINTER");
     if (!path) return;
@@ -3588,6 +3589,7 @@ void test_pointer(GLFWwindow* window) {
     line >> what >> x >> y;
     if (what == "move") on_cursor_moved(window, x, y);
     else if (what == "down" || what == "up") on_mouse_button(window, static_cast<int>(x), what == "down" ? GLFW_PRESS : GLFW_RELEASE, 0);
+    else if (what == "key") on_key(window, static_cast<int>(x), 0, y != 0.0 ? GLFW_PRESS : GLFW_RELEASE, 0);
 }
 
 void install_input_callbacks(GLFWwindow* window, CameraInput& input) {

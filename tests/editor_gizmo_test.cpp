@@ -391,6 +391,94 @@ int main() {
             e.made("objects_choose", R"({"keys":[)" + e.object + "]}");
         }
 
+        // The arrow keys: along the axes as they are seen (the eye looks
+        // north to south: away is south, to the right is east).
+        {
+            const glm::vec3 south = -north;
+            const auto moved = [&](const ImGuiKey key, const glm::vec3& by, const std::string& what) {
+                e.key(key);
+                check(glm::length(e.place().at - from - by) < 1e-4f, what + ": " + text_of(e.place().at));
+                if (glm::length(e.place().at - from) < 1e-4f) return;
+                check(e.undo_next() == ui::tr("Move"), what + ": one step, \"" + e.undo_next() + "\"");
+                e.undo();
+                check(glm::length(e.place().at - from) < 1e-4f, what + ": undone at once");
+            };
+            for (const char* tool : {"select", "move"}) {
+                e.tool(tool);
+                const std::string with = std::string(" (") + tool + ")";
+                moved(ImGuiKey_RightArrow, east * 0.1f, "the right arrow key" + with);
+                moved(ImGuiKey_LeftArrow, east * -0.1f, "the left arrow key" + with);
+                moved(ImGuiKey_UpArrow, south * 0.1f, "the up arrow key" + with);
+                moved(ImGuiKey_DownArrow, north * 0.1f, "the down arrow key" + with);
+                moved(ImGuiKey_PageUp, up * 0.1f, "Page Up" + with);
+                moved(ImGuiKey_PageDown, up * -0.1f, "Page Down" + with);
+                moved(ImGuiKey_Keypad6, east * 0.1f, "the number pad's 6" + with);
+                moved(ImGuiKey_Keypad8, south * 0.1f, "the number pad's 8" + with);
+                moved(ImGuiKey_Keypad9, up * 0.1f, "the number pad's 9" + with);
+            }
+            io.AddKeyEvent(ImGuiMod_Ctrl, true);
+            e.key(ImGuiKey_RightArrow);
+            io.AddKeyEvent(ImGuiMod_Ctrl, false);
+            e.step(2);
+            check(glm::length(e.place().at - from - east) < 1e-4f, "with Ctrl by the snapping's step: " + text_of(e.place().at));
+            e.undo();
+
+            // Held, another pressed meanwhile: one step; Esc takes it back.
+            const auto held = [&](const bool escape) {
+                io.AddKeyEvent(ImGuiKey_RightArrow, true);
+                e.step(60);
+                io.AddKeyEvent(ImGuiKey_UpArrow, true);
+                e.step(2);
+                io.AddKeyEvent(ImGuiKey_UpArrow, false);
+                e.step(2);
+                const auto there = e.place().at - from;
+                check(there.x > 0.25f && std::abs(there.z + 0.1f) < 1e-3f && std::abs(there.y) < 1e-4f, "held: on and on, and the other key's way: " + text_of(there));
+                if (escape) e.key(ImGuiKey_Escape);
+                e.step(30);
+                io.AddKeyEvent(ImGuiKey_RightArrow, false);
+                e.step(3);
+            };
+            held(false);
+            e.undo();
+            check(glm::length(e.place().at - from) < 1e-4f, "all of it one step: " + text_of(e.place().at));
+            held(true);
+            check(glm::length(e.place().at - from) < 1e-4f, "Esc puts it back while the key is held: " + text_of(e.place().at));
+            e.key(ImGuiKey_RightArrow);
+            check(glm::length(e.place().at - from - east * 0.1f) < 1e-4f, "and the next press moves it again");
+            e.undo();
+
+            // The Rotate tool: to the left and to the right, away and over.
+            e.tool("rotate");
+            const auto top = [&] { return e.place().turned * up; };
+            e.key(ImGuiKey_LeftArrow);
+            check(std::abs(degrees_about_up(e.place().turned) - 1.0f) < 0.01f && glm::length(e.place().at - from) < 1e-4f,
+                  "turned to the left by a degree: " + std::to_string(degrees_about_up(e.place().turned)));
+            check(e.undo_next() == ui::tr("Turn"), "a turn in the undo");
+            e.undo();
+            e.key(ImGuiKey_RightArrow);
+            check(std::abs(degrees_about_up(e.place().turned) + 1.0f) < 0.01f, "to the right: " + std::to_string(degrees_about_up(e.place().turned)));
+            e.undo();
+            const float s = std::sin(glm::radians(1.0f));
+            e.key(ImGuiKey_UpArrow);
+            check(glm::length(top() - glm::vec3{0.0f, 1.0f, -s}) < 1e-3f, "its top goes away: " + text_of(top()));
+            e.undo();
+            e.key(ImGuiKey_PageDown);
+            check(glm::length(top() - glm::vec3{s, 1.0f, 0.0f}) < 1e-3f, "its top goes to the right: " + text_of(top()));
+            e.undo();
+            check(std::abs(degrees_about_up(e.place().turned)) < 0.01f && glm::length(top() - up) < 1e-4f, "and back");
+
+            // The Scale tool has no use for them; nor have they with nothing chosen.
+            e.tool("scale");
+            e.key(ImGuiKey_RightArrow);
+            check(glm::length(e.place().at - from) < 1e-4f, "the Scale tool: nothing moves");
+            e.tool("move");
+            e.made("objects_choose", R"({"keys":[]})");
+            e.key(ImGuiKey_RightArrow);
+            check(glm::length(e.place().at - from) < 1e-4f, "nothing chosen: nothing moves");
+            e.made("objects_choose", R"({"keys":[)" + e.object + "]}");
+            e.step(2);
+        }
+
         // Beside the gizmo the drag is the choosing box, as before.
         e.tool("move");
         const int picks = e.picks;

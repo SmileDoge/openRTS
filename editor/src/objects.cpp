@@ -234,12 +234,65 @@ struct ObjectsEditor::Gesture {
     glm::mat4 now{1.0f}; // the pivot as dragged so far (a turn comes in each frame's part)
     std::vector<ObjectKey> copied; // Shift: what was chosen, its copies are dragged
     ImGuizmo::OPERATION operation = ImGuizmo::TRANSLATE;
+    bool keys = false; // by the arrow keys (keys_move), not by the mouse
 };
+
+namespace {
+
+// The keys that move what is chosen: the arrows with Page Up and Page Down,
+// or the number pad's.
+enum class Way { left, right, away, nearer, up, down };
+struct WayKeys {
+    Way way;
+    ImGuiKey key, pad;
+};
+constexpr WayKeys way_keys[] = {
+    {Way::left, ImGuiKey_LeftArrow, ImGuiKey_Keypad4}, {Way::right, ImGuiKey_RightArrow, ImGuiKey_Keypad6},
+    {Way::away, ImGuiKey_UpArrow, ImGuiKey_Keypad8},   {Way::nearer, ImGuiKey_DownArrow, ImGuiKey_Keypad2},
+    {Way::up, ImGuiKey_PageUp, ImGuiKey_Keypad9},      {Way::down, ImGuiKey_PageDown, ImGuiKey_Keypad3},
+};
+// A press with the snapping off.
+constexpr float fine_move = 0.1f; // m
+constexpr float fine_turn = 1.0f; // degrees
+
+bool way_held() {
+    return std::any_of(std::begin(way_keys), std::end(way_keys), [](const WayKeys& k) { return ImGui::IsKeyDown(k.key) || ImGui::IsKeyDown(k.pad); });
+}
+
+// Of the axes a gizmo has those nearest to the view's: up, away from the eye
+// and to the right in the picture, each with its sign.
+struct ViewAxes {
+    glm::vec3 right, away, up;
+};
+ViewAxes view_axes(const glm::mat4& view, const glm::mat4& gizmo) {
+    const auto row = [&](const int i) { return glm::vec3{view[0][i], view[1][i], view[2][i]}; };
+    glm::vec3 axes[3] = {gizmo[0], gizmo[1], gizmo[2]};
+    const auto take = [&axes](const int from, const glm::vec3& way) {
+        int best = from;
+        for (int i = from; i < 3; ++i)
+            if (std::abs(glm::dot(axes[i], way)) > std::abs(glm::dot(axes[best], way))) best = i;
+        std::swap(axes[from], axes[best]);
+        return glm::dot(axes[from], way) < 0.0f ? -axes[from] : axes[from];
+    };
+    ViewAxes out;
+    out.up = take(0, {0.0f, 1.0f, 0.0f});
+    // Seen from right above, away is up in the picture.
+    glm::vec3 away = -row(2);
+    away -= out.up * glm::dot(away, out.up);
+    if (glm::length(away) < 0.2f) away = row(1) - out.up * glm::dot(row(1), out.up);
+    out.away = take(1, away);
+    out.right = take(2, row(0));
+    return out;
+}
+
+} // namespace
 
 ObjectsEditor::ObjectsEditor() = default;
 ObjectsEditor::~ObjectsEditor() = default;
 
 void ObjectsEditor::update(const ObjectsFrame& frame) {
+    // The arrow keys let go, wherever the keys are now: their step ends.
+    if (gesture_ && gesture_->keys && !way_held()) end_gesture();
     frame_ = frame;
     has_mouse_ = false;
     prefab_reading_ = 0.0;
@@ -459,7 +512,7 @@ void ObjectsEditor::draw_in_picture(const ImVec2 pos, const ImVec2 size, const b
                             || (frame_.tool == Tool::scale && !(figures_.has_handles && figures_.has_handles() && !gesture_));
     gizmo_over_ = false;
     if (gizmo_tool) draw_gizmo(pos, size, picture);
-    const bool gizmo_mouse = gizmo_tool && (gizmo_over_ || (gesture_ && !gesture_->start.empty()));
+    const bool gizmo_mouse = (gizmo_tool && gizmo_over_) || (gesture_ && !gesture_->start.empty());
     has_mouse_ = has_mouse_ || gizmo_mouse || boxing_;
 
     // A click chooses what it meets, a drag a box (the GPU's ids); Alt
@@ -548,6 +601,137 @@ void ObjectsEditor::choose_picked(const PickResult& result, const ChooseMode mod
     scroll_to_ = world_.active_choice();
 }
 
+// At the gizmo's place: the active object's, or the chosen ones' centre. Not
+// yet a drag (its start is filled when it begins); false: nothing to move.
+bool ObjectsEditor::make_gesture() {
+    const auto& snap = *frame_.snap;
+    ImGuizmo::OPERATION operation = frame_.tool == Tool::scale    ? ImGuizmo::SCALE
+                                    : frame_.tool == Tool::rotate ? ImGuizmo::OPERATION(ImGuizmo::ROTATE_X | ImGuizmo::ROTATE_Y | ImGuizmo::ROTATE_Z)
+                                                                  : ImGuizmo::TRANSLATE;
+    const auto keys = movable();
+    if (keys.empty()) return false;
+    glm::mat4 pivot{1.0f};
+    const auto active = world_.active_choice();
+    const ObjectKey lead = active && std::find(keys.begin(), keys.end(), *active) != keys.end() ? *active : keys.back();
+    const auto lead_matrix = gizmo_place(lead);
+    if (!lead_matrix) return false;
+    // Without its scale: the gizmo's handles keep their size.
+    for (int k = 0; k < 3; ++k) pivot[k] = glm::vec4{glm::normalize(glm::vec3{(*lead_matrix)[k]}), 0.0f};
+    pivot[3] = (*lead_matrix)[3];
+    if (snap.pivot == PivotMode::centre && keys.size() > 1) {
+        glm::vec3 centre{0.0f};
+        for (const auto& key : keys)
+            if (const auto m = gizmo_place(key)) centre += glm::vec3{(*m)[3]};
+        pivot[3] = glm::vec4{centre / static_cast<float>(keys.size()), 1.0f};
+    }
+    if (snap.space == Space::world && operation != ImGuizmo::SCALE) {
+        const glm::vec4 at = pivot[3];
+        pivot = glm::mat4{1.0f};
+        pivot[3] = at;
+    }
+    // Track turns about the vertical alone.
+    if (frame_.tool == Tool::rotate && std::any_of(keys.begin(), keys.end(), [](const ObjectKey& key) { return key.scene.track; }))
+        operation = ImGuizmo::ROTATE_Y;
+    gesture_ = std::make_unique<Gesture>();
+    gesture_->pivot = gesture_->now = pivot;
+    gesture_->operation = operation;
+    return true;
+}
+
+// It begins: each one's place at its start, all in one step of the undo;
+// false: nothing to move.
+bool ObjectsEditor::start_gesture() {
+    const auto keys = movable();
+    gesture_->track = track_move_ && track_move_->begin(world_, keys);
+    for (const auto& key : keys) {
+        const auto m = scene_matrix(key);
+        if (!m) continue;
+        if (!key.scene.track) world_.touch_tree(key);
+        gesture_->start.emplace_back(key, *m);
+        if (const auto* block = gesture_->operation == ImGuizmo::SCALE ? world_.find(key)->get<scene::Block>() : nullptr) gesture_->blocks.emplace(key, *block);
+    }
+    return !gesture_->start.empty();
+}
+
+// Let go: one step of the undo, if Esc has not taken it back.
+void ObjectsEditor::end_gesture() {
+    if (!gesture_->start.empty() && !gizmo_cancelled_) {
+        if (track_move_ && track_move_->going())
+            if (const auto ends = track_move_->finish(world_); ends.parted + ends.joined > 0)
+                ui::look::toast(ends.parted > 0 ? ui::look::Icon::warning : ui::look::Icon::check, TrackMove::words(ends),
+                                ends.parted > 0 ? ui::look::Tone::warn : ui::look::Tone::good, 4.0f, "track_joints");
+        const auto operation = gesture_->operation;
+        world_.commit(!gesture_->copied.empty() ? tr("Duplicate") : operation == ImGuizmo::TRANSLATE ? tr("Move") : operation == ImGuizmo::SCALE ? tr("Scale") : tr("Turn"));
+        scroll_to_ = world_.active_choice();
+    }
+    gizmo_cancelled_ = false;
+    gesture_.reset();
+    if (track_move_) track_move_->drop();
+}
+
+// The arrow keys (the number pad's too) move what is chosen, with the Rotate
+// tool they turn it: along the axes as the view sees them, by the snapping's
+// step, or a fine one with the snapping off. One step of the undo while they
+// are held.
+void ObjectsEditor::keys_move() {
+    const auto& io = ImGui::GetIO();
+    const bool turns = frame_.tool == Tool::rotate;
+    if (!frame_.frame || !frame_.frame->edit_camera.valid || (!turns && frame_.tool != Tool::select && frame_.tool != Tool::move)) return;
+    // Not while something else has the keys or the mouse: a field held, a
+    // menu, the view being turned.
+    if (io.KeyAlt || ImGui::IsAnyItemActive() || ImGui::IsAnyMouseDown() || ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) return;
+    if (gesture_ ? !gesture_->keys || gizmo_cancelled_ : world_.stepping()) return;
+    for (const auto& k : way_keys) {
+        const auto pressed = [](const ImGuiKey key) { return ImGui::IsKeyPressed(key); };
+        if (!pressed(k.key) && !pressed(k.pad)) continue;
+        if (!gesture_) {
+            if (world_.choice().empty()) return;
+            if (!make_gesture()) {
+                // Why not, where it can be told.
+                const auto active = world_.active_choice();
+                if (const auto why = active ? world_.why_fixed(*active) : std::string(); !why.empty())
+                    look::toast(look::Icon::lock, trf("Not moved: %s", why.c_str()), look::Tone::warn, 3.0f, "keys_move");
+                return;
+            }
+            gesture_->keys = true;
+            if (!start_gesture()) {
+                gesture_.reset();
+                return;
+            }
+        }
+        const bool by_turning = gesture_->operation != ImGuizmo::TRANSLATE;
+        if (by_turning != turns) return; // another tool while a key is held
+        const auto& snap = *frame_.snap;
+        const bool snapping = snap.on != io.KeyCtrl; // Ctrl: the other way, as with the mouse
+        const auto axes = view_axes(frame_.frame->edit_camera.view, gesture_->pivot);
+        glm::mat4& now = gesture_->now;
+        if (!by_turning) {
+            const glm::vec3 way = k.way == Way::left     ? -axes.right
+                                  : k.way == Way::right  ? axes.right
+                                  : k.way == Way::away   ? axes.away
+                                  : k.way == Way::nearer ? -axes.away
+                                  : k.way == Way::up     ? axes.up
+                                                         : -axes.up;
+            now[3] += glm::vec4{way * (snapping ? snap.move : fine_move), 0.0f};
+        } else {
+            // `from` goes towards `to`: to the left and to the right about the
+            // vertical, away and nearer, and over to a side.
+            glm::vec3 from = axes.up, to = axes.away;
+            if (k.way == Way::left || k.way == Way::right) from = axes.away, to = k.way == Way::left ? -axes.right : axes.right;
+            else if (gesture_->operation == ImGuizmo::ROTATE_Y) continue; // track
+            else if (k.way == Way::nearer) to = -axes.away;
+            else if (k.way == Way::up) to = -axes.right;
+            else if (k.way == Way::down) to = axes.right;
+            const glm::mat4 turn = glm::mat4_cast(glm::angleAxis(glm::radians(snapping ? snap.rotate : fine_turn), glm::normalize(glm::cross(from, to))));
+            const glm::vec4 at = now[3];
+            now = turn * glm::mat4{now[0], now[1], now[2], glm::vec4{0.0f, 0.0f, 0.0f, 1.0f}};
+            now[3] = at;
+        }
+        // (Exact steps: the track's magnet would hold it at a joint.)
+        put_gesture(std::nullopt);
+    }
+}
+
 void ObjectsEditor::draw_gizmo(const ImVec2 pos, const ImVec2 size, const ImGuiID picture) {
     const auto& camera = frame_.frame->edit_camera;
     const auto& io = ImGui::GetIO();
@@ -555,44 +739,21 @@ void ObjectsEditor::draw_gizmo(const ImVec2 pos, const ImVec2 size, const ImGuiI
     ImGuizmo::SetOrthographic(false);
     ImGuizmo::SetDrawlist();
     ImGuizmo::SetRect(pos.x, pos.y, size.x, size.y);
-    ImGuizmo::OPERATION operation = frame_.tool == Tool::move ? ImGuizmo::TRANSLATE
-                                    : frame_.tool == Tool::rotate ? ImGuizmo::OPERATION(ImGuizmo::ROTATE_X | ImGuizmo::ROTATE_Y | ImGuizmo::ROTATE_Z)
-                                                                  : ImGuizmo::SCALE;
-    if (gesture_) operation = gesture_->operation;
-    // The gizmo's place: the active object's, or the chosen ones' centre.
-    if (!gesture_) {
-        const auto keys = movable();
-        if (keys.empty()) return;
-        glm::mat4 pivot{1.0f};
-        const auto active = world_.active_choice();
-        const ObjectKey lead = active && std::find(keys.begin(), keys.end(), *active) != keys.end() ? *active : keys.back();
-        const auto lead_matrix = gizmo_place(lead);
-        if (!lead_matrix) return;
-        // Without its scale: the gizmo's handles keep their size.
-        for (int k = 0; k < 3; ++k) pivot[k] = glm::vec4{glm::normalize(glm::vec3{(*lead_matrix)[k]}), 0.0f};
-        pivot[3] = (*lead_matrix)[3];
-        if (snap.pivot == PivotMode::centre && keys.size() > 1) {
-            glm::vec3 centre{0.0f};
-            for (const auto& key : keys)
-                if (const auto m = gizmo_place(key)) centre += glm::vec3{(*m)[3]};
-            pivot[3] = glm::vec4{centre / static_cast<float>(keys.size()), 1.0f};
-        }
-        if (snap.space == Space::world && operation != ImGuizmo::SCALE) {
-            const glm::vec4 at = pivot[3];
-            pivot = glm::mat4{1.0f};
-            pivot[3] = at;
-        }
-        // Track turns about the vertical alone.
-        if (frame_.tool == Tool::rotate && std::any_of(keys.begin(), keys.end(), [](const ObjectKey& key) { return key.scene.track; }))
-            operation = ImGuizmo::ROTATE_Y;
-        gesture_ = std::make_unique<Gesture>();
-        gesture_->pivot = gesture_->now = pivot;
-        gesture_->operation = operation;
-        gesture_->start.clear();
-        // Not yet a drag: kept only for this frame (start filled when it begins).
-    }
+    if (!gesture_ && !make_gesture()) return;
+    const auto operation = gesture_->operation;
     const glm::mat4 projection = glm::perspective(camera.fov, camera.aspect, 0.05f, 10000.0f);
     glm::mat4 view = camera.view;
+    // The keys have it: shown where it is, the mouse not taken.
+    if (gesture_->keys) {
+        glm::mat4 place = gizmo_cancelled_ ? gesture_->pivot : gesture_->now;
+        ImGuizmo::PushID(0x0b1ec7);
+        {
+            const PictureAside aside(0);
+            ImGuizmo::Manipulate(&view[0][0], &projection[0][0], operation, snap.space == Space::world ? ImGuizmo::WORLD : ImGuizmo::LOCAL, &place[0][0]);
+        }
+        ImGuizmo::PopID();
+        return;
+    }
     // Ctrl turns the snapping round (on: off, off: on).
     const bool snapping = snap.on != io.KeyCtrl;
     const float steps[3] = {operation == ImGuizmo::TRANSLATE ? snap.move : operation == ImGuizmo::SCALE ? snap.scale : snap.rotate,
@@ -620,17 +781,7 @@ void ObjectsEditor::draw_gizmo(const ImVec2 pos, const ImVec2 size, const ImGuiI
     gizmo_over_ = using_now || (!views && ImGuizmo::IsOver(operation));
     ImGuizmo::PopID();
     if (!using_now) {
-        if (was_using && !gizmo_cancelled_) {
-            if (track_move_ && track_move_->going())
-                if (const auto ends = track_move_->finish(world_); ends.parted + ends.joined > 0)
-                    ui::look::toast(ends.parted > 0 ? ui::look::Icon::warning : ui::look::Icon::check, TrackMove::words(ends),
-                                    ends.parted > 0 ? ui::look::Tone::warn : ui::look::Tone::good, 4.0f, "track_joints");
-            world_.commit(!gesture_->copied.empty() ? tr("Duplicate") : operation == ImGuizmo::TRANSLATE ? tr("Move") : operation == ImGuizmo::SCALE ? tr("Scale") : tr("Turn"));
-            scroll_to_ = world_.active_choice();
-        }
-        gizmo_cancelled_ = false;
-        gesture_.reset();
-        if (track_move_) track_move_->drop();
+        end_gesture();
         return;
     }
     if (gizmo_cancelled_) return;
@@ -640,21 +791,23 @@ void ObjectsEditor::draw_gizmo(const ImVec2 pos, const ImVec2 size, const ImGuiI
             const std::vector<ObjectKey> chosen(world_.choice().begin(), world_.choice().end());
             if (!world_.duplicate(movable(), false).empty()) gesture_->copied = chosen;
         }
-        const auto keys = movable();
-        gesture_->track = track_move_ && track_move_->begin(world_, keys);
-        for (const auto& key : keys) {
-            const auto m = scene_matrix(key);
-            if (!m) continue;
-            if (!key.scene.track) world_.touch_tree(key);
-            gesture_->start.emplace_back(key, *m);
-            if (const auto* block = operation == ImGuizmo::SCALE ? world_.find(key)->get<scene::Block>() : nullptr) gesture_->blocks.emplace(key, *block);
-        }
-        if (gesture_->start.empty()) {
+        if (!start_gesture()) {
             gizmo_cancelled_ = true;
             return;
         }
     }
-    // The whole change since the start, applied to each from its start.
+    const double metres_a_pixel = glm::length(glm::dvec3{place[3]} - glm::dvec3{camera.eye}) * 2.0 * std::tan(camera.fov * 0.5) / size.y;
+    put_gesture(io.KeyCtrl ? std::nullopt : std::optional(metres_a_pixel));
+    if (gesture_->track) track_move_->draw(camera, pos, size);
+}
+
+// The whole change since the start, applied to each from its start.
+// `metres_a_pixel`: for the track's magnet, none: it is off.
+void ObjectsEditor::put_gesture(const std::optional<double> metres_a_pixel) {
+    const auto& camera = frame_.frame->edit_camera;
+    const auto& snap = *frame_.snap;
+    const auto operation = gesture_->operation;
+    const glm::mat4& place = gesture_->now;
     glm::mat4 change = place * glm::inverse(gesture_->pivot);
     // Track in the route's metres, exactly; the others then as it went.
     if (gesture_->track) {
@@ -663,12 +816,10 @@ void ObjectsEditor::draw_gizmo(const ImVec2 pos, const ImVec2 size, const ImGuiI
         const glm::dvec3 way = glm::dvec3{glm::vec3{change * glm::vec4{0.0f, 0.0f, 1.0f, 0.0f}}};
         // (To a tenth of a millimetre: the gizmo's floats are not the numbers meant.)
         const TrackMove::Motion wanted{from + origin, glm::round((to - from) * 1e4) / 1e4, operation == ImGuizmo::TRANSLATE ? 0.0 : std::atan2(way.x, way.z)};
-        const double metres_a_pixel = glm::length(glm::dvec3{to} - glm::dvec3{camera.eye}) * 2.0 * std::tan(camera.fov * 0.5) / size.y;
-        const auto done = track_move_->put(world_, wanted, io.KeyCtrl ? std::nullopt : std::optional(metres_a_pixel));
+        const auto done = track_move_->put(world_, wanted, metres_a_pixel);
         change = glm::mat4_cast(glm::angleAxis(static_cast<float>(done.turn), glm::vec3{0.0f, 1.0f, 0.0f}));
         const glm::vec3 about{from};
         change[3] = glm::vec4{about + glm::vec3{done.by} - glm::vec3{change * glm::vec4{about, 0.0f}}, 1.0f};
-        track_move_->draw(camera, pos, size);
     }
     for (const auto& [key, start] : gesture_->start) {
         if (key.scene.track) continue;
@@ -1341,7 +1492,7 @@ bool ObjectsEditor::escape() {
     return true;
 }
 
-void ObjectsEditor::shortcuts(const bool picture, const std::function<bool()>& deleted) {
+void ObjectsEditor::shortcuts(const bool picture, const bool arrows, const std::function<bool()>& deleted) {
     const auto& io = ImGui::GetIO();
     if (io.WantTextInput) return;
     const auto global = ImGuiInputFlags_RouteGlobal;
@@ -1356,6 +1507,7 @@ void ObjectsEditor::shortcuts(const bool picture, const std::function<bool()>& d
         std::string error;
         if (!save(error)) std::fprintf(stderr, "%s\n", error.c_str());
     }
+    if (frame_.tab == Tab::edit && arrows) keys_move();
     if (frame_.tab != Tab::edit || world_.stepping()) return;
     // The rest where the objects are: the picture or the Hierarchy.
     const auto* window = ImGui::GetCurrentContext()->NavWindow;
