@@ -8861,7 +8861,7 @@ void chocks_kept() {
     act(simulation::door_item({.index = 4, .open = true}));
     act(end);
     check(relayed() == 4, "doors by hand: each relayed to the other player");
-    const auto told = [&](const ConnectionId c, const std::u16string& nick) {
+    const auto told = [&](const server::ConnectionId c, const std::u16string& nick) {
         join(c, nick);
         game.received(c, P(Package::state_request), net::encode_state_request(2, 1)); // the look of a train they see
         std::vector<std::uint32_t> out;
